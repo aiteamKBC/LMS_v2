@@ -17,7 +17,7 @@ from login.permissions import authenticate_request, require_access
 
 from .models import FeedbackQualityTicket, FeedbackResponse
 from .quality_tickets import CLASSIFICATION_KEY, TEST_FORM_TITLE_PATTERN, quality_ticket_id
-from .quality_ticket_schema import automation_schema_ready
+from .quality_ticket_schema import automation_schema_ready, support_ticket_owner_sql
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +139,8 @@ def summaries(records, *, automation_ready=None):
         pk__in=[row['responseId'] for row in records], status='completed',
     ).only('id', 'enrolment_id', 'status')}
     with connections['enrolment'].cursor() as cursor:
-        cursor.execute(f'SELECT data,enrolment_id FROM {support.TABLE} WHERE id=ANY(%s::uuid[])', [list(responses)])
+        owner, join = support_ticket_owner_sql()
+        cursor.execute(f'SELECT t.data,{owner} FROM {support.TABLE} t{join} WHERE t.id=ANY(%s::uuid[])', [list(responses)])
         tickets = [(support.unpack(row), row[1]) for row in cursor.fetchall()]
     if automation_ready is None:
         automation_ready = automation_schema_ready()
@@ -219,7 +220,8 @@ def collection(request):
 
 def _read_local(response, *, lock=False):
     with connections['enrolment'].cursor() as cursor:
-        cursor.execute(f'SELECT data,enrolment_id FROM {support.TABLE} WHERE id=%s' + (' FOR UPDATE' if lock else ''),
+        owner, join = support_ticket_owner_sql()
+        cursor.execute(f'SELECT t.data,{owner} FROM {support.TABLE} t{join} WHERE t.id=%s' + (' FOR UPDATE OF t' if lock else ''),
                        [str(quality_ticket_id(response.pk))])
         row = cursor.fetchone()
     if not row:

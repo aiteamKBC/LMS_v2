@@ -18,7 +18,7 @@ class RuntimeTests(unittest.TestCase):
     def setUp(self):
         guard = patch('socket.socket', side_effect=AssertionError('Network forbidden'))
         guard.start(); self.addCleanup(guard.stop)
-        spec = importlib.util.spec_from_file_location('session_runtime_under_test', ROOT / 'session_sync_runtime.py')
+        spec = importlib.util.spec_from_file_location('session_runtime_under_test', ROOT / 'meetings/infrastructure/session_sync_runtime.py')
         self.runtime = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.runtime)
         thread = patch.object(self.runtime.threading, 'Thread')

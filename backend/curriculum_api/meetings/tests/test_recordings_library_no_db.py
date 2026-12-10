@@ -13,10 +13,10 @@ from zoneinfo import ZoneInfo
 ROOT = Path(__file__).parents[2]
 package = types.ModuleType('curriculum_api')
 package.__path__ = [str(ROOT)]
-sys.modules['curriculum_api'] = package
-from curriculum_api.session_media_policy import artifact_metadata
+sys.modules.setdefault('curriculum_api', package)
+from curriculum_api.meetings.domain.session_media_policy import artifact_metadata, prelecture_artifact
 from curriculum_api.session_results_policy import instant
-from curriculum_api.session_component_identity import TIMEZONE_ALIASES
+from curriculum_api.meetings.infrastructure.session_component_identity import TIMEZONE_ALIASES
 
 
 def functions(path, names, namespace):
@@ -52,17 +52,19 @@ LIBRARY_FUNCTIONS = {'_settings', '_text', '_iso', 'week_owners', 'recording_wee
                      'recording_status', 'same_recording_key', 'session_attention', 'attention_by_module',
                      '_component_start', 'module_index', 'calendar_sessions', 'placement_review_ids',
                      '_delivery', 'build_library',
+                     'module_details', 'component_views', 'expand_component_settings', 'expand_occurrence_links',
                      'recordings_library'}
 
 
 def library_namespace():
     ns = {'json': json, 'instant': instant, 'artifact_metadata': artifact_metadata,
+          'prelecture_artifact': prelecture_artifact,
           'datetime': datetime, 'timezone': timezone, 'timedelta': timedelta,
           'ZoneInfo': ZoneInfo, 'ZoneInfoNotFoundError': __import__('zoneinfo').ZoneInfoNotFoundError,
           'TIMEZONE_ALIASES': TIMEZONE_ALIASES,
           'RECORDING_PROCESSING': timedelta(hours=2), 'DEFAULT_SESSION_LENGTH': timedelta(hours=2),
           'RUN_DATE_TOLERANCE': timedelta(hours=12)}
-    functions(ROOT / 'recordings_library.py', LIBRARY_FUNCTIONS, ns)
+    functions(ROOT / 'meetings/api/recordings_library.py', LIBRARY_FUNCTIONS, ns)
     return ns
 
 
@@ -253,7 +255,7 @@ class RecordingsLibraryTests(unittest.TestCase):
         self.assertEqual(self.ns['placement_review_ids'](rows, runs), set())
 
     def test_endpoint_reads_only_and_is_staff_gated(self):
-        tree = ast.parse((ROOT / 'recordings_library.py').read_text(encoding='utf-8'))
+        tree = ast.parse((ROOT / 'meetings/api/recordings_library.py').read_text(encoding='utf-8'))
         view = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'recordings_library')
         self.assertIn("require_role('admin', 'staff')", [ast.unparse(d) for d in view.decorator_list])
         sql = ' '.join(node.value for statement in tree.body if isinstance(statement, ast.Assign)
@@ -270,21 +272,28 @@ class RecordingsLibraryTests(unittest.TestCase):
         self.ns['read'] = Mock(return_value=[])
         self.ns['JsonResponse'] = lambda data: {'data': data}
         self.ns['DatabaseError'] = type('DatabaseError', (Exception,), {})
+        self.ns['InterfaceError'] = type('InterfaceError', (Exception,), {})
+        self.ns['OperationalError'] = type('OperationalError', (Exception,), {})
+        self.ns['read_library_snapshot'] = Mock(side_effect=self.ns['DatabaseError']('Optional snapshot unavailable'))
         self.ns.update(MODULES_SQL='M', RECORDINGS_SQL='R', WEEKS_SQL='W', LIVE_COMPONENTS_SQL='C',
-                       ATTENTION_COMPONENTS_SQL='AC', CALENDAR_COMPONENTS_SQL='CC', OCCURRENCES_SQL='O')
+                       LIBRARY_COMPONENTS_SQL='LC', OCCURRENCES_SQL='O')
         response = self.ns['recordings_library'](types.SimpleNamespace())
         self.assertEqual(response['data'], {'deliveries': [], 'recordingCount': 0,
                                           'attentionChecked': True, 'sessions': [], 'modules': [],
                                           'calendarAvailable': True})
-        self.assertEqual([call.args[0] for call in self.ns['read'].call_args_list], ['M', 'R', 'AC', 'CC', 'O'])
+        self.ns['read_library_snapshot'].assert_called_once_with()
+        self.assertEqual([call.args[0] for call in self.ns['read'].call_args_list], ['M', 'R', 'LC', 'O'])
 
     def test_recordings_still_list_when_the_session_checks_cannot_be_read(self):
         error = type('DatabaseError', (Exception,), {})
         self.ns['DatabaseError'] = error
+        self.ns['InterfaceError'] = type('InterfaceError', (Exception,), {})
+        self.ns['OperationalError'] = type('OperationalError', (Exception,), {})
+        self.ns['read_library_snapshot'] = Mock(side_effect=error('Optional snapshot unavailable'))
         self.ns['JsonResponse'] = lambda data: {'data': data}
         self.ns.update(MODULES_SQL='M', RECORDINGS_SQL='R', WEEKS_SQL='W', LIVE_COMPONENTS_SQL='C',
-                       ATTENTION_COMPONENTS_SQL='AC', CALENDAR_COMPONENTS_SQL='CC', OCCURRENCES_SQL='O')
-        self.ns['read'] = Mock(side_effect=lambda sql, *args: (_ for _ in ()).throw(error()) if sql == 'AC'
+                       LIBRARY_COMPONENTS_SQL='LC', OCCURRENCES_SQL='O')
+        self.ns['read'] = Mock(side_effect=lambda sql, *args: (_ for _ in ()).throw(error()) if sql == 'LC'
                                else ([recording()] if sql == 'R' else []))
         data = self.ns['recordings_library'](types.SimpleNamespace())['data']
         self.assertEqual(data['recordingCount'], 1)
@@ -392,7 +401,7 @@ class RecordingsLibraryTests(unittest.TestCase):
         self.assertEqual(sessions[0]['title'], 'Real lecture title')
 
     def test_processing_constants_match_the_module(self):
-        source = (ROOT / 'recordings_library.py').read_text(encoding='utf-8')
+        source = (ROOT / 'meetings/api/recordings_library.py').read_text(encoding='utf-8')
         for line in ('RECORDING_PROCESSING = timedelta(hours=2)', 'DEFAULT_SESSION_LENGTH = timedelta(hours=2)',
                      'RUN_DATE_TOLERANCE = timedelta(hours=12)'):
             self.assertIn(line, source)

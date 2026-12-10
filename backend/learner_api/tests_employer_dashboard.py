@@ -116,7 +116,10 @@ class EmployerDashboardMetricsTests(SimpleTestCase):
         self.assertEqual([(call.args[1].pk, call.args[1].enrolment_id) for call in metrics.call_args_list],
                          [(1101, 101), (1102, 102), (1103, 103)])
         self.status_reader.assert_called_once_with(enrolment_id__in=[101, 102, 103])
-        self.status_reader.return_value.values.assert_called_once_with('id', 'enrolment_id', 'email', 'aptem_id', 'otjh_status')
+        self.status_reader.return_value.values.assert_called_once_with(
+            'id', 'enrolment_id', 'email', 'aptem_id', 'otjh_status', 'start_date',
+            'programme_id', 'programme_record__name',
+        )
         hours.assert_not_called()
         self.assertEqual(response.status_code, 200)
         body = json.loads(response.content)

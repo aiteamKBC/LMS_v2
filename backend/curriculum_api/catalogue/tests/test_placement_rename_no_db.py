@@ -42,7 +42,8 @@ class SimpleTestCase(unittest.TestCase):
         }))
 
 
-from curriculum_api import cohort_rename, placement_rename
+from curriculum_api.catalogue.infrastructure import cohort_rename
+from curriculum_api.catalogue.infrastructure import placement_rename
 
 #: Name columns that no longer exist on learner/enrolment rows, and any write to them.
 REMOVED = re.compile(

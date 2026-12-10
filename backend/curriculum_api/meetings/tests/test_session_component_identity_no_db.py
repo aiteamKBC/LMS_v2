@@ -8,7 +8,7 @@ from contextlib import nullcontext
 from datetime import datetime, timezone
 from unittest.mock import Mock, patch
 
-from curriculum_api import session_component_identity as links
+from curriculum_api.meetings.infrastructure import session_component_identity as links
 
 
 def occurrence(number, day, *, series='SERIES', module='MODULE', url='join-url'):

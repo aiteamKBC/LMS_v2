@@ -8,7 +8,7 @@ from datetime import datetime
 from unittest.mock import Mock, patch
 
 from curriculum_api.meetings.tests.test_session_results_no_db import ROOT, functions
-from curriculum_api.session_media_policy import hidden_artifact_ids, recordings_for_transcript, recording_transcript_links
+from curriculum_api.meetings.domain.session_media_policy import hidden_artifact_ids, recordings_for_transcript, recording_transcript_links
 from curriculum_api.session_transcripts import parse_vtt_cues
 from curriculum_api.session_results_policy import instant
 
@@ -70,7 +70,7 @@ class MediaPolicyTests(unittest.TestCase):
         cursor = Mock(); cursor.__enter__ = Mock(return_value=cursor); cursor.__exit__ = Mock(return_value=False)
         timeline = {'version': 1, 'cues': [{'start': 1, 'end': 2, 'text': 'Saved'}]}
         bunny = {'state': 'ready', 'libraryId': '798153', 'videoId': 'synthetic'}
-        cursor.fetchone.return_value = ({'lmsHiddenFromLearners': True, 'lmsTranscriptTimeline': timeline, 'lmsBunnyRecording': bunny},)
+        cursor.fetchone.return_value = ({'lmsHiddenFromLearners': True, 'lmsTranscriptTimeline': timeline, 'lmsBunnyRecording': bunny}, 'ARTIFACT-ORIGINAL')
         ns = {'hashlib': hashlib, 'clean_str': lambda value: str(value or ''), 'parse_graph_datetime': instant,
               'json_db_value': lambda value: value, 'parse_json_value': lambda value, default: value or default,
               'LIVE_SESSION_ARTIFACTS_TABLE': 'live_session_artifacts', 'authoring_table_name': lambda name: name,
@@ -81,6 +81,7 @@ class MediaPolicyTests(unittest.TestCase):
             'lmsHiddenFromLearners': False, 'lmsBunnyRecording': {'state': 'failed'}}))
         self.assertIn('FOR UPDATE', cursor.execute.call_args.args[0])
         saved = ns['authoring_upsert'].call_args.args[2]
+        self.assertEqual(saved['id'], 'ARTIFACT-ORIGINAL')
         self.assertTrue(saved['metadata']['lmsHiddenFromLearners'])
         self.assertEqual(saved['metadata']['lmsTranscriptTimeline'], timeline)
         self.assertEqual(saved['metadata']['lmsBunnyRecording'], bunny)

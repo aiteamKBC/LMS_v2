@@ -10,14 +10,16 @@ import { showCurriculumAlert, showCurriculumConfirm } from '@/components/feature
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { WorkspaceHeroBanner } from '@/components/feature/WorkspaceHeroBanner';
 import { DatePickerField } from '@/components/feature/DatePickerField';
-import { cohortDeliveryWindow, formatDateLabel, moduleCohortDateError, moduleSoftStartDate } from '../shared/entities/model';
+import { cohortDeliveryWindow, formatDateLabel, moduleCohortDateError } from '../shared/entities/model';
 import { curriculumNavItems } from '@/mocks/navigation';
 import { formatHoursMinutes } from '@/lib/format';
 // Free courses render with the Module Builder catalogue card's own styles, so
 // both tabs of the catalogue read as one list.
 import catalogueStyles from '../module-builder/ModuleCatalogue.module.css';
+import { ModuleListSkeleton } from '../module-builder/ModuleListSkeleton';
 import { FreeCourseCreateDrawer } from './FreeCourseCreateDrawer';
 import { FreeCourseLearnersDialog } from './FreeCourseLearnersDialog';
+import { COVER_IMAGE_ACCEPT, coverSrcSet } from '../../../lib/coverImage';
 import { CurriculumApiError, archiveFreeCourse, fetchFreeCourseCatalogueSummary, restoreFreeCourse, type FreeCourseCatalogueSummary, cloneModuleToFreeCourseAuthoring, createFreeCourseAuthoring, createFreeCourseQuiz, deleteFreeCourseAuthoring, fetchCurriculumProgrammeDetail, fetchCurriculumProgrammes, fetchFreeCourseAuthoringCatalogue, fetchFreeCourseAuthoringCatalogueWithDocuments, fetchFreeCourseAuthoringCourse, injectFreeCourseIntoGroup, unlinkFreeCourseQuiz, updateFreeCourseAuthoring, type ConvertFreeCourseResult, type CurriculumModule, type CurriculumProgramme, type CurriculumProgrammeDetail, type FreeCourseAuthoringDocument, type FreeProgrammeModule } from '@/lib/curriculumApi';
 import {
   fetchWeekTemplateDetail,
@@ -289,12 +291,14 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
   const convertCohort = convertCohorts.find(cohort => cohort.id === convertCohortId);
   const convertGroups = convertCohort?.groups ?? [];
   const convertWindow = cohortDeliveryWindow(convertCohort);
-  const convertSoftStart = moduleSoftStartDate(convertWindow.start) || convertWindow.start;
-  const convertStartError = moduleCohortDateError(convertCohort, convertStartDate, undefined);
+  // Any dates may be chosen (owner, 2026-12-07); outside the cohort's window
+  // they only warn. An end before the start is still refused.
+  const convertStartWarning = moduleCohortDateError(convertCohort, convertStartDate, undefined);
+  const convertEndWarning = moduleCohortDateError(convertCohort, undefined, convertEndDate);
   const convertEndError = convertStartDate && convertEndDate && convertEndDate < convertStartDate
     ? 'End date must be on or after the start date.'
-    : moduleCohortDateError(convertCohort, undefined, convertEndDate);
-  const convertDatesValid = Boolean(convertStartDate && convertEndDate && !convertStartError && !convertEndError);
+    : null;
+  const convertDatesValid = Boolean(convertStartDate && convertEndDate && !convertEndError);
   const convertDestinationValid = Boolean(convertProgrammeId && convertCohort && convertGroups.some(group => group.id === convertGroupId));
   // Import a programme module -> a new free course (the reverse direction).
   const [importOpen, setImportOpen] = useState(false);
@@ -1065,7 +1069,7 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
     if (!convertDatesValid) {
       await showCurriculumAlert({
         title: 'Choose module dates',
-        text: convertStartError || convertEndError || 'Choose the module start and end dates before adding it to the programme.',
+        text: convertEndError || 'Choose the module start and end dates before adding it to the programme.',
         icon: 'warning',
       });
       return;
@@ -1215,13 +1219,13 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
         // like the module cards in the other tabs: no extra frame or heading.
         <section className={embedded ? '' : 'overflow-hidden rounded-lg border border-background-200 bg-white shadow-sm'}>
           <div className={embedded ? '' : 'border-b border-background-200 bg-background-50 px-5 py-5 md:px-7'}>
-            <div className={embedded ? (savedCoursesLoading || archivedCourseCards.length ? 'mb-3 flex items-center justify-between gap-3' : 'hidden') : 'mb-3 flex items-center justify-between gap-3'}>
+            <div className={embedded ? (archivedCourseCards.length ? 'mb-3 flex items-center justify-between gap-3' : 'hidden') : 'mb-3 flex items-center justify-between gap-3'}>
               {embedded ? <span /> : <div>
                 <h2 className="text-sm font-bold uppercase tracking-wide text-foreground-700">Created free courses</h2>
                 <p className="mt-1 text-xs text-foreground-400">Courses saved for the curriculum team.</p>
               </div>}
               <div className="flex items-center gap-2">
-                {savedCoursesLoading && <AppIcon name="ri-loader-4-line" className="animate-spin text-foreground-400" size={16} />}
+                {savedCoursesLoading && !embedded && <AppIcon name="ri-loader-4-line" className="animate-spin text-foreground-400" size={16} />}
                 {archivedCourseCards.length > 0 && (
                   <button
                     type="button"
@@ -1255,8 +1259,12 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
                   />
                 ))}
               </div>
+            ) : savedCoursesLoading ? (
+              // Same placeholder cards as the other catalogue tabs, instead of a
+              // lone spinner over an empty list.
+              <ModuleListSkeleton />
             ) : (
-              !savedCoursesLoading && (
+              (
                 <div className="rounded-lg border border-dashed border-background-300 bg-white px-4 py-8 text-center">
                   <AppIcon name="ri-graduation-cap-line" className="mx-auto text-3xl text-foreground-300" />
                   {allSavedCourseCards.length > 0 ? (
@@ -1331,7 +1339,7 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
                 <div className="grid gap-3 rounded-lg border border-background-200 bg-background-50 p-3 md:grid-cols-[220px_minmax(0,1fr)]">
                   <div className="overflow-hidden rounded-lg border border-background-200 bg-white">
                     {course.coverImageUrl ? (
-                      <img src={course.coverImageUrl} alt="" className="h-28 w-full object-cover" />
+                      <img src={course.coverImageUrl} srcSet={coverSrcSet(course.coverImageUrl)} sizes="320px" alt="" className="h-28 w-full object-cover" />
                     ) : (
                       <div className="flex h-28 items-center justify-center bg-[linear-gradient(135deg,#f7f4ff_0%,#ffffff_48%,#ecfdf5_100%)] text-primary-700">
                         <AppIcon name="ri-image-add-line" size={24} />
@@ -1345,7 +1353,7 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
                         Upload image
                         <input
                           type="file"
-                          accept="image/*"
+                          accept={COVER_IMAGE_ACCEPT}
                           className="sr-only"
                           onChange={event => { void handleCoverImageUpload(event.target.files?.[0]); event.target.value = ''; }}
                         />
@@ -1758,15 +1766,14 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <DatePickerField label="Start date" required value={convertStartDate} onChange={setConvertStartDate}
                       disabled={converting || !convertCohort || convertDetailLoading}
-                      min={convertSoftStart || undefined} max={convertWindow.end || undefined}
-                      error={convertStartError || undefined}
+                      warning={convertStartWarning || undefined}
                       helper={convertCohort
-                        ? `Choose this module's start date. Cohort window ${formatDateLabel(convertWindow.start)} - ${formatDateLabel(convertWindow.end)}. Soft start allowed from ${formatDateLabel(convertSoftStart)}.`
+                        ? `Choose this module's start date. Cohort window ${formatDateLabel(convertWindow.start)} - ${formatDateLabel(convertWindow.end)}.`
                         : 'Choose a cohort first, then set the module dates.'} />
                     <DatePickerField label="End date" required value={convertEndDate} onChange={setConvertEndDate}
                       disabled={converting || !convertCohort || convertDetailLoading}
-                      min={convertStartDate || convertSoftStart || undefined} max={convertWindow.end || undefined}
-                      error={convertEndError || undefined} helper="Choose this module's planned finish date." />
+                      min={convertStartDate || undefined}
+                      error={convertEndError || undefined} warning={convertEndWarning || undefined} helper="Choose this module's planned finish date." />
                   </div>
 
                   <p className="rounded-lg border border-background-200 bg-background-50 px-3 py-2.5 text-[11px] leading-5 text-foreground-500">
@@ -1952,7 +1959,7 @@ export function FreeCoursesWorkspace({ embedded = false, addRequest = 0, search 
                               }`}
                             >
                               <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-background-100 text-foreground-400">
-                                {module.coverImage ? <img src={module.coverImage} alt="" className="h-full w-full object-cover" /> : <AppIcon name="ri-book-2-line" size={18} />}
+                                {module.coverImage ? <img src={module.coverImage} srcSet={coverSrcSet(module.coverImage)} sizes="64px" alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" /> : <AppIcon name="ri-book-2-line" size={18} />}
                               </span>
                               <span className="min-w-0 flex-1">
                                 <span className="block truncate text-sm font-bold text-foreground-900">{module.name || 'Untitled module'}</span>
@@ -2272,7 +2279,7 @@ function FreeCourseCover({ url, title }: { url: string; title: string }) {
     <AppIcon name="ri-image-line" size={28} aria-hidden="true" />
     <span>Image unavailable</span>
   </div>;
-  return <img src={url} alt={`Cover for ${title}`} className={catalogueStyles.cover} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
+  return <img src={url} srcSet={coverSrcSet(url)} sizes="(max-width: 640px) 100vw, 400px" alt={`Cover for ${title}`} className={catalogueStyles.cover} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
 }
 
 function SortableCourseComponentRow({

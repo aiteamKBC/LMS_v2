@@ -10,7 +10,8 @@ from unittest.mock import Mock, patch
 from django.db import connection, connections
 from django.test import SimpleTestCase
 
-from curriculum_api import video_dedup, video_imports as imports
+from curriculum_api import video_imports as imports
+from curriculum_api.catalogue.infrastructure import video_dedup
 from curriculum_api.models import CurriculumVideoImport, CurriculumVideoSource
 
 

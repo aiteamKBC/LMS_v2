@@ -60,7 +60,14 @@ def frozen_domain(module_name):
 class TemplateScheduleBoundary(unittest.TestCase):
     def test_readiness_adapter_rejects_unreviewed_edits_and_preserves_old_evidence(self):
         from curriculum_api.review_management.tests import source_contracts
+        from curriculum_api.catalogue.tests.parity.identity_export_contracts import restore_tree as restore_identity
+        from curriculum_api.catalogue.tests.parity.composition_merge_contracts import restore_tree as restore_merge
+        from curriculum_api.catalogue.tests.parity.free_course_layout_oracle import restore_tree as restore_free_course
         tree = ast.parse((ROOT.parent / 'views.py').read_text(encoding='utf-8-sig'))
+        # Readiness predates these separately verified public export/layout
+        # changes. Each adapter rejects edits beyond its immutable contract.
+        tree = restore_free_course(restore_merge(restore_identity(tree, 'curriculum_api/views.py'),
+                                                'curriculum_api/views.py'), 'curriculum_api/views.py')
         restored = source_contracts.restore_tree(tree, 'curriculum_api/views.py')
         self.assertEqual(source_contracts.fingerprint(restored), source_contracts.BEFORE)
         self.assertIs(source_contracts.restore_tree(restored, 'curriculum_api/views.py'), restored)
@@ -77,7 +84,16 @@ class TemplateScheduleBoundary(unittest.TestCase):
                     return next(n for n in tree.body if getattr(n, 'name', None) == entry['name'] or
                                 isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and n.targets[0].id == entry['name'])
                 actual = ast.parse((ROOT / (entry['owner'].replace('.', '/') + '.py')).read_text())
-                self.assertEqual(normalized(find(originals[entry['old']])), normalized(find(actual)))
+                expected = deepcopy(find(originals[entry['old']]))
+                if entry['old'] == 'reviews' and entry['name'] in {'create_review', 'update_review'}:
+                    # Enabled MCM/progress templates now require their canonical
+                    # summary field before the existing writes may run.
+                    index = next(i for i, node in enumerate(expected.body)
+                                 if isinstance(node, ast.If) and ast.unparse(node.test) == 'errors')
+                    arguments = 'cleaned' if entry['name'] == 'create_review' else 'cleaned, row'
+                    expected.body[index:index] = ast.parse(
+                        f'if not errors:\n    errors.update(_meeting_summary_activation_errors({arguments}))').body
+                self.assertEqual(normalized(expected), normalized(find(actual)))
 
     def test_dependency_direction_and_no_legacy_view_import(self):
         graph = {}

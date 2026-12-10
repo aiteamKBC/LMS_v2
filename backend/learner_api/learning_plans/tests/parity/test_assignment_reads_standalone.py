@@ -89,14 +89,41 @@ class AssignmentReadParity(unittest.TestCase):
         self.assertEqual(imports[0].names[0].name, 'assignment_reads')
 
     def test_redirects_preserve_names_and_resolve_to_the_recorded_owner(self):
+        retired = {
+            'learner_api/active_users.py': {'standard_required_ksbs'},
+            'learner_api/builder_activity_dates.py': {
+                'apply_module_session_plan_to_weeks', 'cohort_selected_holidays_by_cohort'},
+            'learner_api/training_plan_dashboard.py': {'cohort_selected_holidays_by_cohort'},
+            'learner_api/personal_learning_reads.py': {'cohort_selected_holidays_by_cohort'},
+            'learner_api/personal_learning.py': {'read_table'},
+            'learner_api/weekly_calendar.py': {
+                'clean_str', 'curriculum_in_clause', 'COHORT_AUTHORING_DETAILS_TABLE',
+                'scheduling_holidays_from', 'parse_json_value', 'fetch_all', 'table_name',
+                'table_exists', 'ENGLAND_HOLIDAYS_TABLE', 'authored_holiday_table_name',
+                'holiday_row_archived', 'holiday_row_sort_key'},
+        }
         for entry in SNAPSHOT['redirected_imports']:
             with self.subTest(consumer=entry['consumer'], symbol=entry['symbol']):
                 tree = ast.parse((BACKEND / entry['consumer']).read_text(encoding='utf-8'))
+                if entry['symbol'] in retired.get(entry['consumer'], set()):
+                    # Normalized readers eliminated these legacy read paths.
+                    # Prove they are absent, rather than restoring unused imports.
+                    self.assertFalse(any(isinstance(n, ast.Name) and n.id == entry['symbol']
+                                         and isinstance(n.ctx, ast.Load) for n in ast.walk(tree)))
+                    self.assertFalse(any(isinstance(n, ast.ImportFrom)
+                                         and any((a.asname or a.name) == entry['symbol'] for a in n.names)
+                                         for n in ast.walk(tree)))
+                    continue
+                owner = entry['owner']
+                if (entry['consumer'] in {'learner_api/training_plan_dashboard.py', 'learner_api/personal_learning_reads.py'}
+                        and entry['symbol'] in {'module_session_plan_for_count', 'module_stored_session_count'}):
+                    owner = 'curriculum_api.delivery_calendar'
                 matches = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
-                           and n.module == entry['owner']
+                           and n.module == owner
                            and any(a.name == entry['owner_symbol'] and (a.asname or a.name) == entry['symbol'] for a in n.names)]
                 self.assertTrue(matches)
                 self.assertFalse(any(isinstance(n, ast.ImportFrom) and n.module == 'curriculum_api.views'
+                                     and any((a.asname or a.name) == entry['symbol'] for a in n.names)
                                      for n in ast.walk(tree)))
 
     def test_saved_plan_precedence_empty_arrays_and_malformed_values(self):

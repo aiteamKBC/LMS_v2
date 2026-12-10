@@ -28,6 +28,10 @@ class NativeLiveProgressEndpointTests(SimpleTestCase):
         self.snapshot = {'schemaVersion': 5, 'actualHoursSource': 'canonical_learning.dashboard'}
         def stub(target, **kwargs):
             return self.stack.enter_context(patch(target, **kwargs))
+        stub('coach_api.auth._find_canonical_coach',
+             side_effect=lambda email: SimpleNamespace(pk='synthetic-coach', email=email))
+        stub('coach_api.auth._invalidate_dashboard_after_mutation',
+             side_effect=lambda view, request, response, email: response)
         stub('coach_api.views.authenticated_coach_email', return_value='coach@example.test')
         stub('coach_api.reconciliation_links.for_native', return_value=None)
         stub('curriculum_api.review_management.infrastructure.instance_rows.get_review_instance', return_value=self.row)

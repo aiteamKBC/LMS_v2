@@ -17,8 +17,8 @@ from curriculum_api.catalogue.infrastructure.tutor_availability_composition impo
 from ..application import free_course_conversion as workflow
 from ..infrastructure import free_course_conversion as storage
 from .cache_lifecycle import invalidate_curriculum_cache
-from curriculum_api.module_collaboration import announce_saved
-from curriculum_api.module_collaboration import check_structure_save
+from curriculum_api.catalogue.api.module_collaboration import announce_saved
+from curriculum_api.catalogue.api.module_collaboration import check_structure_save
 
 logger = logging.getLogger(__name__)
 

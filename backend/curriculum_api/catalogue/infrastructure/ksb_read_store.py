@@ -19,7 +19,7 @@ from .database_reads import scoped_curriculum_read
 PLACEMENT_FIELDS = ('module_catalogue_id', 'week_id')
 
 #: What a mapping read through ``relation()`` carries beyond its own columns.
-READ_FIELDS = ('module_catalogue_id', 'week_id', 'ksb_code', 'ksb_description', 'ksb_id')
+READ_FIELDS = ('module_catalogue_id', 'week_id', 'ksb_code', 'ksb_description', 'ksb_id', 'standard_source_id')
 
 
 def _only():
@@ -37,13 +37,16 @@ def where(module_ids=None, week_id=None, component_ids=None):
     )
 
 
-def relation(*, include_description=True):
+def relation(*, include_description=True, live_placement=False):
     from . import database_reads
+    from ..domain.read_contracts import RETIRED_COMPONENT_TYPES
     from .ksb_placement_reads import relation as read
     return read(
-        include_description=include_description, AUTHORING_COMPONENTS_TABLE=database_reads.AUTHORING_COMPONENTS_TABLE,
+        include_description=include_description, live_placement=live_placement,
+        AUTHORING_COMPONENTS_TABLE=database_reads.AUTHORING_COMPONENTS_TABLE,
         AUTHORING_KSB_MAPPINGS_TABLE=database_reads.AUTHORING_KSB_MAPPINGS_TABLE, _only=_only,
         authoring_table_name=database_reads.authoring_table_name,
+        retired_component_types=RETIRED_COMPONENT_TYPES,
     )
 
 
@@ -135,6 +138,11 @@ _SKILLS_ENGLAND_ROWS = (None, None)
 @scoped_curriculum_read
 def get_skills_england_ksb_rows():
     if not database_reads.table_exists('ksb_standard_definitions'):
+        if connection.vendor == 'postgresql':
+            # An empty list here read on every card as "this standard is not in
+            # the standards list". A missing table is a broken database, not an
+            # empty catalogue; say so.
+            raise RuntimeError('curriculum.ksb_standard_definitions is missing, so the KSB standards cannot be read.')
         return []
     # Re-read only when the table changed: its digest rides the request's one
     # lookup round trip, so an unchanged table costs nothing.

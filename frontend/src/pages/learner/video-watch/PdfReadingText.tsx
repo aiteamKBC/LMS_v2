@@ -5,6 +5,7 @@ import { sanitizeCurriculumHtml } from '@/lib/curriculumHtml';
 import { narrationFromPdf } from './readingNarration';
 import { clearReadingHighlights, highlightReadingSelection, ReadingToolsContext, readStoredJson, type ReadingPreferences } from './readingAccessibility';
 import { ReadingSurface } from './ReadingSurface';
+import { ReadingParagraphContext, paragraphReadingHtml } from './readingParagraphs';
 import { extractScannedPage } from './readingOcr';
 
 type DocumentText = { sourceHtml: string; html: string };
@@ -22,6 +23,7 @@ export function PdfReadingText({ pdf, pageNumber, active, storageKey, preference
   pdf: PDFDocumentProxy; pageNumber: number; active: boolean; storageKey: string; preferences: ReadingPreferences;
   ocrText: Map<number, string>;
 }) {
+  const paragraphFocus = useContext(ReadingParagraphContext);
   const tools = useContext(ReadingToolsContext);
   const register = tools?.register;
   const onDirty = tools?.onDirty;
@@ -82,7 +84,7 @@ export function PdfReadingText({ pdf, pageNumber, active, storageKey, preference
   const html = useMemo(() => sanitizeCurriculumHtml(
     saved?.sourceHtml === sourceHtml ? saved.html : sourceHtml,
   ), [saved, sourceHtml]);
-  const innerHtml = useMemo(() => ({ __html: html }), [html]);
+  const innerHtml = useMemo(() => ({ __html: paragraphFocus ? paragraphReadingHtml(html) : html }), [html, paragraphFocus]);
 
   useEffect(() => {
     register?.(id, {
@@ -99,7 +101,7 @@ export function PdfReadingText({ pdf, pageNumber, active, storageKey, preference
         onDirty?.();
         return true;
       },
-      save: () => window.localStorage.setItem(storageKey, JSON.stringify(documents)),
+      save: () => { if (storageKey) window.localStorage.setItem(storageKey, JSON.stringify(documents)); },
     });
   }, [register, id, active, pageNumber, sourceHtml, documents, storageKey, onDirty, tools?.highlightColour, preferences.highlightColour]);
   useEffect(() => () => register?.(id, null), [register, id]);
@@ -120,6 +122,6 @@ export function PdfReadingText({ pdf, pageNumber, active, storageKey, preference
   </div>;
   return <ReadingSurface preferences={preferences} label={`PDF text, page ${pageNumber}`} className="max-h-[72vh] overflow-auto p-5">
     {ocrText.has(pageNumber) && <p className="mb-3 text-xs">Extracted from a scanned page. Check Original PDF if a word looks incorrect.</p>}
-    <div ref={root} data-reading-text data-pdf-reading-text className="curriculum-html" dangerouslySetInnerHTML={innerHtml} />
+    <div ref={root} data-reading-text data-pdf-reading-text data-reading-page={pageNumber} className="curriculum-html" dangerouslySetInnerHTML={innerHtml} />
   </ReadingSurface>;
 }

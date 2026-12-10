@@ -185,7 +185,7 @@ class FeedbackValidationTests(SimpleTestCase):
         self.assertEqual(options['cohorts'], [{'id': 'COHORT-1', 'name': 'September', 'programmeId': 'PROG-1'}])
         self.assertEqual(len(options['modules']), 2)
         sql = cursor.execute.call_args.args[0].lower()
-        self.assertIn('from "curriculum"."modules"', sql)
+        self.assertIn('from curriculum.modules', sql)
         self.assertNotIn('build_curriculum_payload', sql)
 
     def test_post_lecture_scope_requires_a_valid_linked_hierarchy(self):
@@ -394,10 +394,11 @@ class FeedbackValidationTests(SimpleTestCase):
             mock.patch.object(feedback.FeedbackDeliveryRecipient.objects, 'select_related', return_value=recipient_query),
             mock.patch.object(feedback.FeedbackAssignment.objects, 'filter', return_value=assignment_query),
             mock.patch.object(feedback.EnrolmentUser.all_learners, 'only', return_value=learner_query) as learner_fields,
+            mock.patch.object(feedback, 'with_placements', side_effect=lambda rows: rows),
             mock.patch.object(feedback.FeedbackResponse.objects, 'filter', return_value=[response]),
         ):
             rows = feedback._form_recipient_rows(form)
-        learner_fields.assert_called_once_with('id', 'username', 'email', 'programme')
+        learner_fields.assert_called_once_with('id', 'username', 'email')
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]['learnerName'], 'Synthetic Learner')
         self.assertEqual(rows[0]['email'], 'learner@example.test')
@@ -447,6 +448,7 @@ class FeedbackValidationTests(SimpleTestCase):
             mock.patch.object(feedback.FeedbackAssignment.objects, 'filter', return_value=empty_assignment_query),
             mock.patch.object(feedback.FeedbackEventRecipient.objects, 'select_related', return_value=event_query),
             mock.patch.object(feedback.EnrolmentUser.all_learners, 'only', return_value=learner_query),
+            mock.patch.object(feedback, 'with_placements', side_effect=lambda rows: rows),
             mock.patch.object(feedback.FeedbackResponse.objects, 'filter', return_value=[completed]),
         ):
             rows = feedback._form_recipient_rows(form)
@@ -563,7 +565,7 @@ class FeedbackValidationTests(SimpleTestCase):
         with (
             _patched(_account(role='staff', subject_type='staff')),
             mock.patch.object(feedback, '_forms_queryset', return_value=forms_query),
-            mock.patch.object(feedback.FeedbackResponse.objects, 'filter', side_effect=[[], []]),
+            mock.patch.object(feedback.FeedbackResponse.objects, 'filter', side_effect=[[], [], []]),
             mock.patch.object(feedback.FeedbackDeliveryRecipient.objects, 'select_related', return_value=recipient_query),
             mock.patch.object(feedback.FeedbackEventRecipient.objects, 'select_related', return_value=event_recipient_query),
             mock.patch.object(feedback.FeedbackReviewDelivery.objects, 'select_related', return_value=review_delivery_query),
@@ -611,7 +613,7 @@ class FeedbackValidationTests(SimpleTestCase):
         with (
             _patched(_account(role='learner', subject_type='learner', subject_id='61')),
             mock.patch.object(feedback, '_forms_queryset', return_value=forms_query),
-            mock.patch.object(feedback.FeedbackResponse.objects, 'filter', side_effect=[[], [], []]),
+            mock.patch.object(feedback.FeedbackResponse.objects, 'filter', side_effect=[[], [], [], []]),
             mock.patch.object(feedback.FeedbackDeliveryRecipient.objects, 'select_related', return_value=delivery_query),
             mock.patch.object(feedback.FeedbackEventRecipient.objects, 'select_related', return_value=event_recipient_query),
             mock.patch.object(feedback.FeedbackEventCampaign.objects, 'select_related', return_value=campaign_query),
@@ -626,9 +628,12 @@ class FeedbackValidationTests(SimpleTestCase):
         self.assertEqual(item['formType'], 'post_event')
         self.assertEqual(item['moduleName'], '')
         self.assertEqual(item['sessionTitle'], 'Leadership Day')
-        self.assertEqual(
-            event_recipient_query.filter.call_args.kwargs['invite_status__in'],
-            ['pending', 'sent'],
+        event_recipient_query.filter.assert_any_call(
+            enrolment_id='61', revoked_at__isnull=True,
+            invite_status__in=['pending', 'sent'],
+            event__feedback_campaigns__status='open',
+            event__feedback_campaigns__form__status='published',
+            event__feedback_campaigns__form__form_type='post_event',
         )
 
     def test_staff_feedback_preview_cannot_submit_for_the_learner(self):

@@ -13,21 +13,18 @@ from django.utils.html import strip_tags
 SECTION_KEY = 'lms-skills-radar'
 PURPOSE = 'skills_radar'
 
-# The agreed five-point review scale, used only when Aptem supplied no
-# questions. Imported five/eight-point scales and saved answers stay intact.
+# New assessments use the same nine levels as enrolment's COMPETENCE_LEVELS.
+# Previously assessed questions keep their frozen scale and saved answers.
 PROGRAMME_LEVELS = [
     {'value': '1', 'label': 'Never — I have no experience and need training.'},
     {'value': '2', 'label': 'Rarely — I have some basic experience but still need training.'},
-    {'value': '3', 'label': 'Sometimes — I have limited experience and need further training.'},
-    {'value': '4', 'label': 'Often — I am confident in my ability but would benefit from further training to be fully competent.'},
-    {'value': '5', 'label': 'Always — I do not need any training as I am fully competent and can evidence my abilities.'},
-]
-PROGRAMME_KNOWLEDGE_LEVELS = [
-    {'value': '1', 'label': 'No understanding — I have no knowledge and need training.'},
-    {'value': '2', 'label': 'Slight understanding — I have some basic knowledge but still need training.'},
-    {'value': '3', 'label': 'Moderate understanding — I have limited knowledge and need further training.'},
-    {'value': '4', 'label': 'Strong understanding — I am confident in my understanding but would benefit from further training to be fully competent.'},
-    {'value': '5', 'label': 'Significant understanding — I do not need any training as I am fully competent and can evidence my understanding.'},
+    {'value': '3', 'label': 'Occasionally — I can support simple tasks but still need training and close supervision.'},
+    {'value': '4', 'label': 'Frequently — I can perform routine tasks with occasional support; additional training would improve consistency.'},
+    {'value': '5', 'label': 'Consistently — I am confident in my ability but would benefit from further training to be fully competent.'},
+    {'value': '6', 'label': 'Proficient — I work independently on typical tasks; targeted training would enhance advanced competence.'},
+    {'value': '7', 'label': 'Expert — I coach others, solve complex problems, and drive improvements with minimal oversight.'},
+    {'value': '8', 'label': 'Mastery — I do not need any training as I am fully competent and can evidence my abilities.'},
+    {'value': '9', 'label': 'Champion — I set the standard in this area: I am recognised as a role model, train others and lead improvements across the organisation.'},
 ]
 
 
@@ -183,17 +180,18 @@ def build_section(fields, captured_at):
                                      'value': value, 'at': str(assessment.get('completedDate') or '')})
             common = {'questionId': question_id, 'standardId': standard_id,
                       'standard': _text(standard.get('name')), 'question': _text(item.get('name')),
-                      'levels': [levels[n] for n in sorted(levels)], 'capturedAt': captured_at,
+                      'levels': deepcopy(PROGRAMME_LEVELS), 'capturedAt': captured_at,
                       'baselineScope': 'current_learner_competency_report'}
             for kind, role, label in (('learner', 'participant', 'Learner assessment'),
                                       ('coach', 'advisor', 'Coach assessment'), ('goal', 'advisor', 'Goal')):
                 generated.append({'key': f'{SECTION_KEY}:{question_id}:{kind}',
                     'name': f'radar_{len(generated)}', 'title': f"{common['question']} — {label}",
                     'aptemType': 5, 'order': len(generated), 'mandatory': False,
-                    'options': [str(n) for n in sorted(levels)],
+                    'options': [level['value'] for level in PROGRAMME_LEVELS],
                     'respondentRoles': ['participant'] if role == 'participant' else [],
                     'skillsRadar': {**common, 'kind': kind, 'role': role,
-                                    **({'baseline': baseline} if kind == 'coach' else {})}})
+                                    **({'baseline': baseline, 'baselineLevels': [levels[n] for n in sorted(levels)]}
+                                       if kind == 'coach' else {})}})
     if generated:
         result['fields'] = generated
     else:
@@ -218,8 +216,7 @@ def build_programme_section(source, levels=None):
             raise ValueError('The programme KSB source exceeds the supported question count.')
         question_id = standard_id + ':' + code
         question = f'{code}: {description}'
-        item_levels = levels if levels is not None else (
-            PROGRAMME_KNOWLEDGE_LEVELS if code.startswith('K') else PROGRAMME_LEVELS)
+        item_levels = levels if levels is not None else PROGRAMME_LEVELS
         for kind, role, label in (('learner', 'participant', 'Learner assessment'),
                                   ('coach', 'advisor', 'Coach assessment'), ('goal', 'advisor', 'Goal')):
             generated.append({'key': f'{SECTION_KEY}:{question_id}:{kind}',
@@ -237,30 +234,31 @@ def build_programme_section(source, levels=None):
     return section
 
 
-def _refresh_unanswered_knowledge_labels(snapshot, answers, answer_audit):
-    """Correct the initial generic fallback labels only before assessment.
+def _refresh_unanswered_scales(snapshot, answers, answer_audit):
+    """Apply the current scale only to questions with no recorded assessments.
 
-    Never reinterpret a saved/cleared assessment, imported scale, custom scale,
-    question definition or numeric score. Only the editable sync caller supplies
-    answers; frozen/participant reads continue using their stored definitions.
+    Keep each learner/coach/goal trio on one scale. Any saved answer or audit
+    history freezes the entire trio, including cleared and carried assessments.
+    Only the existing editable sync caller supplies answers; signed snapshots
+    and participant reads never reach this upgrade. No additional data reads.
     """
     fields = [field for section in snapshot.get('sections') or [] if is_radar_section(section)
               for field in section.get('fields') or []]
     groups = {}
     for field in fields:
         metadata = field.get('skillsRadar') or {}
-        if metadata.get('origin') == 'programme_ksb':
+        if metadata:
             groups.setdefault(metadata.get('questionId'), []).append(field)
     changed_keys = set()
     for group in groups.values():
         if (len(group) != 3 or
                 {field['skillsRadar'].get('kind') for field in group} != {'learner', 'coach', 'goal'}):
             continue
-        if any(answers.get(field['key']) not in (None, '') or answer_audit.get(field['key']) for field in group):
+        if any(answers.get(field['key']) not in (None, '') or answer_audit.get(field['key'])
+               or field['skillsRadar'].get('carriedAnswer') not in (None, '') for field in group):
             continue
-        if all(str(field['skillsRadar'].get('code', '')).startswith('K')
-               and field['skillsRadar'].get('levels') == PROGRAMME_LEVELS
-               and field.get('options') == ['1', '2', '3', '4', '5'] for field in group):
+        if any(field['skillsRadar'].get('levels') != PROGRAMME_LEVELS
+               or field.get('options') != [level['value'] for level in PROGRAMME_LEVELS] for field in group):
             changed_keys.update(field['key'] for field in group)
     if not changed_keys:
         return snapshot
@@ -268,7 +266,11 @@ def _refresh_unanswered_knowledge_labels(snapshot, answers, answer_audit):
     for section in result['sections']:
         for field in section.get('fields') or []:
             if field['key'] in changed_keys:
-                field['skillsRadar']['levels'] = deepcopy(PROGRAMME_KNOWLEDGE_LEVELS)
+                metadata = field['skillsRadar']
+                if metadata.get('baseline') and 'baselineLevels' not in metadata:
+                    metadata['baselineLevels'] = deepcopy(metadata.get('levels') or [])
+                metadata['levels'] = deepcopy(PROGRAMME_LEVELS)
+                field['options'] = [level['value'] for level in PROGRAMME_LEVELS]
     return result
 
 
@@ -278,7 +280,7 @@ def expand_snapshot(snapshot, learner_id, *, answers=None, answer_audit=None):
     if not any(is_radar_section(s) for s in snapshot.get('sections') or []):
         return snapshot
     if any(f.get('skillsRadar') for s in snapshot['sections'] if is_radar_section(s) for f in s['fields']):
-        return (_refresh_unanswered_knowledge_labels(snapshot, answers, answer_audit or {})
+        return (_refresh_unanswered_scales(snapshot, answers, answer_audit or {})
                 if answers is not None else snapshot)
     fields, captured = read_source(learner_id)
     try:

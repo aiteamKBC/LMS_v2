@@ -44,44 +44,25 @@ def build_programme_list(
     visibility,
     *,
     force=False,
-    authoring_modules_as_training_rows,
     authoring_programme_structure_counts,
-    build_curriculum_payload_from_rows,
     build_programmes,
     curriculum_read_scope,
-    enrich_modules_with_authoring,
-    enrich_programmes_with_module_counts,
-    get_curriculum_rows,
-    is_operational_training_row,
     programme_list_learner_counts,
-    programme_list_needs_module_enrichment,
     programme_list_sources
 ):
+    """The Programmes page list: one card per curriculum.programmes row.
+
+    Counts come from the authoring tables and learners from Learner.learners,
+    all by programme_id. There is no second path: the overview rebuild this used
+    to fall back to built "module-only" cards from module programme names, which
+    on the normalised schema can only invent cards, never find a real one (every
+    module, group and cohort carries a programme_id foreign key).
+    """
     with curriculum_read_scope():
         source = programme_list_sources()
-        training = authoring_modules_as_training_rows(
-            module_rows=source['modules'], group_rows=source['groups'], cohort_rows=source['cohorts'],
-        )
-        if visibility != 'all':
-            training = [row for row in training if is_operational_training_row(row)]
-        counts = authoring_programme_structure_counts(source=source)
-        programmes = build_programmes(
-            training, source['program_configs'], [], include_config_only=visibility == 'all',
-            only_stats_for_ids=frozenset(), structure_counts=counts,
+        return build_programmes(
+            source['program_configs'], include_config_only=visibility == 'all',
+            only_stats_for_ids=frozenset(),
+            structure_counts=authoring_programme_structure_counts(source=source),
             learner_counts=programme_list_learner_counts(source),
-        )
-        if not programme_list_needs_module_enrichment(
-            programmes, source, counts, include_archived=visibility == 'all',
-        ):
-            return programmes
-        # Keep the established response for legacy and module-only programmes.
-        # This fallback is cached as the same list, never as a partial overview.
-        overview = build_curriculum_payload_from_rows(
-            get_curriculum_rows(compact=True), visibility, compact=True, programme_list=True,
-        )
-        modules = enrich_modules_with_authoring(
-            overview['modules'], include_programme_deleted=visibility == 'all', include_content=False,
-        )
-        return enrich_programmes_with_module_counts(
-            overview['programmes'], modules, modules_enriched=True, include_archived=visibility == 'all',
         )

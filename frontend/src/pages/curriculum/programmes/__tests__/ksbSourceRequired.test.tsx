@@ -5,7 +5,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import type { CurriculumProgramme } from '@/lib/curriculumApi';
-import { fetchCurriculumKsbSets, fetchCurriculumKsbSetSummaries, fetchCurriculumStandards } from '@/lib/curriculumApi';
+import { fetchCurriculumKsbSets, fetchCurriculumStandards } from '@/lib/curriculumApi';
 
 /**
  * A programme with no usable KSB source is unfinished work, not a programme with
@@ -88,7 +88,6 @@ vi.mock('@/lib/curriculumApi', async importOriginal => ({
   createCurriculumProgramme: (...args: unknown[]) => createCurriculumProgramme(...(args as [])),
   updateCurriculumProgramme: (...args: unknown[]) => updateCurriculumProgramme(...(args as [])),
   fetchCurriculumKsbSets: vi.fn(async () => []),
-  fetchCurriculumKsbSetSummaries: vi.fn(async () => []),
   fetchCurriculumProgrammeKsbStats: vi.fn(async () => ({})),
   fetchCurriculumStandards: vi.fn(async () => standards),
   fetchCurriculumModules: vi.fn(async () => []),
@@ -120,7 +119,6 @@ describe('Programmes page — a programme with no usable KSB source', { timeout:
     createCurriculumProgramme.mockClear();
     updateCurriculumProgramme.mockClear();
     vi.mocked(fetchCurriculumKsbSets).mockClear();
-    vi.mocked(fetchCurriculumKsbSetSummaries).mockClear();
     vi.mocked(fetchCurriculumStandards).mockClear();
   });
 
@@ -143,7 +141,6 @@ describe('Programmes page — a programme with no usable KSB source', { timeout:
     await renderProgrammes();
     await screen.findByRole('button', { name: 'View KSBs for Project controls professional' });
     expect(fetchCurriculumStandards).toHaveBeenCalledTimes(1);
-    expect(fetchCurriculumKsbSetSummaries).not.toHaveBeenCalled();
     expect(fetchCurriculumKsbSets).not.toHaveBeenCalled();
   });
 

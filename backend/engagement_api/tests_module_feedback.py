@@ -118,6 +118,7 @@ class ModuleDeliveryTests(SimpleTestCase):
         }
         self.forms = [self.form(1, 'mid_module'), self.form(2, 'end_module')]
         self.forms_query = mock.Mock()
+        self.forms_query.filter.return_value.only.return_value = self.forms_query.filter.return_value
         self.forms_query.filter.return_value.order_by.return_value = self.forms
         self.delivery_manager = mock.Mock()
         self.recipient_manager = mock.MagicMock()
@@ -126,22 +127,26 @@ class ModuleDeliveryTests(SimpleTestCase):
         self.recipients = {}
         recipient_query = self.recipient_manager.filter.return_value
         self.recipient_manager.filter.side_effect = lambda **kw: (
-            list(self.recipients.values()) if 'delivery_id__in' in kw else recipient_query
+            SimpleNamespace(only=lambda *fields: list(self.recipients.values()))
+            if 'delivery_id__in' in kw else recipient_query
         )
-        self.delivery_manager.select_related.return_value.filter.side_effect = lambda **kw: list(self.deliveries.values())
+        self.delivery_manager.select_related.return_value.filter.side_effect = lambda **kw: SimpleNamespace(
+            only=lambda *fields: list(self.deliveries.values()))
 
         def create_delivery(*, occurrence_key, defaults):
             created = occurrence_key not in self.deliveries
             if created:
                 self.deliveries[occurrence_key] = SimpleNamespace(
-                    id=len(self.deliveries) + 1, occurrence_key=occurrence_key, status='open', **defaults)
+                    id=len(self.deliveries) + 1, form_id=defaults['form'].id,
+                    occurrence_key=occurrence_key, status='open', **defaults)
             return self.deliveries[occurrence_key], created
 
         def create_recipient(*, delivery, enrolment_id, defaults):
             key = (delivery.id, enrolment_id)
             created = key not in self.recipients
             if created:
-                self.recipients[key] = SimpleNamespace(delivery_id=delivery.id, enrolment_id=enrolment_id,
+                self.recipients[key] = SimpleNamespace(pk=len(self.recipients) + 1,
+                                                       delivery_id=delivery.id, enrolment_id=enrolment_id,
                                                        revoked_at=None, save=mock.Mock(), **defaults)
             return self.recipients[key], created
 
@@ -155,6 +160,7 @@ class ModuleDeliveryTests(SimpleTestCase):
             mock.patch.object(modules, 'active_modules', side_effect=lambda: [self.module]),
             mock.patch.object(modules, 'module_memberships', return_value={'7': {'M1'}}),
             mock.patch.object(modules.EnrolmentUser.all_learners, 'filter', return_value=learner_query),
+            mock.patch.object(modules, 'with_placements', side_effect=lambda rows: rows),
             mock.patch.object(modules, 'FeedbackDelivery', SimpleNamespace(objects=self.delivery_manager)),
             mock.patch.object(modules, 'FeedbackDeliveryRecipient', SimpleNamespace(objects=self.recipient_manager)),
             mock.patch.object(modules.FeedbackResponse.objects, 'filter',

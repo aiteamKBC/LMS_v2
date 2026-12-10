@@ -294,7 +294,8 @@ class AuthoredSourceOnlyTests(SimpleTestCase):
     def test_training_count_cannot_fill_an_empty_or_missing_authored_module(self):
         from unittest.mock import patch
         for modules in ([], [{'module_catalogue_id': 'MOD-1', 'sessions_number': 99}]):
-            with composition_fixture(views, 'authoring_session_links_by_catalogue', return_value={}):
+            with composition_fixture(views, 'authoring_session_links_by_catalogue', return_value={}), \
+                    patch('curriculum_api.catalogue.infrastructure.session_calendar_composition.hydrate_module_calendars', side_effect=list):
                 self.assertEqual(views.curriculum_sessions_from_rows({},
                     [{'id': 'legacy', 'sessions_number': 99}], modules, [], [], []), [])
 
@@ -302,7 +303,8 @@ class AuthoredSourceOnlyTests(SimpleTestCase):
         from unittest.mock import patch
         module = {'module_catalogue_id': 'MOD-1'}
         links = {'MOD-1': [{'date': '2028-01-03', 'componentId': 'COMP-1'}]}
-        with composition_fixture(views, 'authoring_session_links_by_catalogue', return_value=links):
+        with composition_fixture(views, 'authoring_session_links_by_catalogue', return_value=links), \
+                patch('curriculum_api.catalogue.infrastructure.session_calendar_composition.hydrate_module_calendars', side_effect=list):
             result = views.curriculum_sessions_from_rows({}, [{'sessions_number': 99}], [module], [], [], [])
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]['componentId'], 'COMP-1')

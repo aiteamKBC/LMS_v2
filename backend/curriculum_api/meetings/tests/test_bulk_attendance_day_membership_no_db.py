@@ -39,7 +39,7 @@ class Values(list):
 
 class DayMembershipTests(unittest.TestCase):
     def test_local_midnight_and_dst_boundaries_include_saved_unmarked_rows(self):
-        source = (Path(__file__).parents[2] / 'bulk_attendance_live_register.py')
+        source = (Path(__file__).parents[2] / 'attendance' / 'infrastructure' / 'bulk_attendance_live_register.py')
         tree = ast.parse(source.read_text(encoding='utf-8'))
         function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
                         and node.name == 'read_live_day_learner_ids')

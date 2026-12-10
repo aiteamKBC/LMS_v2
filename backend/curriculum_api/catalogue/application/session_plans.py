@@ -13,6 +13,7 @@ from curriculum_api.catalogue.domain.values import parse_date as _default_parse_
 from curriculum_api.catalogue.domain.values import parse_int as _default_parse_int
 from curriculum_api.catalogue.domain.values import parse_json_value as _default_parse_json_value
 from curriculum_api.weekly_schedule import module_week_boundary_mode
+from curriculum_api.catalogue.domain.holiday_identity import holiday_row_source
 
 
 def holiday_details_by_date(
@@ -81,6 +82,10 @@ def module_delivery_session_plan(
     if any(item.get('_calendarError') for item in (holidays or [])):
         raise_calendar_unavailable(next(item['_calendarError'] for item in holidays if item.get('_calendarError')))
     applied_holidays = [*(holidays or []), *(own_holidays if isinstance(own_holidays, list) else [])]
+    # Stored closure history must not continue affecting delivery through the
+    # old session_holidays override after the official-only policy is applied.
+    applied_holidays = [item for item in applied_holidays if isinstance(item, dict)
+                        and holiday_row_source(item) in {'gov.uk', 'calendarific'}]
     from curriculum_api.live_holiday_policy import with_closed_weeks
 
     def finish_plan(plan):
@@ -95,7 +100,7 @@ def module_delivery_session_plan(
         return apply_session_overrides(result, module)
 
     if calendar_weeks:
-        from curriculum_api.study_weeks import build_study_week_plan
+        from curriculum_api.catalogue.domain.study_weeks import build_study_week_plan
         if not start or week_count <= 0:
             return {'sessions': [], 'slots': [], 'weeks': [], 'skippedHolidays': [], 'finalEndDate': '', 'warnings': ['Set the module start date and study weeks.']}
         plan = build_study_week_plan(start, week_count, parse_delivery_days(delivery_days),

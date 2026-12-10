@@ -78,6 +78,7 @@ from coach_api.validation import (
     validation_error_response,
 )
 from coach_api.feedback_format import feedback_plain_text, sanitize_feedback
+from config.retry import retry_call
 from config.observability import metric_event
 from login.permissions import require_access
 from learner_api.evidence_storage import (
@@ -134,6 +135,7 @@ from learner_api.attendance import (
     fetch_recent_kbc_attendance_rows,
 )
 from learner_api.review_history import REVIEW_TYPES, _sections_by_review, _serialize_review
+from learner_api.aptem_review_visibility import ABSENT, UNKNOWN, confirmed_absent_sql, modern_review_state
 from learner_api.teams_attendance import fetch_verified_teams_attendance_rows
 from curriculum_api.views import (
     slugify as curriculum_slugify,
@@ -1040,25 +1042,22 @@ def _fetch_microsoft_graph_token(settings: dict, cache_key: str) -> str:
         headers={"Content-Type": "application/x-www-form-urlencoded"},
         method="POST",
     )
-    # Transient DNS/network blips otherwise fail a booking outright and leave the
-    # learner holding a slot nobody was told about, so retry the connection a
-    # couple of times. HTTP errors are real rejections -- never retried.
-    last_url_error: Exception | None = None
-    for attempt in range(3):
-        try:
-            with urllib_request.urlopen(request, timeout=20) as response:
-                data = json.loads(response.read().decode("utf-8"))
-            last_url_error = None
-            break
-        except urllib_error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="ignore")
-            raise RuntimeError(f"Microsoft token request failed: {exc.code} {detail}") from exc
-        except urllib_error.URLError as exc:
-            last_url_error = exc
-            if attempt < 2:
-                _sleep(1 + attempt)
-    if last_url_error is not None:
-        raise RuntimeError(f"Microsoft token request failed: {last_url_error}") from last_url_error
+    # Transient DNS/network blips and Microsoft 429/5xx otherwise fail a booking
+    # outright and leave the learner holding a slot nobody was told about, so
+    # the token request is retried under the shared rule (config/retry.py:
+    # 3 tries, backoff with jitter). Other HTTP errors are real rejections --
+    # never retried. Asking for a token twice is harmless.
+    def _request_token():
+        with urllib_request.urlopen(request, timeout=20) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    try:
+        data = retry_call(_request_token, base_delay=1.0, sleep=_sleep, name="Microsoft token request")
+    except urllib_error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="ignore")
+        raise RuntimeError(f"Microsoft token request failed: {exc.code} {detail}") from exc
+    except urllib_error.URLError as exc:
+        raise RuntimeError(f"Microsoft token request failed: {exc}") from exc
 
     access_token = data.get("access_token")
     if not access_token:
@@ -2040,6 +2039,58 @@ def fetch_all_learner_profiles(programme: str | None = None, cohort: str | None 
     queryset = queryset.order_by("full_name", "id")
 
     return [row for row in queryset if clean_text(row.username)]
+
+
+def _all_learner_profile_prefetches(learner_alias) -> list[str]:
+    prefetches = [
+        "ksb_assignment__profile_version__definitions",
+        "plan_modules__weeks__components",
+        "progress_entries__ksb_links",
+        "progress_entries__quiz_answers__correct_answers",
+        "progress_entries__quiz_answers__chosen_answers",
+    ]
+    if learner_ksbs_relation_exists(learner_alias):
+        prefetches.insert(0, "assigned_ksbs")
+    if learner_activity_events_relation_exists(learner_alias):
+        prefetches.append("activity_events")
+    return prefetches
+
+
+def all_learner_profile_keys(programme: str | None = None, cohort: str | None = None) -> list[tuple[int, int]]:
+    """(profile id, enrolment id) of exactly the learners
+    `fetch_all_learner_profiles` returns, in the same order, without loading
+    the profiles or anything they prefetch."""
+    queryset = LearnerProfile.objects.exclude(enrolment_id__isnull=True)
+    if programme:
+        queryset = queryset.filter(programme__iexact=programme)
+    if cohort:
+        queryset = queryset.filter(cohort__iexact=cohort)
+    queryset = queryset.order_by("full_name", "id")
+    return [
+        (int(profile_id), enrolment_id)
+        for profile_id, enrolment_id, full_name in queryset.values_list("id", "enrolment_id", "full_name")
+        if clean_text(full_name)  # LearnerProfile.username is full_name
+    ]
+
+
+def iter_learner_profile_batches(profile_ids: list[int], batch_size: int = 200):
+    """The profiles for `profile_ids`, prefetched like `fetch_all_learner_profiles`,
+    in batches of `batch_size`, in the given order. Only one batch (its
+    progress history, plan and KSBs) is in memory at a time, so a whole-roster
+    read no longer holds every learner's history at once (C8, Dec 2026)."""
+    learner_alias = get_learner_db_alias()
+    prefetches = _all_learner_profile_prefetches(learner_alias)
+    batch_size = max(1, int(batch_size))
+    for start in range(0, len(profile_ids), batch_size):
+        chunk = profile_ids[start:start + batch_size]
+        rows_by_id = {
+            int(row.id): row
+            for row in LearnerProfile.objects.filter(id__in=chunk).prefetch_related(*prefetches)
+        }
+        yield [
+            rows_by_id[profile_id] for profile_id in chunk
+            if profile_id in rows_by_id and clean_text(rows_by_id[profile_id].username)
+        ]
 
 
 def fetch_caseload_dashboard_profiles(owner_email: str) -> list[LearnerProfile]:
@@ -5925,6 +5976,7 @@ def public_graph_sync_warning(raw_message: str | None) -> str:
     if message in {
         TEAMS_SYNC_PERMISSION_MESSAGE, TEAMS_SYNC_NOT_CONFIGURED_MESSAGE,
         TEAMS_SYNC_TEMPORARY_MESSAGE, TEAMS_SYNC_LINK_MISSING_MESSAGE,
+        PROGRESS_REVIEW_REFRESH_WARNING,
     }:
         return message
     lowered = message.casefold()
@@ -6469,6 +6521,13 @@ def overlay_calendar_record(base_event: dict, record: CoachCalendarEvent | None,
 
     if record and record.scheduled_date:
         display_date = record.scheduled_date
+    elif (aptem_review and base_event.get("source") == "mcr"
+          and clean_text(base_event.get("status")) in {
+              CoachCalendarEvent.STATUS_SCHEDULED, CoachCalendarEvent.STATUS_IN_PROGRESS
+          }):
+        display_date = parse_date_value(base_event.get("scheduledDate")) or target_date
+        if isinstance(display_date, datetime):
+            display_date = display_date.date()
     else:
         display_date = target_date
 
@@ -6593,9 +6652,13 @@ def build_graph_event_payload(record: CoachCalendarEvent, base_event: dict) -> d
         ("Duration", duration_label),
     ]
     if source in LEARNER_BOOKED_EVENT_TYPES:
-        # Learner-booked copy: lead with who picked the slot and when, while the
-        # Graph event itself still belongs to the coach/owner mailbox.
-        intro = f"{learner_name} has booked this session for {scheduled_date_label} at {scheduled_time_label}."
+        # The coach can also create Support bookings; their invitation must not
+        # claim that the learner picked the slot. The organizer remains the coach.
+        intro = (
+            f"{coach_name} has scheduled this session for {scheduled_date_label} at {scheduled_time_label}."
+            if source == "student-support" and base_event.get("_bookingInitiator") == "coach"
+            else f"{learner_name} has booked this session for {scheduled_date_label} at {scheduled_time_label}."
+        )
         if learner_email:
             details.append(("Learner email", learner_email))
         if clean_text(record.notes):
@@ -6714,10 +6777,116 @@ def graph_organizer_mailbox(record: CoachCalendarEvent, base_event: dict) -> str
     return clean_email(record.owner_email) or clean_email(record.learner_email)
 
 
+# Microsoft appends the Teams join block (link, meeting ID, dial-in) to an
+# event's body below a long rule of underscores. A body PATCH replaces the whole
+# body, so that block is carried over from the live event rather than lost.
+TEAMS_BODY_DIVIDER_RE = re.compile(r"_{40,}")
+PROGRESS_REVIEW_REFRESH_WARNING = (
+    "The meeting time was updated, but its attendees and details could not be refreshed. "
+    "Try saving the booking again, or ask an admin to check Microsoft permissions."
+)
+
+
+def graph_attendee_email(attendee: dict) -> str:
+    return clean_email(((attendee or {}).get("emailAddress") or {}).get("address"))
+
+
+def merge_teams_join_block(existing_body: str, lms_body: str, join_url: str = "") -> str:
+    """The refreshed LMS card followed by Microsoft's own Teams join block."""
+    html = existing_body or ""
+    divider = TEAMS_BODY_DIVIDER_RE.search(html)
+    if divider:
+        start = html.rfind("<div", 0, divider.start())
+        start = divider.start() if start < 0 else start
+        end = html.lower().rfind("</body>")
+        return lms_body + html[start:end if end > start else len(html)]
+    if join_url:
+        return lms_body + (
+            "<p style=\"margin:16px 0 0;font-family:Segoe UI,Arial,sans-serif;font-size:14px;\">"
+            f"Join the Microsoft Teams meeting: <a href=\"{escape(join_url)}\">{escape(join_url)}</a></p>"
+        )
+    return lms_body
+
+
+def stale_employer_attendee_emails(existing_attendees: list[dict], keep_emails: set[str]) -> set[str]:
+    """Attendees who are employer profiles but no longer this learner's employer.
+
+    Only employer profiles are removed: anyone else the coach added to the
+    meeting, and the learner, coach and current employer, always stay.
+    """
+    candidates = {graph_attendee_email(attendee) for attendee in existing_attendees} - keep_emails - {""}
+    if not candidates:
+        return set()
+    query = Q()
+    for email in candidates:
+        query |= Q(email__iexact=email)
+    matches = Employer.objects.filter(query).values_list("email", flat=True)
+    return {clean_email(email) for email in matches} & candidates
+
+
+def refreshed_progress_review_fields(
+    record: CoachCalendarEvent, event_path: str, payload: dict, employer_email: str = "",
+) -> dict:
+    """Body and attendee changes that bring a rescheduled Progress Review up to date.
+
+    The time-only PATCH kept the original body and attendees, so an employer
+    who had since been replaced kept receiving the update -- with the old date
+    still printed in its details. Raises RuntimeError/TimeoutError/DatabaseError when the
+    live event or the employer list cannot be read; the caller then keeps the
+    time-only update and reports the partial result.
+    """
+    current = microsoft_graph_request("GET", f"{event_path}?$select=body,attendees")
+    if not isinstance(current, dict) or not isinstance(current.get("attendees"), list):
+        raise RuntimeError("Microsoft Graph did not return the meeting's attendees.")
+    managed = payload.get("attendees") or []
+    managed_emails = {graph_attendee_email(attendee) for attendee in managed} - {""}
+    # Remove a replaced employer only when the current one is known: a failed or
+    # empty lookup must not leave the review without any employer invited.
+    stale = stale_employer_attendee_emails(current["attendees"], managed_emails) if employer_email else set()
+    attendees = [
+        {"emailAddress": attendee.get("emailAddress"), "type": attendee.get("type") or "required"}
+        for attendee in current["attendees"]
+        if graph_attendee_email(attendee) and graph_attendee_email(attendee) not in stale
+    ]
+    present = {graph_attendee_email(attendee) for attendee in attendees}
+    attendees.extend(attendee for attendee in managed if graph_attendee_email(attendee) not in present)
+    body = merge_teams_join_block(
+        clean_text((current.get("body") or {}).get("content")),
+        payload["body"]["content"],
+        clean_text(record.meeting_link),
+    )
+    return {"attendees": attendees, "body": {"contentType": "HTML", "content": body}}
+
+
+def with_progress_review_employer(record: CoachCalendarEvent, base_event: dict) -> dict:
+    """Add the learner's current employer to a Progress Review event that lacks one.
+
+    Reviews projected from stored booking records (rather than the Curriculum
+    schedule) carry no employer fields, so their invitation went out without
+    the employer. Resolve it the same way the Curriculum path does: from the
+    learner's linked Employer, then the source row's contact columns.
+    """
+    if clean_text(base_event.get("source")).lower() != "progress-review":
+        return base_event
+    if clean_email(base_event.get("employerEmail") or base_event.get("managerEmail")):
+        return base_event
+    try:
+        learner = LearnerProfile.objects.filter(pk=record.learner_id).first()
+        attendee = learner_employer_attendee(learner, resolve_caseload_source_row(learner)) if learner else {}
+    except DatabaseError as exc:
+        logger.warning("Could not resolve the Progress Review employer for %s: %s", record.event_key, exc)
+        return base_event
+    if not attendee:
+        return base_event
+    return {**base_event, "employer": attendee["name"], "employerName": attendee["name"],
+            "employerEmail": attendee["email"]}
+
+
 def sync_calendar_event_to_graph(record: CoachCalendarEvent, base_event: dict) -> str:
     if not has_graph_credentials():
         return TEAMS_SYNC_NOT_CONFIGURED_MESSAGE
 
+    base_event = with_progress_review_employer(record, base_event)
     payload = build_graph_event_payload(record, base_event)
     organizer_mailbox = graph_organizer_mailbox(record, base_event)
     owner_key = urllib_parse.quote(organizer_mailbox, safe="")
@@ -6725,14 +6894,30 @@ def sync_calendar_event_to_graph(record: CoachCalendarEvent, base_event: dict) -
     # subject/start/end, and Microsoft keeps the same onlineMeeting for it.
     previous_event_id = clean_text(record.graph_event_id)
     previous_join_url = clean_text(record.meeting_link)
+    refresh_warning = ""
     try:
         if clean_text(record.graph_event_id):
-            # Preserve the existing Teams body and attendee list on reschedule.
-            payload = {key: payload[key] for key in ('subject', 'start', 'end')}
+            # A reschedule keeps the same event and Teams meeting. Most sessions
+            # PATCH only subject/start/end; a Progress Review also refreshes its
+            # details and attendees, so a replaced employer stops being invited
+            # and the new one is, while Microsoft's join block is kept.
+            full_payload = payload
+            payload = {key: full_payload[key] for key in ('subject', 'start', 'end')}
             event_key = urllib_parse.quote(record.graph_event_id, safe="")
+            event_path = f"users/{owner_key}/events/{event_key}"
+            if clean_text(base_event.get("source")).lower() == "progress-review":
+                try:
+                    payload.update(refreshed_progress_review_fields(
+                        record, event_path, full_payload,
+                        clean_email(base_event.get("employerEmail") or base_event.get("managerEmail")),
+                    ))
+                except (RuntimeError, TimeoutError, DatabaseError) as exc:
+                    logger.warning("Could not refresh Progress Review meeting details for %s: %s",
+                                   record.event_key, exc)
+                    refresh_warning = PROGRESS_REVIEW_REFRESH_WARNING
             response = microsoft_graph_request(
                 "PATCH",
-                f"users/{owner_key}/events/{event_key}",
+                event_path,
                 payload=payload,
             )
             if not response:
@@ -6805,7 +6990,7 @@ def sync_calendar_event_to_graph(record: CoachCalendarEvent, base_event: dict) -
                 "Coach Teams meeting created without its recording options: %s",
                 "; ".join(clean_text(warning.get("message")) for warning in option_warnings),
             )
-    return ""
+    return refresh_warning
 
 
 # Outcomes of an external Graph calendar deletion, used by
@@ -7076,6 +7261,9 @@ def normalize_meeting_summary_action(value) -> dict | None:
     }
 
 
+# The brief schema's caps, applied here rather than trusted to the model. Each
+# is a little above the limit the prompt asks for, so an answer that lands just
+# over its target is kept whole instead of ending in an ellipsis.
 BRIEF_SUMMARY_LIMITS = {
     'strengths': (2, 110),
     'developmentAreas': (2, 110),
@@ -10533,18 +10721,24 @@ def fetch_aptem_review_events(
             return [], window.contributors
     source_identities = {row.id: imported_learner_identity(row) for row in profiles_by_aptem.values()}
     query_params: list = [profile_ids]
+    monthly_types = {clean_text(value).casefold() for value in REVIEW_TYPES["monthly-coaching"]}
     # Number the complete imported plan before applying a role's display window.
     query = f"""
         SELECT lr.learner_id, lr.id, lr.aptem_review_id, lr.review_name,
                lr.review_type, lr.reviewer_name, lr.learner_name,
                lr.planned_scheduled_date, lr.completed_date, lr.status,
                jsonb_build_object(
+                   'aptem_learner_id', lr.review_data ->> 'aptem_learner_id',
                    'source_metadata', jsonb_build_object(
                        'Planned / Scheduled Date', lr.review_data #>> '{{source_metadata,Planned / Scheduled Date}}',
                        'Completed Date', lr.review_data #>> '{{source_metadata,Completed Date}}',
                        'Reviewer', lr.review_data #>> '{{source_metadata,Reviewer}}',
                        'Status', lr.review_data #>> '{{source_metadata,Status}}'
-                   )
+                   ),
+                    'aptem_modern', lr.review_data -> 'aptem_modern',
+                    'live_odata', jsonb_build_object(
+                        'PlannedDate', lr.review_data #>> '{{live_odata,PlannedDate}}'
+                    )
                ) AS review_data,
                lr.extraction_status, lr.last_error,
                (
@@ -10596,8 +10790,20 @@ def fetch_aptem_review_events(
             OR left({completed},7)=%s
             OR ({planned}<>'' AND {planned} !~ '^[0-9]{{4}}-[0-9]{{2}}-')
             OR ({completed}<>'' AND {completed} !~ '^[0-9]{{4}}-[0-9]{{2}}-')
+            OR (LOWER(BTRIM(lr.review_type)) = ANY(%s)
+                AND (
+                    TO_CHAR((lr.review_data #>> '{{live_odata,PlannedDate}}')::timestamptz
+                        AT TIME ZONE %s, 'YYYY-MM') = %s
+                    OR (LOWER(BTRIM(lr.status)) IN ('scheduled', 'in progress', 'in-progress')
+                        AND lr.review_data #>> '{{aptem_modern,current}}' = 'true'
+                        AND lr.review_data #>> '{{aptem_modern,verified}}' = 'true'
+                        AND lr.review_data #>> '{{aptem_modern,date_semantics}}' = 'source_wall_clock'
+                        AND LEFT(lr.review_data #>> '{{aptem_modern,planned_at}}', 7) = %s)
+                ))
             OR lr.id=ANY(%s) OR ('imported-review:' || lr.aptem_review_id)=ANY(%s))'''
-        query_params.extend([projection_month, projection_month, projection_review_ids or [], projection_event_keys or []])
+        query_params.extend([projection_month, projection_month, sorted(monthly_types), settings.TIME_ZONE,
+                             projection_month, projection_month,
+                             projection_review_ids or [], projection_event_keys or []])
         query += ' ORDER BY' + ordering
     connection = connections[get_learner_db_alias()]
     with connection.cursor() as cursor:
@@ -10605,10 +10811,10 @@ def fetch_aptem_review_events(
         columns = [column[0] for column in cursor.description]
         rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
 
-    monthly_types = {clean_text(value).casefold() for value in REVIEW_TYPES["monthly-coaching"]}
     events: list[dict] = []
     contributing_profiles: set[int] = set()
     seen_review_ids: set[str] = set()
+    unknown_visibility = 0
     for row in rows:
         try:
             profile_id = int(row.get("learner_id"))
@@ -10626,17 +10832,28 @@ def fetch_aptem_review_events(
         # Learner.reviews.learner_id -> profile -> effective Aptem bridge.
         if source_learner_id and source_learner_id != str(effective_aptem_id):
             continue
+        visibility = modern_review_state(row)
+        if visibility == ABSENT:
+            continue
+        if visibility == UNKNOWN:
+            unknown_visibility += 1
         review = _serialize_review(row, {})
+        review_type = clean_text(review.get("type"))
+        event_type = "mcr" if review_type.casefold() in monthly_types else "progress-review"
         planned_date = parse_schedule_date(review.get("plannedDate"))
         completed_date = parse_schedule_date(review.get("completedDate"))
-        display_date = completed_date or planned_date
+        source_status = clean_text(review.get("status"))
+        source_scheduled = event_type == "mcr" and source_status in {
+            CoachCalendarEvent.STATUS_SCHEDULED, CoachCalendarEvent.STATUS_IN_PROGRESS
+        } and completed_date is None and review.get("aptemDateVerified") is True
+        target_date = (parse_schedule_date(review.get("targetDate")) if event_type == "mcr" else None)
+        target_date = target_date or planned_date or completed_date
+        display_date = completed_date or (planned_date if source_scheduled else target_date)
         if display_date is None:
             continue
         seen_review_ids.add(aptem_review_id)
         contributing_profiles.add(profile_id)
-        review_type = clean_text(review.get("type"))
-        event_type = "mcr" if review_type.casefold() in monthly_types else "progress-review"
-        status = clean_text(review.get("status"))
+        status = source_status
         if completed_date is not None:
             status = CoachCalendarEvent.STATUS_COMPLETED
         if status not in {
@@ -10650,15 +10867,20 @@ def fetch_aptem_review_events(
             "pending",
         }:
             status = CoachCalendarEvent.STATUS_NOT_SCHEDULED
+        has_source_appointment = event_type != "mcr" or source_scheduled or status in {
+            CoachCalendarEvent.STATUS_COMPLETED, CoachCalendarEvent.STATUS_AWAITING_SIGNATURE,
+            CoachCalendarEvent.STATUS_CANCELLED,
+        }
         event_key = f"imported-review:{aptem_review_id}"
-        target_date = planned_date or completed_date
         planned_time = clean_text(review.get("plannedTime"))
+        raw_planned = target_date if event_type == "mcr" else planned_date
         start_hour = 9
         if planned_time and re.match(r"^\d{2}:\d{2}$", planned_time):
             hour, minute = (int(part) for part in planned_time.split(":"))
             start_hour = hour + (minute / 60)
         events.append({
             **imported_identity(review, profile_id),
+            "sourcePlannedDate": target_date.isoformat() if event_type == "mcr" else review.get("plannedDate"),
             "eventKey": event_key,
             "id": event_key,
             "ownerEmail": owner_email,
@@ -10696,17 +10918,19 @@ def fetch_aptem_review_events(
             "priority": generated_event_priority(status, target_date, display_date),
             "status": status,
             "sourceStatus": review.get("status"),
-            "rawPlanned": planned_date.isoformat() if planned_date else None,
+            "rawPlanned": raw_planned.isoformat() if raw_planned else None,
             "rawStatus": clean_text(row.get("status")),
             "notes": f"Reviewer: {clean_text(review.get('reviewerName'))}" if clean_text(review.get("reviewerName")) else "",
-            "scheduledDate": planned_date.isoformat() if planned_date else None,
-            "scheduledTime": planned_time or None,
+            "scheduledDate": planned_date.isoformat() if planned_date and has_source_appointment else None,
+            "scheduledTime": (planned_time or None) if has_source_appointment else None,
             "meetingProvider": "",
             "meetingLink": "",
             "graphWebLink": "",
             "platform": "--",
             "location": "--",
         })
+    if unknown_visibility:
+        logger.info("aptem_modern_visibility_unknown source=calendar count=%s", unknown_visibility)
     numbered = number_imported_events(events)
     if window is not None:
         for event in numbered:
@@ -11959,6 +12183,8 @@ def coach_timetable_schedule_event(request):
             owner_name=owner_name,
             learner=learner_map.get(catchup_record.learner_id),
         )
+        if catchup_record.event_type == "student-support":
+            base_event["_bookingInitiator"] = "coach"
         catchup_record, warning, _attempted = synchronize_reserved_calendar_event(
             catchup_record.pk, base_event
         )
@@ -12337,7 +12563,7 @@ def coach_timetable_book_event(request):
             )
         try:
             replay, warning, _attempted = synchronize_reserved_calendar_event(
-                replay.pk, build_booked_calendar_event(replay)
+                replay.pk, {**build_booked_calendar_event(replay), "_bookingInitiator": "coach"}
             )
         except Exception:
             logger.exception(
@@ -12417,7 +12643,7 @@ def coach_timetable_book_event(request):
         )
         record, warning, attempted = synchronize_reserved_calendar_event(
             record.pk,
-            build_booked_calendar_event(record),
+            {**build_booked_calendar_event(record), "_bookingInitiator": "coach"},
         )
     except LearnerCalendarConflict as exc:
         return coach_error(
@@ -12857,6 +13083,8 @@ def dashboard_review_history(
     rows,
     *,
     aptem_by_profile: dict[int, int] | None = None,
+    current_only: bool = False,
+    absent_only: bool = False,
 ) -> dict[int, dict]:
     """Read imported Aptem reviews for the dashboard caseload in one query.
 
@@ -12871,13 +13099,15 @@ def dashboard_review_history(
 
     profile_ids = sorted(aptem_by_profile)
     placeholders = ", ".join(["%s"] * len(profile_ids))
+    absent_condition = f"AND COALESCE({confirmed_absent_sql('reviews')}, FALSE)" if absent_only else ""
     query = f"""
         SELECT learner_id, id, aptem_review_id, review_name, review_type,
                reviewer_name, learner_name, planned_scheduled_date,
                completed_date, status, review_data, extraction_status, last_error
-        FROM "Learner".reviews
+        FROM "Learner".reviews reviews
         WHERE learner_id IN ({placeholders})
           AND NULLIF(BTRIM(review_type), '') IS NOT NULL
+          {absent_condition}
         ORDER BY COALESCE(completed_date, planned_scheduled_date) DESC NULLS LAST,
                  id DESC
     """
@@ -12907,6 +13137,7 @@ def dashboard_review_history(
         }
         for profile_id in profile_ids
     }
+    unknown_visibility = 0
     for row in raw_rows:
         try:
             profile_id = int(row.get("learner_id"))
@@ -12915,6 +13146,12 @@ def dashboard_review_history(
         learner_history = grouped.get(profile_id)
         if learner_history is None:
             continue
+        if current_only:
+            visibility = modern_review_state(row)
+            if visibility == ABSENT:
+                continue
+            if visibility == UNKNOWN:
+                unknown_visibility += 1
 
         review = _serialize_review(row, {})
         category = (
@@ -12924,6 +13161,8 @@ def dashboard_review_history(
         )
         learner_history[category].append(review)
 
+    if unknown_visibility:
+        logger.info("aptem_modern_visibility_unknown source=coach_dashboard count=%s", unknown_visibility)
     return {
         profile_id: history
         for profile_id, history in grouped.items()
@@ -13067,7 +13306,7 @@ def coach_imported_review_history(request):
     owner_email = authenticated_coach_email(request)
     try:
         rows = fetch_caseload_dashboard_profiles(owner_email)
-        history = dashboard_review_history(rows)
+        history = dashboard_review_history(rows, absent_only=request.GET.get("visibility") == "absent")
     except Exception:
         logger.exception("coach_imported_review_history_failed coach_account_id=%s", owner_email)
         return coach_error(
@@ -13635,8 +13874,9 @@ def coach_performance_metrics_by_coach(
               FROM learner_profiles AS profiles
               JOIN "Learner".reviews AS reviews
                 ON reviews.learner_id = profiles.profile_id
-             WHERE lower(trim(reviews.review_type)) = ANY(%s)
-                OR lower(trim(reviews.review_type)) = ANY(%s)
+             WHERE (lower(trim(reviews.review_type)) = ANY(%s)
+                OR lower(trim(reviews.review_type)) = ANY(%s))
+               AND NOT COALESCE({confirmed_absent_sql('reviews')}, FALSE)
         ), review_metrics AS (
             SELECT email,
                    count(*) FILTER (WHERE is_completed)::int AS completed_reviews,
@@ -14276,7 +14516,7 @@ def coach_caseload(request):
             enrichments["latest"] = caseload_latest_learning_activities
         else:
             enrichments["ksb"] = caseload_evidenced_ksb_counts
-            enrichments["reviews"] = dashboard_review_history
+            enrichments["reviews"] = lambda selected: dashboard_review_history(selected, current_only=True)
         with ThreadPoolExecutor(max_workers=min(4, len(enrichments))) as pool:
             futures = {
                 name: pool.submit(run_optional, reader)
@@ -16022,6 +16262,7 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
     # Keep completed LMS forms and their archived correction cycles accessible.
     # Source-only history and drafts without LMS completion remain historical.
     historical_completed = source_completed and not has_lms_completion_history(saved_instance)
+    archived_source_only = review.get("modernVisibility") == ABSENT and not saved_instance
     migrated_form = not historical_completed and isinstance(snapshot, dict) and bool(snapshot.get("sections"))
     if migrated_form and not getattr(saved_instance, "source_review_id", None):
         return None
@@ -16045,7 +16286,8 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
         getattr(learner, "programme_id", None), getattr(learner, "programme", None),
     )
     eligible_for_template = bool(
-        not saved_instance and not historical_completed and (not form_available or family == "PSP")
+        review.get("modernVisibility") != ABSENT
+        and not saved_instance and not historical_completed and (not form_available or family == "PSP")
         and family and (initial_local_status(review.get("status")) or psp_initial_status)
     )
     approved_template = None
@@ -16182,18 +16424,18 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
         signatures = signature_states(saved_instance)
     instance_status = (
         clean_text(review.get("status")) or CoachCalendarEvent.STATUS_NOT_SCHEDULED
-        if summary_only or historical_completed or is_template_preview
+        if summary_only or historical_completed or is_template_preview or archived_source_only
         else saved_instance.status if saved_instance else ImportedReviewInstance.STATUS_IN_PROGRESS
     )
     instance_completed_at = (
         review.get("completedDate")
-        if summary_only or historical_completed or is_template_preview
+        if summary_only or historical_completed or is_template_preview or archived_source_only
         else saved_instance.completed_at.isoformat() if saved_instance and saved_instance.completed_at else None
     )
     definition = {
         **_review_learner_identity(learner),
         **({"programme": review["historicalProgramme"]} if historical_completed and review.get("historicalProgramme") else {}),
-        "readOnly": preview_only or summary_only or historical_completed or (family == "PSP" and not migrated_form) or (
+        "readOnly": preview_only or summary_only or historical_completed or archived_source_only or (family == "PSP" and not migrated_form) or (
             migrated_form and saved_instance.status not in MIGRATED_EDITABLE_STATUSES
         ),
         "source": "aptem",
@@ -16234,6 +16476,7 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
                     or clean_text(review.get("name")) or review_type or "Imported review",
             "reviewTypeCode": review_type_code,
             "reviewFamily": family,
+            "topic": clean_text(review.get("name")),
             "signatures": {role: signatures[role]["required"] for role in review_domain_instance_rules.SIGNATURE_ROLES},
             "visibleTo": {role: role == "advisor" for role in review_domain_instance_rules.SIGNATURE_ROLES},
             "recurrence": {"interval": 0, "unit": "none"},
@@ -16271,6 +16514,8 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
             saved_instance, family, local_programme_key,
         )
         definition["summaryBinding"] = summary_binding_response(saved_instance)
+        from .progress_review_completion import presentation as progress_completion_presentation
+        definition['progressReviewCompletion'] = progress_completion_presentation(saved_instance)
         from coach_api.migrated_template_sync import snapshot_state
         definition["templateSync"] = snapshot_state(saved_instance)
         definition["answerVersion"] = answer_version(saved_instance)
@@ -16318,7 +16563,8 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
             "booked": booked,
             "conflict": booking_conflict or bool(calendar and not association_valid),
             "canReschedule": bool(
-                association_valid and not booking_conflict and not preview_only
+                review.get("modernVisibility") != ABSENT
+                and association_valid and not booking_conflict and not preview_only
                 and migrated_form and booking_template
                 and snapshot_assignment_valid(saved_instance, family, local_programme_key)
                 and can_reschedule(saved_instance, calendar, family=family)
@@ -16330,7 +16576,8 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
                 and not preview_only
             ),
             "canBook": bool(
-                migrated_form and saved_instance and booking_template
+                review.get("modernVisibility") != ABSENT
+                and migrated_form and saved_instance and booking_template
                 and snapshot_assignment_valid(saved_instance, family, local_programme_key)
                 and saved_instance.status in {
                     ImportedReviewInstance.STATUS_NOT_SCHEDULED,
@@ -16583,6 +16830,8 @@ def coach_review_instance_book(request, instance_id):
     definition = _imported_review_definition(owner_email, instance_id)
     if not definition:
         return coach_error(request, code="UNAUTHORIZED", message="Imported review not found for this coach.", status=404)
+    if (definition.get("historicalReview") or {}).get("modernVisibility") == ABSENT:
+        return coach_error(request, code="BOOKING_CONFLICT", message="This review is no longer in Aptem's current reviews.", status=409)
     from .personal_support_booking import is_personal_support_plan, book
     if is_personal_support_plan((definition.get("historicalReview") or {}).get("type")):
         return book(request, instance_id, definition)
@@ -17101,7 +17350,7 @@ def _validated_imported_review_planning(overlay, payload, owner_email, *, comple
         saved = stored_planning(overlay)
         if not completing or not saved:
             if completing:
-                raise ValueError('Add a target with focus, expected evidence and deadline before submitting this review.')
+                raise ValueError('Add a target with focus, expected evidence and target month before submitting this review.')
             return None
         value = {'targets': saved.get('targets'), 'previousOutcomes': {
             'previousInstanceId': (saved.get('previous') or {}).get('previousInstanceId'),
@@ -17113,7 +17362,7 @@ def _validated_imported_review_planning(overlay, payload, owner_email, *, comple
         raise ValueError('The previous review could not be verified. Reload before saving targets.')
     previous = json.loads(previous_response.content)
     previous_id = previous['instance']['id'] if previous.get('available') and previous.get('instance') else None
-    return validate_planning(value, previous_id=previous_id,
+    return validate_planning(value, family=family, previous_id=previous_id,
                              previous_targets=previous.get('planningTargets') or [], completing=completing)
 
 

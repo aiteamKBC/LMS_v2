@@ -40,7 +40,7 @@ for name, attrs in {'login': {}, 'login.permissions': {'require_role': lambda *r
         for key, value in attrs.items():
             setattr(module, key, value)
 
-spec = importlib.util.spec_from_file_location('calendar_checks_harness', ROOT / 'test_calendar_checks_no_db.py')
+spec = importlib.util.spec_from_file_location('calendar_checks_harness', Path(__file__).with_name('test_calendar_checks_no_db.py'))
 harness = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(harness)
 
@@ -59,7 +59,7 @@ def package_module(name):
     if package is None or not getattr(package, '__path__', None):
         package = types.ModuleType('curriculum_api')
         package.__path__ = [str(ROOT)]
-        sys.modules['curriculum_api'] = package
+        sys.modules.setdefault('curriculum_api', package)
     return __import__(f'curriculum_api.{name}', fromlist=['*'])
 
 

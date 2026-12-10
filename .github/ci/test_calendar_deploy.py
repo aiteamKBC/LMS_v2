@@ -64,6 +64,13 @@ case "$1 $2" in
     while [ "$#" -gt 0 ]; do
       case "$1" in --image-tag) tag=$2; shift 2;; --image-manifest) manifest=$2; shift 2;; *) shift;; esac
     done
+    if [ "$tag" = "$COMMIT" ]; then
+      case "${COMMIT_TAG:-new}" in
+        immutable) echo "An error occurred (ImageTagAlreadyExistsException) when calling the PutImage operation: The image tag '$COMMIT' already exists"; exit 254;;
+        same) echo 'An error occurred (ImageAlreadyExistsException) when calling the PutImage operation'; exit 254;;
+        broken) echo 'An error occurred (AccessDeniedException) when calling the PutImage operation'; exit 254;;
+      esac
+    fi
     if [ "$tag" = live ]; then
       [ ! -f .deploy-state/pushed ] || echo 'promotion-intent-present' >> "$EVENTS"
       echo "$manifest" > .mock-live
@@ -74,7 +81,20 @@ case "$1 $2" in
     fi;;
   'ecs list-services') printf 'curriculum-api\\nsession-worker\\n';;
   'ecs update-service') [ "${FAIL_RESTART:-0}" = 0 ] || exit 1;;
-  'ecs wait') [ "${FAIL_WAIT:-0}" = 0 ] || exit 1;;
+  'ecs wait'|'ecs describe-services')
+    [ "$2" != wait ] || [ "${FAIL_WAIT:-0}" = 0 ] || exit 1
+    count=0
+    in_services=0
+    for arg in "$@"; do
+      if [ "$arg" = --services ]; then in_services=1; continue; fi
+      if [ "$in_services" = 1 ]; then
+        case "$arg" in --*) break;; *) count=$((count + 1));; esac
+      fi
+    done
+    [ "$count" -le 10 ] || { echo 'Too many services' >&2; exit 1; }
+    case "$*" in *"rolloutState=='FAILED'"*)
+      [ "${FAIL_LAST_BATCH:-0}" != 1 ] || case "$*" in *service-11*) echo service-11;; esac;;
+    esac;;
   's3 sync'|'s3 cp')
     if [ "$3" = s3://static-bucket ]; then
       [ "${FAIL_BACKUP:-0}" = 0 ] || exit 1
@@ -144,6 +164,25 @@ esac
         self.assertIn('--image-tag live --image-manifest CANDIDATE', events)
         self.assertIn('promotion-intent-present', events)
         self.assertNotIn('ecs update-service', events)
+
+    def assert_existing_commit_tag_promotes(self, state):
+        result = self.run_step('promote', COMMIT_TAG=state)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('--image-tag live --image-manifest CANDIDATE', self.events())
+        self.assertEqual('already names an earlier build' in result.stdout, state == 'immutable')
+
+    def test_existing_immutable_commit_tag_does_not_block_promotion(self):
+        self.assert_existing_commit_tag_promotes('immutable')
+
+    def test_existing_identical_commit_tag_does_not_block_promotion(self):
+        self.assert_existing_commit_tag_promotes('same')
+
+    def test_commit_tag_error_stops_before_live_write(self):
+        result = self.run_step('promote', COMMIT_TAG='broken')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('AccessDeniedException', result.stderr)
+        self.assertNotIn('--image-tag live', self.events())
+        self.assertFalse((self.root / '.deploy-state/pushed').exists())
 
     def test_ambiguous_live_write_failure_retains_rollback_marker(self):
         result = self.run_step('promote', FAIL_PROMOTE='1')
@@ -286,6 +325,29 @@ esac
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Frontend rollback incomplete', result.stdout)
         self.assertNotIn('Complete frontend release restored', result.stdout)
+
+    def test_wait_and_rollback_batch_all_ecs_requests(self):
+        state = self.root / '.deploy-state'
+        state.mkdir()
+        (state / 'services').write_text(''.join(f'service-{i:02d}\n' for i in range(1, 12)))
+        for step in ('wait', 'rollback'):
+            if step == 'rollback':
+                (state / 'pushed').write_text('pushed')
+                (state / 'previous-image-manifest.json').write_text('PREVIOUS')
+            result = self.run_step(step)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [line for line in self.events().splitlines()
+                 if line.startswith(('aws ecs wait ', 'aws ecs describe-services '))]
+        self.assertEqual(len(calls), 12)
+        self.assertEqual(sum('service-11' in line for line in calls), 6)
+
+    def test_wait_reports_failed_rollout_in_later_batch(self):
+        state = self.root / '.deploy-state'
+        state.mkdir()
+        (state / 'services').write_text(''.join(f'service-{i:02d}\n' for i in range(1, 12)))
+        result = self.run_step('wait', FAIL_LAST_BATCH='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Rollout failed for: service-11', result.stdout)
 
     def test_old_push_command_cannot_bypass_schema_gate(self):
         result = self.run_step('push')

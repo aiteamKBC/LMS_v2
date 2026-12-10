@@ -147,11 +147,13 @@ class AttachmentPreparationParity(SimpleTestCase):
         result = self.compare('module_attachment_authoring_payload', {}, {}, {}, 'M', 'Title', 1, '', '')
         self.assertEqual(result[0:2], ('raise', KeyError))
 
-    def test_cohort_date_window_messages_and_field_order(self):
+    def test_cohort_date_window_refuses_nothing(self):
+        # Dates are no longer bound to the cohort (owner, 2026-12-07): before,
+        # inside, after or unparseable, no attachment is refused for its dates.
         cohort = {'startDate': '2026-09-01', 'practicalEndDate': '2027-05-31'}
         for start, end in (('2026-07-31', '2027-06-01'), ('2026-08-01', '2027-05-31'),
                            ('2027-06-01', ''), ('2026-09-01', '2027-06-01'), ('bad', 'bad')):
-            self.compare('module_cohort_date_error', 'Module', start, end, cohort)
+            self.assertIsNone(views.module_cohort_date_error('Module', start, end, cohort))
 
     @contextmanager
     def candidates(self, rows, counts=None):

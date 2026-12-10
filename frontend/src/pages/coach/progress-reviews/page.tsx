@@ -27,12 +27,14 @@ import { nextReviewBooking } from '@/pages/shared/nextReviewBooking';
 import { LearnerAvatar } from '../shared/LearnerIdentity';
 import { ModernDatePicker, ModernDurationPicker, ScheduleFieldLabel, ScheduleTimeInput } from '../shared/ScheduleControls';
 import ProgressReviewCompletionModal from '../shared/ProgressReviewCompletionModal';
+import { ProgressReviewSummaryDialog } from '../shared/ProgressReviewSummaryDialog';
 import { reviewInstancePath, reviewInstanceRouteState } from '../shared/reviewInstanceNavigation';
 import { ReviewAge } from '../shared/ReviewAge';
 import { ReviewCompletedDate, ReviewScheduledDate } from '../shared/ReviewDates';
 import { plannedMonthLabel } from '../shared/plannedMonth';
 import { LearnerReviewTimelineDialog } from '../shared/LearnerReviewTimelineDialog';
 import { ReviewIdentityNotice } from '../shared/ReviewIdentityNotice';
+import { CoachImportedArchive } from '../shared/CoachImportedArchive';
 import ImportedReviewBookingDialog from '../shared/ImportedReviewBookingDialog';
 import type { CoachReviewGenerationIssue } from '../shared/calendarEvents';
 import {
@@ -97,7 +99,7 @@ const FILTER_COPY: Record<ReviewTab, { label: string; description: string }> = {
   },
   'awaiting-signature': {
     label: 'Awaiting Signature',
-    description: 'Progress reviews completed by the coach and waiting for the line manager signature.',
+    description: 'Progress reviews waiting for required signatures or the coach\'s final Meeting Summary.',
   },
   completed: {
     label: 'Completed',
@@ -225,6 +227,7 @@ export default function CoachProgressReviews({ category = 'progress-review' }: {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [completionEvent, setCompletionEvent] = useState<CoachCalendarEvent | null>(null);
+  const [summaryEvent, setSummaryEvent] = useState<CoachCalendarEvent | null>(null);
   const [pptxModalReview, setPptxModalReview] = useState<CoachCalendarEvent | null>(null);
   const [timelineEvent, setTimelineEvent] = useState<CoachCalendarEvent | null>(null);
   const [generatedReviewKeys, setGeneratedReviewKeys] = useState<Set<string>>(new Set());
@@ -429,14 +432,15 @@ export default function CoachProgressReviews({ category = 'progress-review' }: {
       return;
     }
     const result = nextReviewBooking(events, bookingAfter.current);
-    if (result.kind === 'book') openScheduleModal(result.event);
+    if (result.kind === 'book' || (result.kind === 'booked' && result.event.status === 'scheduled')) openScheduleModal(result.event);
     else setActionNotice(result.kind === 'booked'
       ? 'The next Progress Review is already booked.' : result.reason);
   }, [loading, events, coach.isViewingAsCoach, openScheduleModal]);
 
-  const schedulableReviews = selectedMonthEvents.filter(event => event.status !== 'in-progress' && (isImportedPersonalSupportPlan(event)
+  const schedulableReviews = selectedMonthEvents.filter(event => isImportedPersonalSupportPlan(event)
     ? Boolean(reviewActionMatrix(event).schedule)
-    : event.reviewSource !== 'aptem' && !event.aptemReviewId && Boolean(reviewActionMatrix(event).schedule)));
+    : event.status !== 'in-progress' && event.reviewSource !== 'aptem' && !event.aptemReviewId
+      && Boolean(reviewActionMatrix(event).schedule));
 
   const openSchedulePicker = () => {
     const preferred = schedulableReviews.find(needsScheduling) || schedulableReviews[0];
@@ -636,6 +640,8 @@ export default function CoachProgressReviews({ category = 'progress-review' }: {
                     <td><span className={styles.status} data-status={review.status}><AppIcon className={statusIcon} />{statusLabel(review.status)}</span><ReviewAttendanceBadge event={review} />{isAtRiskProgressReview(review) || isDueSoonEvent(review) ? <div className={styles.alerts}>{isAtRiskProgressReview(review) ? <StatusBadge tone="critical" label="Overdue" dot={false} size="sm" /> : null}{isDueSoonEvent(review) ? <StatusBadge tone="upcoming" label="Due Soon" dot={false} size="sm" /> : null}</div> : null}</td>
                     <td onClick={(clickEvent) => clickEvent.stopPropagation()}><div className={styles.actions}>
                       {actions.viewForm ? <button type="button" onClick={() => { void openCompletionForm(review); }} disabled={isBusy} className={cn(styles.control, styles.primary, styles.formButton)}>View form</button> : null}
+                      {!otherReviews && !coach.isViewingAsCoach && isImportedReviewEvent(review) && ['scheduled', 'in-progress', 'awaiting-signature'].includes(review.status)
+                        ? <button type="button" disabled={isBusy} onClick={() => setSummaryEvent(review)} className={cn(styles.control, styles.formButton)}>Meeting Summary</button> : null}
                       {review.learnerId ? <button type="button" onClick={() => setTimelineEvent(review)}
                         aria-label={`View review timeline for ${review.learner || 'learner'}`}
                         title="Review timeline" className={cn(styles.control, styles.reviewTimelineButton)}><AppIcon className="ri-history-line text-xl" /></button> : null}
@@ -654,6 +660,18 @@ export default function CoachProgressReviews({ category = 'progress-review' }: {
           {!loading && filteredData.length > 0 ? <div className={styles.footer}><span>Showing {Math.min(filteredData.length, paginatedReviews.length)} of {filteredData.length} reviews</span>{pageCount > 1 ? <Pagination page={activePage} totalPages={pageCount} total={filteredData.length} pageSize={REVIEWS_PER_PAGE} onPageChange={setCurrentPage} noun="reviews" /> : null}</div> : null}
         </div>
 
+        {summaryEvent && <ProgressReviewSummaryDialog key={eventIdentity(summaryEvent)} instanceId={summaryEvent.formEventKey || eventIdentity(summaryEvent)}
+          onClose={() => setSummaryEvent(null)} onSaved={updated => {
+            const nextEvents = sortEvents(events.map(event => eventIdentity(event) === eventIdentity(summaryEvent)
+              ? normalizeResolvedReview({ ...event, status: updated.instance.status as CoachCalendarEvent['status'], reviewCompletedAt: updated.instance.completedAt }) : event));
+            setEvents(nextEvents);
+            writeCoachSessionCache(cacheKey, { events: nextEvents, ownerName, issues });
+            setActionNotice(updated.instance.status === 'completed'
+              ? 'Meeting Summary saved. Review completed.'
+              : updated.instance.status === 'awaiting-signature'
+                ? 'Meeting Summary saved. Waiting for the remaining signatures.'
+                : 'Meeting Summary draft saved. Submit the review for signatures when ready.');
+          }} />}
         {importedBookingEvent ? <ImportedReviewBookingDialog
           key={`${coach.email}:${eventIdentity(importedBookingEvent)}`}
           event={importedBookingEvent}
@@ -712,6 +730,7 @@ export default function CoachProgressReviews({ category = 'progress-review' }: {
           onClose={() => setPptxModalReview(null)}
           onGenerated={() => { if (pptxModalReview) markReviewSlidesGenerated(pptxModalReview); }}
         />
+        <CoachImportedArchive family={otherReviews ? 'other' : 'progress-review'} />
       </PageContainer>
       {timelineEvent?.learnerId ? <LearnerReviewTimelineDialog key={`${timelineEvent.learnerId}:${eventIdentity(timelineEvent)}`}
         learnerId={String(timelineEvent.learnerId)} learnerName={timelineEvent.learner || 'Learner'}

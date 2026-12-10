@@ -61,6 +61,17 @@ describe('Coach calendar booking idempotency', () => {
 
     expect(second).not.toBe(first);
   });
+
+  it('uses a new key for a separate booking intent with the same details', async () => {
+    const { bookCoachCalendarEvent } = await import('./calendarEvents');
+    await bookCoachCalendarEvent(booking, 'intent-one');
+    await bookCoachCalendarEvent(booking, 'intent-one');
+    await bookCoachCalendarEvent(booking, 'intent-two');
+
+    const keys = coachFetch.mock.calls.map(call => new Headers(call[1].headers).get('Idempotency-Key'));
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
 });
 
 describe('Coach calendar time labels', () => {
@@ -125,5 +136,38 @@ describe('Coach calendar status and month boundaries', () => {
     expect(canJoinMeeting({ status: 'scheduled', scheduledDate: '2026-09-20', meetingLink: 'https://teams.test/future' } as never, now)).toBe(false);
     expect(canJoinMeeting({ status: 'scheduled', scheduledDate: '2026-09-14', meetingLink: 'https://teams.test/today' } as never, now)).toBe(true);
     expect(canJoinMeeting({ status: 'completed', scheduledDate: '2026-09-14', meetingLink: 'https://teams.test/completed' } as never, now)).toBe(false);
+  });
+});
+
+describe('Coach calendar API errors', () => {
+  beforeEach(() => {
+    coachFetch.mockReset();
+  });
+
+  it('surfaces the readable reason instead of the machine code on a booking conflict', async () => {
+    coachFetch.mockResolvedValue(new Response(JSON.stringify({
+      error: 'learner_schedule_conflict',
+      message: 'You already have “Support 2” booked for Monday, 2 August 2027 at 10:00.',
+      request_id: 'req-1',
+    }), { status: 409, headers: { 'Content-Type': 'application/json' } }));
+
+    const { bookCoachCalendarEvent } = await import('./calendarEvents');
+
+    await expect(bookCoachCalendarEvent(booking)).rejects.toMatchObject({
+      message: 'You already have “Support 2” booked for Monday, 2 August 2027 at 10:00.',
+      status: 409,
+    });
+  });
+
+  it('still prefers detail, and keeps the code when no readable text is sent', async () => {
+    const { bookCoachCalendarEvent } = await import('./calendarEvents');
+
+    coachFetch.mockResolvedValue(new Response(JSON.stringify({ detail: 'This learner is busy at that time.' }),
+      { status: 409, headers: { 'Content-Type': 'application/json' } }));
+    await expect(bookCoachCalendarEvent(booking)).rejects.toThrow('This learner is busy at that time.');
+
+    coachFetch.mockResolvedValue(new Response(JSON.stringify({ error: 'calendar_sync_failed' }),
+      { status: 500, headers: { 'Content-Type': 'application/json' } }));
+    await expect(bookCoachCalendarEvent(booking)).rejects.toThrow('calendar_sync_failed');
   });
 });

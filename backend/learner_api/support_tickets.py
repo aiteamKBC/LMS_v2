@@ -122,6 +122,54 @@ def canonical_learner_id(cursor, enrolment_id):
     return row[0]
 
 
+_ENROLMENT_COLUMN_PRESENT = {}
+
+
+def stores_enrolment_id(*, using='enrolment'):
+    """Does this database still keep ``enrolment_id`` on the ticket row?
+
+    The original database does; the new one dropped it and keeps only
+    ``learner_id`` (the canonical ``"Learner".learners.id``).
+    """
+    connection = connections[using]
+    if connection.vendor != 'postgresql':
+        return True
+    if using not in _ENROLMENT_COLUMN_PRESENT:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(%s)"
+                " AND attname = 'enrolment_id' AND attnum > 0 AND NOT attisdropped)",
+                [TABLE],
+            )
+            _ENROLMENT_COLUMN_PRESENT[using] = bool(cursor.fetchone()[0])
+    return _ENROLMENT_COLUMN_PRESENT[using]
+
+
+def owner_enrolment_sql(*, using='enrolment'):
+    """``(expression, join)`` reading a ticket's owner as an enrolment id.
+
+    Callers alias the ticket table ``t`` and lock with ``FOR UPDATE OF t``
+    (the join, when present, is an outer join).
+    """
+    if stores_enrolment_id(using=using):
+        return 't.enrolment_id', ''
+    return 'owner.enrolment_id', ' LEFT JOIN "Learner".learners owner ON owner.id = t.learner_id'
+
+
+def insert_ticket(cursor, *, ticket_id, owner_account_id, enrolment_id, learner_id, data):
+    """Insert a ticket row, writing ``enrolment_id`` only where the column exists."""
+    if stores_enrolment_id():
+        cursor.execute(
+            f'INSERT INTO {TABLE} (id,owner_account_id,enrolment_id,learner_id,data) VALUES (%s,%s,%s,%s,%s::jsonb) ON CONFLICT(id) DO NOTHING',
+            [ticket_id, owner_account_id, enrolment_id, learner_id, json.dumps(data)],
+        )
+    else:
+        cursor.execute(
+            f'INSERT INTO {TABLE} (id,owner_account_id,learner_id,data) VALUES (%s,%s,%s,%s::jsonb) ON CONFLICT(id) DO NOTHING',
+            [ticket_id, owner_account_id, learner_id, json.dumps(data)],
+        )
+
+
 def collection(request, account, body, *, staff):
     if request.method == 'GET':
         try:
@@ -150,8 +198,8 @@ def collection(request, account, body, *, staff):
                 attachments=[item for item, _ in prepared])
     with files.upload_session() as staged, transaction.atomic(using='enrolment'), connections['enrolment'].cursor() as cursor:
         learner_id = canonical_learner_id(cursor, account.subject_id)
-        cursor.execute(f'INSERT INTO {TABLE} (id,owner_account_id,enrolment_id,learner_id,data) VALUES (%s,%s,%s,%s,%s::jsonb) ON CONFLICT(id) DO NOTHING',
-                       [ticket_id, account.pk, account.subject_id, learner_id, json.dumps(data)])
+        insert_ticket(cursor, ticket_id=ticket_id, owner_account_id=account.pk,
+                      enrolment_id=account.subject_id, learner_id=learner_id, data=data)
         inserted = cursor.rowcount == 1
         cursor.execute(f'SELECT data FROM {TABLE} WHERE id=%s AND owner_account_id=%s FOR UPDATE', [ticket_id, account.pk])
         row = cursor.fetchone()
@@ -202,10 +250,8 @@ def create_staff_ticket(*, learner_account, ticket, actor_name='Support'):
     }
     with transaction.atomic(using='enrolment'), connections['enrolment'].cursor() as cursor:
         learner_id = canonical_learner_id(cursor, learner_account.subject_id)
-        cursor.execute(
-            f'INSERT INTO {TABLE} (id,owner_account_id,enrolment_id,learner_id,data) VALUES (%s,%s,%s,%s,%s::jsonb) ON CONFLICT(id) DO NOTHING',
-            [ticket_id, learner_account.pk, learner_account.subject_id, learner_id, json.dumps(data)],
-        )
+        insert_ticket(cursor, ticket_id=ticket_id, owner_account_id=learner_account.pk,
+                      enrolment_id=learner_account.subject_id, learner_id=learner_id, data=data)
         cursor.execute(f'SELECT data FROM {TABLE} WHERE id=%s AND owner_account_id=%s FOR UPDATE', [ticket_id, learner_account.pk])
         row = cursor.fetchone()
         if not row:
@@ -257,16 +303,35 @@ def close_feedback_ticket(*, ticket_id, enrolment_id, actor_name):
         return 'closed', 'Closed'
 
 
+def _detail_ticket_row(cursor, account, ticket_id, *, staff, lock):
+    where, params = ('', []) if staff else (' AND t.owner_account_id=%s', [account.pk])
+    if lock:
+        owner, join = owner_enrolment_sql()
+        columns, lock_clause = f't.data,{owner}', ' FOR UPDATE OF t'
+    else:
+        columns, join, lock_clause = 't.data', '', ''
+    cursor.execute(
+        f'SELECT {columns} FROM {TABLE} t{join} WHERE t.id=%s{where}{lock_clause}',
+        [str(ticket_id), *params],
+    )
+    row = cursor.fetchone()
+    if not row:
+        raise TicketError('Ticket not found.', 404)
+    return unpack(row), row
+
+
 def detail(request, account, body, ticket_id, *, staff):
+    if request.method == 'GET':
+        with connections['enrolment'].cursor() as cursor:
+            ticket, _ = _detail_ticket_row(
+                cursor, account, ticket_id, staff=staff, lock=False,
+            )
+        return {'ticket': ticket}
+
     with files.upload_session() as staged, transaction.atomic(using='enrolment'), connections['enrolment'].cursor() as cursor:
-        where, params = ('', []) if staff else (' AND owner_account_id=%s', [account.pk])
-        cursor.execute(f'SELECT data,enrolment_id FROM {TABLE} WHERE id=%s{where} FOR UPDATE', [str(ticket_id), *params])
-        row = cursor.fetchone()
-        if not row:
-            raise TicketError('Ticket not found.', 404)
-        ticket = unpack(row)
-        if request.method == 'GET':
-            return {'ticket': ticket}
+        ticket, row = _detail_ticket_row(
+            cursor, account, ticket_id, staff=staff, lock=True,
+        )
         action = body.get('action')
         if request.FILES and action != 'reply':
             raise TicketError('Attachments can only be added to a reply.')

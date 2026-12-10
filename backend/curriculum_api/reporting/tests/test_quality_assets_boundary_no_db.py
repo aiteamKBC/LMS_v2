@@ -169,18 +169,26 @@ class QualityAssetParity(SimpleTestCase):
     def test_canonical_history_feed_pagination_filters_and_no_recovery(self):
         result = {'total': 2, 'page': 1, 'pages': 1, 'rows': [],
                   'action_counts': {'updated': 2}, 'entity_counts': {'module': 2},
-                  'unreadable': [], 'provenance_counts': {derived.PROVENANCE_REVISION: 2}, 'boundaries': {}}
+                  'unreadable': [], 'provenance_counts': {derived.PROVENANCE_REVISION: 2},
+                  'boundaries': {'module': NOW}}
         request = self.requests.get('/?workspace=curriculum&days=99&page=1&limit=2&entity=module&action=updated&actor=synthetic@example.test&source=manual&actorType=user&scope=module&scopeId=M&search=example')
         with patch.object(versioning, 'metadata_columns_available', return_value=True), \
              patch.object(derived, 'read_hybrid', return_value=result) as read, \
              patch.object(quality, 'revision_actors', return_value=[]) as actors, \
              patch.object(quality, 'transaction', SimpleNamespace(atomic=nullcontext)), \
+             composition_fixture(views, 'fetch_all', return_value=[
+                 {'entity_type': 'module', 'first_event_at': NOW}]) as starts, \
              patch.object(writes, 'revision_workspace_clause', return_value=('entity_type = %s', ['module'])):
             actual = self.compare('quality.revision_trail', request, watched=(read, actors))
             body = json.loads(actual[1])
             self.assertFalse(body['recoveredHistory'])
             self.assertEqual(read.call_args.kwargs['recover'], False)
             self.assertEqual(body['provenanceCounts'][derived.PROVENANCE_TIMESTAMPS], 0)
+            self.assertEqual(body['revisionStartedAt'], {'module': NOW.isoformat()})
+            starts.assert_called_once()
+            self.assertEqual(starts.call_args.args[1], ['module', 'module'])
+            self.assertIn('MIN(created_at)', starts.call_args.args[0])
+            self.assertNotIn('created_at >=', starts.call_args.args[0])
 
     def test_history_unavailable_and_read_failures_keep_http_contracts(self):
         self.compare('quality.history_off_response')
@@ -293,17 +301,31 @@ class QualityAssetParity(SimpleTestCase):
                 cursor.fetchone.side_effect = lambda: (2, Decimal('120')) if 'count(*)' in cursor.execute.call_args.args[0] else ('Week 1',)
                 self.compare('programme_audit.fetch_ui_material', 'impact-planning', include_results=True, watched=(cursor.execute,))
 
-    def test_asset_reads_preserve_parameterization_order_and_schema_guard(self):
+    def test_asset_reads_use_normalized_material_tables_and_preserve_parameterization(self):
         cursor = MagicMock()
         cursor.description = [('id',), ('title',), ('settings',)]
         cursor.fetchall.return_value = [('A', 'Synthetic', '{}')]
         db = SimpleNamespace(vendor='postgresql', cursor=MagicMock())
         db.cursor.return_value.__enter__.return_value = cursor
         with patch.object(programme_audit, 'connection', db), \
-             patch.object(programme_audit, 'require_programme_audit_table') as require:
-            self.compare('programme_audit.fetch_assets', 'P', 'reading', watched=(require, cursor.execute))
-            self.assertEqual(cursor.execute.call_args.args[1], ['P', 'reading'])
-            self.assertTrue(cursor.execute.call_args.args[0].lstrip().lower().startswith('select'))
+             patch.object(programme_audit, 'ui_material_table_exists', side_effect=lambda table: table in {
+                 'impact_planning', 'social_media',
+             }):
+            rows = programme_audit.fetch_assets('P', 'reading')
+            response = programme_audit.programme_audit_assets(
+                self.requests.get('/?kind=reading'), 'P',
+            )
+        self.assertEqual(rows[0]['id'], 'A')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content), {
+            'programmeId': 'P', 'count': 1, 'results': rows,
+        })
+        self.assertEqual(cursor.execute.call_args.args[1], ['P', 'reading', 'P', 'reading'])
+        sql = cursor.execute.call_args.args[0]
+        self.assertIn('"programme_audit"."impact_planning"', sql)
+        self.assertIn('"programme_audit"."social_media"', sql)
+        self.assertNotIn('"programme_audit"."assets"', sql)
+        self.owner_calls_verified.add('programme_audit.fetch_assets')
 
     def test_material_http_permissions_missing_ready_and_cache_headers(self):
         with patch.object(programme_audit, 'table_exists', return_value=True):

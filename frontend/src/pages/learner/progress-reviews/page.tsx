@@ -1,3 +1,4 @@
+import { ReviewTopic } from '@/components/feature/ReviewTopic';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { ImportedReviewSection, ImportedValue } from '../reviews/imported/ImportedReviewSection';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -23,7 +24,7 @@ import AbsenceReportDialog from '../attendance/components/AbsenceReportDialog';
 import AbsenceReportForm from '../attendance/components/AbsenceReportForm';
 import { useMeetingBooking } from '../reviews/useMeetingBooking';
 import ReviewsHome from './ReviewsHome';
-import { reviewOverview, reviewsListHref } from './reviewPresentation';
+import { isAptemProgressReview, progressReviewDisplayOrder, progressReviewTitle, reviewOverview, reviewsListHref } from './reviewPresentation';
 import { useCoachingReviewDefinitions } from '../monthly-coaching/useCoachingReviewDefinitions';
 import { LearnerReviewInstanceForm } from '../reviews/LearnerReviewInstanceForm';
 import { useLearnerReviewInstance } from "../reviews/LearnerReviewInstanceForm.helpers";
@@ -39,12 +40,6 @@ function formatDate(value?: string | null, long = false): string {
     : { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-function monthLabel(value?: string | null): string {
-  if (!value) return '';
-  const date = new Date(`${value}T00:00:00`);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
-}
 
 function formatTime(value?: string | null): string {
   if (!value) return '-';
@@ -56,14 +51,6 @@ function formatTime(value?: string | null): string {
 
 function reviewDate(review?: LearnerCalendarEvent | null): string | null {
   return review?.scheduledDate || review?.targetDate || review?.date || null;
-}
-
-function progressReviewTitle(review?: LearnerCalendarEvent | null): string {
-  if (review?.importedReview) return review.importedReview.name || review.title || 'Review';
-  const occurrence = review?.occurrenceNumber ?? review?.sequence;
-  if (review?.reviewTemplateId) return `${review.title}${occurrence != null ? ` #${occurrence}` : ' — Manual Review'}`;
-  const month = monthLabel(reviewDate(review));
-  return `Progress Review${month ? ` — ${month}` : ''}${occurrence != null ? ` #${occurrence}` : ''}`;
 }
 
 function reviewTypeLabel(review?: LearnerCalendarEvent | null): string {
@@ -272,6 +259,8 @@ function ProgressReviewsList() {
   const handledBookingAfter = useRef('');
   const [nextBookingMessage, setNextBookingMessage] = useState('');
   const { myLearner, learner, sessions: reviews, setEvents, bookingCalendar, loading, error, refresh } = useReviewSessions('progress-review', true);
+  const displayOrder = useMemo(() => progressReviewDisplayOrder(reviews), [reviews]);
+  const titleOf = useCallback((review: LearnerCalendarEvent) => progressReviewTitle(review, displayOrder), [displayOrder]);
   const attendance = useMeetingAttendance(myLearner);
   const [absence, setAbsence] = useState<MeetingAttendance | null>(null);
   // Reuse the existing read-only signature loader; opening this page cannot
@@ -279,7 +268,7 @@ function ProgressReviewsList() {
   const signatures = useCoachingReviewDefinitions(myLearner.kind, myLearner.id, reviews);
   const booking = useMeetingBooking({
     learner: myLearner, rules: bookingCalendar, attendance: attendance.data?.sessions || [],
-    titleOf: progressReviewTitle, setEvents, refresh: () => { refresh(); attendance.refresh(); },
+    titleOf, setEvents, refresh: () => { refresh(); attendance.refresh(); },
   });
 
   useEffect(() => {
@@ -287,7 +276,7 @@ function ProgressReviewsList() {
     handledBookingAfter.current = bookingAfter;
     const result = nextReviewBooking(reviews, bookingAfter);
     if (!attendance.canAct) setNextBookingMessage('Booking is unavailable in this view.');
-    else if (result.kind === 'book') booking.openBooking(result.event);
+    else if (result.kind === 'book' || (result.kind === 'booked' && result.event.status === 'scheduled')) booking.openBooking(result.event);
     else setNextBookingMessage(result.kind === 'booked' ? 'The next Progress Review is already booked.' : result.reason);
     const updated = new URLSearchParams(bookingParams);
     updated.delete('bookNextAfter');
@@ -309,7 +298,7 @@ function ProgressReviewsList() {
         <ReviewsHome sessions={reviews} attendance={attendance.data?.sessions || []} definitions={signatures.definitions}
           learner={myLearner} lineManager={learner?.lineManager} today={attendance.data?.today || bookingCalendar?.today || isoDate(new Date())}
           timeZone={attendance.data?.timeZone} loading={loading} error={error} busy={Boolean(attendance.busy)} canAct={attendance.canAct}
-          titleOf={progressReviewTitle} onSchedule={booking.openBooking} onAttend={attendance.attend} onReport={setAbsence}/>
+          titleOf={titleOf} onSchedule={booking.openBooking} onAttend={attendance.attend} onReport={setAbsence}/>
         {booking.dialog}
         {absence?.absenceSessionId && absence.date && <AbsenceReportDialog onClose={() => setAbsence(null)}>
           <AbsenceReportForm key={absence.id} scope="meetings" compact showHistory={false}
@@ -326,6 +315,8 @@ export default function ProgressReviewsPage() {
   const [listParams] = useSearchParams();
   const { reviewId } = useParams<{ reviewId: string }>();
   const { myLearner, learner, sessions: reviews, setEvents, bookingCalendar, loading, error: loadError, refresh } = useReviewSessions('progress-review');
+  const displayOrder = useMemo(() => progressReviewDisplayOrder(reviews), [reviews]);
+  const titleOf = useCallback((review: LearnerCalendarEvent) => progressReviewTitle(review, displayOrder), [displayOrder]);
   const { auth, isInitialized } = useAuth();
   const { canProgress } = useLearnerWorkspaceAccess(myLearner.id);
   const attendance = useMeetingAttendance(myLearner);
@@ -350,6 +341,18 @@ export default function ProgressReviewsPage() {
   const selected = reviewId
     ? reviews.find(review => review.id === reviewId) || reviews.find(review => review.reviewSource === 'aptem' && `imported-review:${review.reviewId}` === reviewId) || null
     : reviews.find(review => review.id === selectedId) || planned[0] || completed.at(-1) || reviews[0] || null;
+  const selectedDisplayNumber = selected && (selected.reviewSource === 'aptem' || selected.importedReview)
+    ? displayOrder.get(selected.id) || selected.sequence : selected?.sequence;
+  const aptemStatus = selected?.importedReview?.status.trim().toLowerCase().replace(/[ _]+/g, '-');
+  const aptemScheduledDate = ['scheduled', 'in-progress'].includes(aptemStatus || '')
+    ? selected?.importedReview?.plannedDate : null;
+  const lmsBookingDate = selected?.calendarEventKey ? selected.scheduledDate : null;
+  const aptemScheduledLabel = aptemScheduledDate
+    ? `${formatDate(aptemScheduledDate)}${selected?.importedReview?.plannedTime ? ` · ${formatTime(selected.importedReview.plannedTime)} UK time` : ''}`
+    : 'Not scheduled';
+  const lmsBookingLabel = lmsBookingDate
+    ? `${formatDate(lmsBookingDate)}${selected?.scheduledTime ? ` · ${formatTime(selected.scheduledTime)} UK time` : ''}`
+    : 'No LMS booking recorded';
   const prepareImported = Boolean(isInitialized && auth.account?.role === 'learner'
     && String(auth.account.subjectId) === String(myLearner.id)
     && !listParams.get('viewAsLearner') && !listParams.get('viewAsCoach')
@@ -367,12 +370,12 @@ export default function ProgressReviewsPage() {
   const selectedIndex = selected ? reviews.findIndex((review) => review.id === selected.id) : -1;
   const previousReview = selectedIndex > 0 ? reviews[selectedIndex - 1] : null;
   const booking = useMeetingBooking({ learner: myLearner, rules: bookingCalendar, attendance: attendance.data?.sessions || [],
-    titleOf: progressReviewTitle, setEvents, refresh: () => { refresh(); attendance.refresh(); } });
+    titleOf, setEvents, refresh: () => { refresh(); attendance.refresh(); } });
   const [nextBookingMessage, setNextBookingMessage] = useState('');
   const bookNextReview = (currentId: string) => {
     setNextBookingMessage('');
     const result = nextReviewBooking(reviews, currentId);
-    if (result.kind === 'book') booking.openBooking(result.event);
+    if (result.kind === 'book' || (result.kind === 'booked' && result.event.status === 'scheduled')) booking.openBooking(result.event);
     else setNextBookingMessage(result.kind === 'booked' ? 'The next Progress Review is already booked.' : result.reason);
   };
   const selectedPresentation = selected ? reviewOverview([selected], attendance.data?.sessions || [],
@@ -392,13 +395,13 @@ export default function ProgressReviewsPage() {
       scheduledDate: selected.scheduledDate,
       scheduledTime: selected.scheduledTime,
       durationMinutes: selected.durationMinutes,
-      title: progressReviewTitle(selected),
+      title: titleOf(selected),
       meetingLink: selected.meetingLink,
     });
     const url = URL.createObjectURL(new Blob([content], { type: 'text/calendar' }));
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = `progress-review-${selected.sequence}.ics`;
+    anchor.download = `progress-review-${selectedDisplayNumber}.ics`;
     anchor.click();
     URL.revokeObjectURL(url);
   };
@@ -489,7 +492,7 @@ export default function ProgressReviewsPage() {
                   <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                     <div className="relative">
                       <span className={`inline-flex rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[10px] font-bold text-white/80`}>{statusLabel(selected?.status)}</span>
-                      <h2 className="mt-2 text-xl font-bold text-primary-800">{progressReviewTitle(selected)}</h2>
+                      <h2 className="mt-2 text-xl font-bold text-primary-800">{titleOf(selected)}</h2><ReviewTopic review={selected} />
                       <p className="mt-1 text-sm text-foreground-500">{formatDate(reviewDate(selected), true)} at {formatTime(selected?.scheduledTime)}</p>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -523,12 +526,18 @@ export default function ProgressReviewsPage() {
                     </div>
                   </div>
 
+                  {selected?.importedReview && isAptemProgressReview(selected) && <div className="grid gap-3 sm:grid-cols-3" aria-label="Aptem review dates">
+                    <div className="rounded-xl bg-background-100 p-3.5"><p className="text-xs text-foreground-500">Original target date</p><p className="mt-1 text-sm font-bold text-foreground-800">{selected.importedReview.targetDate ? formatDate(selected.importedReview.targetDate) : 'Not recorded'}</p></div>
+                    <div className="rounded-xl bg-background-100 p-3.5"><p className="text-xs text-foreground-500">Scheduled in Aptem</p><p className="mt-1 text-sm font-bold text-foreground-800">{aptemScheduledLabel}</p></div>
+                    <div className="rounded-xl bg-background-100 p-3.5"><p className="text-xs text-foreground-500">LMS booked meeting</p><p className="mt-1 text-sm font-bold text-foreground-800">{lmsBookingLabel}</p></div>
+                  </div>}
+
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                     {[
                       ['Duration', selected?.durationMinutes ? `${selected.durationMinutes} minutes` : '-', 'ri-time-line'],
                       ['Meeting type', selected?.meetingProvider || '-', 'ri-video-chat-line'],
                       ['Scheduled time', formatTime(selected?.scheduledTime), 'ri-calendar-schedule-line'],
-                      ['Review window', previousReview ? `Since ${progressReviewTitle(previousReview)}` : 'Programme to date', 'ri-history-line'],
+                      ['Review window', previousReview ? `Since ${titleOf(previousReview)}` : 'Programme to date', 'ri-history-line'],
                     ].map(([label, value, icon]) => (
                       <div key={label} className="rounded-xl bg-background-100 p-3.5">
                         <AppIcon className={`${icon} text-primary-500`} />
@@ -540,7 +549,7 @@ export default function ProgressReviewsPage() {
                 </div>
               </section>
 
-              {reviewInstance.loading ? <div className="rounded-xl border border-background-200 bg-white p-5"><RowsSkeleton rows={4} /></div> : reviewInstance.error ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{reviewInstance.error}<button type="button" onClick={reviewInstance.refresh} className="ml-2 underline">Retry review</button></p> : reviewInstance.definition ? <LearnerReviewInstanceForm definition={reviewInstance.definition} canBookNext={canProgress && !previewImported} onBookNext={bookNextReview} nextBookingFeedback={booking.notice || nextBookingMessage} onDownload={previewImported ? undefined : migratedEvent ? () => downloadMigratedReviewForParty(selected.formEventKey || selected.eventKey || selected.id) : undefined} onSign={canProgress && !previewImported ? saveSignature : undefined} signatoryName={learner?.name || 'Learner'} onSaveAnswers={migratedEvent ? (canProgress && !previewImported ? (answers, version) => saveMigratedReviewPartyAnswers(selected.formEventKey || selected.eventKey || selected.id, answers, version) : undefined) : answers => saveLearnerEventReviewAnswers(myLearner.kind, myLearner.id, selected.eventKey || selected.id, answers)} /> : instanceBacked ? <p className="p-4 text-sm text-foreground-500">This review form is not available.</p> : <>
+              {reviewInstance.loading ? <div className="rounded-xl border border-background-200 bg-white p-5"><RowsSkeleton rows={4} /></div> : reviewInstance.error ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{reviewInstance.error}<button type="button" onClick={reviewInstance.refresh} className="ml-2 underline">Retry review</button></p> : reviewInstance.definition ? <LearnerReviewInstanceForm definition={reviewInstance.definition} canBookNext={canProgress && !previewImported} onBookNext={bookNextReview} nextBookingFeedback={booking.notice || nextBookingMessage} nextMcmEvents={reviews} onDownload={previewImported ? undefined : migratedEvent ? () => downloadMigratedReviewForParty(selected.formEventKey || selected.eventKey || selected.id) : undefined} onSign={canProgress && !previewImported ? saveSignature : undefined} signatoryName={learner?.name || 'Learner'} onSaveAnswers={migratedEvent ? (canProgress && !previewImported ? (answers, version) => saveMigratedReviewPartyAnswers(selected.formEventKey || selected.eventKey || selected.id, answers, version) : undefined) : answers => saveLearnerEventReviewAnswers(myLearner.kind, myLearner.id, selected.eventKey || selected.id, answers)} /> : instanceBacked ? <p className="p-4 text-sm text-foreground-500">This review form is not available.</p> : <>
               {selected.importedReview ? <div className="space-y-3">
                 {selected.importedReview.sections.map((section, index) => <Accordion key={section.id} id={`imported-section:${section.id}`} title={section.name.replace(/\s+(completed|incomplete)$/i, '').trim()} icon="ri-file-list-3-line" open={openSections.includes(`imported-section:${section.id}`) || (!openSections.some((id) => id.startsWith('imported-section:')) && index === 0)} onToggle={toggleSection}>
                   <ImportedReviewSections review={{ ...selected.importedReview, sections: [section] }} />
@@ -576,7 +585,7 @@ export default function ProgressReviewsPage() {
           target={{
             learnerId: myLearner.id, meetingDate: reviewDate(selected) || '', learnerName: learner?.name,
             programme: learner?.programme, completed: selected.status === 'completed',
-            periodLabel: selected.sequence ? `Review ${selected.sequence}` : undefined,
+            periodLabel: selectedDisplayNumber ? `Review ${selectedDisplayNumber}` : undefined,
           }}
           onClose={() => setShowSlidesModal(false)}
         />

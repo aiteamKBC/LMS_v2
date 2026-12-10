@@ -55,7 +55,7 @@ class EnrolmentError(ValueError):
     """Raised with a message suitable for the console when this cannot be done."""
 
 
-def existing_learner_record(email):
+def existing_learner_record(email, *, identity_only=False):
     """The learner enrolment row for this address, or None.
 
     Matched on the address rather than on the account, because the point of the

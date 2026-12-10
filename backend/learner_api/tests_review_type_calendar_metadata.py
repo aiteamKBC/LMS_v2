@@ -32,6 +32,7 @@ import curriculum_api.review_management.infrastructure.type_schema as review_inf
 from curriculum_api import views as curriculum_views
 
 from .calendar import _generated_cycle_events, _serialize_event, review_type_rows_by_template
+from .tests_learner_review_pages import canonical_review_sections
 
 PROGRAMME_ID = 'PROG-FILTERS'
 PROGRAMME_NAME = 'Filter Test Programme'
@@ -90,6 +91,12 @@ class ReviewTypeCalendarMetadataTestCase(TestCase):
         curriculum_views.invalidate_curriculum_cache()
 
     def _review(self, *, name, type_id, interval=1, unit='months'):
+        review_type = review_infrastructure_type_rows.get_review_type(type_id)
+        sections = (
+            canonical_review_sections()
+            if review_type and review_type.get('code') in {'mcm', 'progress_review'}
+            else []
+        )
         review_id, errors = review_api_commands.create_review(PROGRAMME_ID, {
             'name': name,
             'enabled': True,
@@ -100,7 +107,7 @@ class ReviewTypeCalendarMetadataTestCase(TestCase):
             'signatures': {'advisor': False, 'employer': False, 'participant': False, 'referrer': False},
             'visibleTo': {'advisor': True, 'employer': True, 'participant': True, 'referrer': True},
             'notifications': {'employer': False, 'participant': False},
-            'sections': [],
+            'sections': sections,
         }, actor='test')
         self.assertIsNone(errors, errors)
         return review_id

@@ -13,7 +13,8 @@ from unittest import mock
 from django.core.serializers.json import DjangoJSONEncoder
 from django.test import RequestFactory, SimpleTestCase
 
-from curriculum_api import http_cache, shared_build
+from curriculum_api import http_cache
+from curriculum_api.catalogue.infrastructure import shared_build
 from curriculum_api import views
 
 

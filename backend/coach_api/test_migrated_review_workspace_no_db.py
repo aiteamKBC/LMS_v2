@@ -13,7 +13,7 @@ from .graph_read_budget import graph_read_budget, remaining_graph_read_budget
 from .graph_transport import read_graph_response
 from .migrated_completion_views import migrated_review_submit
 from .migrated_intelligence_views import _check_writable
-from .migrated_previous import previous_review
+from .migrated_previous import _previous_source_types, previous_review
 
 
 class SubmittedSessionCheckTests(SimpleTestCase):
@@ -49,6 +49,12 @@ class SubmittedSessionCheckTests(SimpleTestCase):
 
 
 class PreviousReviewReadTests(SimpleTestCase):
+    def test_progress_review_follow_up_includes_skills_radar_variants(self):
+        self.assertEqual(set(_previous_source_types('PR')),
+                         set(_previous_source_types('PR_SKILLS_RADAR')))
+        self.assertIn('progress review (+ skills radar)', _previous_source_types('PR'))
+        self.assertNotIn('monthly coaching meeting', _previous_source_types('PR'))
+
     def test_imported_form_reads_do_not_prefetch_dashboard_evidence(self):
         from .views import _imported_review_definition
 
@@ -75,7 +81,9 @@ class DirectSubmitTests(SimpleTestCase):
         request = RequestFactory().post('/coach_api/migrated-reviews/imported-review:synthetic/submit',
                                         data=json.dumps({'answers': answers, 'answerVersion': 'v1'}),
                                         content_type='application/json')
-        overlay = SimpleNamespace(save=Mock())
+        overlay = SimpleNamespace(save=Mock(), template_snapshot={
+            'templateSource': {'family': 'PSP'}, 'sections': [],
+        })
         definition = {'migratedForm': True, 'readOnly': False}
         with patch('coach_api.migrated_completion_views._coach_review',
                    return_value=('coach@example.invalid', definition)), \
@@ -96,6 +104,42 @@ class DirectSubmitTests(SimpleTestCase):
         audit.assert_called_once()
         submit.assert_called_once_with(overlay, answers)
         mirror.assert_called_once_with(overlay)
+
+    def test_submit_persists_imported_pr_planning_after_verifying_previous_review(self):
+        target = {'id': 'goal-1', 'focus': 'Finish module', 'evidence': 'Portfolio entry',
+                  'dueAt': '2026-06-15T09:00:00Z'}
+        planning = {'targets': [target], 'previousOutcomes': {
+            'previousInstanceId': 'imported-review:prior', 'statuses': {'old-goal': 'achieved'},
+        }}
+        request = RequestFactory().post('/coach_api/migrated-reviews/imported-review:current/submit',
+            data=json.dumps({'answers': {'agreed': 'Finish module'}, 'answerVersion': 'v1',
+                             'reviewPlanning': planning}), content_type='application/json')
+        overlay = SimpleNamespace(event_key='imported-review:current', save=Mock(),
+            meeting_intelligence={'summaryStatus': 'ready'}, template_snapshot={
+                'templateSource': {'family': 'PR'}, 'sections': [{'fields': [{
+                    'key': 'agreed', 'title': 'Agreed progress targets & actions from this review.',
+                }]}],
+            })
+        previous = JsonResponse({'available': True, 'instance': {'id': 'imported-review:prior'},
+                                 'planningTargets': [{'id': 'old-goal', 'focus': 'Prior target',
+                                                     'evidence': '', 'dueAt': None}]})
+        with patch('coach_api.migrated_completion_views._coach_review',
+                   return_value=('coach@example.invalid', {'migratedForm': True, 'readOnly': False})), \
+                patch('coach_api.migrated_completion_views._locked_overlay', return_value=overlay), \
+                patch('coach_api.migrated_completion_views.transaction.atomic', side_effect=nullcontext), \
+                patch('coach_api.migrated_completion_views.check_answer_version'), \
+                patch('coach_api.migrated_completion_views.synchronize_definition_locked', return_value=False), \
+                patch('coach_api.migrated_completion_views.record_answer_edit'), \
+                patch('coach_api.migrated_completion_views.submit') as submit, \
+                patch('coach_api.migrated_completion_views._mirror_status'), \
+                patch('coach_api.migrated_completion_views._response', return_value=JsonResponse({'ok': True})), \
+                patch('coach_api.migrated_previous.previous_review', return_value=previous):
+            response = unwrap(migrated_review_submit)(request, 'imported-review:current')
+        self.assertEqual(response.status_code, 200)
+        submit.assert_called_once()
+        self.assertEqual(overlay.meeting_intelligence['summaryStatus'], 'ready')
+        self.assertEqual(overlay.meeting_intelligence['reviewPlanning']['previous']['statuses'],
+                         {'old-goal': 'achieved'})
 
 
 class ImportedGraphBudgetTests(SimpleTestCase):

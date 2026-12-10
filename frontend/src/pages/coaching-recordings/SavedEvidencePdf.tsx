@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, Eye } from 'lucide-react';
 import { loadCoachingPdf } from '@/api/coachingRecordings';
@@ -76,9 +77,9 @@ export function EvidencePdfActions({ kind, filename, previewFilename, loadPdf, o
   const button = 'inline-flex items-center gap-1.5 rounded-lg border border-primary-200 px-3 py-2 text-xs font-semibold text-primary-700 disabled:opacity-50';
   return <div aria-label={kind === 'transcript' ? 'Transcript PDF' : 'AI analysis PDF'}>
     <div hidden={open} className={open ? 'hidden' : 'flex flex-wrap gap-2'}>
-      <button type="button" disabled={busy} className={button} aria-expanded={open} onClick={() => void preview()}>
-        <Eye size={13} />Preview PDF</button>
-      <button type="button" disabled={busy} className={`${button} bg-primary-600 text-white`} onClick={() => void download()}><Download size={13} />Download PDF</button>
+      <RecordingButton type="button" disabled={busy} className={button} aria-expanded={open} onClick={() => void preview()}>
+        <Eye size={13} />Preview PDF</RecordingButton>
+      <RecordingButton variant="primary" type="button" disabled={busy} className={`${button} bg-primary-600 text-white`} onClick={() => void download()}><Download size={13} />Download PDF</RecordingButton>
     </div>
     {busy && !open && <p role="status" className="mt-2 text-xs text-foreground-600">Preparing PDF…</p>}
     {error && !open && <p role="alert" className="mt-2 text-xs text-amber-900">{error} Use Preview PDF or Download PDF to retry.</p>}

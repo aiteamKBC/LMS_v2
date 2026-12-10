@@ -1,6 +1,6 @@
 """Canonical template KSB reads and writes for catalogue composition."""
 from django.db import connection
-from curriculum_api import template_ksbs
+from curriculum_api.catalogue.infrastructure import template_ksbs
 
 
 def read_template_mapping_revision(template_id):

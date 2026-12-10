@@ -38,6 +38,18 @@ def review_pdf_data(overlay, signatures, *, learner_name, learner_email,
     snapshot = overlay.template_snapshot
     family = pdf_family(overlay, source_family)
     sections, _warnings = render_sections(snapshot, active_answers(snapshot, overlay.answers))
+    from .progress_review_completion import saved_state, summary_field
+    completion = saved_state(overlay)
+    if completion:
+        summary_key = summary_field(overlay)['key']
+        for section in sections:
+            for field in section['fields']:
+                if field['id'] == summary_key:
+                    field['configuration']['description'] = (
+                        completion['signatureNotice'] + ' Summary saved by '
+                        + str(completion.get('summarySavedBy') or coach_name) + ' at '
+                        + str(completion.get('summarySavedAt') or 'Not recorded') + '.'
+                    )
     from .migrated_skills_radar import rating_status
     for section in sections:
         for field in section['fields']:
@@ -58,6 +70,7 @@ def review_pdf_data(overlay, signatures, *, learner_name, learner_email,
             }[family],
             "reviewTypeCode": "aptem_psp" if family == "PSP" else REVIEW_TYPE_MCM if family == "MCM" else REVIEW_TYPE_PROGRESS_REVIEW,
             "reviewFamily": family,
+            **{key: snapshot[key] for key in ("displayName", "displayTopic") if key in snapshot},
         },
         "instance": {
             "status": overlay.status, "targetDate": scheduled_date,

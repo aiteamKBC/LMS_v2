@@ -4,19 +4,20 @@ from coach_api import migrated_template_views
 
 from system_audit import activity as system_activity
 
-from . import calendar_endpoints
-from . import activity, learner_assignments, programme_audit, quality, views
+from .catalogue.api import calendar_endpoints
+from . import learner_assignments, programme_audit, quality, views
+from .catalogue.infrastructure import activity
 from .review_management.api import schedule as review_schedule, types as review_types, templates as reviews
-from .archive_index import curriculum_archive_index
-from .programme_ksb_stats_batch import curriculum_programmes_ksb_stats
-from .record_snapshots import curriculum_record_snapshot
+from .catalogue.api.archive_index import curriculum_archive_index
+from .reporting.api.programme_ksb_stats_batch import curriculum_programmes_ksb_stats
+from .catalogue.api.record_snapshots import curriculum_record_snapshot
 from curriculum_api.catalogue.api.free_course_conversion import convert_free_course
 from curriculum_api.catalogue.api import free_course_authoring as free_course_authoring
-from .module_live import curriculum_live, curriculum_module_changes
-from .module_collaboration import collaboration_configuration
-from .module_uploads import module_uploaded_files
-from .session_attachments import upload_attachment
-from .web_week_points import week_points
+from .catalogue.api.module_live import curriculum_live, curriculum_module_changes
+from .catalogue.api.module_collaboration import collaboration_configuration
+from .catalogue.api.module_uploads import module_uploaded_files
+from .meetings.api.session_attachments import upload_attachment
+from .catalogue.api.web_week_points import week_points
 from . import learner_directory
 from . import learner_directory_details
 from .teams_attendee_compare import teams_meeting_attendee_comparison
@@ -35,7 +36,7 @@ from .teams_calendar_state import sync_calendar_state
 from .teams_people_refresh import teams_people_refresh
 from .teams_directory import search_teams_directory
 from .bulk_attendance_learners import bulk_attendance_learners
-from .bulk_attendance_cohorts import bulk_attendance_cohorts
+from .attendance.api.bulk_attendance_cohorts import bulk_attendance_cohorts
 from .attendance.api.history import (
     bulk_attendance_kbc_history,
     bulk_attendance_kbc_recent,
@@ -43,7 +44,7 @@ from .attendance.api.history import (
     bulk_attendance_kbc_month_records,
 )
 from .bulk_attendance_kbc_history import bulk_attendance_save_attendance, bulk_attendance_delete_attendance
-from .bulk_attendance_live_day import bulk_attendance_live_day
+from .attendance.api.bulk_attendance_live_day import bulk_attendance_live_day
 from .attendance.api.live_register import bulk_attendance_live_day_records, bulk_attendance_live_month_records
 from .teams_calendar_actions import calendar_action
 from .teams_week_meeting import (
@@ -51,14 +52,19 @@ from .teams_week_meeting import (
     curriculum_week_teams_meeting,
     curriculum_week_teams_meeting_detail,
 )
-from . import recordings_library, session_results, tutor_notifications, recordings_day, recordings_calendar, recordings_external
-from .attendance_corrections import session_attendance_correction
-from .learner_activity_status import activity_status
+from . import session_results
+from .catalogue.api import tutor_notifications
+from .meetings.api import recordings_external
+from .meetings.api import recordings_library
+from .meetings.api import recordings_calendar
+from .meetings.api import recordings_day
+from .attendance.api.attendance_corrections import session_attendance_correction
+from .reporting.api.learner_activity_status import activity_status
 from .views import curriculum_home_attention, curriculum_home_summary
 from .teaching_quality import teaching_review
-from .recordings_transcript_pdf import lecture_transcript
+from .meetings.api.recordings_transcript_pdf import lecture_transcript
 from .module_hours import module_target
-from . import module_hours_workflows
+from .catalogue.api import module_hours_workflows
 from .catalogue_activity import catalogue_activity
 from curriculum_api import delivery_dashboard
 from curriculum_api.catalogue.api import free_course_authoring_views as free_course_authoring_views

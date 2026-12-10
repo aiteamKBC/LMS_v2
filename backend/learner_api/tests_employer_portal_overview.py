@@ -40,6 +40,7 @@ class EmployerPortalOverviewTests(SimpleTestCase):
             mock.patch.object(employer_portal, "SOURCE_MODELS", {"commercial": _model(self.learner)}),
             mock.patch("learner_api.employer_learning.canonical_learning.require_profile", return_value={'id': 55, 'enrolment_id': 101}),
             mock.patch("learner_api.employer_learning.learner_profile_for_source", return_value=SimpleNamespace(pk=55, enrolment_id=101, cohort_id=None)),
+            mock.patch("learner_api.learning_plan.install_canonical_training_plan_module_ids", return_value=[]),
             mock.patch("learner_api.employer_learning.connections", {"enrolment": SimpleNamespace(cursor=lambda: _Cursor([], []))}),
             mock.patch("curriculum_api.views.cohort_selected_holidays_by_cohort", return_value={}),
             mock.patch.dict("os.environ", {"LEARNER_API_REQUIRE_AUTH": "1"}),
@@ -242,11 +243,11 @@ class EmployerPortalOverviewTests(SimpleTestCase):
                         mock.patch.object(employer_portal, "SOURCE_MODELS", {kind: _model(self.learner)}), \
                         mock.patch("learner_api.calendar._calendar_profile", return_value=SimpleNamespace(pk=55)), \
                         mock.patch("learner_api.calendar.coaching_events_for_learner", return_value=[event]), \
-                        mock.patch.object(employer_portal.review_instances, "get_review_instance", return_value={"id": "gateway-instance", "learner_id": 55}), \
-                        mock.patch.object(employer_portal.review_instances, "review_instance_form_definition", return_value=definition), \
+                        mock.patch.object(employer_portal.review_infrastructure_instance_rows, "get_review_instance", return_value={"id": "gateway-instance", "learner_id": 55}), \
+                        mock.patch.object(employer_portal.review_application_instance_definitions, "review_instance_form_definition", return_value=definition), \
                         mock.patch('curriculum_api.review_management.application.pdf_export.learner_information', return_value={}), \
                         mock.patch('curriculum_api.review_management.api.pdf_responses.mcm_pdf_response', return_value=HttpResponse(b"%PDF-saved-gateway")), \
-                        mock.patch.object(employer_portal.review_instances, "ensure_review_instance") as create:
+                        mock.patch("curriculum_api.review_management.application.instance_creation.ensure_review_instance") as create:
                     listed = json.loads(self.progress_reviews(kind=kind).content)
                     self.assertEqual([row["eventKey"] for row in listed["events"]], [event["eventKey"]])
                     self.assertTrue(listed["events"][0]["employerSignatureRequired"])
@@ -343,11 +344,11 @@ class EmployerPortalOverviewTests(SimpleTestCase):
             return {"visibleTo": {"employer": template["id"] == "visible-template"}, "sections": [], "signatures": {"employer": False}}
         with mock.patch("learner_api.calendar._calendar_profile", return_value=profile), \
                 mock.patch("learner_api.calendar.coaching_events_for_learner", return_value=events) as source, \
-                mock.patch.object(employer_portal.review_instances, "get_review_instance", return_value={"id": "instance-a", "learner_id": 55}), \
-                mock.patch.object(employer_portal.review_instances, "find_review_instance", return_value=None), \
-                mock.patch.object(employer_portal.review_instances, "review_instance_form_definition", return_value=definition), \
+                mock.patch.object(employer_portal.review_infrastructure_instance_rows, "get_review_instance", return_value={"id": "instance-a", "learner_id": 55}), \
+                mock.patch.object(employer_portal.review_infrastructure_instance_rows, "find_review_instance", return_value=None), \
+                mock.patch.object(employer_portal.review_application_instance_definitions, "review_instance_form_definition", return_value=definition), \
                 mock.patch('curriculum_api.review_management.infrastructure.template_rows.get_review_template_row', side_effect=lambda template_id, **kwargs: {"id": template_id}), \
-                mock.patch.object(employer_portal.review_instances, "build_definition_snapshot", side_effect=snapshot):
+                mock.patch.object(employer_portal.review_application_instance_definitions, "build_definition_snapshot", side_effect=snapshot):
             response = self.progress_reviews()
         source.assert_called_once_with(self.learner, profile)
         self.assertEqual(response.status_code, 200)
@@ -366,8 +367,8 @@ class EmployerPortalOverviewTests(SimpleTestCase):
         event = {"id": "other", "eventKey": "other", "reviewTypeCode": "progress_review", "reviewInstanceId": "instance-b"}
         with mock.patch("learner_api.calendar._calendar_profile", return_value=SimpleNamespace(pk=55)), \
                 mock.patch("learner_api.calendar.coaching_events_for_learner", return_value=[event]), \
-                mock.patch.object(employer_portal.review_instances, "get_review_instance", return_value={"id": "instance-b", "learner_id": 101}), \
-                mock.patch.object(employer_portal.review_instances, "review_instance_form_definition") as render:
+                mock.patch.object(employer_portal.review_infrastructure_instance_rows, "get_review_instance", return_value={"id": "instance-b", "learner_id": 101}), \
+                mock.patch.object(employer_portal.review_application_instance_definitions, "review_instance_form_definition") as render:
             response = self.progress_reviews(event_key="other")
         self.assertEqual(response.status_code, 404)
         render.assert_not_called()

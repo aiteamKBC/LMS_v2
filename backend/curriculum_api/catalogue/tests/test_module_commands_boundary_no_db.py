@@ -11,7 +11,8 @@ from types import FunctionType, SimpleNamespace
 from unittest.mock import Mock, patch
 
 from django.test import RequestFactory, SimpleTestCase
-from curriculum_api import views, learning_storage, module_collaboration
+from curriculum_api import views, learning_storage
+from curriculum_api.catalogue.api import module_collaboration
 from curriculum_api.catalogue.api import module_commands, module_structure
 from curriculum_api.catalogue.application import module_authoring, component_authoring
 from curriculum_api.catalogue.tests.parity.module_commands_oracle import SNAPSHOT
@@ -55,7 +56,9 @@ def recording(events, name, result=None):
 def fixture_scope(original, values=None, *, atomic=True):
     events = []
     @contextmanager
-    def transaction_scope():
+    def transaction_scope(**kwargs):
+        if kwargs.get('using', 'default') != 'default':
+            raise AssertionError('Unexpected transaction database')
         events.append(('begin', (), {}))
         try:
             yield
@@ -76,6 +79,7 @@ def fixture_scope(original, values=None, *, atomic=True):
         if atomic:
             stack.enter_context(patch.object(views.transaction, 'atomic', side_effect=transaction_scope))
         stack.enter_context(patch.object(module_collaboration, 'enabled', return_value=False))
+        stack.enter_context(patch.object(views.ksb_mapping_placement, 'component_items', return_value={}))
         stack.enter_context(patch.object(module_collaboration, 'check_structure_save', return_value=None))
         stack.enter_context(patch.object(module_collaboration, 'announce_saved', side_effect=recording(events, 'announce')))
         if original:
@@ -91,9 +95,17 @@ def save_ports(events, stored=None, *, original=False):
         return copy.deepcopy([row] if table == views.AUTHORING_MODULES_TABLE else [])
     def upsert(table, keys, payload, **kwargs):
         if original and table == views.AUTHORING_MODULES_TABLE:
-            # Explicit approved nullable addition to the frozen writer contract.
+            # Nullable normalized calendar fields replace the retired JSON
+            # policy column; unchanged fields retain the frozen payload oracle.
             payload = {**payload, 'week_boundary_mode': None}
-            kwargs = {**kwargs, 'allow_null_columns': kwargs['allow_null_columns'] | {'week_boundary_mode'}}
+            kwargs = {**kwargs, 'allow_null_columns':
+                      (kwargs['allow_null_columns'] - {'calendar_policy'}) |
+                      {'week_boundary_mode', 'calendar_country_code', 'observe_public_holidays'}}
+            if any(event[0] == 'read' and event[1][0] == views.AUTHORING_MODULES_TABLE for event in events):
+                # Main reads existing components before saving to preserve
+                # historical Live bookings in closed weeks.
+                events.append(('read', (views.AUTHORING_COMPONENTS_TABLE,
+                                       'module_catalogue_id = %s', ['MOD-A']), {}))
         events.append(('upsert', (table, keys, copy.deepcopy(payload)), copy.deepcopy(kwargs)))
         return copy.deepcopy(payload)
     ports = {
@@ -126,9 +138,20 @@ def save_ports(events, stored=None, *, original=False):
 
 
 class ModuleCommandsParity(SimpleTestCase):
+    maxDiff = None
     def pair(self, scenario):
         actual = scenario(False)
-        self.assertEqual(actual, scenario(True))
+        historical = scenario(True)
+        def normalized(value):
+            if isinstance(value, dict):
+                return {key: normalized(item) for key, item in value.items()
+                        if key != 'ksb_profile_source_id'}
+            if type(value) is list:
+                return [normalized(item) for item in value]
+            if type(value) is tuple:
+                return tuple(normalized(item) for item in value)
+            return value
+        self.assertEqual(normalized(actual), normalized(historical))
         return actual
 
     def test_full_and_changed_only_save_payloads_and_write_order(self):
@@ -279,10 +302,15 @@ class ModuleCommandsParity(SimpleTestCase):
                     result = views.component_context_for_payload({'moduleCatalogueId': 'MOD-A', 'weekNumber': 2})
                 return result, calls
             with patch.object(component_authoring, 'component_context_for_payload', wraps=component_authoring.component_context_for_payload) as invoked:
-                result, calls = self.pair(scenario)
+                if existing:
+                    result, calls = self.pair(scenario)
+                else:
+                    with self.assertRaises(views.ModuleAuthoringValidationError):
+                        scenario(False)
             invoked.assert_called_once()
-            self.assertEqual(result, ('MOD-A', 'WEEK-A', 2))
-            self.assertEqual(len(calls), 0 if existing else 2)
+            if existing:
+                self.assertEqual(result, ('MOD-A', 'WEEK-A', 2))
+                self.assertEqual(calls, [])
 
     def test_component_save_keeps_flags_and_settings_and_mapping_write_order(self):
         def scenario(original):

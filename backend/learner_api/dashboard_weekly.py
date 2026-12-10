@@ -18,10 +18,11 @@ from .learner_detail import SOURCE_MODELS
 from .projection_performance import measure_projection
 from .weekly_learning import _weekly_component
 from .learner_detail import _resolve_from_master, _apply_programme_assignment_template
-from .learning_plan import install_canonical_training_plan_modules
+from .learning_plan import install_canonical_training_plan_modules, install_canonical_training_plan_module_ids
 from .ksb_domain import official_progress_relation
 from .submission_visibility import VISIBLE_SUBMISSION_SQL
 from .weekly_read_cache import weekly_read_scope
+from .weekly_presentation import weekly_presentation
 from old_otjh.repository import request_read_scope
 
 # programme/cohort/group are placement properties (not columns); load their id
@@ -100,7 +101,8 @@ def _selection(week_id, module_id):
 
 @weekly_read_scope()
 @request_read_scope()
-def read_dashboard_weekly(source, pk, *, week_id=None, module_id=None, module_navigation=False, prefer_current=True):
+def read_dashboard_weekly(source, pk, *, week_id=None, module_id=None, module_navigation=False, prefer_current=True,
+                          home_projection=False):
     owner = canonical_learning.require_profile(pk)
     profile = learner_profile_for_source(source, pk, heal=False, fields=('id', 'enrolment_id'))
     if profile is None or profile.pk != owner['id'] or profile.enrolment_id != pk:
@@ -110,13 +112,17 @@ def read_dashboard_weekly(source, pk, *, week_id=None, module_id=None, module_na
     # Weekly's shared reader resolves schedule/content from its own scoped SQL.
     # It needs the complete learner-owned hierarchy for routing, but none of the
     # large component bodies selected by the model managers' full ORM prefetch.
-    install_canonical_training_plan_modules(source, profile)
+    if home_projection:
+        install_canonical_training_plan_module_ids(source, profile)
+    else:
+        install_canonical_training_plan_modules(source, profile)
     selection = _selection(week_id, module_id)
     try:
         payload = read_weekly_learning(SimpleNamespace(source=source, profile=profile), selection,
-                                      module_id=module_id, include_weeks=week_id is None, include_actions=True,
+                                      module_id=module_id, include_weeks=home_projection or week_id is None, include_actions=True,
+                                      **({'home_projection': True} if home_projection else {}),
                                       **({'module_navigation': True, 'prefer_current': prefer_current}
-                                         if module_navigation and week_id is None else {}))
+                                         if module_navigation and (home_projection or week_id is None) else {}))
     except LookupError:
         raise ServiceError('Week not found.', 'not_found', 404)
     selected = payload['selectedWeek']
@@ -129,15 +135,19 @@ def read_dashboard_weekly(source, pk, *, week_id=None, module_id=None, module_na
         # Eligibility and routing remain the Student resolver's responsibility.
         # Only the selected authored week and its saved KSB links are read;
         # no attempt bodies or separate progress/schedule payload cross the wire.
+        routing_plan = (install_canonical_training_plan_modules(SimpleNamespace(pk=pk), profile,
+                        module_id=navigation['moduleId']) if home_projection else source._canonical_training_plan)
         assigned_module = next((
-            module for module in source._canonical_training_plan or []
+            module for module in routing_plan or []
             if str(module.get('moduleId') or '') == str(navigation['moduleId'])
         ), None)
         _, _, components = _resolve_from_master([], [], [],
             assigned_modules=[assigned_module] if assigned_module else [], strict=True, compact=True,
             live_session_ids=False, week_ids=[str(navigation['weekId'])],
             resolved_metadata=getattr(source, '_weekly_resolved_metadata', None), routing_only=True,
-            plan_owned_only=True)
+            plan_owned_only=True,
+            **({'selected_component_ids': [str(activity['id']) for activity in selected['activities']]}
+               if home_projection else {}))
         components = _apply_programme_assignment_template(components, source.programme)
         from .live_session_access import annotate_access
         components = annotate_access(source, components)
@@ -145,6 +155,8 @@ def read_dashboard_weekly(source, pk, *, week_id=None, module_id=None, module_na
         activity_ids = [str(activity['id']) for activity in selected['activities']]
         selections = reflection_ksbs(owner, activity_ids)
         recorded = recorded_ksbs(owner, activity_ids)
+        presentation = weekly_presentation(navigation['moduleId'], navigation['weekId'], activity_ids,
+                                           **({'studio': True} if home_projection else {}))
         for activity in selected['activities']:
             row = routing.get(str(activity['id']))
             if row is None:
@@ -153,6 +165,7 @@ def read_dashboard_weekly(source, pk, *, week_id=None, module_id=None, module_na
                 'contentAvailable', 'videoUrl', 'sessionDate', 'sessionDateTimeUtc', 'teamsLiveSessionId', 'liveSessionAccess') if key in row})
             activity['reflectionKsbs'] = selections.get(str(activity['id']), [])
             activity['recordedKsbCodes'] = recorded.get(str(activity['id']), [])
+            activity.update(presentation.get(str(activity['id']), {}))
     return payload
 
 
@@ -160,7 +173,11 @@ def read_dashboard_weekly(source, pk, *, week_id=None, module_id=None, module_na
 @require_GET
 @journal_sources.learner_journal_view
 @cached_learner_read('dashboard-weekly', default_ttl=30)
-def dashboard_weekly(request, kind, pk, week_id=None):
+def dashboard_weekly(request, kind, pk, week_id=None, home_projection=False):
+    # Only the Studio projection accepts an explicit week alongside its rail.
+    # Legacy query strings and detail response contracts are unchanged.
+    if home_projection:
+        week_id = request.GET.get('weekId') or None
     model = SOURCE_MODELS.get(kind)
     if model is None:
         return JsonResponse({'error': 'Unknown learner kind.'}, status=404)
@@ -169,8 +186,9 @@ def dashboard_weekly(request, kind, pk, week_id=None):
             # The reader installs the normalized plan; do not project legacy JSON assignments.
             source = model.all_learners.only(*WEEKLY_SOURCE_FIELDS).get(pk=pk)
             payload = read_dashboard_weekly(source, pk, week_id=week_id, module_id=request.GET.get('moduleId'),
+                **({'home_projection': True} if home_projection else {}),
                 **({'module_navigation': True, 'prefer_current': request.GET.get('preferCurrent') != '0'}
-                   if request.GET.get('navigation') == 'module' and week_id is None else {}))
+                   if home_projection or (request.GET.get('navigation') == 'module' and week_id is None) else {}))
             response = JsonResponse(payload)
     except model.DoesNotExist:
         return JsonResponse({'error': 'Learner not found.'}, status=404)

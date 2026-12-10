@@ -290,7 +290,10 @@ def save_module_authoring_structure(
         tutor_email = clean_str(existing_module_row.get('tutor_email'))
     else:
         tutor_name = canonical_staff_assignment_name('tutor', raw_tutor)
-        tutor_email = resolve_staff_assignment_email('tutor', tutor_name) if tutor_name else ''
+        # The email from the same directory row the name came from: the raw
+        # value may be an id or email, and re-resolving by the name alone picks
+        # the first of two tutors who share it.
+        tutor_email = resolve_staff_assignment_email('tutor', raw_tutor) if tutor_name else ''
     session_week_day = payload.get('weekDays') or payload.get('sessionWeekDay') or payload.get('session_week_day') or payload.get('deliveryDays') or delivery_metadata.get('weekDays') or delivery_metadata.get('deliveryDays') or existing_module_row.get('session_week_day')
     session_start_time = payload.get('startTime') or payload.get('sessionStartTime') or payload.get('session_start_time') or delivery_metadata.get('startTime') or delivery_metadata.get('start_time') or existing_module_row.get('session_start_time')
     session_end_time = payload.get('endTime') or payload.get('sessionEndTime') or payload.get('session_end_time') or delivery_metadata.get('endTime') or delivery_metadata.get('end_time') or existing_module_row.get('session_end_time')
@@ -335,7 +338,7 @@ def save_module_authoring_structure(
     if week_boundary_mode and authored_week_count > 104:
         raise ModuleAuthoringValidationError([{'path': 'weeksNumber', 'message': 'Choose between 1 and 104 study weeks.'}])
     if week_boundary_mode and authored_week_count:
-        from curriculum_api.study_weeks import build_study_week_plan
+        from curriculum_api.catalogue.domain.study_weeks import build_study_week_plan
         study_start = parse_date(payload.get('startDate', payload.get('start_date', existing_module_row.get('start_date'))))
         study_end = parse_date(payload.get('endDate', payload.get('end_date', existing_module_row.get('end_date'))))
         if study_start:
@@ -390,6 +393,11 @@ def save_module_authoring_structure(
         'start_date': payload.get('startDate', payload.get('start_date', existing_module_row.get('start_date'))),
         'end_date': payload.get('endDate', payload.get('end_date', existing_module_row.get('end_date'))),
         **calendar_update}
+    if not existing_module_row and not calendar_update:
+        # A module not stored yet has no row to read its calendar from; with no
+        # calendar of its own it follows its cohort, as the stored row will.
+        from curriculum_api.catalogue.domain.calendar_policy import FIELDS as CALENDAR_FIELDS
+        closure_module.update(dict(zip(CALENDAR_FIELDS, (None, None, 'inherit', []))))
     stored_live_rows = (list(stored_rows.get(AUTHORING_COMPONENTS_TABLE) or []) if light else
         authoring_fetch_all(AUTHORING_COMPONENTS_TABLE, 'module_catalogue_id = %s', [module_catalogue_id]))
     weeks = without_new_closed_live(closure_module, weeks, stored_live_rows)
@@ -432,7 +440,9 @@ def save_module_authoring_structure(
             'quality_score': quality_score,
             'source_type': payload.get('sourceType') or payload.get('source_type') or existing_module_row.get('source_type') or None,
             'source_id': payload.get('sourceId') or payload.get('source_id') or existing_module_row.get('source_id') or None,
-            'ksb_profile_source_id': normalise_ksb_profile_source_value(payload.get('ksbProfileSourceId') if 'ksbProfileSourceId' in payload else payload.get('ksb_profile_source_id') if 'ksb_profile_source_id' in payload else existing_module_row.get('ksb_profile_source_id')),
+            # No ksb_profile_source_id: a module's KSB source is its programme's
+            # standard (programmes.standard_ref/standard_version). The column was
+            # dropped, and authoring_upsert discarded the value without a word.
             'session_week_day': session_week_day or None,
             'session_start_time': session_start_time or None,
             'session_end_time': session_end_time or None,
@@ -662,15 +672,15 @@ def save_module_authoring_structure(
             (existing_module_row.get('title'), (saved_module_row or {}).get('title')),
         )
     ) or archive_state.row_inactive(existing_module_row) != bool(is_programme_deleted)
-    if group_id and lineage_changed:
-        # A module can override its group's timetable. Only a newly inferred
-        # group inherits these defaults; saving a module must not rewrite an
-        # existing group's days/times (and thereby affect its other modules).
-        group_schedule = {} if fetch_group_row(group_id) else {
-            'weekDays': session_week_day,
-            'startTime': session_start_time,
-            'endTime': session_end_time,
-        }
+    if group_id and lineage_changed and not fetch_group_row(group_id):
+        # Only a group that does not exist yet is written from here: the legacy
+        # store infers a group from its modules, and that new group inherits the
+        # module's timetable. An existing group is its own record, kept by the
+        # group form. On the normalised schema modules.group_id is a RESTRICT
+        # foreign key, so the group always exists before this module is written.
+        # Rewriting it here changed nothing but its updated_at, and would have
+        # carried this module's cohort and programme onto every module of the
+        # group. (groups has no module_names column to keep current either.)
         persist_group_authoring_detail({
             'id': group_id,
             'name': group_name,
@@ -678,7 +688,9 @@ def save_module_authoring_structure(
             'cohort': cohort_name,
             'programmeId': programme_id,
             'programme': programme_name,
-            **group_schedule,
+            'weekDays': session_week_day,
+            'startTime': session_start_time,
+            'endTime': session_end_time,
             'modules': [payload.get('title') or payload.get('name') or f'Module {module_catalogue_id}'],
         }, [], [saved_module_row] if saved_module_row else [])
 

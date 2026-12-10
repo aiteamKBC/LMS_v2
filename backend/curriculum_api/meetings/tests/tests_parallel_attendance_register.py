@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 from django.test import SimpleTestCase
 
-from curriculum_api.parallel_attendance_register import choose_originals, reconcile_parallel_attendance, revoke_parallel_credit, saved_parallel_links
+from curriculum_api.attendance.application.parallel_attendance_register import choose_originals, reconcile_parallel_attendance, revoke_parallel_credit, saved_parallel_links
 
 
 class ParallelAttendanceRegisterTests(SimpleTestCase):
@@ -21,10 +21,10 @@ class ParallelAttendanceRegisterTests(SimpleTestCase):
         cursor.fetchall.return_value = [('GB', 'Group B')]
         occurrences.objects.using.return_value.filter.return_value.values_list.return_value = [
             ('A', datetime(2026, 10, 1, tzinfo=timezone.utc))]
-        with patch('curriculum_api.parallel_attendance_register.LiveSessionLearnerAttendance', register), \
-             patch('curriculum_api.parallel_attendance_register.ModuleAuthoringModule', modules), \
-             patch('curriculum_api.parallel_attendance_register.LiveSessionOccurrence', occurrences), \
-             patch('curriculum_api.parallel_attendance_register.connections', connections):
+        with patch('curriculum_api.attendance.application.parallel_attendance_register.LiveSessionLearnerAttendance', register), \
+             patch('curriculum_api.attendance.application.parallel_attendance_register.ModuleAuthoringModule', modules), \
+             patch('curriculum_api.attendance.application.parallel_attendance_register.LiveSessionOccurrence', occurrences), \
+             patch('curriculum_api.attendance.application.parallel_attendance_register.connections', connections):
             originals, guests = saved_parallel_links([{'learner_profile_id': 10}], database='default')
         module_query.exclude.assert_called_once_with(status='inactive')
         module_query.exclude.return_value.exclude.assert_called_once_with(group_id__isnull=True)
@@ -94,16 +94,16 @@ class ParallelAttendanceRegisterTests(SimpleTestCase):
         profiles.objects.using.return_value.filter.return_value.only.return_value = [profile]
         decisions = MagicMock()
         decisions.objects.using.return_value.filter.return_value.values.return_value = []
-        with patch('curriculum_api.parallel_attendance_register.LiveSessionOccurrence', occurrences), \
-             patch('curriculum_api.parallel_attendance_register.LiveSession', sessions), \
-             patch('curriculum_api.parallel_attendance_register.LiveSessionLearnerAttendance', register), \
-             patch('curriculum_api.parallel_attendance_register.LiveSessionAttendance', raw), \
-             patch('curriculum_api.parallel_attendance_register.LearnerProfile', profiles), \
+        with patch('curriculum_api.attendance.application.parallel_attendance_register.LiveSessionOccurrence', occurrences), \
+             patch('curriculum_api.attendance.application.parallel_attendance_register.LiveSession', sessions), \
+             patch('curriculum_api.attendance.application.parallel_attendance_register.LiveSessionLearnerAttendance', register), \
+             patch('curriculum_api.attendance.application.parallel_attendance_register.LiveSessionAttendance', raw), \
+             patch('curriculum_api.attendance.application.parallel_attendance_register.LearnerProfile', profiles), \
              patch('coach_api.models.CoachAttendanceSourceAdjustment', decisions), \
-             patch('curriculum_api.parallel_attendance_register.transaction.atomic', return_value=nullcontext()), \
-             patch('curriculum_api.parallel_attendance_register.assigned_module_ids_by_profile',
+             patch('curriculum_api.attendance.application.parallel_attendance_register.transaction.atomic', return_value=nullcontext()), \
+             patch('curriculum_api.attendance.application.parallel_attendance_register.assigned_module_ids_by_profile',
                    return_value={10: {'MA'}}) as membership, \
-             patch('curriculum_api.parallel_attendance_register.equivalent_alternatives_by_occurrence',
+             patch('curriculum_api.attendance.application.parallel_attendance_register.equivalent_alternatives_by_occurrence',
                    return_value={'B': [{'id': 'A', 'moduleCatalogueId': 'MA'}]}):
             count = reconcile_parallel_attendance(['B'], database='default')
         self.assertEqual(count, 1)

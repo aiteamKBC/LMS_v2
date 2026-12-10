@@ -43,8 +43,10 @@ def main():
                 'coach_api.test_recordings_transcripts', 'coach_api.test_recordings_quality',
                 'coach_api.test_recordings_transport', 'coach_api.test_recordings_evidence_api',
                 'coach_api.test_recordings_saved_evidence', 'coach_api.test_recordings_index',
+                'coach_api.test_recordings_links',
                 'curriculum_api.test_recording_direct_fetch',
                 'curriculum_api.test_recording_channel_source',
+                'coach_api.test_teaching_session_quality',
             ])
             result = unittest.TextTestRunner(verbosity=1).run(suite)
         finally:

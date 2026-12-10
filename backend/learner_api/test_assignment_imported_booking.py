@@ -12,11 +12,13 @@ learner source models, the coach's Outlook availability, and the single Graph
 call. Synthetic rows only; PostgreSQL locking is not covered.
 """
 import json
+import uuid
 from datetime import date, datetime, time, timezone as utc
 from inspect import unwrap
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from django.db import connection
 from django.test import RequestFactory, TestCase
 from django.utils import timezone
 
@@ -26,6 +28,7 @@ from coach_api.models import (CoachCalendarEvent, ImportedReviewInstance, Migrat
 from coach_api.test_migrated_reviews import SOURCE, candidate_definition
 
 from . import calendar as calendar_module
+from .models import PlacementCoach
 
 
 OWNER = "coach@example.invalid"
@@ -39,7 +42,7 @@ REVIEW_COLUMNS = ("id", "aptem_review_id", "review_name", "review_type", "review
                   "learner_name", "planned_scheduled_date", "completed_date", "status",
                   "review_data", "extraction_status", "last_error")
 
-BOOKING_FIELDS = ("event_key", "owner_email", "owner_name", "learner_id", "learner_name",
+BOOKING_FIELDS = ("event_key", "owner_email", "owner_name", "learner_profile_id", "learner_name",
                   "learner_email", "event_type", "sequence", "target_date", "scheduled_date",
                   "scheduled_time", "duration_minutes", "status", "meeting_provider",
                   "meeting_link", "graph_event_id", "graph_web_link", "notes",
@@ -79,7 +82,29 @@ class FakeAptemCursor:
 
 
 class ImportedLearnerBookingTests(TestCase):
+    databases = {"default", "enrolment"}
+
     def setUp(self):
+        self.coach_id = "assignment-booking-coach"
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO curriculum.coaches (id, name, email, status) VALUES (%s, %s, %s, %s)",
+                [self.coach_id, "Coach", OWNER, "active"],
+            )
+            cursor.execute(
+                '''INSERT INTO "Learner".learners
+                   (id, uuid, full_name, email, phone_number, lifecycle_status,
+                    programme_status, otjh_status, accepted_assignments,
+                    rejected_assignments, accepted_reflections, rejected_reflections,
+                    created_at, updated_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)''',
+                [PROFILE_ID, uuid.uuid4(), "Test Learner", "learner@example.invalid", "",
+                 "active", "Active", "active", 0, 0, 0, 0, timezone.now(), timezone.now()],
+            )
+        self.coach = PlacementCoach(
+            id=self.coach_id, name="Coach", email=OWNER, status="active",
+        )
+        self.coach._state.db = "default"
         self.aptem_row = {
             "id": SOURCE_REVIEW_ID, "aptem_review_id": APTEM_REVIEW_ID,
             "review_name": "Monthly Coaching Meeting", "review_type": "Monthly Coaching Meeting",
@@ -121,6 +146,7 @@ class ImportedLearnerBookingTests(TestCase):
                                     "review_type": "Monthly Coaching Meeting",
                                     "status": "Not Scheduled", "completed_date": None}))
         self.enterContext(patch("coach_api.booking_availability.ensure_coach_outlook_available"))
+        self.enterContext(patch("coach_api.booking_availability.ensure_coach_review_slot_available"))
         self.enterContext(patch("learner_api.calendar_connections.booking_conflicts", return_value=False))
         self.enterContext(patch("learner_api.booking_calendar.timezone.localdate",
                                 return_value=date(2026, 10, 1)))
@@ -164,8 +190,8 @@ class ImportedLearnerBookingTests(TestCase):
         return row
 
     def overlay(self, **overrides):
-        fields = dict(event_key=KEY, owner_email=OWNER, learner_id=PROFILE_ID,
-                      source_review_id=SOURCE_REVIEW_ID, migrated_template=self.template,
+        fields = dict(event_key=KEY, coach=self.coach, learner_profile_id=PROFILE_ID,
+                      source_review_id=SOURCE_REVIEW_ID, migrated_template_id=self.template.pk,
                       status=ImportedReviewInstance.STATUS_NOT_SCHEDULED,
                       template_snapshot={"sections": [{"id": "s"}],
                                          "templateSource": {"id": self.template.pk, "family": "MCM",
@@ -176,7 +202,7 @@ class ImportedLearnerBookingTests(TestCase):
     def synced_booking(self, **overrides):
         """An appointment Graph already confirmed for this imported Review."""
         fields = dict(
-            event_key=KEY, owner_email=OWNER, owner_name="Coach", learner_id=PROFILE_ID,
+            event_key=KEY, owner_coach=self.coach, learner_profile_id=PROFILE_ID,
             learner_name="Test Learner", learner_email="learner@example.invalid",
             event_type="mcr", sequence=1, target_date=date(2026, 11, 2),
             scheduled_date=date(2026, 11, 2), scheduled_time=time(10), duration_minutes=60,
@@ -193,7 +219,11 @@ class ImportedLearnerBookingTests(TestCase):
 
     def snapshot(self, record):
         record.refresh_from_db()
-        return {name: getattr(record, name) for name in BOOKING_FIELDS}
+        values = {name: getattr(record, name) for name in BOOKING_FIELDS
+                  if name not in {"owner_email", "owner_name", "learner_email", "learner_name"}}
+        values.update(owner_email=self.coach.email, owner_name=self.coach.name,
+                      learner_email=self.mirror.email, learner_name=self.mirror.full_name)
+        return values
 
     # --- the request the Assignment screen actually sends ----------------
     def book(self, *, review_id=SOURCE_REVIEW_ID, month="2026-11", day="2026-11-02",

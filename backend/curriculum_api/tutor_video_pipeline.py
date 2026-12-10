@@ -8,7 +8,7 @@ import time
 
 from .bunny_stream import BunnyStream, VideoImportError, VideoUploadConflict
 from .tutor_video_policy import VERSION, ELECTION_REVISION, binding, lecturer_plan
-from .tutor_video_speaker import VISUAL_REVISION
+from .tutor_video_speaker import VISUAL_REVISION, supports_visual_request
 from .tutor_video_vision import (
     CameraTracker, PrivacyReview, shared_layout, shared_content_faces_allowed,
     validate_shared_content_receipt,
@@ -59,7 +59,7 @@ def _verified_remote(asset, client, receipt, *, video_id=None):
 
 
 def _upload(asset, client, output, receipt, remember, heartbeat=lambda: None):
-    from .live_recording_transfer import create_video_once
+    from .meetings.infrastructure.live_recording_transfer import create_video_once
     from .tutor_video_jobs import media_for
     media = media_for(asset)
     create_video_once(media, client)
@@ -128,16 +128,22 @@ def recoverable_upload(asset, client, output, receipt, remember, heartbeat):
 
 def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda receipt: None):
     from .tutor_video_evidence import current_recording, evidence
-    from .tutor_video_rebuild import verify_visual_source
-    from .live_recording_transfer import original_stream
+    from .meetings.infrastructure.tutor_video_rebuild import verify_visual_source
+    from .meetings.infrastructure.live_recording_transfer import original_stream
     from coach_api.views import microsoft_graph_token
     import cv2
     import imageio_ffmpeg
 
     started = time.monotonic()
+    requested_visual = asset.scope.get('tutor_render_revision') or VISUAL_REVISION
+    if not supports_visual_request(requested_visual, VISUAL_REVISION):
+        raise PrivacyReview('unsupported_requested_visual_revision')
     allow_content_faces = shared_content_faces_allowed()
+    from .tutor_video_layouts import WIDE_SHARE, approved_wide_share
     if previous:
         validate_shared_content_receipt(previous, allow_faces=allow_content_faces)
+        if previous.get('layout_profile') == WIDE_SHARE and not approved_wide_share(asset, previous.get('source_sha256')):
+            raise PrivacyReview('prepared_layout_approval_changed')
         verify_visual_source(asset, previous.get('source_sha256'))
     cv2.setNumThreads(2)
     recording = current_recording(asset)
@@ -218,6 +224,9 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
         names = {row['id']: row['name'] for row in people}
         camera_enabled = any(row['speaker_id'] is not None for row in plan['segments'])
         tracker = CameraTracker(width, height)
+        wide_share = approved_wide_share(asset, source_hash)
+        if wide_share:
+            tracker.layout = {**tracker.layout, 'approved_wide_share': True}
         output = root / 'prepared.mp4'
         log = (root / 'encode.log').open('wb')
         command = encoder_command(ffmpeg, source, output, width, height, fps, frames, offset=offset)
@@ -315,6 +324,8 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
             'collection_id': asset.collection_id,
             'mode': ('screen_and_tutor' if tracker.stats['screen_frames'] else 'tutor_only') if tracker.stats['camera_frames'] else 'screen_only',
             'visual_revision': VISUAL_REVISION,
+            **({'layout_profile': WIDE_SHARE} if wide_share else {}),
+            'requested_visual_revision': requested_visual,
             'camera_visible_seconds': tracker.stats['camera_frames']/fps,
             'speaker_only_seconds': tracker.stats.get('speaker_frames', 0)/fps,
             'gallery_only_seconds': tracker.stats.get('gallery_frames', 0)/fps,

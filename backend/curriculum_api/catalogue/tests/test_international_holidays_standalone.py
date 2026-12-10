@@ -94,9 +94,17 @@ class InternationalValidation(unittest.TestCase):
         self.assertNotEqual(self.normalize(body())[0]['id'],self.normalize(changed)[0]['id'])
 
     def test_duplicate_and_ambiguous_occurrences_rejected(self):
-        for change in ({},{'name':'Other label'},{'date':{'iso':'2030-04-01'}}):
+        for change in ({},{'date':{'iso':'2030-04-01'}}):
             response=body();response['response']['holidays'].append({**response['response']['holidays'][0],**change})
             with self.subTest(change=change),self.assertRaises(InvalidHolidayResponse):self.normalize(response)
+
+    def test_substitute_day_sharing_urlid_is_its_own_holiday(self):
+        # Calendarific reuses the urlid for observed/substitute days (EG, US).
+        response=body();first=response['response']['holidays'][0]
+        response['response']['holidays'].append({**first,'name':first['name']+' (substitute)','date':{'iso':'2030-04-01'}})
+        rows=self.normalize(response)
+        self.assertEqual(len({row['id'] for row in rows}),len(rows))
+        self.assertIn(self.normalize(body())[0]['id'],{row['id'] for row in rows})
 
     def test_malformed_envelope_rejected(self):
         for value in (None,[],{}, {'meta':None}, {'meta':{'code':500}}, {'meta':{'code':200},'response':[]}):

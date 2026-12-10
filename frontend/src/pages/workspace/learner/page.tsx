@@ -47,6 +47,10 @@ function formatSessionTime(value?: string | null): string {
     ? '' : new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Europe/London' }).format(date);
 }
 
+function learnerKindForNav(value: string | null | undefined): LearnerKind | null {
+  return value === 'commercial' || value === 'apprenticeship' ? value : null;
+}
+
 export default function LearnerOverview() {
   const navigate = useNavigate();
 
@@ -54,9 +58,6 @@ export default function LearnerOverview() {
   const { kind: urlKind, id: urlId } = useParams<{ kind?: string; id?: string }>();
   const { kind, id } = useResolvedLearner(urlKind, urlId);
   const workspaceHome = urlKind && urlId ? `/workspace/learner/${kind}/${id}` : '/workspace/learner';
-  const learnerNav = useMemo(() => ({ ...roleNavMap.learner, items: roleNavMap.learner.items.map(item => item.id === 'learner-home'
-    ? { ...item, href: workspaceHome } : item.id === 'learner-overview'
-      ? { ...item, href: `${workspaceHome}/dashboard` } : item) }), [workspaceHome]);
   const headerRead = useDashboardHeader(kind, id);
   const { isRealMode, real, loading, loadError, refresh } = headerRead;
   const { auth, canSeeNavItem } = useAuth();
@@ -68,6 +69,20 @@ export default function LearnerOverview() {
   // not the reviewing one, or they could never actually study.
   const isStaffOrAdmin = auth.account?.role === 'admin' || auth.account?.role === 'staff';
   const reviewingLearner = isStaffOrAdmin && !isOwnLearnerRecord(auth.account, kind, id);
+  const learnerNav = useMemo(() => {
+    const items = roleNavMap.learner.items.map(item => item.id === 'learner-home'
+      ? { ...item, href: workspaceHome } : item.id === 'learner-overview'
+        ? { ...item, href: `${workspaceHome}/dashboard` } : item);
+    if (isRealMode && reviewingLearner && learnerKindForNav(kind) && id) {
+      items.push({
+        id: 'learner-studio',
+        label: 'Transformation Studio',
+        icon: 'ri-sparkling-line',
+        href: `/studio/${learnerKindForNav(kind)}/${id}`,
+      });
+    }
+    return { ...roleNavMap.learner, items };
+  }, [id, isRealMode, kind, reviewingLearner, workspaceHome]);
   const knownLearner = real;
   const hasAssignedProgramme = canViewAssignedProgramme(kind, real?.accessGate);
   // A start date still in the future no longer holds anything shut: the learner

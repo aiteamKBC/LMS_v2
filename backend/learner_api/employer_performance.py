@@ -7,6 +7,11 @@ import unicodedata
 from django.db import connections
 
 
+def session_planned_hours(module):
+    sessions = module.get('sessions_number')
+    return sessions * 6 if sessions is not None and sessions >= 0 else None
+
+
 def _subject_key(value):
     value = unicodedata.normalize('NFKC', unescape(str(value or ''))).casefold()
     value = re.sub(r'[^\w]+', ' ', value.replace('&', ' and ')).strip()
@@ -49,18 +54,19 @@ def subject_assignments(source, kind, modules):
     the learner's assigned deliveries without becoming another submission.
     """
     from .legacy_assignments import CLASSIFIED_SQL, RESTORED_SQL
+    from . import canonical_learning
 
-    if not modules or not str(getattr(source, 'aptem_id', '') or '').strip():
+    if not modules:
+        return {}
+    owner = canonical_learning.require_profile(source.pk)
+    if (str(owner.get('learner_type') or '').strip().lower() != kind
+            or owner.get('aptem_id') is None):
         return {}
     with connections['enrolment'].cursor() as cur:
         cur.execute('''SELECT DISTINCT p.component_id, p.component_name
-            FROM enrolment."Created_users" u
-            JOIN "LMS"."Aptem_users" a ON a."ID"::text=btrim(u.aptem_id)
-              AND nullif(lower(btrim(u."Email")), '')=lower(btrim(a."Email"))
-            JOIN "Last_audit".learner_assignments p ON p.aptem_id=a."ID"
-            WHERE lower(btrim(u."Learner_type"))=%s AND u.id::text=%s
-              AND lower(btrim(p.component_type))='assignment'
-              AND p.component_id IS NOT NULL''', [kind, str(source.pk)])
+            FROM "Last_audit".learner_assignments p
+            WHERE p.aptem_id=%s AND lower(btrim(p.component_type))='assignment'
+              AND p.component_id IS NOT NULL''', [owner['aptem_id']])
         subjects = {}
         for component_id, title in cur.fetchall():
             subject = _assignment_subject(title)
@@ -102,7 +108,7 @@ def legacy_assignment_count(kind, learner_id):
 
 
 def module_learning_metrics(source, kind, owner, modules):
-    """Reuse My Learning's points, recorded hours and planned hour targets."""
+    """Reuse My Learning's activity progress, points and hour targets."""
     from .my_learning import read_catalogue
 
     if not modules:
@@ -136,6 +142,18 @@ def module_learning_metrics(source, kind, owner, modules):
             'hoursProgress': {'actual': card.get('actualHours'),
                               'planned': planned} if card else None,
         }
+        if metric.get('status') == 'unavailable' and metric.get('reason') == 'activity_points_missing':
+            # Keep the full percentage unknown, but let the employer identify
+            # incomplete mappings and inspect the points that are known.
+            result[module['id']]['ksbMapping'] = {
+                'missingActivities': metric['unmappedActivities'],
+                'mappedCompleted': metric['mappedCompleted'],
+                'mappedTotal': metric['mappedTotal'],
+            }
+        if card and all(card.get(key) is not None for key in ('activityCount', 'completedActivityCount', 'progress')):
+            result[module['id']]['activityProgress'] = {
+                'completed': card['completedActivityCount'], 'total': card['activityCount'], 'percent': card['progress'],
+            }
     return result
 
 

@@ -1,11 +1,57 @@
 """One durable write in New era, separate from its rebuildable session caches."""
 from contextlib import contextmanager
 from hashlib import sha256
+import atexit
 import json
 import logging
+import os
+import threading
 import uuid
 
 logger = logging.getLogger(__name__)
+_read_pool = None
+_read_pool_key = None
+_read_pool_lock = threading.Lock()
+
+
+def _reset_read_pool():
+    global _read_pool, _read_pool_key, _read_pool_lock
+    _read_pool = None
+    _read_pool_key = None
+    _read_pool_lock = threading.Lock()
+
+
+if hasattr(os, 'register_at_fork'):
+    os.register_at_fork(after_in_child=_reset_read_pool)
+
+
+def _close_read_pool():
+    if _read_pool is not None:
+        _read_pool.close()
+
+
+atexit.register(_close_read_pool)
+
+
+def _reader_pool(dsn):
+    """Bounded connections only; every checkout still queries current records."""
+    from psycopg.rows import dict_row
+    from psycopg_pool import ConnectionPool
+    global _read_pool, _read_pool_key
+    key = (os.getpid(), sha256(dsn.encode()).digest())
+    with _read_pool_lock:
+        if _read_pool is None or _read_pool_key != key:
+            previous = _read_pool
+            pool = ConnectionPool(dsn, name='quality-review-read', open=False,
+                min_size=0, max_size=4, timeout=10, max_idle=60, max_lifetime=300, reconnect_timeout=10,
+                check=ConnectionPool.check_connection,
+                kwargs={'row_factory': dict_row, 'connect_timeout': 10, 'autocommit': True,
+                        'prepare_threshold': None})
+            pool.open()
+            _read_pool, _read_pool_key = pool, key
+            if previous is not None:
+                previous.close()
+        return _read_pool
 
 
 class ReviewConflict(Exception):
@@ -29,6 +75,14 @@ def connect(*, write=False):
     if not dsn:
         raise ReviewUnavailable('The quality review store is not configured.')
     try:
+        if not write:
+            with _reader_pool(dsn).connection() as connection:
+                with connection.transaction():
+                    # Transaction-local protections survive transaction poolers
+                    # and cannot leak to another reader or a later write.
+                    connection.execute("SET TRANSACTION READ ONLY; SET LOCAL statement_timeout='5000ms'; SET LOCAL lock_timeout='2000ms'")
+                    yield connection
+            return
         # Opening the remote store can take longer than three seconds, even
         # when the saved review and its tables are available. Keep query and
         # lock deadlines separate from the connection handshake budget.
@@ -61,11 +115,15 @@ def needs_quality_ticket(form):
     criteria = (form or {}).get('criteria') if isinstance(form, dict) else None
     if not isinstance(criteria, dict):
         return False
-    return any(item.get('rating') == 'red' for item in criteria.values() if isinstance(item, dict))
+    return any(item.get('rating') in TICKET_RATINGS for item in criteria.values() if isinstance(item, dict))
+
+
+# Any Red or Amber criterion needs Quality Team follow-up.
+TICKET_RATINGS = frozenset({'red', 'amber'})
 
 
 def queues_quality_ticket(saved):
-    """A saved coaching review that is completed with any Red rating has a ticket."""
+    """A completed coaching review with a Red or Amber rating has one ticket."""
     return (saved.get('status') == 'completed' and (saved.get('scope') or 'coaching') == 'coaching'
             and needs_quality_ticket(saved.get('form')))
 
@@ -131,8 +189,8 @@ def save_review(snapshot, *, expected, request_id, actor):
                 raise ReviewConflict('Another reviewer just created this review. Reload its saved version.')
         connection.execute('''INSERT INTO lms_quality.revision (review_id,version,request_id,request_hash,actor,payload)
           VALUES (%s,%s,%s,%s,%s,%s)''', [review_id,saved['version'],request_id,request_hash,actor,Jsonb(saved)])
-        # Any completed coaching save with a Red rating gets one ticket job if
-        # it has none yet (also when Red is added after completion). Existing
+        # Any completed coaching save with a Red or Amber rating gets one ticket
+        # job if it has none yet (also when such a rating is added later). Existing
         # tickets are never closed, reopened or recreated here.
         if queues_quality_ticket(saved) and _ticket_queue_ready(connection):
             ticket_id = uuid.uuid5(uuid.NAMESPACE_URL, f'lms-quality-review:{review_id}')
@@ -143,7 +201,9 @@ def save_review(snapshot, *, expected, request_id, actor):
 
 def list_reviews(start,end,coach='',status='',offset=0,search='',review_type='',pdf='',page_size=30):
     from .quality_review_types import type_sql
-    where = "r.starts_at >= %s AND r.starts_at < %s AND coalesce(r.payload->>'scope','coaching')='coaching'"
+    where = """r.starts_at >= %s AND r.starts_at < %s AND
+      (coalesce(r.payload->>'scope','coaching')='coaching' OR
+       (r.payload->>'scope'='teaching' AND r.payload->>'lecture' IS NULL))"""
     params = [start,end]
     if coach:
         where += ' AND r.coach_email=%s'
@@ -172,18 +232,38 @@ def list_reviews(start,end,coach='',status='',offset=0,search='',review_type='',
           paged.payload->'meeting'->>'title' AS title,paged.payload->'coach'->>'name' AS coach_name,paged.payload->'definition'->>'title' AS form_title,
           paged.payload->'reviewer'->>'name' AS reviewer_name,
           jsonb_array_length(paged.payload->'form'->'actions') AS action_count,'''+type_sql('paged')+''' AS review_type,
-          jsonb_build_object(
+          (SELECT jsonb_build_object(
             'gold', count(*) FILTER (WHERE criterion.value->>'rating'='gold'),
             'green', count(*) FILTER (WHERE criterion.value->>'rating'='green'),
             'amber', count(*) FILTER (WHERE criterion.value->>'rating'='amber'),
             'red', count(*) FILTER (WHERE criterion.value->>'rating'='red'),
             'na', count(*) FILTER (WHERE criterion.value->>'rating'='na')
-          ) AS rating_counts,
+          ) FROM jsonb_each(COALESCE(paged.payload->'form'->'criteria','{}'::jsonb)) AS criterion(key,value)) AS rating_counts,
           (SELECT max(d.version) FROM lms_quality.document d WHERE d.review_id=paged.id) AS pdf_version
           FROM paged
-          LEFT JOIN LATERAL jsonb_each(COALESCE(paged.payload->'form'->'criteria','{}'::jsonb)) AS criterion(key,value) ON TRUE
-          GROUP BY paged.id,paged.coach_email,paged.learner_id,paged.learner_name,paged.starts_at,paged.status,paged.version,paged.updated_at,paged.payload
           ORDER BY paged.starts_at DESC,paged.id''', [*params,page_size+1,offset]).fetchall()
+    return rows[:page_size], offset+page_size if len(rows)>page_size else None
+
+
+def effectiveness_reviews(offset=0, page_size=500):
+    """Completed coaching judgements only, without learner or evidence payloads."""
+    from .quality_review_types import type_sql
+    with connect() as connection:
+        rows = connection.execute('''SELECT r.id,r.coach_email,r.starts_at,
+          r.payload->'coach'->>'name' AS coach_name,
+          r.payload->'meeting'->>'id' AS meeting_id,
+          r.payload->'meeting'->>'eventId' AS event_id,
+          r.payload->'definition'->>'id' AS definition_id,
+          r.payload->'definition'->>'title' AS form_title,
+          r.payload->'definition'->'sections' AS sections,
+          (SELECT jsonb_object_agg(criterion.key, jsonb_build_object('rating', criterion.value->>'rating'))
+           FROM jsonb_each(COALESCE(r.payload->'form'->'criteria','{}'::jsonb)) AS criterion(key,value)
+           WHERE criterion.value->>'rating' IN ('gold','green','amber','red')) AS criteria,
+          ''' + type_sql('r') + ''' AS review_type
+          FROM lms_quality.review r
+          WHERE r.status='completed' AND COALESCE(r.payload->>'scope','coaching')='coaching'
+          ORDER BY r.starts_at,r.id
+          LIMIT %s OFFSET %s''', [page_size+1,offset]).fetchall()
     return rows[:page_size], offset+page_size if len(rows)>page_size else None
 
 
@@ -322,7 +402,8 @@ def reviews_for_meeting(identity, offset=0):
         rows=connection.execute('''SELECT r.id,r.learner_id,r.learner_name,r.status,r.version,r.updated_at,r.payload->'reviewer'->>'name' AS reviewer_name,r.payload->'definition'->>'title' AS form_title,'''+type_sql('r')+''' AS review_type,
           (SELECT max(d.version) FROM lms_quality.document d WHERE d.review_id=r.id) AS pdf_version
           FROM lms_quality.review r WHERE r.payload->'meeting'->>'id'=%s
-          AND coalesce(r.payload->>'scope','coaching')='coaching'
+          AND (coalesce(r.payload->>'scope','coaching')='coaching' OR
+               (r.payload->>'scope'='teaching' AND r.payload->>'lecture' IS NULL))
           ORDER BY r.learner_name,r.id LIMIT 31 OFFSET %s''',[identity,offset]).fetchall()
     return rows[:30],offset+30 if len(rows)>30 else None
 

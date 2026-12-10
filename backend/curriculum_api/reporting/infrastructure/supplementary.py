@@ -92,7 +92,7 @@ def evidence_rows(
             wanted = set(ids)
             ids = [row[0] for row in cursor.fetchall() if row[0] in wanted]
             if not ids:
-                return None
+                return []
             cursor.execute(
                 f'''
                 select {select_sql}

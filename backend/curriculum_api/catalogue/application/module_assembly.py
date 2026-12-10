@@ -6,6 +6,7 @@ one authoritative normalized snapshot instead of embedded config content.
 """
 from collections import defaultdict
 from ..domain.module_selection import structure_ksb_codes
+from .read_errors import CatalogueReadUnavailable
 
 from curriculum_api.catalogue.application.module_projection import curriculum_module_from_authoring_payload as _default_curriculum_module_from_authoring_payload
 from curriculum_api.catalogue.application.scope_identity import programme_identifier_looks_exact as _default_programme_identifier_looks_exact
@@ -233,6 +234,7 @@ def enrich_modules_with_authoring(
     include_content=True,
     *,
     list_only=False,
+    required=False,
     COURSE_PRICING_FIELDS,
     authoring_catalogue_summaries,
     authoring_summary_catalogue_item,
@@ -353,6 +355,11 @@ def enrich_modules_with_authoring(
                 continue
             enriched.append(authoring_summary_catalogue_item(saved))
         return enriched
-    except Exception:
+    except Exception as exc:
+        if required:
+            # A caller whose cards are this enrichment (the module list) must
+            # not get the bare delivery rows back: every module without a
+            # group is missing from them, and the rest show no quizzes or KSBs.
+            raise CatalogueReadUnavailable('Module catalogue is unavailable. Please retry.') from exc
         logger.exception('Unable to enrich curriculum modules with authoring data.')
         return modules

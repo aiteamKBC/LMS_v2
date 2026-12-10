@@ -25,6 +25,7 @@ from .web_week_points import web_points
 from .rewards_summary import learner_rewards_summary
 from .profile_photo import learner_profile_photo
 from .attendance_lectures import attendance_lectures
+from .lecture_progress import lecture_progress
 from .attendance_confirmation import confirm_attendance
 from .meeting_attendance import meeting_attendance, confirm_meeting_attendance
 from .attendance_mode import attendance_mode, attendance_modes, review_attendance_mode
@@ -46,6 +47,7 @@ from .employer_review_booking import employer_review_booking
 from . import progress_transfer
 from . import support_tickets
 from . import reading_ocr
+from . import reading_workspaces
 from . import user_archive
 
 from curriculum_api import session_results
@@ -98,6 +100,7 @@ urlpatterns = [
     path('monthly-logs/<int:learner_id>/<str:month>/activities/<int:row_id>/', monthly_logs.content, name='monthly-log-content'),
     path('monthly-logs/<int:learner_id>/<str:month>/activities/<int:row_id>/materials/<int:material_id>/', monthly_logs.canonical_material, name='monthly-log-canonical-material'),
     path('attendance/<str:kind>/<int:learner_id>/lectures/', attendance_lectures, name='attendance-lectures'),
+    path('attendance/<str:kind>/<int:learner_id>/progress/', lecture_progress, name='attendance-progress'),
     path('attendance/<str:kind>/<int:learner_id>/attend/', confirm_attendance, name='confirm-attendance'),
     path('meeting-attendance/<str:kind>/<int:learner_id>/', meeting_attendance, name='meeting-attendance'),
     path('meeting-attendance/<str:kind>/<int:learner_id>/attend/', confirm_meeting_attendance, name='confirm-meeting-attendance'),
@@ -279,6 +282,8 @@ urlpatterns = [
     path("learner-detail/<str:kind>/<int:pk>/", learner_detail.learner_detail, name="learner-detail"),
     path("learner-summary/<str:kind>/<int:pk>/", learner_detail.learner_summary, name="learner-summary"),
     path("weekly-learning/<str:kind>/<int:pk>/", dashboard_weekly, name="learner-weekly-learning"),
+    path("studio/<str:kind>/<int:pk>/home/", dashboard_weekly,
+         {'home_projection': True}, name="learner-studio-home"),
     path("dashboard/<str:kind>/<int:pk>/header/", dashboard_header, name="learner-dashboard-header"),
     path("dashboard/<str:kind>/<int:pk>/header/minimal/", dashboard_header, {'minimal': True}, name="learner-dashboard-minimal-header"),
     path("dashboard/<str:kind>/<int:pk>/bootstrap/", dashboard_bootstrap, name="learner-dashboard-bootstrap"),
@@ -351,6 +356,9 @@ urlpatterns = [
     path("videos/<str:component_id>/complete/", videos.submit_video_progress, name="video-complete"),
     # generic component completion (podcast / reading / slides / reflection / …)
     path("components/<str:component_id>/complete/", components.submit_component_progress, name="component-complete"),
+    # Private reading notebook for the signed-in learner account (existing table).
+    path("reading-workspaces/<str:kind>/<int:pk>/<str:component_id>/", reading_workspaces.reading_workspace,
+         name="reading-workspace"),
     # British-English voice reflection transcription, moderation and learning-scope check
     path("reflection/transcribe/", reflection_ai.transcribe_reflection, name="reflection-transcribe"),
     path("reflection/proofread/", reflection_ai.proofread_reflection, name="reflection-proofread"),

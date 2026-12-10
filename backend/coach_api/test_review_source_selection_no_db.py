@@ -485,7 +485,7 @@ class AptemEventVerificationTests(SimpleTestCase):
     @patch("coach_api.views.ImportedReviewInstance.objects.filter")
     @patch("coach_api.views._sections_by_review")
     @patch("coach_api.views.connections")
-    @patch("coach_api.views.fetch_caseload_dashboard_profiles")
+    @patch("coach_api.views.fetch_caseload_timetable_profiles")
     def test_imported_definition_reuses_native_form_contract_without_curriculum_identity(
         self, fetch_profiles, connections, sections_by_review, imported_instances, _progress_snapshot,
     ):
@@ -533,7 +533,7 @@ class AptemEventVerificationTests(SimpleTestCase):
     @patch("coach_api.views.ImportedReviewInstance.objects.filter")
     @patch("coach_api.views._sections_by_review")
     @patch("coach_api.views.connections")
-    @patch("coach_api.views.fetch_caseload_dashboard_profiles")
+    @patch("coach_api.views.fetch_caseload_timetable_profiles")
     def test_imported_mcm_steps_follow_the_form_order_without_raw_text_duplicates(
         self, fetch_profiles, connections, sections_by_review, imported_instances,
     ):
@@ -599,7 +599,7 @@ class AptemEventVerificationTests(SimpleTestCase):
     @patch("coach_api.views.ImportedReviewInstance.objects.filter")
     @patch("coach_api.views._sections_by_review", return_value={})
     @patch("coach_api.views.connections")
-    @patch("coach_api.views.fetch_caseload_dashboard_profiles")
+    @patch("coach_api.views.fetch_caseload_timetable_profiles")
     def test_owned_summary_only_import_returns_explicit_read_only_definition(
         self, fetch_profiles, connections, _sections, imported_instances,
     ):
@@ -632,7 +632,7 @@ class AptemEventVerificationTests(SimpleTestCase):
             event_key="imported-review:R-SUMMARY",
         )
 
-    @patch("coach_api.views.fetch_caseload_dashboard_profiles", return_value=[])
+    @patch("coach_api.views.fetch_caseload_timetable_profiles", return_value=[])
     def test_imported_definition_does_not_expose_review_outside_current_coach_caseload(self, _profiles):
         self.assertIsNone(views._imported_review_definition(
             "unrelated-coach@example.invalid", "imported-review:R-1",

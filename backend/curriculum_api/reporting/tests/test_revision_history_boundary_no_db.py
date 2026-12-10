@@ -48,6 +48,8 @@ class RevisionHistoryParity(SimpleTestCase):
         with patch.object(derived, 'read_hybrid', return_value=result) as read, \
              patch.object(quality, 'revision_actors', return_value=[]) as actors, \
              patch.object(quality, 'transaction', SimpleNamespace(atomic=nullcontext)), \
+             composition_fixture(views, 'fetch_all', return_value=[
+                 {'entity_type': 'module', 'first_event_at': NOW}]) as starts, \
              patch.object(writes, 'revision_workspace_clause', return_value=('entity_type = %s', ['module'])), \
              patch.object(history_queries, 'trail_query', wraps=history_queries.trail_query) as query_owner, \
              patch.object(history_results, 'trail_payload', wraps=history_results.trail_payload) as result_owner:
@@ -56,11 +58,20 @@ class RevisionHistoryParity(SimpleTestCase):
                     for scope in ('module', 'programme', 'cohort', 'group', 'invalid', ''):
                         for filters in ('entity=module&action=updated&source=manual&actorType=user',
                                         'entity=unknown&action=unknown&source=unknown&actorType=unknown'):
+                            # The current reader obtains earliest history from
+                            # the full log, independent of page/window filtering.
+                            types = ['module'] if filters.startswith('entity=module&') else sorted(
+                                writes.entity_types_for_workspace('curriculum'))
+                            result['boundaries'] = {kind: NOW if kind == 'module' else None for kind in types}
                             request = self.requests.get('/?workspace=curriculum&days=invalid&limit=1&page=999&scope=' + scope + '&scopeId=S&search=%25quoted&actor=synthetic@example.test&' + filters)
                             self.compare('quality.revision_trail', request, watched=(read, actors))
                             self.assertIs(read.call_args.kwargs['recover'], False)
+                            expected_types = sorted([*types, *types])
+                            self.assertEqual(starts.call_args.args[1], expected_types)
+                            self.assertNotIn('created_at >=', starts.call_args.args[0])
             self.assertEqual(query_owner.call_count, 24)
             self.assertEqual(result_owner.call_count, 24)
+            self.assertEqual(starts.call_count, 24)
 
     def test_timeline_downstream_failures_preserve_propagation_and_empty_short_circuit(self):
         row = {'id': 1, 'entity_type': 'module', 'entity_id': 'M', 'revision_no': 1, 'title': 'Synthetic'}

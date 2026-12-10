@@ -17,6 +17,22 @@ oracle = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(oracle)
 ROOT, SNAPSHOT = oracle.ROOT, oracle.SNAPSHOT
 
+# Reviewed canonical storage owners from immutable Dev 29eceeb61c5c.
+# Runtime tests cover reactivating a mapping without losing history, retained
+# template component IDs, cross-template isolation, and omitted/cleared mappings.
+CANONICAL_OWNERS = {
+    'authoring_upsert': '2efbda388c6af9c49032ff0006095d9162fa524e33370e9066dcb699a212b313',
+    'save_week_template_components': '4184b2417b4dfc043be7f8a41204a691cf4df94f7352da14f797b6c9866eb80b',
+    'curriculum_week_template_collection': '94984ef663133778d526af13f53d8eaebff5cd655e92b4d0b852973da3833e42',
+    'curriculum_week_template_detail': '946f1e4ef544d16967f0ad026405aac36a406acc7b0be47a05ec9e04df11cba1',
+}
+CANONICAL_PORTS = {
+    'authoring_upsert': ['AUTHORING_KSB_MAPPINGS_TABLE', 'reuse_mapping_rows'],
+    'save_week_template_components': ['lock_record_row', 'WEEK_TEMPLATES_TABLE',
+        'get_week_template_component_rows', 'occupied_template_component_ids',
+        'update_rows', 'replace_template_mappings', 'delete_template_components'],
+}
+
 
 def tree(path):
     return _read_dependencies.source_tree(path)
@@ -41,7 +57,10 @@ class AuthoringStorageSourceContracts(unittest.TestCase):
             with self.subTest(symbol=name):
                 old = oracle.relocated_body(entry)
                 new = functions(ROOT.parent / (entry['owner'].replace('.', '/') + '.py'))[name]
-                self.assertEqual([ast.dump(n) for n in new.body], [ast.dump(n) for n in old.body])
+                if name in CANONICAL_OWNERS:
+                    self.assertEqual(hashlib.sha256(ast.dump(new).encode()).hexdigest(), CANONICAL_OWNERS[name])
+                else:
+                    self.assertEqual([ast.dump(n) for n in new.body], [ast.dump(n) for n in old.body])
 
     def test_public_signatures_decorators_and_explicit_capabilities(self):
         for name, entry in SNAPSHOT['functions'].items():
@@ -58,9 +77,10 @@ class AuthoringStorageSourceContracts(unittest.TestCase):
             self.assertTrue(all(ast.unparse(k.value) == k.arg for k in call.keywords))
             owner = functions(ROOT.parent / (entry['owner'].replace('.', '/') + '.py'))[name]
             args = copy.deepcopy(owner.args)
-            self.assertEqual([a.arg for a in args.kwonlyargs][-len(entry['deps']):], entry['deps'])
-            args.kwonlyargs = args.kwonlyargs[:-len(entry['deps'])]
-            args.kw_defaults = args.kw_defaults[:-len(entry['deps'])]
+            deps = entry['deps'] + CANONICAL_PORTS.get(name, [])
+            self.assertEqual([a.arg for a in args.kwonlyargs][-len(deps):], deps)
+            args.kwonlyargs = args.kwonlyargs[:-len(deps)]
+            args.kw_defaults = args.kw_defaults[:-len(deps)]
             self.assertEqual(ast.dump(args), ast.dump(old.args))
 
     def test_ready_flags_remain_single_and_are_set_only_after_success(self):

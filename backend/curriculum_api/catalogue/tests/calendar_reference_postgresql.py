@@ -245,7 +245,7 @@ class CalendarReferencePostgreSQL(unittest.TestCase):
         self.assertNotIn('SELECT *', queries[0]['sql'])
 
     def test_existing_country_get_contract_and_permission_boundary(self):
-        from curriculum_api import calendar_endpoints
+        from curriculum_api.catalogue.api import calendar_endpoints
         from curriculum_api.catalogue.tests.test_holiday_boundary_no_db import request
         self.assertEqual(calendar_endpoints.country_calendars(request('GET')).status_code, 401)
         with patch('login.permissions.authenticate_request', return_value=SimpleNamespace(role='learner')):

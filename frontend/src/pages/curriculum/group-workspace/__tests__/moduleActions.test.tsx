@@ -1,3 +1,5 @@
+import { emptyModuleCalendar } from '@/pages/curriculum/shared/entities/__tests__/calendarPreviewFixture';
+import { reloadCalendarCountries } from '@/pages/curriculum/shared/entities/useCalendarCountries';
 import { useState, type ReactNode } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -27,7 +29,9 @@ vi.mock('@/lib/curriculumApi', async importOriginal => ({
   archiveCurriculumModule: vi.fn(async (id: string) => ({ archived: true, id })),
   updateCurriculumModule: vi.fn(async () => ({ updated: true })),
   createGroupModule: vi.fn(),
+  fetchCountryCalendars: vi.fn(async () => ({ countries: [{ code: 'GB', label: 'United Kingdom', isSupported: true, weekendDays: ['Saturday', 'Sunday'], coverageLabel: 'England' }], calendars: [] })),
   previewModuleSessionPlan: vi.fn(async () => ({
+    holidayCalendar: emptyModuleCalendar('MOD-2'),
     sessions: [{ sessionNumber: 1, date: '2026-09-02', day: 'Wednesday', skippedHolidays: [] }],
     finalEndDate: '2026-09-02', warnings: [], skippedHolidays: [],
   })),
@@ -78,6 +82,7 @@ async function openModules() {
 }
 
 describe('group module actions', () => {
+  beforeEach(async () => { await reloadCalendarCountries(); });
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(archiveCurriculumModule).mockResolvedValue({ archived: true, id: 'MOD-2' });

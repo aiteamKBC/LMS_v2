@@ -388,6 +388,25 @@ CURRICULUM_HOLIDAY_ROWS = [
 ]
 
 
+# Synthetic official closures preserve scheduling coverage after manual closures
+# were explicitly excluded. Keep the manual fixture above for policy tests.
+TEAMS_OFFICIAL_HOLIDAY_ROWS = [
+    {**row, 'source': 'gov.uk', 'country': 'GB', 'division': 'england-and-wales'}
+    for row in CURRICULUM_HOLIDAY_ROWS
+]
+
+def seed_teams_official_holidays():
+    if connection.vendor != 'postgresql':
+        return
+    with connection.cursor() as cursor:
+        for row in TEAMS_OFFICIAL_HOLIDAY_ROWS:
+            cursor.execute("""INSERT INTO curriculum.calendar_holidays
+                (id, source_kind, source_record_id, label, start_date, end_date, country_code, division)
+                VALUES (%s, 'england_official', %s, %s, %s, %s, 'GB', 'england-and-wales')
+                ON CONFLICT (id) DO NOTHING""",
+                ['teams-official:' + str(row['id']), str(row['id']), row['label'], row['start_date'], row['end_date']])
+
+
 class TeamsMultiDayRecurrenceTests(SimpleTestCase):
     """A group delivering twice a week gets a recurrence that fires twice a week."""
 
@@ -464,6 +483,51 @@ class TeamsMultiDayRecurrenceTests(SimpleTestCase):
 
 
 class TeamsAttendanceRosterTests(SimpleTestCase):
+    def test_completed_report_ignores_future_week_launch_even_when_report_bound(self):
+        current = {'id': 'CURRENT', 'session_number': 11,
+                   'scheduled_start': datetime(2026, 12, 4, 9), 'scheduled_end': datetime(2026, 12, 4, 11)}
+        future = {'id': 'FUTURE', 'session_number': 12,
+                  'scheduled_start': datetime(2026, 12, 11, 9), 'scheduled_end': datetime(2026, 12, 11, 11)}
+        for bound in ('', 'REPORT'):
+            with self.subTest(bound=bound):
+                result, launch = views.launch_linked_live_occurrence([current, future],
+                    datetime(2026, 12, 4, 8, 48, tzinfo=timezone.utc),
+                    [{'id': 'WRONG-JOIN', 'occurrence_id': 'FUTURE',
+                      'launched_at': datetime(2026, 12, 4, 8, 47), 'attendance_report_id': bound}], 'REPORT',
+                    report_end=datetime(2026, 12, 4, 11, 9, tzinfo=timezone.utc), participants=30)
+                self.assertEqual(result['id'], 'CURRENT')
+                self.assertIsNone(launch)
+
+    def test_completed_report_keeps_valid_launch_for_rescheduled_session(self):
+        moved = {'id': 'MOVED', 'scheduled_start': datetime(2026, 12, 4, 9),
+                 'scheduled_end': datetime(2026, 12, 4, 11)}
+        other = {'id': 'OTHER', 'scheduled_start': datetime(2026, 12, 4, 9, 15),
+                 'scheduled_end': datetime(2026, 12, 4, 11, 15)}
+        result, launch = views.launch_linked_live_occurrence([moved, other], datetime(2026, 12, 4, 9, 14),
+            [{'id': 'VALID-JOIN', 'occurrence_id': 'MOVED', 'launched_at': datetime(2026, 12, 4, 9, 13)}],
+            'REPORT', report_end=datetime(2026, 12, 4, 11, 30), participants=20)
+        self.assertEqual(result['id'], 'MOVED')
+        self.assertEqual(launch['id'], 'VALID-JOIN')
+
+    def test_completed_report_does_not_rewrite_previously_saved_attendance(self):
+        saved = {'id': 'SAVED', 'attendance_report_id': 'REPORT', 'scheduled_start': datetime(2026, 12, 11, 9)}
+        current = {'id': 'CURRENT', 'scheduled_start': datetime(2026, 12, 4, 9)}
+        result, launch = views.launch_linked_live_occurrence([current, saved], datetime(2026, 12, 4, 9), [],
+            'REPORT', report_end=datetime(2026, 12, 4, 11), participants=20)
+        self.assertEqual(result['id'], 'SAVED')
+        self.assertIsNone(launch)
+
+    def test_completed_report_does_not_use_previous_week_click(self):
+        previous = {'id': 'PREVIOUS', 'scheduled_start': datetime(2026, 11, 27, 9),
+                    'scheduled_end': datetime(2026, 11, 27, 11)}
+        current = {'id': 'CURRENT', 'scheduled_start': datetime(2026, 12, 4, 9),
+                   'scheduled_end': datetime(2026, 12, 4, 11)}
+        result, launch = views.launch_linked_live_occurrence([previous, current], datetime(2026, 12, 4, 9),
+            [{'id': 'OLD-WEEK', 'occurrence_id': 'PREVIOUS', 'launched_at': datetime(2026, 12, 4, 8, 59)}],
+            'REPORT', report_end=datetime(2026, 12, 4, 11, 20), participants=20)
+        self.assertEqual(result['id'], 'CURRENT')
+        self.assertIsNone(launch)
+
     def test_join_launches_override_closest_scheduled_week(self):
         occurrences = [
             {'id': 'WEEK-6', 'session_number': 6, 'scheduled_start': datetime(2026, 9, 7, 19)},
@@ -1576,6 +1640,7 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
         plain weekly pattern and the module spills out of December into January.
         That spill is the point: it is what the week list has to be able to say.
         """
+        seed_teams_official_holidays()
         views.authoring_upsert(views.COHORT_AUTHORING_DETAILS_TABLE, ['cohort_id'], {
             'cohort_id': 'COHORT-XMAS',
             'cohort_name': 'C1',
@@ -1638,7 +1703,7 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
                 'status': 'scheduled',
             })
 
-    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
+    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=TEAMS_OFFICIAL_HOLIDAY_ROWS)
     def test_structure_payload_dates_every_week_from_the_module_plan(self, _holidays):
         # The weeks are a timetable, not just a running count: each one carries
         # the day it actually runs.
@@ -1661,7 +1726,7 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
         self.assertEqual(payload['weekStructure'][0]['sessionStartTime'], '09:00')
         self.assertEqual(payload['weekStructure'][0]['sessionDurationMinutes'], 120)
 
-    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
+    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=TEAMS_OFFICIAL_HOLIDAY_ROWS)
     def test_restore_only_creates_live_sessions_in_open_weeks(self, _holidays):
         # The normalized calendar contract keeps authored study weeks in place,
         # but closed weeks do not receive a live-session component when an older
@@ -1714,7 +1779,7 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
         # model.
         self.assertNotIn(created['title'], {'Week 2', ''})
 
-    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
+    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=TEAMS_OFFICIAL_HOLIDAY_ROWS)
     def test_session_plan_dates_a_week_that_is_not_saved_yet(self, _holidays):
         # Module Builder adds a week before anything is written, and week N is
         # session N -- so a seventh week on a stored six-week module has to be
@@ -1747,7 +1812,7 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
         self.assertEqual(views.get_authoring_structure_payload('MOD-WEEKS')['weekStructure'], stored_weeks)
         self.assertEqual(views.authoring_fetch_all(views.AUTHORING_MODULES_TABLE, 'module_catalogue_id = %s', ['MOD-WEEKS'])[0], stored_module)
 
-    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
+    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=TEAMS_OFFICIAL_HOLIDAY_ROWS)
     def test_session_plan_keeps_an_added_week_on_its_own_saturday(self, _holidays):
         # An added week runs on its own delivery day, ticked holiday or not: the
         # fourteenth Saturday of this module is 13 March 2027, which is nowhere
@@ -1768,7 +1833,7 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
         self.assertEqual(plan['sessions'][1]['skippedHolidays'], ['2026-12-19'])
         self.assertEqual(plan['finalEndDate'], '2027-03-13')
 
-    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
+    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=TEAMS_OFFICIAL_HOLIDAY_ROWS)
     def test_session_plan_falls_back_to_the_stored_session_count(self, _holidays):
         self._module_with_six_saturday_weeks()
         stored_weeks = views.get_authoring_structure_payload('MOD-WEEKS')['weekStructure']
@@ -1802,7 +1867,7 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
 
         self.assertEqual(response.status_code, 404, response.content)
 
-    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
+    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=TEAMS_OFFICIAL_HOLIDAY_ROWS)
     def test_restore_without_the_flag_authors_nothing(self, _holidays):
         # The Module Builder calls this endpoint silently when it opens a module
         # whose join link went missing. Opening a module must never write
@@ -1959,7 +2024,7 @@ class CurriculumTeamsMeetingTests(CurriculumTeamsRequestTestCase):
         )
         self.assertRegex(detailed_row['nextOccurrence'], r'(Z|[+-]\d{2}:\d{2})$')
 
-    @patch('curriculum_api.views.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
+    @patch('curriculum_api.views.get_holiday_rows', return_value=TEAMS_OFFICIAL_HOLIDAY_ROWS)
     def test_restore_creates_live_only_in_open_weeks_without_shifting_the_run(self, _holidays):
         # Restoring links must respect the author's closed weeks even when an
         # older series still contains a tracked occurrence on those dates.
@@ -2177,6 +2242,7 @@ class TeamsCalendarSyncVerdictTests(CurriculumTeamsRequestTestCase):
         )[0]
 
     def _cohort(self, cohort_id, holiday_ids=None):
+        seed_teams_official_holidays()
         views.authoring_upsert(views.COHORT_AUTHORING_DETAILS_TABLE, ['cohort_id'], {
             'cohort_id': cohort_id,
             'cohort_name': 'C1',
@@ -2195,7 +2261,7 @@ class TeamsCalendarSyncVerdictTests(CurriculumTeamsRequestTestCase):
             for start in starts
         ]
 
-    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
+    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=TEAMS_OFFICIAL_HOLIDAY_ROWS)
     def test_exact_match_is_in_sync(self, _holidays):
         module = self._module('MOD-SYNC-1', sessions_number=2)  # Mondays 07, 14 Sept
         verdict = views.teams_calendar_sync_verdict(
@@ -2204,7 +2270,7 @@ class TeamsCalendarSyncVerdictTests(CurriculumTeamsRequestTestCase):
         self.assertEqual(verdict['syncState'], 'in-sync')
         self.assertEqual(verdict['differingOccurrences'], 0)
 
-    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
+    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=TEAMS_OFFICIAL_HOLIDAY_ROWS)
     def test_extra_teams_weekday_is_out_of_sync(self, _holidays):
         # Plan is Monday only; Teams also holds a Thursday nobody authored.
         module = self._module('MOD-SYNC-2', sessions_number=1, session_week_day='Monday')
@@ -2215,7 +2281,7 @@ class TeamsCalendarSyncVerdictTests(CurriculumTeamsRequestTestCase):
         self.assertIn('extra_in_teams', verdict['syncReasons'])
         self.assertEqual(verdict['differingOccurrences'], 1)
 
-    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
+    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=TEAMS_OFFICIAL_HOLIDAY_ROWS)
     def test_missing_teams_weekday_is_out_of_sync(self, _holidays):
         # Plan is Monday + Thursday; Teams only ever got the Monday.
         module = self._module('MOD-SYNC-3', sessions_number=2, session_week_day='Monday,Thursday')
@@ -2226,7 +2292,7 @@ class TeamsCalendarSyncVerdictTests(CurriculumTeamsRequestTestCase):
         self.assertIn('missing_from_teams', verdict['syncReasons'])
         self.assertEqual(verdict['differingOccurrences'], 1)
 
-    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
+    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=TEAMS_OFFICIAL_HOLIDAY_ROWS)
     def test_reordered_dates_are_still_in_sync(self, _holidays):
         module = self._module('MOD-SYNC-4', sessions_number=2)  # Mondays 07, 14 Sept
         verdict = views.teams_calendar_sync_verdict(
@@ -2234,7 +2300,7 @@ class TeamsCalendarSyncVerdictTests(CurriculumTeamsRequestTestCase):
         )
         self.assertEqual(verdict['syncState'], 'in-sync')
 
-    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
+    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=TEAMS_OFFICIAL_HOLIDAY_ROWS)
     def test_holiday_keeps_authored_date_and_matching_teams_is_in_sync(self, _holidays):
         # Case A: a holiday annotates the authored date without moving it.
         self._cohort('COHORT-SYNC-5', holiday_ids=['1080'])
@@ -2257,7 +2323,7 @@ class TeamsCalendarSyncVerdictTests(CurriculumTeamsRequestTestCase):
         self.assertFalse(any(session.get('rescheduled') for session in plan['sessions']))
         self.assertFalse(views.session_overrides(module))
 
-    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
+    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=TEAMS_OFFICIAL_HOLIDAY_ROWS)
     def test_explicit_session_move_requires_teams_to_match_effective_date(self, _holidays):
         self._cohort('COHORT-SYNC-6', holiday_ids=['1080'])
         module = self._module(
@@ -2298,7 +2364,7 @@ class TeamsCalendarSyncVerdictTests(CurriculumTeamsRequestTestCase):
         self.assertEqual(verdict['missingFromTeams'], ['2027-01-04T09:00:00Z'])
         self.assertEqual(verdict['extraInTeams'], ['2026-12-21T09:00:00Z'])
 
-    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
+    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=TEAMS_OFFICIAL_HOLIDAY_ROWS)
     def test_changed_start_date_is_out_of_sync(self, _holidays):
         # Teams holds the dates from the module's old start date; the module
         # was since moved a week later.
@@ -2310,7 +2376,7 @@ class TeamsCalendarSyncVerdictTests(CurriculumTeamsRequestTestCase):
         self.assertIn('extra_in_teams', verdict['syncReasons'])
         self.assertIn('missing_from_teams', verdict['syncReasons'])
 
-    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
+    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=TEAMS_OFFICIAL_HOLIDAY_ROWS)
     def test_cohorts_are_read_once_for_every_module_that_shares_one(self, _holidays):
         # Three modules, one cohort: the holiday selection is the same for all
         # three, so the grouped comparison must read the cohort table once, not
@@ -2378,7 +2444,7 @@ class TeamsCalendarSyncVerdictTests(CurriculumTeamsRequestTestCase):
         nothing_tracked = views.teams_calendar_sync_verdict(module, [])
         self.assertEqual(nothing_tracked['syncState'], 'unverified')
 
-    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=CURRICULUM_HOLIDAY_ROWS)
+    @patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.get_holiday_rows', return_value=TEAMS_OFFICIAL_HOLIDAY_ROWS)
     def test_summary_endpoint_reports_a_correctly_synced_module_as_in_sync(self, _holidays):
         module = self._module('MOD-SYNC-10', sessions_number=2)
         views.authoring_upsert(views.LIVE_SESSIONS_TABLE, ['id'], {
@@ -3278,9 +3344,7 @@ class CurriculumPersistenceTests(CurriculumPersistenceHarness):
         })
 
         programmes = views.build_programmes(
-            views.get_training_rows(),
             views.get_program_config_rows(),
-            views.get_ksb_profile_rows(),
         )
         programme = next(item for item in programmes if item['id'] == 'PROG-DATA')
 
@@ -4550,7 +4614,7 @@ class ProgrammeConfigSelectionTests(SimpleTestCase):
              patch('curriculum_api.views.active_learner_programme_counts', return_value=({}, {})), \
              patch('curriculum_api.views.programme_learner_ksb_progress', return_value={}), \
              patch('curriculum_api.views.programme_component_ksb_mapping_count', return_value=0):
-            programmes = views.build_programmes([], configs, [], include_config_only=False)
+            programmes = views.build_programmes(configs, include_config_only=False)
 
         self.assertEqual([programme['sourceId'] for programme in programmes], ['PROG-FOUDA', 'PROG-USER-FLOW'])
         self.assertEqual([programme['isArchived'] for programme in programmes], [False, False])

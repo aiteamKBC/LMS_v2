@@ -122,7 +122,7 @@ class ProgrammeViewEndpointTests(SimpleTestCase):
         # Still bounded at 60s, but re-checked against the KSB sources past it.
         self.assertEqual(ttl, 60)
         self.assertIs(fingerprint, views.component_source_inputs_fingerprint)
-        rows.assert_called_once_with(['MOD-1'], omit_content=False, programme_view=True)
+        rows.assert_called_once_with(['MOD-1'], omit_content=False, programme_view=True, types=())
 
     def test_other_component_reads_keep_a_plain_60s_entry(self):
         seen = []

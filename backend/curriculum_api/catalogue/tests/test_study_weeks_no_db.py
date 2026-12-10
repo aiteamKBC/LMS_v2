@@ -6,7 +6,7 @@ from contextlib import closing
 from datetime import date, timedelta
 from types import SimpleNamespace
 
-from curriculum_api.study_weeks import build_study_week_plan, study_week_end_date
+from curriculum_api.catalogue.domain.study_weeks import build_study_week_plan, study_week_end_date
 from curriculum_api.weekly_schedule import WEEKDAYS, merged_week_boundary_mode, module_week_boundary_mode
 
 
@@ -112,7 +112,7 @@ class StudyWeekTests(unittest.TestCase):
             merged_week_boundary_mode({'weekBoundaryMode': None}, {'week_boundary_mode': 'calendar'})
 
     def test_migration_is_repeatable_and_leaves_old_data_null(self):
-        migration = importlib.import_module(__package__ + '.migrations.0091_module_week_boundary_mode')
+        migration = importlib.import_module('curriculum_api.migrations.0091_module_week_boundary_mode')
         with closing(sqlite3.connect(':memory:')) as db:
             db.execute('create table modules (id text, week_starts_on text)')
             db.execute("insert into modules values ('MOD-OLD', 'Thursday')")

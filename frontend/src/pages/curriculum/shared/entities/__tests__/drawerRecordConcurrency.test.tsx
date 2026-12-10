@@ -1,3 +1,6 @@
+import { emptyModuleCalendar } from './calendarPreviewFixture';
+import * as calendarFixtureApi from '@/lib/curriculumApi';
+import { reloadCalendarCountries } from '../useCalendarCountries';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -51,7 +54,7 @@ vi.mock('@/lib/curriculumApi', async importOriginal => ({
   createCurriculumCohort: vi.fn(async () => ({})),
   createCurriculumGroup: vi.fn(async () => ({})),
   createGroupModule: vi.fn(async () => ({ created: [] })),
-  previewModuleSessionPlan: vi.fn(async () => ({ sessions: [], finalEndDate: '', warnings: [], skippedHolidays: [] })),
+  previewModuleSessionPlan: vi.fn(async (input: Parameters<typeof calendarFixtureApi.previewModuleSessionPlan>[0]) => ({ holidayCalendar: emptyModuleCalendar(input.moduleCatalogueId), sessions: [], finalEndDate: '', warnings: [], skippedHolidays: [] })),
   previewTutorAvailabilityRoster: vi.fn(async () => ({
     sessionDates: [], startTime: '', endTime: '', bookable: false, results: [], availableCount: 0, busyCount: 0,
   })),
@@ -415,4 +418,13 @@ describe('module drawer under a stale save', () => {
     // Nothing of the reader's went missing on the way through the rebase.
     expect(name).toHaveValue('B renamed it');
   });
+});
+
+// Current drawers require the bounded country reference before they can save.
+beforeEach(async () => {
+  vi.spyOn(calendarFixtureApi, 'fetchCountryCalendars').mockResolvedValue({
+    countries: [{ code: 'GB', label: 'United Kingdom', coverageLabel: 'England', isSupported: true, weekendDays: ['Saturday', 'Sunday'] }],
+    calendars: [],
+  });
+  await reloadCalendarCountries();
 });

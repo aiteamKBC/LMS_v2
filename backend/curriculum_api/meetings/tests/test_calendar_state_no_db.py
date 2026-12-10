@@ -16,7 +16,7 @@ from urllib.parse import unquote, urlparse
 ROOT = Path(__file__).parents[2]
 package = types.ModuleType('curriculum_api')
 package.__path__ = [str(ROOT)]
-sys.modules['curriculum_api'] = package
+package = sys.modules.setdefault('curriculum_api', package)
 from curriculum_api.teams_cancellation_checks import CalendarStateError, cancellation_plan
 
 

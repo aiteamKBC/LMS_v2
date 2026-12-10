@@ -71,14 +71,14 @@ def main():
     from quiz_api.tests_question_bank_postgres import QuestionBankPostgresTests
     from quiz_api.tests_quiz_reads_postgres import QuizReadPostgresTests
     from quiz_api.tests_policy_postgres import QuizPolicyPostgresTests
-    from quiz_api.tests_shared_placements_postgres import SharedPlacementPostgresTests
+    from quiz_api.tests_shared_placements_postgres import SharedPlacementPostgresTests, MainComponentLinkSyncTests
     with patch.object(socket.socket, 'connect', side_effect=AssertionError('External services forbidden')):
         try:
             import_module('config.urls')
             prepare_database()
             print('Verified isolated PostgreSQL; synthetic fixtures; external services blocked.', flush=True)
             suite = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(cls)
-                for cls in (QuestionForeignKeyMigrationTests, QuizHistoryPostgresTests, QuestionBankPostgresTests, QuizReadPostgresTests, QuizPolicyPostgresTests, SharedPlacementPostgresTests))
+                for cls in (QuestionForeignKeyMigrationTests, QuizHistoryPostgresTests, QuestionBankPostgresTests, QuizReadPostgresTests, QuizPolicyPostgresTests, SharedPlacementPostgresTests, MainComponentLinkSyncTests))
             for name in ('quiz_api.tests', 'quiz_api.tests_grading', 'quiz_api.tests_answer_keys',
                          'quiz_api.tests_intake', 'quiz_api.tests_publication', 'quiz_api.tests_authorship',
                          'quiz_api.tests_question_images', 'learner_api.test_free_course_quiz_access_no_db',

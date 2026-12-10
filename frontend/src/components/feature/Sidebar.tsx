@@ -70,7 +70,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { useAuth } from "@/hooks/useAuth";
-import { LEARNER_LOGO_URL, LEARNER_SIDEBAR_PATTERN_URL, LEARNER_SIDEBAR_WIDTH, WORKSPACE_SIDEBAR_WIDTH } from './learnerShellAssets';
+import { LEARNER_LOGO_URL, LEARNER_SIDEBAR_WIDTH, WORKSPACE_SIDEBAR_WIDTH } from './learnerShellAssets';
 import { SignOutConfirmModal } from './Header';
 
 // ============================================================================
@@ -469,11 +469,6 @@ export function Sidebar({
 
   const learnerPanel = (instance: 'desktop' | 'mobile') => (
     <div className="kbc-sidebar-surface kbc-learner-sidebar-panel relative flex h-full w-full min-w-0 flex-col overflow-hidden bg-[#4f2d7f] text-white">
-      <div
-        aria-hidden="true"
-        className="kbc-learner-sidebar-pattern pointer-events-none absolute inset-0"
-        style={{ backgroundImage: `url(${LEARNER_SIDEBAR_PATTERN_URL})` }}
-      />
       <div className="kbc-sidebar-theme-brand relative z-10 flex min-h-[112px] shrink-0 items-center gap-3 border-b border-white/15 px-5 py-6">
         <img
           src={LEARNER_LOGO_URL}
@@ -500,7 +495,17 @@ export function Sidebar({
           <ExpandedLink key={item.id} item={item} isActive={isActive} onNavigate={onCloseMobile} presentation="row" />
         ))}
       </nav>
-      <div className="kbc-sidebar-theme-footer relative z-10 flex shrink-0 items-center border-t border-white/15 px-2 py-2">
+      <div className="kbc-sidebar-theme-footer relative z-10 flex shrink-0 flex-col items-center border-t border-white/15 px-2 py-2">
+        {auth?.account?.role === 'learner' && (
+          <Link
+            to="/learning-view"
+            onClick={onCloseMobile}
+            className="flex min-h-12 w-full items-center gap-3 px-3 py-2 text-left text-sm font-medium text-white transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f5c94f] focus-visible:ring-inset"
+          >
+            <RefreshCw aria-hidden="true" size={21} strokeWidth={1.8} />
+            <span>Switch learning view</span>
+          </Link>
+        )}
         <button
           type="button"
           onClick={() => setSignOutOpen(true)}

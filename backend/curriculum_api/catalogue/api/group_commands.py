@@ -76,6 +76,10 @@ def create_curriculum_group(
             status=404,
         )
 
+    if (clean_str(cohort_row.get('status')).casefold() in {'inactive', 'archived'}
+            or cohort_row.get('deleted_at') or cohort_row.get('is_deleted')):
+        return json_error('The parent cohort is inactive. Restore it before adding a group.', status=409)
+
     cohort_id = clean_str(cohort_row.get('cohort_id'))
     cohort_name = clean_str(cohort_row.get('cohort_name'))
     programme_id = clean_str(cohort_row.get('programme_id'))
@@ -91,74 +95,26 @@ def create_curriculum_group(
     # row counts as a duplicate: matching the tombstone used to turn "create the
     # same group again" into an update of the archived row, which is why the
     # group never reappeared in the list.
+    # A create never mutates a namesake or restores archived content implicitly.
     archived_group_ids = archived_authoring_ids(GROUPS_TABLE, 'group_id')
     if clean_str(group_id) in archived_group_ids:
-        # An explicit id naming an archived group is the caller asserting that
-        # identity, so bring the row back rather than writing into the tombstone
-        # or forking a second row under a minted id.
-        update_authoring_rows(
-            GROUPS_TABLE, 'group_id = %s', [clean_str(group_id)], restore_soft_delete_payload(GROUPS_TABLE),
-        )
-        archived_group_ids.discard(clean_str(group_id))
-        log_curriculum_decision(
-            'group.create', outcome='revived_archived', entity_id=group_id,
-            parent_id=cohort_id, reason='explicit-id-names-archived-row',
-        )
-
+        return json_error('This group is archived. Restore it explicitly before editing.', status=409)
     duplicate = next((
         detail for detail in group_authoring_detail_rows()
         if clean_str(detail.get('id')) not in archived_group_ids
-        and (
-            clean_str(detail.get('id')) == clean_str(group_id)
-            or (
-                clean_str(detail.get('cohortId')) == cohort_id
-                and normalise(detail.get('name')) == normalise(group_name)
-            )
-        )
+        and (clean_str(detail.get('id')) == clean_str(group_id)
+             or (clean_str(detail.get('cohortId')) == cohort_id
+                 and normalise(detail.get('name')) == normalise(group_name)))
     ), None)
     if duplicate:
-        existing_id = clean_str(duplicate.get('id')) or group_id
-        updates = {
-            'group_name': group_name,
-            'cohort_id': cohort_id,
-            'programme_id': programme_id,
-            'coach_name': canonical_group_coaches(payload.get('coach')) if 'coach' in payload else clean_str(duplicate.get('coach')),
-            'session_week_day': requested_week_day if any(key in payload for key in ('weekDays', 'deliveryDays', 'sessionWeekDay', 'session_week_day')) else clean_str(duplicate.get('weekDays') or duplicate.get('session_week_day')),
-            'session_start_time': requested_start_time if any(key in payload for key in ('startTime', 'start_time', 'sessionStartTime', 'session_start_time')) else clean_str(duplicate.get('startTime') or duplicate.get('session_start_time')),
-            'session_end_time': requested_end_time if any(key in payload for key in ('endTime', 'end_time', 'sessionEndTime', 'session_end_time')) else clean_str(duplicate.get('endTime') or duplicate.get('session_end_time')),
-            'color': clean_str(payload.get('color')) if 'color' in payload else clean_str(duplicate.get('color')),
-            'status': clean_str(duplicate.get('status')) or 'planned',
-        }
-        log_curriculum_decision(
-            'group.create', outcome='matched_existing', entity_id=existing_id,
-            parent_id=cohort_id, matched_id=existing_id,
-            reason='live-namesake-in-same-cohort' if existing_id != clean_str(group_id) else 'same-id',
-        )
-        update_group_fields(existing_id, updates)
-        module_assignment_ids = [
-            clean_str(row.get('module_catalogue_id'))
-            for row in safe_authoring_module_rows()
-            if clean_str(row.get('group_id')) == existing_id and row.get('module_catalogue_id')
-        ]
-        notify_staff_assignment_change()
-        invalidate_curriculum_cache()
-        return JsonResponse({'created': False, 'group': curriculum_group_from_authoring_detail({
-            'id': existing_id,
-            'name': group_name,
-            'cohortId': cohort_id,
-            'cohort': cohort_name,
-            'programmeId': programme_id,
-            'programme': programme,
-            'coach': updates['coach_name'],
-            'tutor': duplicate.get('tutor') or 'Unassigned',
-            'weekDays': updates['session_week_day'],
-            'startTime': updates['session_start_time'],
-            'endTime': updates['session_end_time'],
-            'schedule': build_group_schedule(updates['session_week_day'], updates['session_start_time'], updates['session_end_time']),
-            'color': updates.get('color') or '',
-            'status': updates['status'],
-            'modules': parse_notes_id_list(duplicate.get('modules') or duplicate.get('moduleNames')),
-        })})
+        existing_id = clean_str(duplicate.get('id'))
+        if existing_id != clean_str(group_id):
+            return JsonResponse({'error': 'A group with this name already exists in this cohort. Open it to edit.',
+                                 'created': False, 'existingId': existing_id}, status=409)
+        if (clean_str(duplicate.get('cohortId')) != cohort_id
+                or clean_str(duplicate.get('programmeId')) != programme_id):
+            return json_error('This group ID belongs to another cohort or programme.', status=409)
+        return JsonResponse({'created': False, 'group': curriculum_group_from_authoring_detail(duplicate)})
 
     group = {
         'id': group_id,

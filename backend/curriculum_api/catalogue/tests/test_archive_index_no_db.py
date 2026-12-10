@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from django.test import RequestFactory, SimpleTestCase
 
-from curriculum_api import archive_index
+from curriculum_api.catalogue.api import archive_index
 
 
 def record(kind, identifier, name, *, archived_at='', via='', by='', programme_id='', **extra):

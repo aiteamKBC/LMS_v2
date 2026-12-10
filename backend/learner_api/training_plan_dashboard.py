@@ -145,6 +145,8 @@ def plan_module(row):
     return {'id': row['id'], **{key: clean_text(row.get(key)) for key in text_fields},
             **{key: row[key].isoformat() if row.get(key) else None for key in ('start_date', 'end_date')},
             **{key: number(row.get(key)) for key in ('total_otjh', 'weeks_number', 'sessions_number')},
+            **({'authored_total_otjh': number(row['authored_total_otjh'])}
+               if 'authored_total_otjh' in row else {}),
             'educational_session_count': 0,
             'learning_outcomes': []}
 
@@ -360,7 +362,7 @@ def _canonical_module_progress(records, modules, *, record_index=None):
     return result
 
 
-def plan_module_ids(cur, source, owner):
+def plan_module_ids(cur, source, owner, *, include_group=False):
     """Every module on the learner's plan, as the dashboard schedule lists them."""
     # The normalized plan-module rows are authoritative for learner pages.
     # Builder metadata enriches those assignments (and supplies legacy
@@ -372,6 +374,11 @@ def plan_module_ids(cur, source, owner):
         str(entry.get('moduleId')) for entry in source._canonical_training_plan or []
         if isinstance(entry, dict) and entry.get('moduleId')
     ))
+    if include_group:
+        from .learning_plan import learner_group_module_ids
+        # Home Upcoming includes current group delivery without writing those
+        # assignments into the learner's canonical saved plan.
+        current_module_ids.extend(str(module_id) for module_id in learner_group_module_ids(source))
     # Imported/source-course memberships remain visible in My Courses, but are
     # not saved Training Plan assignments and must not extend this schedule.
     current_module_ids = list(dict.fromkeys(current_module_ids))
@@ -401,7 +408,7 @@ def plan_planned_hours(source, owner, *, ids=None):
         if not ids:
             return None
         cur.execute(f'''SELECT m.module_catalogue_id AS id,
-            {module_expected_otjh_sql('m')} AS total_otjh,m.source_type,
+            {module_expected_otjh_sql('m')} AS total_otjh,m.source_type,m.sessions_number,m.start_date,m.end_date,
             (SELECT COUNT(*) FROM curriculum.weeks w WHERE w.module_catalogue_id=m.module_catalogue_id
              AND {visible_week_sql('w')}) AS weeks_number
             FROM curriculum.modules m WHERE m.module_catalogue_id=ANY(%s)''', [ids])
@@ -565,8 +572,9 @@ def read_upcoming(source, now=None):
     Each source keeps its own scope and eligibility rules (the ``overview``
     session SQL and review projection, and the ``home-summary`` assignment
     deadlines), limited to next Monday 00:00 up to Saturday 00:00 UK time.
-    Sessions are bounded in SQL. Every event in the window is returned, ordered
-    by its UK moment, with only the fields the card reads.
+    Sessions follow current effective assignments, as My Learning does, and
+    are bounded in SQL. Every event in the window is returned, ordered by its
+    UK moment, with only the fields the card reads.
     """
     from .overview_week import upcoming_assignment_deadlines
     from .home_session_components import upcoming_session_components
@@ -581,7 +589,9 @@ def read_upcoming(source, now=None):
     )
     events = []
     with connections['enrolment'].cursor() as cur:
-        ids, _ = plan_module_ids(cur, source, owner)
+        # A historical membership preserves past learning, but does not enrol
+        # the learner into the mapped module's current delivery sessions.
+        ids, _ = plan_module_ids(cur, source, owner, include_group=True)
         session_rows = _plan_session_rows(cur, email, ids, since=start, until=end) if ids else []
         found = _plan_session_list(session_rows)
         components = upcoming_session_components(cur, session_rows)
@@ -656,7 +666,7 @@ def read_dashboard(source, section=None, *, records=None, targets=None, dashboar
             cur.execute(read_sql(f'''SELECT m.module_catalogue_id AS id,m.title,{description_column},m.start_date,m.end_date,
                 {module_tutor_name_sql('m')} AS tutor_name,
                 {group_coach_name_sql('g')} AS coach_name,
-                {module_placement_names_sql('m')},{module_expected_otjh_sql('m')} AS total_otjh,(SELECT COUNT(*) FROM curriculum.weeks w WHERE w.module_catalogue_id=m.module_catalogue_id AND {visible_week_sql('w')}) AS weeks_number,m.sessions_number,m.source_type,
+                {module_placement_names_sql('m')},{module_expected_otjh_sql('m')} AS total_otjh,{module_expected_otjh_sql('m')} AS authored_total_otjh,(SELECT COUNT(*) FROM curriculum.weeks w WHERE w.module_catalogue_id=m.module_catalogue_id AND {visible_week_sql('w')}) AS weeks_number,m.sessions_number,m.source_type,
                 m.cohort_id,
                 m.schedule_mode,m.week_starts_on,m.week_boundary_mode,
                 m.weekly_schedule,m.session_overrides,

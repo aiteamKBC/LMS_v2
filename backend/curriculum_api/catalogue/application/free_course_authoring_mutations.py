@@ -229,12 +229,9 @@ def delete_course(course_id, payload, *, storage, documents):
         _course, weeks, components = storage._tree(course_id, lock=True, include_deleted=True)
         current = documents.course_document(course_id, read_snapshot=False)
         _check_revision(expected, current["revision"], scope="course")
-        counts = storage._dependency_counts(course_id, [row["id"] for row in weeks], [row["id"] for row in components])
-        linked = []
-        for row in components:
-            settings, _issue = documents._decode_settings(row.get("settings_json") or {})
-            if isinstance(settings, dict) and str(settings.get("linkedQuizId") or "").strip():
-                linked.append(row["id"])
+        component_ids = [row["id"] for row in components]
+        counts = storage._dependency_counts(course_id, [row["id"] for row in weeks], component_ids)
+        linked = storage._linked_components(component_ids)
         if any(counts.values()) or linked:
             raise MutationError("dependent_records", "This Free Course has assignments, progress or quiz history and cannot be deleted.", status=409,
                                 dependencies={**counts, "linkedComponents": linked})
@@ -262,6 +259,15 @@ def clone_normal_module(payload, *, staff_id, idempotency_key, read_structure, c
         components = []
         for component_index, component in enumerate(week.get("components") or []):
             settings = dict(component.get("settings") or {}) if isinstance(component.get("settings"), dict) else {}
+            source_week_id = _clean(week.get("id"), maximum=128)
+            source_component_id = _clean(component.get("id"), maximum=128)
+            if source_week_id and source_component_id:
+                settings["lmsMigrationLineage"] = {
+                    "kind": "module_to_free_course",
+                    "moduleCatalogueId": module_id,
+                    "weekId": source_week_id,
+                    "componentId": source_component_id,
+                }
             components.append({
                 "clientId": f"component:{week_index}:{component_index}:{component.get('id') or component_index}",
                 "type": component.get("type"),

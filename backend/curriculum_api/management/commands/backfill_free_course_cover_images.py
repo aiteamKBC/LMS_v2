@@ -56,7 +56,8 @@ from django.core.management.base import BaseCommand, CommandError
 from django.core.files.base import ContentFile
 from django.db import connection
 
-from ... import upload_storage, views
+from ... import views
+from ...catalogue.infrastructure import upload_storage
 
 #: (table, primary-key column). Both tables carry the same column name for the
 #: artwork, and both were written by the same picker.

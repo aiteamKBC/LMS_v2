@@ -9,7 +9,8 @@ from django.test import RequestFactory, SimpleTestCase, override_settings
 
 from .subject_content import build_material
 from .subject_files import stream_pdf
-from .student_activity import subject_file, start_subject_attempt, _local_pdf_urls
+from . import canonical_learning
+from .student_activity import source_material_file, subject_file, start_subject_attempt, _local_pdf_urls
 
 
 @override_settings(KBC_LMS_SCHEMA_URL='https://example.org/wp-json/kbc-lms/v1/all-students-schema')
@@ -17,19 +18,19 @@ class SubjectFileTests(SimpleTestCase):
     def test_starting_a_pdf_attempt_resolves_attachments_without_a_server_error(self):
         original = 'https://example.org/wp-json/kbc-lms/v1/material/10/view?attachment_id=9&token=test-token'
         wrapper = 'https://view.officeapps.live.com/op/embed.aspx?src=' + quote(original, safe='')
-        stored = {'title': 'Reading', 'learner_name': 'Learner', 'reading_url': wrapper,
-                  '_source': {'activity_id': 10}}
         schema = {'content_type': 'pdf', 'iframe_url': wrapper, 'source': {'attachments': [
             {'attachment_id': 9, 'filename': 'Reading.pdf', 'mime_type': 'application/pdf'}]}}
+        stored = {'title': 'Reading', 'learner_name': 'Learner', 'reading_url': wrapper,
+                  '_source': {'activity_id': 10, '_material_schema': schema}}
         for archive in ('', '_legacy_files/9/Reading.pdf'):
             with self.subTest(archive=archive), \
                     patch('login.permissions._auth_gate_enabled', return_value=True), \
                     patch('login.permissions.authenticate_request', return_value=SimpleNamespace(role='learner', subject_id=123)), \
                     patch('learner_api.student_activity._owned_material', return_value=(77, stored)), \
-                    patch('learner_api.student_activity.material_schema', return_value=schema), \
                     patch('learner_api.media_proxy._legacy_attachment_upload_path', return_value=archive) as resolve, \
                     patch('learner_api.subject_store.start', return_value='attempt') as start:
-                response = start_subject_attempt(RequestFactory().post('/'), kind='apprenticeship',
+                response = start_subject_attempt(RequestFactory().post(
+                    '/', data='{}', content_type='application/json'), kind='apprenticeship',
                                                  pk=123, group_id=500, activity_id=10)
                 self.assertEqual(response.status_code, 201)
                 payload = json.loads(response.content)
@@ -62,19 +63,47 @@ class SubjectFileTests(SimpleTestCase):
             self.assertEqual(material['media'][0]['kind'], 'document')
 
     def test_only_an_attachment_in_the_owned_activity_can_be_downloaded(self):
-        definition = {'media': [{'kind': 'pdf', 'attachment_id': '9', 'url': 'https://example.org/pdf'}]}
+        stored = {'reading_url': 'https://example.org/pdf?attachment_id=9'}
         with patch('login.permissions._auth_gate_enabled', return_value=True), \
                 patch('login.permissions.authenticate_request', return_value=SimpleNamespace(role='learner', subject_id=123)), \
-                patch('learner_api.student_activity._owned_material', return_value=(77, {})) as owned, \
-                patch('learner_api.student_activity.material_schema', return_value={}), \
-                patch('learner_api.student_activity.build_material', return_value=definition), \
-                patch('learner_api.subject_files.stream_pdf', return_value='PDF') as stream:
+                patch('learner_api.student_activity.canonical_learning.require_profile', return_value={'id': 17}), \
+                patch('learner_api.student_activity._owned_material', return_value=(77, stored)) as owned, \
+                patch('learner_api.media_proxy._legacy_attachment_upload_path',
+                      return_value='_legacy_files/9/Reading.pdf') as resolve:
             request = RequestFactory().get('/')
-            self.assertEqual(subject_file(request, kind='apprenticeship', pk=123, group_id=500, activity_id=10, attachment_id=9), 'PDF')
-            owned.assert_called_once_with('apprenticeship', 123, 500, 10)
+            response = subject_file(request, kind='apprenticeship', pk=123, group_id=500,
+                                    activity_id=10, attachment_id=9)
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(response['Location'],
+                             '/curriculum_api/curriculum/uploads/_legacy_files/9/Reading.pdf')
+            owned.assert_called_once_with('apprenticeship', 123, 500, 10, demo_preview=True)
             self.assertEqual(subject_file(request, kind='apprenticeship', pk=123, group_id=500, activity_id=10, attachment_id=99).status_code, 404)
             self.assertEqual(subject_file(request, kind='apprenticeship', pk=124, group_id=500, activity_id=10, attachment_id=9).status_code, 404)
-            stream.assert_called_once()
+            resolve.assert_called_once_with('9')
+
+    def test_missing_canonical_profile_returns_conflict_before_file_reads(self):
+        error = canonical_learning.ServiceError(
+            'The learner is not linked to the consolidated learning record.',
+            'ssot_identity_required', 409,
+        )
+        request = RequestFactory().get('/')
+        account = SimpleNamespace(role='learner', subject_id=123)
+        with patch('login.permissions._auth_gate_enabled', return_value=True), \
+                patch('login.permissions.authenticate_request', return_value=account), \
+                patch('learner_api.student_activity.canonical_learning.require_profile', side_effect=error), \
+                patch('learner_api.student_activity._owned_material') as owned:
+            source = source_material_file(
+                request, kind='apprenticeship', pk=123, group_id=500, activity_id=10,
+            )
+            subject = subject_file(
+                request, kind='apprenticeship', pk=123, group_id=500,
+                activity_id=10, attachment_id=9,
+            )
+        self.assertEqual(source.status_code, 409)
+        self.assertEqual(subject.status_code, 409)
+        self.assertEqual(json.loads(source.content)['error'], str(error))
+        self.assertEqual(json.loads(subject.content)['error'], str(error))
+        owned.assert_not_called()
 
     def test_stream_returns_pdf_bytes_and_closes_upstream(self):
         upstream = BytesIO(b'%PDF-test')

@@ -142,13 +142,13 @@ def week_rows(modules, today):
 
 
 def read_weekly_learning(context, selection=None, *, module_id=None, include_weeks=True, include_actions=False,
-                         module_navigation=False, prefer_current=True):
+                         module_navigation=False, prefer_current=True, home_projection=False):
     from learner_api.weekly_hours import module_activity_hours, selected_activity_hours, activity_hours_index
     from learner_api.learning_plan import install_canonical_training_plan_module_ids
     from learner_api import canonical_learning
     from learner_api.training_plan_dashboard import rows, attach_curriculum_slots, plan_session
     from learner_api.learner_detail import _display_component_title, _display_quiz_title, _component_ksb_items, _RESOURCE_URL_KEYS
-    from learner_api.subject_content import clean_text
+    from learner_api.subject_content import as_list, clean_text
 
     source = context.source
     if source is None:
@@ -156,6 +156,9 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
     owner = getattr(source, '_canonical_profile', None) or canonical_learning.require_profile(source.pk)
     install_canonical_training_plan_module_ids(source, owner)
     canonical_only = bool(owner.get('_canonical_plan_only'))
+    # Studio's current/explicit week rail opts in. Legacy detail reads retain
+    # their existing query population and selection semantics.
+    scoped_home = home_projection and canonical_only and module_navigation and include_weeks
     canonical_plan = list(getattr(source, '_canonical_training_plan', None) or [])
     assigned_ids = list(dict.fromkeys(
         str(entry.get('moduleId')) for entry in canonical_plan
@@ -206,7 +209,8 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
             cur.execute('''SELECT plan_week.curriculum_week_id AS id,
                 module.curriculum_module_id AS module_catalogue_id,
                 coalesce(authored.week_number,plan_week.position) AS week_number,
-                authored.title,authored.holiday_note_enabled,authored.holiday_note,
+                authored.title,authored.summary,authored.learning_outcomes,
+                authored.holiday_note_enabled,authored.holiday_note,
                 plan_week.position AS display_order
                 FROM "Learner".learner_training_plan_modules module
                 JOIN "Learner".learner_training_plan_weeks plan_week
@@ -216,16 +220,23 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
                 ORDER BY module.position,module.id,plan_week.position,plan_week.id''',
                 [owner['id'], schedule_ids])
         else:
-            cur.execute(f'''SELECT id,module_catalogue_id,week_number,title,holiday_note_enabled,holiday_note,display_order
+            cur.execute(f'''SELECT id,module_catalogue_id,week_number,title,summary,learning_outcomes,
+                holiday_note_enabled,holiday_note,display_order
                 FROM curriculum.weeks WHERE module_catalogue_id=ANY(%s) AND {VISIBLE_WEEK}
                 ORDER BY display_order,week_number,id''', [schedule_ids])
-        counts, authored = defaultdict(int), {}
+        counts, authored, authored_metadata = defaultdict(int), {}, {}
         authored_rows = rows(cur)
         for row in authored_rows:
             mid = row['module_catalogue_id']
             counts[mid] += 1
+            outcomes = [clean_text(value) for value in as_list(row.get('learning_outcomes'))
+                        if isinstance(value, str) and clean_text(value)]
+            authored_metadata[str(row['id'])] = {
+                'introduction': clean_text(row.get('summary')),
+                'learningOutcomes': outcomes,
+            }
             authored.setdefault((mid, row['week_number']), {
-                'id': row['id'], 'title': clean_text(row['title']), 'learningOutcomes': [],
+                'id': row['id'], 'title': clean_text(row['title']), 'learningOutcomes': outcomes,
                 'holidayNote': clean_text(row['holiday_note']) if row['holiday_note_enabled'] else ''})
         spine = {row['id']: {'id': row['id'], 'title': clean_text(row['title']),
                              'endDate': str(row['end_date'])[:10] if row.get('end_date') else None}
@@ -293,7 +304,7 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
         component_week = 'owned.week_id' if canonical_only else 'c.week_id'
         component_module = 'owned.module_id' if canonical_only else 'c.module_catalogue_id'
         detail_filter = detail_filter.replace('c.week_id=%s', f'{component_week}=%s')
-        cur.execute(ownership_cte + f'''SELECT c.id,{component_week} AS week_id,{component_module} AS module_catalogue_id,c.type,
+        component_sql = ownership_cte + f'''SELECT c.id,{component_week} AS week_id,{component_module} AS module_catalogue_id,c.type,
             coalesce(l.quiz_id, CASE WHEN c.settings_json->>'linkedQuizId' ~ '^[0-9]+$'
                 THEN (c.settings_json->>'linkedQuizId')::bigint END) AS quiz_id,
             EXISTS(SELECT 1 FROM curriculum.quizzes q WHERE q.id=coalesce(l.quiz_id,
@@ -306,9 +317,21 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
             WHERE {component_module}=ANY(%s) AND {visible_child_sql('c')}
             AND coalesce(btrim(cm.title),'') <> ''
             {detail_filter}
-            ORDER BY {component_week},c.display_order,c.id''',
-            ([owner['id'], sorted(content_ids), *detail_params] if canonical_only else detail_params))
-        components = [row for row in rows(cur) if row['has_content'] or row['is_quiz']]
+            ORDER BY {component_week},c.display_order,c.id'''
+        component_params = [owner['id'], sorted(content_ids), *detail_params] if canonical_only else detail_params
+        activity_counts = defaultdict(int)
+        if scoped_home:
+            # Counts use the very same ownership/visibility projection. In
+            # particular, do not narrow owned before detecting duplicates.
+            cur.execute('SELECT module_catalogue_id,week_id,count(*) AS count FROM (' + component_sql +
+                        ') candidates WHERE has_content OR is_quiz GROUP BY module_catalogue_id,week_id',
+                        component_params)
+            for row in rows(cur):
+                activity_counts[(row['module_catalogue_id'], row['week_id'])] = row['count']
+            components = []
+        else:
+            cur.execute(component_sql, component_params)
+            components = [row for row in rows(cur) if row['has_content'] or row['is_quiz']]
         evidence_ids, credit_ids = schedule_ids, sorted(content_ids)
         scheduled = []
         if module_navigation and include_weeks:
@@ -316,7 +339,6 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
             # complete identity population for ledger/quiz ambiguity and picker
             # membership, but resolve expensive attendance only for that rail.
             provisional = []
-            activity_counts = defaultdict(int)
             for component in components:
                 activity_counts[(component['module_catalogue_id'], component['week_id'])] += 1
             for week in weeks:
@@ -328,7 +350,7 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
                                  if week_live_session(scheduled, week, now)}
             visible = display_weeks(visible_week_rows(provisional, scheduled_markers), policies, today)
             current = (next((week for week in visible if week['moduleId'] == default_module and week['status'] == 'current'), None)
-                       or next((week for week in visible if week['status'] == 'current'), None)) if prefer_current else None
+                       or next((week for week in visible if week['status'] == 'current'), None)) if prefer_current and not (scoped_home and selection) else None
             retained = {week['moduleId'] for week in visible}
             if current:
                 module_id = current['moduleId']
@@ -339,6 +361,14 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
                                   if row['id'] in retained), None)
             evidence_ids = [module_id] if module_id else []
             credit_ids = sorted(content_ids.intersection(evidence_ids))
+        if scoped_home:
+            # Keep every quiz placement in this module for legacy-hour
+            # ambiguity, including placements outside the selected week.
+            scoped_sql = component_sql.replace(
+                f'ORDER BY {component_week}',
+                f'AND {component_module} = %s ORDER BY {component_week}')
+            cur.execute(scoped_sql, [*component_params, module_id])
+            components = [row for row in rows(cur) if row['has_content'] or row['is_quiz']]
         register, live_credits = read_weekly_live_evidence(source, owner, evidence_ids, credit_ids)
         credits_by_component = {credit['componentId']: credit for credit in live_credits}
         progress_query = context.profile.progress_entries.filter(kind__in=['quiz', 'video', 'component', 'quiz_reading'])
@@ -368,7 +398,8 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
         for week in weeks:
             items = by_week[(week['moduleId'], week['weekId'])] if week['kind'] != 'reading-week' else []
             week['completedActivities'] = sum(completion_for_week(item, week)[0] for item in items)
-            week['totalActivities'] = len(items)
+            week['totalActivities'] = (activity_counts[(week['moduleId'], week['weekId'])]
+                if scoped_home and week['moduleId'] != module_id and week['kind'] != 'reading-week' else len(items))
             week['progress'] = round(week['completedActivities'] / len(items) * 100, 2) if items else 0
         # Only compact attendance markers are read across the navigator; the
         # selected occurrence's URL/title/timestamps are loaded separately below.
@@ -550,11 +581,14 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
     hours_by_component = activity_hours_index(module_hours, module_components)
     for activity in activities:
         activity['actualHours'] = round(hours_by_component[str(activity['id'])], 4)
+    metadata = authored_metadata.get(str(selected.get('weekId') or ''), {})
     result = compact_weekly(weeks=navigation_weeks if include_weeks else (selected_navigation,), selected=selected_navigation,
         summary={'ksbCount': len(codes), 'achievedKsbCount': len(achieved),
                  'otjhHours': completed_hours, 'plannedOtjhHours': planned,
                  'untimedActivities': sum(item['expectedHours'] is None for item in activities)},
-        live_session=live, activities=activities)
+        live_session=live, activities=activities,
+        introduction=metadata.get('introduction', ''),
+        learning_outcomes=metadata.get('learningOutcomes', ()))
     if module_navigation and include_weeks:
         result['weeks'] = [week for week in result['weeks'] if week['moduleId'] == selected['moduleId']]
     return result

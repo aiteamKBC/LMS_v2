@@ -1,3 +1,6 @@
+import { emptyModuleCalendar } from './calendarPreviewFixture';
+import * as calendarFixtureApi from '@/lib/curriculumApi';
+import { reloadCalendarCountries } from '../useCalendarCountries';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -22,6 +25,7 @@ import { createNewModule } from '@/pages/curriculum/module-builder/moduleAuthori
 import { ModuleFormDrawer } from '../moduleForm';
 import { fetchModuleHoursTarget, saveModuleHoursTarget } from '@/api/moduleHours';
 import { fetchCurriculumRecordSnapshot } from '../recordSnapshot';
+import { showCurriculumConfirm } from '@/components/feature/CurriculumSweetAlert';
 
 vi.mock('@/api/moduleHours', async original => ({ ...(await original<typeof import('@/api/moduleHours')>()), fetchModuleHoursTarget: vi.fn(), saveModuleHoursTarget: vi.fn() }));
 beforeEach(() => {
@@ -43,6 +47,16 @@ beforeEach(() => {
 vi.mock('../recordSnapshot', () => ({
   fetchCurriculumRecordSnapshot: vi.fn(async () => ({ revision: '', record: null })),
 }));
+
+// These cases exercise the module form and notification ledger. Calendar
+// readiness is supplied by its independently tested editor.
+vi.mock('../DeliveryCalendarEditor', async () => {
+  const { useEffect } = await import('react');
+  return { DeliveryCalendarEditor: ({ onReadyChange }: { onReadyChange: (ready: boolean) => void }) => {
+    useEffect(() => { onReadyChange(true); }, [onReadyChange]);
+    return null;
+  } };
+});
 
 vi.mock('@/components/feature/CurriculumSweetAlert', () => ({
   showCurriculumAlert: vi.fn(async () => undefined),
@@ -67,7 +81,7 @@ vi.mock('@/lib/curriculumApi', async importOriginal => ({
     total: 1, emailed: 0, lastSentAt: null,
     deliveries: [{ moduleId: 'MOD-1', emailed: false, lastSent: null }],
   })),
-  previewModuleSessionPlan: vi.fn(async () => ({
+  previewModuleSessionPlan: vi.fn(async (input: Parameters<typeof calendarFixtureApi.previewModuleSessionPlan>[0]) => ({ holidayCalendar: emptyModuleCalendar(input.moduleCatalogueId),
     sessions: [
       { sessionNumber: 1, date: '2026-09-02', day: 'Wednesday', skippedHolidays: [] },
       { sessionNumber: 2, date: '2026-09-09', day: 'Wednesday', skippedHolidays: [] },
@@ -131,8 +145,8 @@ const groups = [
 ] as unknown as CurriculumGroup[];
 
 const holidays = [
-  { id: '1', label: 'Christmas Day', startDate: '2026-12-25', endDate: '2026-12-25', type: 'Bank holiday' },
-  { id: '2', label: "New Year's Day", startDate: '2027-01-01', endDate: '2027-01-01', type: 'Bank holiday' },
+  { id: '1', label: 'Christmas Day', startDate: '2026-12-25', endDate: '2026-12-25', type: 'Bank holiday', source: 'gov.uk', country: 'GB' },
+  { id: '2', label: "New Year's Day", startDate: '2027-01-01', endDate: '2027-01-01', type: 'Bank holiday', source: 'gov.uk', country: 'GB' },
 ] as CurriculumHoliday[];
 
 const createGroupModuleMock = vi.mocked(createGroupModule);
@@ -212,10 +226,10 @@ describe('ModuleFormDrawer', () => {
 
   it.each([0, 1])('shows the verified count of%i live sessions when partial/holiday weeks reduce it', async count => {
     const previous = previewModuleSessionPlanMock.getMockImplementation();
-    previewModuleSessionPlanMock.mockResolvedValue({
+    previewModuleSessionPlanMock.mockImplementation(async input => ({ ...{
       sessions: Array.from({ length: count }, (_, index) => ({ sessionNumber: index + 1, date: '2026-09-02', day: 'Wednesday', skippedHolidays: [] })),
       skippedHolidays: [], warnings: [], finalEndDate: count ? '2026-09-02' : '',
-    });
+    }, holidayCalendar: emptyModuleCalendar(input.moduleCatalogueId) }));
     try {
       renderDrawer({ lockGroup: true, defaults: { programmeId: 'PROG-DATA', cohortId: 'COHORT-1', groupId: 'GROUP-1' } });
       const weeks = screen.getByRole('spinbutton', { name: /^Weeks/i });
@@ -223,7 +237,7 @@ describe('ModuleFormDrawer', () => {
       await userEvent.type(weeks, '2');
       await choose('Study week starts on', 'Monday');
       expect(await screen.findByText(new RegExp(`${count} live session${count === 1 ? '' : 's'} planned across 2 study weeks`))).toBeInTheDocument();
-      expect(screen.queryByText(/weeks ×/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/weeks Ã—/)).not.toBeInTheDocument();
     } finally {
       previewModuleSessionPlanMock.mockImplementation(previous!);
     }
@@ -611,6 +625,30 @@ describe('ModuleFormDrawer', () => {
     expect(screen.getByText(/Last emailed 1 Oct 2026/)).toBeInTheDocument();
   });
 
+  it('keeps unknown tutor email history distinct from unsent and retries the ledger read', async () => {
+    tutorEmailStatusMock.mockRejectedValueOnce(new Error('Email ledger unavailable'));
+    renderDrawer({ module: assignedModule() as never });
+    const unknown = await screen.findByRole('checkbox', { name: /Tutor email history unavailable/ });
+    expect(unknown).toBeDisabled();
+    expect(unknown).not.toBeChecked();
+    expect(screen.queryByText(/0 of .* deliveries emailed/)).not.toBeInTheDocument();
+    tutorEmailStatusMock.mockResolvedValueOnce(emailedStatus as never);
+    await userEvent.click(screen.getByRole('button', { name: 'Retry email history' }));
+    expect(await screen.findByRole('checkbox', { name: /Tutor One has been emailed/ })).toBeChecked();
+    expect(sendTutorAssignmentEmailMock).not.toHaveBeenCalled();
+  });
+
+  it('reports tutor directory failure before offering a notification and allows retry', async () => {
+    vi.mocked(fetchTutorNotificationOptions).mockRejectedValueOnce(new Error('Tutor directory unavailable'));
+    tutorEmailStatusMock.mockResolvedValueOnce({ ...emailedStatus, emailed: 0, lastSentAt: null, deliveries: [{ moduleId: 'MOD-1', emailed: false, lastSent: null }] } as never);
+    renderDrawer({ module: assignedModule() as never });
+    expect(await screen.findByText('Tutor directory unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /Tutor email history unavailable/ })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry tutor directory' }));
+    expect(await screen.findByRole('checkbox', { name: /Email Tutor One about this module/ })).toBeEnabled();
+    expect(sendTutorAssignmentEmailMock).not.toHaveBeenCalled();
+  });
+
   it('reads the state again for a tutor swapped in, never carrying the old one over', async () => {
     tutorEmailStatusMock.mockResolvedValue(emailedStatus as never);
     renderDrawer({ module: assignedModule() as never, tutorNames: ['Tutor One', 'Tutor Two'] });
@@ -885,7 +923,7 @@ describe('ModuleFormDrawer', () => {
       title: 'Bare Draft',
       programmeId: '',
       cohortId: '',
-      status: 'draft',
+      status: 'active',
     });
     expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ catalogueId: 'MOD-DRAFT', name: 'Bare Draft', created: true }));
   });
@@ -1022,9 +1060,9 @@ describe('ModuleFormDrawer', () => {
     expect(updateCurriculumModuleMock).not.toHaveBeenCalled();
   });
 
-  it('refuses a module that finishes after the cohort has ended', async () => {
-    // The start date sits inside the cohort, so only the end date is out of
-    // bounds -- the case a start-date bound on its own lets through.
+  it('only warns about a module that finishes after the cohort has ended', async () => {
+    // Dates are no longer bound to the cohort (owner, 2026-12-07): the end
+    // date past the cohort's end is warned about, not refused.
     renderDrawer({
       module: {
         id: 'MOD-1',
@@ -1041,14 +1079,15 @@ describe('ModuleFormDrawer', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Save module' }));
 
-    expect(await screen.findAllByText(/cannot finish after the cohort end date/)).not.toHaveLength(0);
-    expect(updateCurriculumModuleMock).not.toHaveBeenCalled();
+    // A warning beside the date, never the refusal it used to be (this
+    // fixture has no tutor, so the save itself stops on that instead).
+    expect(await screen.findAllByText(/finishes .* after the cohort end date/)).not.toHaveLength(0);
+    expect(screen.queryByText(/cannot finish after the cohort end date/)).not.toBeInTheDocument();
   });
 
-  it('refuses a calculated end date that runs past the cohort end', async () => {
+  it('only warns about a calculated end date that runs past the cohort end', async () => {
     // Nobody typed this end date: it is the module's own calendar span (start
-    // date plus its weeks), which is why the field's own bounds cannot catch
-    // it -- only the cohort-window check on save does.
+    // date plus its weeks). It is warned about, not refused.
     renderDrawer({
       module: {
         id: 'MOD-1',
@@ -1066,8 +1105,10 @@ describe('ModuleFormDrawer', () => {
     await waitFor(() => expect(endDate).toHaveValue('07/09/2027'));
     await userEvent.click(screen.getByRole('button', { name: 'Save module' }));
 
-    expect(await screen.findAllByText(/cannot finish after the cohort end date/)).not.toHaveLength(0);
-    expect(updateCurriculumModuleMock).not.toHaveBeenCalled();
+    // A warning beside the date, never the refusal it used to be (this
+    // fixture has no tutor, so the save itself stops on that instead).
+    expect(await screen.findAllByText(/finishes .* after the cohort end date/)).not.toHaveLength(0);
+    expect(screen.queryByText(/cannot finish after the cohort end date/)).not.toBeInTheDocument();
   });
 
   it('patches an existing module rather than creating a second one', async () => {
@@ -1281,7 +1322,7 @@ describe('ModuleFormDrawer tutor availability', () => {
 
     expect(await screen.findByText(/Tutor One is already teaching in this slot/)).toBeInTheDocument();
     expect(screen.getByText('MBA-TESt')).toBeInTheDocument();
-    expect(screen.getByText('MBA › Feb 2025 › Group B')).toBeInTheDocument();
+    expect(screen.getByText('MBA â€º Feb 2025 â€º Group B')).toBeInTheDocument();
     // The sessions themselves, weekday and all -- not "2 dates".
     // Sep/Sept is the platform's own en-GB abbreviation, so only the parts the
     // component decides are asserted.
@@ -1299,12 +1340,34 @@ describe('ModuleFormDrawer tutor availability', () => {
     if (screen.queryByRole('combobox', { name: /Study week starts on/i })?.textContent?.includes('Choose a weekday')) {
       await choose('Study week starts on', 'Tuesday');
     }
+    vi.mocked(showCurriculumConfirm).mockResolvedValueOnce(true as never);
     await userEvent.click(screen.getByRole('button', { name: 'Create module' }));
 
     expect(screen.getByText(/You can keep this tutor and save anyway/)).toBeInTheDocument();
+    // The clash is a heads-up before the create, never a refusal of it.
+    expect(vi.mocked(showCurriculumConfirm).mock.calls.at(-1)?.[0]).toMatchObject({
+      title: 'Check these dates before creating', confirmButtonText: 'Create anyway',
+      text: expect.stringMatching(/Tutor One is already teaching/),
+    });
     await waitFor(() => expect(createGroupModuleMock).toHaveBeenCalledWith('GROUP-1', expect.objectContaining({
       tutor: 'Tutor One', allowTutorConflict: true,
     })));
+  });
+
+  it('goes back to the form, creating nothing, when the author chooses to change the dates', async () => {
+    renderPlacedDrawer();
+    await waitFor(() => expect(previewTutorAvailabilityRosterMock).toHaveBeenCalled());
+    await userEvent.type(screen.getByPlaceholderText('e.g. Data Modelling'), 'Test-Conflict');
+    await choose('Tutor', 'Tutor One');
+    if (screen.queryByRole('combobox', { name: /Study week starts on/i })?.textContent?.includes('Choose a weekday')) {
+      await choose('Study week starts on', 'Tuesday');
+    }
+    vi.mocked(showCurriculumConfirm).mockResolvedValueOnce(false as never);
+    await userEvent.click(screen.getByRole('button', { name: 'Create module' }));
+
+    await waitFor(() => expect(vi.mocked(showCurriculumConfirm)).toHaveBeenCalledWith(expect.objectContaining({ cancelButtonText: 'Go back and change' })));
+    expect(createGroupModuleMock).not.toHaveBeenCalled();
+    expect(screen.getByPlaceholderText('e.g. Data Modelling')).toHaveValue('Test-Conflict');
   });
 
   it('allows editing with a known clash and does not override after choosing a free tutor', async () => {
@@ -1349,6 +1412,7 @@ describe('ModuleFormDrawer tutor availability', () => {
     if (screen.queryByRole('combobox', { name: /Study week starts on/i })?.textContent?.includes('Choose a weekday')) {
       await choose('Study week starts on', 'Tuesday');
     }
+    vi.mocked(showCurriculumConfirm).mockResolvedValueOnce(true as never);
     await userEvent.click(screen.getByRole('button', { name: 'Create module' }));
     expect(await screen.findByText(/You can keep this tutor for Group B/)).toBeInTheDocument();
     expect(createGroupModuleMock.mock.calls[1][1].allowTutorConflict).not.toBe(true);
@@ -1488,4 +1552,13 @@ describe('ModuleFormDrawer tutor availability', () => {
     expect(screen.getByRole('option', { name: /^Tutor One.*The availability check failed/ })).toBeEnabled();
     expect(screen.getByRole('option', { name: /^Tutor Two.*The availability check failed/ })).toBeEnabled();
   });
+});
+
+// Current drawers require the bounded country reference before they can save.
+beforeEach(async () => {
+  vi.spyOn(calendarFixtureApi, 'fetchCountryCalendars').mockResolvedValue({
+    countries: [{ code: 'GB', label: 'United Kingdom', coverageLabel: 'England', isSupported: true, weekendDays: ['Saturday', 'Sunday'] }],
+    calendars: [],
+  });
+  await reloadCalendarCountries();
 });

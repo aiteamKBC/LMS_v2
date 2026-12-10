@@ -125,7 +125,7 @@ def attach_teams_meeting_to_module_weeks(
         create_missing = False
     closed_week_identifiers = set()
     if create_missing:
-        from curriculum_api.live_holiday_policy import module_closure_plan, closed_week_ids
+        from curriculum_api.catalogue.application.live_holiday_policy import module_closure_plan, closed_week_ids
         closed_week_identifiers = closed_week_ids(module_row, structure_rows, module_closure_plan(module_row, structure_rows))
     session_start_time, _session_end_time, session_duration = module_session_clock(module_row, group_row)
     default_points = live_session_component_points() if create_missing else 0
@@ -214,6 +214,8 @@ def attach_teams_meeting_to_module_weeks(
         found = free_occurrence_on(planned_date)
         if found or stored_date or planned_date:
             return found
+        if clean_str(existing_settings.get('sessionScheduleWeekId')):
+            return None
         return next((row for row in occurrence_rows if clean_str(row.get('id')) not in claimed_occurrence_ids), None)
 
     def settings_for_session(slot_index, occurrence, existing_settings=None, existing_link=''):
@@ -296,10 +298,12 @@ def attach_teams_meeting_to_module_weeks(
 
     session_index = 0
     sessions_per_week = delivery_days_per_week(module_row)
+    from curriculum_api.component_schedule import component_schedule_slot
     sessions_by_week = defaultdict(list)
     for session in session_plan:
         if parse_int(session.get('weekNumber'), 0) > 0:
             sessions_by_week[parse_int(session['weekNumber'], 0)].append(session)
+    planned_slots_by_week = [sessions_by_week.get(index + 1 - week_offset, []) for index in range(len(week_rows))]
     for week_index, week_row in enumerate(week_rows):
         week_id = clean_str(week_row.get('id'))
         week_slots = sessions_by_week.get(week_index + 1 - week_offset, [])
@@ -347,8 +351,7 @@ def attach_teams_meeting_to_module_weeks(
                 updated += 1
                 continue
             if external_calendar:
-                slots = external_slots[week_index] if week_index < len(external_slots) else []
-                planned = slots[live_index] if live_index < len(slots) else {}
+                planned = component_schedule_slot(existing_settings, week_index, live_index, week_rows, external_slots)
                 attached = external_calendar_settings(
                     existing_settings, series_row, planned, occurrence_rows, claimed_occurrence_ids,
                     series_settings.get('sessionTimeZone') or graph_timezone_iana({}),
@@ -369,11 +372,10 @@ def attach_teams_meeting_to_module_weeks(
                         updated += 1
                 continue
             if align_to_week_plan:
-                slots = external_slots[week_index] if week_index < len(external_slots) else []
-                planned = slots[live_index] if live_index < len(slots) else {}
+                planned = component_schedule_slot(existing_settings, week_index, live_index, week_rows, external_slots)
                 occurrence, binding = occurrence_on_planned_slot(planned)
             else:
-                planned = (week_slots[live_index] if live_index < len(week_slots) else {}) if sessions_by_week else None
+                planned = component_schedule_slot(existing_settings, week_index, live_index, week_rows, planned_slots_by_week) if sessions_by_week else None
                 occurrence = occurrence_for_component(existing_settings, session_index, planned)
                 binding = 'matched' if occurrence else 'missing'
             if occurrence:

@@ -90,7 +90,7 @@ const definitions: ComponentAuthoringDefinition[] = [
     icon: 'ri-group-line',
     group: 'Live & recorded',
     tone: 'violet',
-    defaultOtjh: 2,
+    defaultOtjh: 2.5,
     defaultPoints: 10,
     reflectionDefault: false,
     workplaceEvidenceDefault: false,
@@ -109,6 +109,10 @@ const definitions: ComponentAuthoringDefinition[] = [
       sessionDay: '',
       sessionTime: '',
       sessionDateTimeUtc: '',
+      // Moving content retains its original delivery slot independently of
+      // the week/list position in which the author now displays it.
+      sessionScheduleWeekId: '',
+      sessionScheduleSlot: 0,
       durationMinutes: 60,
       // `selectedGroupKeys`/`selectedGroupNames` are deliberately NOT declared
       // here although the backend schema has them: group assignment strips them

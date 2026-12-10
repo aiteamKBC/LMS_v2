@@ -24,7 +24,7 @@ from django.http import JsonResponse
 from django.test import RequestFactory, override_settings
 
 ROOT = Path(__file__).resolve().parent
-for name in ("login", "learner_api", "config"):
+for name in ("login", "learner_api", "config", "curriculum_api", "quiz_api"):
     module = types.ModuleType(name)
     module.__path__ = [str(ROOT.parent / name)]
     sys.modules[name] = module
@@ -43,6 +43,10 @@ fixture_module("login.api_gate", refusal_for=Mock(return_value=None))
 fixture_module("login.android_download_access", staff_download_allowed=Mock(return_value=False))
 fixture_module("login.permissions", auth_gate_enabled=Mock(return_value=True))
 fixture_module("login.sessions", authenticate_request=Mock(), session_unreadable=Mock(return_value=False))
+fixture_module("curriculum_api.week_visibility",
+               visible_child_sql=Mock(return_value="true"),
+               visible_week_sql=Mock(return_value="true"))
+fixture_module("quiz_api.policy", visible_learner_attempts=Mock())
 
 class Source:
     class DoesNotExist(Exception):
@@ -261,7 +265,9 @@ class MobileFacadeTests(unittest.TestCase):
 
     def test_unlinked_profile_never_uses_enrolment_id_as_profile_id(self):
         Profile.objects.filter.return_value.only.return_value = []
-        self.assertIsNone(self.body(mobile.session(self.request()))["user"]["learnerProfileId"])
+        response = mobile.session(self.request())
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.body(response)["code"], "learner_profile_unlinked")
         self.assertEqual(mobile.progress(self.request()).status_code, 409)
 
     def test_no_mechanical_narration_or_reading_html_in_catalogue(self):

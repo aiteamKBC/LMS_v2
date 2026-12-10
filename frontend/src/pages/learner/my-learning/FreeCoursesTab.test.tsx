@@ -30,6 +30,7 @@ vi.mock('@/api/learnerCertificates', () => ({ fetchLearnerCertificateTemplate: v
 const summary: FreeCourseSummary = {
   freeCourseId: 'FREE-1', courseName: 'Canonical course', description: 'Description', coverImageUrl: '',
   weekCount: 2, activityCount: 2, completedActivities: 0, progressPercentage: 0,
+  plannedHours: 2,
   ksbAchievement: { evidenceCount: 0, achievedEvidenceCount: 0, achievedDefinitionCount: 0, definitions: [] },
 };
 const detail: FreeCourse = {
@@ -94,6 +95,16 @@ describe('assigned Free Courses learner flow', () => {
     expect(fetchLearnerFreeCourse).toHaveBeenCalledWith(kind, '19', 'FREE-1', false);
     expect(screen.getByText('First week')).toBeVisible();
     expect(screen.getByText('Second week')).toBeVisible();
+  });
+
+  it('shows activity completion and actual hours against planned hours on the card', async () => {
+    vi.mocked(fetchLearnerFreeCourses).mockResolvedValue([{
+      ...summary, completedActivities: 1, progressPercentage: 50,
+      acceptedActualSeconds: 5400, plannedHours: 4,
+    }]);
+    mount();
+    expect(await screen.findByText('1 of 2 completed')).toBeVisible();
+    expect(screen.getByText('Actual: 1.5h of 4h')).toBeVisible();
   });
 
   it('keeps completion visible after the isolated save succeeds', async () => {
@@ -163,4 +174,22 @@ describe('migrated activity states', () => {
     expect(screen.getByText(/Viewed/)).toBeVisible();
     expect(markFreeCourseActivityComplete).not.toHaveBeenCalled();
   });
+});
+
+it('counts historical denominator rows and opens them only for review', async () => {
+  const native = Array.from({ length: 24 }, (_, i) => ({ componentId: `N${i}`, title: `Native ${i}`,
+    type: 'reading', contentHtml: '<p>Retained</p>', is_completed: true }));
+  const historical = Array.from({ length: 6 }, (_, i) => ({ componentId: `history:H${i}`, title: `Historical ${i}`,
+    type: 'quiz', historyOnly: true, quizId: null, is_completed: false }));
+  vi.mocked(fetchLearnerFreeCourses).mockResolvedValue([{ ...summary, activityCount: 30, completedActivities: 24 }]);
+  vi.mocked(fetchLearnerFreeCourse).mockResolvedValue({ ...detail,
+    activityOrder: [...native, ...historical].map(a => a.componentId),
+    weeks: [{ ...detail.weeks[0], activities: native }, { ...detail.weeks[1], activities: historical }] });
+  mount();
+  fireEvent.click(await screen.findByRole('button', { name: /Canonical course/ }));
+  expect(await screen.findByText('24 of 30 completed')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: /Historical 0/ }));
+  expect(await screen.findByText('Read-only quiz preview')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Mark as complete' })).not.toBeInTheDocument();
+  expect(markFreeCourseActivityComplete).not.toHaveBeenCalled();
 });

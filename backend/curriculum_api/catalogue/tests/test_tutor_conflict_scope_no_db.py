@@ -6,6 +6,7 @@ lifted out of views.py on its own and asked its question against a stubbed
 itself -- which clashes survive into the refusal -- and nothing else.
 """
 import ast
+from functools import partial
 import types
 import sys
 import unittest
@@ -39,12 +40,11 @@ class TutorConflictScopeTests(unittest.TestCase):
             return [dict(item, dates=list(item['dates'])) for item in self.answers.get(key, [])]
 
         self.v.find_tutor_schedule_conflicts = find_tutor_schedule_conflicts
-        names = {'tutor_schedule_conflicts_created'}
-        tree = ast.parse((ROOT / 'views.py').read_text(encoding='utf-8-sig'))
-        nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
-        self.assertEqual(len(nodes), len(names))
-        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(ROOT / 'views.py'), 'exec'), self.v.__dict__)
-        self.created = self.v.tutor_schedule_conflicts_created
+        from curriculum_api.catalogue.application.tutor_availability import tutor_schedule_conflicts_created
+        self.created = partial(tutor_schedule_conflicts_created,
+            clean_str=self.v.clean_str, staff_assignment_key=self.v.staff_assignment_key,
+            find_tutor_schedule_conflicts=self.v.find_tutor_schedule_conflicts,
+            tutor_conflict_context=self.v.tutor_conflict_context)
 
     def stored(self, weeks='10', tutor='Ay Haga'):
         return {'tutor_name': tutor, 'sessions_number': weeks}

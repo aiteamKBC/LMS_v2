@@ -15,7 +15,9 @@ from django.db import DatabaseError
 from django.test import Client, RequestFactory, SimpleTestCase, override_settings
 from django.urls import path
 
-from curriculum_api import live_session_register as register, qr_attendance as qr, qr_attendance_store as store
+from curriculum_api import live_session_register as register
+from curriculum_api.attendance.api import qr_attendance as qr
+from curriculum_api.attendance.infrastructure import qr_attendance_store as store
 
 urlpatterns = [path('curriculum_api/qr-attendance/', qr.attendance)]
 NOW = datetime(2026, 11, 7, 11, tzinfo=utc.utc)
@@ -80,7 +82,7 @@ class QRPolicyTests(SimpleTestCase):
         }))
         self.register_write = self.enterContext(mock.patch.object(register, 'upsert_qr_attendance_register'))
         self.parallel_reconcile = self.enterContext(mock.patch(
-            'curriculum_api.parallel_attendance_register.reconcile_parallel_attendance'))
+            'curriculum_api.attendance.application.parallel_attendance_register.reconcile_parallel_attendance'))
         self.enterContext(mock.patch.object(qr.timezone, 'now', return_value=NOW))
 
     def lectures(self, module_id='M1'):

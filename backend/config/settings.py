@@ -94,6 +94,17 @@ DB_CONNECT_TIMEOUT = int(os.environ.get('DB_CONNECT_TIMEOUT', '45'))
 # error (a pooled connection sits ESTABLISHED, and psycopg just never returns).
 # This turns that into a fast, catchable OperationalError instead.
 DB_STATEMENT_TIMEOUT_MS = int(os.environ.get('DB_STATEMENT_TIMEOUT_MS', '15000'))
+
+# Fixed batch sizes for scheduled jobs (config/batching.py). Read as text so a
+# bad value falls back to the job's default instead of stopping the app.
+# SESSION_RESULTS_BATCH_SIZE: items per process_session_results pass, for each
+# of its job queues (session jobs, recording transfers, captions, ...); max 100.
+SESSION_RESULTS_BATCH_SIZE = os.environ.get('SESSION_RESULTS_BATCH_SIZE', '10')
+
+# Idempotency-Key replay for double-submitted writes (config/idempotency.py).
+# IDEMPOTENCY_ENABLED=false turns it off; the path list is in that module.
+IDEMPOTENCY_ENABLED = os.environ.get('IDEMPOTENCY_ENABLED', 'true')
+IDEMPOTENCY_TTL_SECONDS = int(os.environ.get('IDEMPOTENCY_TTL_SECONDS', str(24 * 3600)))
 # psycopg 3 connection pooling. Neon is remote, so a fresh connection costs a
 # ~1s TLS handshake; CONN_MAX_AGE alone cannot avoid that under the threaded
 # dev server (persistent connections are per-thread and runserver spawns a new
@@ -446,6 +457,10 @@ MIDDLEWARE = [
     # session" — who may reach which record is still the per-view decorators'
     # job. See login/api_gate.py.
     'login.api_gate.ApiSessionGateMiddleware',
+    # Replays the saved answer when the same write (same Idempotency-Key) is
+    # sent twice: quiz submits, uploads, AI marking (V2 step H5). Needs the
+    # signed-in account, so it follows the gate. See config/idempotency.py.
+    'config.idempotency.IdempotencyKeyMiddleware',
     # Parks the signed-in account on a thread-local so the curriculum write
     # helpers can name who saved. They are called far below the view and never
     # see the request. Must follow LoginSessionMiddleware, which resolves the
@@ -456,10 +471,6 @@ MIDDLEWARE = [
     # can refresh the collection that changed instead of all of them. Reads the
     # epoch either side of the view, so it has to wrap it.
     'curriculum_api.middleware.CurriculumChangeLogMiddleware',
-    # Normalised curriculum schema (NEW_ENDPOINT_URL): /curriculum_api/ reads
-    # that name a dropped legacy column go through a legacy-shaped relation.
-    # A no-op on the legacy schema. See curriculum_api/schema_compat.py.
-    'curriculum_api.schema_compat.CurriculumSchemaCompatMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     # Turns a missing Curriculum table into a 503 naming the absent relations,
@@ -549,11 +560,25 @@ else:
 # attendance/progress sources are external and cannot emit local invalidation
 # events. Production may override it without requiring Redis in development.
 COACH_DASHBOARD_CACHE_TTL = int(os.environ.get('COACH_DASHBOARD_CACHE_TTL', '30'))
+# Dashboard reads reuse each learner's OTJH facts this long (seconds; 0 = off).
+# Off in the test run, so tests that change hours between two reads see fresh
+# data (coach_api/test_dashboard_otjh_cache_no_db.py turns it on itself).
+COACH_DASHBOARD_OTJH_CACHE_SECONDS = 0 if "test" in sys.argv else int(os.environ.get('COACH_DASHBOARD_OTJH_CACHE_SECONDS', '60'))
+# Feedback delivery syncs on read pages run at most this often per scope
+# (seconds; 0 = every read). Off in the test run (engagement_api/sync_throttle.py).
+FEEDBACK_SYNC_SECONDS = 0 if "test" in sys.argv else int(os.environ.get('FEEDBACK_SYNC_SECONDS', '60'))
 COACH_DASHBOARD_SNAPSHOT_MAX_AGE = int(os.environ.get('COACH_DASHBOARD_SNAPSHOT_MAX_AGE', '30'))
 COACH_DASHBOARD_REFRESH_DEBOUNCE = float(os.environ.get('COACH_DASHBOARD_REFRESH_DEBOUNCE', '0.25'))
 COACH_DASHBOARD_REFRESH_LOCK_TTL = int(os.environ.get('COACH_DASHBOARD_REFRESH_LOCK_TTL', '300'))
 COACH_DASHBOARD_BACKGROUND_REFRESH_ENABLED = (
     os.environ.get('COACH_DASHBOARD_BACKGROUND_REFRESH_ENABLED', 'true').lower() == 'true'
+)
+# Coach Activities snapshot worker (coach_api/activity_plan_snapshots.py).
+# On by default. The ECS web services set it to false: the dedicated
+# coach-jobs worker (manage.py run_coach_jobs) runs it in one process instead
+# of a thread in every web process.
+COACH_ACTIVITY_PLAN_WORKER_ENABLED = (
+    os.environ.get('COACH_ACTIVITY_PLAN_WORKER_ENABLED', 'true').strip().lower() not in {'0', 'false', 'off', 'no'}
 )
 
 # Shared read models are additive and roll out behind flags. Apply the migration
@@ -1103,6 +1128,15 @@ if STORAGE_BACKEND not in ("azure", "s3"):
 AWS_S3_STORAGE_BUCKET = os.environ.get("AWS_S3_STORAGE_BUCKET", "")
 AWS_S3_STORAGE_REGION = os.environ.get("AWS_S3_STORAGE_REGION") or "eu-west-2"
 AWS_S3_STORAGE_ENDPOINT_URL = os.environ.get("AWS_S3_STORAGE_ENDPOINT_URL", "")
+
+# Public, immutable catalogue artwork (module and Free Course covers) is stored
+# under media/images/ in AZURE_CURRICULUM_CONTAINER (the S3 key prefix
+# "<AZURE_STORAGE_ACCOUNT>/<container>/media/images/"). When a CDN serves that
+# prefix -- a CloudFront behaviour "/media/images/*" whose S3 origin path is
+# "/<AZURE_STORAGE_ACCOUNT>/<container>" -- set this to its origin, e.g.
+# "https://lms.kentbusinesscollege.org", and covers are linked straight to it.
+# Empty: covers are streamed through /curriculum_api/curriculum/uploads/.
+PUBLIC_MEDIA_BASE_URL = (os.environ.get("PUBLIC_MEDIA_BASE_URL") or "").strip().rstrip("/")
 
 # Generated/signed enrolment paperwork (ILR and the other compliance documents)
 # — see enrolment_api/documents.py. Separate from the evidence containers: these

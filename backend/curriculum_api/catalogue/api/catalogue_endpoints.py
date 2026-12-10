@@ -13,7 +13,6 @@ from curriculum_api.catalogue.api.overview_composition import build_curriculum_p
 from curriculum_api.catalogue.api.responses import curriculum_visibility
 from curriculum_api.catalogue.api.responses import json_error
 from curriculum_api.catalogue.domain.archive_policy import programme_deleted_row
-from curriculum_api.catalogue.domain.delivery_values import is_operational_training_row
 from curriculum_api.catalogue.domain.hierarchy_dates import format_created_at
 from curriculum_api.catalogue.domain.hierarchy_values import find_programme
 from curriculum_api.catalogue.domain.programme_values import program_config_by_id
@@ -28,13 +27,11 @@ from curriculum_api.catalogue.infrastructure.catalogue_sources import programme_
 from curriculum_api.catalogue.infrastructure.cohort_calendar_composition import home_source_rows
 from curriculum_api.catalogue.infrastructure.database_reads import CURRICULUM_SCHEMA
 from curriculum_api.catalogue.infrastructure.hierarchy_composition import authoring_programme_structure_counts
-from curriculum_api.catalogue.infrastructure.hierarchy_composition import programme_list_needs_module_enrichment
 from curriculum_api.catalogue.infrastructure.lifecycle_runtime import is_archived_module_summary
 from curriculum_api.catalogue.infrastructure.placement_runtime import compact_module_list_rows
 from curriculum_api.catalogue.infrastructure.module_group_reads import read_module_groups
 from curriculum_api.catalogue.infrastructure.programme_builder_runtime import build_programmes
 from curriculum_api.catalogue.infrastructure.runtime_config import logger
-from curriculum_api.catalogue.infrastructure.structure_runtime import authoring_modules_as_training_rows
 from curriculum_api.catalogue.infrastructure.structure_runtime import compact_module_rows
 from curriculum_api.catalogue.infrastructure.structure_runtime import home_programmes_need_enrichment
 from django.conf import settings
@@ -125,17 +122,10 @@ def build_programme_list(visibility, *, force=False):
     return query(
         visibility,
         force=force,
-        authoring_modules_as_training_rows=authoring_modules_as_training_rows,
         authoring_programme_structure_counts=authoring_programme_structure_counts,
-        build_curriculum_payload_from_rows=build_curriculum_payload_from_rows,
         build_programmes=build_programmes,
         curriculum_read_scope=curriculum_read_scope,
-        enrich_modules_with_authoring=enrich_modules_with_authoring,
-        enrich_programmes_with_module_counts=enrich_programmes_with_module_counts,
-        get_curriculum_rows=get_curriculum_rows,
-        is_operational_training_row=is_operational_training_row,
         programme_list_learner_counts=programme_list_learner_counts,
-        programme_list_needs_module_enrichment=programme_list_needs_module_enrichment,
         programme_list_sources=programme_list_sources
     )
 
@@ -199,6 +189,7 @@ def curriculum_programmes(request):
 @gzip_page
 @require_GET
 def curriculum_modules(request):
+    from functools import partial
     from curriculum_api.catalogue.api.module_reads import curriculum_modules as read
     return read(
         request,
@@ -211,7 +202,9 @@ def curriculum_modules(request):
         curriculum_collection_response=curriculum_collection_response,
         curriculum_read_scope=curriculum_read_scope,
         curriculum_visibility=curriculum_visibility,
-        enrich_modules_with_authoring=enrich_modules_with_authoring,
+        # The cards are this enrichment: a failed one is a 503, not a list of
+        # bare delivery rows with the unplaced modules missing.
+        enrich_modules_with_authoring=partial(enrich_modules_with_authoring, required=True),
         get_cached_curriculum_rows=get_cached_curriculum_rows,
         is_archived_module_summary=is_archived_module_summary,
         normalise=normalise,

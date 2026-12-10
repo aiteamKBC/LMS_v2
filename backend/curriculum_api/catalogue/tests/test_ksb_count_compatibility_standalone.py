@@ -143,11 +143,11 @@ class KsbCountCompatibilityTests(unittest.TestCase):
     def test_normalized_projection_joins_and_null_contract(self):
         projection = self.relation(include_description=False)
         for fragment in (
-            'select m.*, c.module_catalogue_id, c.week_id',
+            "select m.*, lower(s.standard_ref) || '-v' || replace(s.standard_version, '.', '-') || '-' || s.id::text as ksb_id, c.module_catalogue_id, c.week_id",
             "coalesce(s.ksb_code, '') as ksb_code",
             'from only "curriculum"."ksb_mappings" m',
             'left join only "curriculum"."components" c on c.id = m.component_id',
-            'left join only "curriculum"."standard_ksbs" s on s.id = m.standard_ksb_id',
+            'left join only "curriculum"."ksb_standard_definitions" s on s.id = m.standard_ksb_id',
             'as "ksb_mappings"',
         ):
             self.assertIn(fragment, projection)
@@ -214,7 +214,7 @@ class KsbCountCompatibilityTests(unittest.TestCase):
             self.assertEqual(self.ns['resolve_stored_module_catalogue_id'](value), 'M2')
         summaries.assert_called_with(include_programme_deleted=True, include_content=False)
 
-    def test_delivery_signature_alias_still_matches(self):
+    def test_delivery_names_do_not_alias_but_explicit_catalogue_identity_resolves(self):
         summary = dict(catalogueId='M1', sourceId='other', programmeName='Data',
                        title='Intro', cohortId='C1', groupId='G1')
         self.ns.update(
@@ -230,6 +230,8 @@ class KsbCountCompatibilityTests(unittest.TestCase):
         dependencies = {name: self.ns[name] for name in (
             'canonical_programme_name', 'actual_cohort_identity', 'actual_group_identity')}
         with patch.dict(resolution.resolve_authoring_catalogue_id.__kwdefaults__, dependencies):
+            self.assertEqual(self.ns['resolve_authoring_catalogue_id']('training-module-old'), '')
+            self.ns['training_row_module_catalogue_id'] = lambda row: 'M1'
             self.assertEqual(self.ns['resolve_authoring_catalogue_id']('training-module-old'), 'M1')
 
     def test_unresolved_legacy_alias_stays_empty(self):

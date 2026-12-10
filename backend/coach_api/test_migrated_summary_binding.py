@@ -9,9 +9,10 @@ import json
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from django.test import RequestFactory, SimpleTestCase, TestCase
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 from pypdf import PdfReader
+from learner_api.models import LearnerProfile, PlacementCoach
 
 from . import migrated_completion_views as lifecycle, migrated_intelligence_views as intelligence, views
 from .migrated_completion import build_pdf, ensure_document
@@ -114,9 +115,19 @@ class MigratedBindingValidationTests(SimpleTestCase):
         self.assertEqual(overlay.answers, {})
 
 
+# These persistence/race simulations share one rollback transaction. Canonical
+# identity parents must use that same connection, not a second mirrored alias.
 class MigratedBindingFlowTests(TestCase):
     def setUp(self):
+        self.enterContext(override_settings(DATABASE_ROUTERS=[]))
         self.factory = RequestFactory()
+        self.coach = PlacementCoach.objects.using('default').create(
+            id='binding-coach', name='Synthetic coach', email=OWNER, status='active',
+        )
+        LearnerProfile.objects.using('default').create(
+            id=42, full_name='Synthetic learner', email='binding-learner@example.invalid',
+            coach_record=self.coach, lifecycle_status='active', learner_type='apprenticeship',
+        )
         self.template = MigratedReviewTemplate.objects.create(scope="GLOBAL", programme_key="", review_family="MCM",
             name="Synthetic MCM", definition_json=deepcopy(DEFINITION), is_active=True)
         self.overlay = ImportedReviewInstance.objects.create(event_key="imported-review:binding-test", owner_email=OWNER,
@@ -211,13 +222,13 @@ class MigratedBindingFlowTests(TestCase):
         self.assertEqual(self.overlay.status, "in-progress")
         ai.assert_called_once()
 
-    def test_changed_graph_target_cannot_reuse_suggestion_or_overwrite_saved_answer(self):
+    def test_changed_graph_target_failed_refresh_cannot_reuse_suggestion_or_overwrite_saved_answer(self):
         self.check()
         saved = deepcopy(self.overlay.answers)
         original = deepcopy(self.overlay.meeting_intelligence['summary'])
         self.calendar.graph_event_id = 'replacement-event'
         self.calendar.save(update_fields=['graph_event_id'])
-        response, ai = self.check()
+        response, ai = self.check(ai_error=RuntimeError('Synthetic provider failure'))
         data = json.loads(response.content)
         self.assertEqual(response.status_code, 207)
         self.assertIn('SUMMARY_SESSION_MISMATCH', data['intelligence']['errorCodes'])
@@ -226,7 +237,7 @@ class MigratedBindingFlowTests(TestCase):
         self.assertFalse(data['summaryBinding'].get('replacementAvailable', False))
         self.assertEqual(self.overlay.answers, saved)
         self.assertEqual(self.overlay.meeting_intelligence['summary'], original)
-        ai.assert_not_called()
+        ai.assert_called_once()
 
     def test_zero_binding_old_snapshot_is_not_retrofitted(self):
         self.overlay.template_snapshot["sections"][0]["fields"][0].pop("semanticKey")
@@ -265,7 +276,10 @@ class MigratedBindingFlowTests(TestCase):
             with self.subTest(state=state):
                 self.assertEqual(self.save({"other": "Keep this answer", "recap": text}).status_code, 200)
                 response, ai = self.check(transcript="Additional transcript segment")
-                ai.assert_not_called()
+                if state == 'COACH_EDITED':
+                    ai.assert_called_once()
+                else:
+                    ai.assert_not_called()
                 self.assertEqual(self.overlay.answers["recap"], text)
                 self.assertEqual(self.overlay.meeting_intelligence["summaryBinding"]["state"], state)
                 self.assertEqual(self.overlay.meeting_intelligence["aiSummaryOriginal"]["overview"], "Original AI facts")
@@ -275,8 +289,9 @@ class MigratedBindingFlowTests(TestCase):
 
     def test_untouched_ai_answer_is_never_replaced_on_rerun(self):
         self.check()
-        response, ai = self.check(transcript="New segment")
-        ai.assert_not_called()
+        response, ai = self.check(transcript="New segment", summary={'overview': 'Fresh suggestion'})
+        ai.assert_called_once()
+        self.assertEqual(self.overlay.meeting_intelligence['summary']['overview'], 'Fresh suggestion')
         self.assertEqual(self.overlay.answers["recap"], "Original AI facts")
         self.assertEqual(json.loads(response.content)["summaryBinding"]["state"], "AI_POPULATED_UNEDITED")
 
@@ -426,7 +441,7 @@ class MigratedBindingFlowTests(TestCase):
             ai.assert_not_called()
 
     def test_bad_associations_and_changed_ownership_cannot_populate(self):
-        for values in ({"event_type": "live-session"}, {"learner_id": 99}, {"owner_email": "other@example.invalid"}, {"review_instance_id": "native"}):
+        for values in ({"event_type": "live-session"}, {"learner_profile_id": 99}, {"review_instance_id": "native"}):
             with self.subTest(values=values):
                 original = {key: getattr(self.calendar, key) for key in values}
                 CoachCalendarEvent.objects.filter(pk=self.calendar.pk).update(**values)
@@ -434,7 +449,12 @@ class MigratedBindingFlowTests(TestCase):
                 self.assertEqual(response.status_code, 409)
                 ai.assert_not_called()
                 CoachCalendarEvent.objects.filter(pk=self.calendar.pk).update(**original)
-        response, ai = self.check(during_fetch=lambda: ImportedReviewInstance.objects.filter(pk=self.overlay.pk).update(owner_email="new@example.invalid"))
+        # Owner aliases are now read-only: a write cannot silently transfer either
+        # record. A canonical identity edit during Graph still invalidates access.
+        for model, record in ((CoachCalendarEvent, self.calendar), (ImportedReviewInstance, self.overlay)):
+            with self.subTest(model=model.__name__), self.assertRaisesRegex(ValueError, 'identity is read-only'):
+                model.objects.filter(pk=record.pk).update(owner_email='other@example.invalid')
+        response, ai = self.check(during_fetch=lambda: PlacementCoach.objects.filter(pk=self.coach.pk).update(email='new@example.invalid'))
         self.assertEqual(response.status_code, 409)
         ai.assert_not_called()
         self.assertNotIn("recap", self.overlay.answers)

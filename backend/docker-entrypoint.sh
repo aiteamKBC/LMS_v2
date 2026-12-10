@@ -18,11 +18,26 @@ unset YOUTUBE_COOKIES_B64
 # migrations are applied (PENDING_MIGRATIONS -> CloudWatch alarm). Read-only;
 # never delays start-up. MIGRATION_REPORT=off disables it.
 case "$*" in
-    *uvicorn*)
+    *uvicorn*|*config.serve*)
         if [ "${MIGRATION_REPORT:-on}" != "off" ]; then
             (sleep 20; python manage.py report_pending_migrations || true) &
         fi
         ;;
 esac
+
+# Request tracing (OTEL_ENABLED=true, set per service in Terraform tracing.tf):
+# start the web server under OpenTelemetry. Its worker processes inherit the
+# setup through the environment. Other commands (session worker, manage.py)
+# are never traced. The Django instrumentation reads the settings before
+# config/asgi.py runs; without DJANGO_SETTINGS_MODULE it falls back to empty
+# settings and every worker fails to start ("... isn't in INSTALLED_APPS").
+if [ "${OTEL_ENABLED:-false}" = "true" ]; then
+    case "$*" in
+        *uvicorn*|*config.serve*)
+            export DJANGO_SETTINGS_MODULE="${DJANGO_SETTINGS_MODULE:-config.settings}"
+            set -- opentelemetry-instrument "$@"
+            ;;
+    esac
+fi
 
 exec "$@"

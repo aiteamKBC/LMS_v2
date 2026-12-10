@@ -317,7 +317,9 @@ describe('coach marking workspace', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI draft' }));
     const feedback = await screen.findByPlaceholderText('Write clear, actionable feedback for the learner…');
     await waitFor(() => expect(feedback).toHaveValue('Whole report draft.'));
-    expect(mocks.coachFetch).toHaveBeenCalledWith(`/coach_api/coach/marking-queue/${submission.id}/ai-feedback`, { method: 'POST' });
+    expect(mocks.coachFetch).toHaveBeenCalledWith(`/coach_api/coach/marking-queue/${submission.id}/ai-feedback`, { method: 'POST', body: expect.any(FormData) });
+    const aiRequest = mocks.coachFetch.mock.calls.find(([url]) => url.endsWith('/ai-feedback'))!;
+    expect((aiRequest[1]?.body as FormData).has('activities')).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'Accept assignment and send feedback' }));
     await waitFor(() => expect(screen.getByText('Queue destination')).toBeInTheDocument());

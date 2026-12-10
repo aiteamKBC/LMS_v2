@@ -176,6 +176,8 @@ export interface McmTarget {
   focus: string;
   evidence: string;
   dueAt: string | null;
+  /** Calendar month for imported Aptem MCM targets (YYYY-MM). */
+  dueMonth?: string;
   /** Local editor value retained until a valid UK time can be converted. */
   dueLocal?: string;
 }
@@ -229,6 +231,14 @@ export interface ReviewInstanceFormDefinition {
   progressVersion?: string;
   canCalculateProgress?: boolean;
   summaryBinding?: CoachMeetingArtifactsResponse['summaryBinding'];
+  progressReviewCompletion?: {
+    enabled: boolean;
+    summaryFieldId: string;
+    stage: 'preparing' | 'awaiting-summary' | 'awaiting-signatures' | 'completed';
+    summarySavedAt?: string | null;
+    summarySavedBy?: string | null;
+    signatureNotice: string;
+  } | null;
   /** Approved template rendered for admin view-as without an LMS overlay. */
   previewOnly?: boolean;
   noApprovedMigratedTemplate?: boolean;
@@ -287,7 +297,9 @@ export interface ReviewInstanceFormDefinition {
     id: string;
     name: string;
     reviewTypeCode?: string;
-    reviewFamily?: string;
+    /** Stable family for display, including imported Skills Radar reviews. */
+    reviewFamily?: string | null;
+    topic?: string | null;
     signatures: Record<ReviewParticipantRole, boolean>;
     visibleTo: Record<ReviewParticipantRole, boolean>;
     recurrence: { interval: number; unit: string };
@@ -329,6 +341,21 @@ async function readJsonResponse<T>(response: Response): Promise<T> {
 
 const instanceUrl = (instanceId: string) => `/coach_api/coach/reviews/${encodeURIComponent(instanceId)}`;
 const migratedUrl = (instanceId: string) => `/coach_api/migrated-reviews/${encodeURIComponent(instanceId)}`;
+
+export async function saveProgressReviewSummary(instanceId: string, summary: string, answerVersion?: string, reviewRevision?: number) {
+  return readJsonResponse<ReviewInstanceFormDefinition>(await coachFetch(`${migratedUrl(instanceId)}/summary/finalise`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ summary, answerVersion, reviewRevision }),
+  }));
+}
+
+export async function generateMigratedTeamsSummary(instanceId: string, answerVersion?: string, reviewRevision?: number,
+  reviewAnswers?: Record<string, unknown>) {
+  return readJsonResponse<CoachMeetingArtifactsResponse>(await coachFetch(`${migratedUrl(instanceId)}/summary/from-teams`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ generateSummary: true, answerVersion, reviewRevision, reviewAnswers }),
+  }));
+}
 
 export async function fetchMigratedReviewIntelligence(
   instanceId: string,

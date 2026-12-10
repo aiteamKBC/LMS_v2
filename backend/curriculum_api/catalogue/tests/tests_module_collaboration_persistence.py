@@ -9,9 +9,10 @@ from unittest.mock import patch
 from django.test import Client, override_settings
 from django.db import connections, transaction
 
-from curriculum_api import module_collaboration as service, views
-from curriculum_api.module_collaboration_state import CoordinationUnavailable, ReservationBusy, field_key
-from curriculum_api.module_collaboration_store import MemoryRoomStore
+from curriculum_api import views
+from curriculum_api.catalogue.api import module_collaboration as service
+from curriculum_api.catalogue.domain.module_collaboration_state import CoordinationUnavailable, ReservationBusy, field_key
+from curriculum_api.catalogue.infrastructure.module_collaboration_store import MemoryRoomStore
 from curriculum_api.tests import CurriculumTeamsRequestTestCase
 from curriculum_api.catalogue.tests.tests_partial_structure_save import delta_between
 

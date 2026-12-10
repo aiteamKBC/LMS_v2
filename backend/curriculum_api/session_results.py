@@ -17,10 +17,10 @@ from .attendance_identity import identity_check, staff_roles
 from .attendance_link_policy import apply_reviewed_identities, identity_key, link_specs, record_key, unmatched_roster, attendance_bot, series_identity_emails
 from .attendance_link_store import identity_rules, save_rule
 from .session_results_policy import attendance_display_name, attendance_name_key, session_roster, attendance_csv, instant, session_runs
-from .session_media_policy import hidden_artifact_ids, recording_transcript_links, transcript_timing_ready, artifact_metadata
-from .session_sync_runtime import start_requested_sync
-from .session_transfer_progress import summarize_transfers
-from .session_sync_issues import sync_issues
+from .meetings.domain.session_media_policy import hidden_artifact_ids, recording_transcript_links, transcript_timing_ready, artifact_metadata, active_artifacts
+from .meetings.infrastructure.session_sync_runtime import start_requested_sync
+from .meetings.infrastructure.session_transfer_progress import summarize_transfers
+from .meetings.domain.session_sync_issues import sync_issues
 from .canonical_read_sql import current_status_sql
 from learner_api.weekly_read_cache import reuse_weekly_read
 
@@ -314,6 +314,7 @@ def result_rows(series, *, session_number=None, email=None, identity=False, modu
             NULL AS archive_status,NULL AS transcript_text,NULL AS archived_at
             FROM curriculum.live_session_artifacts WHERE occurrence_id=ANY(%s)
             ORDER BY created_datetime,id''', [ids])
+    artifacts = active_artifacts(artifacts)
     attendance_by_id, register_by_id, artifacts_by_id = defaultdict(list), defaultdict(list), defaultdict(list)
     for record in records:
         record['intervals'] = json_value(record.get('intervals'), [])
@@ -323,13 +324,13 @@ def result_rows(series, *, session_number=None, email=None, identity=False, modu
         register_by_id[register_row['occurrence_id']].append(register_row)
     hidden = set()
     by_occurrence = {row['id']: row for row in occurrences}
-    from curriculum_api.session_bunny_policy import recording_uses_bunny
+    from curriculum_api.meetings.infrastructure.session_bunny_policy import recording_uses_bunny
     for occurrence_id in ids:
         hidden.update(hidden_artifact_ids([row for row in artifacts if row['occurrence_id'] == occurrence_id]))
     for artifact in artifacts:
         if email is not None and artifact['id'] in hidden:
             continue
-        from .session_attachment_policy import public_metadata, recording_only_access
+        from .meetings.infrastructure.session_attachment_policy import public_metadata, recording_only_access
         if artifact['artifact_type'] == 'attachment' and recording_only_access(series):
             continue  # A cross-module recording link grants only recording/transcript access.
         bunny_value = artifact_metadata(artifact).get('lmsBunnyRecording')
@@ -627,6 +628,21 @@ def link_attendance_alias(request, series_id, session_number):
         candidate = next((row for row in roster if row.get('learner_profile_id') == learner_profile_id), None)
         if action != 'unlink' and (not candidate or not candidate.get('learner_email')):
             return JsonResponse({'error': 'Choose a learner assigned to this module session.'}, status=400)
+        allowed_profiles = None
+        actor = getattr(request, 'login_account', None)
+        if getattr(request, 'coach_email', '') or getattr(actor, 'subject_type', '') == 'staff':
+            from coach_api.unmatched_attendance import link_scope
+            allowed_profiles = link_scope(request, module_id)
+            targets = {learner_profile_id} if action == 'link' else {expected_learner}
+            if action == 'change':
+                targets.add(learner_profile_id)
+            if allowed_profiles is not None and not targets.issubset(allowed_profiles):
+                return JsonResponse({'error': 'Choose one of your learners assigned to this module.'}, status=403)
+            if allowed_profiles is not None and action == 'link':
+                from coach_api.unmatched_attendance import saved_session, reviewable_identity
+                review = saved_session(series_id, session_number, module_id)
+                if not review or not reviewable_identity(review, module_id, allowed_profiles, alias_email, source_ids):
+                    return JsonResponse({'error': 'Unconfirmed identities must be reviewed in Curriculum.'}, status=403)
         records = read('SELECT * FROM curriculum.live_session_attendance WHERE occurrence_id=%s', [occurrence['id']])
         selected = [row for row in records if
                     (str(row.get('email') or '').strip().casefold() == alias_email if alias_email else
@@ -679,6 +695,8 @@ def link_attendance_alias(request, series_id, session_number):
                                        if identity_key(row) == spec or record_key(row) == spec
                                        or len(specs) == 1), None)
                     if before and before.get('active', True):
+                        if allowed_profiles is not None and int(before['learner_profile_id']) not in allowed_profiles:
+                            return JsonResponse({'error': 'This identity is linked to a learner outside your caseload.'}, status=403)
                         if action == 'link':
                             if int(before['learner_profile_id']) != learner_profile_id:
                                 return JsonResponse({'error': 'Already linked. Use Change learner to correct this link.'}, status=409)
@@ -706,6 +724,10 @@ def link_attendance_alias(request, series_id, session_number):
                     name_spec = identity_key(selected[0])
                     recurring = by_key.get(name_spec)
                     if recurring and recurring.get('active'):
+                        if allowed_profiles is not None and int(recurring['learner_profile_id']) not in allowed_profiles:
+                            # Do not revoke another coach's recurring decision as
+                            # a side effect of linking a duplicate-name record.
+                            raise ValueError('This name has another reviewed identity. Ask an administrator to review it.')
                         save_rule(cursor, module_id, name_spec, recurring,
                                   {**recurring, 'active': False}, actor_label)
         # Reporting uses a separate DB alias: recalculate only after the decision commits.
@@ -833,7 +855,10 @@ def module_results(request, module_id):
             o.scheduled_start AS "startsAt",o.scheduled_end AS "endsAt",o.status AS state,
             o.artifacts_synced_at AS "syncedAt",
             (o.attendance_report_id IS NOT NULL AND o.attendance_report_id<>'' AND o.actual_end IS NOT NULL) AS "reportReady",
-            (SELECT count(*) FROM curriculum.live_session_artifacts a WHERE a.occurrence_id=o.id) AS "fileCount"
+            (SELECT count(*) FROM curriculum.live_session_artifacts a WHERE a.occurrence_id=o.id
+                AND NOT (coalesce(a.metadata->'lmsRetainedDuplicate'->'version'='1'::jsonb,false)
+                    AND jsonb_typeof(a.metadata->'lmsRetainedDuplicate'->'targetOccurrenceId')='string'
+                    AND coalesce(a.metadata->'lmsRetainedDuplicate'->>'targetOccurrenceId','') NOT IN ('',a.occurrence_id))) AS "fileCount"
             FROM curriculum.live_session_occurrences o WHERE o.live_session_id=ANY(%s)
             ORDER BY o.session_number,o.id''', [ids]) if ids else []
         for item in occurrences:
@@ -889,7 +914,7 @@ def admin_session(request, series_id, session_number):
         except DatabaseError as error:
             if not archive_schema_missing(error):
                 raise
-        from .session_attachment_policy import settings_payload
+        from .meetings.infrastructure.session_attachment_policy import settings_payload
         return JsonResponse({'sessions': sessions, 'job': job, 'attachmentSettings': settings_payload()})
     except DatabaseError:
         return unavailable()
@@ -978,6 +1003,10 @@ def learner_results(request, kind, learner_id, series_id, session_number):
         # Another group's session, shown only for its recording: it is not the
         # learner's to attend, so no recorded-attendance outcome is projected.
         mode = saved_delivery_mode(learner_id) if sessions and not linked else 'live'
+        timeline = None
+        if mode == 'lazy':
+            from learner_api.live_attendance_reporting import delivery_mode_for_session, delivery_timeline
+            timeline = delivery_timeline(learner_id)
         for session in sessions:
             session['attendanceMode'] = mode
             if mode != 'lazy':
@@ -990,6 +1019,11 @@ def learner_results(request, kind, learner_id, series_id, session_number):
                    'scheduled_start': instant(session.get('startsAt')),
                    'scheduled_end': instant(session.get('endsAt')),
                    'session_status': session.get('state')}
+            session['attendanceMode'] = delivery_mode_for_session(row, timeline)
+            if session['attendanceMode'] != 'lazy':
+                # The learner's current preference must not hide an earlier
+                # live absence or its recovery action in session details.
+                continue
             projected = apply_recorded_attendance([row], learner, mode=mode, kind=kind)[0]
             session['learningOutcome'] = projected.get('attendance_basis') or attendance_outcome(projected)[0]
         return JsonResponse({'sessions': sessions})
@@ -1116,7 +1150,8 @@ def queue_sync(request, series_id):
         with transaction.atomic(), connections['default'].cursor() as cursor:
             cursor.execute('''INSERT INTO curriculum.session_result_jobs(live_session_id,force_refresh) VALUES (%s,true)
                 ON CONFLICT(live_session_id) DO UPDATE SET state='queued',requested_at=now(),next_attempt_at=now(),attempts=0,last_error='',force_refresh=true
-                WHERE session_result_jobs.state NOT IN ('running','queued')''', [series_id])
+                WHERE session_result_jobs.state NOT IN ('running','queued')
+                   OR (session_result_jobs.state='queued' AND NOT session_result_jobs.force_refresh)''', [series_id])
             transaction.on_commit(lambda: start_requested_sync(series_id))
         return JsonResponse({'state': 'queued', 'message': 'Sync requested. Results will update automatically as processing completes.'}, status=202)
     except RuntimeError:
@@ -1158,21 +1193,21 @@ def stored_content(request, series_id, artifact_id, *, learner_view=False):
         WHERE r.artifact_id=%s AND o.live_session_id=%s''', [artifact_id, series_id])
     bunny_value = artifact_metadata(rows[0]).get('lmsBunnyRecording') if rows else None
     bunny = bunny_value if isinstance(bunny_value, dict) else {}
-    from curriculum_api.session_bunny_policy import recording_uses_bunny
+    from curriculum_api.meetings.infrastructure.session_bunny_policy import recording_uses_bunny
     uses_bunny = bool(bunny) or bool(rows and recording_uses_bunny(rows[0], rows[0]))
     state = (bunny.get('state') or 'pending') if uses_bunny else (rows[0]['status'] if rows else None)
     if not rows or state != 'ready':
         return JsonResponse({'error': 'This file is still being saved. Please try again later.'}, status=409)
     row = rows[0]
     if row['artifact_type'] == 'attachment':
-        from .session_attachment_storage import file_response
+        from .meetings.infrastructure.session_attachment_storage import file_response
         try:
             return file_response(row)
         except Exception as error:
             log.warning('Session attachment access unavailable (%s).', type(error).__name__)
             return JsonResponse({'error': 'Session attachment access is temporarily unavailable.'}, status=503)
     if row['artifact_type'] == 'recording' and request.GET.get('format') == 'engagement':
-        from .recording_engagement import recording_engagement
+        from .meetings.infrastructure.recording_engagement import recording_engagement
         data = recording_engagement(series_id, row, learner_view=learner_view)
         response = JsonResponse(data if data is not None else {'error': 'Recording not found.'},
                                 status=200 if data is not None else 404)
@@ -1184,7 +1219,7 @@ def stored_content(request, series_id, artifact_id, *, learner_view=False):
         try:
             download = not learner_view and request.GET.get('download') == '1'
             if download:
-                from .session_downloads import original_recording_download
+                from .meetings.api.session_downloads import original_recording_download
                 return original_recording_download(request, series_id, row, filename=recording_download_name(row))
             url = recording_player(row)
             if request.GET.get('format') == 'player' or (not learner_view and request.GET.get('resolve') == '1'):
@@ -1292,7 +1327,7 @@ def export_attendance(request, series_id, session_number, file_format='csv'):
         if not sessions:
             return JsonResponse({'error': 'Session not found.'}, status=404)
         if file_format == 'pdf':
-            from .session_attendance_pdf import build_attendance_pdf
+            from .attendance.domain.session_attendance_pdf import build_attendance_pdf
             response = HttpResponse(build_attendance_pdf(sessions[0]), content_type='application/pdf')
         else:
             response = HttpResponse(attendance_csv(sessions[0]['attendance']), content_type='text/csv; charset=utf-8')

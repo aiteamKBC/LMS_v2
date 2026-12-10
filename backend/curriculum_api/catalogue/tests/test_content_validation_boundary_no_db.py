@@ -31,6 +31,12 @@ def original_content_validation():
 
 
 class ContentValidationParity(SimpleTestCase):
+    def setUp(self):
+        self.enterContext(patch(
+            'curriculum_api.catalogue.infrastructure.calendar_country_reads.calendar_countries',
+            return_value={'GB': {'country_code': 'GB', 'country_name': 'United Kingdom',
+                                'is_supported': True, 'default_weekend_days': ('Saturday', 'Sunday')}}))
+
     def compare(self, name, *args, **kwargs):
         old_args, old_kwargs = deepcopy(args), deepcopy(kwargs)
         new_args, new_kwargs = deepcopy(args), deepcopy(kwargs)
@@ -132,7 +138,13 @@ class ContentValidationParity(SimpleTestCase):
                  'reflectionRequired': True, 'settings': settings}, 'component')
 
     def test_malformed_module_shapes_remain_errors_or_existing_exceptions(self):
-        for payload in (None, {}, {'title': 'Module', 'weekStructure': 4},
+        # The concrete adapter rejects None before entering domain validation;
+        # the historical body rejected it at its membership check instead.
+        with original_content_validation(), self.assertRaises(TypeError):
+            views.validate_module_authoring_payload(None)
+        with self.assertRaises(AttributeError):
+            views.validate_module_authoring_payload(None)
+        for payload in ({}, {'title': 'Module', 'weekStructure': 4},
                         {'title': 'Module', 'weeks': []}, {'title': 'Module', 'weekStructure': [None]},
                         {'title': 'Module', 'weekStructure': [{'title': 'Week', 'components': 3}]},
                         {'title': 'Module', 'weekStructureOutline': True}):

@@ -10,31 +10,12 @@ def _qualified(table, *, connection):
 
 def _internal(table, *, connection):
     table = ksb_physical_table(table)
-    """A table reference adapt_sql never rewrites (``ONLY`` -- these tables have
-    no inheritance, so it reads exactly the same rows). Used inside the read
-    relation and this module's own queries, so a statement is adapted once."""
+    """A table reference that skips inheritance (``ONLY`` -- these tables have
+    none, so it reads exactly the same rows). Used inside the read relation and
+    this module's own queries."""
     if connection.vendor != 'postgresql':
         return f'"{table}"'
     return f'only "curriculum"."{table}"'
-
-
-def legacy_read_columns(
-    table, columns, *, DERIVED_COLUMNS, RELATION_TABLES, _LINKED_FREE_WEEK_FIELDS, _lifecycle_select,
-    _linked_free_week_shape, connection, is_normalised,
-):
-    """Legacy column names the read relation adds for ``table`` (absent from ``columns``)."""
-    columns = set(columns or ())
-    if connection.vendor == 'postgresql' and _linked_free_week_shape(table, columns):
-        return [name for name in _LINKED_FREE_WEEK_FIELDS if name not in columns]
-    if connection.vendor != 'postgresql' or table not in RELATION_TABLES or not is_normalised(table, columns):
-        return []
-    keep = []
-    for expression in _lifecycle_select(table, columns):
-        name = expression.rsplit(' as ', 1)[-1].strip('"')
-        if name not in columns:
-            keep.append(name)
-    keep += [key for key in DERIVED_COLUMNS.get(table, ()) if key not in columns and key != 'ksb_mappings']
-    return keep
 
 
 def columns_of(schema, table, *, _COLUMNS_CACHE, connection, read_curriculum_columns):
@@ -57,14 +38,6 @@ def columns_of(schema, table, *, _COLUMNS_CACHE, connection, read_curriculum_col
     if names:
         _COLUMNS_CACHE[key] = names
     return names
-
-
-def relation_sql(table, *, _qualified, columns_of, read_relation):
-    """FROM-clause text for hand-written curriculum reads: the legacy-shaped
-    read relation on the normalised schema, else the plain table. The caller
-    adds its own alias: ``f'from {relation_sql("modules")} m'``."""
-    relation = read_relation(table, columns_of('curriculum', table), alias=False)
-    return relation or _qualified(table)
 
 
 def read_relation(

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CurriculumProgramme, ProgrammeKsbStats } from '@/lib/curriculumApi';
 import { fetchProgrammeKsbStatsBatch, PROGRAMME_KSB_STATS_BATCH_SIZE } from '@/api/programmeKsbStatsBatch';
 
@@ -24,12 +24,27 @@ import { fetchProgrammeKsbStatsBatch, PROGRAMME_KSB_STATS_BATCH_SIZE } from '@/a
  */
 const REQUEST_TIMEOUT_MS = 120000;
 
+const UNAVAILABLE_MESSAGE = 'The KSB figures could not be read just now. Retry to load them.';
+
+/** One programme's KSB numbers, or why there are none. Absent while loading. */
+export type ProgrammeKsbStatsEntry =
+  | { state: 'ready'; stats: ProgrammeKsbStats }
+  | { state: 'unavailable'; error: string };
+
+export type ProgrammeKsbStatsView = {
+  byId: Record<string, ProgrammeKsbStatsEntry>;
+  /** Ask again for one programme whose numbers could not be read. */
+  retry: (id: string) => void;
+};
+
 export function useProgrammeKsbStats(
   programmes: Pick<CurriculumProgramme, 'id' | 'sourceId'>[],
   options: { visibility?: 'all' | 'operational'; enabled?: boolean } = {},
-) {
+): ProgrammeKsbStatsView {
   const { visibility, enabled = true } = options;
-  const [stats, setStats] = useState<Record<string, ProgrammeKsbStats>>({});
+  const [byId, setById] = useState<Record<string, ProgrammeKsbStatsEntry>>({});
+  // Bumped by retry() so the effect runs again for the ids it released.
+  const [attempt, setAttempt] = useState(0);
   // Ids already requested in this mount, so a re-render with the same programmes
   // (or one more of them) does not re-fetch what is already on screen.
   const requestedRef = useRef<Set<string>>(new Set());
@@ -40,6 +55,17 @@ export function useProgrammeKsbStats(
   // The dependency has to be the ids themselves, not the array identity: the
   // programmes array is rebuilt on every render of the page that owns it.
   const idKey = ids.join('|');
+
+  const retry = useCallback((id: string) => {
+    requestedRef.current.delete(id);
+    // Back to loading, so the card stops showing the failure while it asks.
+    setById(prev => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setAttempt(value => value + 1);
+  }, []);
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -58,22 +84,34 @@ export function useProgrammeKsbStats(
       try {
         const result = await fetchProgrammeKsbStatsBatch(batch, controller.signal, { visibility });
         if (cancelled) return;
-        const found: Record<string, ProgrammeKsbStats> = {};
+        const arrived: Record<string, ProgrammeKsbStatsEntry> = {};
         batch.forEach(id => {
-          const value = result[id];
-          if (value) found[id] = value;
-          // Not found: keep the placeholder, and allow a retry on the next mount.
-          else requested.delete(id);
+          const value = result.stats[id];
+          const error = result.errors[id];
+          if (value) arrived[id] = { state: 'ready', stats: value };
+          else if (error) arrived[id] = { state: 'unavailable', error };
+          else arrived[id] = { state: 'unavailable', error: 'This programme’s KSB figures were not found.' };
+          // Only real numbers stay requested; a failure may be asked for again.
+          if (!value) requested.delete(id);
         });
-        Object.keys(found).forEach(id => delivered.add(id));
-        setStats(prev => ({ ...prev, ...found }));
-      } catch {
+        Object.keys(arrived).forEach(id => delivered.add(id));
+        setById(prev => ({ ...prev, ...arrived }));
+      } catch (reason) {
         // A cancelled run already released its ids in the cleanup below, and a
         // newer run may have claimed them again since.
         if (cancelled) return;
-        // The cards that cannot get their numbers keep the placeholder they
-        // already show. Allowed to be retried on the next mount.
-        batch.forEach(id => requested.delete(id));
+        // Said on each card, never shown as zeros. Retry asks again.
+        // Aborted but not cancelled: only the timeout above aborts it.
+        const error = controller.signal.aborted
+          ? 'The KSB figures took too long to load. Retry to load them.'
+          : reason instanceof Error && reason.message ? reason.message : UNAVAILABLE_MESSAGE;
+        const failed: Record<string, ProgrammeKsbStatsEntry> = {};
+        batch.forEach(id => {
+          requested.delete(id);
+          delivered.add(id);
+          failed[id] = { state: 'unavailable', error };
+        });
+        setById(prev => ({ ...prev, ...failed }));
       }
     };
 
@@ -91,18 +129,25 @@ export function useProgrammeKsbStats(
       // happens first, and must ask again for what never arrived.
       wanted.forEach(id => { if (!delivered.has(id)) requested.delete(id); });
     };
-  }, [idKey, visibility, enabled]);
+  }, [idKey, visibility, enabled, attempt]);
 
-  return stats;
+  return useMemo(() => ({ byId, retry }), [byId, retry]);
 }
 
-/** A programme row with its fetched KSB numbers merged in, when they have arrived. */
+/**
+ * A programme row with its fetched KSB numbers merged in, and `ksbStatsState`
+ * saying whether they are real: 'loading' until they arrive, 'unavailable'
+ * (with `ksbStatsError`) when a read failed. The row's own KSB fields are
+ * placeholders in both of those states and must not be shown as numbers.
+ */
 export function withProgrammeKsbStats<T extends Pick<CurriculumProgramme, 'id' | 'sourceId'>>(
   programme: T,
-  stats: Record<string, ProgrammeKsbStats>,
-): T {
-  const found = stats[String(programme.sourceId || programme.id || '').trim()];
-  if (!found) return programme;
+  view: ProgrammeKsbStatsView,
+): T & Pick<CurriculumProgramme, 'ksbStatsState' | 'ksbStatsError'> {
+  const entry = view.byId[String(programme.sourceId || programme.id || '').trim()];
+  if (!entry) return { ...programme, ksbStatsState: 'loading' };
+  if (entry.state === 'unavailable') return { ...programme, ksbStatsState: 'unavailable', ksbStatsError: entry.error };
+  const found = entry.stats;
   // Named field by field rather than spread: the response also carries
   // `programmeId`, which is not part of a programme row and must not be grafted
   // onto one. `ksbTotal` is deliberately absent here — the list builds it from
@@ -110,6 +155,7 @@ export function withProgrammeKsbStats<T extends Pick<CurriculumProgramme, 'id' |
   // already has it right.
   return {
     ...programme,
+    ksbStatsState: 'ready',
     ksbMapped: found.ksbMapped,
     learnerKsbProgressPercentage: found.learnerKsbProgressPercentage,
     learnerKsbConsumedWeight: found.learnerKsbConsumedWeight,

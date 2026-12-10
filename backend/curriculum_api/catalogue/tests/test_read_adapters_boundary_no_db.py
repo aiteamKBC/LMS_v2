@@ -155,7 +155,12 @@ class ReadAdapterParity(SimpleTestCase):
              database_read_fixture('authoring_table_name', side_effect=lambda table: 'curriculum.' + table), \
              composition_fixture(views, 'fetch_all', return_value=rows) as query:
             actual = self.compare('component_summary_ksb_codes', ['M'])
-            self.assertEqual(query.call_args_list[0], query.call_args_list[1])
+            historical, current = query.call_args_list
+            self.assertIn('curriculum.standard_ksbs', historical.args[0])
+            self.assertEqual(current.args[0], historical.args[0].replace(
+                'curriculum.standard_ksbs', 'curriculum.ksb_standard_definitions'))
+            self.assertEqual(current.args[1:], historical.args[1:])
+            self.assertEqual(current.kwargs, historical.kwargs)
             self.assertEqual(actual, {('M', 'W'): {'K1'}})
             query.reset_mock()
             self.assertIsNone(self.compare('component_summary_ksb_codes', []))

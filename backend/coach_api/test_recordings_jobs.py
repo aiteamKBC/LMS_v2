@@ -9,6 +9,7 @@ from unittest.mock import patch
 from django.conf import settings
 from django.core.cache import cache
 from django.db import connections
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone as clock
 
 from coach_api.models import CoachingRecordingJob, CoachingCalendarIndex, CoachingCalendarMeeting
@@ -72,6 +73,118 @@ class RecordingJobsTests(unittest.TestCase):
             self.assertTrue(result[0]['pending'])
             self.assertIsNone(result[0]['events'])
         self.assertEqual(CoachingRecordingJob.objects.count(), 1)
+
+    def test_existing_calendar_poll_reads_live_state_once_without_queue_writes(self):
+        context = {'owner': OWNER, 'start': '2026-10-20T00:00:00+00:00',
+                   'end': '2026-10-21T00:00:00+00:00'}
+        row = self.make('calendar', context, state='failed', error_code='calendar_access_denied',
+                        retryable=False, next_run_at=clock.now() + timedelta(hours=1))
+        with CaptureQueriesContext(connections[self.alias]) as queries:
+            first = jobs.ensure_jobs([('calendar', context)], include_result=False)
+        self.assertEqual(len(queries), 1)
+        self.assertNotIn('"result"', queries[0]['sql'])
+        self.assertEqual(first[row.key].error_code, 'calendar_access_denied')
+        # Job state must be re-read on the next poll rather than cached.
+        CoachingRecordingJob.objects.filter(pk=row.pk).update(state='idle', error_code='')
+        second = jobs.ensure_jobs([('calendar', context)], include_result=False)
+        self.assertEqual(second[row.key].state, 'idle')
+        self.assertEqual(second[row.key].error_code, '')
+        self.assertEqual(second[row.key].next_run_at, row.next_run_at)
+        self.assertEqual(self.workers.call_count, 2)
+
+    def saved_calendar(self, events=None, **changes):
+        from coach_api.recordings_index import publish_calendar_index
+        context = {'owner': OWNER, 'start': '2026-10-01T00:00:00+00:00',
+                   'end': '2026-11-01T00:00:00+00:00'}
+        stamp = clock.now() - timedelta(minutes=5)
+        events = [EVENT] if events is None else events
+        row = self.make('calendar', context, result={'events': events}, state='idle',
+                        last_success_at=stamp, next_run_at=stamp + timedelta(hours=1), **changes)
+        publish_calendar_index(row.key, context, events, stamp)
+        return row
+
+    def test_saved_calendar_poll_uses_three_queries_and_reads_live_job_state(self):
+        row = self.saved_calendar()
+        start, end = datetime(2026, 10, 20, tzinfo=timezone.utc), datetime(2026, 10, 21, tzinfo=timezone.utc)
+        with CaptureQueriesContext(connections[self.alias]) as queries:
+            first = jobs.calendar_snapshots([{'email': OWNER}], start, end)[0]
+        self.assertEqual(len(queries), 3)
+        self.assertNotIn('"result"', queries[0]['sql'])
+        self.assertEqual(first['events'][0]['id'], EVENT['id'])
+        self.assertFalse(first['pending'])
+        self.assertIsNone(first['error'])
+        CoachingRecordingJob.objects.filter(pk=row.pk).update(
+            state='failed', error_code='calendar_access_denied', retryable=False)
+        second = jobs.calendar_snapshots([{'email': OWNER}], start, end)[0]
+        self.assertEqual(second['events'], first['events'])
+        self.assertEqual(second['error'], {'code': 'calendar_access_denied', 'retryable': False})
+        self.assertEqual(self.workers.call_count, 2)
+
+    def test_calendar_priority_update_keeps_due_running_future_and_owner_boundaries(self):
+        now = clock.now()
+        old = now - timedelta(hours=2)
+        events = [EVENT, {**EVENT, 'id': 'future'}, {**EVENT, 'id': 'running'}]
+        calendar = self.saved_calendar(events)
+        due = self.make(next_run_at=old, state='queued')
+        future = self.make(context={**CONTEXT, 'event': 'future'},
+                           next_run_at=now + timedelta(hours=1), state='idle')
+        running = self.make(context={**CONTEXT, 'event': 'running'}, next_run_at=old, state='running')
+        unrelated = self.make(context={**CONTEXT, 'owner': 'other@example.invalid'},
+                              owner_email='other@example.invalid', next_run_at=old)
+        CoachingRecordingJob.objects.all().update(updated_at=old)
+        CoachingRecordingJob.objects.filter(pk=calendar.pk).update(next_run_at=old)
+        start, end = datetime(2026, 10, 20, tzinfo=timezone.utc), datetime(2026, 10, 21, tzinfo=timezone.utc)
+        with patch.object(jobs.timezone, 'now', return_value=now), \
+                CaptureQueriesContext(connections[self.alias]) as queries:
+            jobs.calendar_snapshots([{'email': OWNER}], start, end)
+        self.assertEqual(sum(query['sql'].startswith('UPDATE') for query in queries), 1)
+        for row in (calendar, due):
+            row.refresh_from_db()
+            self.assertEqual(row.updated_at, now)
+        for row in (future, running, unrelated):
+            row.refresh_from_db()
+            self.assertEqual(row.updated_at, old)
+        self.assertEqual(running.state, 'running')
+        self.assertEqual(due.state, 'queued')
+        self.assertEqual(CoachingRecordingJob.objects.count(), 5)
+
+    def test_calendar_refresh_still_requeues_saved_calendar_and_evidence(self):
+        calendar = self.saved_calendar()
+        evidence = self.make(state='failed', error_code='recordings_unavailable', retryable=False,
+                             next_run_at=clock.now() + timedelta(hours=1))
+        start, end = datetime(2026, 10, 20, tzinfo=timezone.utc), datetime(2026, 10, 21, tzinfo=timezone.utc)
+        result = jobs.calendar_snapshots([{'email': OWNER}], start, end, refresh=True)[0]
+        calendar.refresh_from_db()
+        evidence.refresh_from_db()
+        self.assertEqual(calendar.state, 'queued')
+        self.assertEqual(evidence.state, 'queued')
+        self.assertEqual(evidence.error_code, '')
+        self.assertTrue(evidence.retryable)
+        self.assertEqual(result['events'][0]['id'], EVENT['id'])
+        self.assertTrue(result['pending'])
+        self.assertIsNotNone(result['syncedAt'])
+
+    def test_multiple_coaches_prioritize_calendars_without_focusing_evidence(self):
+        from coach_api.recordings_index import publish_calendar_index
+        first = self.saved_calendar()
+        other = 'other@example.invalid'
+        context = {**first.context, 'owner': other}
+        second = self.make('calendar', context, owner_email=other, state='idle',
+                           last_success_at=first.last_success_at, next_run_at=clock.now())
+        publish_calendar_index(second.key, context, [EVENT], second.last_success_at)
+        evidence = [self.make(), self.make(context={**CONTEXT, 'owner': other}, owner_email=other)]
+        old = clock.now() - timedelta(hours=1)
+        CoachingRecordingJob.objects.all().update(updated_at=old, next_run_at=old)
+        start, end = datetime(2026, 10, 20, tzinfo=timezone.utc), datetime(2026, 10, 21, tzinfo=timezone.utc)
+        result = jobs.calendar_snapshots([{'email': OWNER}, {'email': other}], start, end)
+        self.assertEqual(len(result), 2)
+        self.assertTrue(all(row['events'][0]['id'] == EVENT['id'] for row in result))
+        for row in evidence:
+            row.refresh_from_db()
+            self.assertEqual(row.updated_at, old)
+        for row in (first, second):
+            row.refresh_from_db()
+            self.assertGreater(row.updated_at, old)
 
     def test_successful_empty_discovery_is_distinct_from_pending_failed_and_no_teams(self):
         row = self.make(result={'artifacts': []}, state='idle', last_success_at=clock.now())
@@ -389,6 +502,7 @@ class RecordingJobsTests(unittest.TestCase):
                 patch.object(bunny.CurriculumVideoImport,'objects'):
             bunny.run_pending(limit=6)
         self.assertEqual(run.call_count,6)
+        self.assertTrue(all(call.args[0] == ('calendar', 'evidence', 'attendance') for call in run.call_args_list))
         self.assertTrue(all(call.kwargs['not_before'].astimezone(bunny.ZoneInfo(settings.TIME_ZONE)).date()
                             ==bunny.CUTOVER_DAY for call in run.call_args_list))
         self.assertEqual([call.kwargs.get('prefer_overdue',False) for call in run.call_args_list],
@@ -586,6 +700,47 @@ class RecordingJobsTests(unittest.TestCase):
         probe.assert_not_called()
         attendance.assert_not_called()
         self.assertEqual(jobs.source_summary(CoachingRecordingJob.objects.get(pk=row.pk))['readyCount'], 1)
+
+    def test_verified_recent_evidence_queues_one_independent_attendance_job_without_a_drawer(self):
+        context = {**CONTEXT, 'start': '2026-12-01T09:00:00+00:00', 'end': '2026-12-01T10:00:00+00:00'}
+        self.make(context=context)
+        artifact = {'graph_artifact_id': 'file', 'sourceAvailable': True}
+        with patch.object(sync, 'fetch_recordings', return_value=('users/coach/onlineMeetings/meeting', OWNER, [artifact])), \
+                patch.object(transport, 'recording_accessible', return_value=True), \
+                patch.object(sync, 'fetch_attendance') as attendance:
+            for _ in range(2):
+                CoachingRecordingJob.objects.filter(kind='evidence').update(next_run_at=clock.now())
+                jobs.execute_job(jobs.claim_job(('evidence',)))
+        attendance.assert_not_called()
+        rows = list(CoachingRecordingJob.objects.filter(kind='attendance'))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].context, context)
+        self.assertEqual(rows[0].owner_email, OWNER)
+        self.assertEqual(rows[0].state, 'idle')
+        self.assertIsNone(rows[0].last_success_at)
+        self.assertFalse(CoachingRecordingJob.objects.exclude(owner_email=OWNER).exists())
+
+    def test_automatic_attendance_cannot_take_foreground_recording_discovery_priority(self):
+        jobs.ensure_jobs([('attendance', CONTEXT)], background=True)
+        evidence = self.make(context={**CONTEXT, 'event': 'new-recording'})
+        self.assertEqual(jobs.claim_job(('calendar', 'evidence', 'attendance')).key, evidence.key)
+        self.assertEqual(jobs.claim_job(('attendance',)).kind, 'attendance')
+
+    def test_access_denial_retains_evidence_and_automatically_probes_recovery_with_bounded_backoff(self):
+        from urllib.error import HTTPError
+        now = clock.now()
+        for kind in ('evidence', 'attendance'):
+            for attempts, seconds in ((0, 300), (1, 600), (8, 3600)):
+                CoachingRecordingJob.objects.all().delete()
+                self.make(kind=kind, attempts=attempts, next_run_at=now, result={'retained': 'synthetic-evidence'})
+                with patch.object(jobs, 'execute_job', side_effect=HTTPError('https://graph.microsoft.com/private', 403, 'Forbidden', {}, None)), \
+                        patch.object(jobs.timezone, 'now', return_value=now):
+                    self.assertEqual(jobs.run_one((kind,)), 'failed')
+                row = CoachingRecordingJob.objects.get()
+                self.assertEqual(row.next_run_at, now + timedelta(seconds=seconds))
+                self.assertFalse(row.retryable)
+                self.assertEqual(row.result, {'retained': 'synthetic-evidence'})
+                self.assertEqual(row.error_code, 'evidence_access_denied' if kind == 'evidence' else 'attendance_unavailable')
 
     def test_only_an_opened_meeting_queues_attendance_and_failure_cannot_clear_ready_recording(self):
         self.make(result={'event': EVENT, 'base': 'users/coach/onlineMeetings/meeting', 'artifacts': [{'graph_artifact_id': 'file', 'sourceAvailable': True}]})

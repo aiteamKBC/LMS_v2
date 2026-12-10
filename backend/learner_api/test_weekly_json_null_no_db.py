@@ -93,13 +93,16 @@ class WeeklyJsonNullTests(SimpleTestCase):
         for value in (None, 'null'):
             self.assertEqual(self.plan(session_holidays=value, session_overrides=value), self.plan())
 
-    def test_valid_holidays_and_overrides_match_native_calendar(self):
+    def test_manual_holidays_are_excluded_and_overrides_match_native_calendar(self):
         holidays = [{'id': 'H1', 'label': 'Synthetic closure', 'startDate': '2026-10-01'}]
         overrides = {'2': {'date': '2026-10-09', 'startTime': '10:00', 'endTime': '11:00', 'durationMinutes': 60}}
         self.assertEqual(self.plan(session_holidays=json.dumps(holidays), session_overrides=json.dumps(overrides)),
                          self.plan(session_holidays=holidays, session_overrides=overrides))
         actual = self.plan(session_holidays=json.dumps(holidays), session_overrides=json.dumps(overrides))
-        self.assertEqual(actual['slots'][0]['holidays'][0]['id'], 'H1')
+        # Approved merge policy: retain manual closure input but exclude it
+        # from delivery calculations, for both decoded and JSON inputs.
+        self.assertEqual(actual['slots'][0]['holidays'], [])
+        self.assertEqual(holidays, [{'id': 'H1', 'label': 'Synthetic closure', 'startDate': '2026-10-01'}])
         self.assertEqual(actual['sessions'][1]['date'], '2026-10-09')
 
     def test_projection_decodes_without_mutating_source(self):

@@ -105,7 +105,7 @@ class QuizModuleLinkInferenceTests(SimpleTestCase):
             {'MOD-RISK'},
         )
 
-    def test_matches_exact_module_name_inside_scoped_programme(self):
+    def test_module_name_match_alone_is_not_a_link(self):
         quiz = SimpleNamespace(
             id=92,
             title='Aya test 2',
@@ -118,4 +118,12 @@ class QuizModuleLinkInferenceTests(SimpleTestCase):
             {'id': 'MOD-OTHER', 'module': 'Fouda-Module', 'programme': 'Fouda-Programme', 'programmeId': 'PROG-1'},
         ]
 
-        self.assertEqual(_infer_quiz_module_link_ids(quiz, options), {'MOD-RISK'})
+        self.assertEqual(_infer_quiz_module_link_ids(quiz, options), set())
+        self.assertEqual(_infer_quiz_module_link_ids(quiz, options[:1]), set())
+
+    def test_component_title_or_week_match_alone_is_not_a_link(self):
+        quiz = SimpleNamespace(id=68, title='Imported quiz', module='Fouda-Module', week_id='WEEK-1')
+        options = [{'id': 'COMP-1', 'linkedQuizId': '', 'component': 'Imported quiz',
+                    'module': 'Fouda-Module', 'weekId': 'WEEK-1'}]
+
+        self.assertEqual(_infer_quiz_component_link_ids(quiz, options), set())

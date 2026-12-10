@@ -28,7 +28,13 @@ def original_namespace():
                      parse_attendance_changes=parse_attendance_changes, dict_row=psycopg.rows.dict_row)
     namespace.update({name: getattr(kbc_source, name) for name in (
         'LINKED_TABLE', 'NEW_DATABASE', 'dict_rows', 'new_database_cursor',
-        'on_new_database', 'learner_directory_dsn')})
+        'on_new_database')})
+
+    def learner_directory_dsn():
+        # The direct KBC connection was removed; callers bind kbc_dsn instead.
+        raise AssertionError('the frozen direct KBC route must not be reached')
+
+    namespace['learner_directory_dsn'] = learner_directory_dsn
     exec(compile(ast.Module(body=nodes, type_ignores=[]), 'frozen_kbc_history', 'exec'), namespace)
     return namespace
 

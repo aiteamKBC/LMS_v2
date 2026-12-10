@@ -50,9 +50,10 @@ const response = (body: unknown, status = 200) => new Response(JSON.stringify(bo
 describe('programme-wide module shift', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    document.cookie = 'csrftoken=synthetic-shift-token; path=/';
     mocks.fetchLearningPlan.mockResolvedValue({ plan: [source] });
   });
-  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); document.cookie = 'csrftoken=; Max-Age=0; path=/'; });
 
   it.each([
     ['missing', undefined],
@@ -107,6 +108,8 @@ describe('programme-wide module shift', () => {
     const [url, request] = fetchMock.mock.calls[2];
     expect(url).toBe('/learner_api/module-shift/62/');
     expect(request.method).toBe('PATCH');
+    expect(request.credentials).toBe('same-origin');
+    expect(request.headers['X-CSRFToken']).toBe('synthetic-shift-token');
     expect(JSON.parse(request.body)).toEqual({
       fromModuleId: 'SOURCE', toModuleId: 'TARGET', progressMappings: progress.suggested,
     });

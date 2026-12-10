@@ -27,6 +27,7 @@ from django.utils.dateparse import parse_date, parse_datetime
 from django.middleware.csrf import get_token
 
 from learner_api.models import EnrolmentUser
+from learner_api.placement_links import with_placements
 from learner_api import support_tickets
 from login.identity import account_for_subject
 from learner_api import evidence_storage
@@ -41,6 +42,7 @@ from .feedback_question_links import validate_question_link
 
 QUALITY_DASHBOARD_HIDDEN_FORM_TITLE_PATTERN = r'\(\s*t\s*\)'
 from .module_feedback import MODULE_FORM_TYPES, assigned_active_module_ids, module_delivery_accessible, sync_module_feedback
+from .sync_throttle import run_sync
 from .review_feedback import ALL_REVIEW_FORM_TYPES, EMPLOYER_REVIEW_FORM_TYPE, sync_review_feedback
 from .quality_tickets import quality_ticket_id as _quality_ticket_id
 from .quality_tickets import is_test_form as _quality_is_test_form, respondent_is_learner as _quality_respondent_is_learner
@@ -300,6 +302,8 @@ CURRICULUM_SCOPE_SQL = '''
       and lower(btrim(coalesce(c.status,'')))<>'inactive'
       and lower(btrim(coalesce(g.status,'')))<>'inactive'
       and lower(btrim(coalesce(m.status,'')))<>'inactive'
+      and lower(coalesce(p.status,'active'))<>'archived'
+      and lower(coalesce(c.status,'active'))<>'archived'
     order by p.name,c.cohort_name,g.group_name,m.title
 '''
 
@@ -533,7 +537,7 @@ def _apply_metadata(form, payload):
 @require_staff
 def forms_collection(request):
     if request.method == 'GET':
-        sync_module_feedback()
+        run_sync('module', sync_module_feedback)
         forms = list(_forms_queryset(current_only=True, prefetch=False))
         reporting = form_report_counts(forms, versioned_types=VERSIONED_FORM_TYPES, employer_type=EMPLOYER_REVIEW_FORM_TYPE)
         return JsonResponse({
@@ -567,11 +571,14 @@ def forms_collection(request):
 @require_staff
 def form_detail(request, pk):
     try:
-        form = _forms_queryset().get(pk=pk)
+        forms = (_forms_queryset(prefetch=False).prefetch_related('sections__questions')
+                 if request.method == 'GET' else _forms_queryset())
+        form = forms.get(pk=pk)
     except FeedbackForm.DoesNotExist:
         return json_error('Feedback form not found.', status=404)
     if request.method == 'GET':
-        return JsonResponse({'form': form_dict(form, include_structure=True)})
+        reporting = form_report_counts([form], versioned_types=VERSIONED_FORM_TYPES, employer_type=EMPLOYER_REVIEW_FORM_TYPE)
+        return JsonResponse({'form': form_dict(form, include_structure=True, reporting=reporting[form.id])})
     if request.method == 'DELETE':
         if _form_has_history(form):
             return json_error('Forms used by a delivery or response cannot be deleted. Close the form instead.', status=409)
@@ -950,6 +957,23 @@ def responses_collection(request):
     responses = FeedbackResponse.objects.select_related(
         'form', 'delivery', 'review_delivery', 'employer_review_delivery',
         'event_recipient__event', 'rsvp_recipient__campaign__event',
+    ).only(
+        'id', 'form_id', 'delivery_id', 'review_delivery_id', 'employer_review_delivery_id',
+        'event_recipient_id', 'rsvp_recipient_id', 'enrolment_id', 'learner_name', 'programme',
+        'status', 'started_at', 'updated_at', 'submitted_at',
+        'form__id', 'form__title', 'form__template_key', 'form__form_type', 'form__anonymous_responses',
+        'delivery__id', 'delivery__session_title', 'delivery__starts_at', 'delivery__tutor_name', 'delivery__module_name',
+        'review_delivery__id', 'review_delivery__source_review_id', 'review_delivery__review_name',
+        'review_delivery__review_type', 'review_delivery__completed_at', 'review_delivery__assigned_at',
+        'employer_review_delivery__id', 'employer_review_delivery__source_review_id', 'employer_review_delivery__review_name',
+        'employer_review_delivery__review_type', 'employer_review_delivery__completed_at',
+        'employer_review_delivery__assigned_at', 'employer_review_delivery__learner_name',
+        'event_recipient__id', 'event_recipient__event_id', 'event_recipient__created_at',
+        'event_recipient__event__id', 'event_recipient__event__title', 'event_recipient__event__event_date', 'event_recipient__event__date',
+        'rsvp_recipient__id', 'rsvp_recipient__created_at', 'rsvp_recipient__campaign_id',
+        'rsvp_recipient__campaign__id', 'rsvp_recipient__campaign__event_id',
+        'rsvp_recipient__campaign__event__id', 'rsvp_recipient__campaign__event__title',
+        'rsvp_recipient__campaign__event__event_date', 'rsvp_recipient__campaign__event__date',
     ).prefetch_related(
         Prefetch('delivery__recipients', queryset=FeedbackDeliveryRecipient.objects.only(
             'delivery_id', 'enrolment_id', 'assigned_at'), to_attr='response_assignment_recipients'),
@@ -1125,7 +1149,7 @@ def response_quality_ticket(request, pk):
 def analytics(request):
     if request.method != 'GET':
         return json_error('Method not allowed.', status=405)
-    sync_module_feedback()
+    run_sync('module', sync_module_feedback)
     form_id = request.GET.get('formId')
     form_type = request.GET.get('formType')
     if form_type and form_type not in FORM_TYPES:
@@ -1218,6 +1242,12 @@ def insights_dashboard(request):
         family_ids = list(FeedbackForm.objects.filter(template_key=selected.template_key).values_list('id', flat=True))
     else:
         family_ids = list(FeedbackForm.objects.filter(form_type=kind).values_list('id', flat=True)) if kind else None
+    if request.GET.get('classificationsOnly') == '1':
+        return JsonResponse({'analytics': question_analytics(
+            family_ids, group_id=group, module_id=module, classification=classification,
+            classifications_only=True, **period,
+            excluded_form_title_pattern=QUALITY_DASHBOARD_HIDDEN_FORM_TITLE_PATTERN,
+        )})
     return JsonResponse({'analytics': {
         **question_analytics(family_ids, group_id=group, classification=classification, dashboard=True,
                              **({'module_id': module} if module else {}), **period,
@@ -1298,8 +1328,8 @@ def learner_forms(request):
     now = timezone.now()
     items = []
     if not lecture_only:
-        sync_module_feedback(learner_id)
-        _sync_review_feedback_deliveries(learner_id)
+        run_sync('module', sync_module_feedback, learner_id)
+        run_sync('review', _sync_review_feedback_deliveries, learner_id)
         forms = _forms_queryset().filter(status='published', form_type='general').filter(
             Q(assignments__target_type='all_learners') |
             Q(assignments__target_type='learner', assignments__target_id=learner_id),
@@ -1497,12 +1527,13 @@ def _form_recipient_rows(form):
     learner_ids.update(str(item.enrolment_id) for item in review_deliveries)
     all_assignment = next((item for item in manual_assignments if item.target_type == 'all_learners'), None)
     # Created_users contains many large JSON/document columns.  The recipient
-    # report only needs these four scalar fields; selecting the full model for
+    # report only needs these three scalar fields; selecting the full model for
     # a busy lecture form can exceed the database statement timeout.
-    learners_query = EnrolmentUser.all_learners.only('id', 'username', 'email', 'programme')
+    # Programme is a canonical placement property, not an enrolment column.
+    learners_query = EnrolmentUser.all_learners.only('id', 'username', 'email')
     if all_assignment is None:
         learners_query = learners_query.filter(id__in=learner_ids)
-    learners = {str(item.id): item for item in learners_query}
+    learners = {str(item.id): item for item in with_placements(learners_query)}
 
     responses = list(FeedbackResponse.objects.filter(form_id__in=family_ids))
     delivery_status = {
@@ -1756,7 +1787,7 @@ def form_recipients(request, pk):
             coach_key=_clean(request.GET.get('coach')), page=page, page_size=page_size,
         ))
     if form.form_type in MODULE_FORM_TYPES:
-        sync_module_feedback()
+        run_sync('module', sync_module_feedback)
     rows = _form_recipient_rows(form)
     lectures = _recipient_lecture_summaries(rows)
     sources = _recipient_source_summaries(rows)

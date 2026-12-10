@@ -13,7 +13,7 @@ from django.test import RequestFactory, SimpleTestCase, override_settings
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.http import JsonResponse
 
-from .meeting_summary_context import build_review_context, context_fingerprint, request_answers
+from .meeting_summary_context import build_review_context, context_fingerprint, previous_targets, request_answers
 from .views import MeetingSummaryContext, meeting_summary_plain_text, normalize_meeting_summary_payload, openai_meeting_summary
 from . import views
 
@@ -48,6 +48,13 @@ class ReviewContextTests(SimpleTestCase):
             self.assertEqual(context_for_calendar_record(record)['questions'], [])
             query.assert_called_once_with(event_key=record.event_key, learner_profile_id=42,
                                           owner_email__iexact=record.owner_email)
+    def test_previous_imported_mcm_target_keeps_its_calendar_month_in_summary_context(self):
+        definition = {'reviewPlanning': {'previousTargets': [
+            {'id': 'target-1', 'focus': 'Complete module', 'evidence': 'Portfolio entry',
+             'dueAt': '', 'dueMonth': '2026-12'},
+        ], 'previousOutcomes': {}}}
+        self.assertEqual(previous_targets(definition)[0]['dueMonth'], '2026-12')
+        self.assertEqual(previous_targets(definition)[0]['dueAt'], '')
 
     def test_current_answers_override_saved_without_writing_or_attributing_them_to_learner(self):
         definition = {'sections': [{'fields': [field('Progress', 'Old answer'), field('Clear', 'Old')]}]}

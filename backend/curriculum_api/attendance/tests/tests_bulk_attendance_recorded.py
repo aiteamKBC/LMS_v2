@@ -27,12 +27,13 @@ class BulkRecordedOutcomeTests(SimpleTestCase):
         self.corrections = set()
         self.watched = set()
         for target, kwargs in (
+            ('learner_api.live_attendance_reporting.delivery_timeline', {'return_value': ('lazy', [])}),
             ('curriculum_api.attendance.infrastructure.recorded_outcomes.recorded_sources', {'side_effect': lambda ids: {k: v for k, v in self.sources.items() if k in ids}}),
             ('curriculum_api.attendance.infrastructure.recorded_outcomes.register_context', {
                 'return_value': {'live:1': {'source_id': 'OCC-1', 'learner_profile_id': 1}}}),
             ('curriculum_api.attendance.infrastructure.recorded_outcomes.manual_corrections', {'side_effect': lambda _: self.corrections}),
             ('curriculum_api.attendance.infrastructure.recorded_outcomes.LiveSessionOccurrence.objects.filter', {}),
-            ('curriculum_api.recording_views.fully_watched_occurrences', {'side_effect': lambda *args: self.watched}),
+            ('curriculum_api.meetings.api.recording_views.fully_watched_occurrences', {'side_effect': lambda *args: self.watched}),
             ('learner_api.recorded_attendance.timezone.now', {'return_value': NOW}),
             ('coach_api.models.CoachAttendanceSourceAdjustment.objects.filter', {}),
         ):

@@ -41,9 +41,9 @@ class ModuleWeekCountPatchTests(SimpleTestCase):
         self.stub('archived_programme_module_edit_error', return_value=None)
         self.stub('module_parent_cohort', return_value=None)
         self.stub('lock_module_structure_row')
-        self.enterContext(patch.object(views.transaction, 'atomic', side_effect=lambda: nullcontext()))
-        self.enterContext(patch('curriculum_api.module_collaboration.check_structure_save', return_value=None))
-        self.enterContext(patch('curriculum_api.module_collaboration.announce_saved'))
+        self.atomic = self.enterContext(patch.object(views.transaction, 'atomic', side_effect=lambda **kwargs: nullcontext()))
+        self.enterContext(patch('curriculum_api.catalogue.api.module_collaboration.check_structure_save', return_value=None))
+        self.enterContext(patch('curriculum_api.catalogue.api.module_collaboration.announce_saved'))
         self.save = self.stub('save_module_authoring_structure', side_effect=lambda _id, body: body)
         self.stub('stale_teams_calendar_modules', return_value=[])
         # The real conflict planner must date the candidate before comparing it.
@@ -51,6 +51,15 @@ class ModuleWeekCountPatchTests(SimpleTestCase):
         other = {'module_catalogue_id': 'MOD-OTHER', 'tutor_name': 'Synthetic tutor',
                  'sessions_number': 1, 'start_date': '2027-01-04', 'session_week_day': 'Monday',
                  'session_start_time': '10:00', 'session_end_time': '12:00'}
+        # These synthetic modules have an explicitly empty canonical calendar.
+        # The real conflict/date planner still runs, without reading storage.
+        for row in (self.stored, self.structure, other):
+            row['holidayCalendar'] = {
+                'effectivePolicy': {'country': 'GB', 'observePublicHolidays': True,
+                                    'weekendDays': ['Saturday', 'Sunday'],
+                                    'excludedHolidayIds': [], 'manualHolidays': []},
+                'effectiveHolidays': [],
+            }
         self.conflict_context = self.stub('tutor_conflict_context', return_value={'stored': [other], 'groups': {}, 'holidays': {}})
 
     def request(self, end_date, **extra):

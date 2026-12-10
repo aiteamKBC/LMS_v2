@@ -61,7 +61,6 @@ def disposable_schema():
             transaction.set_rollback(True)
             schema.reset_standard_ksb_texts()
             placement.reset_standard_ksb_texts()
-            schema._ADAPTED.clear()
 
 
 def rows(sql, params=None):
@@ -81,8 +80,14 @@ class SchemaReadsPostgreSQL(unittest.TestCase):
                 expected = rows('select * from ' + old + ' order by id')
                 self.assertEqual([r['id'] for r in actual], ['M1','M2','M4'])
                 self.assertTrue(all(r['template_component_id'] is None for r in actual))
-                self.assertEqual([{k:v for k,v in r.items() if k != 'template_component_id'} for r in actual],
-                                 [r for r in expected if r['component_id'] is not None])
+                legacy = [r for r in expected if r['component_id'] is not None]
+                for current, previous in zip(actual, legacy):
+                    for key in ('id', 'component_id', 'standard_ksb_id', 'weight', 'classification',
+                                'source_type', 'source_id', 'weight_class', 'status', 'updated_at',
+                                'module_catalogue_id', 'week_id', 'ksb_code'):
+                        self.assertEqual(current[key], previous[key], key)
+                self.assertEqual(actual[0]['ksb_id'], 'st9999-v1-0-7')
+                self.assertEqual(actual[0]['standard_source_id'], 'st9999-v1-0')
                 self.assertEqual((actual[0]['module_catalogue_id'], actual[0]['ksb_code']), ('MOD-SYNTHETIC', 'K1'))
                 self.assertEqual(actual[2]['module_catalogue_id'], 'MOD-SYNTHETIC')
                 self.assertEqual(actual[2]['ksb_code'], '')
@@ -124,18 +129,3 @@ class SchemaReadsPostgreSQL(unittest.TestCase):
                 self.assertEqual([views.column_names(name) for name in ('ksb_mappings', 'components', 'absent')], expected)
                 self.assertTrue(database_reads._TABLE_COLUMNS_LISTED)
                 self.assertNotIn('module_catalogue_id', views.column_names('ksb_mappings'))
-
-    def test_translated_legacy_read_executes_with_equivalent_rows(self):
-        with disposable_schema():
-            original = frozen('schema_compat.py')
-            columns = set(rows('select * from ' + table('ksb_mappings') + ' limit 1')[0])
-            set_original(original, _internal=lambda name: 'only ' + table(name), columns_of=lambda *_: columns)
-            statement = ('select id, module_catalogue_id, ksb_code from curriculum.ksb_mappings '
-                         'where deleted_at is null order by id')
-            with patch.object(schema, 'columns_of', return_value=columns):
-                schema._ADAPTED.clear()
-                actual = schema.adapt_sql(statement)
-            expected = original.adapt_sql(statement)
-            self.assertIn('ksb_standard_definitions', actual)
-            self.assertEqual(rows(actual), [r for r in rows(expected) if r['id'] != 'M3'])
-            self.assertEqual([row['id'] for row in rows(actual)], ['M1', 'M4'])

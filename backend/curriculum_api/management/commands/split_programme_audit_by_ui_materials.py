@@ -5,7 +5,7 @@ from django.db import connection, transaction
 
 from curriculum_api import programme_audit
 from curriculum_api import views as curriculum_views
-from curriculum_api.ai_marketing_curriculum import sync_projection as sync_ai_marketing_projection
+from curriculum_api.catalogue.infrastructure.ai_marketing_curriculum import sync_projection as sync_ai_marketing_projection
 
 
 # Audit reporting groups, separate from the longer authored curriculum module titles.

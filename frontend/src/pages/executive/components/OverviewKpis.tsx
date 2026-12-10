@@ -41,21 +41,21 @@ function OverviewKpis({ records, forms, availability, onOpenAuditTypes, attentio
       : 0;
   const auditCoverageHint =
     scheduledTotal > 0
-      ? `Audit coverage ${formatPct(auditCoverage)} of scheduled visits`
+      ? `Report coverage ${formatPct(auditCoverage)} of scheduled visits`
       : "Schedule totals are not returned by the current quality API";
 
   return (
     <section aria-label="Key quality indicators">
       <div className={`${styles.kpiGrid} ${attentionPanel ? styles.withAttention : ""}`}>
         <KpiCard
-          label="Completed audits"
+          label="Completed reports"
           value={formatNumber(audits.length)}
-          definition="Quality audits with a completed saved review in the period."
+          definition="Quality review reports completed and saved in the period."
           hint={auditCoverageHint}
           icon="ri-file-shield-2-line"
           accent="primary"
           onLinkClick={onOpenAuditTypes}
-          linkLabel="Open audit records"
+          linkLabel="Open completed reports"
         />
 
         <KpiCard

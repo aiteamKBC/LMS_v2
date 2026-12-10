@@ -22,7 +22,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--connection-file', type=Path, required=True)
     parser.add_argument('--data-directory', required=True)
-    parser.add_argument('--cases', default='curriculum_api.postgres_content_cache_cases',
+    parser.add_argument('--cases', default='curriculum_api.catalogue.tests.postgres_content_cache_cases',
                         help='Case module to run (default: the Phase 1 content cache cases).')
     args = parser.parse_args()
     cfg = json.loads(args.connection_file.read_text(encoding='utf-8-sig'))

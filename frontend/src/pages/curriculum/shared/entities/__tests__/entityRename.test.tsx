@@ -1,3 +1,5 @@
+import * as calendarFixtureApi from '@/lib/curriculumApi';
+import { reloadCalendarCountries } from '../useCalendarCountries';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -73,4 +75,13 @@ describe('curriculum name-only edits', () => {
     ));
     await waitFor(() => expect(props.onSaved).toHaveBeenCalledWith({ group: { ...group, name: 'Renamed group' } }));
   });
+});
+
+// Current drawers require the bounded country reference before they can save.
+beforeEach(async () => {
+  vi.spyOn(calendarFixtureApi, 'fetchCountryCalendars').mockResolvedValue({
+    countries: [{ code: 'GB', label: 'United Kingdom', coverageLabel: 'England', isSupported: true, weekendDays: ['Saturday', 'Sunday'] }],
+    calendars: [],
+  });
+  await reloadCalendarCountries();
 });

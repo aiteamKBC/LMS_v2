@@ -50,6 +50,7 @@ describe('Quality review form', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Green' }));
     const evidence = screen.getByRole('textbox', { name: 'Evidence observed and impact on the learner' });
     fireEvent.change(evidence, { target: { value: 'Keep the full observation after reference expiry.' } });
+    if (action === 'Complete review') fillCompletionDetails();
     fireEvent.click(screen.getByRole('button', { name: action }));
     await screen.findByText(`${action === 'Save draft' ? 'Draft' : 'Completed'} · Version 1 saved`);
     expect(evidence).toHaveValue('Keep the full observation after reference expiry.');
@@ -63,7 +64,8 @@ describe('Quality review form', () => {
       form: { criteria: { 'progress-1': { rating: 'green', evidence: 'Keep the full observation after reference expiry.' } } } });
     expect(first[3]).toBe('old-reference'); expect(retry[3]).toBe('renewed-reference');
     if (action === 'Save draft') {
-      fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
+      fillCompletionDetails();
+    fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
       await screen.findByText('Completed · Version 1 saved');
       const update = vi.mocked(saveQualityReview).mock.calls[2];
       expect(update[1]).toBe('review-one'); expect(update[0].expectedVersion).toBe(1);
@@ -90,7 +92,7 @@ describe('Quality review form', () => {
     render(<QualityReviewDialog initialLearnerId="1" eventKey="event" reference="signed" onClose={vi.fn()} />);
     await choose();
     await screen.findByRole('radio', { name: 'Green' });
-    expect(qualityContext).toHaveBeenCalledWith('event', 'signed', '1', expect.any(AbortSignal), undefined);
+    expect(qualityContext).toHaveBeenCalledWith('event', 'signed', '', expect.any(AbortSignal), undefined);
     expect(saveQualityReview).not.toHaveBeenCalled();
     expect(screen.getByRole('link', { name: 'Edit form template' })).toHaveAttribute('href', '/curriculum/quality/forms?type=MCM');
     expect(screen.getAllByRole('radio').filter(radio => !['MCM','PR'].includes(radio.getAttribute('aria-label') || '')).every(radio => !(radio as HTMLInputElement).checked)).toBe(true);
@@ -116,11 +118,13 @@ describe('Quality review form', () => {
     render(<QualityReviewDialog initialLearnerId="1" onClose={vi.fn()} />);
     await choose();
     await screen.findByRole('radio', { name: 'Green' });
+    fillCompletionDetails();
     fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
     expect(screen.getByRole('alert')).toHaveTextContent('Choose a rating');
     expect(saveQualityReview).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('radio', { name: 'Green' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Evidence observed and impact on the learner' }), { target: { value: 'Verified source observation.' } });
+    fillCompletionDetails();
     fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
     await screen.findByText('Completed · Version 1 saved');
     expect(screen.getByRole('button', { name: 'Preview PDF' })).toBeEnabled();
@@ -143,6 +147,7 @@ describe('Quality review form', () => {
     expect(deadline).not.toBeRequired();
     fireEvent.change(deadline, { target: { value: dueDate } });
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+    if (status === 'completed') fillCompletionDetails();
     fireEvent.click(screen.getByRole('button', { name: status === 'draft' ? 'Save draft' : 'Complete review' }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
     const saved = onSaved.mock.calls[0][0] as QualityReview;
@@ -271,3 +276,13 @@ describe('Quality review form', () => {
     expect(vi.mocked(saveQualityReview).mock.calls[1][0].form.images.progress).toEqual(['saved-image']);
   });
 });
+
+function fillCompletionDetails() {
+  fireEvent.click(screen.getByRole('button', { name: /^(Learner|Session) and evidence details$/ }));
+  for (const [label, value] of [['Employer', 'Synthetic employer'], ['Programme / standard', 'Synthetic programme'], ['Activity date', '2026-10-20'], ['Start date', '2026-01-01'], ['Planned end date', '2026-12-31']]) {
+    const input = screen.queryByLabelText(label);
+    if (input) fireEvent.change(input, { target: { value } });
+  }
+  const source = screen.getByRole('checkbox', { name: 'Recording' });
+  if (!(source as HTMLInputElement).checked) fireEvent.click(source);
+}

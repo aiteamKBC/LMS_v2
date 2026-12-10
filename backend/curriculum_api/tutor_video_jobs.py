@@ -551,6 +551,13 @@ def transfer_if_required(asset, artifact, source):
         return False
     if source != asset.source_url or source != asset.source_at_start:
         raise VideoImportError('The tutor video source changed before preparation.')
+    from .tutor_video_evidence import prelecture_exclusion
+    reviewed = prelecture_exclusion(asset)
+    if reviewed:
+        asset.status, asset.error = 'processing', ''
+        asset.scope = {**asset.scope, 'tutor_part_exclusion': {
+            'binding':binding(asset),'source_sha256':reviewed['source_sha256'],'published':False}}
+        return True  # Stay retryable until the normal publisher commits the exclusion.
     if not config or config.get('enabled') is not True:
         raise VideoImportError('Tutor video preparation is paused; no original was uploaded.')
     try:
@@ -563,7 +570,7 @@ def transfer_if_required(asset, artifact, source):
         # import pending for the configured scheduler; never fall back to raw.
         asset.status = 'processing'
         return True
-    from .bunny_module_collections import recording_collection
+    from .meetings.infrastructure.bunny_module_collections import recording_collection
     recording_collection(asset, client)
     expected = binding(asset)
     if not sticky:
@@ -586,7 +593,8 @@ def transfer_if_required(asset, artifact, source):
         return True
     receipt = job.scope.get('receipt', {})
     required_visual = asset.scope.get('tutor_render_revision')
-    if required_visual and receipt.get('visual_revision') != required_visual:
+    from .tutor_video_speaker import satisfies_visual_receipt
+    if required_visual and not satisfies_visual_receipt(required_visual, receipt):
         raise VideoImportError('The requested tutor visual revision has not been verified; the current player is retained.')
     media = media_for(asset)
     if (receipt.get('version') != VERSION or receipt.get('binding') != expected
@@ -597,7 +605,7 @@ def transfer_if_required(asset, artifact, source):
         raise VideoImportError('The prepared tutor video receipt could not be verified.')
     asset.video_id = media.video_id
     video = client.video(asset.video_id)
-    from .live_recording_routing import tags_of
+    from .meetings.infrastructure.live_recording_routing import tags_of
     tags = tags_of(video)
     if (video.get('guid') != asset.video_id or video.get('collectionId') != asset.collection_id
             or video.get('status') in (5, 6)
@@ -609,7 +617,7 @@ def transfer_if_required(asset, artifact, source):
     asset.save(update_fields=['scope', 'video_id', 'updated_at'])
     asset.status = 'ready' if video.get('status') == 4 else 'processing'
     if asset.status == 'ready':
-        from .live_recording_migration import verify_live_playback
+        from .meetings.infrastructure.live_recording_migration import verify_live_playback
         verify_live_playback(asset, client)
     return True
 

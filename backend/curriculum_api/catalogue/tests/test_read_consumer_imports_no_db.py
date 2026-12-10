@@ -13,8 +13,13 @@ MANIFEST = json.loads((Path(__file__).parents[2] /
 class ReadConsumerBindingsTests(SimpleTestCase):
     def test_module_bindings_are_the_same_concrete_objects_as_public_exports(self):
         from curriculum_api import views, learning_storage
+        moved_consumers = {
+            'curriculum_api.attendance_membership': 'curriculum_api.attendance.infrastructure.membership_reads',
+            'curriculum_api.review_otjh': 'curriculum_api.review_management.application.otjh_queries',
+        }
         for entry in MANIFEST:
             name = entry['file'].removeprefix('backend/').removesuffix('.py').replace('/', '.')
+            name = moved_consumers.get(name, name)
             module = importlib.import_module(name)
             for binding in entry['bindings']:
                 owner = importlib.import_module(binding['owner'])

@@ -9,8 +9,8 @@ from django.db import connections, transaction
 from django.test import RequestFactory
 
 from curriculum_api.session_archive import archive_series, provision_container
-from curriculum_api.session_component_identity import reconcile_component_links
-from curriculum_api.session_worker_preflight import archive_runtime_preflight
+from curriculum_api.meetings.infrastructure.session_component_identity import reconcile_component_links
+from curriculum_api.meetings.infrastructure.session_worker_preflight import archive_runtime_preflight
 
 
 def sync_post_lecture_feedback(series_id):
@@ -23,6 +23,15 @@ def sync_post_lecture_feedback(series_id):
             'Live Sessions Feedback sync failed for %s: %s',
             series_id, type(feedback_failure).__name__,
         )
+
+
+def sync_unmatched_attendance(series_id):
+    """Email/configuration failures must not change a meeting's sync verdict."""
+    try:
+        from coach_api.unmatched_notifications import sync_series
+        sync_series(series_id)
+    except Exception as failure:
+        logging.getLogger(__name__).warning('Coach attendance notice unavailable (%s).', type(failure).__name__)
 
 
 class Command(BaseCommand):
@@ -45,13 +54,25 @@ class Command(BaseCommand):
         return list(dict.fromkeys(summaries))
 
     def add_arguments(self, parser):
-        parser.add_argument('--limit', type=int, default=10)
+        parser.add_argument('--limit', type=int, default=None,
+                            help='Items per job queue in this pass (default: SESSION_RESULTS_BATCH_SIZE, 10; at most 100).')
         parser.add_argument('--provision-container', action='store_true')
         parser.add_argument('--scheduled', action='store_true', help='Discover files for linked meetings, including runs before their scheduled date.')
         parser.add_argument('--live-session-id', action='append', dest='live_session_ids', default=[],
                             help='Process only this series. May be supplied more than once.')
 
+    MAX_BATCH = 100
+
+    @classmethod
+    def batch_limit(cls, requested):
+        """One fixed batch size for every queue in this pass (V2 step H5)."""
+        from config.batching import batch_size  # here: the no-db tests load this class on its own
+        if requested is None:
+            return batch_size('SESSION_RESULTS_BATCH_SIZE', 10, cls.MAX_BATCH)
+        return max(1, min(int(requested), cls.MAX_BATCH))
+
     def handle(self, *args, **options):
+        options['limit'] = self.batch_limit(options.get('limit'))
         origin = archive_runtime_preflight()
         run_id = uuid.uuid4().hex
         logger = logging.getLogger(__name__)
@@ -88,13 +109,13 @@ class Command(BaseCommand):
                 except Exception as coach_failure:
                     logger.warning('Coaching recording transfers need retry (%s).', type(coach_failure).__name__)
                 try:
-                    from curriculum_api.bunny_module_collections import run_pending_collections
+                    from curriculum_api.meetings.infrastructure.bunny_module_collections import run_pending_collections
                     run_pending_collections(limit=options['limit'])
                 except Exception as collection_failure:
                     logging.getLogger(__name__).warning('Module live collections need retry (%s).',
                                                         type(collection_failure).__name__)
                 try:
-                    from curriculum_api.live_recording_migration import run_pending_migrations
+                    from curriculum_api.meetings.infrastructure.live_recording_migration import run_pending_migrations
                     migrated = run_pending_migrations(limit=options['limit'])
                     if migrated:
                         self.stdout.write(f'Checked {migrated} live recording migrations.')
@@ -146,21 +167,22 @@ class Command(BaseCommand):
                                                   AND pending_artifact.artifact_type IN ('recording','transcript')
                                                   AND coalesce(pending_archive.status,'')<>'ready'
                                             )))))) ''', scope_params)
-        processed, failed = 0, 0
+        processed, failed, waiting = 0, 0, 0
         job_scope = ' AND live_session_id=ANY(%s)' if requested_ids else ''
-        for _ in range(max(1, min(options['limit'], 100))):
+        for _ in range(options['limit']):
             lease = uuid.uuid4().hex
             with transaction.atomic(), connections['default'].cursor() as cursor:
                 cursor.execute('''SELECT live_session_id,force_refresh FROM curriculum.session_result_jobs
                     WHERE ((state IN ('queued','failed') AND next_attempt_at<=now() AND attempts<8)
                        OR (state='running' AND next_attempt_at < now()-interval '2 hours'))''' + job_scope + '''
-                    ORDER BY requested_at FOR UPDATE SKIP LOCKED LIMIT 1''', scope_params)
+                    ORDER BY next_attempt_at,requested_at FOR UPDATE SKIP LOCKED LIMIT 1''', scope_params)
                 row = cursor.fetchone()
                 if not row:
                     break
                 series_id = row[0]
                 cursor.execute("UPDATE curriculum.session_result_jobs SET state='running',started_at=now(),next_attempt_at=now(),lease_id=%s,attempts=attempts+1 WHERE live_session_id=%s", [lease, series_id])
             error = ''
+            pending_recordings = 0
             phase = 'graph_sync'
             logger.info('Session worker claimed series=%s lease=%s run=%s runtime=%s.', series_id, lease, run_id, origin)
             try:
@@ -176,8 +198,12 @@ class Command(BaseCommand):
                 errors = self._sync_error_summary(result)
                 if response.status_code >= 300:
                     errors.append('Teams sync could not complete.')
+                if response.status_code < 300:
+                    sync_unmatched_attendance(series_id)
                 phase = 'archive'
-                errors.extend(archive_series(series_id, lease_id=lease))
+                archive = archive_series(series_id, lease_id=lease)
+                errors.extend(archive)
+                pending_recordings = len(getattr(archive, 'pending_recordings', ()))
                 try:
                     phase = 'component_links'
                     reconcile_component_links(series_id)
@@ -185,13 +211,13 @@ class Command(BaseCommand):
                     logging.getLogger(__name__).warning('Session component link repair failed: %s', type(link_failure).__name__)
                     errors.append('Curriculum recording link repair failed.')
                 error = '; '.join(errors)
-                if not error:
+                if not error and not pending_recordings:
                     phase = 'feedback'
                     sync_post_lecture_feedback(series_id)
                 # Attachment failures retain their own retry without suppressing
                 # recording publication or the existing attendance feedback.
                 phase = 'attachments'
-                from curriculum_api.session_attachment_import import sync_series_attachments
+                from curriculum_api.meetings.infrastructure.session_attachment_import import sync_series_attachments
                 attachment_errors = sync_series_attachments(series_id)
                 if attachment_errors:
                     error = '; '.join([value for value in [error, *attachment_errors] if value])
@@ -201,15 +227,21 @@ class Command(BaseCommand):
                 logger.warning('Session job failed series=%s lease=%s run=%s runtime=%s phase=%s error_type=%s%s.',
                                series_id, lease, run_id, origin, phase, type(failure).__name__, status_label)
                 error = f'Session processing failed during {phase} ({type(failure).__name__}{status_label}). Check worker logs.'
+            waiting_only = bool(pending_recordings and not error)
+            outcome = 'failed' if error else 'queued' if waiting_only else 'complete'
             with connections['default'].cursor() as cursor:
                 cursor.execute('''UPDATE curriculum.session_result_jobs SET state=CASE WHEN requested_at>started_at THEN 'queued' ELSE %s END,finished_at=now(),last_error=%s,
+                    attempts=CASE WHEN %s THEN greatest(attempts-1,0) ELSE attempts END,
                     next_attempt_at=CASE WHEN requested_at>started_at THEN now()
+                        WHEN %s THEN now()+interval '1 minute'
                         ELSE now()+least(interval '6 hours',interval '5 minutes'*power(2,least(attempts,6))) END
-                    WHERE live_session_id=%s AND lease_id=%s''', ['failed' if error else 'complete', error[:1500], series_id, lease])
+                    WHERE live_session_id=%s AND lease_id=%s''',
+                    [outcome, error[:1500], waiting_only, waiting_only, series_id, lease])
             processed += 1
             failed += bool(error)
+            waiting += waiting_only
             logger.info('Session worker finished series=%s lease=%s run=%s runtime=%s outcome=%s.',
-                        series_id, lease, run_id, origin, 'failed' if error else 'complete')
+                        series_id, lease, run_id, origin, outcome)
         # Captions may arrive after a recording is ready, including older lectures
         # whose normal Graph discovery is no longer due on this pass.
         try:
@@ -219,6 +251,8 @@ class Command(BaseCommand):
             logging.getLogger(__name__).warning('Pending caption check is unavailable (%s); existing session jobs are unchanged.',
                                                 type(caption_failure).__name__)
         self.stdout.write(f'Processed {processed} session jobs; {failed} need retry.')
+        if waiting:
+            self.stdout.write(f'{waiting} sessions are waiting for recording processing.')
         if options['scheduled']:
             # Same serving/scheduler worker, same service as the manual button.
             # Role failures have their own visible status and never requeue or

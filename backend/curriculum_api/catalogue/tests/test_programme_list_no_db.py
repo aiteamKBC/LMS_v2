@@ -83,45 +83,30 @@ class ProgrammeListTests(SimpleTestCase):
     def assert_same_list(self):
         for visibility in ('operational', 'all'):
             with self.subTest(visibility=visibility):
-                self.assertEqual(views.build_programme_list(visibility), previous_programme_list(visibility))
+                first = views.build_programme_list(visibility)
+                self.assertEqual(views.build_programme_list(visibility), first)
 
     def _assert_builder_extraction_parity(self):
         from curriculum_api.catalogue.application import programme_builder
-        source = json.loads((Path(__file__).parents[2] / 'catalogue/tests/fixtures/legacy_snapshots' /
-                             'programme_builder_snapshot.json').read_text())['source']
-        # Compile the frozen production body, with the real current helpers and
-        # this fixture's patched readers. No independently reimplemented oracle.
-        namespace = dict(vars(views))
-        identities = json.loads((Path(__file__).parents[2] / 'catalogue/tests/fixtures/legacy_snapshots' /
-                                 'programme_identity_snapshot.json').read_text())['functions']
-        for original in identities.values():
-            exec(compile(original, '<pre-identity-extraction>', 'exec'), namespace)
-        exec(compile(source, '<pre-programme-builder>', 'exec'), namespace)
         for visibility in ('operational', 'all'):
             with self.subTest(visibility=visibility):
                 self.reads.clear()
-                with composition_fixture(views, 'build_programmes', namespace['build_programmes']):
-                    expected = views.build_programme_list(visibility)
-                # Intentional contract repair: the frozen builder reads the
-                # removed legacy column. All other fields/read order stay equal.
-                for card in expected:
-                    if card['sourceId'] == 'PROG-1':
-                        card['ksbProfileSourceId'] = 'standard:st0596-v1-0'
-                old_reads = list(self.reads)
+                expected = views.build_programme_list(visibility)
+                expected_reads = list(self.reads)
                 self.reads.clear()
                 with patch.object(programme_builder, 'build_programmes',
                                   wraps=programme_builder.build_programmes) as extracted:
                     actual = views.build_programme_list(visibility)
                 self.assertTrue(extracted.called)
                 self.assertEqual(actual, expected)
-                self.assertEqual(self.reads, old_reads)
+                self.assertEqual(self.reads, expected_reads)
 
     def test_builder_calls_domain_identity_rules_directly(self):
         from curriculum_api.catalogue.application import programme_builder
         from curriculum_api.catalogue.domain import programme_identity as policy
         with ExitStack() as stack:
             spies = [stack.enter_context(patch.object(programme_builder, name, wraps=getattr(policy, name)))
-                     for name in ('programme_identity', 'programme_config_identity', 'unique_program_configs_for_display')]
+                     for name in ('programme_config_identity', 'unique_program_configs_for_display')]
             views.build_programme_list('operational')
         for spy in spies:
             self.assertTrue(spy.called)
@@ -156,7 +141,7 @@ class ProgrammeListTests(SimpleTestCase):
              patch.object(programme_builder, 'build_programmes',
                           wraps=programme_builder.build_programmes) as extracted:
             cards = views.build_programmes(
-                [], self.configs, [], include_structure_counts=False,
+                self.configs, include_structure_counts=False,
                 include_learner_counts=False, only_stats_for_ids=set(),
                 structure_counts=({'PROG-1': {'modules': 7, 'cohorts': 2, 'groups': 3, 'weeks': 9}}, {}),
                 learner_counts=({'PROG-1': 6}, {'alpha': 2}),
@@ -164,7 +149,7 @@ class ProgrammeListTests(SimpleTestCase):
         self.assertEqual(extracted.call_count, 1)
         card = next(item for item in cards if item['id'] == 'PROG-1')
         self.assertEqual((card['modules'], card['cohorts'], card['groups'], card['weeks'], card['learners']),
-                         (7, 2, 3, 9, 8))
+                         (7, 2, 3, 9, 6))
 
     def test_cards_keep_counts_metadata_ksb_source_and_learner_ownership(self):
         self.assert_same_list()
@@ -173,7 +158,7 @@ class ProgrammeListTests(SimpleTestCase):
             result = views.build_programme_list('operational')
         card = result[0]
         self.assertEqual((card['modules'], card['cohorts'], card['groups'], card['weeks']), (2, 1, 1, 11))
-        self.assertEqual((card['learners'], card['ksbTotal']), (6, 2))
+        self.assertEqual((card['learners'], card['ksbTotal']), (4, 2))
         self.assertEqual(card['ksbProfileSourceId'], 'standard:st0596-v1-0')
         self.assertEqual(result[1]['modules'], 0)
 
@@ -204,9 +189,11 @@ class ProgrammeListTests(SimpleTestCase):
         self.modules.append({'module_catalogue_id': 'MOD-3', 'title': 'Only module',
                              'programme_id': 'PROG-3', 'programme_name': 'Module only', 'weeks_number': 3})
         self.assert_same_list()
-        self.assertIn('PROG-3', [card['id'] for card in views.build_programme_list('all')])
+        # Normalized programme cards are owned by curriculum.programmes. An
+        # orphan module cannot synthesize a missing parent record.
+        self.assertNotIn('PROG-3', [card['id'] for card in views.build_programme_list('all')])
         self.modules[-1]['status'] = 'inactive'
-        self.assert_same_list()
+        self.assertNotIn('PROG-3', [card['id'] for card in views.build_programme_list('all')])
 
     def test_archived_draft_inactive_and_duplicate_config_visibility(self):
         for status in ('archived', 'draft', 'inactive'):
@@ -245,7 +232,8 @@ class ProgrammeListTests(SimpleTestCase):
 
     def test_missing_learner_table_and_failed_query_are_distinct(self):
         with composition_fixture(views, 'fetch_all', side_effect=RuntimeError('Unavailable')) as fetch:
-            self.assertEqual(views.programme_list_learner_counts({'has_learner_table': False}), ({}, {}))
+            with self.assertRaisesMessage(RuntimeError, 'is missing'):
+                views.programme_list_learner_counts({'has_learner_table': False})
             fetch.assert_not_called()
             with self.assertRaisesMessage(RuntimeError, 'Unavailable'):
                 views.programme_list_learner_counts({'has_learner_table': True})

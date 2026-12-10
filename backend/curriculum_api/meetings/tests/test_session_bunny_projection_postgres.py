@@ -117,7 +117,7 @@ class SessionBunnyProjectionTests(TestCase):
         azure.assert_not_called()
 
     def test_watch_credit_reads_the_actual_lecture_date_before_using_archive_readiness(self):
-        from curriculum_api import recording_views
+        from curriculum_api.meetings.api import recording_views
         self.archive('original/recording.mp4')
         with connection.cursor() as cursor:
             cursor.execute("UPDATE curriculum.live_session_artifacts SET metadata='{}'::jsonb WHERE id='BUNNY-A'")

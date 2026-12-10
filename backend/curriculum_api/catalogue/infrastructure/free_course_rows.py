@@ -85,7 +85,7 @@ def _select(table, *, columns=None, clauses=(), params=(), order_by=()):
 
     schema_gate.require_tables(table)
     sql = (
-        f"select {', '.join(_quote_ident(column) for column in selected)} "
+        f"select {_select_list(table, selected)} "
         f"from {_table_name(table)}"
     )
     if table in (FREE_COURSE_WEEKS_TABLE, FREE_COMPONENTS_TABLE):
@@ -97,6 +97,35 @@ def _select(table, *, columns=None, clauses=(), params=(), order_by=()):
     with connection.cursor() as cursor:
         cursor.execute(sql, list(params))
         return _rows(cursor)
+
+
+def linked_settings_sql(table_ref):
+    """settings_json with linkedQuizId taken from the typed placement table.
+
+    curriculum.quiz_free_component_links is the source of truth for which quiz
+    a Free Course component carries; the JSON key is kept for compatibility
+    only. An active placement sets the key, no active placement removes it, and
+    non-object settings pass through unchanged so integrity checks still see them.
+    """
+    return (
+        "(select case when jsonb_typeof(v.s) is distinct from 'object' then v.s "
+        "when l.quiz_id is null then v.s - 'linkedQuizId' "
+        "else jsonb_set(v.s, '{linkedQuizId}', to_jsonb(l.quiz_id::text)) end "
+        f"from (select {table_ref}.\"settings_json\" as s) v "
+        "left join curriculum.quiz_free_component_links l "
+        f"on l.component_id = {table_ref}.\"id\" and l.unlinked_at is null)"
+    )
+
+
+def _select_list(table, columns):
+    parts = []
+    for column in columns:
+        if (table == FREE_COMPONENTS_TABLE and column == "settings_json"
+                and connection.vendor == "postgresql"):
+            parts.append(f'{linked_settings_sql(_table_name(table))} as "settings_json"')
+        else:
+            parts.append(_quote_ident(column))
+    return ", ".join(parts)
 
 
 def _in_filter(column, values):
@@ -198,6 +227,7 @@ def fetch_many(reads):
     if not reads:
         return []
     queries = []
+    projections = []
     for table, where_sql, params, order_sql, columns in reads:
         if table not in TABLE_COLUMNS:
             raise ValueError(f"Unsupported Free Course table: {table}")
@@ -206,7 +236,13 @@ def fetch_many(reads):
         unknown = (set(selected) | set(ordering)) - set(TABLE_COLUMNS[table])
         if unknown:
             raise ValueError(f"Unsupported columns for {table}: {', '.join(sorted(unknown))}")
-        query = f"select {', '.join(_quote_ident(column) for column in selected)} from {_table_name(table)}"
+        derive_course_hours = table == FREE_COURSES_TABLE and "total_otjh" in selected
+        stored = (tuple(column for column in selected if column not in DERIVED_COURSE_COLUMNS)
+                  if derive_course_hours else selected)
+        hidden_course_id = derive_course_hours and "id" not in stored
+        if hidden_course_id:
+            stored = ("id", *stored)
+        query = f"select {_select_list(table, stored)} from {_table_name(table)}"
         clauses = [f"({where_sql})"] if where_sql else []
         if table in (FREE_COURSE_WEEKS_TABLE, FREE_COMPONENTS_TABLE):
             clauses.append('"deleted_at" is null')
@@ -215,6 +251,7 @@ def fetch_many(reads):
         if ordering:
             query += " order by " + ", ".join(_quote_ident(column) for column in ordering)
         queries.append((query, list(params or [])))
+        projections.append((table, derive_course_hours, hidden_course_id))
     schema_gate.require_tables(*(dict.fromkeys(read[0] for read in reads)))
     batched = (len(reads) > 1 and connection.vendor == "postgresql"
                and os.environ.get('CURRICULUM_BATCHED_READS', 'true').lower() not in {'false', '0', 'no'})
@@ -233,4 +270,18 @@ def fetch_many(reads):
                 results.append(_rows(cursor))
     if len(results) != len(reads):
         raise DatabaseError(f"Canonical Free Course reads returned {len(results)} results for {len(reads)} reads.")
+    course_ids = {
+        str(row["id"])
+        for index, (table, derive_course_hours, _hidden_id) in enumerate(projections)
+        if table == FREE_COURSES_TABLE and derive_course_hours
+        for row in results[index]
+    }
+    hours = _course_week_hours(sorted(course_ids))
+    for index, (table, derive_course_hours, hidden_course_id) in enumerate(projections):
+        if table != FREE_COURSES_TABLE or not derive_course_hours:
+            continue
+        for row in results[index]:
+            row["total_otjh"] = hours.get(str(row["id"]), 0)
+            if hidden_course_id:
+                row.pop("id", None)
     return results

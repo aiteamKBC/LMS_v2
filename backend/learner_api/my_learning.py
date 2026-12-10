@@ -37,6 +37,7 @@ from .learning_plan import (
 from .progress_rules import progress_counts_as_achieved
 from .activity_requirements import has_required_hours
 from .legacy_planned_hours import is_imported_module, planned_hours
+from .planned_module_metadata import with_legacy_targets
 from .projection_performance import projection_stage, local_catalogue_trace
 
 # Created_users stores placement ids only. The programme/cohort/group names are
@@ -140,13 +141,15 @@ def legacy_free_course_source_refs(cur, candidate_refs):
     return {str(row[0]) for row in cur.fetchall()}
 
 
-def free_course_exclusions(cur, identity_candidates, legacy_source_candidates):
+def free_course_exclusions(cur, learner_id, identity_candidates, legacy_source_candidates):
     """Resolve every Free Course representation in one canonical read.
 
     The initial catalogue previously made three separate database round trips:
     one for plan identities, then two more after loading historical courses.
     Keep the same fail-open identity and stable MBA-lineage rules, but evaluate
-    both candidate populations in one set-based statement.
+    both candidate populations in one set-based statement. A migrated Old LMS
+    row is excluded only when its verified module lineage reaches an active Free
+    Course that is actually assigned to this canonical learner.
     """
     identities = list(dict.fromkeys(
         str(value) for value in identity_candidates if value
@@ -173,9 +176,17 @@ def free_course_exclusions(cur, identity_candidates, legacy_source_candidates):
             WHERE module.module_catalogue_id IS NULL
         ),
         requested_source(source_course_ref) AS (SELECT unnest(%s::text[])),
-        verified_lineage AS (
-            SELECT requested_source.source_course_ref,legacy.module_id,
-                course.id AS free_course_id
+        requested_learner(learner_id) AS (SELECT %s::bigint),
+        source_lineage AS (
+            SELECT requested_source.source_course_ref,
+                source_course.id AS source_course_id,
+                source_course.mapping_status,
+                legacy.module_id,
+                coalesce(
+                    nullif(source_course.curriculum_module_ref,''),
+                    nullif(source_course.source_payload #>>
+                        '{curriculum_removal_snapshot,curriculum_module_ref}','')
+                ) AS verified_module_id
             FROM requested_source
             JOIN curriculum.source_courses source_course
               ON source_course.source_course_ref=requested_source.source_course_ref
@@ -183,35 +194,150 @@ def free_course_exclusions(cur, identity_candidates, legacy_source_candidates):
              AND source_course.deleted_at IS NULL
             JOIN "MBA".course_curriculum legacy
               ON legacy.course_id::text=requested_source.source_course_ref
+            WHERE source_course.mapping_method IN
+                ('mapped_activity_consensus','exact_legacy_module_source_id')
+        ),
+        unambiguous_source_lineage AS (
+            SELECT source_course_ref,
+                min(source_course_id) AS source_course_id,
+                min(mapping_status) AS mapping_status,
+                min(module_id) AS module_id,
+                min(verified_module_id) AS verified_module_id
+            FROM source_lineage
+            GROUP BY source_course_ref
+            HAVING count(DISTINCT source_course_id)=1
+               AND count(DISTINCT module_id)=1
+               AND count(DISTINCT coalesce(verified_module_id,''))=1
+        ),
+        verified_retired_lineage AS (
+            SELECT lineage.source_course_ref,lineage.module_id,
+                course.id AS free_course_id
+            FROM unambiguous_source_lineage lineage
             JOIN curriculum.free_courses course
               ON course.id IN (
-                'FREECOURSE-MM-' || legacy.module_id,
-                'FREECOURSE-MBA-' || legacy.module_id
+                'FREECOURSE-MM-' || lineage.module_id,
+                'FREECOURSE-MBA-' || lineage.module_id
               )
+            JOIN "Learner".learner_free_courses assignment
+              ON assignment.free_course_ref=course.id
+            JOIN requested_learner
+              ON requested_learner.learner_id=assignment.learner_id
             LEFT JOIN curriculum.modules recorded_module
-              ON recorded_module.module_catalogue_id=source_course.curriculum_module_ref
+              ON recorded_module.module_catalogue_id=lineage.verified_module_id
             LEFT JOIN curriculum.modules imported_module
-              ON imported_module.module_catalogue_id=legacy.module_id
+              ON imported_module.module_catalogue_id=lineage.module_id
             LEFT JOIN curriculum.modules canonical_module
               ON canonical_module.module_catalogue_id=course.id
-            WHERE source_course.mapping_status='retired'
-              AND source_course.mapping_method IN
-                ('mapped_activity_consensus','exact_legacy_module_source_id')
+            WHERE lineage.mapping_status='retired'
+              AND lower(coalesce(course.status,'')) NOT IN ('inactive','archived')
               AND recorded_module.module_catalogue_id IS NULL
               AND imported_module.module_catalogue_id IS NULL
               AND canonical_module.module_catalogue_id IS NULL
         ),
-        safe_source_refs AS (
+        safe_retired_refs AS (
             SELECT source_course_ref
-            FROM verified_lineage
+            FROM verified_retired_lineage
             GROUP BY source_course_ref
             HAVING count(DISTINCT module_id)=1
                AND count(DISTINCT free_course_id)=1
+        ),
+        verified_assigned_migrations AS (
+            SELECT lineage.source_course_ref,lineage.module_id,
+                course.id AS free_course_id
+            FROM unambiguous_source_lineage lineage
+            JOIN requested_learner ON TRUE
+            JOIN "Learner".learner_free_courses assignment
+              ON requested_learner.learner_id=assignment.learner_id
+            JOIN curriculum.free_courses course
+              ON course.id=assignment.free_course_ref
+            LEFT JOIN curriculum.modules recorded_module
+              ON recorded_module.module_catalogue_id=lineage.verified_module_id
+            LEFT JOIN curriculum.modules imported_module
+              ON imported_module.module_catalogue_id=lineage.module_id
+            LEFT JOIN curriculum.modules canonical_module
+              ON canonical_module.module_catalogue_id=course.id
+            WHERE lineage.verified_module_id=lineage.module_id
+              AND lineage.mapping_status IN ('matched','retired')
+              AND lower(coalesce(course.status,'')) NOT IN ('inactive','archived')
+              AND recorded_module.module_catalogue_id IS NULL
+              AND imported_module.module_catalogue_id IS NULL
+              AND canonical_module.module_catalogue_id IS NULL
+              AND (
+                EXISTS (
+                    SELECT 1
+                    FROM curriculum.free_course_weeks free_week
+                    JOIN curriculum.free_programme_components free_component
+                      ON free_component.free_module_id=free_week.id
+                     AND free_component.deleted_at IS NULL
+                    WHERE free_week.course_id=course.id
+                      AND free_week.deleted_at IS NULL
+                      AND free_component.settings_json #>>
+                        '{lmsMigrationLineage,kind}'='module_to_free_course'
+                      AND free_component.settings_json #>>
+                        '{lmsMigrationLineage,moduleCatalogueId}'=lineage.module_id
+                )
+                OR (
+                    right(course.id,length(lineage.module_id))=lineage.module_id
+                    AND EXISTS (
+                        SELECT 1
+                        FROM curriculum.source_activities source_activity
+                        JOIN curriculum.free_course_weeks free_week
+                          ON free_week.course_id=course.id
+                         AND free_week.deleted_at IS NULL
+                        JOIN curriculum.free_programme_components free_component
+                          ON free_component.free_module_id=free_week.id
+                         AND free_component.deleted_at IS NULL
+                         AND right(free_component.id,length(
+                            source_activity.source_payload #>>
+                              '{curriculum_removal_snapshot,curriculum_component_ref}'
+                         ))=source_activity.source_payload #>>
+                              '{curriculum_removal_snapshot,curriculum_component_ref}'
+                        WHERE source_activity.source_course_id=lineage.source_course_id
+                          AND source_activity.deleted_at IS NULL
+                          AND nullif(source_activity.source_payload #>>
+                            '{curriculum_removal_snapshot,curriculum_component_ref}','') IS NOT NULL
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM curriculum.source_activities source_activity
+                        WHERE source_activity.source_course_id=lineage.source_course_id
+                          AND source_activity.deleted_at IS NULL
+                          AND nullif(source_activity.source_payload #>>
+                            '{curriculum_removal_snapshot,curriculum_component_ref}','') IS NOT NULL
+                          AND NOT EXISTS (
+                            SELECT 1
+                            FROM curriculum.free_course_weeks free_week
+                            JOIN curriculum.free_programme_components free_component
+                              ON free_component.free_module_id=free_week.id
+                             AND free_component.deleted_at IS NULL
+                            WHERE free_week.course_id=course.id
+                              AND free_week.deleted_at IS NULL
+                              AND right(free_component.id,length(
+                                source_activity.source_payload #>>
+                                  '{curriculum_removal_snapshot,curriculum_component_ref}'
+                              ))=source_activity.source_payload #>>
+                                  '{curriculum_removal_snapshot,curriculum_component_ref}'
+                          )
+                    )
+                )
+              )
+        ),
+        safe_assigned_migration_refs AS (
+            SELECT source_course_ref
+            FROM verified_assigned_migrations
+            GROUP BY source_course_ref
+            HAVING count(DISTINCT module_id)=1
+               AND count(DISTINCT free_course_id)=1
+        ),
+        safe_source_refs AS (
+            SELECT source_course_ref FROM safe_retired_refs
+            UNION
+            SELECT source_course_ref FROM safe_assigned_migration_refs
         )
         SELECT 'identity',id FROM safe_identities
         UNION ALL
         SELECT 'source',source_course_ref FROM safe_source_refs
-        ORDER BY 1,2''', [identities, source_refs])
+        ORDER BY 1,2''', [identities, source_refs, learner_id])
     excluded_identities, excluded_sources = set(), set()
     for kind, value in cur.fetchall():
         target = excluded_identities if kind == 'identity' else excluded_sources
@@ -286,7 +412,8 @@ def catalogue_module_rows(cur, ids, *, identity_metadata):
         m.programme_id,coalesce(programme_names.name,'') AS programme_name,
         coalesce(cohort_names.name,'') AS cohort_name,
         coalesce(group_names.name,'') AS group_name,
-        {module_expected_otjh_sql('m')} AS total_otjh,m.sessions_number,m.source_type,m.source_id,
+        {module_expected_otjh_sql('m')} AS total_otjh,
+        {module_expected_otjh_sql('m')} AS authored_total_otjh,m.sessions_number,m.source_type,m.source_id,
         (SELECT COUNT(*) FROM curriculum.weeks w WHERE w.module_catalogue_id=m.module_catalogue_id AND {visible_week_sql('w')}) AS weeks_number,
         m.session_week_day,m.session_start_time,m.session_end_time,m.cohort_id,
         to_jsonb(m)->'session_overrides' AS session_overrides,
@@ -747,6 +874,7 @@ def load_context(source, owner, subject_id=None, *, purpose='catalogue', records
             else:
                 free_course_ids, legacy_free_course_refs = free_course_exclusions(
                     cur,
+                    owner['id'],
                     [*candidate_ids, *legacy_candidates],
                     legacy_source_candidates,
                 )
@@ -898,11 +1026,18 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_onl
                 if str(c.get('componentId')) in visible_ids] for bucket in ('components', 'retiredQuizComponents')}}
         with projection_stage('card_ksbs'):
             ksb_mappings = read_card_ksb_mappings(owner, mapping_native, metadata['record_ids'])
+            if card_metrics_only:
+                from .my_learning_ksbs import read_catalogue_ksb_mappings
+                # Employer percentages include unstarted imported assignments.
+                # Preserve recorded mappings (including explicitly empty ones)
+                # and the ordinary learner catalogue's existing contract.
+                ksb_mappings = {**read_catalogue_ksb_mappings(owner, definitions), **ksb_mappings}
     with projection_stage('card_aggregation'):
         cards, summary = assemble_cards(native, metadata['current_subjects'], courses, definitions, done, started, hours, metadata, records, modules, credits,
                                        show_current_replacements=True, ksb_mappings=ksb_mappings)
+        planned_modules = with_legacy_targets(cards, modules)
         for card in cards:
-            module = modules.get(card.get('moduleId') or card['id'].removeprefix('current:')) or {}
+            module = planned_modules.get(card.get('moduleId') or card['id'].removeprefix('current:')) or {}
             if is_imported_module(card['id'], module):
                 card['plannedHours'] = planned_hours(card['id'], module, owner)
                 if card.get('planModule') is not None:
@@ -915,9 +1050,10 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_onl
                 card['id'][8:] if card['id'].startswith('current:') else None)) not in free_ids]
             summary = card_totals(cards)
     if card_metrics_only:
-        # Employer observers need the exact learner card points and hours,
+        # Employer observers need the exact learner card activities, points and hours,
         # without covers, upcoming navigation or programme-wide hour reads.
-        return {'modules': [{key: card.get(key) for key in ('id', 'moduleId', 'ksbProgress', 'actualHours', 'plannedHours', 'planModule')
+        return {'modules': [{key: card.get(key) for key in ('id', 'moduleId', 'activityCount', 'completedActivityCount', 'progress',
+                                                         'ksbProgress', 'actualHours', 'plannedHours', 'planModule')
                              if key != 'plannedHours' or key in card}
                             for card in cards]}
     if upcoming_only:
@@ -1146,6 +1282,11 @@ def read_module(source, kind, owner, subject_id):
     with connections['enrolment'].cursor() as cur:
         modules=module_rows(cur,scope_ids,rich_id=mid) if scope_ids else {}
         sessions=plan_sessions(cur,str(source.email or '').strip().casefold(),scope_ids) if scope_ids else []
+    if subject_id.startswith('legacy:') and mid and mid not in modules:
+        targets = with_legacy_targets([{'id': subject_id, 'moduleId': mid}], modules)
+        if mid in targets:
+            from .training_plan_dashboard import plan_module
+            modules[mid] = plan_module({**targets[mid], 'title': owned[subject_id]['source_course_title']})
     if mid in modules:
         modules[mid] = {**modules[mid], 'total_otjh': planned_hours(subject_id, modules[mid], owner)}
     visible_refs = {subject_id, *(f'current:{value}' for value in scope_ids), *(f'legacy:{value}' for value in course_refs)}

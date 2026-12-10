@@ -31,6 +31,15 @@ class SessionPlanContracts(unittest.TestCase):
         for name, entry in SNAPSHOT.items():
             old = ast.parse(entry['source']).body[0]
             new = function(ROOT.parent.parent.joinpath(*entry['module'].split('.')).with_suffix('.py'), name)
+            if name == 'build_module_session_plan':
+                self.assertIsInstance(old.body[-1], ast.Return)
+                self.assertIsInstance(old.body[-1].value, ast.Dict)
+                result = old.body[-1].value
+                old.body[-1:] = ast.parse(
+                    'from curriculum_api.live_holiday_policy import with_closed_weeks\n'
+                    'return with_closed_weeks({}, holidays_by_date, start, first_weekday=first_weekday)'
+                ).body
+                old.body[-1].value.args[0] = result
             if name == 'module_delivery_session_plan':
                 for before, after in zip(old.body, new.body):
                     if isinstance(before, ast.If) and isinstance(before.body[0], ast.ImportFrom):
@@ -77,7 +86,10 @@ class SessionPlanContracts(unittest.TestCase):
                 if isinstance(node, ast.Import):
                     self.assertTrue(all(n.name in {'re', 'json'} for n in node.names))
                 if isinstance(node, ast.ImportFrom):
-                    self.assertEqual(node.module, 'datetime')
+                    if node.module == 'curriculum_api.live_holiday_policy':
+                        self.assertEqual([(a.name, a.asname) for a in node.names], [('with_closed_weeks', None)])
+                    else:
+                        self.assertEqual(node.module, 'datetime')
             importlib.import_module(module)
         for forbidden in ('django', 'requests', 'curriculum_api.views', 'curriculum_api.country_calendars'):
             self.assertNotIn(forbidden, sys.modules)

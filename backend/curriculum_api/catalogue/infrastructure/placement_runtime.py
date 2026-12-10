@@ -3,7 +3,7 @@
 Existing algorithms and call contracts are preserved; dependencies have explicit owners.
 No import of the legacy views module.
 """
-from curriculum_api import group_coaches
+from curriculum_api.catalogue.infrastructure import group_coaches
 from curriculum_api.catalogue.domain.archive_policy import programme_deleted_row
 from curriculum_api.catalogue.domain.programme_values import is_archived_program_config
 from curriculum_api.catalogue.domain.programme_values import preferred_program_config_by_name
@@ -123,7 +123,7 @@ def profile_module_summary(module):
     return query(module, module_in_progress=module_in_progress)
 
 
-def assigned_modules_for_staff(name, role, modules, stored_ids=None, stored_group_ids=None):
+def assigned_modules_for_staff(name, role, modules, stored_ids=None, stored_group_ids=None, *, email=''):
     from curriculum_api.catalogue.application.staff_profiles import assigned_modules_for_staff as query
     return query(
         name,
@@ -131,6 +131,7 @@ def assigned_modules_for_staff(name, role, modules, stored_ids=None, stored_grou
         modules,
         stored_ids,
         stored_group_ids,
+        email=email,
         profile_module_summary=profile_module_summary,
     )
 

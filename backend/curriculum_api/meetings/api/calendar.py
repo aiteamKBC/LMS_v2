@@ -301,7 +301,8 @@ def curriculum_live_session_occurrences(
     try:
         ensure_live_session_tracking_tables()
     except (Exception, AssertionError):
-        return JsonResponse({'series': [], 'occurrences': []})
+        logger.warning('Session status storage is unavailable.', exc_info=True)
+        return JsonResponse({'error': 'Session status could not be loaded. Please retry.'}, status=503)
 
     module_ids = [
         clean_str(item)
@@ -343,7 +344,7 @@ def curriculum_live_session_occurrences(
         )
     except (Exception, AssertionError):
         logger.warning('Could not read live-session series.', exc_info=True)
-        return JsonResponse({'series': [], 'occurrences': []})
+        return JsonResponse({'error': 'Session status could not be loaded. Please retry.'}, status=503)
 
     module_by_session = {}
     series_payload = []
@@ -371,7 +372,7 @@ def curriculum_live_session_occurrences(
             )
         except (Exception, AssertionError):
             logger.warning('Could not read live-session occurrences.', exc_info=True)
-            occurrence_rows = []
+            return JsonResponse({'error': 'Session status could not be loaded. Please retry.'}, status=503)
         iso_value = utc_iso_value
         for row in occurrence_rows:
             live_session_id = clean_str(row.get('live_session_id'))
@@ -380,7 +381,7 @@ def curriculum_live_session_occurrences(
                 'liveSessionId': live_session_id,
                 'moduleCatalogueId': module_by_session.get(live_session_id, ''),
                 'sessionNumber': parse_int(row.get('session_number'), 0),
-                'status': clean_str(row.get('status')) or 'scheduled',
+                'status': clean_str(row.get('status')) or 'unavailable',
                 'scheduledStart': iso_value(row.get('scheduled_start')),
                 'scheduledEnd': iso_value(row.get('scheduled_end')),
                 'actualStart': iso_value(row.get('actual_start')),

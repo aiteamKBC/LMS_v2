@@ -10,7 +10,7 @@ from curriculum_api.models import (
     INACTIVE_STATUSES, LiveSession, LiveSessionLearnerAttendance,
     LiveSessionOccurrence, ModuleAuthoringModule,
 )
-from curriculum_api.parallel_attendance_register import saved_parallel_links
+from curriculum_api.attendance.application.parallel_attendance_register import saved_parallel_links
 from curriculum_api.session_results_policy import instant
 
 

@@ -12,6 +12,7 @@ import { isOwnLearnerRecord } from '@/api/auth';
 import { useLearnerNavGate } from '@/hooks/useLearnerNavGate';
 import { getRememberedLearner } from '@/hooks/useMyLearner';
 import { ArrowLeft } from 'lucide-react';
+import { guardUnsavedWork } from '@/lib/unsavedWork';
 import design from './WorkspaceDesign.module.css';
 import './WorkspaceBreadcrumbs.css';
 import './CoachResponsive.css';
@@ -29,6 +30,8 @@ interface WorkspaceShellProps {
   /** Optional page-specific actions rendered inside the shared header. */
   headerExtras?: ReactNode;
   notifications?: HeaderNotification[];
+  notificationsLoading?: boolean;
+  notificationsError?: string;
   onNotificationClick?: (notification: HeaderNotification) => void;
   userName?: string;
   userRole?: string;
@@ -155,6 +158,8 @@ export function WorkspaceShell({
   pageSubtitle,
   headerExtras,
   notifications,
+  notificationsLoading,
+  notificationsError,
   onNotificationClick,
   userName,
   userRole,
@@ -374,11 +379,17 @@ export function WorkspaceShell({
   const hasPreviousEntry = typeof window.history.state?.idx === 'number' && window.history.state.idx > 0;
   const canGoBack = hasPreviousEntry || fallbackRoute !== `${location.pathname}${location.search}${location.hash}`;
   const handleReturnToPreviousWindow = () => {
-    if (hasPreviousEntry) {
-      navigate(-1);
-      return;
-    }
-    navigate(fallbackRoute, { replace: true });
+    const leave = () => {
+      if (hasPreviousEntry) {
+        navigate(-1);
+        return;
+      }
+      navigate(fallbackRoute, { replace: true });
+    };
+    // A page still holding unsaved work asks the user first and performs this
+    // same navigation once they answer.
+    if (guardUnsavedWork(leave)) return;
+    leave();
   };
 
   return (
@@ -418,6 +429,8 @@ export function WorkspaceShell({
             pageSubtitle={pageSubtitle}
             headerExtras={headerExtras}
             notifications={notifications}
+            notificationsLoading={notificationsLoading}
+            notificationsError={notificationsError}
             onNotificationClick={onNotificationClick}
             onOpenSearch={() => setSearchOpen(true)}
             userName={displayName}

@@ -61,6 +61,7 @@ class MyLearningAggregateTests(SimpleTestCase):
         owner = {'name': 'Synthetic learner'}
         with patch.object(learning, 'load_context', return_value=context), \
              patch.object(learning, 'assemble_cards', return_value=(cards, {})), \
+             patch.object(learning, 'with_legacy_targets', return_value={}), \
              patch.object(my_learning_ksbs, 'read_card_ksb_mappings', return_value={}), \
              patch.object(my_learning_activity, 'card_teaching_activity', return_value={}), \
              patch.object(learning, 'journal_enabled', return_value=True), \
@@ -189,31 +190,76 @@ class MyLearningAggregateTests(SimpleTestCase):
             ('identity', 'FREE-1'),
             ('identity', 'FREEWEEK-1'),
             ('source', '120291'),
+            ('source', '101477'),
         ]
 
         identities, source_refs = learning.free_course_exclusions(
             cur,
+            407,
             ['PROGRAMME-1', 'FREE-1', 'FREEWEEK-1', 'FREE-1'],
-            ['120291', 'programme-course', '120291'],
+            ['120291', '101477', 'programme-course', '120291'],
         )
 
         self.assertEqual(identities, {'FREE-1', 'FREEWEEK-1'})
-        self.assertEqual(source_refs, {'120291'})
+        self.assertEqual(source_refs, {'120291', '101477'})
         self.assertEqual(cur.execute.call_count, 1)
         sql, params = cur.execute.call_args.args
         self.assertIn('curriculum.free_courses', sql)
         self.assertIn('curriculum.free_course_weeks', sql)
         self.assertIn('JOIN "MBA".course_curriculum', sql)
-        self.assertIn("'FREECOURSE-MBA-' || legacy.module_id", sql)
+        self.assertIn("'FREECOURSE-MBA-' || lineage.module_id", sql)
         self.assertIn('LEFT JOIN curriculum.modules module', sql)
         self.assertIn('count(DISTINCT free_course_id)=1', sql)
+        self.assertIn('JOIN "Learner".learner_free_courses assignment', sql)
+        self.assertIn('requested_learner.learner_id=assignment.learner_id', sql)
+        self.assertIn("{curriculum_removal_snapshot,curriculum_module_ref}", sql)
+        self.assertIn("lmsMigrationLineage", sql)
+        self.assertIn('curriculum.source_activities', sql)
+        self.assertIn('curriculum.free_programme_components', sql)
         self.assertNotIn('curriculum.weeks', sql)
         self.assertNotIn('legacy_copied_from_week_id', sql)
         self.assertNotIn('title', sql.lower())
         self.assertEqual(params, [
             ['PROGRAMME-1', 'FREE-1', 'FREEWEEK-1'],
-            ['120291', 'programme-course'],
+            ['120291', '101477', 'programme-course'],
+            407,
         ])
+
+    def test_unassigned_or_unmigrated_old_lms_courses_remain_visible(self):
+        courses = [
+            {'source_course_ref': '101477', 'source_course_title': 'Moved but not assigned'},
+            {'source_course_ref': 'unmigrated', 'source_course_title': 'Still Old LMS'},
+        ]
+        cur = MagicMock()
+        cur.fetchall.return_value = []
+
+        identities, source_refs = learning.free_course_exclusions(
+            cur, 407, [], [course['source_course_ref'] for course in courses],
+        )
+
+        self.assertEqual(identities, set())
+        self.assertEqual(source_refs, set())
+        self.assertEqual(
+            learning.without_free_course_legacy_courses(courses, identities, source_refs),
+            courses,
+        )
+
+    def test_verified_assigned_migration_hides_only_its_old_lms_card(self):
+        moved = {'source_course_ref': '101477', 'source_course_title': 'Migrated'}
+        unmigrated = {'source_course_ref': 'other', 'source_course_title': 'Unmigrated'}
+        cur = MagicMock()
+        cur.fetchall.return_value = [('source', '101477')]
+
+        _identities, source_refs = learning.free_course_exclusions(
+            cur, 407, [], ['101477', 'other'],
+        )
+
+        self.assertEqual(
+            learning.without_free_course_legacy_courses(
+                [moved, unmigrated], set(), source_refs,
+            ),
+            [unmigrated],
+        )
 
     def test_verified_legacy_free_course_is_hidden_for_both_learner_kinds(self):
         for kind in ('commercial', 'apprenticeship'):
@@ -740,6 +786,7 @@ class MyLearningModuleTests(SimpleTestCase):
         with ExitStack() as stack:
             stack.enter_context(patch.object(learning,'load_context',return_value=tuple(context)))
             stack.enter_context(patch.object(learning,'connections',fake_connections()))
+            stack.enter_context(patch.object(learning,'with_legacy_targets',return_value={}))
             read=stack.enter_context(patch.object(weekly_learning,'build_learning_content_summary',return_value=native()))
             full=stack.enter_context(patch.object(canonical,'source_subjects',return_value=activity))
             stack.enter_context(patch.object(dashboard_training,'module_rows',return_value={}))

@@ -827,7 +827,7 @@ export function ReviewFormModal({ programmeId, review, defaultStartDate, onClose
   const [enabled, setEnabled] = useState(true);
   const [interval, setInterval_] = useState('1');
   const [unit, setUnit] = useState<ReviewRecurrenceUnit>('weeks');
-  const [scheduleAnchorDate, setScheduleAnchorDate] = useState(() => defaultStartDate || new Date().toISOString().slice(0, 10));
+  const [scheduleAnchorDate, setScheduleAnchorDate] = useState(() => isEdit ? '' : defaultStartDate || new Date().toISOString().slice(0, 10));
   // Blank means unlimited -- the review keeps recurring indefinitely.
   const [occurrenceCount, setOccurrenceCount] = useState('');
   // The Review's classification. Held as an id, never a name -- renaming
@@ -864,7 +864,7 @@ export function ReviewFormModal({ programmeId, review, defaultStartDate, onClose
         setEnabled(detail.enabled);
         setInterval_(String(detail.recurrence.interval));
         setUnit(detail.recurrence.unit);
-        if (detail.scheduleAnchorDate) setScheduleAnchorDate(detail.scheduleAnchorDate);
+        setScheduleAnchorDate(detail.scheduleAnchorDate || '');
         setOccurrenceCount(detail.occurrenceCount != null ? String(detail.occurrenceCount) : '');
         setReviewTypeId(detail.reviewTypeId || '');
         setStatuses(detail.applicableStatuses);
@@ -943,7 +943,9 @@ export function ReviewFormModal({ programmeId, review, defaultStartDate, onClose
     name: name.trim(),
     enabled,
     recurrence: { interval: Number(interval) || 0, unit },
-    scheduleAnchorDate,
+    // A migrated template may have no anchor. An unrelated edit must retain
+    // that value rather than quietly moving its projected schedule to today.
+    ...(scheduleAnchorDate ? { scheduleAnchorDate } : {}),
     occurrenceCount: occurrenceCount.trim() ? Number(occurrenceCount) : null,
     reviewTypeId,
     applicableStatuses: statuses,
@@ -988,7 +990,7 @@ export function ReviewFormModal({ programmeId, review, defaultStartDate, onClose
     if (applicability.scope !== 'programme' && !applicability.ids.length) next.applicability = 'Select at least one cohort or group.';
     const intervalNumber = Number(interval);
     if (!Number.isFinite(intervalNumber) || intervalNumber <= 0) next.recurrenceInterval = 'Repeat interval must be a positive number.';
-    if (!scheduleAnchorDate || Number.isNaN(new Date(scheduleAnchorDate).getTime())) next.scheduleAnchorDate = 'First occurrence date must be a valid date.';
+    if ((!isEdit && !scheduleAnchorDate) || (scheduleAnchorDate && Number.isNaN(new Date(scheduleAnchorDate).getTime()))) next.scheduleAnchorDate = 'First occurrence date must be a valid date.';
     if (occurrenceCount.trim()) {
       const occurrenceCountNumber = Number(occurrenceCount);
       if (!Number.isFinite(occurrenceCountNumber) || !Number.isInteger(occurrenceCountNumber) || occurrenceCountNumber <= 0) {

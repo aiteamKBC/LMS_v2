@@ -11,7 +11,8 @@ from django.db import connection, connections, transaction
 from django.test import RequestFactory
 from django.test.utils import CaptureQueriesContext
 
-from curriculum_api import calendar_endpoints, country_calendars
+from curriculum_api import country_calendars
+from curriculum_api.catalogue.api import calendar_endpoints
 from curriculum_api.catalogue.domain.international_holidays import canonical_holiday_id, normalize_response
 from curriculum_api.catalogue.infrastructure import country_calendar_sync as sync, country_calendar_reads as reads
 from curriculum_api.catalogue.tests.country_calendar_sync_fixture import create_schema, query

@@ -1937,13 +1937,14 @@ def mirror_placement_to_enrolment(profile):
 
 
 def sync_active_user(source):
-    """Upsert one permanent learner and refresh authored plan/KSB child rows."""
+    """Upsert identity/status while preserving an existing canonical learner plan."""
     from .apprenticeship_agreement import _group_dates
     from .learner_dates import learner_date_values
     from .coach_assignment import COACH_UNCHANGED, source_coach_id
 
     from .placement_links import placement_profile, CACHE, FIELDS
     learner = placement_profile(source)
+    existing_profile = learner is not None
     if learner is None:
         # Initial registration supplies IDs once. Later syncs preserve the
         # learner's authoritative placement, even when registration differs.

@@ -33,7 +33,41 @@ def read_module_calendar_context(rows):
         modules_table=AUTHORING_MODULES_TABLE)} if ids else {}
     if set(ids) != set(stored):
         raise CalendarUnavailable('The module delivery calendar is unavailable.')
-    return hydrate_module_calendars([{**stored.get(row['module_catalogue_id'], {}), **row} for row in rows])
+    merged = [{**stored.get(row['module_catalogue_id'], {}), **row} for row in rows]
+    _fill_authored_week_counts(merged, [row for row in rows if 'weeks_number' not in row], authoring_fetch_all)
+    return hydrate_module_calendars(merged)
+
+
+def _fill_authored_week_counts(merged, unsupplied, authoring_fetch_all):
+    """Count a module's active week rows when no weeks_number is stored.
+
+    Same rule as the programme card and the module structure endpoint: the
+    stored weeks_number wins, and a module without one has the weeks it actually
+    holds. The normalised database has no weeks_number column at all, so without
+    this a calendar-weeks module planned zero weeks and every reader of this
+    context dropped all of its live sessions. A caller-supplied weeks_number,
+    even an empty one, is left alone.
+    """
+    from .catalogue.domain.archive_policy import active_week_rows
+    from .catalogue.domain.values import parse_int
+    from .catalogue.infrastructure.database_reads import AUTHORING_WEEKS_TABLE
+
+    unsupplied_ids = {row['module_catalogue_id'] for row in unsupplied}
+    missing = sorted({row['module_catalogue_id'] for row in merged
+                      if row['module_catalogue_id'] in unsupplied_ids
+                      and parse_int(row.get('weeks_number'), 0) <= 0})
+    if not missing:
+        return
+    counts = {}
+    for week in active_week_rows(authoring_fetch_all(
+        AUTHORING_WEEKS_TABLE, 'module_catalogue_id = ANY(%s)', [missing], ensure_tables=False,
+        columns=['module_catalogue_id', 'status', 'deleted_at', 'is_programme_deleted', 'is_deleted'],
+    )):
+        module_id = str(week.get('module_catalogue_id') or '').strip()
+        counts[module_id] = counts.get(module_id, 0) + 1
+    for row in merged:
+        if row['module_catalogue_id'] in missing and counts.get(row['module_catalogue_id']):
+            row['weeks_number'] = counts[row['module_catalogue_id']]
 
 
 def module_session_plan_for_count(*args, **kwargs):

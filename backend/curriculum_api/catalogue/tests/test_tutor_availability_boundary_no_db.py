@@ -47,6 +47,17 @@ class TutorAvailabilityParity(SimpleTestCase):
                   'tutor_name':'Tutor Busy','start_date':'2028-01-03','sessions_number':2,
                   'session_week_day':'Monday','session_start_time':'09:00','session_end_time':'11:00'}
         self.payload={'startDate':'2028-01-03','sessionsNumber':2,'weekDays':'Monday','startTime':'09:00','endTime':'11:00'}
+        # Explicit canonical inputs for these synthetic no-holiday schedules;
+        # the real date/clock/conflict calculations remain under test.
+        calendar = {'effectivePolicy': {'country': 'GB', 'observePublicHolidays': True,
+                                       'weekendDays': ['Saturday', 'Sunday'],
+                                       'excludedHolidayIds': [], 'manualHolidays': []},
+                    'effectiveHolidays': []}
+        self.row['holidayCalendar'] = deepcopy(calendar)
+        self.payload['holidayCalendar'] = deepcopy(calendar)
+        self.stack.enter_context(patch(
+            'curriculum_api.catalogue.infrastructure.module_calendar.preview_module_calendar',
+            side_effect=lambda *args: deepcopy(calendar)))
         self.stack.enter_context(patch('requests.sessions.Session.request',side_effect=AssertionError('Network forbidden')))
         self.stack.enter_context(composition_fixture(views,'safe_group_delivery_rows',side_effect=lambda:deepcopy(self.groups)))
         self.stack.enter_context(composition_fixture(views,'safe_authoring_module_rows',side_effect=lambda:deepcopy(self.modules)))

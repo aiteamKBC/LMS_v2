@@ -11,7 +11,8 @@ from types import FunctionType
 from unittest.mock import Mock, patch
 
 from django.test import RequestFactory, SimpleTestCase
-from curriculum_api import record_snapshots, views
+from curriculum_api import views
+from curriculum_api.catalogue.api import record_snapshots
 
 SNAPSHOT = json.loads((Path(__file__).parents[2] / 'catalogue/tests/fixtures/legacy_snapshots/placement_records_snapshot.json').read_text(encoding='utf-8'))
 
@@ -104,7 +105,7 @@ class PlacementRecordParity(SimpleTestCase):
                 self.assertEqual(len(self.events), 2)
                 self.assertEqual(matches.call_count, 2)
 
-    def test_cohort_name_preserves_live_first_match_and_archived_only_fallback(self):
+    def test_cohort_names_never_resolve_to_live_or_archived_placement_ids(self):
         table = views.COHORT_AUTHORING_DETAILS_TABLE
         self.rows[table] = [
             {'cohort_id': 'OLD', 'cohort_name': 'Same', 'status': 'inactive'},
@@ -112,28 +113,32 @@ class PlacementRecordParity(SimpleTestCase):
             {'cohort_id': 'C1', 'cohort_name': 'Same', 'status': 'active'},
             {'cohort_id': 'C2', 'cohort_name': 'Same', 'status': 'active'},
         ]
-        self.assertEqual(self.compare('resolve_cohort_row', ' same ')['cohort_id'], 'C1')
-        self.assertEqual(len(self.events), 3)
+        self.assertIsNone(views.resolve_cohort_row(' same '))
+        self.assertEqual(len(self.events), 2)
+        for identifier in ('OLD', 'STAMP', 'C1', 'C2'):
+            self.assertEqual(self.compare('resolve_cohort_row', identifier)['cohort_id'], identifier)
         self.rows[table] = self.rows[table][:2]
-        self.assertEqual(self.compare('resolve_cohort_row', 'Same')['cohort_id'], 'OLD')
+        self.assertIsNone(views.resolve_cohort_row('Same'))
 
-    def test_group_name_refuses_multiple_live_or_archived_matches(self):
+    def test_group_names_are_not_identifiers_even_when_unique_or_archived(self):
         table = views.GROUPS_TABLE
         self.rows[table] = [
             {'group_id': 'OLD', 'group_name': 'Same', 'status': 'archived'},
             {'group_id': 'G1', 'group_name': 'Same', 'status': 'active'},
         ]
-        self.assertEqual(self.compare('resolve_group_row', 'same')['group_id'], 'G1')
+        self.assertIsNone(views.resolve_group_row('same'))
+        self.assertEqual(self.compare('resolve_group_row', 'G1')['group_id'], 'G1')
         self.rows[table].append({'group_id': 'G2', 'group_name': 'Same', 'status': 'active'})
         with patch.object(views.logger, 'warning') as warning:
-            self.assertIsNone(self.compare('resolve_group_row', 'Same'))
-            self.assertEqual(warning.call_count, 2)
+            self.assertIsNone(views.resolve_group_row('Same'))
+            warning.assert_not_called()
         for row in self.rows[table]:
             row['status'] = 'archived'
-        self.assertIsNone(self.compare('resolve_group_row', 'Same'))
+        self.assertIsNone(views.resolve_group_row('Same'))
         self.rows[table] = self.rows[table][:1]
-        self.assertEqual(self.compare('resolve_group_row', 'Same')['group_id'], 'OLD')
-        self.assertIsNone(self.compare('resolve_group_row', 'Absent'))
+        self.assertIsNone(views.resolve_group_row('Same'))
+        self.assertEqual(self.compare('resolve_group_row', 'OLD')['group_id'], 'OLD')
+        self.assertIsNone(views.resolve_group_row('Absent'))
 
     def test_cohort_epa_missing_zero_month_end_and_manual_override(self):
         # Actual calculate_apprenticeship_end_date treats zero as absent,

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import StudentHome from './page';
 import { useLearnerSummaryParam } from '@/hooks/useLearnerSummaryParam';
 import { studentWorkspaceRoutes } from '@/router/studentWorkspaceRoutes';
+import { fetchAttendanceWorkspace } from '@/api/attendanceLectures';
 import { homeSummary, upcomingSchedule, currentLearningWeek, type OverviewWeek, type UpcomingEvent } from '@/api/learnerOverview';
 import { feedbackApi, type LearnerFeedbackListItem } from '@/api/feedback';
 import { useLiveLearnerRead } from '@/hooks/useLiveLearnerRead';
@@ -25,13 +26,13 @@ vi.mock('@/components/SupportChatWidget', () => ({ SupportChatWidget: () => null
 vi.mock('@/api/feedback', () => ({ feedbackApi: { myForms: vi.fn() } }));
 vi.mock('@/api/firstLoginDetails', () => ({ fetchFirstLoginDetails: vi.fn(async () => ({ required: state.firstLoginRequired })) }));
 vi.mock('@/hooks/useLearnerSummaryParam', () => ({ useLearnerSummaryParam: vi.fn(() => ({ real: { id: 71, name: state.name, programmeStatus: state.programmeStatus }, loadError: state.profileError, loading: false, refresh: state.refresh })) }));
-vi.mock('@/hooks/useLiveLearnerRead', () => ({ useLiveLearnerRead: vi.fn((_kind, _id, _enabled, read) => ({ data: { weekStart: '2026-09-07', weekEnd: '2026-09-13', modules: state.modules,
+vi.mock('@/hooks/useLiveLearnerRead', () => ({ useLiveLearnerRead: vi.fn((_kind, _id, _enabled, read) => ({ data: read === fetchAttendanceWorkspace ? { modules: [{ id: 'native:M1', title: 'Leadership' }], lectures: Array.from({ length: 10 }, (_, index) => ({ id: String(index), moduleId: 'native:M1', module: 'Leadership', status: index < 8 ? 'completed' : 'upcoming' })) } : { weekStart: '2026-09-07', weekEnd: '2026-09-13', modules: state.modules,
   events: state.events, homeProgress: {
   period: { start: '2026-01-01', end: '2026-09-13' },
   otjh: { actual: 42, submitted: 10, planned: 100, percent: 42, missingPlannedActivities: 0 },
   activities: { completed: 21, total: 50 }, assignments: { completed: 3, total: 6 },
   lectures: { completed: 8, total: 10 }, modules: { completed: 1, total: 5 }, undatedActivities: 0,
-} }, loading: false, error: read === homeSummary.read ? progressState.error : read === upcomingSchedule.read ? state.scheduleError : '', refresh: vi.fn() })) }));
+} }, loading: false, isFetching: false, error: read === homeSummary.read ? progressState.error : read === upcomingSchedule.read ? state.scheduleError : '', refresh: vi.fn() })) }));
 vi.mock('@/pages/workspace/learner/page', () => ({ default: function MockDashboard() {
   const { kind, id } = useParams();
   return <><aside aria-label="Learner sidebar"><Link to={kind && id ? `/workspace/learner/${kind}/${id}` : '/workspace/learner'}>Return home</Link></aside><h1>Dashboard console</h1></>;
@@ -80,7 +81,7 @@ describe('connected student home', () => {
     expect(useLiveLearnerRead).toHaveBeenCalledWith('apprenticeship', '71', true, upcomingSchedule.read, upcomingSchedule.peek);
     expect(screen.getByRole('heading', { name: 'Alex' })).toBeInTheDocument();
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '42');
-    expect(screen.getByRole('link', { name: /8 of 10 Lectures attended/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /8 of 10 Lecture progress.*80% attended/ })).toHaveAttribute('href', '/learner/attendance');
     expect(screen.getByRole('link', { name: /21 of 50 Activities completed/ })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /21 of 50 Activities completed/ })).toHaveAttribute('href', '/learner/my-learning');
     const upcoming = within(screen.getByRole('complementary', { name: 'Upcoming' }));

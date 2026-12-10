@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useEffect, useState } from 'react';
 import type { Lecture, Recording } from "@/pages/curriculum/recordings/types";
 import { STATUS_META } from "@/pages/curriculum/recordings/utils";
@@ -86,14 +87,14 @@ export default function RecordingItem({
 
       {isReady ? (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <button
+          <RecordingButton
             type="button"
             onClick={() => onPlay(lecture, recording)}
             className={`${detailsStyles.secondary} inline-flex items-center gap-2 whitespace-nowrap rounded-md border border-primary-300 bg-primary-50 px-3 py-2 text-sm font-semibold text-primary-800 transition-colors hover:bg-primary-100`}
           >
             {isPlaying ? <X size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
             {isPlaying ? "Close player" : "Play"}
-          </button>
+          </RecordingButton>
           <RecordingDownloadButton seriesId={recording.source.seriesId} artifactId={recording.source.id}
             className={`${detailsStyles.primary} inline-flex items-center gap-2 whitespace-nowrap rounded-md bg-primary-600 px-4 py-2 text-sm font-semibold text-background-50 transition-colors hover:bg-primary-700 disabled:opacity-60`} />
         </div>

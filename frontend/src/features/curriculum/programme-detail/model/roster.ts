@@ -35,7 +35,8 @@ export type RosterSort = 'name' | 'group' | 'progress';
 export function learnerOtjhProgress(learner: CurriculumProgrammeAssignedLearner) {
   const target = Number(learner.targetHours ?? 0);
   if (!Number.isFinite(target) || target <= 0) return null;
-  const raw = Number(learner.completedHours ?? 0);
-  const done = Number.isFinite(raw) ? raw : 0;
+  if (learner.completedHours == null) return null;
+  const done = Number(learner.completedHours);
+  if (!Number.isFinite(done)) return null;
   return { done, target, percent: Math.max(0, Math.min(100, Math.round((done / target) * 100))) };
 }

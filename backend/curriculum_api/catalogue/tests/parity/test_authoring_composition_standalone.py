@@ -52,12 +52,18 @@ class AuthoringCompositionSourceTests(unittest.TestCase):
                          {n: ast.dump(f) for n, f in functions(actual).items()})
         legacy = (ROOT / 'ksb_mapping_placement.py').read_text(encoding='utf-8')
         # Only _table's dependency now belongs directly to database_reads.
-        # Preserve every other character of the writer SQL and decisions.
+        # Preserve the original writer SQL/decisions after reversing the exact
+        # reviewed canonical owner changes (runtime uses the current writer).
         expected_writers = old.split('# Writes:')[1].replace(
             "from . import views\n    return f'{_only()}{views.authoring_table_name(name)}'",
             "from .catalogue.infrastructure.database_reads import authoring_table_name\n    return f'{_only()}{authoring_table_name(name)}'",
         )
-        self.assertEqual(expected_writers, legacy.split('# Writes:')[1])
+        from .canonical_dev_contracts import restore_tree as restore_canonical
+        restored = restore_canonical(ast.parse(legacy), 'curriculum_api/ksb_mapping_placement.py')
+        expected_nodes = ast.parse('# Writes:' + expected_writers).body
+        first = expected_nodes[0].name
+        start = next(i for i, n in enumerate(restored.body) if getattr(n, 'name', '') == first)
+        self.assertEqual([ast.dump(n) for n in expected_nodes], [ast.dump(n) for n in restored.body[start:]])
         exports = next(n for n in ast.parse(legacy).body if isinstance(n, ast.ImportFrom)
                        and n.module == 'catalogue.infrastructure.ksb_read_store')
         self.assertTrue(set(functions(expected)) <= {a.name for a in exports.names})

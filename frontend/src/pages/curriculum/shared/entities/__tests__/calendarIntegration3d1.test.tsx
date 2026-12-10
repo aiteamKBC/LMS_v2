@@ -33,29 +33,32 @@ describe('3D.1 calendar consumer integration', () => {
     await reloadCalendarCountries();
   });
 
-  it('scopes GB to GOV.UK and global/GB authored holidays', () => {
+  it('scopes GB to GOV.UK and excludes authored closures without mutating history', () => {
     const global = {...holiday,id:'global',source:'authored' as const,country:''};
     const gb = {...global,id:'gb',country:'GB'};
     expect(englandCalendarHolidays([holiday, global, gb, {...global,id:'sa-local',country:'SA'},
-      {...holiday,id:'sa-public',source:'calendarific',country:'SA'}])).toEqual([holiday,global,gb]);
+      {...holiday,id:'sa-public',source:'calendarific',country:'SA'}])).toEqual([holiday]);
+    expect(global.source).toBe('authored');
+    expect(gb.country).toBe('GB');
   });
 
   it('does not collapse separate canonical holidays sharing a public id', () => {
-    const local = {...holiday,calendarHolidayId:'L',source:'authored' as const};
+    const local = {...holiday,calendarHolidayId:'L'};
     expect(effectiveCalendarHolidays(policy,[holiday,local])).toEqual([holiday,local]);
     expect(effectiveCalendarHolidays(policy,[holiday,holiday])).toEqual([holiday]);
   });
 
-  it('preserves source ownership when canonical IDs are unavailable in a draft', () => {
+  it('excludes authored rows when canonical IDs are unavailable in a draft', () => {
     const official = {...holiday,calendarHolidayId:null};
     const local = {...official,source:'authored' as const};
-    expect(effectiveCalendarHolidays(policy,[official,local])).toEqual([official,local]);
+    expect(effectiveCalendarHolidays(policy,[official,local])).toEqual([official]);
+    expect(local.source).toBe('authored');
   });
 
   it('keeps false, empty weekends and private preview values intact', () => {
     const local = {...holiday,id:'manual:draft',source:'authored' as const};
     const draft = {...policy,observePublicHolidays:false,weekendDays:[],manualHolidays:[local]};
-    expect(effectiveCalendarHolidays(draft,[holiday])).toEqual([local]);
+    expect(effectiveCalendarHolidays(draft,[holiday])).toEqual([]);
     expect(draft.weekendDays).toEqual([]);
     expect(draft.manualHolidays).toEqual([local]);
   });

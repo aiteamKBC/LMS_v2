@@ -15,6 +15,8 @@ import { clearTutorViewAs, syncTutorViewAsAccount } from '@/lib/tutorViewAs';
 import { installSessionExpiryHandler, resetSessionExpiryNotice } from '@/lib/sessionExpiry';
 import { useToastOptional } from '@/hooks/useToast';
 import { clearAllCachedResources } from '@/api/cachedRequest';
+import { clearUnmatchedReview, unmatchedReviewLoginPath } from '@/lib/unmatchedReviewIntent';
+import { clearLearningViewSelection } from '@/features/learning-view/session';
 
 // ============================================================
 // Helpers
@@ -95,6 +97,7 @@ const SIGNED_OUT: AuthState = {
 function signedOutState(): AuthState {
   syncPersonalLearningAccount(null);
   rememberSignedInLearner(undefined, undefined);
+  clearLearningViewSelection();
   return SIGNED_OUT;
 }
 
@@ -245,7 +248,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        // Re-authentication starts at the account home after the login form.
+        // Keep the fixed attendance-review intent; other sign-ins start at home.
         localStorage.removeItem(AUTH_STORAGE_KEY);
         clearCoachViewAs();
         clearTutorViewAs();
@@ -256,7 +259,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           'Your session has ended',
           'Please sign in again to continue.',
         );
-        navigate('/login', { replace: true });
+        navigate(unmatchedReviewLoginPath(window.location), { replace: true });
       })();
     });
 
@@ -290,6 +293,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (email: string, password: string, remember = false) => {
     // Throws AuthError on failure; the caller renders err.message.
     const account = await apiLogin(email, password, remember);
+    clearLearningViewSelection();
     // Re-arm the expiry notice: this browser has a live session again.
     resetSessionExpiryNotice();
     setAuth(stateFromAccount(account));
@@ -321,6 +325,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
+    clearUnmatchedReview();
     clearAllCachedResources();
     cachedIdentity = null;
     // Revoke server-side first so the session dies even if this tab is closed

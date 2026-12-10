@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { JourneyComponent } from '@/utils/learnerJourney';
 import { StrictMode } from 'react';
-import { ComponentBody, InlineAttachmentPreview } from './page';
+import { AccessibleReadingMaterial, ComponentBody, InlineAttachmentPreview } from './page';
 import { extractScannedPage } from './readingOcr';
 
 vi.mock('./readingOcr', () => ({ extractScannedPage: vi.fn() }));
@@ -26,6 +26,18 @@ const speak = vi.fn<(utterance: SpeechSynthesisUtterance) => void>();
 const cancel = vi.fn();
 const textContent = (text: string) => ({
   items: [{ str: text, transform: [12, 0, 0, 12, 0, 700], height: 12, hasEOL: true }],
+});
+
+it('exposes the canonical open-PDF narration through Studio controls without the Tab toolbar', async () => {
+  const page = render(<AccessibleReadingMaterial component={{ componentId: 'STUDIO', type: 'reading', title: 'Reading', expectedOtjh: 0, resourceUrl: '/studio.pdf' }} title="Reading" showToolbar={false}
+    renderListening={({ onRead, speaking }) => <button onClick={() => onRead()}>{speaking ? 'Stop device' : 'Device read-aloud'}</button>} />);
+  await screen.findByText('Page 1 of 3');
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Device read-aloud' })));
+  expect(speak.mock.calls[0][0].text).toContain('Document 1 page 1.');
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Stop device' })));
+  expect(cancel).toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Read aloud' })).toBeNull();
+  page.unmount();
 });
 
 it('shares the PDF GET across StrictMode mounts', async () => {

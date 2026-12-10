@@ -92,7 +92,7 @@ def authoring_select_sql(table, where_sql='', order_sql='', *, columns=None, exc
         # standard KSB's. The description is attached after the fetch
         # (complete_authoring_rows): it is the standard's text on every row.
         relation = ksb_relation(include_description=False)
-        available |= {*ksb_placement_fields, 'ksb_code'}
+        available |= {*ksb_placement_fields, 'ksb_code', 'standard_source_id'}
     # Placement names by id -- a stale physical copy is never read. Only the
     # names the read uses (selected, or named by its WHERE / ORDER BY) are
     # derived: each is a lookup per row. In FROM, so WHERE and ORDER BY can use

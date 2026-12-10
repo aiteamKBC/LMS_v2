@@ -34,8 +34,13 @@ class PersonalReviewHttpTests(unittest.TestCase):
         self.cursor = Mock()
         self.cursor.__enter__ = Mock(return_value=self.cursor)
         self.cursor.__exit__ = Mock(return_value=False)
-        self.cursor.fetchall.side_effect = lambda: [(self.owner_id, 'MOD-A', self.state['submissions'],
-                                                    'Synthetic Admin', self.owner_email, self.group)]
+        def rows():
+            sql = self.cursor.execute.call_args.args[0]
+            if 'SELECT link.group_id' in sql:
+                return [('GROUP-A', self.group.get('coach_name', ''), self.group.get('coach_email', ''))]
+            return [(self.owner_id, 'MOD-A', self.state['submissions'],
+                     'Synthetic Admin', self.owner_email, 'GROUP-A')]
+        self.cursor.fetchall.side_effect = rows
         self.manager = Mock()
         self.manager.only.return_value = [self.coach]
         self.manager.filter.return_value.only.return_value.first.side_effect = lambda: self.staff
@@ -55,6 +60,10 @@ class PersonalReviewHttpTests(unittest.TestCase):
             patch('coach_api.identities.coach_for_staff', side_effect=lambda _: self.coach if 'coach' in accesses_for_staff(self.staff) else None),
             patch('coach_api.auth.coach_for_email', side_effect=lambda email: self.coach if email==self.coach.email else None),
             patch('login.permissions.authenticate_request', side_effect=authenticate),
+            patch('coach_api.auth._find_canonical_coach',
+                  side_effect=lambda email: SimpleNamespace(pk='synthetic-coach', email=email)),
+            patch('coach_api.auth._invalidate_dashboard_after_mutation',
+                  side_effect=lambda view, request, response, email: response),
             patch.object(rules, 'connections', {'enrolment': SimpleNamespace(cursor=lambda: self.cursor)}),
             patch.object(views.store, 'edit', side_effect=edit),
             patch.object(views.store, 'load', side_effect=lambda *_: copy.deepcopy(self.state))]

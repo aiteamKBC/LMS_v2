@@ -11,9 +11,9 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase, override_settings
 
-from curriculum_api import module_collaboration as service
-from curriculum_api.module_collaboration_state import CoordinationUnavailable, ReservationBusy, blocked_fields, changed_fields, field_key, parse_field_key, transition
-from curriculum_api.module_collaboration_store import MemoryRoomStore, RedisRoomStore
+from curriculum_api.catalogue.api import module_collaboration as service
+from curriculum_api.catalogue.domain.module_collaboration_state import CoordinationUnavailable, ReservationBusy, blocked_fields, changed_fields, field_key, parse_field_key, transition
+from curriculum_api.catalogue.infrastructure.module_collaboration_store import MemoryRoomStore, RedisRoomStore
 
 ALICE = dict(editor='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa', connection='a1', account='1', name='Synthetic Alice')
 BOB = dict(editor='bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb', connection='b1', account='2', name='Synthetic Bob')
@@ -200,7 +200,7 @@ class SaveReservationGuardTests(SimpleTestCase):
 
 class SocketIdentityTests(SimpleTestCase):
     def test_socket_uses_the_same_restricted_staff_gate_as_http(self):
-        from curriculum_api.module_collaboration_consumer import authenticate
+        from curriculum_api.catalogue.api.module_collaboration_consumer import authenticate
         for access in ['advanced-admin', 'record-monitor']:
             account = SimpleNamespace(pk=1, role='staff', display_name='Synthetic staff',
                 _staff_access=access, _staff_accesses=frozenset({access}))
@@ -208,7 +208,7 @@ class SocketIdentityTests(SimpleTestCase):
                 self.assertIsNone(authenticate({'kbc_session': 'synthetic'}, 'M1'))
 
     def test_unreadable_staff_access_is_unavailable_not_stale_permission(self):
-        from curriculum_api.module_collaboration_consumer import authenticate
+        from curriculum_api.catalogue.api.module_collaboration_consumer import authenticate
         account = SimpleNamespace(pk=1, role='admin', display_name='Synthetic admin', _staff_access_unavailable=True)
         with patch('login.sessions.authenticate_request', return_value=account):
             with self.assertRaises(CoordinationUnavailable): authenticate({'kbc_session': 'synthetic'}, 'M1')
@@ -219,9 +219,9 @@ class SocketIdentityTests(SimpleTestCase):
 class CollaborationSocketTests(SimpleTestCase):
     async def test_content_save_lock_contention_keeps_presence_and_socket_alive(self):
         from channels.testing import WebsocketCommunicator
-        from curriculum_api.module_collaboration_consumer import ModuleCollaborationASGI
+        from curriculum_api.catalogue.api.module_collaboration_consumer import ModuleCollaborationASGI
         store = MemoryRoomStore()
-        with patch.object(service, 'get_store', return_value=store), patch('curriculum_api.module_collaboration_consumer.authenticate', return_value={'account': '1', 'name': 'Synthetic staff'}), patch.object(service, 'claim', side_effect=ReservationBusy('Save in progress; draft retained.')):
+        with patch.object(service, 'get_store', return_value=store), patch('curriculum_api.catalogue.api.module_collaboration_consumer.authenticate', return_value={'account': '1', 'name': 'Synthetic staff'}), patch.object(service, 'claim', side_effect=ReservationBusy('Save in progress; draft retained.')):
             socket = WebsocketCommunicator(ModuleCollaborationASGI(None), '/ws/curriculum/module-collaboration/M1/?editor=' + ALICE['editor'], headers=[(b'origin', b'http://testserver')])
             self.assertTrue((await socket.connect())[0]); await socket.receive_json_from(); await socket.receive_json_from()
             await socket.send_json_to({'type': 'claim', 'key': TITLE, 'requestId': 'busy'})
@@ -233,13 +233,13 @@ class CollaborationSocketTests(SimpleTestCase):
 
     async def test_two_editors_see_names_and_one_owner_then_disconnect_releases(self):
         from channels.testing import WebsocketCommunicator
-        from curriculum_api.module_collaboration_consumer import ModuleCollaborationASGI
+        from curriculum_api.catalogue.api.module_collaboration_consumer import ModuleCollaborationASGI
         store = MemoryRoomStore()
         async def fallback(scope, receive, send): raise AssertionError('Unexpected chat fallback')
         app = ModuleCollaborationASGI(fallback)
         def authenticate(cookies, module_id, **kw):
             return {'account': '1' if cookies.get('kbc_session') == 'a' else '2', 'name': 'Synthetic ' + cookies.get('kbc_session', '')}
-        with patch.object(service, 'get_store', return_value=store), patch('curriculum_api.module_collaboration_consumer.authenticate', side_effect=authenticate), patch.object(service, 'claim', side_effect=lambda module_id, actor, key: service.apply_event(module_id, 'claim', actor, key=key)):
+        with patch.object(service, 'get_store', return_value=store), patch('curriculum_api.catalogue.api.module_collaboration_consumer.authenticate', side_effect=authenticate), patch.object(service, 'claim', side_effect=lambda module_id, actor, key: service.apply_event(module_id, 'claim', actor, key=key)):
             a = WebsocketCommunicator(app, '/ws/curriculum/module-collaboration/M1/?editor=' + ALICE['editor'], headers=[(b'origin', b'http://testserver'), (b'cookie', b'kbc_session=a')])
             b = WebsocketCommunicator(app, '/ws/curriculum/module-collaboration/M1/?editor=' + BOB['editor'], headers=[(b'origin', b'http://testserver'), (b'cookie', b'kbc_session=b')])
             self.assertTrue((await a.connect())[0]); await a.receive_json_from(); await a.receive_json_from()
@@ -264,10 +264,10 @@ class CollaborationSocketTests(SimpleTestCase):
 
     async def test_foreign_origin_and_learner_are_denied(self):
         from channels.testing import WebsocketCommunicator
-        from curriculum_api.module_collaboration_consumer import ModuleCollaborationASGI
+        from curriculum_api.catalogue.api.module_collaboration_consumer import ModuleCollaborationASGI
         app = ModuleCollaborationASGI(None)
         denied = WebsocketCommunicator(app, '/ws/curriculum/module-collaboration/M1/?editor=' + ALICE['editor'], headers=[(b'origin', b'https://foreign.invalid')])
         self.assertFalse((await denied.connect())[0]); await denied.disconnect()
-        with patch('curriculum_api.module_collaboration_consumer.authenticate', return_value=None):
+        with patch('curriculum_api.catalogue.api.module_collaboration_consumer.authenticate', return_value=None):
             denied = WebsocketCommunicator(app, '/ws/curriculum/module-collaboration/M1/?editor=' + ALICE['editor'], headers=[(b'origin', b'http://testserver')])
             self.assertFalse((await denied.connect())[0]); await denied.disconnect()

@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from curriculum_api.meetings.tests.test_session_results_no_db import session_roster, session_runs
-from curriculum_api.session_attendance_pdf import build_attendance_pdf, report_time
+from curriculum_api.attendance.domain.session_attendance_pdf import build_attendance_pdf, report_time
 from pypdf import PdfReader
 
 
@@ -36,7 +36,9 @@ class AttendancePdfTests(unittest.TestCase):
     def test_large_report_repeats_headers_and_keeps_final_participant(self):
         pdf = PdfReader(io.BytesIO(build_attendance_pdf(sample_session(45))))
         self.assertGreater(len(pdf.pages), 1)
-        self.assertTrue(all('Participant' in page.extract_text() for page in pdf.pages))
+        for page in pdf.pages:
+            for heading in ('Learner', 'Joined', 'Left', 'Duration', 'Attendance', 'Recovery'):
+                self.assertIn(heading, page.extract_text())
         self.assertIn('Example Learner 44', ''.join(page.extract_text() for page in pdf.pages))
         self.assertTrue(all(f'Page {index}' in page.extract_text() for index, page in enumerate(pdf.pages, 1)))
 

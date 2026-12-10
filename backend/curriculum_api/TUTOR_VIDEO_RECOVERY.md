@@ -4,6 +4,86 @@ The scheduled session worker owns recovery and publication. An operator or
 incident agent repairs and releases code; it must not run a local encoder,
 upload a recording, or call the publisher to claim that the automatic flow works.
 
+## Lecturer identity, camera evidence and reviewed opening parts
+
+Teaching identity and locating its camera are separate decisions. An explicit
+active Tutor/Coach grant or a reviewed recording-scoped visiting-teacher
+confirmation is required. Duplicate administrative rows with the
+exact same primary mailbox do not cancel that grant; disabled, excluded or
+archived identities and aliases spanning different primaries still block it.
+These grants are read afresh, including cover staff. A presenter role, display
+name or speaking time alone never authorizes a camera. The visual tracker must
+then verify that participant's tile in each supported layout. Unknown tiles
+remain hidden while shared content and audio continue.
+
+### Visiting teachers and reconnects
+
+An unsigned visitor is not automatically trusted because of their name or
+presenter role. After reviewing the original, an active Curriculum or Super
+Admin operator may confirm the exact guest IDs for that recording:
+
+```sh
+python manage.py approve_new_tutor_recording_guest \
+  --import-id <current-ready-import> --expected-video-id <current-video> \
+  --source-sha256 <reviewed-original-sha256> --approved-by-staff-id <operator> \
+  --participant-name "Visiting Teacher" --participant-id <guest-id> <rejoin-id> \
+  --source-reviewed
+```
+
+The confirmation creates an immutable audit journal. It grants no LMS account
+access and neither queues nor publishes media. It covers only the listed
+unsigned identities with the exact same name and eligible teaching roles.
+An unconfirmed third identity with that name, a signed-in learner address,
+revocation, a disabled operator or changed source/video invalidates it.
+Use the existing staff-linked guest command for a teacher who already has an
+active teaching grant. Legacy confirmations keep their original requirements.
+
+Verified mailbox reconnects and explicitly confirmed visitor reconnects count
+as one speaker, with overlapping speech/attendance intervals counted once.
+Unverified names and different confirmed recordings remain separate.
+
+Visual revision `shared-and-verified-speaker-5` requires two consistent named
+face observations at least one second apart and within ten seconds before
+creating its first reference. A transient layout frame cannot permanently
+poison the reference bank. Established references retain the existing face
+thresholds and cannot be replaced by an unmatched face. Reviewed visual upgrades
+use the existing replacement flow and retain the previous ready player until
+the new output, protected playback and publication all verify.
+
+After the new monitor reader is deployed, enable `configure_video_health
+--visual-diagnostics`. Leave it off during a mixed-version rollout. This adds
+sanitized diagnoses for delivered screen-only tutor outputs with zero camera
+coverage; it does not assume that the original camera was on. Known visual
+holds and missing cameras may receive one diagnosis per deployed source version
+within the existing incident/model budget. This permits a tested PR, never an
+identity guess, automatic vision approval or release of held media. Delivery
+alone cannot close an unresolved visual diagnosis.
+Retained earlier renders receive a separate terminal replacement acknowledgement
+only after the existing source/ownership/cycle guards identify a current visual
+successor with a valid receipt and positive camera coverage, and its actual
+publication, protected playback, component, transcript and captions all verify.
+The earlier file is never falsely marked published. A queued replacement cannot
+clear the retained player's missing-camera diagnosis. Parents with replacement
+links remain reportable beyond the recent-ready window, so a delayed successor
+can still acknowledge its original incident. Current heads and active work take
+priority over retained parents within the report's existing row/byte limits.
+Every selected parent is checked; truncation remains explicit and never closes
+an incident by absence.
+
+A failed short part must not silently disappear from a lecture's denominator.
+`classify_tutor_prelecture_part` requires a review of the actual source, its
+SHA256, the exact following ready video and complete current evidence for the
+same meeting/occurrence. Any verified teacher speech retains the part even
+below the normal election threshold. A separate immutable source-bound review
+only wakes the normal worker; it neither renders nor publishes. That worker
+projects an explicit exclusion, retains the original source and never labels
+it ready. The archive's existing status remains pending because its schema has
+no excluded state; `lmsBunnyRecording.state=excluded` is the authoritative
+reviewed classification. The UI explains the excluded opening and counts the
+remaining teaching parts. Shared transcripts stay visible. Unknown parts remain
+held and count as unresolved; changed source/occurrence/following video invalidates
+the review. Projection retries perform no additional encoding or upload.
+
 ## Processing fixes
 
 - Teams audio can end before its last video frame. The encoder bounds copied
@@ -37,6 +117,53 @@ upload a recording, or call the publisher to claim that the automatic flow works
   bodies, signed URLs, names and transcript text are not incident diagnostics.
 
 ## Release and resumption
+
+### Reviewed wide presentation
+
+Visual revision `shared-and-verified-speaker-6` adds the wide presentation pane
+with a single column of camera tiles. This geometry also occurs in speaker
+views, so it is **not** an automatic fallback for unknown frames. Review the
+original privately and approve its exact hash only after releasing the fixed
+processor:
+
+```sh
+python manage.py approve_tutor_recording_layout \
+  --import-id <held-import> --source-sha256 <reviewed-original-sha256> \
+  --task-definition <active-fixed-processor-ARN> --confirm-wide-share
+```
+
+The reserved journal binds the source, original scope, and exact processor. It
+does not render, upload, change a player or release a privacy hold. Approve the
+existing `shared_content_not_confirmed` revision recovery separately, as below.
+The scheduled worker then re-downloads and verifies the source hash, checks
+the main presenter's name against the trusted teaching speaker, rejects faces
+in the ambiguous main pane on every distinct detector-input frame, and copies
+only a separately face-verified teacher tile with all name overlays cropped.
+Changed boundaries, a different presenter, source, destination or processor
+cannot reuse this approval. Existing share layouts keep their previous policy.
+
+Visual revision `shared-and-verified-speaker-7` retries difficult teaching names
+using the same located text band with grayscale strokes preserved. Binarization
+can erase a dim letter crossbar and reject the correct presenter. The retry
+still requires the exact trusted name and the existing OCR confidence; it does
+not accept approximate names. Its separate bounded cache uses exact input
+pixels. Main-pane face rejection and independent teacher-face checks remain.
+
+An explicit `rebuild_tutor_recording` operation may carry an already reviewed
+wide-source approval to its visual replacement in the same transaction. It
+requires the completed source receipt, exact original hash, verified ownership
+chain and original review. The new journal binds the replacement and current
+processor in the same ECS family. Missing or changed reviews stop the queue;
+unknown sources still need their original held-layout review. The current ready
+player remains in place until the worker verifies the replacement's publication
+and protected playback. A renderer release alone never rebuilds ready files.
+
+Archived artifacts filed under two occurrences are retained with their original
+IDs, archive text and blob paths. The sync worker marks only the wrong occurrence
+projection as a retained duplicate; current session lists, PDFs, caption matching
+and archive work exclude it. Historical authorized file URLs remain readable.
+
+### Processor rollout
 
 1. Merge the reviewed application PR after recording, coach, archive and
    applicable Teams checks pass. Deploy through normal main CI/CD.

@@ -8,6 +8,7 @@ on:
       - '.github/ci/test_calendar_*.py'
       - '.github/ci/deployment_freshness.py'
       - '.github/ci/test_deployment_freshness.py'
+      - '.github/ci/test_deploy_resilience.py'
       - '.github/ci/tutor_video_release.py'
       - '.github/ci/test_tutor_video_release.py'
       - '.github/workflows/deploy-aws.yml'
@@ -22,11 +23,13 @@ jobs:
     name: Candidate and schema guards (mock AWS)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Test out-of-order deployment protection without GitHub or AWS
         run: python3 -m unittest discover -s .github/ci -p 'test_deployment_freshness.py' -v
       - name: Test candidate, migration and rollback ordering without AWS
         run: python3 -m unittest discover -s .github/ci -p 'test_calendar_*.py' -v
+      - name: Test the post-deploy resiliency check without AWS
+        run: python3 -m unittest discover -s .github/ci -p 'test_deploy_resilience.py' -v
       - name: Check deployment shell syntax
         run: bash -n .github/ci/deploy.sh
       - name: Test Tutors processor release isolation without AWS

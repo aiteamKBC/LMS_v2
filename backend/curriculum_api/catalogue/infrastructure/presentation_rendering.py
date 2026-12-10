@@ -1,5 +1,6 @@
 """PowerPoint and PDF sources rendered into the existing slide/page model."""
 from __future__ import annotations
+from .presentation_style import _master_list_styles
 
 from pathlib import Path
 from pptx import Presentation
@@ -34,8 +35,10 @@ def _deck_model(source, asset_dir, url_prefix):
         master = layout.slide_master
         context = {
             'theme': _theme_colors(master),
+            'list_styles': _master_list_styles(master),
             'assets': assets,
             'asset_dir': asset_dir,
+            'source': source,
             'url_prefix': url_prefix,
             'background_hex': '#ffffff',
             # SmartArt's laid-out drawing is a related part of the slide.

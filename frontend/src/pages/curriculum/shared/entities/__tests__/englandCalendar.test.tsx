@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DeliveryCalendarEditor } from '../DeliveryCalendarEditor';
-import { calendarPreset } from '../deliveryCalendar';
+import { calendarPreset, effectiveCalendarHolidays } from '../deliveryCalendar';
 import { CountryCalendarPanel } from '../../../england-holidays/CountryCalendarPanel';
 import { importCountryCalendar, syncCountryCalendars } from '@/lib/curriculumApi';
 import { coachFetch } from '@/lib/coachFetch';
@@ -17,8 +17,21 @@ afterEach(() => { cleanup(); vi.resetAllMocks(); vi.unstubAllGlobals(); });
 const holidays = [{ id: 'england:2026-04-06', label: 'Easter Monday', startDate: '2026-04-06', endDate: '2026-04-06', source: 'gov.uk' as const }];
 const props = () => ({ value: calendarPreset(countries), onChange: vi.fn(), legacyHolidays: holidays,
   startDate: '2026-01-01', endDate: '2026-12-31', onHolidaysChange: vi.fn(), onReadyChange: vi.fn() });
+const egypt = { id: 'calendarific:eg', label: 'Synthetic Egypt holiday', startDate: '2026-04-13', endDate: '2026-04-13', source: 'calendarific' as const, country: 'EG' };
+const status = { country: 'EG', year: 2026, count: 1, fetchedAt: '2026-12-02T00:00:00Z', due: false, expired: false, message: '' };
+const reply = (data: unknown, code = 200) => new Response(JSON.stringify(data), { status: code });
 
 describe('Country calendars retained from dev (merge decision)', () => {
+  it('ignores historical manual closures without altering the saved values', () => {
+    const manual = { id: 'manual:one', label: 'Historical closure', startDate: '2026-04-07', endDate: '2026-04-07', source: 'authored' as const };
+    const policy = { ...calendarPreset(countries), manualHolidays: [manual] };
+    expect(effectiveCalendarHolidays(policy, [...holidays, manual, egypt])).toEqual(holidays);
+    expect(effectiveCalendarHolidays({ ...policy, observePublicHolidays: false }, [...holidays, manual])).toEqual([]);
+    expect(policy.manualHolidays).toEqual([manual]);
+    render(<DeliveryCalendarEditor {...props()} value={policy} />);
+    expect(screen.queryByRole('button', { name: 'Add custom holiday' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Only official public holidays affect delivery dates/)).toBeVisible();
+  });
   it('offers supported countries while keeping England official dates', () => {
     const input = props();
     render(<DeliveryCalendarEditor {...input} />);
@@ -44,6 +57,25 @@ describe('Country calendars retained from dev (merge decision)', () => {
     expect(coachFetch).toHaveBeenCalledOnce();
     const [, options] = vi.mocked(coachFetch).mock.calls[0];
     expect(JSON.parse(options?.body as string).country).toBe('EG');
+  });
+
+  it('loads the inherited cohort country without mixing England dates into it', async () => {
+    vi.mocked(coachFetch).mockResolvedValue(reply({ holidays: [egypt] }));
+    const input = { ...props(), value: null, module: true, inheritedPolicy: calendarPreset(countries, 'EG') };
+    render(<DeliveryCalendarEditor {...input} />);
+    expect(input.onReadyChange).toHaveBeenLastCalledWith(false);
+    await waitFor(() => expect(input.onReadyChange).toHaveBeenLastCalledWith(true));
+    expect(input.onHolidaysChange).toHaveBeenLastCalledWith([egypt]);
+    expect(JSON.parse(vi.mocked(coachFetch).mock.calls[0][1]?.body as string)).toMatchObject({ country: 'EG' });
+    expect(screen.getByText(/Using the cohort calendar: Egypt/)).toBeInTheDocument();
+  });
+
+  it('imports multi-year periods in bounded requests and filters dates', async () => {
+    const next = { ...egypt, id: 'calendarific:eg27', startDate: '2027-01-07', endDate: '2027-01-07' };
+    vi.mocked(coachFetch).mockResolvedValueOnce(reply({ holidays: [egypt] })).mockResolvedValueOnce(reply({ holidays: [next] }));
+    expect(await importCountryCalendar('EG', '2026-12-01', '2027-01-31')).toEqual({ holidays: [next] });
+    expect(vi.mocked(coachFetch).mock.calls.map(([, options]) => JSON.parse(options?.body as string)))
+      .toEqual([{ country: 'EG', startDate: '2026-01-01', endDate: '2026-12-31' }, { country: 'EG', startDate: '2027-01-01', endDate: '2027-12-31' }]);
   });
 
   it('syncs England and only the saved foreign calendars', async () => {
@@ -73,5 +105,43 @@ describe('Country calendars retained from dev (merge decision)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sync saved calendars' }));
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Saved calendars updated'));
     expect(onSynced).toHaveBeenCalledOnce();
+  });
+
+  it('blocks readiness on provider failure and allows a retry', async () => {
+    vi.mocked(coachFetch).mockResolvedValueOnce(reply({ error: 'Provider unavailable' }, 503)).mockResolvedValueOnce(reply({ holidays: [egypt] }));
+    const input = { ...props(), value: calendarPreset(countries, 'EG') };
+    render(<DeliveryCalendarEditor {...input} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Provider unavailable');
+    expect(input.onReadyChange).toHaveBeenLastCalledWith(false);
+    expect(input.onHolidaysChange).not.toHaveBeenCalledWith(holidays);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry country calendar' }));
+    await waitFor(() => expect(input.onReadyChange).toHaveBeenLastCalledWith(true));
+    expect(input.onHolidaysChange).toHaveBeenLastCalledWith([egypt]);
+  });
+
+  it('ignores a late country response after switching back to England', async () => {
+    let finish!: (value: Response) => void;
+    vi.mocked(coachFetch).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const input = props();
+    const { rerender } = render(<DeliveryCalendarEditor {...input} value={calendarPreset(countries, 'EG')} />);
+    rerender(<DeliveryCalendarEditor {...input} />);
+    await act(async () => { finish(reply({ holidays: [egypt] })); });
+    expect(input.onHolidaysChange).toHaveBeenLastCalledWith(holidays);
+    expect(input.onReadyChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it('allows public holidays to be disabled without fetching a foreign calendar', () => {
+    const input = { ...props(), value: { ...calendarPreset(countries, 'EG'), observePublicHolidays: false } };
+    render(<DeliveryCalendarEditor {...input} />);
+    expect(coachFetch).not.toHaveBeenCalled();
+    expect(input.onReadyChange).toHaveBeenLastCalledWith(true);
+    expect(input.onHolidaysChange).toHaveBeenLastCalledWith([]);
+  });
+
+  it('filters country boundaries and exclusions without changing the input', () => {
+    const rows = [...holidays, egypt, { ...egypt, id: 'calendarific:sa', country: 'SA' }];
+    expect(effectiveCalendarHolidays(calendarPreset(countries, 'EG'), rows)).toEqual([egypt]);
+    expect(effectiveCalendarHolidays({ ...calendarPreset(countries, 'EG'), excludedHolidayIds: [egypt.id] }, rows)).toEqual([]);
+    expect(rows).toHaveLength(3);
   });
 });

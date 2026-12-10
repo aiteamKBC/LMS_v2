@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
-from curriculum_api import bulk_attendance_live_register as register
+from curriculum_api.attendance.infrastructure import bulk_attendance_live_register as register
 
 
 class BulkManualCompletionTests(SimpleTestCase):

@@ -178,7 +178,7 @@ def save_component_builder_payload(
         display_order = len(sibling_rows)
     module_row = (authoring_fetch_all(AUTHORING_MODULES_TABLE, 'module_catalogue_id = %s', [module_catalogue_id]) or [{}])[0]
     if stored_component_type(payload.get('type')) == 'live_session':
-        from curriculum_api.live_holiday_policy import module_closure_plan, closed_week_ids, closed_date_reason
+        from curriculum_api.catalogue.application.live_holiday_policy import module_closure_plan, closed_week_ids, closed_date_reason
         retained = (frontend_component_type(existing_row.get('type')) == 'live-session'
                     and not existing_row.get('deleted_at')
                     and clean_str(existing_row.get('week_id')) == week_id

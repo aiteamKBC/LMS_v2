@@ -50,7 +50,7 @@ def get_week_template_component_rows(
     table_name,
     WEEK_TEMPLATE_COMPONENTS_TABLE,
 ):
-    from curriculum_api import template_ksbs
+    from curriculum_api.catalogue.infrastructure import template_ksbs
     ensure_week_template_tables()
     rows = fetch_all(
         f'select * from {table_name(WEEK_TEMPLATE_COMPONENTS_TABLE)} '

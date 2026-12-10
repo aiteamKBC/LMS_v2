@@ -121,7 +121,8 @@ class WeeklyLearningTests(SimpleTestCase):
         self.assertGreater(report['reductionPercent'], 90)
 
     def projection(self, selection='M1:1', kind='commercial', future_report=False, records=None, duration='60', reader_options=None, session_only=False, canonical_ksbs=None, live_evidence=None,
-                   display_policy=None, cohort_id='COHORT1', detail_week=None, empty_future=False, second_module=False):
+                   display_policy=None, cohort_id='COHORT1', detail_week=None, empty_future=False, second_module=False,
+                   week_metadata=False, execution_cursor=None, real_week_metadata=False):
         context = MagicMock()
         context.source = SimpleNamespace(
             pk=201, email='learner@example.test', learner_type=kind, cohort_id=cohort_id,
@@ -131,8 +132,9 @@ class WeeklyLearningTests(SimpleTestCase):
         )
         context.profile.progress_entries.filter.return_value.values.return_value = [
             {'kind': 'component', 'component_ref': 'C1', 'quiz_ref': None, 'passed': None, 'submitted_at': None}]
-        cursor = MagicMock()
-        cursor.fetchall.return_value = []
+        cursor = execution_cursor or MagicMock()
+        if execution_cursor is None:
+            cursor.fetchall.return_value = []
         module = {'id': 'M1', 'title': 'Synthetic module', 'start_date': date(2026, 10, 5), 'end_date': date(2026, 10, 18)}
         if display_policy is not None:
             module['source_weekly_display'] = [display_policy]
@@ -147,7 +149,13 @@ class WeeklyLearningTests(SimpleTestCase):
             slots.append({'slotNumber': 3, 'sessionNumber': 3, 'date': '2026-10-19',
                           'type': 'live-session', 'weekId': 'W3', 'weekTitle': 'Week 3'})
         selected = detail_week or (2 if selection == 'M1:2' else 1)
-        datasets = [[module], [], [
+        authored = [{
+            'id': f'W{index}', 'module_catalogue_id': 'M1', 'week_number': index,
+            'title': f'Week {index}', 'summary': 'Canonical week introduction' if index == 1 else '',
+            'learning_outcomes': ['Apply the canonical outcome'] if index == 1 else [],
+            'holiday_note_enabled': False, 'holiday_note': '', 'display_order': index,
+        } for index in (1, 2)] if week_metadata else []
+        datasets = [[module], authored, [
             {'id': 'C1', 'week_id': 'W1', 'module_catalogue_id': 'M1', 'type': 'reading', 'quiz_id': None, 'is_quiz': False, 'has_content': True},
             {'id': 'C2', 'week_id': 'W2', 'module_catalogue_id': 'M1', 'type': 'reading', 'quiz_id': None, 'is_quiz': False, 'has_content': True}],
             [], [{'id': f'C{selected}', 'title': f'Reading {selected}', 'type': 'reading', 'ksb_mappings': [{'code': 'K1'}],
@@ -195,6 +203,14 @@ class WeeklyLearningTests(SimpleTestCase):
             start = session['scheduled_start'] or session['start_datetime']
             datasets[3] = [{**session, 'module_catalogue_id': 'M1', 'day': start.date(),
                             'start': start, 'finish': session['scheduled_end'] or start + timedelta(minutes=session['duration_minutes'])}]
+        dataset_index = 0
+        def projected_rows(_cursor):
+            nonlocal dataset_index
+            index = dataset_index
+            dataset_index += 1
+            if real_week_metadata and index == 1:
+                return cursor.metadata_rows
+            return datasets[index]
         context.profile.progress_entries.filter.return_value.filter.return_value = context.profile.progress_entries.filter.return_value
         with patch('coach_api.weekly_learning.connections') as connections, \
              patch('coach_api.weekly_learning.read_weekly_live_evidence', return_value=live_evidence or ([], [])) as evidence, \
@@ -207,7 +223,7 @@ class WeeklyLearningTests(SimpleTestCase):
              patch('learner_api.canonical_learning.weekly_hour_records', return_value=records if records is not None else [
                  {'module_ref': 'M1', 'component_ref': 'C1', 'accepted': True, 'actual_seconds': 3600}]), \
              patch('learner_api.training_plan_dashboard.attach_curriculum_slots', side_effect=spine), \
-             patch('learner_api.training_plan_dashboard.rows', side_effect=datasets):
+             patch('learner_api.training_plan_dashboard.rows', side_effect=projected_rows if real_week_metadata else datasets):
             connections.__getitem__.return_value.cursor.return_value.__enter__.return_value = cursor
             payload = read_weekly_learning(context, selection, **(reader_options or {}))
             context.evidence_call = evidence.call_args
@@ -331,6 +347,19 @@ class WeeklyLearningTests(SimpleTestCase):
         self.assertEqual(wire['selectedWeek']['liveSession']['attendance'], 'unmarked')
         self.assertNotIn('completed', wire['selectedWeek']['activities'][0])
         self.assertNotIn('moduleTitle', wire['weeks'][0])
+
+    def test_selected_week_projects_existing_authored_introduction_and_outcomes(self):
+        payload, cursor, _ = self.projection(week_metadata=True)
+        selected = payload['selectedWeek']
+        self.assertEqual(selected['introduction'], 'Canonical week introduction')
+        self.assertEqual(selected['learningOutcomes'], ['Apply the canonical outcome'])
+        week_query = next(call.args[0] for call in cursor.execute.call_args_list
+                          if 'FROM curriculum.weeks WHERE' in call.args[0])
+        self.assertIn('summary,learning_outcomes', week_query)
+
+        second, _, _ = self.projection('M1:2', week_metadata=True)
+        self.assertEqual(second['selectedWeek']['introduction'], '')
+        self.assertEqual(second['selectedWeek']['learningOutcomes'], [])
 
     def test_week_detail_limits_nonquiz_components_but_retains_shared_quiz_placements(self):
         payload, cursor, _ = self.projection('M1:2', reader_options={

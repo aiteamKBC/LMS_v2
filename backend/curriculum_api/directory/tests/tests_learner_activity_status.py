@@ -9,7 +9,7 @@ from unittest.mock import patch
 from django.db import DatabaseError
 from django.test import SimpleTestCase, RequestFactory
 from old_otjh.service import ServiceError
-from curriculum_api import learner_activity_status as status
+from curriculum_api.reporting.api import learner_activity_status as status
 from learner_api.current_learning import project_current
 
 

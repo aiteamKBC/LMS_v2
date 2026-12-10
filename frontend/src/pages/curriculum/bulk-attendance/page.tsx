@@ -322,6 +322,7 @@ export default function AttendancePage() {
     return [
       { value: "", label: "All Cohorts" },
       ...list
+        .filter((cohort) => !isHiddenFilterName(cohort.name))
         .map((cohort) => ({ value: cohort.id, label: `${cohort.name}${cohort.historical ? ' (Archived)' : ''}` })),
     ];
   }, [programmeId, cohorts]);

@@ -3,7 +3,8 @@ from unittest import mock
 
 from django.test import SimpleTestCase
 
-from curriculum_api import ksb_mapping_placement, write_shape
+from curriculum_api import ksb_mapping_placement
+from curriculum_api.catalogue.domain import write_shape
 
 MODULES = {'module_catalogue_id', 'programme_id', 'cohort_id', 'group_id', 'title', 'status', 'tutor_id',
            'updated_at', 'created_at'}

@@ -1,3 +1,5 @@
+import { QualityPageHeader } from '@/pages/quality/QualityPageHeader';
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
@@ -111,7 +113,7 @@ export default function ExecutiveOverview({ attentionPanel }: { attentionPanel?:
   }
 
   if (error) {
-    return <>{attentionPanel}<div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950"><p>{error}</p><button type="button" className="mt-3 rounded-md bg-primary-600 px-3 py-2 font-semibold text-background-50" onClick={() => setRetry(value => value + 1)}>Retry quality data</button></div></>;
+    return <>{attentionPanel}<div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950"><p>{error}</p><RecordingButton variant="primary" type="button" className="mt-3 rounded-md bg-primary-600 px-3 py-2 font-semibold text-background-50" onClick={() => setRetry(value => value + 1)}>Retry quality data</RecordingButton></div></>;
   }
 
   const live = data!;
@@ -127,23 +129,18 @@ export default function ExecutiveOverview({ attentionPanel }: { attentionPanel?:
 
   return (
     <div className={styles.overview} aria-busy={updating || undefined} style={updating ? { opacity: 0.85, transition: "opacity 120ms" } : undefined}>
-      <header className={styles.hero}>
-        <div className="min-w-0">
-          <p className={styles.eyebrow}>
-            <span className={styles.liveDot} aria-hidden="true" />
-            Quality assurance <span className={styles.liveLabel}>Live overview</span>
-          </p>
-          <h1 className={styles.title}>
-            Executive Overview
-          </h1>
-          <p className={styles.subtitle}>
-            A clearer view of quality, feedback and the areas that need your attention.
-          </p>
-        </div>
-
+      <QualityPageHeader title="Executive Overview"
+        eyebrow={<>Quality assurance <span className={styles.liveLabel}>Live overview</span></>}
+        description="A clearer view of quality, feedback and the areas that need your attention.">
+          <div className={styles.heroTags} aria-label="Overview coverage">
+            <span><i className="ri-shield-check-line" aria-hidden="true" /> Quality assurance</span>
+            <span><i className="ri-chat-check-line" aria-hidden="true" /> Feedback insights</span>
+            <span><i className="ri-line-chart-line" aria-hidden="true" /> Performance trends</span>
+          </div>
+      </QualityPageHeader>
         <div className={styles.heroActions}>
           <div className={styles.policyControl}>
-            <button
+            <RecordingButton
               type="button"
               onClick={() => setShowPolicy((value) => !value)}
               aria-expanded={showPolicy}
@@ -156,7 +153,7 @@ export default function ExecutiveOverview({ attentionPanel }: { attentionPanel?:
                 className={`text-[13px] ${showPolicy ? "ri-arrow-up-s-line" : "ri-arrow-down-s-line"}`}
                 aria-hidden="true"
               />
-            </button>
+            </RecordingButton>
             {showPolicy ? (
               <section
                 id="rag-policy-panel"
@@ -182,16 +179,16 @@ export default function ExecutiveOverview({ attentionPanel }: { attentionPanel?:
               </section>
             ) : null}
           </div>
-          <button
+          <RecordingButton
+            variant="primary"
             type="button"
             onClick={() => exportRecordsCsv(records)}
             className={styles.exportButton}
           >
             <i className="ri-download-2-line text-[14px]" aria-hidden="true" />
             Export {formatNumber(records.length)} records
-          </button>
+          </RecordingButton>
         </div>
-      </header>
 
       <details className={styles.dataNotice}>
         <summary>
@@ -223,7 +220,7 @@ export default function ExecutiveOverview({ attentionPanel }: { attentionPanel?:
 
       <OverviewKpis records={records} forms={forms} availability={live.availability} onOpenAuditTypes={openAuditTypes} />
 
-      {auditTypesOpen ? <MeetingTypesModal records={records} onClose={() => setAuditTypesOpen(false)} onReviewSaved={() => setRetry(value => value + 1)} /> : null}
+      {auditTypesOpen ? <MeetingTypesModal records={records} onClose={() => setAuditTypesOpen(false)} /> : null}
 
       <QualityDonuts records={records} selectedCoach={appliedFilters.coach} selectedTutor={appliedFilters.tutor} feedbackAvailable={live.availability.feedbackScores} />
 

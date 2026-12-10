@@ -11,14 +11,9 @@ import {
 import {
   cleanKsbSourceId,
   ksbSourceIdsMatch,
-  ksbSetSourceId,
   ksbStandardSourceId,
   standardToKsbOptions,
-  ksbSourceMatchesModule,
-  ksbSetForModule,
-  standardForModule,
   ksbSourceLabelMap,
-  ksbSourceOptions,
   ksbSourceLabel,
 } from '@/features/curriculum/module-authoring/model/ksbSources';
 import {
@@ -84,7 +79,6 @@ import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { showCurriculumAlert, showCurriculumConfirm } from '@/components/feature/CurriculumSweetAlert';
 import { framingRefusedHost } from '@/components/feature/VideoPlayer';
 import { useCurriculumModules } from '@/hooks/useCurriculumModules';
-import { useCurriculumKsbSets } from '@/hooks/useCurriculumKsbSets';
 import { useCurriculumProgrammes } from '@/hooks/useCurriculumProgrammes';
 import { useLiveRefresh } from '@/hooks/useRefreshOnReturn';
 import { formatHoursMinutes } from '@/lib/format';
@@ -93,7 +87,6 @@ import { fetchLearnerAssignments, unassignCurriculumLearners, type LearnerAssign
 import {
   curriculumErrorMessage,
   fetchCurriculumHolidays,
-  fetchCurriculumKsbSets,
   fetchCurriculumDeliveryScope,
   fetchCurriculumModules,
   fetchCurriculumScopeLearnerKsbImpact,
@@ -103,7 +96,6 @@ import {
   type CurriculumCohort,
   type CurriculumGroup,
   type CurriculumHoliday,
-  type CurriculumKsbSet,
   type CurriculumProgrammeAssignedLearner,
   type CurriculumProgramme,
   type CurriculumScopeLearnerKsbImpactResponse,
@@ -124,7 +116,6 @@ const FreeCourseBuilder = lazy(() => import('./FreeCourseBuilder'));
 // module workspace where that delivery (tutor included) is edited.
 import {
   cleanText,
-  findByIdentifierThenName,
   formatDateLabel,
   formatDateTimeLabel,
   moduleIdentity,
@@ -163,29 +154,88 @@ import { ModuleConflictPanel } from './ModuleConflictPanel';
 import { applyTheirs, conflictsFromCollisions, conflictsFromServer, mergeConflictLists, type ModuleConflict
 } from './moduleConflicts';
 import { announceModuleWrite, useModuleLiveSync } from './useModuleLiveSync';
-import { calculateQualityChecklist, componentTypes, copyComponentIntoWeek, createEmptyComponent, createEmptyWeek, groupWeeksByMonth, moduleWeekDeliveryDate, deleteModuleStructure, curriculumModuleToCatalogue, duplicateModuleStructure, duplicateWeekInModule, cloneComponentToWeek, isUnbookedCopiedLiveSession, flattenKsbEntries, getDefaultStructure, loadModuleStructure, loadModuleWeekSessionPlan, applyModuleWeekSessionPlan,
-// The one walk that pairs weeks with planned dates. A week owns a RUN of
-// dates, not one date, the moment a group delivers more than once a week.
-moduleWeekSessionDates, moduleWeekLiveSessionDates, moduleUsesSessionRows,
-// Every live session the module delivers: one entry per live-session
-// component, which is what the count in the rail and the Teams series are
-// both built from.
-moduleAuthoredLiveSessions, applyLiveSessionLinkToComponents, replaceModuleTeamsLinks, applyModuleComponentUpdate,
-// Which authored weeks a ticked holiday falls on. States the fact only --
-// the plan is unchanged, and what the week becomes is the author's call.
-weeksTouchedByHoliday,
-// Live sessions left behind on an old date when their week was re-planned.
-// States the fact; the correction is a button the author presses.
-moduleLiveSessionDateDrift,
-// Adding more live sessions to a week than its group has delivery days for.
-// The extras are allowed, they simply have no date to run on -- so the
-// author is told before it happens rather than finding "No date yet" later.
-liveSessionSlotOverflow, liveSessionSlotOverflowNotice, weekDeliverySlotCapacity, type LiveSessionSlotOverflow, resequenceWeekSessionDates, recalculateModule, restoreModuleTeamsMeeting, ModuleStructureConflictError, CurriculumRequestTimeout, loadModuleStructureChanges, saveModuleStructure, serverCopyOf, type ServerStructureCopy, uploadComponentResource, weekExpectedOtjhTotal, type AdvancedModuleDetails, type CompletionCriteria, type DuplicateKsbSource, type KsbRemapReport, type KsbWeightClass, type ModuleCatalogueItem, type ModuleComponent, type ModuleComponentType, type ModuleWeek, type ModuleWeekSessionPlan } from './moduleAuthoringData';
-// The shared week-authoring UI arrives through curriculum/shared/components rather
-// than from week-builder/page directly: these three components only render once a
-// week is expanded, so the lazy wrappers keep Week Builder's ~159 kB chunk (dnd-kit
-// and the RichTextEditor included) off the initial Module Builder load. Types come
-// from the non-lazy barrel — type imports are erased and pull in no runtime code.
+import {
+  calculateQualityChecklist,
+  componentTypeGroups,
+  componentTypes,
+  copyComponentIntoWeek,
+  createEmptyComponent,
+  createEmptyWeek,
+  createNewModule,
+  groupWeeksByMonth,
+  moduleWeekDeliveryDate,
+  deleteModuleStructure,
+  curriculumModuleToCatalogue,
+  duplicateModuleStructure,
+  duplicateWeekInModule,
+  cloneComponentToWeek,
+  isUnbookedCopiedLiveSession,
+  flattenKsbEntries,
+  getDefaultStructure,
+  getDefaultComponentSettings,
+  loadModuleStructure,
+  loadModuleWeekSessionPlan,
+  applyModuleWeekSessionPlan,
+  preserveComponentSessionSchedules,
+  // The live-session title each planned date carries, keyed by session number.
+  // Read from the weeks in the editor, so the timeline names a session the way
+  // the rail behind it does.
+  liveSessionNamesByNumber,
+  // The one walk that pairs weeks with planned dates. A week owns a RUN of
+  // dates, not one date, the moment a group delivers more than once a week.
+  moduleWeekSessionDates,
+  moduleWeekLiveSessionDates,
+  moduleUsesSessionRows,
+  // Every live session the module delivers: one entry per live-session
+  // component, which is what the count in the rail and the Teams series are
+  // both built from.
+  moduleAuthoredLiveSessions,
+  applyLiveSessionLinkToComponents,
+  replaceModuleTeamsLinks,
+  applyModuleComponentUpdate,
+  // Which authored weeks a ticked holiday falls on. States the fact only --
+  // the plan is unchanged, and what the week becomes is the author's call.
+  weeksTouchedByHoliday,
+  // Live sessions left behind on an old date when their week was re-planned.
+  // States the fact; the correction is a button the author presses.
+  moduleLiveSessionDateDrift,
+  // Adding more live sessions to a week than its group has delivery days for.
+  // The extras are allowed, they simply have no date to run on -- so the
+  // author is told before it happens rather than finding "No date yet" later.
+  liveSessionSlotOverflow,
+  liveSessionSlotOverflowNotice,
+  weekDeliverySlotCapacity,
+  type LiveSessionSlotOverflow,
+  resequenceWeekSessionDates,
+  makeAuthoringId,
+  recalculateModule,
+  restoreModuleTeamsMeeting,
+  ModuleStructureConflictError,
+  CurriculumRequestTimeout,
+  loadModuleStructureChanges,
+  saveModuleStructure,
+  serverCopyOf,
+  type ServerStructureCopy,
+  uploadComponentResource,
+  utcIsoToCalendarParts,
+  weekExpectedOtjhTotal,
+  weekPlacementLabel,
+  type AdvancedModuleDetails,
+  type CompletionCriteria,
+  type KsbMapping,
+  type DuplicateKsbSource,
+  type KsbRemapReport,
+  type KsbMappingType,
+  type KsbWeightClass,
+  type KsbOption,
+  type ModuleCatalogueItem,
+  type ModuleComponent,
+  type ModuleComponentType,
+  type ModuleWeek,
+  type ModuleWeekSessionPlan,
+  type TeamsMeetingInput,
+  type TeamsMeetingResult,
+} from './moduleAuthoringData';
 // The shared week-authoring UI arrives through curriculum/shared/components rather
 // than from week-builder/page directly: these three components only render once a
 // week is expanded, so the lazy wrappers keep Week Builder's ~159 kB chunk (dnd-kit
@@ -205,6 +255,7 @@ import { appendWeekTemplateCopies } from './weekTemplateImport';
 import { buildKsbMappingPrompt, ksbImportNotice, exportModuleKsbWorkbook, importModuleKsbWorkbook, type KsbImportSource, type KsbProfileEntry
 } from './ksbExcel';
 import { reviewKsbImport } from './ksbImportReview';
+import { coverSrcSet } from '../../../lib/coverImage';
 // Shared labelled form atoms and the Teams meeting modal live in their own files
 // so the modal (rendered by the shared week editor, which the Week Builder also
 // uses) can reuse them without importing this page.
@@ -239,6 +290,7 @@ import { reviewDateLabel } from '../teams-meetings/calendarTime';
 import { linkedRecordingsOf, moveComponentToWeek, relinkCopiedComponents, withLinkedRecordings, withRecordingLink, type RecordingLinkContext
 } from '../shared/entities/liveSessionRecordingLink';
 import { LoadingControl, LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
+import { ModuleListSkeleton } from './ModuleListSkeleton';
 
 // Course structure accordion: whether expanding a week collapses the others.
 // false = classic single-open accordion (the current default look/feel).
@@ -481,35 +533,34 @@ function curriculumProgrammeId(programme: CurriculumProgramme) {
   return String(programme.sourceId || programme.id || '').trim();
 }
 
-function curriculumProgrammeMatches(record: { programmeId?: string; programme?: string }, programme: CurriculumProgramme) {
-  const values = [record.programmeId, record.programme].map(normaliseDeepLinkValue).filter(Boolean);
-  return values.includes(normaliseDeepLinkValue(curriculumProgrammeId(programme)))
-    || values.includes(normaliseDeepLinkValue(programme.id))
-    || values.includes(normaliseDeepLinkValue(programme.name));
+/** A cohort or group belongs to a programme by its programme_id, never by name. */
+function curriculumProgrammeMatches(record: { programmeId?: string }, programme: CurriculumProgramme) {
+  const id = normaliseDeepLinkValue(record.programmeId);
+  return Boolean(id) && [curriculumProgrammeId(programme), programme.id].map(normaliseDeepLinkValue).includes(id);
 }
 
-function duplicateTargetKsbSource(programme: CurriculumProgramme, ksbSets: CurriculumKsbSet[], standards: CurriculumStandard[]): DuplicateKsbSource | undefined {
+/** The programme a stored programme_id names, or null. Ids only. */
+function programmeById(programmes: CurriculumProgramme[], programmeId: unknown) {
+  const id = normaliseDeepLinkValue(programmeId);
+  if (!id) return null;
+  return programmes.find(programme => [curriculumProgrammeId(programme), programme.id].map(normaliseDeepLinkValue).includes(id)) || null;
+}
+
+/**
+ * A module's KSB source is its programme's apprenticeship standard
+ * (programmes.standard_ref / standard_version, sent as `ksbProfileSourceId`).
+ * A module keeps no source of its own -- modules.ksb_profile_source_id was
+ * dropped -- and nothing is matched by programme or standard name.
+ */
+function programmeKsbSourceId(programmes: CurriculumProgramme[], programmeId: unknown) {
+  return cleanKsbSourceId(programmeById(programmes, programmeId)?.ksbProfileSourceId);
+}
+
+function duplicateTargetKsbSource(programme: CurriculumProgramme, standards: CurriculumStandard[]): DuplicateKsbSource | undefined {
+  // The target programme's own standard; no name or code matching.
   const configured = cleanKsbSourceId(programme.ksbProfileSourceId);
-  const set = ksbSets.find(candidate => (
-    (configured && ksbSourceIdsMatch(ksbSetSourceId(candidate), configured))
-      || (!configured && ([candidate.programmeId, ...(candidate.programmeIds || []), candidate.programmeName].map(normaliseDeepLinkValue).includes(normaliseDeepLinkValue(curriculumProgrammeId(programme)))
-        || normaliseDeepLinkValue(candidate.programmeName) === normaliseDeepLinkValue(programme.name)))
-  ));
-  if (set) {
-    return {
-      sourceType: 'framework',
-      sourceId: ksbSetSourceId(set),
-      programmeId: curriculumProgrammeId(programme),
-      programmeName: programme.name,
-      entries: flattenKsbEntries(set.ksbs),
-    };
-  }
-  const standard = standards.find(candidate => {
-    const keys = [candidate.id, candidate.code, candidate.standardRef, candidate.name].map(normaliseDeepLinkValue);
-    return (configured && ksbSourceIdsMatch(ksbStandardSourceId(candidate), configured))
-      || keys.includes(normaliseDeepLinkValue(programme.standard))
-      || keys.includes(normaliseDeepLinkValue(programme.name));
-  });
+  if (!configured) return undefined;
+  const standard = standards.find(candidate => ksbSourceIdsMatch(ksbStandardSourceId(candidate), configured));
   if (!standard) return undefined;
   return {
     sourceType: 'standard',
@@ -657,7 +708,9 @@ function ModuleBuilderContent() {
   });
   const allModules = catalogueMode === 'all';
   const freeCoursesOnly = catalogueMode === 'free';
-  const [programmeFilter, setProgrammeFilter] = useState<string>(() => requestedCreateScopeRef.current.programmeName || 'All');
+  // A programme id, or 'All'. Every link here names the programme by id
+  // (moduleBuilderUrl), so the address's id is the filter from the first render.
+  const [programmeFilter, setProgrammeFilter] = useState<string>(() => requestedCreateScopeRef.current.programmeId || 'All');
   const [assignmentFilter, setAssignmentFilter] = useState<AssignmentFilter>(() => {
     const requested = searchParams.get('assignment');
     return ASSIGNMENT_FILTER_OPTIONS.some(option => option.value === requested)
@@ -731,6 +784,13 @@ function ModuleBuilderContent() {
   // module form, so it is fetched the first time that drawer opens rather than
   // on every Module Builder load.
   const [moduleFormScope, setModuleFormScope] = useState<{ cohorts: CurriculumCohort[]; groups: CurriculumGroup[]; holidays: CurriculumHoliday[] }>({ cohorts: [], groups: [], holidays: [] });
+  const [moduleFormScopeFailed, setModuleFormScopeFailed] = useState(false);
+  const [moduleHolidaysFailed, setModuleHolidaysFailed] = useState(false);
+  // Said on the form itself: an unread list must not pass for an empty one.
+  const moduleFormScopeWarning = [
+    moduleFormScopeFailed ? 'Cohorts and groups could not be loaded, so the lists below may be incomplete.' : '',
+    moduleHolidaysFailed ? 'Holidays could not be loaded, so session dates are not checked against them.' : '',
+  ].filter(Boolean).join(' ') + (moduleFormScopeFailed || moduleHolidaysFailed ? ' Close and reopen the form to try again.' : '');
   const [openingModule, setOpeningModule] = useState<{ title: string; mode: 'builder' | 'settings' } | null>(null);
   const [openingModuleComplete, setOpeningModuleComplete] = useState(false);
   const [duplicatingModule, setDuplicatingModule] = useState<ModuleCatalogueItem | null>(null);
@@ -916,13 +976,7 @@ function ModuleBuilderContent() {
   const programmeDesignUrl = useMemo(() => {
     const requested = (searchParams.get('programme') || searchParams.get('programmeId') || '').trim();
     if (!requested) return '';
-    const programme = findByIdentifierThenName(
-      curriculumProgrammes,
-      requested,
-      item => [item.id, item.sourceId, item.standard],
-      item => [item.name],
-      normaliseDeepLinkValue,
-    );
+    const programme = programmeById(curriculumProgrammes, requested);
     const programmeId = String(programme?.sourceId || programme?.id || requested).trim();
     return programmeId ? `/curriculum/programmes/${encodeURIComponent(programmeId)}?tab=modules` : '';
   }, [curriculumProgrammes, searchParams]);
@@ -931,7 +985,6 @@ function ModuleBuilderContent() {
   // the programme-wide KSB map. The plain catalogue list never reads them, so
   // fetching them on every page load bought nothing but three wasted requests.
   const needsKsbData = Boolean(workingModule) || Boolean(ksbMapModule) || Boolean(programmeKsbMap);
-  const { ksbSets, loading: ksbSetsLoading } = useCurriculumKsbSets({ all: true, enabled: needsKsbData });
   const liveCurriculumProgrammes = curriculumProgrammes;
 
   // Reuse of the week-builder component editor needs group options, rule-driven
@@ -1014,6 +1067,9 @@ function ModuleBuilderContent() {
   const [scopeGroups, setScopeGroups] = useState<CurriculumGroup[]>([]);
   // Settled either way — a failed load must not hold the cascade below forever.
   const [scopeLoaded, setScopeLoaded] = useState(false);
+  // A failed read is not "this programme has no cohorts": the filters say the
+  // list could not be loaded, and keep the cohort/group a link asked for.
+  const [scopeLoadFailed, setScopeLoadFailed] = useState(false);
   useEffect(() => {
     let active = true;
     fetchCurriculumDeliveryScope()
@@ -1021,8 +1077,9 @@ function ModuleBuilderContent() {
         if (!active) return;
         setScopeCohorts(scope.cohorts);
         setScopeGroups(scope.groups);
+        setScopeLoadFailed(false);
       })
-      .catch(() => {})
+      .catch(() => { if (active) setScopeLoadFailed(true); })
       .finally(() => { if (active) setScopeLoaded(true); });
     return () => { active = false; };
   }, []);
@@ -1049,8 +1106,10 @@ function ModuleBuilderContent() {
     setLearnerCountOverrides(previous => (Object.keys(previous).length ? {} : previous));
   }, [modules]);
 
+  // Value is the programme id; the name is only the label (two programmes may
+  // share a name).
   const programmeOptions = useMemo(() => {
-    const byName = new Map<string, string>();
+    const byId = new Map<string, string>();
     curriculumProgrammes
       // `curriculumProgrammes` is fetched with visibility 'all' so archived
       // programmes stay resolvable elsewhere (naming an already-archived
@@ -1058,114 +1117,54 @@ function ModuleBuilderContent() {
       // programmes still open for delivery.
       .filter(programme => !programme.isArchived && programme.status !== 'archived')
       .forEach(programme => {
-        const name = String(programme.name || programme.sourceId || programme.id || '').trim();
-        if (!name) return;
-        byName.set(normaliseDeepLinkValue(name) || name.toLowerCase(), name);
+        const id = curriculumProgrammeId(programme);
+        if (!id) return;
+        byId.set(id, String(programme.name || id).trim());
       });
-    return ['All', ...Array.from(byName.values()).sort((a, b) => a.localeCompare(b))];
+    return Array.from(byId, ([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
+  }, [curriculumProgrammes]);
+  // The address's `programmeName` labels its id until the programmes arrive.
+  const programmeFilterLabel = useMemo(() => {
+    if (programmeFilter === 'All') return '';
+    const record = programmeById(curriculumProgrammes, programmeFilter);
+    if (record) return record.name || programmeFilter;
+    const requested = requestedCreateScopeRef.current;
+    return (requested.programmeId === programmeFilter && requested.programmeName) || programmeFilter;
+  }, [curriculumProgrammes, programmeFilter]);
+
+  // By programme_id only. The name a row carries is a label for an id the
+  // programme list does not (yet) hold; it is never looked up or used as an id.
+  const resolveProgrammeIdentity = useCallback((programmeId: string, label = '') => {
+    const id = String(programmeId || '').trim();
+    const record = programmeById(curriculumProgrammes, id);
+    return {
+      programmeId: record ? curriculumProgrammeId(record) : id,
+      programmeName: record?.name || String(label || '').trim() || 'Unassigned programme',
+    };
   }, [curriculumProgrammes]);
 
-  const programmeLookup = useMemo(() => {
-    const lookup = new Map<string, { id: string; name: string }>();
-    curriculumProgrammes.forEach(programme => {
-      const id = String(programme.id || programme.sourceId || programme.name || '').trim();
-      const name = String(programme.name || programme.sourceId || programme.id || '').trim();
-      if (!id || !name) return;
-      [programme.name, programme.id, programme.sourceId].forEach(value => {
-        const key = normaliseDeepLinkValue(value);
-        if (key) lookup.set(key, { id, name });
-      });
-    });
-    catalogueModules.forEach(module => {
-      const id = String(module.programmeId || '').trim();
-      const name = String(module.programmeName || '').trim();
-      const key = normaliseDeepLinkValue(name);
-      if (id && name && key && !lookup.has(key)) lookup.set(key, { id, name });
-    });
-    return lookup;
-  }, [catalogueModules, curriculumProgrammes]);
-
-  const resolveProgrammeIdentity = useCallback((programmeName: string, fallbackId = '') => {
-    const cleanedName = String(programmeName || '').trim() || 'Unassigned programme';
-    const matched = programmeLookup.get(normaliseDeepLinkValue(cleanedName));
-    return {
-      programmeName: matched?.name || cleanedName,
-      programmeId: matched?.id || fallbackId || cleanedName,
-    };
-  }, [programmeLookup]);
-
-  const initialKsbSourceId = useMemo(() => {
-    const selectedSource = cleanKsbSourceId(workingModule?.ksbProfileSourceId);
-    if (selectedSource && ksbSourceMatchesModule(selectedSource, ksbSets, standards, workingModule, curriculumProgrammes)) return selectedSource;
-    const ksbSet = ksbSetForModule(ksbSets, workingModule, curriculumProgrammes);
-    if (ksbSet) return ksbSetSourceId(ksbSet);
-    const standard = standardForModule(standards, workingModule, curriculumProgrammes);
-    return standard ? ksbStandardSourceId(standard) : '';
-  }, [curriculumProgrammes, ksbSets, standards, workingModule]);
-
-  const ksbSourceLabels = useMemo(() => ksbSourceLabelMap(standards, ksbSets), [ksbSets, standards]);
-
-  const ksbProfileOptions = useMemo(() => (
-    ksbSourceOptions(ksbSets, standards)
-  ), [ksbSets, standards]);
-  const workspaceKsbProfileValue = useMemo(() => {
-    const selectedSource = cleanKsbSourceId(workingModule?.ksbProfileSourceId);
-    if (selectedSource && ksbSourceMatchesModule(selectedSource, ksbSets, standards, workingModule, curriculumProgrammes)) return selectedSource;
-    const matchingProfile = ksbSetForModule(ksbSets, workingModule, curriculumProgrammes);
-    if (matchingProfile) return ksbSetSourceId(matchingProfile);
-    const matchingStandard = standardForModule(standards, workingModule, curriculumProgrammes);
-    return matchingStandard ? ksbStandardSourceId(matchingStandard) : '';
-  }, [curriculumProgrammes, ksbSets, standards, workingModule]);
-
-  // The KSBs the module's selected source actually offers — the profile the
-  // ChatGPT prompt pins its mapping to. Resolved the same way the Add-KSB picker
-  // resolves its options, so the prompt lists exactly what can be mapped.
-  const workspaceKsbProfileEntries = useMemo<KsbProfileEntry[]>(() => {
-    const sourceId = workspaceKsbProfileValue;
-    if (!sourceId) return [];
-    if (sourceId.startsWith('standard:')) {
-      const standard = standards.find(item => ksbSourceIdsMatch(ksbStandardSourceId(item), sourceId));
-      return standard ? standardToKsbOptions(standard).map(({ code, description, type }) => ({ code, description, type })) : [];
-    }
-    const set = ksbSets.find(item => ksbSourceIdsMatch(ksbSetSourceId(item), sourceId));
-    return set ? flattenKsbEntries(set.ksbs).map(({ code, description, type }) => ({ code, description, type })) : [];
-  }, [ksbSets, standards, workspaceKsbProfileValue]);
-
-  const ksbMappingPrompt = useMemo(
-    () => buildKsbMappingPrompt({ title: workingModule?.title || '', profile: workspaceKsbProfileEntries }),
-    [workingModule?.title, workspaceKsbProfileEntries],
-  );
+  const ksbSourceLabels = useMemo(() => ksbSourceLabelMap(standards), [standards]);
 
   // The module's programme and KSB source, read off the delivery it is used in.
   // A second branch used to override both from query parameters the structure
   // wizard put on the URL; with the wizard gone the delivery is the only source.
   const resolveModuleScopeLock = useCallback((module: ModuleCatalogueItem | ModuleBuilderListItem): ModuleScopeLock => {
     const usage = deliveryUsageForModuleScope(module as ModuleBuilderListItem, programmeFilter, curriculumProgrammes);
-    const rawProgrammeName = usage?.programme || module.programmeName || module.sourceModule?.programme || '';
-    const rawProgrammeId = usage?.programmeId || module.programmeId || module.sourceModule?.programmeId || '';
-    const programmeIdentity = resolveProgrammeIdentity(rawProgrammeName, String(rawProgrammeId || ''));
-    const programmeRecord = programmeForScope(curriculumProgrammes, [
-      programmeIdentity.programmeId,
-      programmeIdentity.programmeName,
-      rawProgrammeId,
-      rawProgrammeName,
-    ]);
-    const programmeKsbSourceId = cleanKsbSourceId(programmeRecord?.ksbProfileSourceId);
-    const scopedModule = {
-      ...module,
-      programmeName: programmeIdentity.programmeName,
-      programmeId: programmeIdentity.programmeId,
-      ksbProfileSourceId: programmeKsbSourceId || module.ksbProfileSourceId,
-    } as ModuleCatalogueItem;
-    const matchingProfile = ksbSetForModule(ksbSets, scopedModule, curriculumProgrammes);
-    const matchingStandard = standardForModule(standards, scopedModule, curriculumProgrammes);
-    const ksbSourceId = programmeKsbSourceId || (matchingProfile ? ksbSetSourceId(matchingProfile) : matchingStandard ? ksbStandardSourceId(matchingStandard) : cleanKsbSourceId(module.ksbProfileSourceId));
-    const ksbSourceLabel = ksbSourceLabels[ksbSourceId] || ksbSourceLabels[`profile:${ksbSourceId}`] || ksbSourceLabels[`standard:${ksbSourceId}`] || ksbSourceId;
-    const locked = Boolean(
-      programmeIdentity.programmeName
-      && programmeIdentity.programmeName !== 'Unassigned programme'
-      && (usage || programmeRecord || matchingProfile || matchingStandard),
+    const rawProgrammeId = String(usage?.programmeId || module.programmeId || module.sourceModule?.programmeId || '').trim();
+    const programmeIdentity = resolveProgrammeIdentity(
+      rawProgrammeId, usage?.programme || module.programmeName || module.sourceModule?.programme || '',
     );
+    const programmeRecord = programmeById(curriculumProgrammes, rawProgrammeId);
+    const ksbSourceId = cleanKsbSourceId(programmeRecord?.ksbProfileSourceId);
+    // Programme ids read `standard:st0596-v1-0`, the standards list `st0596-v10`:
+    // find the standard by the same matching the KSB picker uses, then its label.
+    const standard = ksbSourceId
+      ? standards.find(item => ksbSourceIdsMatch(ksbStandardSourceId(item), ksbSourceId))
+      : undefined;
+    const ksbSourceLabel = ksbSourceId
+      ? (standard && ksbSourceLabels[ksbStandardSourceId(standard)]) || ksbSourceLabels[ksbSourceId] || ksbSourceId
+      : '';
+    const locked = Boolean(rawProgrammeId && (usage || programmeRecord));
     return {
       programmeId: programmeIdentity.programmeId,
       programmeName: programmeIdentity.programmeName,
@@ -1173,12 +1172,29 @@ function ModuleBuilderContent() {
       ksbSourceLabel,
       locked,
     };
-  }, [curriculumProgrammes, ksbSets, ksbSourceLabels, programmeFilter, resolveProgrammeIdentity, standards]);
+  }, [curriculumProgrammes, ksbSourceLabels, programmeFilter, resolveProgrammeIdentity, standards]);
 
   const workingModuleScopeLock = useMemo(
     () => (workingModule ? resolveModuleScopeLock(workingModule) : null),
     [resolveModuleScopeLock, workingModule],
   );
+  const workspaceKsbProfileValue = workingModuleScopeLock?.ksbSourceId || '';
+
+  // The KSBs the module's selected source actually offers — the profile the
+  // ChatGPT prompt pins its mapping to. Resolved the same way the Add-KSB picker
+  // resolves its options, so the prompt lists exactly what can be mapped.
+  const workspaceKsbProfileEntries = useMemo<KsbProfileEntry[]>(() => {
+    const sourceId = workspaceKsbProfileValue;
+    if (!sourceId) return [];
+    const standard = standards.find(item => ksbSourceIdsMatch(ksbStandardSourceId(item), sourceId));
+    return standard ? standardToKsbOptions(standard).map(({ code, description, type }) => ({ code, description, type })) : [];
+  }, [standards, workspaceKsbProfileValue]);
+
+  const ksbMappingPrompt = useMemo(
+    () => buildKsbMappingPrompt({ title: workingModule?.title || '', profile: workspaceKsbProfileEntries }),
+    [workingModule?.title, workspaceKsbProfileEntries],
+  );
+
 
   /**
    * The module sits under an archived programme and is still visible, so the
@@ -1198,12 +1214,7 @@ function ModuleBuilderContent() {
   const workingModuleProgrammeArchived = useMemo(() => {
     if (!workingModule) return false;
     if (workingModule.isProgrammeDeleted) return false;
-    const programme = programmeForScope(curriculumProgrammes, [
-      workingModule.programmeId,
-      workingModule.programmeName,
-      workingModule.sourceModule?.programmeId,
-      workingModule.sourceModule?.programme,
-    ]);
+    const programme = programmeById(curriculumProgrammes, workingModule.programmeId || workingModule.sourceModule?.programmeId);
     return Boolean(programme) && programmeRecordArchived(programme);
   }, [curriculumProgrammes, workingModule]);
 
@@ -1247,15 +1258,20 @@ function ModuleBuilderContent() {
     let active = true;
     void Promise.all([
       fetchCurriculumDeliveryScope().catch(() => null),
-      fetchCurriculumHolidays().catch(() => [] as CurriculumHoliday[]),
+      fetchCurriculumHolidays().catch(() => null),
     ]).then(([overview, holidays]) => {
       if (!active) return;
-      moduleFormScopeLoadedRef.current = true;
-      setModuleFormScope({
-        cohorts: overview?.cohorts || [],
-        groups: overview?.groups || [],
-        holidays,
-      });
+      // Only a complete read is remembered; a failed one is retried the next
+      // time the form opens, and never stands in for an empty list.
+      moduleFormScopeLoadedRef.current = Boolean(overview && holidays);
+      setModuleFormScopeFailed(!overview);
+      if (holidays) setModuleHolidaysFailed(false);
+      else setModuleHolidaysFailed(current => current || !moduleHolidaysLoadedRef.current);
+      setModuleFormScope(current => ({
+        cohorts: overview ? overview.cohorts : current.cohorts,
+        groups: overview ? overview.groups : current.groups,
+        holidays: holidays || current.holidays,
+      }));
     });
     return () => { active = false; };
   }, [moduleFormOpen]);
@@ -1275,10 +1291,17 @@ function ModuleBuilderContent() {
     let active = true;
     moduleHolidaysLoadedRef.current = true;
     void fetchCurriculumHolidays()
-      .then(holidays => { if (active) setModuleFormScope(current => ({ ...current, holidays })); })
+      .then(holidays => {
+        if (!active) return;
+        setModuleFormScope(current => ({ ...current, holidays }));
+        setModuleHolidaysFailed(false);
+      })
       // Left unloaded rather than remembered as empty: a failed read must not
       // make every clash below read as an unnamed one for the rest of the visit.
-      .catch(() => { moduleHolidaysLoadedRef.current = false; });
+      .catch(() => {
+        moduleHolidaysLoadedRef.current = false;
+        if (active) setModuleHolidaysFailed(true);
+      });
     return () => { active = false; };
   }, [holidayScopeWanted]);
 
@@ -1298,53 +1321,25 @@ function ModuleBuilderContent() {
     // ids before any programme's name is considered. Collapsing all three into
     // one key set let the weakest candidate (the name-shaped filter) claim a
     // programme that the stronger one (the id) named outright.
-    const candidates = [
-      requestedHierarchy.programmeId,
-      requestedHierarchy.programmeName,
-      programmeFilter === 'All' ? '' : programmeFilter,
-    ];
-    for (const candidate of candidates) {
-      const match = findByIdentifierThenName(
-        curriculumProgrammes,
-        candidate,
-        programme => [programme.id, programme.sourceId, programme.standard],
-        programme => [programme.name],
-        normaliseDeepLinkValue,
-      );
-      if (match) return match;
-    }
-    return null;
-  }, [curriculumProgrammes, programmeFilter, requestedHierarchy.programmeId, requestedHierarchy.programmeName]);
+    // Ids only: the address's programme, then the filter's. `programmeName`
+    // in the address is a label for the breadcrumb, never a lookup key.
+    return programmeById(curriculumProgrammes, requestedHierarchy.programmeId)
+      || programmeById(curriculumProgrammes, programmeFilter === 'All' ? '' : programmeFilter);
+  }, [curriculumProgrammes, programmeFilter, requestedHierarchy.programmeId]);
   const hierarchyCohort = useMemo(() => {
-    // Cohort names repeat across programmes ("October 2026"), so the id has to
-    // be spent across every cohort before any name is tried.
-    return findByIdentifierThenName(
-      moduleFormScope.cohorts,
-      requestedHierarchy.cohortId || cohortFilter,
-      cohort => [cohort.id],
-      cohort => [cohort.name],
-      normaliseDeepLinkValue,
-    ) || null;
+    // By id only: cohort names repeat across programmes ("October 2026").
+    const id = requestedHierarchy.cohortId || cohortFilter;
+    return id ? moduleFormScope.cohorts.find(cohort => cohort.id === id) || null : null;
   }, [cohortFilter, moduleFormScope.cohorts, requestedHierarchy.cohortId]);
   const hierarchyGroup = useMemo(() => {
-    // Group names repeat harder than cohort names do ("G1", "Group A").
-    return findByIdentifierThenName(
-      moduleFormScope.groups,
-      requestedHierarchy.groupId || groupFilter,
-      group => [group.id],
-      group => [group.name],
-      normaliseDeepLinkValue,
-    ) || null;
+    // By id only: group names repeat harder than cohort names ("G1", "Group A").
+    const id = requestedHierarchy.groupId || groupFilter;
+    return id ? moduleFormScope.groups.find(group => group.id === id) || null : null;
   }, [groupFilter, moduleFormScope.groups, requestedHierarchy.groupId]);
 
   const catalogueHierarchy = useMemo(() => {
     const programmeId = String(hierarchyProgramme?.sourceId || hierarchyProgramme?.id || requestedHierarchy.programmeId || '').trim();
-    const programmeName = String(
-      hierarchyProgramme?.name
-      || requestedHierarchy.programmeName
-      || (programmeFilter === 'All' ? requestedHierarchy.programmeId : programmeFilter)
-      || '',
-    ).trim();
+    const programmeName = String(hierarchyProgramme?.name || requestedHierarchy.programmeName || '').trim();
     if (!programmeName) return null;
     return {
       programme: { label: programmeName, href: programmeId ? `/curriculum/programmes/${encodeURIComponent(programmeId)}?tab=modules` : '' },
@@ -1352,13 +1347,13 @@ function ModuleBuilderContent() {
       group: hierarchyGroup ? { label: hierarchyGroup.name, href: namedCurriculumWorkspacePath('groups', hierarchyGroup.id, hierarchyGroup.name) } : undefined,
       current: 'Modules',
     };
-  }, [hierarchyCohort, hierarchyGroup, hierarchyProgramme, programmeFilter, requestedHierarchy.programmeId, requestedHierarchy.programmeName]);
+  }, [hierarchyCohort, hierarchyGroup, hierarchyProgramme, requestedHierarchy.programmeId, requestedHierarchy.programmeName]);
 
   const workingHierarchy = useMemo(() => {
     if (!workingModule) return null;
     const usage = deliveryUsageForModuleScope(workingModule as ModuleBuilderListItem, programmeFilter, curriculumProgrammes)
       || moduleDeliveryUsageFallback(workingModule as ModuleBuilderListItem);
-    const programmeIdentity = resolveProgrammeIdentity(usage.programme || workingModule.programmeName, usage.programmeId || workingModule.programmeId);
+    const programmeIdentity = resolveProgrammeIdentity(usage.programmeId || workingModule.programmeId, usage.programme || workingModule.programmeName);
     return {
       programme: programmeIdentity.programmeName && programmeIdentity.programmeName !== 'Unassigned programme'
         ? { label: programmeIdentity.programmeName, href: `/curriculum/programmes/${encodeURIComponent(programmeIdentity.programmeId)}?tab=modules` }
@@ -1425,15 +1420,15 @@ function ModuleBuilderContent() {
     if (programmeFilter === 'All') return [];
     const options = new Map<string, string>();
     scopeCohorts
-      .filter(cohort => recordMatchesProgrammeFilter(cohort.programme, cohort.programmeId, programmeFilter, curriculumProgrammes))
+      .filter(cohort => recordMatchesProgrammeFilter(cohort.programmeId, programmeFilter, curriculumProgrammes))
       .forEach(cohort => {
-        const value = deliveryFilterValue(cohort.id, cohort.name);
+        const value = deliveryFilterValue(cohort.id);
         if (value) options.set(value, cleanModuleMeta(cohort.name) || value);
       });
     deliveryUsages
       .filter(usage => usageMatchesProgrammeFilter(usage, programmeFilter, curriculumProgrammes))
       .forEach(usage => {
-        const value = deliveryFilterValue(usage.cohortId, usage.cohort);
+        const value = deliveryFilterValue(usage.cohortId);
         if (value && !options.has(value)) options.set(value, cleanModuleMeta(usage.cohort) || value);
       });
     return Array.from(options, ([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
@@ -1447,26 +1442,46 @@ function ModuleBuilderContent() {
     const options = new Map<string, string>();
     scopeGroups
       .filter(group => (
-        recordMatchesProgrammeFilter(group.programme, group.programmeId, programmeFilter, curriculumProgrammes)
-        && deliveryFilterMatches(cohortFilter, group.cohortId, group.cohort)
+        recordMatchesProgrammeFilter(group.programmeId, programmeFilter, curriculumProgrammes)
+        && deliveryFilterMatches(cohortFilter, group.cohortId)
       ))
       .forEach(group => {
-        const value = deliveryFilterValue(group.id, group.name);
+        const value = deliveryFilterValue(group.id);
         if (value) options.set(value, cleanModuleMeta(group.name) || value);
       });
     deliveryUsages
       .filter(usage => (
         usageMatchesProgrammeFilter(usage, programmeFilter, curriculumProgrammes)
-        && deliveryFilterMatches(cohortFilter, usage.cohortId, usage.cohort)
+        && deliveryFilterMatches(cohortFilter, usage.cohortId)
       ))
       .forEach(usage => {
-        const value = deliveryFilterValue(usage.groupId, usage.group);
+        const value = deliveryFilterValue(usage.groupId);
         if (value && !options.has(value)) options.set(value, cleanModuleMeta(usage.group) || value);
       });
     return Array.from(options, ([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
   }, [cohortFilter, curriculumProgrammes, deliveryUsages, programmeFilter, scopeGroups]);
 
-  /** Tutors come from the curriculum tutor catalogue returned by the API. */
+  /**
+   * The tutor filter: the tutors the deliveries are assigned, by
+   * modules.tutor_id. The value is the id; the name is only its label (two
+   * tutors may share one).
+   */
+  const tutorFilterOptions = useMemo(() => {
+    const options = new Map<string, string>();
+    deliveryUsages.forEach(usage => {
+      const id = String(usage.tutorId || '').trim();
+      if (id && !options.has(id)) options.set(id, tutorDisplayName(usage.tutor) || id);
+    });
+    return Array.from(options, ([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
+  }, [deliveryUsages]);
+  // An address naming a tutor no delivery has (or a name, as links once did)
+  // filters nothing in; drop it once the deliveries have loaded.
+  useEffect(() => {
+    if (loading || !tutorFilter || !deliveryUsages.length) return;
+    if (!tutorFilterOptions.some(option => option.value === tutorFilter)) setTutorFilter('');
+  }, [deliveryUsages.length, loading, tutorFilter, tutorFilterOptions]);
+
+  /** Tutors come from the curriculum tutor catalogue returned by the API (the module forms assign by them). */
   const tutorNames = useMemo(() => {
     const names = new Set<string>();
     tutorProfiles.forEach(profile => {
@@ -1485,24 +1500,10 @@ function ModuleBuilderContent() {
   const requestedProgramme = (searchParams.get('programme') || searchParams.get('programmeId') || '').trim();
   const requestedProgrammeOption = useMemo(() => {
     if (!requestedProgramme) return '';
-    const requestedNormalised = normaliseDeepLinkValue(requestedProgramme);
-    // The Programme workspace links with a canonical id, not a name, so resolve
-    // the id back to its programme before matching the (name-based) options.
-    const byIdentifier = findByIdentifierThenName(
-      curriculumProgrammes,
-      requestedProgramme,
-      programme => [programme.id, programme.sourceId, programme.standard],
-      programme => [programme.name],
-      normaliseDeepLinkValue,
-    );
-    const resolvedName = normaliseDeepLinkValue(byIdentifier?.name);
-    return programmeOptions.find(option => (
-      option !== 'All' && (
-        option === requestedProgramme
-        || normaliseDeepLinkValue(option) === requestedNormalised
-        || (Boolean(resolvedName) && normaliseDeepLinkValue(option) === resolvedName)
-      )
-    )) || '';
+    // Every link here carries the programme id (see moduleBuilderUrl).
+    const programme = programmeById(curriculumProgrammes, requestedProgramme);
+    const id = programme ? curriculumProgrammeId(programme) : '';
+    return programmeOptions.some(option => option.value === id) ? id : '';
   }, [curriculumProgrammes, programmeOptions, requestedProgramme]);
   // Also held while the address still names a programme the filter has not
   // taken yet: with no programme chosen there are no cohort options, and a
@@ -1514,13 +1515,13 @@ function ModuleBuilderContent() {
     && Boolean(requestedProgramme)
     && (loading || !curriculumProgrammes.length || Boolean(requestedProgrammeOption));
   useEffect(() => {
-    if (!scopeLoaded || programmeRestorePending) return;
+    if (!scopeLoaded || scopeLoadFailed || programmeRestorePending) return;
     if (cohortFilter && !cohortFilterOptions.some(option => option.value === cohortFilter)) setCohortFilter('');
-  }, [cohortFilter, cohortFilterOptions, programmeRestorePending, scopeLoaded]);
+  }, [cohortFilter, cohortFilterOptions, programmeRestorePending, scopeLoadFailed, scopeLoaded]);
   useEffect(() => {
-    if (!scopeLoaded || programmeRestorePending) return;
+    if (!scopeLoaded || scopeLoadFailed || programmeRestorePending) return;
     if (groupFilter && !groupFilterOptions.some(option => option.value === groupFilter)) setGroupFilter('');
-  }, [groupFilter, groupFilterOptions, programmeRestorePending, scopeLoaded]);
+  }, [groupFilter, groupFilterOptions, programmeRestorePending, scopeLoadFailed, scopeLoaded]);
 
   useEffect(() => {
     if (!filtersTouchedRef.current) return;
@@ -1569,9 +1570,9 @@ function ModuleBuilderContent() {
     // delivery for the cohort and a different one for the tutor.
     if (!deliveryFiltersActive) return true;
     return (module.deliveryUsages || []).some(usage => (
-      deliveryFilterMatches(cohortFilter, usage.cohortId, usage.cohort)
-      && deliveryFilterMatches(groupFilter, usage.groupId, usage.group)
-      && (!tutorFilter || normaliseDeepLinkValue(usage.tutor) === normaliseDeepLinkValue(tutorFilter))
+      deliveryFilterMatches(cohortFilter, usage.cohortId)
+      && deliveryFilterMatches(groupFilter, usage.groupId)
+      && (!tutorFilter || String(usage.tutorId || '') === tutorFilter)
     ));
   });
   const activeModules = matchingModules.filter(module => catalogueModuleActive(catalogueActivity.data?.[module.catalogueId], catalogueActivity.today));
@@ -1675,7 +1676,7 @@ function ModuleBuilderContent() {
         ...base,
         programmeId: scopeLock.programmeId || base.programmeId,
         programmeName: scopeLock.programmeName || base.programmeName,
-        ksbProfileSourceId: scopeLock.ksbSourceId || base.ksbProfileSourceId,
+        ksbProfileSourceId: scopeLock.ksbSourceId,
       } as ModuleBuilderListItem;
       scopedBase.deliveryUsages = (module as ModuleBuilderListItem).deliveryUsages;
       let next = recalculateModule(scopedBase);
@@ -1934,11 +1935,11 @@ function ModuleBuilderContent() {
           return module;
         }
       }));
-      setProgrammeKsbMap({ programmeName: programmeFilter, modules: loadedModules });
+      setProgrammeKsbMap({ programmeName: programmeFilterLabel, modules: loadedModules });
     } finally {
       setProgrammeKsbLoading(false);
     }
-  }, [catalogueModules, curriculumProgrammes, programmeFilter, programmeKsbLoading]);
+  }, [catalogueModules, curriculumProgrammes, programmeFilter, programmeFilterLabel, programmeKsbLoading]);
 
   const standardsLoadedRef = useRef(false);
   useEffect(() => {
@@ -1975,9 +1976,11 @@ function ModuleBuilderContent() {
   useEffect(() => {
     // Once the reader changes filters, local state owns the selection. The URL
     // can still contain the previous programme until the sync effect commits.
-    if (filtersTouchedRef.current || !requestedProgrammeOption || loading || programmeFilter !== 'All') return;
+    // The address's id, written the way the programme list spells it.
+    if (filtersTouchedRef.current || !requestedProgrammeOption || loading || programmeFilter === requestedProgrammeOption) return;
+    if (programmeFilter !== 'All' && programmeFilter !== requestedProgramme) return;
     setProgrammeFilter(requestedProgrammeOption);
-  }, [loading, programmeFilter, requestedProgrammeOption]);
+  }, [loading, programmeFilter, requestedProgramme, requestedProgrammeOption]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -2309,10 +2312,9 @@ function ModuleBuilderContent() {
   // Move to another week. Linked within this module, the live session and all
   // its recordings move there together, from whatever weeks they were in, in
   // one update; unlinked, the component moves alone. A link into another
-  // module never moves anything there. Nothing in the settings changes -- an
-  // unbooked session is re-dated by the week plan like any other, and a booked
-  // one keeps its Teams date with the rail's date notice saying it no longer
-  // matches. Client state only, saved with the module like the copy above.
+  // module never moves anything there. Both unbooked and booked sessions retain
+  // their dates. Moving content retains its original delivery
+  // slot; it does not reschedule the session. Saved with the normal module save.
   const moveComponentToAnotherWeek = useCallback((component: ModuleComponent, targetWeekId: string) => {
     const current = workingModuleRef.current;
     if (!current || workingModuleProgrammeArchived || !current.weekStructure.some(week => week.id === targetWeekId)) return;
@@ -2327,7 +2329,7 @@ function ModuleBuilderContent() {
         ...point, componentIds: point.componentIds.filter(id => !removed.has(id)),
       })));
     }
-    updateWorkingModule(module => ({
+    updateWorkingModule(module => preserveComponentSessionSchedules(module, {
       ...module,
       weekStructure: moveComponentToWeek(module.weekStructure, component.id, targetWeekId, module.catalogueId || module.id),
     }));
@@ -2415,7 +2417,7 @@ function ModuleBuilderContent() {
       ...liveModule,
       programmeId: workingModuleScopeLock.programmeId || liveModule.programmeId,
       programmeName: workingModuleScopeLock.programmeName || liveModule.programmeName,
-      ksbProfileSourceId: workingModuleScopeLock.ksbSourceId || liveModule.ksbProfileSourceId,
+      ksbProfileSourceId: workingModuleScopeLock.ksbSourceId,
     } : liveModule;
     const validationIssues = validateModuleAuthoringStructure(scopedWorkingModule);
     if (validationIssues.length && !collaboration.enabled) {
@@ -2441,12 +2443,11 @@ function ModuleBuilderContent() {
     setActionMessage(null);
     setSaveFailure(null);
     const normalisedModule = normaliseComponentTitles(scopedWorkingModule);
-    const selectedKsbSourceId = cleanKsbSourceId(workingModuleScopeLock?.locked ? workingModuleScopeLock.ksbSourceId : normalisedModule.ksbProfileSourceId);
+    // New mappings take the programme's standard as their source; the module
+    // itself stores no source (see programmeKsbSourceId).
     let moduleToSave = recalculateModule({
       ...normalisedModule,
-      ksbProfileSourceId: selectedKsbSourceId && (workingModuleScopeLock?.locked || ksbSourceMatchesModule(selectedKsbSourceId, ksbSets, standards, normalisedModule, curriculumProgrammes))
-        ? selectedKsbSourceId
-        : '',
+      ksbProfileSourceId: workingModuleScopeLock?.ksbSourceId || '',
     });
     const base = savedModuleSnapshotRef.current
       ? JSON.parse(savedModuleSnapshotRef.current) as ModuleCatalogueItem : null;
@@ -2664,7 +2665,7 @@ function ModuleBuilderContent() {
       setSaveFailure({ kind: 'conflict', message: MODULE_CONFLICT_UNREADABLE_NOTICE });
     }
     return null;
-  }, [pointDraftSignature, savePointDrafts, collaboration, curriculumProgrammes, ksbSets, reload, selectedComponent?.id, selectedComponent?.type, setModuleConflicts, standards, uploadPendingVideos, workingModule, workingModuleProgrammeArchived, workingModuleScopeLock]);
+  }, [pointDraftSignature, savePointDrafts, collaboration, reload, selectedComponent?.id, selectedComponent?.type, setModuleConflicts, uploadPendingVideos, workingModule, workingModuleProgrammeArchived, workingModuleScopeLock]);
   /**
    * `persistWorkingModule` and the live merge, readable from inside each other.
    *
@@ -2793,11 +2794,7 @@ function ModuleBuilderContent() {
       // that source into the import so codes already present on a component do
       // not bring a stale source identity back into the new mapping. The API
       // validates both the code and its source, not the code alone.
-      const sourceId = cleanKsbSourceId(
-        workingModuleScopeLock?.ksbSourceId
-        || workspaceKsbProfileValue
-        || workingModule.ksbProfileSourceId,
-      );
+      const sourceId = workspaceKsbProfileValue;
       const source: KsbImportSource | undefined = sourceId
         ? {
           sourceType: sourceId.startsWith('standard:') ? 'standard' : 'framework',
@@ -2822,7 +2819,7 @@ function ModuleBuilderContent() {
     } finally {
       ksbImportBusyRef.current = false;
     }
-  }, [updateWorkingModule, workingModule, workingModuleScopeLock?.ksbSourceId, workspaceKsbProfileEntries, workspaceKsbProfileValue]);
+  }, [updateWorkingModule, workingModule, workspaceKsbProfileEntries, workspaceKsbProfileValue]);
 
   const duplicateModule = async (module: ModuleCatalogueItem, dialog: DuplicateDialogResult) => {
     setDuplicatingModule(module);
@@ -2832,17 +2829,13 @@ function ModuleBuilderContent() {
     setNoticeAlert(null);
     try {
       const source = getDefaultStructure((await loadModuleStructure(moduleStructureIdentifier(module))) || module);
-      const sourceProgrammeId = normaliseDeepLinkValue(module.programmeId || module.programmeName || '');
+      const sourceProgrammeId = normaliseDeepLinkValue(module.programmeId || '');
       const targetProgrammeId = normaliseDeepLinkValue(curriculumProgrammeId(dialog.programme));
-      const sameProgramme = sourceProgrammeId === targetProgrammeId
-        || sourceProgrammeId === normaliseDeepLinkValue(dialog.programme.name);
+      const sameProgramme = Boolean(sourceProgrammeId) && sourceProgrammeId === targetProgrammeId;
       let ksbSource: DuplicateKsbSource | undefined;
       if (!sameProgramme) {
-        const [allKsbSets, allStandards] = await Promise.all([
-          fetchCurriculumKsbSets(undefined, { all: true }),
-          fetchCurriculumStandards(),
-        ]);
-        ksbSource = duplicateTargetKsbSource(dialog.programme, allKsbSets, allStandards)
+        const allStandards = await fetchCurriculumStandards();
+        ksbSource = duplicateTargetKsbSource(dialog.programme, allStandards)
           || { sourceType: '', sourceId: '', programmeId: curriculumProgrammeId(dialog.programme), programmeName: dialog.programme.name, entries: [] };
       }
       // A copy starts with no learners. The original's learners already meet
@@ -3639,30 +3632,28 @@ function ModuleBuilderContent() {
           <div className="mx-auto flex w-full max-w-[1840px] flex-col gap-4">
           <WorkspaceHeader
             module={workingModule}
-            programmeOptions={programmeOptions.filter(option => option !== 'All')}
+            programmeOptions={programmeOptions}
             hierarchy={workingHierarchy}
             scopeLock={workingModuleScopeLock}
             saving={saving}
             saved={!hasUnsavedWorkingModuleChanges}
             onBack={() => { void requestDirtyNavigation(() => closeWorkingModule()); }}
-            onProgrammeChange={programmeName => {
+            onProgrammeChange={programmeId => {
               if (workingModuleScopeLock?.locked) return;
               void requestDirtyNavigation(() => {
                 updateWorkingModule(module => {
-                  const programmeIdentity = resolveProgrammeIdentity(programmeName, module.programmeId);
-                  const nextModule = { ...module, programmeName: programmeIdentity.programmeName, programmeId: programmeIdentity.programmeId };
-                  const nextProfile = ksbSetForModule(ksbSets, nextModule, curriculumProgrammes);
-                  return { ...nextModule, ksbProfileSourceId: nextProfile ? ksbSetSourceId(nextProfile) : '' };
+                  const programmeIdentity = resolveProgrammeIdentity(programmeId);
+                  return {
+                    ...module,
+                    programmeName: programmeIdentity.programmeName,
+                    programmeId: programmeIdentity.programmeId,
+                    ksbProfileSourceId: programmeKsbSourceId(curriculumProgrammes, programmeIdentity.programmeId),
+                  };
                 });
               });
             }}
-            ksbProfileOptions={ksbProfileOptions}
-            ksbProfileValue={workingModuleScopeLock?.locked ? workingModuleScopeLock.ksbSourceId : workspaceKsbProfileValue}
+            ksbSourceLabel={workingModuleScopeLock?.ksbSourceLabel || ''}
             standardsLoading={standardsLoading}
-            onKsbProfileChange={sourceId => {
-              if (workingModuleScopeLock?.locked) return;
-              updateWorkingModule(module => ({ ...module, ksbProfileSourceId: cleanKsbSourceId(sourceId) }));
-            }}
           />
 
           <div className="flex flex-wrap justify-end gap-2 py-3">
@@ -3825,7 +3816,7 @@ function ModuleBuilderContent() {
                 }));
                 setDragState(null);
               }}
-              onComponentsChange={(weekId, components) => updateWorkingModule(module => ({
+              onComponentsChange={(weekId, components) => updateWorkingModule(module => preserveComponentSessionSchedules(module, {
                 ...module,
                 weekStructure: module.weekStructure.map(week => (week.id === weekId ? { ...week, components } : week)),
               }))}
@@ -3973,6 +3964,7 @@ function ModuleBuilderContent() {
           cohorts={moduleFormScope.cohorts}
           groups={moduleFormScope.groups}
           holidays={moduleFormScope.holidays}
+          scopeWarning={moduleFormScopeWarning || undefined}
           tutorNames={tutorNames}
           onClose={closePlacementForm}
           storedStructure={storedStructureForPlacement}
@@ -4110,8 +4102,6 @@ function ModuleBuilderContent() {
             <KsbSelectorModal
               standards={standards}
             standardsLoading={standardsLoading && !standards.length}
-            ksbSets={ksbSets}
-            ksbSetsLoading={ksbSetsLoading}
             initialSourceId={workspaceKsbProfileValue}
             lockedSourceId={workspaceKsbProfileValue}
             onClose={() => setKsbTarget(null)}
@@ -4290,13 +4280,13 @@ function ModuleBuilderContent() {
               <SelectMenu
                 ariaLabel="Programme"
                 value={programmeFilter}
-                placeholder={programmeFilter === 'All' ? 'All programmes' : programmeFilter}
+                placeholder={programmeFilter === 'All' ? 'All programmes' : programmeFilterLabel}
                 onChange={value => changeFilter(() => {
                   setProgrammeFilter(value);
                   setCohortFilter('');
                   setGroupFilter('');
                 })}
-                options={programmeOptions.map(option => ({ value: option, label: option === 'All' ? 'All programmes' : option }))}
+                options={[{ value: 'All', label: 'All programmes' }, ...programmeOptions]}
                 size="sm"
                 className="min-w-0 w-full 2xl:col-span-2"
               />
@@ -4310,7 +4300,8 @@ function ModuleBuilderContent() {
                 options={cohortFilterOptions}
                 placeholder={cohortFilterOptions.length
                   ? 'All cohorts'
-                  : programmeFilter === 'All' ? 'Choose programme first' : 'No cohorts in this programme'}
+                  : programmeFilter === 'All' ? 'Choose programme first'
+                    : scopeLoadFailed ? 'Cohorts could not be loaded' : 'No cohorts in this programme'}
                 clearable
                 size="sm"
                 className="min-w-0 w-full 2xl:col-span-2"
@@ -4323,7 +4314,8 @@ function ModuleBuilderContent() {
                 options={groupFilterOptions}
                 placeholder={groupFilterOptions.length
                   ? 'All groups'
-                  : !cohortFilter ? 'Choose cohort first' : 'No groups in this cohort'}
+                  : !cohortFilter ? 'Choose cohort first'
+                    : scopeLoadFailed ? 'Groups could not be loaded' : 'No groups in this cohort'}
                 clearable
                 size="sm"
                 className="min-w-0 w-full 2xl:col-span-2"
@@ -4341,7 +4333,7 @@ function ModuleBuilderContent() {
                 ariaLabel="Tutor"
                 value={tutorFilter}
                 onChange={value => changeFilter(() => setTutorFilter(value))}
-                options={tutorNames.map(name => ({ value: name, label: name }))}
+                options={tutorFilterOptions}
                 placeholder="All tutors"
                 clearable
                 size="sm"
@@ -4474,7 +4466,7 @@ function ModuleBuilderContent() {
           open={createOpen}
           freeCourse={createFreeCourse}
           defaults={{
-            programmeId: programmeFilter === 'All' ? '' : resolveProgrammeIdentity(programmeFilter).programmeId,
+            programmeId: programmeFilter === 'All' ? '' : programmeFilter,
             cohortId: cohortFilter,
             groupId: groupFilter,
           }}
@@ -4482,6 +4474,7 @@ function ModuleBuilderContent() {
           cohorts={moduleFormScope.cohorts}
           groups={moduleFormScope.groups}
           holidays={moduleFormScope.holidays}
+          scopeWarning={moduleFormScopeWarning || undefined}
           tutorNames={tutorNames}
           onClose={closeCreateDrawer}
           onSaved={saved => {
@@ -4503,6 +4496,7 @@ function ModuleBuilderContent() {
           cohorts={moduleFormScope.cohorts}
           groups={moduleFormScope.groups}
           holidays={moduleFormScope.holidays}
+          scopeWarning={moduleFormScopeWarning || undefined}
           tutorNames={tutorNames}
           onClose={closePlacementForm}
           storedStructure={storedStructureForPlacement}
@@ -4514,9 +4508,7 @@ function ModuleBuilderContent() {
           <ModuleKsbMapModal
             module={ksbMapDisplayModule}
             sourceLabels={ksbSourceLabels}
-            ksbSets={ksbSets}
             standards={standards}
-            programmes={curriculumProgrammes}
             onClose={() => setKsbMapModule(null)}
             onBuild={() => {
               const module = ksbMapDisplayModule;
@@ -4625,19 +4617,18 @@ function ModuleBuilderContent() {
   );
 }
 
-function WorkspaceHeader({ module, programmeOptions, hierarchy, ksbProfileOptions, ksbProfileValue, scopeLock, standardsLoading, saved, onBack, onProgrammeChange, onKsbProfileChange }: {
+function WorkspaceHeader({ module, programmeOptions, hierarchy, ksbSourceLabel: sourceLabel, scopeLock, standardsLoading, saved, onBack, onProgrammeChange }: {
   module: ModuleCatalogueItem;
-  programmeOptions: string[];
+  programmeOptions: Array<{ value: string; label: string }>;
   hierarchy: ModuleHierarchyInfo | null;
-  ksbProfileOptions: Array<{ id: string; label: string }>;
-  ksbProfileValue: string;
+  /** The programme's standard; a module has no KSB source of its own. */
+  ksbSourceLabel: string;
   scopeLock: ModuleScopeLock | null;
   saving?: boolean;
   saved?: boolean;
   standardsLoading: boolean;
   onBack: () => void;
-  onProgrammeChange: (programmeName: string) => void;
-  onKsbProfileChange: (sourceId: string) => void;
+  onProgrammeChange: (programmeId: string) => void;
 }) {
   const moduleMetrics = [
     { label: 'Weeks', value: String(module.weekStructure.length), icon: 'ri-stack-line' },
@@ -4645,7 +4636,7 @@ function WorkspaceHeader({ module, programmeOptions, hierarchy, ksbProfileOption
     { label: 'OTJH', value: module.totalOtjh.toFixed(1), icon: 'ri-time-line' },
   ];
   const programmeLocked = Boolean(scopeLock?.locked);
-  const lockedKsbLabel = scopeLock?.ksbSourceLabel || (ksbProfileValue ? ksbProfileValue.replace(/^(profile|standard):/, '') : 'No source selected');
+  const moduleProgrammeId = String(module.programmeId || '').trim();
 
   return (
     <div className="rounded-2xl border border-foreground-200/70 bg-background-50 shadow-sm">
@@ -4683,33 +4674,27 @@ function WorkspaceHeader({ module, programmeOptions, hierarchy, ksbProfileOption
             <span className="mb-1 block text-[9px] font-bold uppercase tracking-wide text-foreground-400">Programme</span>
             <SelectMenu
               ariaLabel="Programme"
-              value={module.programmeName}
+              value={moduleProgrammeId}
               disabled={programmeLocked}
               onChange={onProgrammeChange}
               options={[
-                ...programmeOptions.map(option => ({ value: option, label: option })),
-                ...(!programmeOptions.includes(module.programmeName) ? [{ value: module.programmeName, label: module.programmeName }] : []),
+                ...programmeOptions,
+                ...(moduleProgrammeId && !programmeOptions.some(option => option.value === moduleProgrammeId)
+                  ? [{ value: moduleProgrammeId, label: module.programmeName || moduleProgrammeId }] : []),
               ]}
+              placeholder="Unassigned programme"
               size="sm"
             />
             {programmeLocked && <span className="mt-0.5 block text-[9px] font-semibold text-foreground-400">Locked from programme delivery scope</span>}
           </div>
           <div className="block min-w-0">
             <span className="mb-1 block text-[9px] font-bold uppercase tracking-wide text-foreground-400">KSB source</span>
-            {<LoadingControl loading={(standardsLoading)}><SelectMenu
-              ariaLabel="KSB source"
-              value={ksbProfileValue}
-              disabled={programmeLocked}
-              onChange={onKsbProfileChange}
-              options={[
-                ...ksbProfileOptions.map(option => ({ value: option.id, label: option.label })),
-                ...(ksbProfileValue && !ksbProfileOptions.some(option => option.id === ksbProfileValue) ? [{ value: ksbProfileValue, label: lockedKsbLabel }] : []),
-              ]}
-              placeholder={standardsLoading ? 'Loading standards...' : 'No source selected'}
-              clearable
-              size="sm"
-            /></LoadingControl>}
-            {programmeLocked && <span className="mt-0.5 block text-[9px] font-semibold text-foreground-400">Locked to programme KSB source</span>}
+            <LoadingControl loading={standardsLoading}>
+              <div className="flex h-8 w-full items-center truncate rounded-lg border border-background-200 bg-background-100 px-3 text-[12px] font-semibold text-foreground-700" title={sourceLabel || undefined}>
+                {sourceLabel || (moduleProgrammeId ? 'This programme has no apprenticeship standard set' : 'Choose a programme first')}
+              </div>
+            </LoadingControl>
+            <span className="mt-0.5 block text-[9px] font-semibold text-foreground-400">Set on the programme: its apprenticeship standard</span>
           </div>
           <div className="block min-w-0">
             <span className="mb-1 block text-[9px] font-bold uppercase tracking-wide text-foreground-400">Cohort</span>
@@ -5698,21 +5683,21 @@ function WeekAssignedGroupsSection({ week, module, groupOptions }: {
   const [placingGroupKey, setPlacingGroupKey] = useState('');
   const [placedGroupKeys, setPlacedGroupKeys] = useState<string[]>([]);
   const [savedPlacedGroupKeys, setSavedPlacedGroupKeys] = useState<string[]>([]);
+  // Programme and group by id only: names repeat across programmes ("G1").
   const programmes = useMemo(() => Array.from(new Map(groupOptions
-    .map(option => [option.programmeId || option.programme || '', option.programme || option.programmeId || ''] as const)
+    .map(option => [option.programmeId || '', option.programme || option.programmeId || ''] as const)
     .filter(([id]) => Boolean(id))).entries()).map(([id, name]) => ({ id, name })), [groupOptions]);
   const cohorts = useMemo(() => Array.from(new Map(groupOptions
-    .filter(option => !programmeFilter || option.programmeId === programmeFilter || option.programme === programmeFilter)
-    .map(option => [option.cohortId || option.cohort || '', option.cohort || option.cohortId || ''] as const)
+    .filter(option => !programmeFilter || option.programmeId === programmeFilter)
+    .map(option => [option.cohortId || '', option.cohort || option.cohortId || ''] as const)
     .filter(([id]) => Boolean(id))).entries()).map(([id, name]) => ({ id, name })), [groupOptions, programmeFilter]);
   const visibleGroups = useMemo(() => groupOptions.filter(option => (
-    (!programmeFilter || option.programmeId === programmeFilter || option.programme === programmeFilter)
-    && (!cohortFilter || option.cohortId === cohortFilter || option.cohort === cohortFilter)
+    (!programmeFilter || option.programmeId === programmeFilter)
+    && (!cohortFilter || option.cohortId === cohortFilter)
   )), [groupOptions, programmeFilter, cohortFilter]);
-  const sourceGroup = groupOptions.find(option => (
-    normalise(option.key) === normalise(module.groupId)
-    || normalise(option.name) === normalise(module.group)
-  ));
+  const sourceGroup = normalise(module.groupId)
+    ? groupOptions.find(option => normalise(option.key) === normalise(module.groupId))
+    : undefined;
   const placingGroup = groupOptions.find(option => option.key === placingGroupKey) || null;
 
   // The destination stores an independent week with its source `copiedFromId`.
@@ -6711,6 +6696,7 @@ function moduleDeliveryUsageFallback(module: ModuleCatalogueItem): ModuleDeliver
     groupId: String(module.sourceModule?.groupId || module.groupId || ''),
     group,
     tutor: tutorDisplayName(module.tutor || module.sourceModule?.tutor),
+    tutorId: String(module.sourceModule?.tutorId || ''),
     deliveryStatus: deliveryStatusText(module.deliveryStatus || module.sourceModule?.deliveryStatus).replace(/^Delivery: /, ''),
     startDate: module.startDate || module.sourceModule?.startDate,
     endDate: module.endDate || module.sourceModule?.endDate,
@@ -6911,7 +6897,9 @@ function ModuleSettingsModal({ module, ksbSourceLabels, saving, saved, onClose, 
           <SettingsSection title="Basic details">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <TextInput editField="title" label="Module title" value={module.title} onChange={value => onChange({ title: value })} />
-              <SelectInput editField="status" label="Status" value={module.status} options={['draft', 'review', 'published']} onChange={value => onChange({ status: value })} />
+              {/* No status control: a module has no draft/review/published
+                  step. The save keeps it active, and Archive / Restore are
+                  the only things that change it. */}
               <NumberInput label="Weeks" value={module.weeks} min={1} step={1} onChange={value => resizeWeeks(module, value, onChange)} />
               <NumberInput label="Total OTJH hours" value={module.declaredTotalOtjh ?? module.totalOtjh} min={0} step={0.25} onChange={value => onChange({ declaredTotalOtjh: value })} />
             </div>
@@ -7097,7 +7085,7 @@ function CatalogueCover({ url, title }: { url: string; title: string }) {
     <span>Image unavailable</span>
   </div>;
 
-  return <img src={url} alt={`Cover for ${title}`} className={catalogueStyles.cover} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
+  return <img src={url} srcSet={coverSrcSet(url)} sizes="(max-width: 640px) 100vw, 400px" alt={`Cover for ${title}`} className={catalogueStyles.cover} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
 }
 
 function CatalogueDescription({ text }: { text: string }) {
@@ -7550,49 +7538,39 @@ function moduleDefinitionKey(module: ModuleCatalogueItem) {
   return `${programme || 'programme'}::${title || module.catalogueId}`;
 }
 
-/** Every identifier the selected programme answers to: name, id, source id, standard. */
-function programmeFilterKeys(programmeName: string, programmes: CurriculumProgramme[]) {
-  const selected = programmes.find(programme => normaliseDeepLinkValue(programme.name) === normaliseDeepLinkValue(programmeName));
-  return [
-    programmeName,
-    selected?.name,
-    selected?.id,
-    selected?.sourceId,
-    selected?.standard,
-  ].map(normaliseDeepLinkValue).filter(Boolean);
+/** The ids the selected programme answers to. Names never match: two programmes may share one. */
+function programmeFilterKeys(programmeId: string, programmes: CurriculumProgramme[]) {
+  const selected = programmeById(programmes, programmeId);
+  return [programmeId, selected?.id, selected?.sourceId].map(normaliseDeepLinkValue).filter(Boolean);
 }
 
-function usageMatchesProgrammeFilter(usage: ModuleDeliveryUsage, programmeName: string, programmes: CurriculumProgramme[]) {
-  return recordMatchesProgrammeFilter(usage.programme, usage.programmeId, programmeName, programmes);
+function usageMatchesProgrammeFilter(usage: ModuleDeliveryUsage, programmeId: string, programmes: CurriculumProgramme[]) {
+  return recordMatchesProgrammeFilter(usage.programmeId, programmeId, programmes);
 }
 
 /**
  * The same programme test for a stored cohort or group, which carries its
  * programme under the same two fields a delivery does.
  */
-function recordMatchesProgrammeFilter(programme: string | undefined, programmeId: string | undefined, programmeName: string, programmes: CurriculumProgramme[]) {
-  if (programmeName === 'All') return true;
-  const selectedKeys = programmeFilterKeys(programmeName, programmes);
-  return [programme, programmeId]
-    .map(normaliseDeepLinkValue)
-    .filter(Boolean)
-    .some(key => selectedKeys.includes(key));
+function recordMatchesProgrammeFilter(recordProgrammeId: string | undefined, programmeId: string, programmes: CurriculumProgramme[]) {
+  if (programmeId === 'All') return true;
+  const key = normaliseDeepLinkValue(recordProgrammeId);
+  return Boolean(key) && programmeFilterKeys(programmeId, programmes).includes(key);
 }
 
 /**
- * The value a cohort / group filter carries. The id is preferred so a deep link
- * from a Cohort or Group workspace lands exactly; the name is the fallback for
- * deliveries the backend never gave an id.
+ * The value a cohort / group filter carries: its id. A delivery without one
+ * offers no option -- a name would join every cohort or group sharing it.
  */
-function deliveryFilterValue(id?: string, name?: string) {
-  return String(id || '').trim() || String(name || '').trim();
+function deliveryFilterValue(id?: string) {
+  return String(id || '').trim();
 }
 
-/** Empty means "all". A set filter matches either the delivery's id or its name. */
-function deliveryFilterMatches(filter: string, id?: string, name?: string) {
-  const key = normaliseDeepLinkValue(filter);
+/** Empty means "all". A set filter matches the delivery's id only. */
+function deliveryFilterMatches(filter: string, id?: string) {
+  const key = String(filter || '').trim();
   if (!key) return true;
-  return [id, name].map(normaliseDeepLinkValue).filter(Boolean).includes(key);
+  return String(id || '').trim() === key;
 }
 
 function teamsMeetingLabel(summary?: CurriculumTeamsMeetingSummary): { text: string; tone: FactTone } {
@@ -7603,14 +7581,12 @@ function teamsMeetingLabel(summary?: CurriculumTeamsMeetingSummary): { text: str
   return { text: 'Scheduled', tone: 'info' };
 }
 
-function moduleBelongsToProgrammeFilter(module: ModuleBuilderListItem, programmeName: string, programmes: CurriculumProgramme[]) {
-  const selectedKeys = programmeFilterKeys(programmeName, programmes);
+function moduleBelongsToProgrammeFilter(module: ModuleBuilderListItem, programmeId: string, programmes: CurriculumProgramme[]) {
+  const selectedKeys = programmeFilterKeys(programmeId, programmes);
   const moduleKeys = [
-    module.programmeName,
     module.programmeId,
-    module.sourceModule?.programme,
     module.sourceModule?.programmeId,
-    ...(module.deliveryUsages || []).flatMap(usage => [usage.programme, usage.programmeId]),
+    ...(module.deliveryUsages || []).map(usage => usage.programmeId),
   ].map(normaliseDeepLinkValue).filter(Boolean);
   return moduleKeys.some(key => selectedKeys.includes(key));
 }
@@ -7628,16 +7604,14 @@ function moduleBelongsToVisibleProgramme(module: ModuleBuilderListItem, programm
   if (!programmes.length) return true;
   const visibleKeys = new Set(
     programmes
-      .flatMap(programme => [programme.name, programme.id, programme.sourceId, programme.standard])
+      .flatMap(programme => [programme.id, programme.sourceId])
       .map(normaliseDeepLinkValue)
       .filter(Boolean),
   );
   const moduleKeys = [
-    module.programmeName,
     module.programmeId,
-    module.sourceModule?.programme,
     module.sourceModule?.programmeId,
-    ...(module.deliveryUsages || []).flatMap(usage => [usage.programme, usage.programmeId]),
+    ...(module.deliveryUsages || []).map(usage => usage.programmeId),
   ].map(normaliseDeepLinkValue).filter(key => Boolean(key) && !UNASSIGNED_PROGRAMME_KEYS.has(key));
   // No programme of its own means nothing to check it against -- the module
   // stays listed, exactly as the backend keeps it in the operational payload.
@@ -7647,27 +7621,11 @@ function moduleBelongsToVisibleProgramme(module: ModuleBuilderListItem, programm
   return moduleKeys.some(key => visibleKeys.has(key));
 }
 
-function programmeForScope(programmes: CurriculumProgramme[], values: unknown[]) {
-  const wanted = new Set(values.map(normaliseDeepLinkValue).filter(Boolean));
-  if (!wanted.size) return null;
-  const matches = (candidates: unknown[]) => candidates
-    .map(normaliseDeepLinkValue)
-    .filter(Boolean)
-    .some(key => wanted.has(key));
-  // Ids first across the whole list, names only once none matched.
-  return programmes.find(programme => matches([programme.id, programme.sourceId]))
-    || programmes.find(programme => matches([programme.name]))
-    || null;
-}
-
-function deliveryUsageForModuleScope(module: ModuleBuilderListItem, programmeName: string, programmes: CurriculumProgramme[]) {
+function deliveryUsageForModuleScope(module: ModuleBuilderListItem, programmeId: string, programmes: CurriculumProgramme[]) {
   const usages = module.deliveryUsages || [];
   if (!usages.length) return null;
-  if (programmeName === 'All') return usages[0];
-  const selectedKeys = programmeFilterKeys(programmeName, programmes);
-  return usages.find(usage => (
-    [usage.programme, usage.programmeId].map(normaliseDeepLinkValue).some(key => selectedKeys.includes(key))
-  )) || usages[0];
+  if (programmeId === 'All') return usages[0];
+  return usages.find(usage => recordMatchesProgrammeFilter(usage.programmeId, programmeId, programmes)) || usages[0];
 }
 
 function moduleDeliveryUsage(module: ModuleCatalogueItem): ModuleDeliveryUsage | null {
@@ -7695,6 +7653,7 @@ function moduleDeliveryUsage(module: ModuleCatalogueItem): ModuleDeliveryUsage |
     groupId: String(module.groupId || module.sourceModule?.groupId || ''),
     group,
     tutor: tutorDisplayName(module.tutor || module.sourceModule?.tutor),
+    tutorId: String(module.sourceModule?.tutorId || ''),
     deliveryStatus: deliveryStatusText(module.deliveryStatus || module.sourceModule?.deliveryStatus).replace(/^Delivery: /, ''),
     startDate: module.startDate || module.sourceModule?.startDate,
     endDate: module.endDate || module.sourceModule?.endDate,
@@ -7857,7 +7816,7 @@ function moduleShellForOpening(catalogueId: string, title: string): ModuleCatalo
     programmeName: '',
     title,
     description: '',
-    status: 'draft',
+    status: 'active',
     weeks: 0,
     totalOtjh: 0,
     ksbCount: 0,
@@ -7947,10 +7906,6 @@ function moduleBuilderDeepLinkTarget(module: ModuleCatalogueItem, params: URLSea
 }
 
 function sortCatalogueOptionsForPicker(a: ModuleCatalogueItem, b: ModuleCatalogueItem) {
-  const statusRank = (module: ModuleCatalogueItem) => (module.status === 'draft' ? 0 : 1);
-  const statusDelta = statusRank(a) - statusRank(b);
-  if (statusDelta !== 0) return statusDelta;
-
   const recencyDelta = moduleCatalogueRecency(b) - moduleCatalogueRecency(a);
   if (recencyDelta !== 0) return recencyDelta;
 
@@ -8038,39 +7993,6 @@ function EmptyEditor({ onAddWeek }: { onAddWeek: () => void }) {
       <p className="mt-2 text-sm font-semibold text-foreground-700">No week selected</p>
       <button onClick={onAddWeek} className="mt-4 px-4 py-2 rounded-lg bg-primary-500 text-white text-[12px] font-semibold hover:bg-primary-600">Add week</button>
     </section>
-  );
-}
-
-function ModuleListSkeleton() {
-  return (
-    <div className="space-y-3">
-      {Array.from({ length: 6 }).map((_, index) => (
-        <div key={index} className="rounded-xl border border-background-200 bg-background-50 p-4 animate-pulse">
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_280px_auto] lg:items-center">
-            <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                <span className="h-9 w-9 rounded-lg bg-background-200"></span>
-                <div className="space-y-2">
-                  <span className="block h-3 w-44 rounded bg-background-200"></span>
-                  <span className="block h-2.5 w-32 rounded bg-background-200"></span>
-                </div>
-              </div>
-              <div className="flex gap-2">
-                <span className="h-6 w-24 rounded-full bg-background-200"></span>
-                <span className="h-6 w-20 rounded-full bg-background-200"></span>
-                <span className="h-6 w-24 rounded-full bg-background-200"></span>
-              </div>
-            </div>
-            <span className="h-16 rounded-xl bg-background-200"></span>
-            <div className="flex gap-2 lg:justify-end">
-              <span className="h-8 w-16 rounded-lg bg-background-200"></span>
-              <span className="h-8 w-8 rounded-md bg-background-200"></span>
-              <span className="h-8 w-8 rounded-md bg-background-200"></span>
-            </div>
-          </div>
-        </div>
-      ))}
-    </div>
   );
 }
 

@@ -23,7 +23,7 @@ def set_programme_modules_ksb_source(
     update_authoring_rows,
 ):
     """Module selectors inherit the programme pair; there is no copied column."""
-    from curriculum_api import content_cache
+    from curriculum_api.catalogue.infrastructure import content_cache
     content_cache.retire_all()
     return 0
 
@@ -58,7 +58,6 @@ def lock_module_structure_row(
     authoring_table_name,
     clean_str,
     connection,
-    course,
     quote_ident,
 ):
     """Hold this module's row for the rest of the transaction.
@@ -73,8 +72,6 @@ def lock_module_structure_row(
     transaction takes the whole database.
     """
     if connection.vendor != 'postgresql':
-        return
-    if course(clean_str(module_catalogue_id), lock=True):
         return
     with connection.cursor() as cursor:
         cursor.execute(

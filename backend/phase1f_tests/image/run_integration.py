@@ -3,6 +3,7 @@ import subprocess
 import time
 import uuid
 import sys
+import os
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_import_smoke import bundle
@@ -39,7 +40,8 @@ if __name__ == '__main__':
             time.sleep(1)
         else:
             raise RuntimeError('Disposable PostgreSQL did not become ready')
-        run('exec', APP, 'python', '-I', '-B', '/tmp/phase1f/integration.py')
+        command = ['exec']
+        run(*command, APP, 'python', '-I', '-B', '/tmp/phase1f/integration.py')
     finally:
         for name in reversed(created):
             subprocess.run(['docker', 'rm', '-f', name], check=False)

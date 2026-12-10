@@ -26,6 +26,37 @@ function duplicateModules() {
 }
 
 describe('employer duplicate modules', () => {
+  it('excludes named KSBs modules from the journey while retaining ordinary modules and KSBs', () => {
+    const data = dashboardOverviewFixture();
+    const regular = data.programme[0];
+    data.programme.push({ ...regular, id: 'hidden', title: 'Marketing Manager Level 6-KSBs', percent: 2.25 });
+    data.programme.push({ ...regular, id: 'ksbs', title: 'KSBs', percent: 50 });
+    const people = [learner('one')];
+    const records: EmployerLearningRecords = { 'apprenticeship:one': { status: 'ready', data } };
+    const model = buildJourneyTimeline(people, people, records);
+    expect(model.modules.map(module => module.title)).toEqual(expect.arrayContaining([regular.title, 'KSBs']));
+    expect(model.modules.map(module => module.title)).not.toContain('Marketing Manager Level 6-KSBs');
+    expect(model.rows[0].entries.map(entry => entry.percent)).not.toContain(2.25);
+  });
+
+  it('keeps catalogue counts when overview metadata also describes cross-module duplicates', () => {
+    const data = duplicateModules();
+    data.modules.forEach(module => {
+      module.activities = { completed: 7, total: 67 };
+      module.activityProgress = { completed: 7, total: 67, percent: 10.45 };
+      module.duplicates = [{ key: 'shared-component', completed: true, date: '2026-09-01' }];
+    });
+    const before = structuredClone(data);
+    const group = employerModuleGroups(data)[0];
+    expect(group.facts.map(module => module.activities)).toEqual([
+      { completed: 7, total: 67 }, { completed: 7, total: 67 },
+    ]);
+    expect(data).toEqual(before);
+    // Older and learner projections still need the original duplicate cleanup.
+    data.modules.forEach(module => { delete module.activityProgress; });
+    expect(employerModuleGroups(data)[0].facts.map(module => module.activities.total).sort((a, b) => a - b)).toEqual([66, 67]);
+  });
+
   it('adds distinct copies once, keeps different full names separate, and preserves the source payload', () => {
     const data = duplicateModules();
     data.programme.push(data.programme[0], { ...data.programme[0], id: 'july', title: 'Risk Management - July', percent: 5 });

@@ -8,8 +8,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from curriculum_api.meetings.tests.test_session_results_no_db import ROOT, functions
-from curriculum_api import session_transfer_progress as progress
-from curriculum_api.session_sync_issues import sync_issues
+from curriculum_api.meetings.infrastructure import session_transfer_progress as progress
+from curriculum_api.meetings.domain.session_sync_issues import sync_issues
 
 
 class TransferProgressTests(unittest.TestCase):

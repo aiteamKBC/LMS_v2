@@ -14,6 +14,8 @@ from learner_api.placement_links import with_placements, placement_ids, placemen
 from learner_api.models import EnrolmentUser, LearnerProfile
 from learner_api.training_plan_writes import (
     TrainingPlanAuthorization,
+    TrainingPlanConflict,
+    TrainingPlanWriteError,
     training_plan_snapshot,
 )
 
@@ -29,10 +31,13 @@ def _target(scope, identifier):
             return None
         cohort_id = views.clean_str(row.get('cohort_id'))
         groups = views.authoring_fetch_all(views.GROUPS_TABLE, 'cohort_id = %s', [cohort_id])
-        group_ids = {views.clean_str(group.get('group_id')) for group in groups}
+        group_ids = {views.clean_str(group.get('group_id')) for group in groups
+                     if not views.curriculum_row_effectively_deleted(group)
+                     and views.clean_str(group.get('programme_id')) == views.clean_str(row.get('programme_id'))}
         modules = [
             module for module in views.authoring_fetch_all(views.AUTHORING_MODULES_TABLE)
             if not views.curriculum_row_effectively_deleted(module)
+            and views.clean_str(module.get('programme_id')) == views.clean_str(row.get('programme_id'))
             and (views.clean_str(module.get('cohort_id')) == cohort_id
                  or (views.clean_str(module.get('group_id')) in group_ids
                      and views.clean_str(module.get('group_id'))))
@@ -242,12 +247,15 @@ def _handle(request, scope, identifier):
         if set(target['moduleIds']) - catalogue.keys():
             return JsonResponse({'error': 'The module list changed. Reload and try again.'}, status=409)
         alias = plans.TRAINING_PLAN_DATABASE
-        sources = EnrolmentUser.all_learners.using(alias)
+        sources = EnrolmentUser.all_learners.using(alias).defer(
+            "learning_plan", "training_plan", "modules", "weeks", "components"
+        )
         if sources.filter(pk__in=ids).count() != len(ids):
             return JsonResponse({'error': 'One or more selected learners no longer exist.'}, status=400)
         changed = 0
         failed = []
         failure_message = ''
+        failures = []
         cache = {}
         # One committed transaction per learner. Holding every learner's plan
         # write open in a single transaction is what made a fifteen-learner save
@@ -268,9 +276,14 @@ def _handle(request, scope, identifier):
                         # `cache` in the catalogue slot and left `cache`
                         # unfilled, so every removal raised TypeError and the
                         # drawer showed a bare 500.
-                        changed += int(_unassign(learner, target, catalogue, cache))
+                        learner_changed = _unassign(learner, target, catalogue, cache)
                     else:
-                        changed += int(_assign(learner, target, catalogue, cache))
+                        learner_changed = _assign(learner, target, catalogue, cache)
+                changed += int(learner_changed)
+            except TrainingPlanWriteError as exc:
+                failed.append(str(learner_id))
+                failure_message = failure_message or str(exc)
+                failures.append({'learnerId': str(learner_id), **exc.as_dict()})
             except Exception:  # noqa: BLE001 - one learner must not sink the batch
                 logger.exception('Curriculum learner assignment failed for learner %s', learner_id)
                 failed.append(str(learner_id))
@@ -279,11 +292,13 @@ def _handle(request, scope, identifier):
             from .views import invalidate_curriculum_cache
             invalidate_curriculum_cache()
         if len(failed) == len(ids):
-            return JsonResponse({'error': failure_message or 'Unable to save learner assignments. Please try again.'}, status=503)
+            return JsonResponse({'error': failure_message or 'Unable to save learner assignments. Please try again.',
+                                 'failedIds': failed, 'failures': failures},
+                                status=409 if len(failures) == len(failed) else 503)
         return JsonResponse({
             'assignedCount': len(ids) - len(failed), 'changedCount': changed,
             'moduleCount': len(target['moduleIds']),
-            'failedIds': failed, 'failureMessage': failure_message,
+            'failedIds': failed, 'failureMessage': failure_message, 'failures': failures,
         })
     except DatabaseError:
         logger.exception('Curriculum learner assignment failed')

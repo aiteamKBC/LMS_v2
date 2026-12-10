@@ -42,6 +42,7 @@ import curriculum_api.review_management.infrastructure.type_schema as review_inf
 from curriculum_api import views as curriculum_views
 
 from .calendar import _generated_cycle_events
+from .tests_learner_review_pages import with_canonical_review_summary
 
 # The brief's worked example.
 LEARNER_START = date(2026, 8, 10)
@@ -124,7 +125,9 @@ class ReviewAnchorDateTestCase(TestCase):
             'signatures': {'advisor': False, 'employer': False, 'participant': False, 'referrer': False},
             'visibleTo': {'advisor': True, 'employer': True, 'participant': True, 'referrer': True},
             'notifications': {'employer': False, 'participant': False},
-            'sections': [{'title': 'General', 'fields': [{'title': 'Notes', 'fieldType': 'text', 'required': False}]}],
+            'sections': with_canonical_review_summary([
+                {'title': 'General', 'fields': [{'title': 'Notes', 'fieldType': 'text', 'required': False}]},
+            ]),
         }, actor='test')
         self.assertIsNone(errors, errors)
         self.review_id = review_id

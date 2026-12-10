@@ -43,7 +43,7 @@ class ContentValidationSourceContracts(unittest.TestCase):
         added_bindings = {
             'home_relationship_rows', 'home_source_rows', 'home_programmes_need_enrichment',
             'build_home_summary', 'programme_list_sources', 'programme_list_learner_counts',
-            'programme_list_needs_module_enrichment', 'build_programme_list',
+            'build_programme_list',
             '_home_projection', 'curriculum_home_summary', 'curriculum_home_attention',
         }
         self.assertEqual({n.name for n in actual.body if isinstance(n, ast.FunctionDef)

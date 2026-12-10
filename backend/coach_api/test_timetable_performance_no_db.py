@@ -158,7 +158,7 @@ class TimetableLiveComponentProjectionTests(SimpleTestCase):
                 return weeks
             if table == views.AUTHORING_COMPONENTS_TABLE:
                 self.assertIn('type', where)
-                self.assertEqual(params, ['%live_session%'])
+                self.assertEqual(params, ['%live_session%', ['M1']])
                 rows = [row for row in components if 'live_session' in row['type'].lower()]
                 transferred.extend(rows)
                 return rows
@@ -181,7 +181,16 @@ class TimetableLiveComponentProjectionTests(SimpleTestCase):
             }.items():
                 stack.enter_context(patch.object(views, name, return_value=value))
             stack.enter_context(patch.object(views, 'authoring_fetch_all', side_effect=read))
+            # This projection test supplies the canonical calendar read; the real
+            # session planner still computes the occurrence dates below.
+            calendar_read = stack.enter_context(patch('curriculum_api.delivery_calendar.read_module_calendar_context',
+                side_effect=lambda rows: [{**row, 'holidayCalendar': {
+                    'effectivePolicy': {'country': 'GB', 'weekendDays': ['Saturday', 'Sunday'],
+                        'observePublicHolidays': True, 'excludedHolidayIds': [], 'manualHolidays': []},
+                    'effectiveHolidays': [], 'holidays': [], 'decisions': []}} for row in rows]))
             events = views.collect_live_session_events('coach@example.invalid', 'Coach', include_past=True)
+        calendar_read.assert_called_once()
+        self.assertEqual([row['module_catalogue_id'] for row in calendar_read.call_args.args[0]], ['M1'])
         self.assertEqual(len(transferred), 2)
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0]['occurrenceId'], 'O1')

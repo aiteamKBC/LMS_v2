@@ -595,6 +595,7 @@ export function CohortFormDrawer({
       // back from the endpoint; an edit merges the payload over the record the
       // drawer opened on, with the dates the preview has already worked out.
       let saved: CurriculumCohort | null = null;
+      let created = false;
       if (cohort) {
         const patch = renameOnly ? { name: payload.name } : payload;
         const outcome = await guard.save(
@@ -622,7 +623,9 @@ export function CohortFormDrawer({
         };
         if (renameOnly) saved = { ...(guard.stored || cohort), name: payload.name };
       } else {
-        saved = (await createCurriculumCohort(payload)).cohort || null;
+        const response = await createCurriculumCohort(payload);
+        saved = response.cohort || null;
+        created = response.created;
       }
       // See the programme form: in a chain the wizard owns closing and confirming.
       if (chain?.chained) {
@@ -636,8 +639,10 @@ export function CohortFormDrawer({
       const refreshed = Promise.resolve(onSaved(saved ? { cohort: saved } : undefined))
         .catch(() => undefined);
       await showCurriculumAlert({
-        title: cohort ? 'Cohort updated' : 'Cohort created',
-        text: `${payload.name} is saved against ${payload.programme}.`,
+        title: cohort ? 'Cohort updated' : created ? 'Cohort created' : 'Cohort already exists',
+        text: !cohort && !created
+          ? `${saved?.name || payload.name} already exists. Its stored details are unchanged.`
+          : `${payload.name} is saved against ${payload.programme}.`,
         timer: 1800,
       });
       await refreshed;
@@ -1157,6 +1162,7 @@ export function GroupFormDrawer({
       // the group PATCH only writes it when the key is present, so leaving it out
       // keeps whatever is stored.
       let saved: CurriculumGroup | null = null;
+      let created = false;
       // The delivery slot is the group's, and every module under it runs to it --
       // so a change here moves dates the Teams calendars were built from. The
       // save says which ones, for the notice below.
@@ -1173,7 +1179,9 @@ export function GroupFormDrawer({
         staleTeamsCalendars = outcome.result?.teamsCalendarsToUpdate || [];
         saved = renameOnly ? { ...(guard.stored || group), name: payload.name } : { ...group, ...payload };
       } else {
-        saved = (await createCurriculumGroup(payload)).group || null;
+        const response = await createCurriculumGroup(payload);
+        saved = response.group || null;
+        created = response.created;
       }
       // See the programme form: in a chain the wizard owns closing and confirming.
       if (chain?.chained) {
@@ -1197,8 +1205,10 @@ export function GroupFormDrawer({
       });
       if (!warned) {
         await showCurriculumAlert({
-          title: group ? 'Group updated' : 'Group created',
-          text: `${payload.name} is saved against its cohort.`,
+          title: group ? 'Group updated' : created ? 'Group created' : 'Group already exists',
+          text: !group && !created
+            ? `${saved?.name || payload.name} already exists. Its stored details are unchanged.`
+            : `${payload.name} is saved against its cohort.`,
           timer: 1800,
         });
       }

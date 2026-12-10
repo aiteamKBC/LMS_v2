@@ -308,4 +308,10 @@ def curriculum_uploaded_file(
         # never change. Without this every catalogue visit fetched every cover
         # again through Django and Azure, and the cards sat empty meanwhile.
         response['Cache-Control'] = 'private, max-age=31536000, immutable'
+    else:
+        from curriculum_api.catalogue.infrastructure import image_assets
+        if image_assets.is_stored_cover(path):
+            # Content-addressed WebP covers (image_assets): the name is the
+            # bytes, and the artwork is not personal, so any cache may keep it.
+            response['Cache-Control'] = image_assets.CACHE_CONTROL
     return response

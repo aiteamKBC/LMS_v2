@@ -15,9 +15,9 @@ from django.test import override_settings
 from curriculum_api.bunny_stream import VideoImportError, MissingProgrammeCollection
 from curriculum_api.models import CurriculumVideoImport
 from curriculum_api import recording_direct_fetch as direct
-from curriculum_api import live_recording_routing as routing
+from curriculum_api.meetings.infrastructure import live_recording_routing as routing
 from curriculum_api import video_imports
-from curriculum_api import shared_recordings as shared
+from curriculum_api.meetings.infrastructure import shared_recordings as shared
 from coach_api.models import CoachingRecordingJob
 from coach_api import recordings_bunny as coach
 from coach_api import recordings_jobs as jobs
@@ -42,13 +42,13 @@ class DirectSourceIdentityTests(unittest.TestCase):
     def test_recording_owner_guid_resolves_drive_when_organizer_email_is_an_alias(self):
         owner = 'aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb'
         source = SOURCE.replace('/owner/', '/' + owner + '/')
-        with patch('curriculum_api.session_cloud_archive.matched_recording_download', return_value=('safe-url', FILE)) as match:
+        with patch('curriculum_api.meetings.infrastructure.session_cloud_archive.matched_recording_download', return_value=('safe-url', FILE)) as match:
             self.assertEqual(direct.resolve_source(source, 'token', {'organizer_email': OWNER}), ('safe-url', FILE))
         self.assertEqual(match.call_args.args[1], owner)
         self.assertTrue(match.call_args.kwargs['include_identity'])
 
     def test_non_guid_owner_retains_existing_organizer_lookup(self):
-        with patch('curriculum_api.session_cloud_archive.matched_recording_download', return_value=('safe-url', FILE)) as match:
+        with patch('curriculum_api.meetings.infrastructure.session_cloud_archive.matched_recording_download', return_value=('safe-url', FILE)) as match:
             direct.resolve_source(SOURCE, 'token', {'organizer_email': OWNER})
         self.assertEqual(match.call_args.args[1], OWNER)
 
@@ -57,13 +57,13 @@ class DirectSourceIdentityTests(unittest.TestCase):
         valid = SOURCE.replace('/owner/', '/' + owner + '/')
         for source in (valid.replace('graph.microsoft.com', 'other.example.invalid'), valid + '?owner=override',
                        valid.replace('/recordings/', '/other/'), valid + '#fragment'):
-            with self.subTest(source=source), patch('curriculum_api.session_cloud_archive.matched_recording_download', return_value=('safe-url', FILE)) as match:
+            with self.subTest(source=source), patch('curriculum_api.meetings.infrastructure.session_cloud_archive.matched_recording_download', return_value=('safe-url', FILE)) as match:
                 direct.resolve_source(source, 'token', {'organizer_email': OWNER})
                 self.assertEqual(match.call_args.args[1], OWNER)
 
     def test_source_identity_failure_still_blocks_the_transfer(self):
         owner = 'aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb'
-        with patch('curriculum_api.session_cloud_archive.matched_recording_download', return_value=False):
+        with patch('curriculum_api.meetings.infrastructure.session_cloud_archive.matched_recording_download', return_value=False):
             with self.assertRaisesRegex(VideoImportError, 'unique Microsoft file'):
                 direct.resolve_source(SOURCE.replace('/owner/', '/' + owner + '/'), 'token', {'organizer_email': OWNER})
 
@@ -267,7 +267,7 @@ class DirectRecordingTests(unittest.TestCase):
         with patch.dict(os.environ, {'BUNNY_LIVE_STREAM_LIBRARY_ID': '999002',
                 'BUNNY_LIVE_STREAM_TOKEN_KEY': 'synthetic-live-token'}), \
                 patch.object(shared, 'BunnyStream', return_value=live_client), \
-                patch('curriculum_api.live_recording_routing.find_existing_recording', return_value=None):
+                patch('curriculum_api.meetings.infrastructure.live_recording_routing.find_existing_recording', return_value=None):
             self.assertIsNone(direct.transfer_direct(coach_asset, self.client, SOURCE, {}))
             self.client.request.assert_not_called()
             direct.transfer_direct(tutor, live_client, SOURCE, {})
@@ -374,7 +374,8 @@ class DirectRecordingTests(unittest.TestCase):
 
     def test_shared_tutor_reference_to_existing_coach_original_keeps_own_occurrence_and_protected_player(self):
         from types import SimpleNamespace
-        from curriculum_api import session_bunny, live_recording_migration
+        from curriculum_api import session_bunny
+        from curriculum_api.meetings.infrastructure import live_recording_migration
         original = self.asset(status='ready', video_id=VIDEO, scope={'owner_email': OWNER,
             'event_key': 'original', 'direct_source': FILE, 'captions_state': 'ready'})
         scope = {'module_id': 'module', 'series_id': 'series', 'occurrence_id': 'lecture',
@@ -668,6 +669,126 @@ class DirectRecordingTests(unittest.TestCase):
         asset.status = 'failed'; asset.save(update_fields=['status'])
         self.assertEqual(retained_events(OWNER, first, last, []), [])
 
+    def prepare_missing_calendar_transfer(self):
+        job, asset = self.prepare_transfer()
+        event = {'id': CONTEXT['event'], 'start': {'dateTime': CONTEXT['start']},
+                 'end': {'dateTime': CONTEXT['end']}, 'isCancelled': False,
+                 'organizer': {'emailAddress': {'address': OWNER}},
+                 'onlineMeeting': {'joinUrl': 'https://teams.microsoft.com/l/meetup-join/synthetic-saved-call'}}
+        job.result = {**job.result, 'event': event}
+        job.last_success_at = datetime(2026, 11, 26, 12, tzinfo=timezone.utc)
+        job.save(update_fields=['result', 'last_success_at'])
+        current = {'id': 'file', 'createdDateTime': CONTEXT['start'], 'endDateTime': CONTEXT['end']}
+        return job, asset, event, current
+
+    def test_missing_calendar_uses_verified_completed_evidence_and_retains_its_player(self):
+        from coach_api import recordings_calendar_sync as calendar_sync
+        from coach_api.graph_transport import GraphRequestError
+        from coach_api.recordings_retained import retained_events
+        original_target = calendar_sync.graph_target
+        job, asset, event, current = self.prepare_missing_calendar_transfer()
+        link = event['onlineMeeting']['joinUrl']
+        self.graph.side_effect = [GraphRequestError('Calendar item not found', status=404),
+                                 {'value': [{'id': 'meeting', 'joinWebUrl': link}]}, current]
+        self.client.find_import.side_effect = [None, self.video()]
+        with patch.object(calendar_sync, 'graph_target', wraps=original_target), \
+                patch.object(calendar_sync, 'recent_read', side_effect=lambda kind, key, fetch, **kw: fetch()), \
+                patch('coach_api.views.get_graph_settings', return_value={'base_url': 'https://graph.microsoft.com/v1.0'}), \
+                patch('curriculum_api.views.teams_online_meeting_owner_id', return_value='owner') as organizer:
+            outcome = video_imports.process(asset.pk)
+        self.assertEqual(outcome.status, 'ready')
+        asset.refresh_from_db(); job.refresh_from_db()
+        self.assertTrue(asset.scope['original_occurrence_retained'])
+        self.assertEqual(asset.scope['context'], CONTEXT)
+        self.assertEqual(job.context, CONTEXT)
+        self.assertEqual(job.result['event'], event)
+        self.assertEqual(job.result['artifacts'][0]['lmsBunnyRecording']['videoId'], VIDEO)
+        organizer.assert_called_once_with(OWNER, link)
+        self.assertTrue(all(call.args[0] == 'GET' for call in self.graph.call_args_list))
+        self.assertEqual(len(self.graph.call_args_list), 3)
+        self.assertTrue(self.graph.call_args_list[-1].args[1].endswith('/recordings/file'))
+        first = datetime(2026, 11, 26, tzinfo=timezone.utc)
+        self.assertEqual(retained_events(OWNER, first, first + timedelta(days=1), []),
+                         [{**event, 'lmsHistoricalRecording': True}])
+        self.assertEqual(retained_events('another@example.invalid', first, first + timedelta(days=1), []), [])
+        coach.enqueue_evidence(job, [self.artifact()])
+        self.assertEqual(CurriculumVideoImport.objects.filter(target_kind=coach.KIND).count(), 1)
+        self.client.request.assert_called_once()
+        self.client.upload.assert_not_called(); self.client.create.assert_not_called()
+        self.client.verify_embed.assert_called_once()
+
+    def test_calendar_errors_other_than_structured_not_found_never_use_saved_evidence(self):
+        from coach_api.graph_transport import GraphRequestError
+        for status in (None, 401, 403, 410, 429, 500, 503):
+            with self.subTest(status=status):
+                CurriculumVideoImport.objects.all().delete(); CoachingRecordingJob.objects.all().delete()
+                self.client.reset_mock()
+                job, asset, event, current = self.prepare_missing_calendar_transfer()
+                self.client.find_import.side_effect = [None, self.video()]
+                self.graph.side_effect = [GraphRequestError('Read unavailable, even if text mentions 404', status=status), current]
+                outcome = video_imports.process(asset.pk)
+                self.assertEqual(outcome.status, 'failed')
+                self.assertEqual(self.graph.call_count, 1)
+                self.client.request.assert_not_called(); self.client.verify_embed.assert_not_called()
+
+    def test_missing_calendar_requires_a_matching_successful_completed_snapshot(self):
+        from coach_api.graph_transport import GraphRequestError
+        for change in ('missing-event', 'cancelled', 'event-id', 'event-times', 'success',
+                       'success-before-start', 'unfinished', 'owner', 'job-kind', 'missing-join'):
+            with self.subTest(change=change):
+                CurriculumVideoImport.objects.all().delete(); CoachingRecordingJob.objects.all().delete()
+                self.client.reset_mock()
+                job, asset, event, current = self.prepare_missing_calendar_transfer()
+                self.client.find_import.side_effect = [None, self.video()]
+                saved = deepcopy(event)
+                if change == 'missing-event': saved = {}
+                if change == 'cancelled': saved['isCancelled'] = True
+                if change == 'event-id': saved['id'] = 'another-event'
+                if change == 'event-times': saved['start']['dateTime'] = '2026-11-26T09:00:00Z'
+                if change == 'success': job.last_success_at = None
+                if change == 'success-before-start': job.last_success_at = datetime(2026, 11, 26, 9, tzinfo=timezone.utc)
+                if change == 'job-kind': job.kind = 'calendar'
+                if change == 'missing-join': saved.pop('onlineMeeting')
+                if change == 'owner':
+                    job.context = {**CONTEXT, 'owner': 'another@example.invalid'}
+                    asset.scope = {**asset.scope, 'context': job.context}
+                    asset.target_id = coach.calendar_key(job.context)
+                    asset.save(update_fields=['scope', 'target_id'])
+                job.result = {**job.result, 'event': saved}
+                job.save(update_fields=['result', 'last_success_at', 'kind', 'context'])
+                now = datetime(2026, 11, 26, 10, 30, tzinfo=timezone.utc) if change == 'unfinished' else datetime(2026, 11, 27, tzinfo=timezone.utc)
+                self.graph.side_effect = [GraphRequestError('Calendar item not found', status=404), current]
+                with patch.object(coach.timezone, 'now', return_value=now):
+                    outcome = video_imports.process(asset.pk)
+                self.assertEqual(outcome.status, 'failed')
+                self.client.request.assert_not_called(); self.client.verify_embed.assert_not_called()
+
+    def test_missing_calendar_still_requires_current_matching_recording_evidence(self):
+        from coach_api.graph_transport import GraphRequestError
+        for change in ('wrong-meeting', 'wrong-recording', 'wrong-occurrence', 'removed-artifact', 'changed-source', 'source-403', 'source-404'):
+            with self.subTest(change=change):
+                CurriculumVideoImport.objects.all().delete(); CoachingRecordingJob.objects.all().delete()
+                self.client.reset_mock()
+                job, asset, event, current = self.prepare_missing_calendar_transfer()
+                self.client.find_import.side_effect = [None, self.video()]
+                if change == 'wrong-meeting':
+                    patch('coach_api.recordings_calendar_sync.graph_target',
+                          return_value=('users/owner/onlineMeetings/another-meeting', OWNER)).start()
+                if change == 'wrong-recording': current = {**current, 'id': 'another-file'}
+                if change == 'wrong-occurrence':
+                    current = {**current, 'createdDateTime': '2026-11-27T10:00:00Z', 'endDateTime': '2026-11-27T11:00:00Z'}
+                if change == 'removed-artifact':
+                    job.result = {**job.result, 'artifacts': []}; job.save(update_fields=['result'])
+                if change == 'changed-source':
+                    asset.source_url = SOURCE + '?changed=1'; asset.save(update_fields=['source_url'])
+                if change in ('source-403', 'source-404'):
+                    current = GraphRequestError('Recording read unavailable', status=int(change[-3:]))
+                self.graph.side_effect = [GraphRequestError('Calendar item not found', status=404), current]
+                with patch('curriculum_api.session_graph.collection', return_value=[current]):
+                    outcome = video_imports.process(asset.pk)
+                self.assertEqual(outcome.status, 'failed')
+                self.client.request.assert_not_called(); self.client.verify_embed.assert_not_called()
+
     def test_early_part_requires_a_fresh_timed_part_of_the_same_physical_call(self):
         for matching in (True, False):
             with self.subTest(matching=matching):
@@ -746,7 +867,7 @@ class DirectRecordingTests(unittest.TestCase):
             coach.playback(job, job.result['artifacts'][0])
 
     def test_direct_source_uses_versioned_drive_identity_and_only_bounded_byte_probes(self):
-        from curriculum_api import session_cloud_archive as archive
+        from curriculum_api.meetings.infrastructure import session_cloud_archive as archive
         metadata = {'id': 'file', 'name': 'Recording.mp4', 'file': {}, 'size': 2*archive.EDGE_BYTES,
                     'createdDateTime': CONTEXT['start'], 'parentReference': {'driveId': 'drive'},
                     'cTag': 'v1', '@microsoft.graph.downloadUrl': 'https://tenant.sharepoint.com/file?secret'}
@@ -761,7 +882,7 @@ class DirectRecordingTests(unittest.TestCase):
         self.assertEqual(detail.call_count, 2)
 
     def test_direct_source_rejects_version_changes_and_incomplete_file_identity(self):
-        from curriculum_api import session_cloud_archive as archive
+        from curriculum_api.meetings.infrastructure import session_cloud_archive as archive
         metadata = {'id': 'file', 'name': 'Recording.mp4', 'file': {}, 'size': 2*archive.EDGE_BYTES,
                     'createdDateTime': CONTEXT['start'], 'parentReference': {'driveId': 'drive'},
                     'cTag': 'v1', '@microsoft.graph.downloadUrl': 'https://tenant.sharepoint.com/file?secret'}

@@ -1,7 +1,5 @@
 """Bounded Question Bank reads; quiz content and learner history are unchanged."""
 import math
-from functools import reduce
-from operator import or_
 
 from django.db.models import CharField, Count, F, Func, Q, TextField, Value
 from django.db.models.functions import Coalesce, Lower, NullIf, Trim
@@ -28,7 +26,28 @@ def positive_int(value, default):
         return default
 
 
+def _private(response):
+    # Staff-only and changed by any quiz edit: never kept by a shared cache and
+    # always revalidated; ConditionalGetMiddleware's ETag still answers 304.
+    response['Cache-Control'] = 'private, no-cache'
+    return response
+
+
+def picker_quizzes():
+    """Every non-archived quiz, for the copy-to-quiz picker."""
+    quizzes = []
+    for quiz in QuizPackage.objects.exclude(status='trash').only(*QUIZ_FIELDS).order_by('programme_id', 'title'):
+        key = programme_key(quiz)
+        quizzes.append({'id': quiz.id, 'title': quiz.title, 'module': quiz.module,
+            'programme': 'Unassigned' if key == '__unassigned__' else key, 'programmeKey': key,
+            'questions': quiz.questions, 'status': quiz.status})
+    return quizzes
+
+
 def question_bank_page(request, programme_options):
+    if request.GET.get('view') == 'quizzes':
+        # The picker list alone, read when the copy dialog first opens.
+        return _private(JsonResponse({'quizzes': picker_quizzes()}))
     page_size = min(100, positive_int(request.GET.get('pageSize'), 25))
     programme = request.GET.get('programme', 'all').strip()
     search = request.GET.get('search', '').strip()
@@ -84,13 +103,24 @@ def question_bank_page(request, programme_options):
             function='REGEXP_REPLACE', output_field=TextField(),
         ))))
         signatures = {signature(question) for question in questions}
-        predicate = reduce(or_, (Q(bank_programme=key, question_type=kind, normal_text=text, image_url=image)
-                                for key, kind, text, image in signatures))
+        # One IN list per field instead of an OR of whole signatures: the OR
+        # made PostgreSQL re-run regexp_replace on every question once per
+        # signature (~12 s server time for a 25-question page). The IN lists
+        # select a superset; the exact signature is checked below, so the
+        # linked quizzes are the same.
+        predicate = Q(
+            bank_programme__in={key for key, _kind, _text, _image in signatures},
+            question_type__in={kind for _key, kind, _text, _image in signatures},
+            image_url__in={image for _key, _kind, _text, image in signatures},
+            normal_text__in={text for _key, _kind, text, _image in signatures},
+        )
         for row in candidates.filter(predicate).order_by(
             'quiz__programme_id', 'quiz__module', 'quiz__title', 'quiz_id',
         ).values('bank_programme', 'question_type', 'normal_text', 'image_url',
                  'quiz_id', 'quiz__title', 'quiz__module', 'quiz__status').distinct():
             key = (row['bank_programme'], row['question_type'], row['normal_text'], row['image_url'])
+            if key not in signatures:
+                continue
             linked.setdefault(key, {})[row['quiz_id']] = {
                 'id': row['quiz_id'], 'title': row['quiz__title'],
                 'module': row['quiz__module'], 'status': row['quiz__status'],
@@ -110,15 +140,15 @@ def question_bank_page(request, programme_options):
                         for answer in question.answers.all()],
         })
 
-    quizzes = []
-    for quiz in QuizPackage.objects.exclude(status='trash').only(*QUIZ_FIELDS).order_by('programme_id', 'title'):
-        key = programme_key(quiz)
-        quizzes.append({'id': quiz.id, 'title': quiz.title, 'module': quiz.module,
-            'programme': 'Unassigned' if key == '__unassigned__' else key, 'programmeKey': key,
-            'questions': quiz.questions, 'status': quiz.status})
-    return JsonResponse({
+    # Every quiz, for the copy-to-quiz picker: ~5,400 rows (~1.2 MB) that do not
+    # change with the page, search or filters. A caller that already holds the
+    # list sends quizzes=0 and the key is left out.
+    extra = {}
+    if request.GET.get('quizzes') != '0':
+        extra['quizzes'] = picker_quizzes()
+    return _private(JsonResponse({
         'programmes': sorted(programmes.values(), key=lambda item: (item['name'] == 'Unassigned', item['name'].lower())),
-        'questions': serialized, 'quizzes': quizzes, 'totalQuestions': total_questions,
+        'questions': serialized, **extra, 'totalQuestions': total_questions,
         'statuses': sorted(value for value in statuses if value), 'ksbTaggedCount': totals['tagged'],
         'pagination': {'page': page, 'pageSize': page_size, 'total': totals['total'], 'totalPages': total_pages},
-    })
+    }))

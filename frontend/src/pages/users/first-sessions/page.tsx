@@ -23,7 +23,9 @@ import design from '../presentation/EnrolmentWorkspace.module.css';
 import { formatSystemTimestamp } from '@/lib/format';
 import {
   FILTER_KEYS,
+  businessToday,
   caseOwnerOptions,
+  displayState,
   fetchFirstSessionBookings,
   filterFirstSessionBookings,
   programmeOptions,
@@ -35,6 +37,8 @@ type Tone = 'ok' | 'bad' | 'warn' | 'neutral';
 
 const STATE_LABELS: Record<string, { label: string; tone: Tone }> = {
   scheduled: { label: 'Scheduled', tone: 'ok' },
+  // Display only: still recorded as scheduled, but its UK session day has gone by.
+  past: { label: 'Past', tone: 'neutral' },
   'in-progress': { label: 'In progress', tone: 'ok' },
   requested: { label: 'Awaiting approval', tone: 'warn' },
   'awaiting-signature': { label: 'Awaiting signature', tone: 'warn' },
@@ -44,6 +48,9 @@ const STATE_LABELS: Record<string, { label: string; tone: Tone }> = {
   'sync-failed': { label: 'Teams sync failed', tone: 'bad' },
   'needs-reconciliation': { label: 'Needs reconciliation', tone: 'warn' },
 };
+
+/** Status buttons that read differently from the row badge they filter on. */
+const TAB_LABELS: Record<string, string> = { scheduled: 'Upcoming' };
 
 const HIDDEN_STATUS_FILTERS = new Set(['requested', 'in-progress', 'awaiting-signature', 'completed', 'cancelled']);
 
@@ -91,11 +98,15 @@ export default function FirstSessionBookingsPage() {
     [params],
   );
   const selectedState = params.get('state') || '';
+  // Fixed for the visit: the UK day, so the browser's own time zone never decides what is past.
+  const today = useMemo(() => businessToday(), []);
+  const stateOf = useCallback((booking: FirstSessionBooking) => displayState(booking, today), [today]);
   const filtering = FILTER_KEYS.some(key => filters[key]) || Boolean(selectedState);
   const filtered = useMemo(() => filterFirstSessionBookings(bookings, filters), [bookings, filters]);
-  const shown = useMemo(() => filtered.filter(booking => !selectedState || booking.state === selectedState), [filtered, selectedState]);
-  const states = useMemo(() => [...new Set(['scheduled', ...bookings.map(booking => booking.state), ...(selectedState ? [selectedState] : [])])]
-    .filter(state => !HIDDEN_STATUS_FILTERS.has(state)), [bookings, selectedState]);
+  const shown = useMemo(() => filtered.filter(booking => !selectedState || stateOf(booking) === selectedState), [filtered, selectedState, stateOf]);
+  const states = useMemo(() => [...new Set(['scheduled', 'past', ...bookings.map(stateOf), ...(selectedState ? [selectedState] : [])])]
+    .filter(state => !HIDDEN_STATUS_FILTERS.has(state)), [bookings, selectedState, stateOf]);
+  const countOf = (state: string) => bookings.filter(booking => stateOf(booking) === state).length;
   const owners = useMemo(() => caseOwnerOptions(bookings), [bookings]);
   const programmes = useMemo(() => programmeOptions(bookings), [bookings]);
 
@@ -126,8 +137,8 @@ export default function FirstSessionBookingsPage() {
       heroBlurb="Every first-session booking — when the learner booked it, when the session is, and its Teams link. Cancelled and past bookings are included."
       heroMetadata={<p className={styles.summary}>
         {loading ? <LoadingSkeleton label="Loading first sessions…" variant="text" /> : error ? 'Session summary unavailable' : <>
-          <span className={styles.summaryBadge}><span aria-hidden="true" />{bookings.filter(booking => booking.state === 'scheduled').length} scheduled</span>
-          <span>{bookings.length} bookings · {bookings.filter(booking => booking.state === 'requested').length} awaiting approval · {bookings.filter(booking => booking.state === 'completed').length} completed</span>
+          <span className={styles.summaryBadge}><span aria-hidden="true" />{countOf('scheduled')} upcoming</span>
+          <span>{bookings.length} bookings · {countOf('past')} past · {countOf('requested')} awaiting approval · {countOf('completed')} completed</span>
         </>}
       </p>}
     >
@@ -181,7 +192,7 @@ export default function FirstSessionBookingsPage() {
 
       <div className={styles.statusFilters} role="group" aria-label="Filter by session status">
         {['', ...states].map(state => <button key={state} type="button" aria-pressed={selectedState === state} onClick={() => setFilter('state', state)}>
-          {state ? stateBadge(state).label : 'All'}{' '}<span>{loading || error ? '—' : state ? filtered.filter(booking => booking.state === state).length : filtered.length}</span>
+          {state ? TAB_LABELS[state] ?? stateBadge(state).label : 'All'}{' '}<span>{loading || error ? '—' : state ? filtered.filter(booking => stateOf(booking) === state).length : filtered.length}</span>
         </button>)}
       </div>
 
@@ -211,7 +222,7 @@ export default function FirstSessionBookingsPage() {
               </thead>
               <tbody role="rowgroup" className={motion.staggerRows}>
                 {shown.map(booking => {
-                  const badge = stateBadge(booking.state);
+                  const badge = stateBadge(stateOf(booking));
                   return (
                     <tr role="row" key={booking.id}>
                       <td role="cell" data-label="Learner">

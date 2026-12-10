@@ -9,7 +9,7 @@ from django.db import connection
 from learner_api import models
 from learner_api.mappers import get_training_plan
 from curriculum_api import views
-from curriculum_api.legacy_free_course_adoption import adoption_snapshot, adopt_course, adopt_learners, adopted_courses
+from curriculum_api.catalogue.application.legacy_free_course_adoption import adoption_snapshot, adopt_course, adopt_learners, adopted_courses
 from curriculum_api.legacy_free_course_migration import SOURCE_SYSTEM
 from curriculum_api.tests import CurriculumPersistenceTransactionHarness
 

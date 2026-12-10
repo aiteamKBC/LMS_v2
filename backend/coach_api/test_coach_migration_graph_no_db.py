@@ -23,14 +23,20 @@ class CoachMigrationGraphTests(SimpleTestCase):
     def loader(self):
         # The offline SQLite runner suppresses Coach migrations for execution.
         # Load their source graph only; no connection or migration is opened.
-        modules = {key: value for key, value in settings.MIGRATION_MODULES.items()
-                   if key != 'coach_api'}
-        with override_settings(MIGRATION_MODULES=modules):
+        # Load the full dependency graph, including learner/curriculum parents;
+        # no migrations execute because the loader has no database connection.
+        with override_settings(MIGRATION_MODULES={}):
             return MigrationLoader(None)
 
     def test_one_merge_leaf_preserves_both_original_lineages(self):
         loader = self.loader()
-        self.assertEqual(loader.graph.leaf_nodes('coach_api'), [HEAD])
+        leaf = ('coach_api', '0045_normalize_remaining_coach_state')
+        self.assertEqual(loader.graph.leaf_nodes('coach_api'), [leaf])
+        self.assertIn(HEAD, loader.graph.forwards_plan(leaf))
+        self.assertIn(
+            ('coach_api', '0042_activity_plan_database_events'),
+            loader.graph.forwards_plan(leaf),
+        )
         self.assertNotIn('coach_api', loader.detect_conflicts())
         self.assertEqual(set(loader.disk_migrations[HEAD].dependencies), {PROFILE_LINKS, OWNER})
         self.assertEqual(loader.disk_migrations[HEAD].operations, [])

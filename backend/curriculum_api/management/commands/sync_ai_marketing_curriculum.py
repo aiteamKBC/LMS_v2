@@ -2,7 +2,7 @@
 
 from django.core.management.base import BaseCommand, CommandError
 
-from curriculum_api.ai_marketing_curriculum import build_projection, sync_projection
+from curriculum_api.catalogue.infrastructure.ai_marketing_curriculum import build_projection, sync_projection
 
 
 class Command(BaseCommand):

@@ -18,6 +18,7 @@ import { attendanceDetailKey, invalidateAttendanceDetail } from '@/features/coac
 import { coachViewAs } from '@/lib/coachViewAs';
 import { AttendanceCorrectionMenu, type AttendanceCorrectionAction } from '@/components/feature/AttendanceCorrectionMenu';
 import { invalidateLearnerReads } from '@/api/learnerRead';
+import { AttendanceReviewCard } from './AttendanceReviewCard';
 
 const coachNav = roleNavMap.coach;
 const PAGE_SIZE = 10;
@@ -209,6 +210,7 @@ export default function CoachAttendance() {
 
 
   return <WorkspaceShell role="coach" roleLabel={coachNav.label} navItems={coachNav.items} workspaceLabel={coachNav.workspaceLabel} pageTitle="Attendance" pageSubtitle="Bulk and individual attendance" userName={coach.name} userRole="Progress Coach"><main className={styles.page}>
+    <AttendanceReviewCard identity={attendanceScope} enabled={coach.isInitialized && Boolean(coach.email)} />
     <section className={styles.card} aria-labelledby="bulk-title"><CardHeading id="bulk-title" icon="ri-group-line" title="Bulk attendance" copy="Choose a programme, then a group or a module within that group. Select a session, choose learners and mark them Present or Absent. Click Apply bulk update to save changes for that session only. Use View to open a learner's full attendance history." />
       {options.loading && <p ><LoadingSkeleton label="Loading programme groups…" variant="rows" /></p>}
       {options.error && <p role="alert">Unable to load programme groups: {options.error}</p>}

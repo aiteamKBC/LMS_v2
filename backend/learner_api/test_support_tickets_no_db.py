@@ -45,7 +45,7 @@ class SupportTicketsTests(SimpleTestCase):
         stub = patch.object(tickets, 'canonical_learner_id', return_value=248)
         self.canonical_learner_id = stub.start(); self.addCleanup(stub.stop)
         stub = patch.object(tickets.transaction, 'atomic', return_value=MagicMock())
-        stub.start(); self.addCleanup(stub.stop)
+        self.atomic = stub.start(); self.addCleanup(stub.stop)
 
     def call(self, view, body=None, ticket_id=None, csrf=True):
         request = self.factory.get('/learner_api/support/tickets/') if body is None else self.factory.post(
@@ -139,6 +139,63 @@ class SupportTicketsTests(SimpleTestCase):
             self.assertEqual(response.status_code, 404)
             self.assertIn('owner_account_id=%s', self.cursor.execute.call_args.args[0])
             self.assertEqual(self.cursor.execute.call_args.args[1], [str(key), 10])
+
+    def test_detail_get_is_a_plain_ownership_scoped_read_with_exact_history(self):
+        key = uuid4()
+        stored = {
+            'id': str(key), 'status': 'open', 'messages': 1,
+            'timeline': [{'event': 'Opened', 'timestamp': '2026-12-07T10:00:00+00:00'}],
+            'attachments': [{'id': 'file-1', 'name': 'evidence.txt', 'size': 7,
+                             'contentType': 'text/plain', 'container': 'private',
+                             'blobName': 'support-tickets/private'}],
+            'replies': [{'id': 'reply-1', 'accountId': 10, 'sender': 'Example Learner',
+                         'senderRole': 'Learner', 'body': 'History',
+                         'timestamp': '2026-12-07T10:01:00+00:00', 'attachments': []}],
+        }
+        self.cursor.fetchone.return_value = (stored, 101)
+        self.atomic.reset_mock()
+
+        with patch.object(tickets.files, 'upload_session', side_effect=AssertionError('GET opened upload session')):
+            response = self.call(tickets.learner_ticket, ticket_id=key)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content)['ticket'], tickets.public_ticket(stored))
+        sql, params = self.cursor.execute.call_args.args
+        self.assertEqual(self.cursor.execute.call_count, 1)
+        self.assertTrue(sql.startswith('SELECT t.data FROM'))
+        self.assertNotIn('FOR UPDATE', sql)
+        self.assertIn('owner_account_id=%s', sql)
+        self.assertEqual(params, [str(key), 10])
+        self.atomic.assert_not_called()
+
+    def test_staff_detail_get_is_authorized_without_locking(self):
+        key = uuid4()
+        self.account.role = 'staff'
+        self._accesses_of.return_value = frozenset({'support'})
+        self.cursor.fetchone.return_value = ({'id': str(key), 'timeline': [], 'replies': []}, 101)
+
+        response = self.call(tickets.staff_ticket, ticket_id=key)
+
+        self.assertEqual(response.status_code, 200)
+        sql, params = self.cursor.execute.call_args.args
+        self.assertNotIn('FOR UPDATE', sql)
+        self.assertNotIn('owner_account_id=%s', sql)
+        self.assertEqual(params, [str(key)])
+
+    def test_detail_post_retains_atomic_row_lock_and_update(self):
+        key = uuid4()
+        self.cursor.fetchone.return_value = ({'id': str(key), 'replies': [], 'timeline': []}, 101)
+        self.atomic.reset_mock()
+
+        response = self.call(tickets.learner_ticket, {
+            'action': 'reply', 'requestId': str(uuid4()), 'body': 'Still serialized',
+        }, key)
+
+        self.assertEqual(response.status_code, 200)
+        statements = [call.args[0] for call in self.cursor.execute.call_args_list]
+        self.assertIn('FOR UPDATE OF t', statements[0])
+        self.assertTrue(any(statement.startswith('UPDATE') for statement in statements))
+        self.atomic.assert_called_once_with(using='enrolment')
 
     def test_learner_cannot_change_status_and_staff_stale_updates_conflict(self):
         self.cursor.fetchone.return_value = ({'status': 'in-progress'},)

@@ -50,51 +50,50 @@ class GroupSyncTests(SimpleTestCase):
     def _get(self, learner, preset):
         catalogue = [_module_payload(row) for row in MODULE_ROWS]
         request = RequestFactory().get("/learner_api/learning-plan/19/")
+        profile = SimpleNamespace(id=55, enrolment_id=learner.pk)
+        snapshot = SimpleNamespace(plan=tuple(learner.learning_plan or ()), plan_version="plan-v1")
         with patch("learner_api.learning_plan.EnrolmentUser") as model, \
-                patch("learner_api.learning_plan._programme_modules", return_value=catalogue), \
+                patch("learner_api.learning_plan._canonical_profile_for", return_value=profile), \
+                patch("learner_api.learning_plan.training_plan_snapshot", return_value=snapshot), \
+                patch("learner_api.learning_plan.learner_programme_modules", return_value=catalogue), \
                 patch("learner_api.learning_plan._all_modules", return_value=catalogue), \
                 patch("learner_api.learning_plan._modules_by_id",
                       side_effect=lambda ids, catalogue=catalogue, **kwargs: {m["moduleId"]: m for m in catalogue if m["moduleId"] in set(ids)}), \
-                patch("learner_api.learning_plan._group_module_ids", return_value=preset):
-            model.all_learners.get.return_value = learner
+                patch("learner_api.learning_plan.learner_group_module_ids", return_value=preset), \
+                patch("learner_api.learning_plan._canonical_free_course_assignment_ids", return_value=[]):
+            model.all_learners.using.return_value.get.return_value = learner
             response = learning_plan(request, 19)
         return json.loads(response.content)
 
-    def test_a_module_added_to_the_group_joins_an_already_agreed_plan(self):
-        # The plan was agreed when the group taught MOD-1 alone.
+    def test_a_module_added_to_the_group_does_not_broaden_canonical_ownership(self):
         body = self._get(_learner([{"moduleId": "MOD-1"}]), ["MOD-1", "MOD-2"])
 
-        self.assertEqual([m["moduleId"] for m in body["plan"]], ["MOD-1", "MOD-2"])
-        # Appended, so the order staff chose is untouched and the new module is
-        # flagged rather than passed off as something they picked.
-        self.assertNotIn("inherited", body["plan"][0])
-        self.assertIs(body["plan"][1]["inherited"], True)
-        self.assertEqual(body["inheritedCount"], 1)
+        self.assertEqual([m["moduleId"] for m in body["plan"]], ["MOD-1"])
+        self.assertEqual(body["inheritedCount"], 0)
 
     def test_the_inherited_module_counts_towards_the_hours_being_agreed(self):
         body = self._get(_learner([{"moduleId": "MOD-1"}]), ["MOD-1", "MOD-2"])
 
         self.assertEqual(body["totals"], {
-            "moduleCount": 2,
-            "moduleHours": 12.0,
+            "moduleCount": 1,
+            "moduleHours": 7.0,
             "freeCourseCount": 0,
             "freeCourseHours": 0,
             "plannedFreeCourseHours": 0,
             "meetingCount": 0,
             "meetingHours": 0,
-            "totalHours": 12.0,
+            "totalHours": 7.0,
         })
 
     def test_an_inherited_module_is_not_also_offered_by_the_picker(self):
         body = self._get(_learner([{"moduleId": "MOD-1"}]), ["MOD-1", "MOD-2"])
 
-        self.assertEqual([m["moduleId"] for m in body["available"]], [])
+        self.assertEqual([m["moduleId"] for m in body["available"]], ["MOD-2"])
 
-    def test_a_module_dropped_from_the_group_stays_on_the_agreed_plan(self):
-        # MOD-1 is no longer taught by the group; it may already carry progress.
+    def test_group_changes_do_not_remove_canonical_ownership(self):
         body = self._get(_learner([{"moduleId": "MOD-1"}]), ["MOD-2"])
 
-        self.assertEqual([m["moduleId"] for m in body["plan"]], ["MOD-1", "MOD-2"])
+        self.assertEqual([m["moduleId"] for m in body["plan"]], ["MOD-1"])
 
     def test_an_emptied_plan_is_not_refilled_from_the_group(self):
         body = self._get(_learner([]), ["MOD-1", "MOD-2"])
@@ -111,7 +110,7 @@ class GroupSyncTests(SimpleTestCase):
     def test_an_unsaved_learner_still_simply_shows_the_preset(self):
         body = self._get(_learner(None), ["MOD-1", "MOD-2"])
 
-        self.assertEqual([m["moduleId"] for m in body["plan"]], ["MOD-1", "MOD-2"])
+        self.assertEqual([m["moduleId"] for m in body["plan"]], [])
         self.assertFalse(body["saved"])
         # Nothing is "inherited" here: none of it was ever agreed to begin with.
         self.assertEqual(body["inheritedCount"], 0)
@@ -121,18 +120,29 @@ class GroupSyncTests(SimpleTestCase):
         catalogue = [_module_payload(row) for row in MODULE_ROWS]
         request = RequestFactory().patch(
             "/learner_api/learning-plan/19/",
-            data=json.dumps({"modules": [{"moduleId": i} for i in module_ids]}),
+            data=json.dumps({"modules": [{"moduleId": i} for i in module_ids],
+                             "expectedPlanVersion": "plan-v1"}),
             content_type="application/json",
         )
+        profile = SimpleNamespace(id=55, enrolment_id=learner.pk)
+
+        def reconcile(_learner, selected, **kwargs):
+            selected = list(selected)
+            plan = tuple(m for m in catalogue if m["moduleId"] in selected)
+            learner.learning_plan = list(plan)
+            return profile, SimpleNamespace(plan=plan, plan_version="plan-v2"), None
+
         with patch("learner_api.learning_plan.EnrolmentUser") as model, \
-                patch("learner_api.learning_plan._programme_modules", return_value=catalogue), \
+                patch("learner_api.learning_plan._canonical_profile_for", return_value=profile), \
+                patch("learner_api.learning_plan.learner_programme_modules", return_value=catalogue), \
                 patch("learner_api.learning_plan._all_modules", return_value=catalogue), \
                 patch("learner_api.learning_plan._modules_by_id",
                       side_effect=lambda ids, catalogue=catalogue, **kwargs: {m["moduleId"]: m for m in catalogue if m["moduleId"] in set(ids)}), \
-                patch("learner_api.learning_plan._group_module_ids", return_value=preset), \
-                patch("learner_api.learning_plan.sync_learning_plan_mirror"), \
-                patch("learner_api.learning_plan.advance_learner"):
-            model.all_learners.get.return_value = learner
+                patch("learner_api.learning_plan.learner_group_module_ids", return_value=preset), \
+                patch("learner_api.learning_plan._canonical_free_course_assignment_ids", return_value=[]), \
+                patch("learner_api.learning_plan._editor_authorization", return_value=SimpleNamespace()), \
+                patch("learner_api.learning_plan.reconcile_canonical_module_selection", side_effect=reconcile):
+            model.all_learners.using.return_value.get.return_value = learner
             response = learning_plan(request, 19)
         return json.loads(response.content), learner.learning_plan
 
@@ -154,14 +164,12 @@ class GroupSyncTests(SimpleTestCase):
         self.assertEqual([m["moduleId"] for m in reread["plan"]], ["MOD-1"])
         self.assertEqual(reread["inheritedCount"], 0)
 
-    def test_a_save_that_keeps_the_whole_group_still_inherits_later_additions(self):
-        """"Reset to group default" is the way back out of that freeze."""
+    def test_a_save_is_not_broadened_by_later_group_additions(self):
         _body, stored = self._save(_learner([_module_payload(MODULE_ROWS[0])]), ["MOD-1"], ["MOD-1"])
 
-        # The group has since gained MOD-2.
         reread = self._get(_learner(stored), ["MOD-1", "MOD-2"])
-        self.assertEqual(reread["inheritedCount"], 1)
-        self.assertIs(reread["plan"][1]["inherited"], True)
+        self.assertEqual([m["moduleId"] for m in reread["plan"]], ["MOD-1"])
+        self.assertEqual(reread["inheritedCount"], 0)
 
     def test_a_module_the_group_never_taught_does_not_freeze_the_plan(self):
         """Adding a module from another programme is not a decision about this
@@ -176,12 +184,14 @@ class GroupSyncTests(SimpleTestCase):
 
 
 class ModulePickerAgreesWithThePlanTests(SimpleTestCase):
-    """The module-side reader has to apply the same rule, or the two disagree."""
+    """Installed canonical ownership is complete and never widened by a preset."""
 
-    def test_a_module_inherited_from_the_group_reads_as_assigned(self):
+    def test_group_preset_does_not_broaden_installed_canonical_ownership(self):
         learner = _learner([{"moduleId": "MOD-1"}])
-        with patch("learner_api.learning_plan._group_module_ids", return_value=["MOD-1", "MOD-2"]):
-            self.assertEqual(_effective_plan_ids(learner, {}), ["MOD-1", "MOD-2"])
+        learner._canonical_training_plan = [{"moduleId": "MOD-1"}]
+        with patch("learner_api.learning_plan._group_module_ids", return_value=["MOD-1", "MOD-2"]) as preset:
+            self.assertEqual(_effective_plan_ids(learner, {}), ["MOD-1"])
+        preset.assert_not_called()
 
     def test_an_emptied_plan_reads_as_assigned_to_nothing(self):
         with patch("learner_api.learning_plan._group_module_ids") as preset:
@@ -192,15 +202,18 @@ class ModulePickerAgreesWithThePlanTests(SimpleTestCase):
     def test_learner_read_appends_inherited_modules_without_saving_them(self):
         saved = [{"moduleId": "MOD-1", "moduleTitle": "Agreed module", "weeks": []}]
         learner = _learner(saved)
-        with patch("learner_api.learning_plan._group_module_ids", return_value=["MOD-1", "MOD-2"]):
+        learner._canonical_training_plan = saved
+        with patch("learner_api.learning_plan._group_module_ids", return_value=["MOD-1", "MOD-2"]) as preset:
             effective = effective_training_plan(learner)
 
-        self.assertEqual([module["moduleId"] for module in effective], ["MOD-1", "MOD-2"])
-        self.assertEqual(effective[1], {"moduleId": "MOD-2"})
+        self.assertEqual([module["moduleId"] for module in effective], ["MOD-1"])
         self.assertEqual(learner.learning_plan, saved)
+        preset.assert_not_called()
 
     def test_explicit_learner_read_does_not_add_group_modules(self):
         saved = [{"moduleId": "MOD-1", "assignmentMode": "explicit"}]
+        learner = _learner(saved)
+        learner._canonical_training_plan = saved
         with patch("learner_api.learning_plan._group_module_ids") as preset:
-            self.assertEqual(effective_training_plan(_learner(saved)), saved)
+            self.assertEqual(effective_training_plan(learner), saved)
         preset.assert_not_called()

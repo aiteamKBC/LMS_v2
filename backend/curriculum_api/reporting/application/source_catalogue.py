@@ -212,50 +212,18 @@ def infer_source_from_scope(
     scope='',
     identifier='',
     *,
-    active_ksb_profiles,
-    build_skills_england_standards,
-    clean_str,
-    get_ksb_profile_for_program,
-    get_ksb_profile_rows,
-    normalise,
-    normalise_ksb_profile_source_value,
     programme_row_ksb_source,
     scope_programme_id,
-    split_ksb_source,
 ):
     """Which KSB source this scope's required set comes from, and how it was
-    arrived at. Most explicit first, so a stored source always beats a name that
-    happens to match one."""
+    arrived at: the programme's own standard_ref/standard_version pair, and
+    nothing else -- not a programme name that happens to match a standard's
+    title, not a KSB profile (retired; the tables are gone), and not a module's
+    ``source_type``/``source_id`` (those record where the module was authored
+    from -- module_authoring, mba-legacy, ... -- never a KSB standard)."""
     stored_type, stored_id = programme_row_ksb_source(scope_programme_id(module_rows, scope, identifier))
     if stored_type and stored_id:
         return stored_type, stored_id, 'programme'
-    explicit = next((
-        (row.get('source_type'), row.get('source_id'))
-        for row in module_rows
-        if row.get('source_type') in {'standard', 'framework', 'profile'} and row.get('source_id')
-    ), None)
-    if explicit:
-        return (*split_ksb_source(*explicit), 'module')
-    # The copy the programme cascaded onto its modules, for a module whose
-    # programme row has since lost (or never carried) the value.
-    cascaded = next((
-        normalise_ksb_profile_source_value(row.get('ksb_profile_source_id'))
-        for row in module_rows
-        if clean_str(row.get('ksb_profile_source_id'))
-    ), '')
-    if cascaded:
-        return (*split_ksb_source('', cascaded), 'module')
-    programme_name = clean_str((module_rows[0] if module_rows else {}).get('programme_name'))
-    if not programme_name:
-        return '', '', ''
-    # Active profiles only, as the programme card's label reads them: an
-    # archived profile still listing this name is a leftover link, not a source.
-    profile = get_ksb_profile_for_program(programme_name, active_ksb_profiles(get_ksb_profile_rows()))
-    if profile:
-        return 'framework', f'ksb-{profile.get("id")}', 'programme-name'
-    standard = next((item for item in build_skills_england_standards() if normalise(item.get('name')) == normalise(programme_name)), None)
-    if standard:
-        return 'standard', standard.get('id'), 'programme-name'
     return '', '', ''
 
 
@@ -272,22 +240,23 @@ def infer_mapping_source_from_module(
     code,
     cache=None,
     *,
-    build_skills_england_standards,
     clean_str,
     coverage_normalise_code,
-    get_ksb_profile_for_program,
-    get_ksb_profile_rows,
     ksb_exists_in_source,
-    normalise,
     split_ksb_source,
 ):
+    """The source of a mapping that stores none and carries no standard key.
+
+    Only the source the module's programme applies (the cascaded
+    ``ksb_profile_source_id``, derived from the programme's standard pair) can
+    answer, and only when the code is in it. A programme name never does.
+    """
     module = module or {}
     cache = cache if cache is not None else {}
     clean_code = coverage_normalise_code(code)
     cache_key = (
         clean_str(module.get('module_catalogue_id')),
         clean_str(module.get('ksb_profile_source_id')),
-        clean_str(module.get('programme_name')),
         clean_code,
     )
     if cache_key in cache:
@@ -296,29 +265,6 @@ def infer_mapping_source_from_module(
     explicit_type, explicit_id = split_ksb_source('', module.get('ksb_profile_source_id'))
     if explicit_type and explicit_id and ksb_exists_in_source(explicit_type, explicit_id, clean_code, source_cache):
         cache[cache_key] = (explicit_type, explicit_id)
-        return cache[cache_key]
-
-    programme_name = clean_str(module.get('programme_name'))
-    if not programme_name:
-        cache[cache_key] = ('', '')
-        return cache[cache_key]
-
-    if '_profile_rows' not in cache:
-        cache['_profile_rows'] = get_ksb_profile_rows()
-    profile_rows = cache['_profile_rows']
-    profile = get_ksb_profile_for_program(programme_name, profile_rows)
-    if profile:
-        profile_source_id = f'ksb-{profile.get("id")}'
-        if ksb_exists_in_source('framework', profile_source_id, clean_code, source_cache):
-            cache[cache_key] = ('framework', profile_source_id)
-            return cache[cache_key]
-
-    if '_standards' not in cache:
-        cache['_standards'] = build_skills_england_standards()
-    standards = cache['_standards']
-    standard = next((item for item in standards if normalise(item.get('name')) == normalise(programme_name)), None)
-    if standard and ksb_exists_in_source('standard', standard.get('id'), clean_code, source_cache):
-        cache[cache_key] = ('standard', standard.get('id'))
         return cache[cache_key]
 
     cache[cache_key] = ('', '')
@@ -343,6 +289,17 @@ def mappings_with_inferred_sources(
     source_cache = {}
     enriched = []
     for row in mapping_rows:
+        # The standard is the one the mapping's standard_ksb_id belongs to.
+        # The stored source_type/source_id text is a copy that can disagree
+        # (7 MM-L6 mappings say st0596-v1-0 but point at ST0612 KSBs); keyed on
+        # it, those mappings fell out of their programme's coverage and weights.
+        standard_source_id = clean_str(row.get('standard_source_id'))
+        if standard_source_id:
+            if clean_str(row.get('source_type')).lower() == 'standard' and clean_str(row.get('source_id')).lower() == standard_source_id:
+                enriched.append(row)
+            else:
+                enriched.append({**row, 'source_type': 'standard', 'source_id': standard_source_id})
+            continue
         if clean_str(row.get('source_type')) and clean_str(row.get('source_id')):
             enriched.append(row)
             continue
@@ -404,18 +361,3 @@ def applied_standard_required_codes(
             if coverage_normalise_code(definition.get('code'))
         ])
     return cache[standard_id] or None
-
-
-def programme_applied_ksb_profile(
-    config,
-    ksb_profiles,
-    *programme_names,
-    active_ksb_profiles,
-    clean_str,
-    get_ksb_profile_for_program,
-    ksb_profile_source_id,
-    normalise,
-    programme_config_ksb_source,
-):
-    """Manual profiles are retired; programme names cannot assign standards."""
-    return None

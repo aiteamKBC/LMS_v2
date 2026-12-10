@@ -3,7 +3,7 @@
 Existing algorithms and call contracts are preserved; dependencies have explicit owners.
 No import of the legacy views module.
 """
-from curriculum_api import group_coaches
+from curriculum_api.catalogue.infrastructure import group_coaches
 from curriculum_api.catalogue.domain.archive_policy import active_week_rows
 from curriculum_api.catalogue.domain.archive_policy import programme_deleted_row
 from curriculum_api.catalogue.domain.archive_values import archive_stamp_fields
@@ -204,19 +204,6 @@ def archived_programme_keys():
         is_archived_program_config=is_archived_program_config,
         logger=logger,
         normalise=normalise,
-    )
-
-
-def programme_list_needs_module_enrichment(programmes, source, counts, *, include_archived):
-    """Bind the existing runtime capabilities to the catalogue query."""
-    from curriculum_api.catalogue.application.programme_enrichment import programme_list_needs_module_enrichment as query
-    return query(
-        programmes,
-        source,
-        counts,
-        include_archived=include_archived,
-        is_archived_program_config=is_archived_program_config,
-        programme_structure_counts=programme_structure_counts,
     )
 
 

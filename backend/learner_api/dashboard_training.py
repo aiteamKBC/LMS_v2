@@ -22,6 +22,7 @@ from .module_placement_sql import group_coach_name_sql, module_placement_names_s
 
 from .subject_origins import read_imported_courses, read_replacement_courses
 from .legacy_planned_hours import planned_hours
+from .planned_module_metadata import with_legacy_targets
 
 
 def percentage(done, total):
@@ -441,7 +442,8 @@ def read_training(source, kind, owner, profile, request, module_id=None):
             rail_only=True, navigation_only=True) if ids else []
     bounds = {r['module_id']: r for r in bound_rows}
     subjects, _ = learning_facts(source, owner, profile, records, ids, subject_id=request.GET.get('subject') or None)
-    displayed = display_modules(subjects, modules, links, bounds, owner=owner)
+    displayed = display_modules(subjects, with_legacy_targets(subjects, modules, links=links),
+                                links, bounds, owner=owner)
     requested = module_id if module_id is not None else request.GET.get('subject')
     reviews = schedule.plan_reviews(source, profile, ('mcr', 'progress-review', 'student-support'), header_only=True)
     targets = canonical.targets_for(owner)

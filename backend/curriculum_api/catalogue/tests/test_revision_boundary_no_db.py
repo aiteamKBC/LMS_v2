@@ -44,7 +44,7 @@ class RevisionBoundaryParity(SimpleTestCase):
             {'id': 'W0', 'module_catalogue_id': 'M', 'status': 'inactive'},
         ]
         self.rows[views.AUTHORING_COMPONENTS_TABLE] = [
-            {'id': 'C1', 'status': 'active', 'settings_json': {'body': 'محتوى 🙂'}, 'updated_at': 'old'},
+            {'id': 'C1', 'status': 'active', 'settings_json': {'body': 'Ù…Ø­ØªÙˆÙ‰ ðŸ™‚'}, 'updated_at': 'old'},
             {'id': 'C2', 'status': 'inactive', 'settings_json': {'body': 'hidden'}},
         ]
         self.rows[views.AUTHORING_KSB_MAPPINGS_TABLE] = [{'id': 'K1', 'status': 'active', 'ksb_code': 'K1'}]
@@ -85,7 +85,7 @@ class RevisionBoundaryParity(SimpleTestCase):
             self.assertTrue(revision)
             self.assertEqual(revision, expected or revision)
             expected = revision
-            self.assertEqual(len(self.events), 6)
+            self.assertEqual(len(self.events), 7)
             self.assertEqual(sum(e[0] == 'compact' for e in self.events), 2 if vendor == 'postgresql' else 0)
             self.assertEqual(self.compare('module_structure_revision', 'M', source_rows=self.rows), expected)
             self.assertEqual(self.events, [])
@@ -145,13 +145,14 @@ class RevisionBoundaryParity(SimpleTestCase):
         self.fetch.assert_not_called()
         self.compact.assert_not_called()
 
-    def test_six_source_queries_keep_original_scope_order_and_reuse_flags(self):
+    def test_seven_canonical_source_queries_keep_scope_order_and_reuse_flags(self):
         self.assertEqual(self.compare('module_structure_source_rows', ' M '), self.rows)
-        self.assertEqual(len(self.events), 6)
+        self.assertEqual(len(self.events), 7)
+        self.assertEqual(self.events[-1][1], 'module_calendar_holidays')
         self.assertTrue(all(e[2][0] == 'module_catalogue_id = %s' and e[2][1] == [' M '] for e in self.events))
         self.assertEqual([e[2][2] for e in self.events], ['module_catalogue_id', 'display_order, week_number, id',
-            'display_order, id', 'created_at, id', 'module_catalogue_id', 'module_catalogue_id'])
-        self.assertEqual([e[3]['reuse_unchanged'] for e in self.events], [False, False, True, True, False, False])
+            'display_order, id', 'created_at, id', 'module_catalogue_id', 'module_catalogue_id', 'calendar_holiday_id'])
+        self.assertEqual([e[3]['reuse_unchanged'] for e in self.events], [False, False, True, True, False, False, False])
 
     def test_shared_rows_revision_before_payload_and_item_fingerprints(self):
         events = []
@@ -171,7 +172,7 @@ class RevisionBoundaryParity(SimpleTestCase):
         self.assertEqual(events, ['revision', 'payload'] * 2)
         self.assertEqual(actual['structureRevision'], 'synthetic-revision')
         self.assertEqual(set(actual['itemFingerprints']['components']), {'C'})
-        self.assertEqual(len(self.events), 6)
+        self.assertEqual(len(self.events), 7)
 
     def test_item_fingerprints_and_empty_payload_contract(self):
         for payload in (None, {}, {'id': 'M', 'weekStructure': []},

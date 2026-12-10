@@ -26,17 +26,36 @@ def _coverage_payload_uncached(
         # Existence is the groups table, not the module rows.
         if not resolve_group_row(identifier):
             return None, ('Group not found.', 404)
-    elif identifier and scope in {'module', 'week', 'component', 'programme', 'cohort'} and not module_rows:
+    elif identifier and scope in {'module', 'week', 'component'} and not module_rows:
         return None, (f'{scope.title()} not found.', 404)
+    # Design coverage measures active delivery. Archived records remain available
+    # on their own record pages, not in this programme's current coverage totals.
+    if scope in {'programme', 'cohort', 'group'}:
+        if summary_only:
+            # Grouped mapping facts already exclude inactive parent components
+            # and weeks in SQL (live_placement=True). Child IDs are intentionally
+            # absent, so only the active module scope is applied after grouping.
+            from curriculum_api.catalogue.domain.archive_policy import programme_deleted_row
+            module_rows = [row for row in module_rows if not programme_deleted_row(row)]
+            active_module_ids = {str(row.get('module_catalogue_id') or '') for row in module_rows}
+            mapping_rows = [row for row in mapping_rows if str(row.get('module_catalogue_id') or '') in active_module_ids
+                            and not programme_deleted_row(row)]
+        else:
+            from curriculum_api.reporting.domain.planned_content import active_planned_content
+            module_rows, week_rows, component_rows, mapping_rows = active_planned_content(
+                module_rows, week_rows, component_rows, mapping_rows,
+            )
     actual_mappings_only = truthy(query.get('actual_mappings') or query.get('actualMappings'))
     if not actual_mappings_only:
         mapping_rows = mappings_with_inferred_sources(mapping_rows, module_rows)
     source_type, source_id, source_origin = resolve_coverage_source(module_rows, scope, identifier)
     required_ksbs = [] if actual_mappings_only else required_ksbs_for_resolved_source(source_type, source_id, source_origin)
+    if scope and not actual_mappings_only and (not source_id or not required_ksbs):
+        return None, ('KSB coverage is unavailable until this record has a standard with defined outcomes.', 409)
     if summary_only:
         from ...ksb_coverage import build_coverage_summary
         coverage = build_coverage_summary(
-            required_ksbs, mapping_rows, include_mapping_only=actual_mappings_only or not bool(required_ksbs),
+            required_ksbs, mapping_rows, include_mapping_only=actual_mappings_only or (not scope and not bool(required_ksbs)),
         )
     else:
         coverage = build_coverage(
@@ -45,7 +64,7 @@ def _coverage_payload_uncached(
             module_rows,
             week_rows,
             component_rows,
-            include_mapping_only=actual_mappings_only or not bool(required_ksbs),
+            include_mapping_only=actual_mappings_only or (not scope and not bool(required_ksbs)),
         )
     if not actual_mappings_only:
         coverage = annotate_coverage_sources(coverage)

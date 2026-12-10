@@ -35,7 +35,7 @@ def validate_slot(scope, family, key):
         raise ValueError("Scope must be GLOBAL or PROGRAMME.")
 
 
-def validate_managed_definition(definition, *, family=None):
+def validate_managed_definition(definition, *, family=None, require_meeting_summary=False):
     """Strict authoring boundary. Legacy frozen snapshots retain their renderer."""
     if not isinstance(definition, dict) or "sections" not in definition or set(definition) - {"sections", "otjh", "signatures"}:
         raise ValueError("The definition may contain sections, OTJH and signature settings only, without answers or source data.")
@@ -113,6 +113,9 @@ def validate_managed_definition(definition, *, family=None):
         for field in section["fields"]:
             field_check(field)
     meeting_summary_field(definition)
+    if require_meeting_summary and family in ('MCM', 'PR', 'PR_SKILLS_RADAR'):
+        from curriculum_api.meeting_summary_fields import require_summary
+        require_summary(definition, migrated=True)
     radar = [field for section in sections for field in section['fields']
              if field.get('semanticKey') == 'skills_radar']
     if radar and (family != 'PR_SKILLS_RADAR' or len(radar) != 1):
@@ -153,6 +156,8 @@ def snapshot_for(template):
     snapshot = {**deepcopy(template.definition_json), "name": template.name,
             "templateSource": {"id": template.pk, "scope": template.scope,
                                "programmeKey": template.programme_key, "family": template.review_family}}
+    from curriculum_api.review_display import display_metadata
+    snapshot.update(display_metadata(template.name, template.review_family))
     from .migrated_skills_radar import include_radar_section
     snapshot = include_radar_section(snapshot)
     from .migrated_template_sync import snapshot_fingerprint
@@ -217,12 +222,23 @@ def template_definition_counts(definition):
     return {'sections': len(sections), 'questions': sum(questions(section.get('fields') or []) for section in sections)}
 
 
+def library_form_definition(definition, family):
+    """Present the same built-in steps as a working review, without learner reads."""
+    from .migrated_skills_radar import include_radar_section
+    form = include_radar_section({**deepcopy(definition), 'templateSource': {'family': family}})
+    form.pop('templateSource')
+    return form
+
+
 def serialize_template(template, *, definition=False):
+    form = library_form_definition(template.definition_json, template.review_family)
+    saved_keys = {section['key'] for section in template.definition_json.get('sections') or []}
     result = {"id": template.pk, "scope": template.scope, "programme_key": template.programme_key,
               "review_family": template.review_family, "name": template.name,
               "is_active": template.is_active, "updated_at": template.updated_at.isoformat(),
               "source_metadata": template.source_metadata, "fingerprint": fingerprint(template.definition_json),
-              "statistics": template_definition_counts(template.definition_json)}
+              "statistics": template_definition_counts(form),
+              "generated_sections": [section for section in form['sections'] if section['key'] not in saved_keys]}
     if definition:
         result["definition"] = template.definition_json
     return result

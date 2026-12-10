@@ -179,7 +179,7 @@ describe('employer home dashboard', () => {
 
     showPage();
     const segment = within(await screen.findByRole('article', { name: 'Module journey segment' }));
-    expect(segment.getByText(/Activity average/).parentElement).toHaveTextContent('40%');
+    expect(segment.queryByText(/Activity average/)).not.toBeInTheDocument();
     expect(segment.queryByText(/Hours average/)).not.toBeInTheDocument();
     expect(segment.getByLabelText('Recorded OTJ hours')).toHaveTextContent('6 hours recorded');
     expect(segment.queryByLabelText('Planned OTJ hours')).not.toBeInTheDocument();
@@ -191,7 +191,7 @@ describe('employer home dashboard', () => {
     const tooltip = within(await screen.findByRole('tooltip'));
     expect(tooltip.getByText('Activities').nextElementSibling).toHaveTextContent('2 / 5');
     expect(tooltip.getByText(/^Hours progress ·/).nextElementSibling).toHaveTextContent(hoursLabel);
-    expect(tooltip.getByText('Activity progress').nextElementSibling).toHaveTextContent('40%');
+    expect(tooltip.getByText('Activities completed').nextElementSibling).toHaveTextContent('2');
     expect(tooltip.getByText('Module status').nextElementSibling).toHaveTextContent(planned ? 'In progress' : 'Hours unavailable');
   });
 
@@ -199,7 +199,7 @@ describe('employer home dashboard', () => {
     // Both learner kinds share one programme; its modules can be averaged together.
     portal.learners[1].programme = portal.learners[0].programme;
     const learning = dashboardOverviewFixture();
-    const base = { ...learning.modules[0], title: 'Risk Management', hoursProgress: { actual: 20, planned: 100 } };
+    const base = { ...learning.modules[0], title: 'Risk Management', employerSessionPlannedHours: 100, hoursProgress: { actual: 20, planned: 100 } };
     learning.modules = [base, { ...base, id: 'historical:copy', title: 'risk   management', hoursProgress: { actual: 30, planned: 100 } }];
     learning.programme = [{ id: base.id, title: base.title, percent: 35 }, { id: 'historical:copy', title: 'risk   management', percent: 40 }];
     const other = dashboardOverviewFixture();
@@ -226,6 +226,17 @@ describe('employer home dashboard', () => {
     expect(screen.getAllByRole('article', { name: 'Risk Management journey segment' })).toHaveLength(1);
     expect(screen.getByRole('table', { name: /Module progress for 2 learners/ })).toBeVisible();
     expect(chart.getByRole('meter', { name: 'Off-the-job hours' })).toHaveAttribute('aria-valuenow', '36');
+  });
+
+  it('uses the session-based target for the employer progress table', async () => {
+    portal.learners = portal.learners.slice(0, 1);
+    const learning = dashboardOverviewFixture();
+    learning.modules[0] = { ...learning.modules[0], employerSessionPlannedHours: 126,
+      hoursProgress: { actual: 115.16, planned: 168 } };
+    api.learning.mockResolvedValue(learning);
+    showPage();
+    const table = within(await screen.findByRole('table', { name: /Module progress for 1 learner/ }));
+    expect(await table.findByRole('link', { name: /91.4%.*115.16 \/ 126 hours/ })).toBeVisible();
   });
 
   it('keeps the module journey visible when delivery history needs review', async () => {
@@ -470,6 +481,45 @@ describe('employer home dashboard', () => {
     expect(table().getByRole('status', { name: 'Loading Alex Learner modules' })).toBeVisible();
     expect(table().getByRole('status', { name: 'Loading Morgan Learner modules' })).toBeVisible();
     expect(api.metrics.mock.calls.some(call => call[2] === 'programme')).toBe(false);
+  });
+
+  it('shows module KSB achievement on the card and its learner details even when all recorded evidence is accepted', async () => {
+    const data = dashboardOverviewFixture();
+    data.metrics.ksb = { completed: 12, total: 12, percent: 100 };
+    data.modules[0].ksb = { completed: 8, total: 15 };
+    api.learning.mockResolvedValue(data);
+    showPage('/employers/8?programme=Data%20Analysis');
+    const card = await screen.findByRole('button', { name: 'Average KSBs: 53.3%' });
+    expect(card).toHaveTextContent('1 of 1 learners');
+    expect(screen.queryByRole('button', { name: 'Average KSBs: 100%' })).not.toBeInTheDocument();
+    await userEvent.click(card);
+    const dialog = within(screen.getByRole('dialog', { name: 'Average KSBs' }));
+    expect(dialog.getByText('53.3%')).toBeVisible();
+    expect(dialog.getByText(/Average performance includes only complete KSB results/)).toBeVisible();
+  });
+
+  it('does not turn incomplete module KSB mappings into 100% on the summary card', async () => {
+    const data = dashboardOverviewFixture();
+    data.metrics.ksb = { completed: 12, total: 12, percent: 100 };
+    data.modules[0].ksb = { completed: 8, total: 15 };
+    data.modules.push({ ...data.modules[0], id: 'current:missing', title: 'Missing mappings', ksb: null });
+    data.programme.push({ id: 'current:missing', title: 'Missing mappings', percent: 0 });
+    api.learning.mockResolvedValue(data);
+    showPage('/employers/8?programme=Data%20Analysis');
+    const chart = within(await screen.findByRole('group', { name: 'Module performance column chart' }));
+    expect(chart.getByRole('heading', { name: 'Missing mappings', level: 3 })).toBeVisible();
+    const card = screen.getByRole('button', { name: 'Average KSBs: 53.3% (partial data)' });
+    expect(card).not.toHaveAttribute('aria-busy');
+    expect(card).toHaveTextContent('Partial data');
+    expect(screen.queryByRole('button', { name: 'Average KSBs: 100%' })).not.toBeInTheDocument();
+    expect(chart.getByRole('meter', { name: 'KSBs' })).toHaveAttribute('aria-valuenow', String(8 / 15 * 100));
+    await userEvent.click(card);
+    const dialog = within(screen.getByRole('dialog', { name: 'Average KSBs' }));
+    expect(dialog.getByText('53.3% · Partial data')).toBeVisible();
+    expect(dialog.getByText('Known points: 8 achieved of 15 mapped. The full required total is unknown.')).toBeVisible();
+    await userEvent.click(dialog.getByText('1 module needs attention'));
+    expect(dialog.getByText('Missing mappings')).toBeVisible();
+    expect(dialog.getByText('KSB data missing')).toBeVisible();
   });
 
   it('shows saved Needs attention without waiting for independent module performance', async () => {

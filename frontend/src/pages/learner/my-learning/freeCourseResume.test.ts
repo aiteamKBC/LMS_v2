@@ -25,3 +25,10 @@ describe('Free Course resume', () => {
     expect(nextFreeCourse([])).toBeUndefined();
   });
 });
+
+it('does not resume a read-only historical quiz as new work', () => {
+  expect(nextFreeCourseActivity([
+    activity('history:H', { type: 'quiz', historyOnly: true, lastActivityAt: '2026-12-01T00:00:00Z' }),
+    activity('current'),
+  ])?.componentId).toBe('current');
+});

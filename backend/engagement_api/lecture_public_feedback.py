@@ -34,6 +34,9 @@ from .feedback_delivery import (
 )
 from .feedback_delivery_guard import tag_transaction
 from .helpers import json_body, json_error
+from .lecture_recipient_links import (
+    INVALID_LINK, is_personal_token, protect_personal_request, recipient_for_token,
+)
 from .module_feedback import assigned_active_module_ids
 from .models import FeedbackAnswer, FeedbackDelivery, FeedbackDeliveryRecipient, FeedbackResponse, FeedbackUpload
 
@@ -265,6 +268,18 @@ def public_csrf(request):
 
 
 def _access(token, email):
+    if is_personal_token(token):
+        recipient = recipient_for_token(token)
+        if recipient is None or recipient.delivery.available_at > timezone.now():
+            return None, None, json_error(INVALID_LINK, status=404)
+        delivery = _delivery_for_token(lecture_token(recipient.delivery))
+        learner = EnrolmentUser.all_learners.filter(pk=recipient.learner_id).first()
+        if delivery is None or learner is None:
+            return None, None, json_error(INVALID_LINK, status=404)
+        if (recipient.public_claimed_at is not None
+                and delivery.module_catalogue_id not in assigned_active_module_ids(learner.pk)):
+            return None, None, json_error(INVALID_LINK, status=404)
+        return delivery, learner, None
     delivery = _delivery_for_token(token)
     if delivery is None:
         return None, None, json_error('This lecture feedback link is unavailable.', status=404)
@@ -278,10 +293,13 @@ def _access(token, email):
     return delivery, learner, None
 
 
+@protect_personal_request
 def public_lecture_access(request):
     if request.method != 'POST':
         return json_error('Method not allowed.', status=405)
     payload = json_body(request) or {}
+    if is_personal_token(payload.get('token')) and payload.get('action') not in {'read', 'save'}:
+        return json_error('Unsupported action.')
     if payload.get('action') == 'discover':
         learner = _learner_for_email(payload.get('email'))
         if learner is None:
@@ -336,13 +354,15 @@ def public_lecture_access(request):
         return data
     if payload.get('action') != 'save':
         return json_error('Unsupported action.')
-    recipient = _claim_recipient(delivery, learner)
+    recipient = (_recipient(delivery, learner) if is_personal_token(payload.get('token'))
+                 else _claim_recipient(delivery, learner))
     return save_owned_response(
         request, learner_id=str(learner.pk), learner_name=learner.username or '',
         form=form, delivery=delivery, recipient=recipient,
     )
 
 
+@protect_personal_request
 def public_photo_upload(request):
     if request.method != 'POST':
         return json_error('Method not allowed.', status=405)
@@ -355,7 +375,9 @@ def public_photo_upload(request):
         return json_error('Photo question not found.', status=404)
     return upload_owned_photo(
         request, learner_id=str(learner.pk), learner_name=learner.username or '',
-        form=delivery.form, delivery=delivery, recipient=_claim_recipient(delivery, learner),
+        form=delivery.form, delivery=delivery,
+        recipient=(_recipient(delivery, learner) if is_personal_token(request.POST.get('token'))
+                   else _claim_recipient(delivery, learner)),
         question_id=question_id,
     )
 
@@ -366,6 +388,7 @@ def _owned_upload(delivery, learner, upload_id):
     ).first()
 
 
+@protect_personal_request
 def public_photo_remove(request):
     if request.method != 'POST':
         return json_error('Method not allowed.', status=405)
@@ -399,6 +422,7 @@ def public_photo_remove(request):
     return JsonResponse({'removed': True})
 
 
+@protect_personal_request
 def public_photo_content(request, upload_id):
     if request.method != 'GET':
         return json_error('Method not allowed.', status=405)

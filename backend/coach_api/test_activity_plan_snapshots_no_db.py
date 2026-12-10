@@ -103,11 +103,13 @@ class ActivitySnapshotTests(SimpleTestCase):
             with patch.object(snapshots.LearnerProfile.objects, 'using') as profiles, \
                  patch.object(snapshots.EnrolmentUser.all_learners, 'using') as sources, \
                  patch.object(activity_plan_reconcile, 'fingerprints', side_effect=[{7: 'first'}, {7: 'changed'}]), \
+                 patch('learner_api.learning_plan.install_canonical_training_plan_modules', return_value=[]) as canonical, \
                  patch.object(dashboard_activity_plan, 'plan_activity_counts', return_value={**self.plan, 'completedRecords': 9}) as counts:
                 profiles.return_value.get.return_value = SimpleNamespace(pk=7, enrolment_id=107)
                 sources.return_value.get.return_value = source
                 with self.assertRaises(ValueError):
                     snapshots.build_payload(7, as_of=self.now)
+                canonical.assert_called_once_with(source, profiles.return_value.get.return_value)
                 self.assertIs(counts.call_args.args[0], source)
                 self.assertTrue(counts.call_args.kwargs['include_record_counts'])
 
@@ -139,12 +141,16 @@ class ActivitySnapshotTests(SimpleTestCase):
         with patch.object(snapshots, '_claim', return_value=self.row), \
              patch.object(snapshots, 'build_payload', side_effect=RuntimeError('private detail')), \
              patch.object(snapshots, 'store', return_value=store), patch.object(snapshots.connections, 'close_all'), \
-             patch.object(snapshots.log, 'warning') as log:
+             patch.object(snapshots.log, 'warning') as log, \
+             patch.object(snapshots.timezone, 'now', return_value=self.now), \
+             patch.object(snapshots, 'request_refresh') as retry:
             self.assertFalse(snapshots.refresh_one([7]))
         change = store.filter.return_value.update.call_args.kwargs
         self.assertEqual(set(change), {'source_revision'})
         self.assertTrue(change['source_revision']['error'])
-        self.assertNotIn('leaseUntil', change['source_revision'])
+        self.assertEqual(change['source_revision']['failures'], 1)
+        self.assertEqual(change['source_revision']['leaseUntil'], (self.now + timedelta(minutes=1)).isoformat())
+        retry.assert_not_called()
         self.assertNotIn('private detail', str(log.call_args))
 
     def test_invalidations_wait_for_commit_and_do_not_replace_values(self):
@@ -158,6 +164,8 @@ class ActivitySnapshotTests(SimpleTestCase):
             refresh.assert_called_once_with((7,))
         self.assertEqual(commit.call_args.kwargs, {'using': 'enrolment'})
         store.filter.assert_called_once_with(scope_id__in=['7'])
+        store.filter.return_value.filter.assert_called_once_with(source_revision__error=True)
+        store.filter.return_value.filter.return_value.update.assert_called_once_with(source_revision={})
         self.assertEqual(set(store.filter.return_value.update.call_args.kwargs), {'expires_at'})
 
     def test_refresh_requires_explicit_ids_and_empty_scope_never_queries(self):

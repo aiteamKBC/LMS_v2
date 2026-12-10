@@ -4,7 +4,6 @@ The production gate is read-only. DDL remains in the existing schema implementat
 and is called only under the same runtime-bootstrap decision as before.
 """
 from curriculum_api import schema_gate
-from .storage_context import native_only
 from .database_reads import (
     connection, CURRICULUM_SCHEMA, _TABLE_COLUMNS_CACHE, quote_ident, authoring_table_name,
     AUTHORING_ADVANCED_TABLE, AUTHORING_COMPLETION_TABLE, AUTHORING_COMPONENTS_TABLE,
@@ -39,9 +38,6 @@ def ensure_module_authoring_tables():
     path below, which still owns the DDL.
     """
     global _AUTHORING_TABLES_READY
-    if native_only():
-        schema_gate.require_tables('free_courses', 'free_course_weeks', 'free_programme_components')
-        return
     if _AUTHORING_TABLES_READY:
         return
     if not schema_gate.runtime_bootstrap_allowed():

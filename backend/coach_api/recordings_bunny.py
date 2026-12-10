@@ -16,7 +16,9 @@ from django.utils import timezone
 
 from curriculum_api.bunny_stream import BunnyStream, MissingProgrammeCollection, VideoImportError, library_secret
 from curriculum_api.models import CurriculumVideoImport
+from curriculum_api.recordings_external_policy import event_join_url
 from curriculum_api.session_bunny_policy import signed_embed
+from .graph_transport import GraphRequestError
 from .models import CoachingRecordingJob
 from .recordings_calendar import _instant
 from .recordings_calendar_media import calendar_key, calendar_record, event_context
@@ -178,6 +180,22 @@ def publish(asset):
     evict_media(job)
 
 
+def _completed_event(job, context):
+    """A successful original snapshot can identify only its completed occurrence."""
+    try:
+        event = job.result.get('event')
+        if (not isinstance(event, dict) or job.kind != 'evidence'
+                or job.owner_email != context.get('owner') or job.context != context
+                or not job.last_success_at or event.get('isCancelled')
+                or event_context(context['owner'], event) != context
+                or job.last_success_at < _instant(context['start'])
+                or _instant(context['end']) > timezone.now()):
+            return None
+        return event
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
 def transfer(asset):
     from .recordings_api import _coaches
     from .recordings_calendar_sync import graph_target
@@ -196,9 +214,21 @@ def transfer(asset):
     if job.context != context or job.result.get('base') != asset.scope['microsoft_base']:
         raise VideoImportError('The saved coaching meeting identity changed.')
     from curriculum_api.recording_identities import microsoft_user
-    event = microsoft_graph_request('GET', f'users/{quote(microsoft_user(context["owner"]), safe="")}/events/{quote(context["event"], safe="")}'
-        '?$select=id,start,end,organizer,onlineMeeting,onlineMeetingUrl,body,isCancelled',
-        extra_headers={'Prefer': 'outlook.timezone="UTC"'})
+    retained_original = False
+    try:
+        event = microsoft_graph_request('GET', f'users/{quote(microsoft_user(context["owner"]), safe="")}/events/{quote(context["event"], safe="")}'
+            '?$select=id,start,end,organizer,onlineMeeting,onlineMeetingUrl,body,isCancelled',
+            extra_headers={'Prefer': 'outlook.timezone="UTC"'})
+    except GraphRequestError as error:
+        if error.status_code != 404:
+            raise
+        original = _completed_event(job, context)
+        if original is None or not event_join_url(original):
+            raise
+        # A missing calendar item cannot erase completed, saved evidence. The
+        # same Teams target and fresh recording/occurrence checks below still
+        # apply before any provider upload or publication.
+        event, retained_original = original, True
     try:
         current_context = event_context(context['owner'], event)
     except (ValueError, TypeError, KeyError):
@@ -209,16 +239,9 @@ def transfer(asset):
         # A completed call keeps its original occurrence when somebody later
         # moves this same calendar event. Require the previously successful,
         # exact original snapshot; never reinterpret a future/rescheduled slot.
-        try:
-            original = job.result.get('event') or {}
-            historical = (job.last_success_at and not original.get('isCancelled')
-                and event_context(context['owner'], original) == context
-                and job.last_success_at >= _instant(context['start'])
-                and _instant(context['end']) <= timezone.now())
-        except (ValueError, TypeError, KeyError):
-            historical = False
-        if not historical:
+        if _completed_event(job, context) is None:
             raise VideoImportError('The coaching occurrence was cancelled or rescheduled.')
+        retained_original = True
     base, organizer = graph_target(context, event)
     if base != job.result['base']:
         raise VideoImportError('The coaching Teams meeting changed.')
@@ -242,7 +265,7 @@ def transfer(asset):
             belongs = occurrence_parts([current], window, anchors=parts)
     if not belongs:
         raise VideoImportError('Microsoft no longer associates this recording with the saved coaching occurrence.')
-    if current_context != context:
+    if retained_original:
         asset.scope = {**asset.scope, 'original_occurrence_retained': True}
     if shared.is_reference(asset):
         shared.use_reference(asset)
@@ -270,37 +293,146 @@ def transfer(asset):
         refresh_captions(asset, job=job, artifact=artifact, client=client)
 
 
+def _saved_caption_text(scope):
+    content = scope.get('microsoft_captions_vtt')
+    text = content.lstrip('\ufeff \t\r\n') if isinstance(content, str) else ''
+    return text if text.startswith('WEBVTT') else None
+
+
+def _missing_caption_delay(artifact, now):
+    if not isinstance(artifact, dict):
+        return 3600
+    finish = _instant(artifact.get('end_datetime'))
+    if not finish or finish > now:
+        return 3600
+    age = (now - finish).total_seconds()
+    return 300 if age < 3600 else 3600 if age < 86400 else 21600
+
+
+def _wake_caption_references(asset, now):
+    """The original has verified text: let its exact shared players copy it now."""
+    missing = (Q(scope__microsoft_captions_vtt__isnull=True) | Q(scope__microsoft_captions_vtt=None)
+               | ~Q(scope__microsoft_captions_vtt__startswith='WEBVTT'))
+    rows = CurriculumVideoImport.objects.filter(target_kind=KIND, status='ready',
+        library_id=asset.library_id, video_id=asset.video_id,
+        scope__shared_recording_owner_id=str(asset.pk)).filter(
+        ~Q(scope__captions_state='ready') | missing).exclude(pk=asset.pk)
+    # Advance only the retry clock. Each reference still runs reference_owner's
+    # source/occurrence checks before copying text or acknowledging completion.
+    after = None
+    while True:
+        with transaction.atomic():
+            page = list((rows.filter(pk__gt=after) if after is not None else rows)
+                        .select_for_update().order_by('pk')[:100])
+            if not page:
+                return
+            for reference in page:
+                reference.scope = {**reference.scope, 'captions_next_check': now.isoformat()}
+            CurriculumVideoImport.objects.bulk_update(page, ['scope'], batch_size=100)
+            after = page[-1].pk
+
+
+def _save_caption_scope(asset, expected, updated):
+    """Do not replace a newer wake-up or concurrent identity/scope update."""
+    destination = {name:getattr(asset,name) for name in ('target_id','component_id','source_url',
+        'source_at_start','library_id','collection_id','video_id')}
+    states = ('queued','processing','uploading','ready')
+    saved = CurriculumVideoImport.objects.filter(pk=asset.pk, target_kind=KIND, status__in=states, **destination,
+        scope=expected).update(scope=updated, updated_at=timezone.now())
+    if saved:
+        asset.scope = dict(updated)
+        return True
+    # Leave the winner's durable retry clock intact. The next ordinary worker
+    # pass re-reads the verified owner; no provider or media work is repeated here.
+    current = CurriculumVideoImport.objects.get(pk=asset.pk)
+    if current.status in states and all(getattr(current,key)==value for key,value in destination.items()):
+        # transfer() can have verified readiness in memory before process()
+        # persists it. A text-journal race must not undo that media decision.
+        asset.scope = dict(current.scope)
+    else:
+        asset.refresh_from_db()
+    return False
+
+
 def refresh_captions(asset, *, job=None, artifact=None, client=None):
     """Late transcripts retry independently; never invalidate a playable video."""
     from .recordings_transcripts import recording_captions
-    if asset.scope.get('captions_state') == 'ready':
+    from curriculum_api.shared_recordings import is_reference, reference_owner
+    expected_scope = dict(asset.scope)
+    saved_text = _saved_caption_text(asset.scope)
+    has_text = bool(saved_text)
+    if asset.scope.get('captions_state') == 'ready' and (not is_reference(asset) or has_text):
+        if saved_text and saved_text != asset.scope.get('microsoft_captions_vtt'):
+            _save_caption_scope(asset, expected_scope,
+                {**asset.scope, 'microsoft_captions_vtt': saved_text, 'captions_text_state': 'ready'})
         return
+    failure = None
+    content = None
+    track_ready = False
     try:
         job = job or CoachingRecordingJob.objects.get(pk=asset.scope['evidence_job'])
         if job.context != asset.scope['context'] or job.owner_email != asset.scope['owner_email']:
             raise VideoImportError('The caption occurrence identity changed.')
         artifact = artifact or next(item for item in job.result.get('artifacts', [])
             if item['graph_artifact_id'] == asset.scope['graph_artifact_id'])
-        content = asset.scope.get('microsoft_captions_vtt') or recording_captions(calendar_record(job.context), job, artifact)
-        if content:
-            asset.scope = {**asset.scope, 'microsoft_captions_vtt': content}
-            asset.save(update_fields=['scope', 'updated_at'])
-        from curriculum_api.shared_recordings import is_reference, reference_owner
         if is_reference(asset):
             owner = reference_owner(asset)
             ready = (owner.scope.get('captions_state') == 'ready'
                      or owner.scope.get('lmsEnglishCaptions', {}).get('state') in ('ready', 'retained'))
+            track_ready = ready
             state = 'ready' if ready else 'pending'
             asset.scope = {**asset.scope, 'captions_source_import_id': str(owner.pk)}
+            content = saved_text or _saved_caption_text(owner.scope)
+            same_endpoint = bool(job.result.get('base') and owner.scope.get('microsoft_base') == job.result['base'])
+            if not content and (ready or not same_endpoint):
+                # Legacy owners can have a provider track without a local VTT.
+                # Another verified endpoint may also have its own matching text.
+                # Retain both existing occurrence-verified text fallbacks.
+                content = recording_captions(calendar_record(job.context), job, artifact)
+            if content:
+                asset.scope = {**asset.scope, 'microsoft_captions_vtt': content}
+            reason = '' if ready else 'shared_source_pending'
         else:
+            content = saved_text or recording_captions(calendar_record(job.context), job, artifact)
+            if content:
+                if not _save_caption_scope(asset, expected_scope,
+                        {**asset.scope, 'microsoft_captions_vtt': content}):
+                    return
+                expected_scope = dict(asset.scope)
             if content:
                 (client or BunnyStream(asset.library_id)).caption(asset.video_id, content, label='English (Microsoft Teams)')
             state = 'ready' if content else 'pending'
-    except Exception:
-        state = 'failed'
-    asset.scope = {**asset.scope, 'captions_state': state,
-                   'captions_next_check': (timezone.now() + timedelta(hours=1)).isoformat()}
-    asset.save(update_fields=['scope', 'updated_at'])
+            reason = '' if content else 'waiting_matching_transcript'
+    except Exception as error:
+        failure = error
+        state = 'ready' if track_ready else 'failed'
+        reason = 'caption_delivery_failed'
+    scope = dict(asset.scope)
+    now = timezone.now()
+    delay = _missing_caption_delay(artifact, now) if not content and artifact else 3600
+    if failure is not None:
+        from curriculum_api.recording_retry import failure_details
+        from curriculum_api.recording_backoff import retry_delay
+        previous = scope.get('captions_failures', 0)
+        failures = min(1_000_000, previous + 1) if type(previous) is int and previous >= 0 else 1
+        scope.update(captions_failure=failure_details(failure, 'publication'), captions_failures=failures)
+        delay = retry_delay(failures, identity='captions:' + str(asset.pk), failure=failure)
+    else:
+        scope.pop('captions_failure', None)
+        scope.pop('captions_failures', None)
+    text_state = 'ready' if content else 'failed' if failure is not None else 'pending'
+    updated_scope = {**scope, 'captions_state': state, 'captions_reason': reason, 'captions_text_state': text_state,
+                   'captions_checked_at': now.isoformat(),
+                   'captions_next_check': (now + timedelta(seconds=delay)).isoformat()}
+    if not _save_caption_scope(asset, expected_scope, updated_scope):
+        return
+    if content and state == 'ready' and not is_reference(asset):
+        try:
+            _wake_caption_references(asset, now)
+        except Exception as error:
+            # Their existing durable clocks still retry; a failed optimization
+            # must not invalidate this original's confirmed provider track.
+            log.warning('Caption reference clocks will resume normally (%s).', type(error).__name__)
 
 
 def saved_transcript(record, job):
@@ -375,11 +507,22 @@ def run_pending(limit=10):
         options = {'not_before': _instant(start)}
         if index % 5 == 4:
             options['prefer_overdue'] = True
-        if run_one(('calendar', 'evidence'), **options) is None:
+        if run_one(('calendar', 'evidence', 'attendance'), **options) is None:
             break
     checked = retry_recordings(limit=limit, kinds=(KIND,))
-    captions = CurriculumVideoImport.objects.filter(target_kind=KIND, status='ready').exclude(scope__captions_state='ready').filter(
-        Q(scope__captions_next_check__isnull=True) | Q(scope__captions_next_check__lte=now.isoformat())).order_by('updated_at')[:limit]
+    captions = caption_candidates(limit=limit, now=now)
     for row in captions:
         refresh_captions(row)
     return checked
+
+
+def caption_candidates(*, limit, now):
+    """Ready legacy references can still lack their downloadable timed text."""
+    missing_text = (Q(scope__microsoft_captions_vtt__isnull=True) | Q(scope__microsoft_captions_vtt=None)
+                    | ~Q(scope__microsoft_captions_vtt__startswith='WEBVTT'))
+    legacy_reference = (Q(scope__captions_source_import_id__isnull=False)
+                        & ~Q(scope__captions_source_import_id=None)
+                        & ~Q(scope__captions_source_import_id='') & missing_text)
+    work = (Q(scope__captions_state__isnull=True) | ~Q(scope__captions_state='ready') | legacy_reference)
+    return CurriculumVideoImport.objects.filter(target_kind=KIND, status='ready').filter(work).filter(
+        Q(scope__captions_next_check__isnull=True) | Q(scope__captions_next_check__lte=now.isoformat())).order_by('updated_at')[:limit]

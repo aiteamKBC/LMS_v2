@@ -69,17 +69,17 @@ class QualityReviewTicketQueueTests(SimpleTestCase):
         queued = [params for statement, params in connection.writes if 'INSERT INTO lms_quality.review_ticket' in statement]
         return saved, queued
 
-    def test_any_red_queues_one_ticket(self):
+    def test_any_red_or_amber_queues_one_ticket(self):
         for ratings in (['red'], ['red', 'amber'], ['red', 'green'],
-                        ['red', 'amber', 'amber', 'green', 'green', 'gold', 'na']):
+                        ['red', 'amber', 'amber', 'green', 'green', 'gold', 'na'],
+                        ['amber'], ['amber', 'green', 'gold', 'na']):
             with self.subTest(ratings=ratings):
                 saved, queued = self._save(ratings)
                 self.assertEqual(len(queued), 1)
                 self.assertEqual(queued[0][0], saved['id'])
 
-    def test_no_red_does_not_queue_a_ticket(self):
-        for ratings in (['amber'], ['green'], ['gold', 'na'],
-                        ['amber', 'green', 'gold', 'na']):
+    def test_no_red_or_amber_does_not_queue_a_ticket(self):
+        for ratings in (['green'], ['gold', 'na'], ['green', 'gold', 'na'], ['na'], []):
             with self.subTest(ratings=ratings):
                 _, queued = self._save(ratings)
                 self.assertEqual(queued, [])
@@ -90,7 +90,7 @@ class QualityReviewTicketQueueTests(SimpleTestCase):
 
     def test_red_added_to_an_already_completed_review_queues_a_ticket(self):
         current = {'id': uuid.uuid4(), 'version': 1, 'payload': {'status': 'completed'}}
-        _, queued = self._save(['red', 'red', 'green'], current)
+        _, queued = self._save(['red', 'green'], current)
         # ON CONFLICT DO NOTHING keeps it to one ticket per review.
         self.assertEqual(len(queued), 1)
 
@@ -249,13 +249,30 @@ class QualityReviewTicketStateTests(SimpleTestCase):
             self.assertIsNone(ticket_state({**saved, 'status': 'draft'}))
         process_job.assert_not_called()
 
+    def test_amber_only_review_starts_ticket_synchronization(self):
+        from .quality_review_api import ticket_state
+        saved = {'id': str(uuid.uuid4()), 'status': 'completed',
+                 'form': {'criteria': {'a': {'rating': 'amber'}}}}
+        with patch('coach_api.quality_review_tickets.process', return_value='synced') as process_job:
+            self.assertEqual(ticket_state(saved), 'synced')
+        process_job.assert_called_once()
 
-def _synced(review_id=None, status='open', has_red=True, review_status='completed'):
+    def test_green_only_review_does_not_start_ticket_synchronization(self):
+        from .quality_review_api import ticket_state
+        saved = {'id': str(uuid.uuid4()), 'status': 'completed',
+                 'form': {'criteria': {'a': {'rating': 'green'}, 'b': {'rating': 'gold'}}}}
+        with patch('coach_api.quality_review_tickets.process', return_value='synced') as process_job:
+            self.assertIsNone(ticket_state(saved))
+        process_job.assert_not_called()
+
+
+def _synced(review_id=None, status='open', has_red=True, has_concern=True, review_status='completed'):
     review_id = review_id or uuid.uuid4()
     ticket_id = uuid.uuid4()
     now = datetime(2026, 11, 30, tzinfo=timezone.utc)
     return {'review_id': review_id, 'ticket_id': ticket_id, 'state': 'synced', 'attempts': 1, 'error': '',
-            'requested_at': now, 'updated_at': now, 'review_status': review_status, 'has_red': has_red,
+            'requested_at': now, 'updated_at': now, 'review_status': review_status,
+            'has_red': has_red, 'has_concern': has_concern,
             'ticket_data': {'id': str(ticket_id), 'qualityReviewId': str(review_id), 'qualityStorage': 'quality_review',
                             'assignedTeam': 'Quality Team', 'status': status, 'lastUpdate': 'stamp'}}
 
@@ -308,13 +325,19 @@ class QualityReviewTicketSummaryTests(SimpleTestCase):
         self.assertEqual(summary['status'], 'unavailable')
         persist.assert_called_once_with([])
 
-    def test_flags_report_draft_review_and_cleared_red(self):
-        row = _synced(has_red=False, review_status='draft')
+    def test_flags_distinguish_amber_from_cleared_concerns(self):
+        row = _synced(has_red=False, has_concern=True, review_status='draft')
         with patch('coach_api.quality_review_tickets._portal_rows', return_value={row['ticket_data']['id']: _portal()}), \
                 patch('coach_api.quality_review_tickets._persist_reconciled'):
             summary = tickets._summaries([row])[str(row['review_id'])]
         self.assertTrue(summary['redCleared'])
+        self.assertFalse(summary['concernCleared'])
         self.assertEqual(summary['reviewStatus'], 'draft')
+        row['has_concern'] = False
+        with patch('coach_api.quality_review_tickets._portal_rows', return_value={row['ticket_data']['id']: _portal()}), \
+                patch('coach_api.quality_review_tickets._persist_reconciled'):
+            summary = tickets._summaries([row])[str(row['review_id'])]
+        self.assertTrue(summary['concernCleared'])
 
     def test_ticketing_closure_is_reconciled_into_the_local_copy(self):
         row = _synced(status='open')

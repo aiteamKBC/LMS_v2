@@ -76,8 +76,12 @@ it('preserves the add-to-quiz target and payload', async () => {
   fetchMock.mockImplementation((_url,init)=>Promise.resolve(response(init?.method==='POST'?{created:true}:data)));
   mount();
   await screen.findByText(question.text);
+  // Pages never carry the picker list; it is read when the dialog first opens.
+  expect(fetchMock.mock.calls[0][0]).toContain('quizzes=0');
   fireEvent.click(screen.getByRole('button',{name:'Add to quiz'}));
   expect(screen.getByRole('dialog')).toBeVisible();
+  await waitFor(()=>expect(fetchMock.mock.calls.some(([url])=>String(url).includes('view=quizzes'))).toBe(true));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Add question'})).toBeEnabled());
   fireEvent.click(screen.getByRole('button',{name:'Add question'}));
   await waitFor(()=>expect(fetchMock.mock.calls.some(([url,init])=>url.includes('/questions/1/add-to-quiz/') && init?.body===JSON.stringify({quizId:11}))).toBe(true));
 });

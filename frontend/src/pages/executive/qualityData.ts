@@ -147,15 +147,16 @@ function feedbackFormDefinition(form: FeedbackForm, rows: FeedbackResponse[], cl
   };
 }
 
-async function loadFeedbackData(start: string, end: string) {
+async function loadFeedbackData(start: string, end: string, signal: AbortSignal) {
   try {
     const [{ forms }, { responses }, insights] = await Promise.all([
-      feedbackApi.listForms(),
-      feedbackApi.responses({ status: 'completed', submittedFrom: start, submittedTo: end }),
-      feedbackApi.insightsDashboard({ submittedFrom: start, submittedTo: end }).catch(() => null),
+      feedbackApi.listForms(signal),
+      feedbackApi.responses({ status: 'completed', submittedFrom: start, submittedTo: end }, signal),
+      feedbackApi.scoreClassifications({ submittedFrom: start, submittedTo: end }, signal).catch(() => null),
     ]);
+    signal.throwIfAborted();
     const classifications = new Map<number, FeedbackScoreClass>();
-    insights?.analytics.insights?.classification?.responses.forEach(row => classifications.set(row.responseId, row.classification));
+    insights?.responses.forEach(row => classifications.set(row.responseId, row.classification));
     const inPeriod = responses.filter(row => {
       const date = (row.submittedAt || row.updatedAt || row.startedAt).slice(0, 10);
       return row.status === 'completed' && date >= start && date <= end;
@@ -163,7 +164,7 @@ async function loadFeedbackData(start: string, end: string) {
     // The forms index lists current versions only; completed responses may belong to older versions.
     const currentIds = new Set(forms.map(form => form.id));
     const historicalIds = [...new Set(inPeriod.map(row => row.formId).filter(id => !currentIds.has(id)))];
-    const historicalForms = await Promise.all(historicalIds.map(async id => (await feedbackApi.getForm(id)).form));
+    const historicalForms = await Promise.all(historicalIds.map(async id => (await feedbackApi.getForm(id, signal)).form));
     const allForms = [...forms, ...historicalForms].filter(form => !isQualityDashboardHiddenFormName(form.title));
     const visibleResponses = inPeriod.filter(row => !isQualityDashboardHiddenFormName(row.formTitle));
     const rowsByForm = new Map<number, FeedbackResponse[]>();
@@ -175,7 +176,7 @@ async function loadFeedbackData(start: string, end: string) {
         [...allForms.map(form => form.formType), ...visibleResponses.map(row => row.formType)]
           .map(type => [type, feedbackTypeLabel(type)] as const),
       )].map(([id, name]) => ({ id, name })),
-      scoresAvailable: Boolean(insights?.analytics.insights?.classification),
+      scoresAvailable: Boolean(insights),
     };
   } catch {
     return null;
@@ -262,12 +263,17 @@ async function reviewsWindow(start: string, end: string, signal: AbortSignal) {
   const rows: QualitySummary[] = [];
   let offset = 0;
   while (offset <= PAGE_SIZE_LIMIT) {
+    signal.throwIfAborted();
     const page = await overviewQualityReviews(filters, offset, signal);
+    signal.throwIfAborted();
     rows.push(...page.reviews);
     if (page.nextOffset === null || page.nextOffset === undefined) return rows;
+    if (!Number.isInteger(page.nextOffset) || page.nextOffset <= offset) {
+      throw new Error('Quality reviews returned an invalid next page. Please retry.');
+    }
     offset = page.nextOffset;
   }
-  return rows;
+  throw new Error('The quality review list is too large to load completely. Please contact an administrator.');
 }
 
 async function allReviews(start: string, end: string, signal: AbortSignal) {
@@ -284,14 +290,32 @@ async function allReviews(start: string, end: string, signal: AbortSignal) {
   return pages.flat();
 }
 
+/** The same saved Quality audit records used by Executive's Without a ticket filter. */
+export async function loadQualityAuditRecordsForTickets(signal: AbortSignal): Promise<QualityRecord[]> {
+  signal.throwIfAborted();
+  const end = todayIso(TIME_ZONE_LABEL);
+  const start = addDays(end, -365);
+  const [catalog, rows] = await Promise.all([overviewQualityForms(signal), allReviews(start, end, signal)]);
+  signal.throwIfAborted();
+  const visibleForms = catalog.forms.filter(card => !isQualityDashboardHiddenFormName(card.title));
+  const rowsByType = new Map<string, QualitySummary[]>();
+  rows.forEach(row => {
+    const key = row.reviewType || 'UNKNOWN';
+    rowsByType.set(key, [...(rowsByType.get(key) ?? []), row]);
+  });
+  return visibleForms.flatMap(card => formRecords(card, rowsByType.get(card.reviewType) ?? [], null));
+}
+
 export async function loadLiveQmsData(signal: AbortSignal): Promise<LiveQmsData> {
+  signal.throwIfAborted();
   const end = todayIso(TIME_ZONE_LABEL);
   const start = addDays(end, -365);
   const [catalog, rows, feedback] = await Promise.all([
     overviewQualityForms(signal),
     allReviews(start, end, signal),
-    loadFeedbackData(start, end),
+    loadFeedbackData(start, end, signal),
   ]);
+  signal.throwIfAborted();
   const visibleCatalogForms = catalog.forms.filter(card => !isQualityDashboardHiddenFormName(card.title));
   const definitions = await Promise.all(visibleCatalogForms.map(async card => {
     const bundled = catalog.templates?.[card.reviewType];
@@ -304,6 +328,7 @@ export async function loadLiveQmsData(signal: AbortSignal): Promise<LiveQmsData>
     }
   }));
   const definitionByType = new Map(definitions);
+  signal.throwIfAborted();
   const rowsByType = new Map<string, QualitySummary[]>();
   rows.forEach(row => {
     const key = row.reviewType || 'UNKNOWN';

@@ -25,6 +25,9 @@ const invitation: EmployerTeamsMeeting = { id: 'teams-3', title: 'Alex Learner -
   scheduledDate: '2027-02-15', scheduledTime: '13:30', endTime: '14:30',
   joinUrl: 'https://teams.example.test/review-3', coachName: 'Test Coach',
   learners: [{ id: learner.id, kind: learner.kind, name: learner.name }] };
+const booked: LearnerCalendarEvent = { ...planned, calendarEventKey: 'booked-44', status: 'scheduled',
+  scheduledDate: invitation.scheduledDate, scheduledTime: `${invitation.scheduledTime}:00`,
+  meetingLink: 'https://teams.example.test/lms-review-3', invited: true, syncState: 'synced' };
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -158,6 +161,54 @@ describe('employer planned reviews and Teams invitations', () => {
     const meetings = await panel(1);
     expect(meetings.getAllByRole('article')).toHaveLength(1);
     expect(meetings.getByRole('link', { name: 'Join Alex Learner: Progress Review 3' })).toBeVisible();
+  });
+
+  it.each(['apprenticeship', 'commercial'] as const)('shows a booked %s review once when its matching invitation has a different link', async kind => {
+    api.invitations.mockResolvedValue({ status: 'ready', meetings: [{ ...invitation, learners: [{ ...invitation.learners[0], kind }] }] });
+    const original = structuredClone(booked);
+    show([Object.freeze(original)], { ...learner, kind });
+    const meetings = await panel(1);
+    expect(meetings.getAllByRole('article')).toHaveLength(1);
+    expect(meetings.getByRole('link', { name: 'Join Alex Learner: Progress Review 3' }))
+      .toHaveAttribute('href', booked.meetingLink);
+    expect(meetings.getByRole('link', { name: 'View review' })).toHaveAttribute('href',
+      `/employers/8/learner/${kind}/11?tab=reviews&reviewId=imported-review%3A44`);
+    expect(meetings.queryByRole('link', { name: /^Join Teams:/ })).not.toBeInTheDocument();
+    expect(meetings.queryByRole('button', { name: /^Book time/ })).not.toBeInTheDocument();
+    expect(original).toEqual(booked);
+  });
+
+  it.each([
+    ['another learner', { learners: [{ ...invitation.learners[0], id: '12' }] }],
+    ['another learner kind', { learners: [{ ...invitation.learners[0], kind: 'commercial' as const }] }],
+    ['another review number', { title: 'Alex Learner - Progress Review 4' }],
+    ['another date', { scheduledDate: '2027-02-16' }],
+    ['another time', { scheduledTime: '14:30' }],
+    ['another duration', { endsAt: '2027-02-15T15:00:00Z' }],
+    ['a group invitation', { learners: [...invitation.learners, { ...invitation.learners[0], id: '12', name: 'Morgan Learner' }] }],
+  ] satisfies [string, Partial<EmployerTeamsMeeting>][])('keeps a booked review separate from %s', async (_label, change) => {
+    api.invitations.mockResolvedValue({ status: 'ready', meetings: [{ ...invitation, ...change }] });
+    show([booked]);
+    const meetings = await panel(2);
+    expect(meetings.getAllByRole('article')).toHaveLength(2);
+    expect(meetings.getByRole('link', { name: /^Join Teams:/ })).toBeVisible();
+  });
+
+  it('keeps conflicting invitations visible when both match a booked review', async () => {
+    api.invitations.mockResolvedValue({ status: 'ready', meetings: [invitation,
+      { ...invitation, id: 'other-invitation', joinUrl: 'https://teams.example.test/other' }] });
+    show([booked]);
+    expect((await panel(3)).getAllByRole('article')).toHaveLength(3);
+  });
+
+  it.each([
+    { invited: false, syncState: 'pending' },
+    { bookingReserved: true },
+    { meetingLink: '' },
+    { meetingLink: 'invalid-link' },
+  ] satisfies Partial<LearnerCalendarEvent>[])('keeps the Teams invitation available when the local booking cannot supply a confirmed join action: %j', async change => {
+    show([{ ...booked, ...change }]);
+    expect((await panel(2)).getByRole('link', { name: /^Join Teams:/ })).toBeVisible();
   });
 
   it('does not hide another learner invitation that reuses the same Teams link and time', async () => {

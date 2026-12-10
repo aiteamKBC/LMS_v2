@@ -10,7 +10,8 @@ from django.http import HttpResponse
 from django.test import SimpleTestCase, RequestFactory, AsyncRequestFactory
 
 from login import permissions
-from curriculum_api import session_results, session_downloads
+from curriculum_api import session_results
+from curriculum_api.meetings.api import session_downloads
 from curriculum_api.bunny_stream import VideoImportError
 
 
@@ -149,7 +150,7 @@ class OriginalRecordingDownloadTests(SimpleTestCase):
         self.delivery.assert_not_called()
 
     def test_unlinked_quality_recording_also_streams_first_chunk_under_asgi(self):
-        from curriculum_api import recordings_external
+        from curriculum_api.meetings.api import recordings_external
         source = BytesIO(b'x' * (2 * 1024 * 1024))
         source.status = 200
         source.headers = {'Content-Type': 'video/mp4', 'Content-Length': str(2 * 1024 * 1024)}

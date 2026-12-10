@@ -46,7 +46,61 @@ it.each(['catch-up', 'student-support'])('prevents %s booking before 09:00 and s
   expect(input).toBeValid();
   expect(submit).toBeEnabled();
   fireEvent.click(submit);
-  await waitFor(() => expect(mocks.book).toHaveBeenCalledWith(expect.objectContaining({ sessionType: source, scheduledTime: '09:00' })));
+  await waitFor(() => expect(mocks.book).toHaveBeenCalledWith(
+    expect.objectContaining({ sessionType: source, scheduledTime: '09:00' }), expect.any(String),
+  ));
+});
+
+it('explains and blocks a Support start outside 15-minute intervals', async () => {
+  render(<MemoryRouter><CoachTimetablePage /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: /Create session/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Support Extra support/i }));
+  const input = screen.getByLabelText(/^Time/);
+  const submit = screen.getByRole('button', { name: 'Book Session' });
+  fireEvent.change(input, { target: { value: '09:07' } });
+  expect(input).toBeInvalid();
+  expect(submit).toBeDisabled();
+  expect(screen.getByText(/15-minute intervals/)).toBeInTheDocument();
+  expect(mocks.book).not.toHaveBeenCalled();
+});
+
+it('reuses a Support booking key for retry and starts a new intent when the form is reopened', async () => {
+  mocks.book.mockRejectedValue(new Error('Temporary booking failure'));
+  render(<MemoryRouter><CoachTimetablePage /></MemoryRouter>);
+  const create = await screen.findByRole('button', { name: /Create session/i });
+  fireEvent.click(create);
+  fireEvent.click(screen.getByRole('button', { name: /Support Extra support/i }));
+  fireEvent.change(screen.getByLabelText(/^Time/), { target: { value: '09:00' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Book Session' }));
+  await waitFor(() => expect(mocks.book).toHaveBeenCalledTimes(1));
+  expect(await screen.findByText('Temporary booking failure')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Book Session' }));
+  await waitFor(() => expect(mocks.book).toHaveBeenCalledTimes(2));
+  expect(mocks.book.mock.calls[1][1]).toBe(mocks.book.mock.calls[0][1]);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Close create session modal' }));
+  fireEvent.click(create);
+  fireEvent.click(screen.getByRole('button', { name: /Support Extra support/i }));
+  fireEvent.change(screen.getByLabelText(/^Time/), { target: { value: '09:00' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Book Session' }));
+  await waitFor(() => expect(mocks.book).toHaveBeenCalledTimes(3));
+  expect(mocks.book.mock.calls[2][1]).not.toBe(mocks.book.mock.calls[0][1]);
+});
+
+it.each([
+  'The coach is busy at that time. Please choose another time.',
+  "Could not verify the coach's Outlook calendar. No changes were saved. Please retry.",
+])('shows the Support booking reason: %s', async message => {
+  mocks.book.mockRejectedValueOnce(new Error(message));
+  render(<MemoryRouter><CoachTimetablePage /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: /Create session/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Support Extra support/i }));
+  fireEvent.change(screen.getByLabelText(/^Time/), { target: { value: '09:00' } });
+  const submit = screen.getByRole('button', { name: 'Book Session' });
+  await waitFor(() => expect(submit).toBeEnabled());
+  fireEvent.click(submit);
+  expect(await screen.findByText(message)).toBeInTheDocument();
 });
 
 it('explains and blocks a Support start outside 15-minute intervals', async () => {

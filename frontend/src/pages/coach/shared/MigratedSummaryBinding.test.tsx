@@ -17,7 +17,7 @@ vi.mock('@/api/reviewInstances', async original => ({
   ...await original<typeof import('@/api/reviewInstances')>(),
   fetchReviewInstanceForm: vi.fn(), fetchMigratedReviewIntelligence: vi.fn(), saveReviewInstanceAnswers: vi.fn(),
   generateReviewMeetingSummary: vi.fn(), submitMigratedReview: vi.fn(),
-  uploadMigratedSummaryTranscript: vi.fn(), initializeMigratedReview: vi.fn(),
+  uploadMigratedSummaryTranscript: vi.fn(), generateMigratedTeamsSummary: vi.fn(), initializeMigratedReview: vi.fn(),
   startMigratedReview: vi.fn(),
 }));
 afterEach(cleanup);
@@ -55,7 +55,12 @@ beforeEach(() => {
   identity.email = 'coach@example.invalid';
   vi.mocked(api.fetchReviewInstanceForm).mockResolvedValue(definition());
   vi.mocked(api.fetchMigratedReviewIntelligence).mockResolvedValue(result());
-  vi.mocked(api.saveReviewInstanceAnswers).mockResolvedValue({ ...definition(), answerVersion: 'v3' });
+  vi.mocked(api.saveReviewInstanceAnswers).mockImplementation(async (_id, answers) => {
+    const saved = definition();
+    return { ...saved, answerVersion: 'v3', sections: saved.sections.map(section => ({ ...section,
+      fields: section.fields.map(field => ({ ...field, answer: answers[field.id] ?? field.answer })),
+    })) };
+  });
 });
 
 describe('bound migrated review answers', () => {
@@ -294,6 +299,7 @@ describe('bound migrated review answers', () => {
     vi.mocked(api.fetchMigratedReviewIntelligence).mockImplementation(async (_id, _signal, options) =>
       options?.refresh ? generated : result());
     vi.mocked(api.uploadMigratedSummaryTranscript).mockResolvedValue(generated);
+    vi.mocked(api.generateMigratedTeamsSummary).mockResolvedValue(generated);
     mount();
     const recap = await screen.findByRole('textbox', { name: 'Discussion record' });
     const other = screen.getByDisplayValue('Existing other answer');
@@ -304,8 +310,13 @@ describe('bound migrated review answers', () => {
 
     if (source === 'teams') {
       fireEvent.click(screen.getByRole('button', { name: 'Generate from Teams' }));
+      if (reviewTypeCode === 'aptem_progress_review') {
+        await waitFor(() => expect(api.generateMigratedTeamsSummary).toHaveBeenCalledWith(id, 'v1', undefined,
+          { recap: 'Unsaved coach summary', other: 'Unsaved other answer' }));
+      } else {
       await waitFor(() => expect(api.fetchMigratedReviewIntelligence).toHaveBeenCalledWith(id, undefined,
-        { refresh: true, generateSummary: true, reviewAnswers: { recap: 'Unsaved coach summary', other: 'Unsaved other answer' } }));
+        expect.objectContaining({ refresh: true, generateSummary: true, reviewAnswers: { recap: 'Unsaved coach summary', other: 'Unsaved other answer' } })));
+      }
     } else {
       const file = new File(['Synthetic transcript'], 'meeting.txt', { type: 'text/plain' });
       fireEvent.change(screen.getByLabelText('Select migrated review transcript'), { target: { files: [file] } });
@@ -340,7 +351,7 @@ describe('bound migrated review answers', () => {
     vi.mocked(api.fetchReviewInstanceForm).mockResolvedValue(saved);
     mount();
     expect(await screen.findByDisplayValue('Final coach wording')).toBeDisabled();
-    expect(screen.queryByRole('button', { name: 'Check Session' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check Session' })).toBeEnabled();
     expect(screen.queryByText('Original provenance')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Generate from Teams' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Upload Transcript' })).not.toBeInTheDocument();
@@ -392,7 +403,7 @@ describe('bound migrated review answers', () => {
     expect(screen.getByRole('button', { name: 'Generating summary...' })).toBeDisabled();
     expect(field).toBeEnabled();
     fireEvent.change(field, { target: { value: 'Coach edit made during generation' } });
-    expect(api.fetchMigratedReviewIntelligence).toHaveBeenCalledWith(id, undefined, { refresh: true, generateSummary: true, reviewAnswers: expect.any(Object) });
+    expect(api.fetchMigratedReviewIntelligence).toHaveBeenCalledWith(id, undefined, expect.objectContaining({ refresh: true, generateSummary: true, reviewAnswers: expect.any(Object) }));
     await act(async () => release({ ...result({ fieldKey: 'recap', state: 'COACH_EDITED', status: 'answer-preserved',
       replacementAvailable: true, suggestionText: 'New Teams suggestion', suggestionSource: 'teams' }),
       answerVersion: 'v2', reviewAnswers: { recap: 'Old saved answer', other: 'Existing other answer' } }));
@@ -579,7 +590,7 @@ describe('summary request ownership', () => {
     vi.mocked(api.fetchMigratedReviewIntelligence).mockImplementation(async (_key, _signal, options) => options?.refresh ? pending : result());
     render(<ReviewInstanceModal instanceId={id} onClose={vi.fn()} presentation="page" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Generate from Teams' }));
-    await waitFor(() => expect(api.fetchMigratedReviewIntelligence).toHaveBeenCalledWith(id, undefined, { refresh: true, generateSummary: true, reviewAnswers: expect.any(Object) }));
+    await waitFor(() => expect(api.fetchMigratedReviewIntelligence).toHaveBeenCalledWith(id, undefined, expect.objectContaining({ refresh: true, generateSummary: true, reviewAnswers: expect.any(Object) })));
     fireEvent.click(screen.getByRole('button', { name: 'Next step' }));
     expect(screen.queryByRole('button', { name: 'Generate from Teams' })).not.toBeInTheDocument();
     await act(async () => { resolveGeneration({ ...result({ fieldKey: 'recap', state: 'AI_POPULATED_UNEDITED', generationStatus: 'ready' }),
@@ -618,7 +629,7 @@ describe('summary request ownership', () => {
       await waitFor(() => expect(action).toBeEnabled());
       fireEvent.click(action);
       await waitFor(() => expect(api.fetchMigratedReviewIntelligence).toHaveBeenCalledWith(id, undefined,
-        source === 'check' ? { refresh: true } : { refresh: true, generateSummary: true, reviewAnswers: expect.any(Object) }));
+        source === 'check' ? { refresh: true } : expect.objectContaining({ refresh: true, generateSummary: true, reviewAnswers: expect.any(Object) })));
     } else {
       fireEvent.change(screen.getByLabelText('Select migrated review transcript'), {
         target: { files: [new File(['Synthetic transcript'], 'meeting.txt', { type: 'text/plain' })] },

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  clearCurriculumGetCache, fetchCurriculumDeliveryScope, fetchCurriculumKsbSets,
-  fetchCurriculumKsbSetSummaries,
+  clearCurriculumGetCache, fetchCurriculumDeliveryScope,
   updateCurriculumGroup, updateCurriculumProgramme,
   fetchCurriculumProgrammeDetailModules,
 } from '@/lib/curriculumApi';
@@ -18,16 +17,6 @@ describe('lightweight curriculum reads', () => {
   afterEach(() => {
     clearCurriculumGetCache();
     vi.unstubAllGlobals();
-  });
-
-  it('keeps summary and full-library responses in separate cache entries', async () => {
-    await fetchCurriculumKsbSetSummaries();
-    await fetchCurriculumKsbSets(undefined, { all: true });
-    await fetchCurriculumKsbSetSummaries();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    const urls = fetchMock.mock.calls.map(([url]) => String(url));
-    expect(urls[0]).toContain('ksb-sets/?view=summary&visibility=all');
-    expect(urls[1]).toContain('ksb-sets/?visibility=all');
   });
 
   it.each(['group', 'programme'])('invalidates delivery scope after a %s update', async entity => {

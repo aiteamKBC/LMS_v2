@@ -513,6 +513,10 @@ class CoachAbsenceReport(CoachOwned):
         (STATUS_DECLINED, "Declined"),
     ]
 
+    # 0005 created a bigint identity. Declare it explicitly so this model does
+    # not drift back to the project's legacy implicit AutoField default.
+    id = models.BigAutoField(primary_key=True)
+
     attendance_id = models.BigIntegerField(unique=True)
     owner_name = IdentityText()
     learner_profile_id = models.BigIntegerField(db_column='learner_id')
@@ -816,3 +820,31 @@ class CoachingCalendarMeeting(models.Model):
     class Meta:
         db_table = _table_name('coach_test_calendar_meeting', 'Coach"."coaching_calendar_meeting')
         indexes = [models.Index(fields=['snapshot', 'starts_at', 'ends_at'], name='coach_cal_meeting_window')]
+
+
+class UnmatchedAttendanceNotice(models.Model):
+    """One coach email per completed occurrence, including shared modules."""
+    occurrence_id = models.CharField(max_length=128)
+    series_id = models.CharField(max_length=128)
+    session_number = models.PositiveIntegerField()
+    module_ids = models.JSONField(default=list)
+    coach_email = models.EmailField(max_length=320)
+    state = models.CharField(max_length=16, default='pending')
+    created_at = models.DateTimeField(auto_now_add=True)
+    attempted_at = models.DateTimeField(null=True)
+    sent_at = models.DateTimeField(null=True)
+    error_code = models.CharField(max_length=64, blank=True)
+
+    class Meta:
+        db_table = _table_name('coach_test_unmatched_notice', 'Coach"."unmatched_attendance_notice')
+        constraints = [models.UniqueConstraint(fields=['occurrence_id', 'coach_email'], name='coach_unmatched_notice_once')]
+        indexes = [models.Index(fields=['state', 'created_at'], name='coach_unmatched_pending')]
+
+
+class UnmatchedAttendanceSettings(models.Model):
+    """Rollout boundary: historical sessions never generate automatic emails."""
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1)
+    starts_at = models.DateTimeField()
+
+    class Meta:
+        db_table = _table_name('coach_test_unmatched_settings', 'Coach"."unmatched_attendance_settings')

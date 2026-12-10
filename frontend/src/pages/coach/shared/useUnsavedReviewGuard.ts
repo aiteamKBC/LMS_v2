@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { UNSAFE_LocationContext, UNSAFE_NavigationContext } from 'react-router-dom';
 import { registerReviewHistoryGuard } from '@/lib/reviewHistoryGuard';
+import { registerUnsavedWorkGuard } from '@/lib/unsavedWork';
 
 type LeaveAction = () => void;
 
@@ -67,6 +68,13 @@ export function useUnsavedReviewGuard(active: boolean): UnsavedReviewGuard {
     leavingRef.current = true;
     leave();
   }, [pendingLeave]);
+
+  // The workspace Back button navigates from outside this page.
+  useEffect(() => registerUnsavedWorkGuard(proceed => {
+    if (!activeRef.current || leavingRef.current) return false;
+    setPendingLeave({ run: proceed });
+    return true;
+  }), []);
 
   // BrowserRouter does not expose a navigation blocker. Its navigator is the
   // common path for links and calls to navigate(), including navigation from

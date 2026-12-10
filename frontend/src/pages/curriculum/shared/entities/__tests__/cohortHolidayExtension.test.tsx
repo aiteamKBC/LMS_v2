@@ -1,3 +1,5 @@
+import * as calendarFixtureApi from '@/lib/curriculumApi';
+import { reloadCalendarCountries } from '../useCalendarCountries';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -168,4 +170,13 @@ describe('cohort holidays follow the cohort dates', () => {
     expect(screen.getByRole('checkbox', { name: 'Sunday' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Apply public holidays' })).toBeChecked();
   });
+});
+
+// Current drawers require the bounded country reference before they can save.
+beforeEach(async () => {
+  vi.spyOn(calendarFixtureApi, 'fetchCountryCalendars').mockResolvedValue({
+    countries: [{ code: 'GB', label: 'United Kingdom', coverageLabel: 'England', isSupported: true, weekendDays: ['Saturday', 'Sunday'] }],
+    calendars: [],
+  });
+  await reloadCalendarCountries();
 });

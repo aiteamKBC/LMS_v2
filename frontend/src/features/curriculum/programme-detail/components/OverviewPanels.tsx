@@ -1,6 +1,7 @@
 import { AppIcon } from '@/components/feature/AppIcon';
 import { Link } from 'react-router-dom';
 import { LoadingLabel, LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
+import type { ComponentFiguresState } from '../model/types';
 
 /**
  * One readiness measure on the Overview tab. Deliberately a proportion of
@@ -108,8 +109,9 @@ export function RecordHomeLink({ icon, label, count, hint, to }: {
   );
 }
 
-export function QualityCheckCard({ title, count, clearText, issueText, icon, onClick }: { title: string; count: number; clearText: string; issueText: string; icon: string; onClick: () => void }) {
-  const clear = count === 0;
+export function QualityCheckCard({ title, count, clearText, issueText, icon, onClick, state = 'ready' }: { title: string; count: number; clearText: string; issueText: string; icon: string; onClick: () => void; state?: ComponentFiguresState }) {
+  const known = state === 'ready';
+  const clear = known && count === 0;
   return (
     <button
       type="button"
@@ -121,12 +123,12 @@ export function QualityCheckCard({ title, count, clearText, issueText, icon, onC
           <AppIcon className={clear ? 'ri-checkbox-circle-line' : icon}></AppIcon>
         </span>
         <span className={`rounded-full px-2.5 py-1 text-[9px] font-extrabold uppercase ${clear ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
-          {clear ? 'Clear' : count}
+          {!known ? state === 'pending' ? 'Loading' : 'Unavailable' : clear ? 'Clear' : count}
         </span>
       </div>
       <p className="mt-3 text-[12px] font-bold text-foreground-900"><LoadingLabel>{title}</LoadingLabel></p>
-      <p className={`mt-1 text-[11px] leading-5 ${clear ? 'text-emerald-700' : 'text-foreground-500'}`}>{clear ? clearText : issueText}</p>
-      <span className="mt-auto inline-flex items-center gap-1 pt-3 text-[10px] font-bold text-primary-700">{clear ? 'Review' : 'Fix issue'} <AppIcon className="ri-arrow-right-line transition-transform group-hover:translate-x-0.5"></AppIcon></span>
+      <p className={`mt-1 text-[11px] leading-5 ${clear ? 'text-emerald-700' : 'text-foreground-500'}`}>{!known ? state === 'pending' ? 'Loading this check…' : 'This check could not be completed. Retry to load it.' : clear ? clearText : issueText}</p>
+      <span className="mt-auto inline-flex items-center gap-1 pt-3 text-[10px] font-bold text-primary-700">{!known ? state === 'pending' ? 'Review' : 'Retry' : clear ? 'Review' : 'Fix issue'} <AppIcon className="ri-arrow-right-line transition-transform group-hover:translate-x-0.5"></AppIcon></span>
     </button>
   );
 }

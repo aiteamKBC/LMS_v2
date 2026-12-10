@@ -14,7 +14,7 @@ from login.permissions import require_access
 from .migrated_reviews import render_sections
 from .migrated_templates import (
     FAMILIES, historical_candidate, resolution_metadata, resolve_template,
-    serialize_template, validate_managed_definition, validate_slot,
+    serialize_template, validate_managed_definition, validate_slot, library_form_definition,
 )
 from .models import MigratedReviewTemplate
 from .migrated_template_sync import lock_template_family
@@ -132,7 +132,7 @@ def detail(request, template_id):
                 template.is_active = payload["is_active"]
             validate_slot(template.scope, template.review_family, template.programme_key)
             if template.is_active:
-                validate_managed_definition(template.definition_json, family=template.review_family)
+                validate_managed_definition(template.definition_json, family=template.review_family, require_meeting_summary=True)
             if "definition" in payload or payload.get("is_active") is True:
                 conflict = answer_conflicts(template)
                 if conflict:
@@ -146,7 +146,11 @@ def detail(request, template_id):
 @management_endpoint({"GET", "POST"})
 def preview(request):
     if request.method == "POST":
-        definition = validate_managed_definition(body(request).get("definition"))
+        payload = body(request)
+        family = payload.get('review_family')
+        if family is not None and family not in FAMILIES:
+            raise ValueError('Choose a supported review family.')
+        definition = validate_managed_definition(payload.get("definition"), family=family)
         metadata = {}
     else:
         if request.GET.get("template_id"):
@@ -160,7 +164,7 @@ def preview(request):
             return JsonResponse({"detail": "No approved migrated form configured for this family."}, status=404)
         definition = template.definition_json
         metadata = resolution_metadata(template, family)
-    sections, warnings = render_sections(definition, {})
+    sections, warnings = render_sections(library_form_definition(definition, family), {})
     response = JsonResponse({**metadata, "sections": sections, "warnings": warnings, "readOnly": True})
     response["Cache-Control"] = "no-store"
     return response

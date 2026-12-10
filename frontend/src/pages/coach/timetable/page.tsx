@@ -1,6 +1,7 @@
+import { reviewDisplayTitle, reviewDisplayLabel } from '@/lib/reviewDisplay';
 import { LoadingControl, LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { ukOffsetForDate } from '@/lib/timeZones';
-import { canRescheduleReconciledReview, isImportedPersonalSupportPlan } from '../shared/resolvedReviewRows';
+import { canRescheduleReconciledReview, isImportedPersonalSupportPlan, reviewActionMatrix } from '../shared/resolvedReviewRows';
 import ImportedReviewBookingDialog from '../shared/ImportedReviewBookingDialog';
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
@@ -262,11 +263,17 @@ const TEAMS_SYNC_TEMPORARY_MESSAGE = 'Saved locally. Microsoft Calendar sync is 
 const TEAMS_SYNC_LINK_MISSING_MESSAGE = 'The meeting time is saved, but Teams did not return a meeting link. Retry calendar sync after Microsoft access is available.';
 
 async function readApiJson<T>(response: Response): Promise<T> {
-  const data = await response.json().catch(() => ({})) as { detail?: unknown };
+  const data = await response.json().catch(() => ({})) as { detail?: unknown; message?: unknown; error?: unknown };
   if (!response.ok) {
+    // `coach_error` puts the machine code in `error` and the readable reason in
+    // `message`; the bare code must never reach the coach.
     const message = typeof data.detail === 'string' && data.detail.trim()
       ? data.detail
-      : `Request failed with ${response.status}`;
+      : typeof data.message === 'string' && data.message.trim()
+        ? data.message
+        : typeof data.error === 'string' && data.error.trim()
+          ? data.error
+          : `Request failed with ${response.status}`;
     const error = new Error(message) as ApiError;
     error.status = response.status;
     throw error;
@@ -767,7 +774,8 @@ function formatCompactDate(value?: string | null) {
 }
 
 function sourceSessionLabel(event: TimetableEvent) {
-  if (!isSchedulableSource(event.source)) return event.title;
+  if (reviewDisplayLabel(event)) return reviewDisplayTitle(event);
+  if (!isSchedulableSource(event.source)) return reviewDisplayTitle(event);
   const baseLabel = eventSourceLabel(event.source);
   if (event.source === 'catch-up') return event.schedulerOnly ? 'New Catch-up Session' : baseLabel;
   return event.sequence ? `${baseLabel} ${event.sequence}` : baseLabel;
@@ -796,7 +804,7 @@ function isSelectableScheduleEvent(event: TimetableEvent) {
 
 function canEditScheduleEvent(event: TimetableEvent | null | undefined): event is TimetableEvent {
   if (event?.bookingOnly) return false;
-  if (event && isImportedPersonalSupportPlan(event)) return ['not-scheduled', 'scheduled'].includes(event.status);
+  if (event && isImportedPersonalSupportPlan(event)) return Boolean(reviewActionMatrix(event).schedule);
   if (event?.reviewSource === 'aptem') return canRescheduleReconciledReview(event);
   if (!event || !isSchedulableSource(event.source)) return false;
   return !['completed', 'confirmed', 'in-progress', 'awaiting-signature'].includes(event.status);
@@ -909,6 +917,7 @@ export default function CoachTimetablePage() {
   const [createSessionNotes, setCreateSessionNotes] = useState('');
   const [createSessionBusy, setCreateSessionBusy] = useState(false);
   const [createSessionError, setCreateSessionError] = useState<string | null>(null);
+  const createSessionBookingIntentRef = useRef('');
   // Learner-specific additional Review (Create session -> Review). A
   // dedicated canonical occurrence for ONE learner -- see
   // createLearnerReviewAddition -- never a standalone calendar row.
@@ -1567,6 +1576,8 @@ export default function CoachTimetablePage() {
     setCreateSessionReviewTargetDate('');
     setCreateSessionReviewReasonCode('');
     setCreateSessionReviewReason('');
+    createSessionBookingIntentRef.current = globalThis.crypto?.randomUUID?.()
+      ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     setCreateSessionOpen(true);
   }, [coachWorkspaceReadOnly, createSessionLearnerOptions, getDefaultCreateSessionDate, selectedEvent]);
 
@@ -1736,7 +1747,7 @@ export default function CoachTimetablePage() {
         durationMinutes: createSessionDuration,
         timezoneOffsetMinutes: ukOffsetForDate(createSessionDate),
         notes: createSessionNotes,
-      });
+      }, createSessionBookingIntentRef.current);
 
       const createdEvent = data.event as TimetableEvent;
       updateSingleEvent(createdEvent);
@@ -2734,7 +2745,7 @@ export default function CoachTimetablePage() {
           <div className="space-y-4">
             {selectedEvent && !scheduleModalOpen && !createSessionOpen && !progressReviewCompletionEvent && (
               <CalendarEventDialog
-                title={selectedEvent.title}
+                title={reviewDisplayTitle(selectedEvent)}
                 onClose={() => { if (!eventActionBusy) setSelectedEvent(null); }}
                 badges={<>
                   <span className="rounded-full px-2.5 py-1" style={{ backgroundColor: calendarColors.meetingTypes[getMeetingTypeKey(selectedEvent)].background, color: calendarColors.meetingTypes[getMeetingTypeKey(selectedEvent)].accent }}>{meetingTypeLabelForEvent(selectedEvent)}</span>
@@ -2895,7 +2906,7 @@ export default function CoachTimetablePage() {
                         <AppIcon className="ri-survey-line"></AppIcon>
                       </span>
                       <div className="flex-1">
-                        <p className="text-xs font-bold text-secondary-900">{selectedEvent.title} form</p>
+                        <p className="text-xs font-bold text-secondary-900">{reviewDisplayTitle(selectedEvent)} form</p>
                         <p className="mt-1 text-[12px] text-secondary-700">{selectedEvent.reviewSource === 'aptem' ? 'Open this migrated review to book its LMS meeting and work on the approved form.' : 'The questions for this review come from Curriculum. Answers save as you go and can be finished later.'}</p>
                       </div>
                       <button

@@ -11,7 +11,6 @@ from curriculum_api.catalogue.infrastructure.cache_access import bump_shared_cur
 from curriculum_api.catalogue.infrastructure.cache_access import cached_curriculum_value
 from curriculum_api.catalogue.infrastructure.cache_runtime import curriculum_read_scope
 from curriculum_api.catalogue.api.catalogue_adapters import enrich_modules_with_authoring
-from curriculum_api.catalogue.api.catalogue_adapters import enrich_programmes_with_module_counts
 from curriculum_api.catalogue.infrastructure.runtime_config import logger
 from curriculum_api import schema_compat
 from django.db import transaction
@@ -23,7 +22,7 @@ def invalidate_curriculum_cache(content_scope=None):
     from curriculum_api.catalogue.infrastructure.cache_invalidation import invalidate_curriculum_cache as query
 
     def retire_all_content():
-        from curriculum_api import content_cache
+        from curriculum_api.catalogue.infrastructure import content_cache
         return content_cache.retire_all()
 
     def enqueue_all_curriculum_home_refreshes(*, reason):
@@ -41,13 +40,14 @@ def invalidate_curriculum_cache(content_scope=None):
 def warm_curriculum_caches():
     from config.management_safety import reconciliation_command
     from curriculum_api.catalogue.application.cache_warming import warm_curriculum_caches as warm
+    from curriculum_api.catalogue.api.catalogue_endpoints import build_programme_list
     return warm(
         reconciliation_command=reconciliation_command,
         curriculum_read_scope=curriculum_read_scope,
         cached_curriculum_value=cached_curriculum_value,
         build_curriculum_payload=build_curriculum_payload,
         enrich_modules_with_authoring=enrich_modules_with_authoring,
-        enrich_programmes_with_module_counts=enrich_programmes_with_module_counts,
+        build_programme_list=build_programme_list,
     )
 
 

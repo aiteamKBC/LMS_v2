@@ -374,7 +374,10 @@ function buildRows(
 
 /** Authoring status is the publishing signal; delivery status is not. */
 function publicationStatus(module: CurriculumModule): string {
-  return normaliseKey(module.authoringStatus || module.status) || 'draft';
+  // A module keeps one lifecycle status and has no draft step: an active
+  // module is live, so it reads as published here.
+  const status = normaliseKey(module.authoringStatus || module.status);
+  return status === 'active' ? 'published' : status || 'draft';
 }
 
 const STATUS_RANK: Record<string, number> = { draft: 0, review: 1, published: 2 };

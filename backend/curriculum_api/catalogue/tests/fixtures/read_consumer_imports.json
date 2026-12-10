@@ -198,7 +198,7 @@
     "normalized_body_sha256": "815e2d49528283cbfe5d0ec623b0fbc407806c0a4f3476049d8a783f65a8d0e4"
   },
   {
-    "file": "backend/curriculum_api/programme_ksb_stats_batch.py",
+    "file": "backend/curriculum_api/reporting/api/programme_ksb_stats_batch.py",
     "bindings": [
       {
         "alias": "V",
@@ -335,7 +335,7 @@
     "normalized_body_sha256": "e8b634d259cce4a0bace718506ab9ba591eee3fcf0b20c05d066b4821b3e3fd1"
   },
   {
-    "file": "backend/curriculum_api/record_snapshots.py",
+    "file": "backend/curriculum_api/catalogue/api/record_snapshots.py",
     "bindings": [
       {
         "alias": "views",

@@ -70,13 +70,14 @@ def curriculum_component_library(request):
     )
 
 
-def enrich_modules_with_authoring(modules, include_programme_deleted=False, include_content=True, *, list_only=False):
+def enrich_modules_with_authoring(modules, include_programme_deleted=False, include_content=True, *, list_only=False, required=False):
     from curriculum_api.catalogue.application.module_assembly import enrich_modules_with_authoring as query
     return query(
         modules,
         include_programme_deleted,
         include_content,
         list_only=list_only,
+        **({'required': True} if required else {}),
         COURSE_PRICING_FIELDS=COURSE_PRICING_FIELDS,
         authoring_catalogue_summaries=authoring_catalogue_summaries,
         authoring_summary_catalogue_item=authoring_summary_catalogue_item,

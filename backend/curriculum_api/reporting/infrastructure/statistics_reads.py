@@ -17,6 +17,10 @@ def _grouped_rows(
 ):
     if uses_status(table):
         fields = (*fields, 'status')
+    if table == AUTHORING_KSB_MAPPINGS_TABLE and 'source_id' in fields:
+        # The standard the mapping's key belongs to; it decides the coverage
+        # identity over the stored source_id text (mappings_with_inferred_sources).
+        fields = (*fields, 'standard_source_id')
     fields = [quote_ident(field) for field in fields if can_select(table, field)]
     selections, groups, params = list(fields), list(fields), []
     if table == AUTHORING_KSB_MAPPINGS_TABLE:

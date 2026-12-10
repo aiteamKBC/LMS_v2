@@ -15,23 +15,23 @@ import types
 import unittest
 from collections import defaultdict
 from contextlib import contextmanager, nullcontext
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).parents[2]
 package = types.ModuleType('curriculum_api')
 package.__path__ = [str(ROOT)]
-sys.modules['curriculum_api'] = package
+sys.modules.setdefault('curriculum_api', package)
 from curriculum_api.session_results_policy import (attendance_display_name, attendance_name_key, attendance_seconds, evidence_seconds, session_roster,
     attendance_csv, archive_prefix, transcript_text, instant, session_runs)
 from curriculum_api.attendance_link_policy import apply_reviewed_identities, identity_key, link_specs, record_key, unmatched_roster, attendance_bot, series_identity_emails
-from curriculum_api.session_graph import collection
-from curriculum_api.session_transfer_progress import byte_count
-from curriculum_api.session_media_policy import (hidden_artifact_ids, recordings_for_transcript,
-    recording_transcript_links, transcript_timing_ready, artifact_metadata)
-from curriculum_api.canonical_read_sql import current_status_sql
-from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
+from curriculum_api.meetings.domain.session_graph import collection
+from curriculum_api.meetings.infrastructure.session_transfer_progress import byte_count
+from curriculum_api.meetings.domain.session_media_policy import (hidden_artifact_ids, recordings_for_transcript,
+    recording_transcript_links, transcript_timing_ready, artifact_metadata, active_artifacts)
+from curriculum_api.catalogue.infrastructure.canonical_read_sql import current_status_sql
+from curriculum_api.catalogue.infrastructure.week_visibility import visible_child_sql, visible_week_sql
 
 
 def functions(path, names, namespace):
@@ -40,7 +40,8 @@ def functions(path, names, namespace):
         load_current_functions(names, namespace)
         return
     tree = ast.parse(path.read_text(encoding='utf-8-sig'))
-    nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
+    nodes = [node for node in tree.body
+             if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in names]
     assert len(nodes) == len(names), (path, names)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), namespace)
 
@@ -603,13 +604,14 @@ class EndpointTests(unittest.TestCase):
             'known_learner_emails': Mock(return_value=set()),
             'hidden_artifact_ids': hidden_artifact_ids, 'recording_transcript_links': recording_transcript_links,
             'transcript_timing_ready': transcript_timing_ready, 'artifact_metadata': artifact_metadata,
+            'active_artifacts': active_artifacts,
             'timezone': types.SimpleNamespace(now=lambda: datetime(2026, 9, 16, 12, tzinfo=timezone.utc))}
         functions(ROOT.parent / 'login/permissions.py', {'require_role', '_learner_progress_gate', 'learner_self_or_staff'}, self.ns)
         functions(ROOT / 'session_results.py', {'json_value', 'merge_session_register_rows', 'replaced_module_register_rows', 'result_rows', 'admin_session', 'learner_results', 'learner_content',
             'module_results', 'stored_content', 'queue_sync', 'learner_join', 'apply_recovery', 'unavailable', 'archive_schema_missing',
             'attendance_alias_rows', 'attendance_identity_link_rows', 'learner_series', 'join_url_for', 'learner_join_failure',
             'recording_visibility', 'export_attendance', 'link_attendance_alias'}, self.ns)
-        functions(ROOT / 'attendance_link_store.py', {'save_rule'}, self.ns)
+        functions(ROOT / 'attendance' / 'infrastructure' / 'attendance_link_store.py', {'save_rule'}, self.ns)
         self.real_attendance_identity_link_rows = self.ns['attendance_identity_link_rows']
         self.ns['attendance_identity_link_rows'] = Mock(return_value=[])
         self.ns['replaced_module_register_rows'] = Mock(return_value=[])
@@ -736,9 +738,9 @@ class EndpointTests(unittest.TestCase):
         self.ns['read'].return_value = [{'id': 'S'}]
         saved = {'id': 'O', 'attendance': []}
         self.ns['result_rows'] = Mock(return_value=[saved])
-        pdf = types.ModuleType('curriculum_api.session_attendance_pdf')
+        pdf = types.ModuleType('curriculum_api.attendance.domain.session_attendance_pdf')
         pdf.build_attendance_pdf = Mock(return_value=b'%PDF-synthetic')
-        with patch.dict(sys.modules, {'curriculum_api.session_attendance_pdf': pdf}):
+        with patch.dict(sys.modules, {'curriculum_api.attendance.domain.session_attendance_pdf': pdf}):
             response = self.ns['export_attendance'](self.req('staff'), series_id='S', session_number=1, file_format='pdf')
         pdf.build_attendance_pdf.assert_called_once_with(saved)
         self.assertEqual(response.content, b'%PDF-synthetic')
@@ -795,6 +797,22 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(len(rows[0]['attendance']), 1)
         self.assertNotIn('raw_data', json.dumps(rows, default=str))
         self.assertEqual(self.ns['read'].call_args_list[0].args[1], ['S', 1])
+
+    def test_retained_wrong_week_transcript_is_not_in_current_staff_or_learner_results(self):
+        occurrence = {'id': 'O', 'session_number': 1, 'status': 'completed', 'attendance_report_id': 'R',
+            'actual_end': '2026-09-16T10:00Z', 'scheduled_start': '2026-09-16T09:00Z', 'scheduled_end': '2026-09-16T10:00Z'}
+        artifact = {'id': 'CURRENT', 'occurrence_id': 'O', 'artifact_type': 'transcript',
+            'created_datetime': '2026-09-16T09:00Z', 'end_datetime': '2026-09-16T10:00Z',
+            'archive_status': 'ready', 'transcript_text': 'Synthetic current transcript', 'metadata': {}}
+        retired = {**artifact, 'id': 'OLD-COPY', 'transcript_text': 'Synthetic other-week transcript',
+            'metadata': {'lmsRetainedDuplicate': {'version': 1, 'targetOccurrenceId': 'OTHER-WEEK'}}}
+        self.ns['attendance_alias_rows'] = Mock(return_value=[])
+        self.ns['apply_recovery'] = lambda rows: None
+        for email in (None, 'learner@example.invalid'):
+            self.ns['read'].side_effect = [[occurrence], [], [], [retired, artifact]]
+            rows = self.ns['result_rows']({'id': 'S', 'attendees': []}, session_number=1, email=email)
+            self.assertEqual([row['id'] for row in rows[0]['artifacts']], ['CURRENT'])
+            self.assertNotIn('other-week transcript', json.dumps(rows, default=str))
 
     def test_staff_register_contains_only_module_learners(self):
         self.ns['apply_recovery'] = lambda rows: None
@@ -1747,6 +1765,39 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
         self.ns['result_rows'].assert_not_called()
 
+    def test_recorded_learner_session_details_preserve_pre_conversion_live_absence(self):
+        learner = types.SimpleNamespace(id=7, email='a@example.invalid')
+        self.ns['learner_series'] = Mock(return_value=(learner, {'id': 'S'}))
+        before = {'id': 'BEFORE', 'startsAt': '2026-10-06T08:00:00Z', 'endsAt': '2026-10-06T10:00:00Z',
+                  'attendance': [{'status': 'absent', 'rawStatus': 'absent'}]}
+        after = {**before, 'id': 'AFTER', 'startsAt': '2026-10-13T08:00:00Z', 'endsAt': '2026-10-13T10:00:00Z'}
+        self.ns['result_rows'] = Mock(return_value=[copy.deepcopy(before), copy.deepcopy(after)])
+        history = types.ModuleType('learner_api.live_attendance_reporting')
+        timeline = ('live', [(datetime(2026, 10, 7, tzinfo=timezone.utc), 'lazy')])
+        history.delivery_timeline = Mock(return_value=timeline)
+        pure = {'datetime': datetime, 'time': time, 'utc': timezone,
+                'timezone': types.SimpleNamespace(is_naive=lambda value: value.tzinfo is None)}
+        functions(ROOT.parent / 'learner_api/live_attendance_reporting.py', {'delivery_mode_for_session'}, pure)
+        history.delivery_mode_for_session = pure['delivery_mode_for_session']
+        recorded = types.ModuleType('learner_api.recorded_attendance')
+        recorded.saved_delivery_mode = Mock(return_value='lazy')
+        recorded.apply_recorded_attendance = Mock(side_effect=lambda rows, *_args, **_kwargs:
+            [{**rows[0], 'attendance_basis': 'awaiting_recording'}])
+        rules = types.ModuleType('learner_api.attendance_rules')
+        rules.attendance_outcome = Mock(return_value=('absent', True))
+        with patch.dict(sys.modules, {'learner_api.recorded_attendance': recorded,
+                                     'learner_api.live_attendance_reporting': history,
+                                     'learner_api.attendance_rules': rules}):
+            response = self.ns['learner_results'](self.req('learner'), kind='commercial', learner_id=7,
+                                                   series_id='S', session_number=1)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['sessions'][0], {**before, 'attendanceMode': 'live'})
+        self.assertEqual(response['sessions'][1]['attendanceMode'], 'lazy')
+        self.assertEqual(response['sessions'][1]['learningOutcome'], 'awaiting_recording')
+        history.delivery_timeline.assert_called_once_with(7)
+        recorded.apply_recorded_attendance.assert_called_once()
+        self.assertEqual(recorded.apply_recorded_attendance.call_args.args[0][0]['session_id'], 'AFTER')
+
     def test_booked_additional_join_cannot_open_a_different_session(self):
         self.ns['learner_series'] = Mock(return_value=(object(), {
             'id': 'S', 'linked_session_numbers': {1}, 'additional_meeting_access': True}))
@@ -1997,7 +2048,7 @@ class ArchiveWorkerTests(unittest.TestCase):
                   'saved_name': 'existing/module/session/recording.mp4' if exists else None}]]),
             'storage_client': lambda: client, 'CONTAINER': 'session-recordings', 'archive_prefix': archive_prefix,
             'transcript_text': transcript_text, 'transcript_timing_ready': lambda artifact: timed,
-            'artifact_metadata': artifact_metadata,
+            'artifact_metadata': artifact_metadata, 'active_artifacts': active_artifacts,
             'save_transcript_timing': Mock(), 'TransferProgress': Mock(), 'byte_count': byte_count,
             'save_archive': Mock(), 'tempfile': tempfile, 'sleep': Mock(),
             'copy_matched_recording': Mock(return_value=False),
@@ -2017,7 +2068,7 @@ class ArchiveWorkerTests(unittest.TestCase):
         reporter.update.side_effect = lambda phase, *args, **kwargs: setattr(reporter, 'phase', phase)
         if cloud_error:
             self.ns['copy_matched_recording'].side_effect = cloud_error
-        functions(ROOT / 'session_archive.py', {'archive_series'}, self.ns)
+        functions(ROOT / 'session_archive.py', {'ArchiveResult', 'archive_series'}, self.ns)
         return self.ns['archive_series']('S', lease_id='owned-lease', artifact_ids=artifact_ids), blob
 
     def test_targeted_recovery_skips_other_artifacts_and_attendance_exports(self):
@@ -2266,7 +2317,7 @@ class ArchiveWorkerTests(unittest.TestCase):
         self.storage.upload_blob.assert_not_called()
 
     def test_missing_recording_is_stored_as_a_not_found_diagnostic(self):
-        from curriculum_api.session_sync_issues import parse_sync_error
+        from curriculum_api.meetings.domain.session_sync_issues import parse_sync_error
         errors, _ = self.archive(exists=False, http_status=404)
 
         self.assertEqual(self.http.stream.call_count, 1)
@@ -2333,6 +2384,7 @@ class ArchiveWorkerTests(unittest.TestCase):
             'transaction': types.SimpleNamespace(atomic=nullcontext), 'archive_series': Mock(return_value=[]),
             'reconcile_component_links': Mock(return_value=0),
             'sync_post_lecture_feedback': Mock(),
+            'sync_unmatched_attendance': Mock(),
             'RequestFactory': lambda: types.SimpleNamespace(post=lambda path: types.SimpleNamespace())}
         tree = ast.parse((ROOT / 'management/commands/process_session_results.py').read_text(encoding='utf-8'))
         node = next(n for n in tree.body if isinstance(n, ast.ClassDef))
@@ -2374,6 +2426,7 @@ class ArchiveWorkerTests(unittest.TestCase):
         self.assertTrue(self.views.curriculum_teams_meeting_artifacts.call_args.args[0].session_result_force)
         ns['archive_series'].assert_called_once_with('S', lease_id=queries[1].args[1][0])
         ns['reconcile_component_links'].assert_called_once_with('S')
+        ns['sync_unmatched_attendance'].assert_called_once_with('S')
 
     def test_targeted_worker_limits_both_queued_and_expired_jobs_to_requested_series(self):
         command, ns, cursor = self.worker()

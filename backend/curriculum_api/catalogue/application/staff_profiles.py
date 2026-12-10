@@ -86,18 +86,27 @@ def assigned_modules_for_staff(
     stored_ids=None,
     stored_group_ids=None,
     *,
+    email='',
     clean_str=_default_clean_str,
     module_matches_staff_assignment=_default_module_matches_staff_assignment,
+    normalise=_default_normalise,
     profile_module_summary,
     staff_assignment_key=_default_staff_assignment_key,
 ):
     key = staff_assignment_key(name)
+    email_key = normalise(email) if clean_str(email) else ''
     stored_ids = [clean_str(item) for item in (stored_ids or []) if clean_str(item)]
     stored_group_ids = {clean_str(item) for item in (stored_group_ids or []) if clean_str(item)}
     assigned = []
     for module in modules:
         module_staff = module.get('coach') if role == 'coach' else module.get('tutor')
-        matched_by_staff = key and staff_assignment_key(module_staff) == key
+        module_email = clean_str(module.get('tutorEmail')) if role == 'tutor' else ''
+        if email_key and module_email:
+            # The module's tutor by modules.tutor_id, compared by the person's
+            # email: two tutors may share a display name.
+            matched_by_staff = normalise(module_email) == email_key
+        else:
+            matched_by_staff = key and staff_assignment_key(module_staff) == key
         matched_by_stored_id = any(module_matches_staff_assignment(module, item) for item in stored_ids)
         matched_by_group_id = clean_str(module.get('groupId')) in stored_group_ids
         if matched_by_staff or matched_by_stored_id or matched_by_group_id:
@@ -155,7 +164,9 @@ def serialize_staff_profile(
     ])
     if groups is not None:
         assigned_group_ids = [item for item in assigned_group_ids if item in valid_group_ids]
-    assigned_modules = assigned_modules_for_staff(name, role, modules or [], stored_ids, assigned_group_ids) if role == 'tutor' else []
+    assigned_modules = assigned_modules_for_staff(
+        name, role, modules or [], stored_ids, assigned_group_ids, email=clean_str(row.get('email')),
+    ) if role == 'tutor' else []
     active_modules = [module for module in assigned_modules if module.get('status') == 'in_progress']
     profile = {
         'id': row.get('id') or f'{role}-{slugify(name)}',
@@ -449,7 +460,10 @@ def staff_profile_assignment_ids(
         module_id = clean_str(module.get('module_catalogue_id'))
         tutor_name_key = staff_assignment_key(module.get('tutor_name'))
         tutor_email_key = normalise(clean_str(module.get('tutor_email'))) if profile_email else ''
-        if module_id and ((name_key and tutor_name_key == name_key) or (email_key and tutor_email_key == email_key)):
+        # By the module's tutor email (derived from modules.tutor_id) when both
+        # sides have one; the name only for a profile or module without one.
+        matched = (tutor_email_key == email_key) if (email_key and tutor_email_key) else bool(name_key and tutor_name_key == name_key)
+        if module_id and matched:
             assigned_ids.append(module_id)
     return clean_assignment_ids(assigned_ids)
 

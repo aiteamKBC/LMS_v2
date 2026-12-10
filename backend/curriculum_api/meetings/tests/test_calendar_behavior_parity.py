@@ -1,12 +1,13 @@
-"""Compare real public facades with frozen bodies using synthetic read/write ports.
+"""Compare real public facades with pinned reviewed bodies and isolated storage.
 
-No application setup, credentials or records are loaded. Existing PostgreSQL
-tests separately exercise the real adapters in the disposable environment.
+Real Django HTTP objects preserve authentication inputs and response headers.
+No credentials or persisted records are loaded. Existing PostgreSQL tests
+separately exercise database adapters in the disposable environment.
 """
 import ast
 from curriculum_api.catalogue.tests.parity.current_entry_source import current_entry_tree
 from collections import Counter, defaultdict
-from contextlib import nullcontext
+from contextlib import contextmanager, ExitStack, nullcontext
 import copy
 from datetime import datetime
 import json
@@ -15,8 +16,11 @@ import sys
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import patch
+from django.http import JsonResponse
+from django.test import RequestFactory
 
 from curriculum_api.meetings.tests.source_loader import CALENDAR_SNAPSHOT
+from curriculum_api.meetings.tests.reviewed_calendar_contracts import reference_source
 
 ROOT = Path(__file__).resolve().parents[2]
 TREE = current_entry_tree()
@@ -30,10 +34,50 @@ class Clock(datetime):
         return cls(2026, 11, 22, 12)
 
 
-class Response(dict):
-    def __init__(self, body, status=200):
-        super().__init__(body)
-        self.status_code = status
+def response_body(response):
+    return json.loads(response.content) if isinstance(response, JsonResponse) else response
+
+
+def reference_node(name):
+    return ast.parse(reference_source(name, CALENDAR_SNAPSHOT['functions'][name]['source'])).body[0]
+
+
+@contextmanager
+def canonical_calendar_storage(rows):
+    """Supply storage rows only; real hydration, inheritance and decisions run.
+
+    Matching the module-scoped session fixture, fail on any unexpected query.
+    No database, provider, legacy calendar fallback or calendar-engine double.
+    """
+    from curriculum_api.catalogue.infrastructure import module_calendar
+    from curriculum_api.catalogue.infrastructure import calendar_country_reads
+    reference = {'GB': {'country_code': 'GB', 'country_name': 'United Kingdom',
+                       'is_supported': True, 'default_weekend_days': ('Saturday', 'Sunday')}}
+
+    def read(sql, params):
+        if 'FROM curriculum.modules ' in sql:
+            values, key = rows['modules'], 'module_catalogue_id'
+        elif 'FROM curriculum.cohorts ' in sql:
+            values, key = rows['cohorts'], 'cohort_id'
+        else:
+            raise AssertionError('Unexpected canonical calendar query: ' + sql)
+        ids = params[0] if isinstance(params[0], list) else params
+        return [{**row, 'calendar_country_code': 'GB', 'observe_public_holidays': True,
+                 'weekend_days_mode': 'inherit', 'weekend_days': []}
+                for row in values if row[key] in ids]
+
+    with ExitStack() as stack:
+        for patcher in (
+            patch.object(module_calendar, 'fetch_all', side_effect=read),
+            patch.object(module_calendar, 'calendar_countries', return_value=reference),
+            patch.object(calendar_country_reads, 'calendar_countries', return_value=reference),
+            patch.object(module_calendar.holiday_store, 'calendar_identity_rows', side_effect=lambda **kw: rows['holidays']),
+            patch.object(module_calendar.holiday_store, 'module_decisions', side_effect=lambda ids, **kw: {
+                key: value for key, value in rows['module_decisions'].items() if key in ids}),
+            patch.object(module_calendar, 'cohort_decisions', return_value={}),
+        ):
+            stack.enter_context(patcher)
+        yield
 
 
 def forbidden(*args, **kwargs):
@@ -48,7 +92,12 @@ def fixture():
         'occurrences': [{'id': 'OCC-SYNTHETIC', 'live_session_id': 'LIVE-SYNTHETIC',
                          'session_number': 1, 'status': 'scheduled',
                          'scheduled_start': '2026-12-01T12:00:00Z', 'scheduled_end': '2026-12-01T13:00:00Z'}],
-        'modules': [{'module_catalogue_id': 'MOD-SYNTHETIC', 'cohort_id': 'COHORT-SYNTHETIC'}],
+        'modules': [{'module_catalogue_id': 'MOD-SYNTHETIC', 'cohort_id': 'COHORT-SYNTHETIC',
+                     'start_date': '2026-12-01', 'end_date': '2026-12-31'}],
+        'cohorts': [{'cohort_id': 'COHORT-SYNTHETIC', 'start_date': '2026-12-01',
+                     'end_date': '2026-12-31', 'status': 'active'}],
+        'holidays': [],
+        'module_decisions': {},
     }
 
     def fetch(table, *args):
@@ -78,19 +127,19 @@ def fixture():
         'parse_json_value': lambda value, default: json.loads(value) if isinstance(value, str) else value or default,
         'parse_graph_datetime': lambda value: datetime.fromisoformat(value.replace('Z', '+00:00')) if value else None,
         'utc_iso_value': lambda value: value or '', 'truthy': lambda value: value in (True, 'true', '1'),
-        'JsonResponse': Response, 'json_error': lambda message, status=400, **kw: Response({'error': message, **kw}, status),
+        'JsonResponse': JsonResponse, 'json_error': lambda message, status=400, **kw: JsonResponse({'error': message, **kw}, status=status),
         'logger': SimpleNamespace(warning=lambda *a, **k: None, debug=lambda *a, **k: None, exception=lambda *a, **k: None),
         'authoring_fetch_all': fetch, 'ensure_live_session_tracking_tables': lambda: None,
         'ensure_module_authoring_tables': lambda: None, 'authoring_module_exists': lambda key: {'module_catalogue_id': key},
         'resolve_stored_module_catalogue_id': lambda key: 'MOD-SYNTHETIC', 'teams_module_owner_id': lambda key: key,
         'curriculum_in_clause': lambda field, ids: (field + ' in (' + ', '.join(['%s'] * len(ids)) + ')', list(ids)),
-        'curriculum_results_response': lambda values, **kw: Response({'results': values}),
+        'curriculum_results_response': lambda values, **kw: JsonResponse({'results': values}),
         'graph_timezone_iana': lambda settings: 'Europe/London', 'teams_schedule_settings': lambda settings, **kw: settings,
         'teams_series_email_list': lambda value: value or [], 'stored_calendar_series': lambda row: [],
         'microsoft_update_summary': lambda warnings: {'state': 'saved'},
         'live_session_row_to_component_settings': lambda row: {'teamsMeetingUrl': row['join_url']},
         'attach_teams_meeting_to_module_weeks': attach,
-        'json_body': lambda request: request.body,
+        'json_body': lambda request: json.loads(request.body or b'{}'),
         'get_authoring_structure_payload': lambda key: {'id': key},
         'stamp_revision_after_write': lambda payload, key: {**payload, 'revision': 'after'},
         'structure_payload_with_revision': lambda factory, key: {**factory(), 'revision': 'current'},
@@ -107,21 +156,29 @@ def fixture():
 class CalendarBehaviorParity(unittest.TestCase):
     def compare(self, name, args, change=lambda ns, rows: None, **kwargs):
         outcomes = []
+        headers = []
         for original in (True, False):
             ns, rows, calls = fixture()
             # The summary's real verdict path is compared too, including unreadable data.
             for symbol in ('teams_calendar_sync_verdict', 'teams_calendar_sync_verdicts', name):
-                node = ast.parse(CALENDAR_SNAPSHOT['functions'][symbol]['source']).body[0] if original else CURRENT[symbol]
+                node = reference_node(symbol) if original else CURRENT[symbol]
                 exec(compile(ast.Module(body=[node], type_ignores=[]), '<meeting-parity>', 'exec'), ns)
             change(ns, rows)
-            response = ns[name](*copy.deepcopy(args), **copy.deepcopy(kwargs))
+            with canonical_calendar_storage(rows):
+                response = ns[name](*copy.deepcopy(args), **copy.deepcopy(kwargs))
+            headers.append(dict(response.headers) if isinstance(response, JsonResponse) else {})
             state = {key: (type(value).__name__, str(value)) if isinstance(value, Exception) else value for key, value in rows.items()}
-            outcomes.append((copy.deepcopy(response), getattr(response, 'status_code', None), calls, state))
+            outcomes.append((copy.deepcopy(response_body(response)), getattr(response, 'status_code', None), calls, state))
         self.assertEqual(outcomes[0], outcomes[1])
+        self.assertEqual(headers[0], headers[1])
+        if name == 'curriculum_teams_meeting_summary' and outcomes[1][0].get('results'):
+            self.assertEqual(headers[1]['Cache-Control'], 'private, no-store')
+            self.assertIn('Cookie', headers[1]['Vary'])
         return outcomes[1]
 
     def request(self, method='GET', **query):
-        return SimpleNamespace(method=method, GET=query, body={})
+        factory = RequestFactory()
+        return factory.get('/curriculum/teams/', data=query) if method == 'GET' else factory.generic(method, '/curriculum/teams/', data='{}', content_type='application/json')
 
     def test_summary_counts_and_opt_in_verdict(self):
         result, _, calls, _ = self.compare('curriculum_teams_meeting_summary', [self.request(moduleCatalogueIds='MOD-SYNTHETIC', occurrenceDates='1')])
@@ -138,6 +195,20 @@ class CalendarBehaviorParity(unittest.TestCase):
         self.assertEqual(len(result['results']), 1)
         self.assertEqual(result['results'][0]['occurrenceCount'], 1)
         self.assertNotIn('occurrenceDates', result['results'][0])
+
+    def test_client_role_hints_cannot_enable_staff_holiday_notices(self):
+        request = self.request(occurrenceDates='1', role='admin')
+        request.user = SimpleNamespace(is_staff=True, is_superuser=True)
+        from curriculum_api.holiday_invitation_notice import staff_notice_allowed
+        self.assertEqual(request.COOKIES, {})
+        self.assertFalse(staff_notice_allowed(request))
+        self.assertIsNone(request.login_account)
+        # Use a fresh request so the summary also executes authentication.
+        request = self.request(occurrenceDates='1', role='admin')
+        request.user = SimpleNamespace(is_staff=True, is_superuser=True)
+        result, _, _, _ = self.compare('curriculum_teams_meeting_summary', [request])
+        self.assertNotIn('holidayInvitationNotice', result['results'][0])
+        self.assertNotIn('holidayInvitationNoticeUnavailable', result['results'][0])
 
     def test_unreadable_occurrences_are_unverified(self):
         result, _, _, _ = self.compare('curriculum_teams_meeting_summary', [self.request(occurrence_dates='1')],
@@ -180,11 +251,13 @@ class CalendarBehaviorParity(unittest.TestCase):
 
     def test_restore_post_writes_owner_and_rebuilds_alias(self):
         request = self.request('POST')
-        request.body = {'createMissingComponents': True}
+        request._body = json.dumps({'createMissingComponents': True}).encode()
         result, _, calls, _ = self.compare('curriculum_module_teams_meeting_restore', [request, 'legacy-alias'],
                                       lambda ns, rows: ns.update(teams_module_owner_id=lambda key: 'SOURCE'))
         attachment = next(call for call in calls if call[0] == 'attach')
-        self.assertEqual((attachment[1][0], attachment[2]), ('SOURCE', {'create_missing': True}))
+        self.assertEqual((attachment[1][0], attachment[2]), ('SOURCE', {
+            'create_missing': True, 'align_to_week_plan': False, 'unresolved_components': []}))
+        self.assertEqual(result['unresolvedComponentIds'], [])
         self.assertEqual(result['module'], {'id': 'MOD-SYNTHETIC', 'revision': 'after'})
         self.assertFalse(any(call[0] == 'cache' for call in calls))
 
@@ -193,6 +266,51 @@ class CalendarBehaviorParity(unittest.TestCase):
                                                lambda ns, rows: rows['series'][0].update(warnings=[{'code': 'pending'}]))
         self.assertEqual(status, 409)
         self.assertFalse(any(call[0] == 'attach' for call in calls))
+
+    def test_restore_alignment_option_and_unresolved_ids_round_trip(self):
+        request = self.request('POST')
+        request._body = json.dumps({'alignToWeekPlan': True}).encode()
+
+        def change(ns, rows):
+            attach = ns['attach_teams_meeting_to_module_weeks']
+            def unresolved(*args, **kwargs):
+                kwargs['unresolved_components'].append('COMPONENT-UNRESOLVED')
+                return attach(*args, **kwargs)
+            ns['attach_teams_meeting_to_module_weeks'] = unresolved
+
+        result, status, calls, _ = self.compare(
+            'curriculum_module_teams_meeting_restore', [request, 'legacy-alias'], change)
+        self.assertEqual(status, 200)
+        self.assertEqual(result['unresolvedComponentIds'], ['COMPONENT-UNRESOLVED'])
+        attachment = next(call for call in calls if call[0] == 'attach')
+        self.assertEqual(attachment[1][0], 'MOD-SYNTHETIC')
+        self.assertEqual(attachment[1][2], {'teamsMeetingUrl': 'https://example.invalid/join'})
+        self.assertEqual(attachment[2], {'create_missing': False, 'align_to_week_plan': True,
+                                       'unresolved_components': ['COMPONENT-UNRESOLVED']})
+
+    def test_canonical_holiday_notice_is_module_scoped_with_archived_cohort(self):
+        from curriculum_api.catalogue.infrastructure.module_calendar import hydrate_module_calendars
+        from curriculum_api.holiday_invitation_notice import module_holiday_invitation_notice
+        _, rows, _ = fixture()
+        rows['cohorts'][0]['status'] = 'archived'
+        rows['modules'][0].update(sessions_number=4, session_week_day='Tuesday',
+                                 session_start_time='12:00', session_end_time='13:00')
+        rows['modules'].append({**rows['modules'][0], 'module_catalogue_id': 'MOD-OTHER'})
+        rows['holidays'] = [{'id': 'HOL-SYNTHETIC', 'calendar_holiday_id': 'HOL-SYNTHETIC',
+                             'source_kind': 'england_official', 'country_code': 'GB',
+                             'date': '2026-12-01', 'title': 'Synthetic public holiday'}]
+        rows['module_decisions'] = {'MOD-OTHER': [
+            {'calendar_holiday_id': 'HOL-SYNTHETIC', 'decision': 'exclude'}]}
+        before = copy.deepcopy(rows)
+        with canonical_calendar_storage(rows):
+            modules = hydrate_module_calendars(rows['modules'])
+            notices = [module_holiday_invitation_notice(
+                module, None, [], rows['occurrences'], 'Europe/London') for module in modules]
+        self.assertEqual(notices[0]['code'], 'existing_holiday_invitations')
+        self.assertEqual(notices[0]['invitationCount'], 1)
+        self.assertEqual(notices[0]['invitations'][0]['occurrenceId'], 'OCC-SYNTHETIC')
+        self.assertIsNone(notices[1])
+        self.assertEqual(rows, before)
 
     def test_restore_external_read_only_warning_allows_local_attachment(self):
         result, status, _, _ = self.compare('curriculum_module_teams_meeting_restore', [self.request('POST'), 'MOD-SYNTHETIC'],
@@ -238,17 +356,17 @@ class CalendarBehaviorParity(unittest.TestCase):
         country.CalendarUnavailable = type('CalendarUnavailable', (ValueError,), {})
         delivery.__getattr__ = forbidden
         for original in (True, False):
-            ns, _, _ = fixture()
+            ns, rows, _ = fixture()
             def fail(ids):
                 raise ValueError('unrelated validation failure')
             ns['cohort_selected_holidays_by_cohort'] = fail
             name = 'teams_calendar_sync_verdicts'
-            node = ast.parse(CALENDAR_SNAPSHOT['functions'][name]['source']).body[0] if original else CURRENT[name]
+            node = reference_node(name) if original else CURRENT[name]
             exec(compile(ast.Module(body=[node], type_ignores=[]), '<meeting-parity>', 'exec'), ns)
             with patch.dict(sys.modules, {country.__name__: country, delivery.__name__: delivery,
                                           'curriculum_api.catalogue.infrastructure.country_calendar_reads': country,
                                           'curriculum_api.catalogue.infrastructure.calendar_display': delivery}):
-                with self.assertRaisesRegex(ValueError, 'unrelated validation failure'):
+                with canonical_calendar_storage(rows), self.assertRaisesRegex(ValueError, 'unrelated validation failure'):
                     ns[name](['MOD-SYNTHETIC'], {})
 
     def link_fixture(self, ns, rows):
@@ -289,10 +407,10 @@ class CalendarBehaviorParity(unittest.TestCase):
                 node = ast.parse(CALENDAR_SNAPSHOT['functions'][name]['source']).body[0] if original else CURRENT[name]
                 exec(compile(ast.Module(body=[node], type_ignores=[]), '<link-parity>', 'exec'), ns)
             request = self.request('POST')
-            request.body = {'link': 'https://example.invalid/new', 'weekIds': week_ids, 'expectedRevision': 'r1'}
+            request._body = json.dumps({'link': 'https://example.invalid/new', 'weekIds': week_ids, 'expectedRevision': 'r1'}).encode()
             result = ns['curriculum_module_teams_links_replace'](request, 'MOD-SYNTHETIC')
             self.assertEqual(result.status_code, 200)
-            outcomes.append((result, rows, calls))
+            outcomes.append((response_body(result), rows, calls))
         self.assertEqual(outcomes[0], outcomes[1])
         return outcomes[1]
 

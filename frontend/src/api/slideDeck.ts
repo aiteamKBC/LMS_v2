@@ -34,6 +34,14 @@ export interface SlideParagraph {
   lineSpacing: number | null;
   /** Line spacing as an exact height in stage pixels; wins over lineSpacing. */
   lineHeightPx: number | null;
+  /** The gap PowerPoint keeps above this paragraph, in stage pixels. */
+  spaceBeforePx: number | null;
+  /** The gap below it, in stage pixels. */
+  spaceAfterPx: number | null;
+  /** Left margin of the text, in stage pixels; falls back to the outline level. */
+  marginLeftPx: number | null;
+  /** First-line offset from that margin — negative for a hanging bullet. */
+  indentPx: number | null;
   runs: SlideRun[];
 }
 
@@ -43,6 +51,12 @@ interface SlideBox { x: number; y: number; w: number; h: number }
 interface SlideTextBody {
   valign: SlideVerticalAlign;
   paragraphs: SlideParagraph[];
+  /** The text frame's own insets, in stage pixels — PowerPoint's padding.
+   *  Absent on a shape that carries no text frame at all. */
+  padLeftPx?: number;
+  padRightPx?: number;
+  padTopPx?: number;
+  padBottomPx?: number;
 }
 
 export interface SlideTableCell extends SlideTextBody {
@@ -69,6 +83,7 @@ export type SlideShape =
     defaultTextColor: string;
   })
   | (SlideBox & { kind: 'image'; src: string; alt: string; rotation: number | null })
+  | (SlideBox & { kind: 'video'; src: string; poster: string | null; label: string; rotation: number | null })
   | (SlideBox & {
     kind: 'table';
     colFractions: number[];

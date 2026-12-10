@@ -16,7 +16,7 @@ from django.utils import timezone
 from curriculum_api import video_imports as imports
 from curriculum_api.bunny_stream import VideoImportError
 from curriculum_api.models import CurriculumVideoImport, CurriculumVideoSource
-from curriculum_api.video_dedup import source_key, upload_owner
+from curriculum_api.catalogue.infrastructure.video_dedup import source_key, upload_owner
 
 MP4 = b'\x00\x00\x00\x20ftypisom' + b'\x00' * 64
 VIDEO = 'c1c2c3c4-1234-5678-abcd-123456789abc'
@@ -235,7 +235,7 @@ class VideoDedupTests(TestCase):
         self.seed()
         self.assertFalse(CurriculumVideoSource.objects.exists())
         with patch('curriculum_api.session_bunny.transfer_recording') as transfer, \
-             patch('curriculum_api.session_bunny.publish_outcome'), patch('curriculum_api.video_dedup.upload_owner') as owner:
+             patch('curriculum_api.session_bunny.publish_outcome'), patch('curriculum_api.catalogue.infrastructure.video_dedup.upload_owner') as owner:
             imports.process(asset.pk)
         transfer.assert_called_once()
         owner.assert_not_called()

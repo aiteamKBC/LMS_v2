@@ -1,6 +1,7 @@
 """Actual old/new storage orchestration parity on synthetic, DB-forbidden ports."""
 from curriculum_api.catalogue.tests.parity.composition_test_support import composition_fixture
 import copy
+import re
 from contextlib import ExitStack, contextmanager, nullcontext
 from types import FunctionType, SimpleNamespace
 from unittest.mock import Mock, MagicMock, patch
@@ -10,7 +11,7 @@ from django.middleware.csrf import get_token
 from django.test import SimpleTestCase
 from curriculum_api import views
 from curriculum_api import course_pricing_schema
-from curriculum_api import legacy_free_course_adoption
+from curriculum_api.catalogue.application import legacy_free_course_adoption
 from curriculum_api.catalogue.infrastructure import free_course_catalogue_store as free_course_catalogue_store
 from curriculum_api import learning_storage
 from curriculum_api.catalogue.application import free_programme_commands
@@ -84,12 +85,67 @@ def free_request(*, csrf=True):
 
 
 class AuthoringStorageParity(SimpleTestCase):
+    maxDiff = None
+
     def compare(self, scenario):
         actual = scenario(False)
         self.assertEqual(actual, scenario(True))
         return actual
 
     def test_schema_sql_order_cache_invalidation_and_ready_flags(self):
+        def schema_events(events, original, vendor):
+            calendar_columns = [
+                'calendar_country_code varchar(2)', 'observe_public_holidays boolean',
+                "weekend_days_mode varchar(10) not null default 'inherit'",
+                ('weekend_days text[] not null default ARRAY[]::text[]' if vendor == 'postgresql'
+                 else "weekend_days text not null default '[]'"),
+            ]
+            normalized = []
+            for kind, arguments, keywords in events:
+                if kind != 'sql':
+                    normalized.append((kind, arguments, keywords))
+                    continue
+                sql = re.sub(r'--[^\n]*', '', arguments[0])
+                sql = ' '.join(sql.split())
+                if original:
+                    sql = sql.replace('fixture.standard_ksbs', 'fixture.ksb_standard_definitions')
+                    if sql.startswith('alter table fixture.modules add column '):
+                        column = sql.split('add column ', 1)[1].removeprefix('if not exists ').split()[0]
+                        if column in {'weeks_number', 'cohort_name', 'group_name', 'ksb_profile_source_id',
+                                      'tutor_name', 'tutor_email', 'is_programme_deleted'}:
+                            continue
+                    if sql.startswith('create table if not exists fixture.modules ('):
+                        for field in ('ksb_profile_source_id varchar(128)', 'calendar_policy ' + ('jsonb' if vendor == 'postgresql' else 'text'),
+                                      'session_holidays ' + ('jsonb' if vendor == 'postgresql' else 'text')):
+                            self.assertIn(field + ', ', sql)
+                            sql = sql.replace(field + ', ', '')
+                        sql = sql.replace('week_boundary_mode varchar(16), ',
+                                          'week_boundary_mode varchar(16), ' + ', '.join(calendar_columns) + ', ')
+                    elif sql.startswith('create table if not exists fixture.cohorts ('):
+                        for field in ('training_plan_ids', 'group_ids', 'module_names', 'holiday_ids',
+                                      'selected_holidays', 'holidays_in_range', 'holiday_summary',
+                                      'excluded_holiday_ids', 'calendar_policy'):
+                            sql = re.sub(r'\b' + field + (' jsonb, ' if vendor == 'postgresql' else ' text, '), '', sql)
+                        sql = sql.replace("status varchar(32) not null default 'planned', ",
+                                          "status varchar(32) not null default 'planned', " + ', '.join(calendar_columns) + ', ')
+                    elif sql.startswith('create table if not exists fixture.cohort_calendar_holidays ('):
+                        sql = sql.replace('cohort_id varchar(128) not null', 'cohort_id varchar not null')
+                        sql = sql.replace('is_selected boolean not null default false, is_excluded boolean not null default false',
+                                          "decision varchar(10) not null default 'include' check (decision in ('include', 'exclude')), unique (cohort_id, calendar_holiday_id)")
+                    elif sql.startswith('create table if not exists fixture.ksb_mappings ('):
+                        sql = sql.replace('component_id varchar(128) not null, ',
+                                          'component_id varchar(128), template_component_id varchar(128), ')
+                        sql = sql.replace('ksb_id varchar(255), ', '')
+                    elif sql.startswith(('create table if not exists fixture.week_templates (',
+                                         'create table if not exists fixture.week_template_components (')):
+                        sql = sql.replace('ksb_mappings ' + ('jsonb' if vendor == 'postgresql' else 'text') + ', ', '')
+                normalized.append((kind, (sql, *arguments[1:]), keywords))
+                anchor = 'week_boundary_mode' if vendor == 'postgresql' else 'week_starts_on'
+                if original and sql.startswith('alter table fixture.modules ') and re.search(r'\b' + anchor + r' varchar\(', sql):
+                    prefix = 'alter table fixture.modules add column ' + ('if not exists ' if vendor == 'postgresql' else '')
+                    normalized.extend(('sql', (prefix + column,), {}) for column in calendar_columns)
+            return normalized
+
         def scenario(original, name, vendor, fail=False, ready=False):
             events = []
             cursor = MagicMock()
@@ -129,7 +185,7 @@ class AuthoringStorageParity(SimpleTestCase):
                               if event[0] == 'sql' and event[1][0] == starts + 'week_starts_on varchar(9)')
                 events.insert(anchor + (1 if vendor == 'postgresql' else 0),
                               ('sql', (starts + 'week_boundary_mode varchar(16)',), {}))
-            return result, state, cache, events
+            return result, state, cache, schema_events(events, original, vendor)
         for name, entry in SNAPSHOT['functions'].items():
             if not entry['ready']:
                 continue
@@ -303,7 +359,12 @@ class AuthoringStorageParity(SimpleTestCase):
             return result, events
         for payload in ({'title': 'Updated'}, {'components': []}, {'components': [], 'expectedRevision': 'stale'}):
             with self.subTest(payload=payload):
-                result, events = self.compare(lambda old: scenario(old, payload))
+                result, events = scenario(False, payload)
+                expected, old_events = scenario(True, payload)
+                self.assertEqual(result, expected)
+                # Canonical KSB writes add an outer request transaction; the
+                # existing lock, conflict response and inner savepoint remain.
+                self.assertEqual(events, [('begin', (), {}), *old_events, ('commit', (), {})])
                 stale = 'expectedRevision' in payload
                 self.assertEqual(result[0], 409 if stale else 200)
                 self.assertEqual(any(e[0] == 'components' for e in events), 'components' in payload and not stale)
@@ -314,11 +375,33 @@ class AuthoringStorageParity(SimpleTestCase):
             values = {'ensure_week_template_tables': Mock(), 'delete_rows': recording(events, 'delete', []),
                       'insert_row': recording(events, 'insert', {'id': 'X'})}
             with storage_scope(original, events, values):
-                result = views.save_week_template_components('T', [{'id': 'X', 'title': 'Synthetic', 'settings': {'linkedQuizId': '17'}, 'coachValidationRequired': False}])
+                with ExitStack() as ports:
+                    if not original:
+                        ports.enter_context(patch('django.db.transaction.Atomic.__enter__',
+                                                  side_effect=recording(events, 'begin')))
+                        ports.enter_context(patch('django.db.transaction.Atomic.__exit__',
+                                                  side_effect=lambda *args: events.append(('commit', (), {}))))
+                        ports.enter_context(patch('curriculum_api.catalogue.infrastructure.revision_runtime.lock_record_row',
+                                                  side_effect=recording(events, 'lock')))
+                        for name, value in {
+                            'get_week_template_component_rows': Mock(return_value=[]),
+                            'occupied_template_component_ids': Mock(return_value=set()),
+                            'delete_template_components': recording(events, 'delete-removed'),
+                        }.items():
+                            ports.enter_context(patch('curriculum_api.catalogue.infrastructure.template_composition.' + name, value))
+                    result = views.save_week_template_components('T', [{'id': 'X', 'title': 'Synthetic', 'settings': {'linkedQuizId': '17'}, 'coachValidationRequired': False}])
             return result, events
-        result, events = self.compare(scenario)
-        self.assertEqual([e[0] for e in events], ['delete', 'insert'])
-        payload = events[1][1][1]
+        result, events = scenario(False)
+        expected, old_events = scenario(True)
+        self.assertEqual(expected, [{'id': 'X'}])  # Historical insert RETURNING.
+        self.assertEqual([e[0] for e in events], ['begin', 'lock', 'insert', 'delete-removed', 'commit'])
+        self.assertEqual(events[1][1], (views.WEEK_TEMPLATES_TABLE, 'id = %s', ['T']))
+        self.assertEqual(events[3][1], ('T', []))
+        payload = events[2][1][1]
+        old_payload = copy.deepcopy(old_events[1][1][1])
+        self.assertEqual(old_payload.pop('ksb_mappings'), '[]')
+        self.assertEqual(payload, old_payload)
+        self.assertEqual(result, [payload])  # Current stable authored values.
         self.assertEqual(payload['display_order'], 0)
         self.assertFalse(payload['coach_validation_required'])
 

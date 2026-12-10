@@ -6,12 +6,12 @@ import { fetchAssignedLearnerProgress, type AssignedLearnerProgress, type Learne
  * Each learner's progress is a full My Learning build on the server (tens of
  * seconds for a large programme), and it does not depend on the dialog's status
  * filter, search or page. So results are kept per learner for the life of the
- * dialog, and changing the filter only re-points the queue: the batch already
- * running finishes and is kept instead of being aborted and recomputed from the
- * first learner. Batches stay small and strictly one at a time, so the first rows
- * fill in sooner and the dialog never holds more than one browser connection.
+ * dialog, and changing the filter only re-points the queue: requests already
+ * running finish and are kept instead of being aborted and recomputed from the
+ * first learner. Individual results can finish independently; a bounded pool
+ * avoids both blocking fast learners behind a slow one and flooding the server.
  */
-const BATCH_SIZE = 2;
+const MAX_CONCURRENT = 3;
 
 export type ProgressLoader = ReturnType<typeof createProgressLoader>;
 
@@ -20,39 +20,37 @@ export function createProgressLoader(target: LearnerTarget) {
   const listeners = new Set<() => void>();
   let wanted: string[] = [];
   let controller: AbortController | null = null;
-  let running = false;
+  const pending = new Set<string>();
+  let paused = false;
   let version = 0;
   const emit = () => { version += 1; listeners.forEach(listener => listener()); };
 
-  const pump = async () => {
-    if (running || !controller) return;
-    running = true;
+  const pump = () => {
+    if (paused || !controller) return;
     const own = controller;
-    try {
-      while (!own.signal.aborted) {
-        const batch = wanted.filter(id => !results.has(id)).slice(0, BATCH_SIZE);
-        if (!batch.length) break;
+    while (pending.size < MAX_CONCURRENT) {
+      const id = wanted.find(id => !results.has(id) && !pending.has(id));
+      if (!id) break;
+      pending.add(id);
+      void (async () => {
         try {
-          const rows = await fetchAssignedLearnerProgress(target, batch, own.signal);
-          if (own.signal.aborted) break;
-          batch.forEach(id => results.set(id, rows[id]));
+          const rows = await fetchAssignedLearnerProgress(target, [id], own.signal);
+          if (own.signal.aborted) return;
+          results.set(id, rows[id]);
         } catch (reason) {
-          if (own.signal.aborted) break;
+          if (own.signal.aborted) return;
           const message = reason instanceof Error ? reason.message : 'Progress is unavailable. Please retry.';
-          batch.forEach(id => results.set(id, { error: message }));
+          results.set(id, { error: message });
           // A whole request failed (backend restarting, proxy 502, timeout):
           // the next one would fail the same way in milliseconds and mark the
           // entire roster unavailable. Pause; "Retry progress" resumes.
-          emit();
-          break;
+          paused = true;
+        } finally {
+          pending.delete(id);
+          if (!own.signal.aborted) emit();
+          pump();
         }
-        emit();
-      }
-    } finally {
-      running = false;
-      // Stopped and restarted while a batch was in flight (React remounts):
-      // carry on with the new controller.
-      if (controller && controller !== own) void pump();
+      })();
     }
   };
 
@@ -61,9 +59,10 @@ export function createProgressLoader(target: LearnerTarget) {
     want(ids: string[]) { wanted = ids; void pump(); },
     get: (id: string) => results.get(id),
     version: () => version,
-    hasErrors: (ids: string[]) => ids.some(id => { const row = results.get(id); return Boolean(row && 'error' in row); }),
+    hasErrors: (ids: string[]) => paused || ids.some(id => { const row = results.get(id); return Boolean(row && 'error' in row); }),
     retryErrors() {
       for (const [id, row] of results) if ('error' in row) results.delete(id);
+      paused = false;
       emit(); void pump();
     },
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },

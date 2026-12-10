@@ -166,12 +166,15 @@ describe('one migrated session check from review details and form', () => {
     expect(api.generic).not.toHaveBeenCalled();
   });
 
-  it.each(['completed', 'awaiting-signature'])('shows stored results only for %s reviews', async status => {
+  it.each(['completed', 'awaiting-signature'])('keeps answers read-only while allowing an explicit resource refresh for %s reviews', async status => {
     arrange('aptem_mcm', 'Monthly Coaching Meeting', status);
     mount();
     await screen.findByRole('region', { name: 'Meeting Intelligence' });
-    expect(screen.queryByRole('button', { name: 'Check Session' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Review answers and signatures are read-only/)).toBeVisible();
     await waitFor(() => expect(api.intelligence).toHaveBeenCalledOnce());
+    expect(api.intelligence).toHaveBeenLastCalledWith(id, expect.any(AbortSignal), { refresh: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Check Session' }));
+    await waitFor(() => expect(api.intelligence).toHaveBeenLastCalledWith(id, undefined, { refresh: true }));
     expect(api.generic).not.toHaveBeenCalled();
   });
 

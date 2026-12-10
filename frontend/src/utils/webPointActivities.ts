@@ -5,6 +5,7 @@ import type { JourneyComponent } from './learnerJourney';
 export function webPointGroups<T extends JourneyComponent>(
   components: readonly T[], plan: WebPointPlan | null,
   identity: (component: T) => string | undefined = component => component.componentId,
+  includeEmpty = false,
 ): { point: WebPoint | null; components: T[] }[] {
   const assigned = new Set<T>();
   const groups: { point: WebPoint | null; components: T[] }[] = [];
@@ -14,7 +15,7 @@ export function webPointGroups<T extends JourneyComponent>(
       const members = components.filter(component => !assigned.has(component)
         && component.weekId === weekId && component.moduleId === week.moduleId
         && ids.has(identity(component) || ''));
-      if (!members.length) continue;
+      if (!members.length && !includeEmpty) continue;
       members.forEach(component => assigned.add(component));
       groups.push({ point, components: members });
     }

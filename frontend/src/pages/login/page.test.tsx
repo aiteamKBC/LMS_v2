@@ -157,14 +157,14 @@ it.each(['/workspace/learner', '/coach/caseload'])('opens monitoring after email
 
 it.each([
   [false, false], [false, true], [true, false], [true, true],
-])('opens Student Home despite a remembered Dashboard (existing session: %s, imported: %s)', async (existingSession, hasLegacyRecord) => {
+])('opens the learning view chooser despite a remembered Dashboard (existing session: %s, imported: %s)', async (existingSession, hasLegacyRecord) => {
   const account = { role: 'learner' as const, subjectId: 42, hasLegacyRecord, accessHome: '/workspace/learner' };
   if (existingSession) authState.account = account;
   else login.mockResolvedValue(account);
   render(<MemoryRouter initialEntries={[{ pathname: '/login', state: { from: '/workspace/learner' } }]}><Routes>
     <Route path="/login" element={<LoginPage />} />
     <Route path="/old-otjh" element={<h1>Transition portal</h1>} />
-    <Route path="/learner/home" element={<h1>Student Home destination</h1>} />
+    <Route path="/learning-view" element={<h1>Learning view destination</h1>} />
     <Route path="/workspace/learner" element={<h1>LMS destination</h1>} />
   </Routes></MemoryRouter>);
   if (!existingSession) {
@@ -172,7 +172,7 @@ it.each([
     autofill(screen.getByLabelText('Password', { exact: true }) as HTMLInputElement, ' Example password 7! ');
     fireEvent.click(screen.getByRole('button', { name: 'Sign in to Workspace' }));
   }
-  expect(await screen.findByRole('heading', { name: 'Student Home destination' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'Learning view destination' })).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'LMS destination' })).not.toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'Transition portal' })).not.toBeInTheDocument();
   if (existingSession) expect(login).not.toHaveBeenCalled();

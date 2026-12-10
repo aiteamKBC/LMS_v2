@@ -17,10 +17,9 @@ class SharedTeamsOwnerTests(unittest.TestCase):
             'clean_str': lambda value: str(value or '').strip(),
             'authoring_fetch_all': self.fetch,
         }
-        tree = ast.parse((Path(__file__).parents[2] / 'views.py').read_text(encoding='utf-8-sig'))
-        node = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'teams_module_owner_id')
-        exec(compile(ast.Module(body=[node], type_ignores=[]), 'teams-owner-function', 'exec'), namespace)
-        self.owner = namespace['teams_module_owner_id']
+        from functools import partial
+        from curriculum_api.meetings.infrastructure.session_reads import teams_module_owner_id
+        self.owner = partial(teams_module_owner_id, **namespace)
 
     def test_shared_alias_resolves_to_source_without_copying_or_moving_identity(self):
         self.assertEqual(self.owner('ALIAS'), 'SOURCE')
@@ -37,12 +36,10 @@ class SharedTeamsOwnerTests(unittest.TestCase):
 
 class SharedTeamsProjectionTests(unittest.TestCase):
     def setUp(self):
-        tree = ast.parse((Path(__file__).parents[2] / 'views.py').read_text(encoding='utf-8-sig'))
-        wanted = {
-            node.name: node for node in tree.body
-            if isinstance(node, ast.FunctionDef)
-            and node.name in {'strip_shared_teams_delivery_settings', 'apply_shared_teams_settings_to_weeks'}
-        }
+        from functools import partial
+        from curriculum_api.meetings.domain.module_delivery import strip_shared_teams_delivery_settings
+        from curriculum_api.meetings.application.shared_delivery import apply_shared_teams_settings_to_weeks
+        from curriculum_api.teams_external_calendar import manual_link_settings
         namespace = {
             '__name__': 'curriculum_api.views',
             '__package__': 'curriculum_api',
@@ -59,9 +56,10 @@ class SharedTeamsProjectionTests(unittest.TestCase):
                 'sessionDate': '2026-12-30', 'sessionTime': '12:00', 'durationMinutes': 120,
             }],
         }
-        exec(compile(ast.Module(body=[wanted['strip_shared_teams_delivery_settings'], wanted['apply_shared_teams_settings_to_weeks']], type_ignores=[]), 'shared-teams-projection', 'exec'), namespace)
-        self.strip = namespace['strip_shared_teams_delivery_settings']
-        self.apply = namespace['apply_shared_teams_settings_to_weeks']
+        ports = {key: value for key, value in namespace.items() if not key.startswith('__')}
+        self.strip = partial(strip_shared_teams_delivery_settings,
+                             **{key: ports[key] for key in ('SHARED_TEAMS_DELIVERY_SETTING_KEYS', 'clean_str')})
+        self.apply = partial(apply_shared_teams_settings_to_weeks, **ports, manual_link_settings=manual_link_settings)
 
     def test_alias_reads_source_links_but_keeps_its_own_authoring_settings(self):
         weeks = [{'components': [{

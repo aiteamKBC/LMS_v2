@@ -4,7 +4,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { feedbackApi, type FeedbackDashboardReport, type FeedbackResponse } from '@/api/feedback';
+import { feedbackApi, type FeedbackClassificationReport, type FeedbackResponse } from '@/api/feedback';
 import type { HeaderNotification } from '@/components/feature/Header';
 import { CurriculumQualityHub as QualityAssurancePage } from '@/pages/curriculum/hubs/page';
 
@@ -16,11 +16,11 @@ vi.mock('@/components/feature/Header', () => ({ Header: ({ notifications, onNoti
   notifications: HeaderNotification[]; onNotificationClick: (notification: HeaderNotification) => void;
 }) => <nav aria-label="Notification bell">{notifications.map(notification => <button key={notification.id} type="button" onClick={() => onNotificationClick(notification)}>{notification.title}</button>)}</nav> }));
 
-const report = { analytics: { insights: { classification: { responses: [{
+const report: FeedbackClassificationReport = { total: 1, positive: 0, neutral: 0, negative: 1, unscored: 0, byType: [], trend: [], responses: [{
   responseId: 14, formId: 3, formTitle: 'Synthetic feedback', formType: 'post_lecture', version: 1,
   respondent: 'Anonymous learner', score: 20, classification: 'negative', scoredQuestions: 1,
   submittedAt: '2026-11-17T10:00:00Z', contextTitle: 'Synthetic session', groupName: 'Synthetic group',
-}] } } } as FeedbackDashboardReport };
+}] };
 const response: FeedbackResponse = {
   id: 14, formId: 3, formTitle: 'Synthetic feedback', templateKey: 'synthetic', learnerId: null,
   formType: 'post_lecture', deliveryId: 1, sessionTitle: 'Synthetic session', sessionStartsAt: null,
@@ -31,7 +31,7 @@ const response: FeedbackResponse = {
 
 beforeEach(() => {
   session.account = { id: 1 };
-  vi.spyOn(feedbackApi, 'insightsDashboard').mockResolvedValue(report);
+  vi.spyOn(feedbackApi, 'scoreClassifications').mockResolvedValue(report);
   vi.spyOn(feedbackApi, 'response').mockResolvedValue({ response });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -51,15 +51,15 @@ describe('Quality dashboard live notification wiring', () => {
     expect(await screen.findByRole('textbox', { name: 'What needs improvement?' })).toHaveValue('Synthetic answer from the server.');
     expect(feedbackApi.response).toHaveBeenCalledTimes(2);
     await userEvent.click(screen.getByRole('button', { name: 'Close Feedback response' }));
-    vi.mocked(feedbackApi.insightsDashboard).mockResolvedValue({ analytics: { insights: { classification: { responses: [] } } } as FeedbackDashboardReport });
+    vi.mocked(feedbackApi.scoreClassifications).mockResolvedValue({ ...report, responses: [], total: 0, negative: 0 });
     await userEvent.click(card.getByRole('button', { name: 'Refresh alerts' }));
     await card.findByText('No quality alerts need your attention.');
     expect(bell.queryByRole('button')).not.toBeInTheDocument();
-    expect(feedbackApi.insightsDashboard).toHaveBeenLastCalledWith({ classification: 'negative' });
+    expect(feedbackApi.scoreClassifications).toHaveBeenLastCalledWith({ classification: 'negative' }, expect.any(AbortSignal));
   });
 
   it('does not show demo notifications when the server rejects a read', async () => {
-    vi.mocked(feedbackApi.insightsDashboard).mockRejectedValue(new Error('Not authorised to read feedback'));
+    vi.mocked(feedbackApi.scoreClassifications).mockRejectedValue(new Error('Not authorised to read feedback'));
     render(<MemoryRouter initialEntries={['/curriculum/quality?view=overview']}><QualityAssurancePage /></MemoryRouter>);
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Not authorised to read feedback'));
     expect(screen.getByText('Unavailable')).toBeInTheDocument();

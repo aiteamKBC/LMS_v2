@@ -63,7 +63,7 @@ export function calendarErrorLabel(code: string) {
   return labels[code] ?? 'Calendar unavailable. Retry to check again.';
 }
 
-export type MeetingFilter = 'ready' | 'attention' | 'ended' | 'upcoming' | 'in-progress' | 'cancelled' | 'all';
+export type MeetingFilter = 'ready' | 'recordings' | 'attention' | 'ended' | 'upcoming' | 'in-progress' | 'cancelled' | 'all';
 export type MatchFilter = 'all' | 'matched' | 'review';
 const dateFormatters = new Map<string, Intl.DateTimeFormat>();
 export function meetingDate(startsAt: string, timeZone: string) {
@@ -89,6 +89,7 @@ export function hasPlayableRecording(meeting: CoachingMeeting, now: number): boo
 export function filterMeetings(meetings: CoachingMeeting[], phase: MeetingFilter, match: MatchFilter, family: string, now: number) {
   return meetings.filter(row => (phase === 'all'
     || (phase === 'ready' ? meetingPhase(row, now) === 'ended' || hasPlayableRecording(row, now)
+      : phase === 'recordings' ? hasPlayableRecording(row, now)
       : phase === 'attention' ? meetingPhase(row, now) !== 'cancelled' && (row.match !== 'matched' || (meetingPhase(row, now) === 'ended' && !row.media.readyCount))
         : phase === 'cancelled' ? meetingPhase(row, now) === 'cancelled' || Boolean(row.cancellationSources?.length) : meetingPhase(row, now) === phase))
     && (match === 'all' || (match === 'matched' ? row.match === 'matched' : row.match !== 'matched'))

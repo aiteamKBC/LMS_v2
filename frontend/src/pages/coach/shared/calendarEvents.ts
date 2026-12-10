@@ -289,7 +289,7 @@ export interface MigratedSummaryBinding {
   suggestionText?: string;
   answerPresent?: boolean;
   answer?: unknown;
-  suggestionSource?: 'teams' | 'uploaded_transcript';
+  suggestionSource?: 'teams' | 'uploaded_transcript' | 'quality_transcript';
   generatedAt?: string;
   generationStatus?: 'ready' | 'failed' | 'unavailable';
   generationAttemptedAt?: string | null;
@@ -344,12 +344,19 @@ export interface CoachMeetingArtifactsResponse {
 async function readJsonResponse<T>(response: Response): Promise<T> {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const message = typeof data.detail === 'string'
+    // `coach_error` returns a machine code in `error` and the human-readable
+    // reason in `message`. Reading `message` first keeps a booking conflict
+    // from surfacing as the bare code `learner_schedule_conflict`.
+    const message = typeof data.detail === 'string' && data.detail.trim()
       ? data.detail
-      : typeof data.error === 'string'
-        ? data.error
-        : `Request failed with ${response.status}`;
-    throw new Error(message);
+      : typeof data.message === 'string' && data.message.trim()
+        ? data.message
+        : typeof data.error === 'string' && data.error.trim()
+          ? data.error
+          : `Request failed with ${response.status}`;
+    const error = new Error(message) as Error & { status?: number };
+    error.status = response.status;
+    throw error;
   }
   return data as T;
 }
@@ -368,7 +375,7 @@ async function sha256Hex(value: string) {
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
-export async function calendarBookingIdempotencyKey(input: CoachCalendarBookingInput) {
+export async function calendarBookingIdempotencyKey(input: CoachCalendarBookingInput, bookingIntentId?: string) {
   const fingerprint = JSON.stringify({
     learnerId: String(input.learnerId),
     sessionType: input.sessionType.trim().toLowerCase(),
@@ -378,15 +385,15 @@ export async function calendarBookingIdempotencyKey(input: CoachCalendarBookingI
     notes: input.notes.trim(),
     absenceReportId: input.absenceReportId || '',
   });
-  return `coach-book:${await sha256Hex(fingerprint)}`;
+  return `coach-book:${await sha256Hex(fingerprint)}${bookingIntentId ? `:${bookingIntentId}` : ''}`;
 }
 
-export async function bookCoachCalendarEvent(input: CoachCalendarBookingInput) {
+export async function bookCoachCalendarEvent(input: CoachCalendarBookingInput, bookingIntentId?: string) {
   const response = await coachFetch(BOOK_ENDPOINT, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'Idempotency-Key': await calendarBookingIdempotencyKey(input),
+      'Idempotency-Key': await calendarBookingIdempotencyKey(input, bookingIntentId),
     },
     body: JSON.stringify(input),
   });

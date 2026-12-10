@@ -44,7 +44,7 @@ import curriculum_api.review_management.domain.template_rules as review_domain_t
 import curriculum_api.review_management.infrastructure.template_rows as review_infrastructure_template_rows
 import curriculum_api.review_management.infrastructure.template_schema as review_infrastructure_template_schema
 from ... import views as curriculum_views
-from ...next_review_booking_question import PR_SECTIONS, QUESTION, SEMANTIC_KEY
+from ...review_management.domain.next_review_booking_question import PR_SECTIONS, QUESTION, SEMANTIC_KEY, _reason_field
 
 
 def _agreement_field(field_id, title):
@@ -186,10 +186,10 @@ MCM_SECTIONS = [
         "title": "Confirm Next Meeting & Close (5 minutes)",
         "estimatedMinutes": 5,
         "fields": [
-            {**_yes_no_field(QUESTION), "configuration": {
+            {**_yes_no_field(QUESTION), "fieldType": "boolean_case_block", "configuration": {
                 "semanticKey": SEMANTIC_KEY, "respondentRoles": ["participant"],
-            }},
-            _date_field("The date for the next coaching session is"),
+            }, "yesFields": [_date_field("The date for the next coaching session is")],
+               "noFields": [_reason_field()]},
         ],
     },
     {

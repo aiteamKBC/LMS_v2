@@ -1,3 +1,4 @@
+import { accountReadingStorageKey } from './useReadingPreferences';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JourneyComponent } from '@/utils/learnerJourney';
@@ -79,7 +80,7 @@ describe('Reading content for learners', () => {
 
   it('sanitises a saved highlighted copy as well', () => {
     const sourceHtml = '<p>Source</p>';
-    localStorage.setItem('kbc-reading:C1:document', JSON.stringify({ sourceHtml, html: '<p><mark data-learner-highlight="true">Source</mark></p><img src="x" onerror="window.__fired()">' }));
+    localStorage.setItem(accountReadingStorageKey(501, 'C1', 'document'), JSON.stringify({ sourceHtml, html: '<p><mark data-learner-highlight="true">Source</mark></p><img src="x" onerror="window.__fired()">' }));
     body({ type: 'reading', contentHtml: sourceHtml }, 'reading');
     const content = document.querySelector('[data-reading-text]') as HTMLElement;
     expect(content.querySelector('[onerror]')).toBeNull();
@@ -147,3 +148,8 @@ describe('Preview as learner mapping', () => {
     expect(reading.contentHtml).toBe('<p>Body</p>');
   });
 });
+
+vi.mock('@/hooks/useAuth.helpers', async importOriginal => ({
+  ...await importOriginal<typeof import('@/hooks/useAuth.helpers')>(),
+  AuthContext: (await import('react')).createContext({ auth: { account: { id: 501, role: 'learner', subjectType: 'learner', subjectId: 42 } } }),
+}));

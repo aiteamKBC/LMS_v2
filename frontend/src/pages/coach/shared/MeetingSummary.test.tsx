@@ -2,11 +2,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { CoachMeetingArtifactsPanel } from './CoachMeetingArtifactsPanel';
 import { MigratedSummaryActions } from './MigratedSummaryActions';
-import { fetchMigratedReviewIntelligence, uploadMigratedSummaryTranscript } from '@/api/reviewInstances';
+import { fetchMigratedReviewIntelligence, generateMigratedTeamsSummary, uploadMigratedSummaryTranscript } from '@/api/reviewInstances';
 import type { CoachMeetingSummaryPayload } from './calendarEvents';
 
 vi.mock('@/api/reviewInstances', () => ({
-  fetchMigratedReviewIntelligence: vi.fn(), uploadMigratedSummaryTranscript: vi.fn(),
+  fetchMigratedReviewIntelligence: vi.fn(), generateMigratedTeamsSummary: vi.fn(), uploadMigratedSummaryTranscript: vi.fn(),
 }));
 
 const summary: CoachMeetingSummaryPayload = {
@@ -21,6 +21,21 @@ const summary: CoachMeetingSummaryPayload = {
 };
 
 describe('review summary sections', () => {
+  it('the PR form generates directly from its linked meeting without requiring a local booking or a picker', async () => {
+    const result = { artifacts: [], summaryBinding: { fieldKey: 'summary', generationStatus: 'ready' as const } };
+    vi.mocked(generateMigratedTeamsSummary).mockResolvedValue(result);
+    const onResult = vi.fn();
+    render(<MigratedSummaryActions instanceId="imported-review:synthetic" binding={{ fieldKey: 'summary' }} editable
+      automaticTeamsSource teamsAvailable={false} answerVersion="v1" reviewRevision={2} busy={false}
+      reviewAnswers={{ action: 'Current draft' }} onResult={onResult} onBusyChange={vi.fn()}
+      onGenerationBusyChange={vi.fn()} onApplySuggestion={vi.fn()} />);
+    expect(generateMigratedTeamsSummary).not.toHaveBeenCalled();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Generate from Teams' }));
+    await waitFor(() => expect(onResult).toHaveBeenCalledWith(result));
+    expect(generateMigratedTeamsSummary).toHaveBeenCalledWith('imported-review:synthetic', 'v1', 2, { action: 'Current draft' });
+  });
+
   it('displays proposed status and retains all new sections through coach editing and saving', async () => {
     const fetchArtifacts = vi.fn().mockResolvedValue({ artifacts: [], meetingSummary: { summary, status: 'ready' } });
     const saveSummary = vi.fn().mockResolvedValue({ meetingSummary: { summary, status: 'edited' } });

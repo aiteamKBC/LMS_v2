@@ -11,7 +11,7 @@ class Command(BaseCommand):
         parser.add_argument('--expected-project',required=True)
         parser.add_argument('--expected-branch',required=True)
         parser.add_argument('--apply',action='store_true')
-        parser.add_argument('--schema-version',type=int,choices=(1,2,3,4,5),default=5)
+        parser.add_argument('--schema-version',type=int,choices=(1,2,3,4,5,6),default=6)
 
     def handle(self,*args,**options):
         try:

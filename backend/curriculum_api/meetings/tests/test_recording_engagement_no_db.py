@@ -7,7 +7,7 @@ from django.test import RequestFactory
 from types import SimpleNamespace
 from login import permissions
 
-from curriculum_api import recording_engagement as insights
+from curriculum_api.meetings.infrastructure import recording_engagement as insights
 from curriculum_api import session_results
 
 

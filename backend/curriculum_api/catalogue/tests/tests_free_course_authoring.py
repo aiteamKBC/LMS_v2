@@ -11,11 +11,11 @@ from django.test import RequestFactory, override_settings
 from django.urls import resolve
 
 from curriculum_api.catalogue.api import free_course_authoring as api
-from curriculum_api import module_collaboration as collaboration
+from curriculum_api.catalogue.api import module_collaboration as collaboration
 from curriculum_api import views as v
 from curriculum_api.catalogue.infrastructure.free_course_storage_schema import provision
-from curriculum_api.module_collaboration_state import CoordinationUnavailable, field_key
-from curriculum_api.module_collaboration_store import MemoryRoomStore
+from curriculum_api.catalogue.domain.module_collaboration_state import CoordinationUnavailable, field_key
+from curriculum_api.catalogue.infrastructure.module_collaboration_store import MemoryRoomStore
 from curriculum_api.tests import CurriculumPersistenceTransactionHarness
 
 

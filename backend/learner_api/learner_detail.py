@@ -1640,11 +1640,39 @@ def _plan_owned_placements(assigned_modules):
             plan_weeks)
 
 
+def _quiz_component_ksbs(cursor, component_ids):
+    """Batch the same active mappings formerly aggregated once per component.
+
+    Use the unchanged normalizer and code/id order: uppercase duplicate codes
+    keep their original first mapping, weight and classification. Components
+    without an active mapping still enter the existing normalized fallback.
+    """
+    cursor.execute(
+        "SELECT mapping.component_id, standard_ksb.ksb_code, standard_ksb.ksb_description, "
+        "mapping.classification, mapping.weight, mapping.weight_class "
+        "FROM curriculum.ksb_component_mappings mapping "
+        + standard_ksb_join_sql('mapping', 'standard_ksb') + " "
+        "WHERE mapping.component_id=ANY(%s) AND mapping.status='active' "
+        "AND nullif(btrim(standard_ksb.ksb_code),'') IS NOT NULL "
+        "ORDER BY mapping.component_id, standard_ksb.ksb_code, mapping.id",
+        [component_ids],
+    )
+    grouped = {}
+    for component_id, code, description, classification, weight, weight_class in cursor.fetchall():
+        grouped.setdefault(component_id, []).append({
+            'code': code, 'description': description, 'classification': classification,
+            'weight': weight, 'weightClass': weight_class,
+        })
+    normalized = {component_id: _component_ksb_items(items) for component_id, items in grouped.items()}
+    return {component_id: items for component_id, items in normalized.items() if items}
+
+
 def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, compact=False,
                          live_session_ids=True, expected_otjh=False, strict=False, week_ids=None, identities_only=False,
                          resolved_metadata=None, routing_only=False, compact_content=False, catalogue_facts=False,
                          schedule_metadata=False, monthly_content=False,
-                         selected_component_ids=None, plan_owned_only=False, batch_modules=False, include_presentation=True):
+                         selected_component_ids=None, plan_owned_only=False, batch_modules=False, include_presentation=True,
+                         batch_ksb_mappings=False, quiz_otjh_values=None):
     """Rebuild the module -> week -> component tree LIVE from the master
     authoring tables (curriculum.modules/weeks/components) so coach edits in the
     Module Builder show up immediately for already-enrolled learners.
@@ -1745,6 +1773,19 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                 "'lessonContent','speakerNotes','readingContent','transcript'"
                 if compact else "'lessonContent','speakerNotes'"
             )
+            full_quiz_settings = batch_ksb_mappings and compact and not (
+                identities_only or week_ids is not None or compact_content or monthly_content)
+            if full_quiz_settings:
+                # These internal keys were overwritten by the SQL fallbacks;
+                # never trust an authored value in their place.
+                omitted_settings += ",'_pointLegacySettings','_audioAlternativeLegacy'"
+                # These authoring fields are not emitted or used by this
+                # compact component projection. In particular its response
+                # carries resourceUrl/fileName, not the intermediate files list.
+                omitted_settings += (
+                    ",'componentFiles','shortDescription','completionRule',"
+                    "'learningBrief','contentStatus','listeningFocus'"
+                )
             settings_sql = (
                 "CASE WHEN jsonb_typeof(settings_json::jsonb) = 'object' "
                 f"THEN settings_json::jsonb - ARRAY[{omitted_settings}] "
@@ -1894,9 +1935,13 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
             # Material/week readers keep display metadata. Catalogue counts
             # explicitly opt out so legacy lesson bodies are not transferred
             # merely to decode a point label or an alternative audio URL.
-            if include_presentation and not monthly_content:
+            # The quiz projection retains the complete legacySettings value.
+            # The canonical Python readers already resolve its Point/audio
+            # fallbacks. Re-appending copies can triple large imported bodies;
+            # narrow projections still need the SQL-carried fallback fields.
+            if include_presentation and not monthly_content and not full_quiz_settings:
                 settings_sql = f"({settings_sql}) || {POINT_SETTINGS_SQL} || {AUDIO_ALTERNATIVE_SETTINGS_SQL}"
-            if not monthly_content:
+            if not monthly_content and not full_quiz_settings:
                 settings_sql = f"({settings_sql}) || {LINKED_RECORDING_SETTINGS_SQL}"
             if identities_only and catalogue_facts and not include_presentation:
                 # Missing optional values are read with .get below. Avoid
@@ -1909,7 +1954,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                               "false AS reflection_required, NULL AS \"Reflection_Question\", false AS tutor_validation_required") if identities_only else (
                               "live_sessions_link, display_order, NULL AS ksb_mappings, "
                               "reflection_required, \"Reflection_Question\", tutor_validation_required") if monthly_content else (
-                              f"live_sessions_link, display_order, {component_ksb_mappings_sql('components')} AS ksb_mappings, "
+                              f"live_sessions_link, display_order, {'NULL' if batch_ksb_mappings else component_ksb_mappings_sql('components')} AS ksb_mappings, "
                               "reflection_required, \"Reflection_Question\", tutor_validation_required")
             schedule_column = ''
             if (catalogue_facts or schedule_metadata) and resolved_metadata is not None and 'schedule_components' in resolved_metadata:
@@ -1979,6 +2024,11 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                         for module_batch in module_batches:
                             cur.execute(statement, [module_batch, *([week_ids] if week_ids is not None else [])])
                             master_components.extend(cur.fetchall())
+            if quiz_otjh_values is not None:
+                # Same physical column as _otjh_by_component_id, from rows
+                # already selected and authorized in this request.
+                quiz_otjh_values.update({row[0]: float(row[13]) if row[13] is not None else None
+                                         for row in master_components})
             if batch_modules and not plan_owned_only:
                 module_order = {mid: index for index, mid in enumerate(module_ids)}
                 master_components.sort(key=lambda row: module_order[row[2]])
@@ -2208,6 +2258,9 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                 if items:
                     ksbs_by_component[comp_id] = items
 
+            if batch_ksb_mappings and component_ids:
+                ksbs_by_component.update(_quiz_component_ksbs(cur, component_ids))
+
             # Only inline mappings take precedence over normalized rows. Keep
             # this set fixed so appending the first row does not hide the rest.
             inline_ksb_component_ids = set(ksbs_by_component)
@@ -2216,7 +2269,9 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
             # no longer picks KSBs by hand on completion — these are applied
             # automatically (see components.py), so the UI shows what will be
             # credited rather than asking.
-            if component_ids and not routing_only:
+            fallback_component_ids = ([cid for cid in component_ids if cid not in inline_ksb_component_ids]
+                                      if batch_ksb_mappings else component_ids)
+            if fallback_component_ids and not routing_only:
                 # Cached per module: the mappings of every visible component of
                 # the module, which is a superset of component_ids (those passed
                 # the same module and visibility predicates). Filtering to
@@ -2266,7 +2321,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                         f"AND {visible_child_sql('mapping')} "
                         "AND nullif(btrim(standard_ksb.ksb_code),'') IS NOT NULL "
                         "ORDER BY mapping.component_id, standard_ksb.ksb_code",
-                        [component_ids] if compact_content or plan_owned_only else [module_ids, component_ids],
+                        [fallback_component_ids] if compact_content or plan_owned_only else [module_ids, fallback_component_ids],
                     )
                     mapping_rows = cur.fetchall()
                 for comp_id, code, description, classification, weight, weight_class, *identity in mapping_rows:
@@ -2628,7 +2683,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
     return out_modules, out_weeks, out_components
 
 
-def _annotate_otjh(components):
+def _annotate_otjh(components, *, known_by_id=None):
     """Attach expectedOtjh (hours, float|None) to each component dict. Prefers
     an exact componentId match (structured-plan saves); falls back to title
     matching only for components saved before that format existed. Returns
@@ -2636,7 +2691,14 @@ def _annotate_otjh(components):
     if not components:
         return components, 0.0
 
-    otjh_by_id = _otjh_by_component_id(components)
+    if known_by_id is None:
+        otjh_by_id = _otjh_by_component_id(components)
+    else:
+        otjh_by_id = dict(known_by_id)
+        otjh_by_id.update(_otjh_by_component_id([
+            component for component in components
+            if component.get('componentId') not in known_by_id
+        ]))
     otjh_by_legacy_key = _otjh_by_legacy_title(components)
 
     total = 0.0
@@ -2805,7 +2867,7 @@ def _official_planned_hours(learner_profile, linked_profile_ids, pk):
 
 
 def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_view=False,
-                         activity_component_id=None):
+                         activity_component_id=None, optimize_quiz_read=False, selected_quiz_only=False):
     """The learner's full workspace payload for one already-loaded source row.
 
     Split out of the view so other callers can serve the same shape behind their
@@ -2813,6 +2875,9 @@ def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_vie
     plan, hours and KSBs without reimplementing any of this. Raises DatabaseError;
     callers decide what that means for their response.
     """
+    optimized_quiz_read = bool(quiz_view and read_only and optimize_quiz_read)
+    if selected_quiz_only and not (optimized_quiz_read and activity_component_id):
+        raise ValueError('A selected quiz read requires a read-only assigned component.')
     # Date-based activation has no user action of its own. Re-checking here
     # keeps the learner workspace correct between scheduled daily sweeps.
     if not read_only:
@@ -2820,8 +2885,12 @@ def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_vie
     # Read before resolution: the resolver may link an email-matched profile
     # during this request, which must not count as a verified link.
     linked_profile_ids = _linked_profile_ids(pk)
-    learner_profile = _active_profile_for_source(source, pk, **({'heal': False} if activity_component_id else {}))
-    if (activity_component_id and learner_profile is not None
+    learner_profile = _active_profile_for_source(
+        source,
+        pk,
+        **({'heal': False} if read_only or activity_component_id else {}),
+    )
+    if ((activity_component_id or optimized_quiz_read) and learner_profile is not None
             and len(linked_profile_ids) == 1
             and str(linked_profile_ids[0]) == str(learner_profile.pk)
             and str(learner_profile.enrolment_id) == str(pk)):
@@ -2877,21 +2946,30 @@ def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_vie
     _apply_cohort_schedule(detail, source)
     # Live-resolve titles + membership from the master authoring tables so coach
     # edits in Module Builder reflect here immediately (structured-plan learners).
+    quiz_otjh_values = {} if optimized_quiz_read else None
     detail["modules"], detail["week"], detail["components"] = _resolve_from_master(
         detail["modules"], detail["week"], detail["components"],
         assigned_modules=resolution_assignments,
         **({"compact": True} if compact else {}),
         **({"plan_owned_only": True} if compact else {}),
         **({"batch_modules": True} if quiz_view else {}),
+        **({"batch_ksb_mappings": True, "expected_otjh": True,
+            "quiz_otjh_values": quiz_otjh_values} if optimized_quiz_read else {}),
         **({"strict": True} if activity_component_id else {}),
+        **({"selected_component_ids": [activity_component_id]} if selected_quiz_only else {}),
     )
     detail["components"] = _apply_programme_assignment_template(
         detail["components"], getattr(source, "programme", "")
     )
-    detail["components"], detail["totalExpectedOtjh"] = _annotate_otjh(detail["components"])
-    detail["week"], detail["components"] = _append_week_quizzes(
-        detail["week"], detail["components"], assigned_modules=resolution_assignments,
-    )
+    detail["components"], detail["totalExpectedOtjh"] = _annotate_otjh(
+        detail["components"], **({'known_by_id': quiz_otjh_values} if optimized_quiz_read else {}))
+    if not selected_quiz_only:
+        detail["week"], detail["components"] = _append_week_quizzes(
+            detail["week"], detail["components"], assigned_modules=resolution_assignments,
+        )
+    # The scoped reader requires a physical assigned component. Appending
+    # unrelated identity-less week quizzes cannot change that component's
+    # canonical mapping, and would load other quizzes merely to discard them.
     # Quiz runners need the plan, progress and reflection requirements, not
     # dashboard totals or their persistence on a GET request.
     snapshot = None if quiz_view or activity_component_id else _live_otjh_snapshot(detail, learner_profile)
@@ -2908,7 +2986,10 @@ def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_vie
     # The compact workspace projection only needs historical slots that can
     # contribute to completion. Failed attempts remain in quizAttempts, but a
     # potentially huge curriculum-revision scan cannot change their outcome.
-    retain_quiz_progress(detail, completed_only=compact)
+    if not selected_quiz_only:
+        retain_quiz_progress(detail, completed_only=compact)
+    # Historical attempts remain intact. Only the full workspace needs to
+    # resolve additional retired curriculum slots for its navigation counts.
 
     # The viewer consumes completion counts for this module and navigation
     # identities elsewhere. Do not resolve attendance/recovery for unrelated
@@ -2921,7 +3002,7 @@ def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_vie
     # and every stored progress record remain unchanged.
     from .teams_attendance import annotate_attendance_completion
     manual_context = None
-    if activity_component_id and learner_profile is not None:
+    if (activity_component_id or optimized_quiz_read) and learner_profile is not None:
         from .manual_attendance_completion import read_manual_context
         manual_context = read_manual_context(attendance_components, learner_profile)
     annotated = annotate_attendance_completion(
@@ -2937,7 +3018,7 @@ def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_vie
     from .replacement_learning import annotate_replacement_learning, approved_retained_components
     from . import progress_transfer_store
     transfer_items = None
-    if activity_component_id:
+    if activity_component_id or optimized_quiz_read:
         transfer_items = progress_transfer_store.read_state(pk)['items']
         detail['components'] = annotate_replacement_learning(
             detail['components'], pk, items=transfer_items)
@@ -2956,7 +3037,7 @@ def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_vie
     lecture_credits = read_live_credits(source, components=(
         _activity_module_components(detail['components'], activity_component_id)
         if activity_component_id else detail['components']),
-        **({'manual_context': manual_context} if activity_component_id else {}))
+        **({'manual_context': manual_context} if activity_component_id or optimized_quiz_read else {}))
     lecture_credits = with_learning_requirements(source, lecture_credits)
     detail['components'] = annotate_learning(detail['components'], lecture_credits)
     from .live_session_access import annotate_access
@@ -3040,7 +3121,12 @@ def learner_detail(request, kind, pk):
     try:
         # all_learners, not objects: the default manager is scoped to
         # apprenticeship rows, so a commercial learner would 404 here.
-        source = model.all_learners.get(pk=pk)
+        queryset = model.all_learners
+        if request.GET.get('content') in {'quiz', 'studio-quiz'}:
+            # Canonical assignments are installed before mapping this read.
+            # Deferred values remain available to genuine legacy fallbacks.
+            queryset = queryset.defer('learning_plan', 'training_plan', 'free_courses')
+        source = queryset.get(pk=pk)
     except model.DoesNotExist:
         return _error("Learner not found.", 404)
     except DATABASE_ERRORS as exc:
@@ -3048,6 +3134,20 @@ def learner_detail(request, kind, pk):
             "learner_detail.source", exc, kind, pk, LEARNER_DETAIL_UNAVAILABLE)
 
     try:
+        if request.GET.get('content') == 'studio-quiz':
+            component_id = _s(request.GET.get('component_id'))
+            quiz_id = _s(request.GET.get('quiz_id'))
+            if not component_id or not quiz_id.isdecimal():
+                return _error('An assigned component and quiz identity are required.', 400)
+            from .studio_quiz import read_studio_quiz_requirements
+            with weekly_read_scope(), request_read_scope():
+                detail = read_studio_quiz_requirements(source, pk, component_id, quiz_id)
+                if getattr(getattr(request, 'login_account', None), 'role', None) == 'learner':
+                    from quiz_api.policy import visible_learner_attempts
+                    detail = visible_learner_attempts(detail)
+            response = JsonResponse(detail)
+            response['Cache-Control'] = 'private, no-store'
+            return response
         if request.GET.get("content") == "quiz-list":
             from .learner_quizzes import read_quiz_list
             with measure_projection('learner-quiz-list', kind=kind, learner_id=pk):
@@ -3085,9 +3185,14 @@ def learner_detail(request, kind, pk):
             response = JsonResponse(detail)
             response['Cache-Control'] = 'private, no-store'
             return response
-        options = {"compact": True, "read_only": True} if request.GET.get("content") == "summary" else {}
+        # GET is a projection only. Activation, identity repair, KSB refresh and
+        # OTJH snapshot persistence belong to the explicit progression/repair
+        # services, not to opening a learner page.
+        options = {"read_only": True}
+        if request.GET.get("content") == "summary":
+            options["compact"] = True
         if request.GET.get("content") == "quiz":
-            options = {"compact": True, "read_only": True, "quiz_view": True}
+            options = {"compact": True, "read_only": True, "quiz_view": True, "optimize_quiz_read": True}
         with measure_projection(
             'learner-detail', kind=kind, learner_id=pk,
             section=request.GET.get('content') or 'complete',

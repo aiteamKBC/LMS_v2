@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { LearnerCalendarEvent, LearnerReviewDefinition } from '@/api/learnerCalendar';
 import type { MeetingAttendance } from '@/api/meetingAttendance';
-import { presentReview, reviewOverview, reviewsListHref } from './reviewPresentation';
+import { presentReview, progressReviewDisplayOrder, progressReviewTitle, reviewOverview, reviewTargetDate, reviewsListHref } from './reviewPresentation';
+
+describe("LMS review presentation", () => {
 
 describe('APTEM next review uses lifecycle eligibility, not imported-record presence', () => {
   const dates = ['2026-10-26', '2027-03-30', '2027-06-29', '2027-09-29'];
@@ -210,7 +212,8 @@ describe('review presentation preserves review and booking rules', () => {
   it('offers rescheduling for an active Aptem booking without treating a source date as a booking', () => {
     expect(presentReview(aptem(), undefined, today)).toMatchObject({ booked: true, past: false, canReschedule: true });
     expect(presentReview(aptem({ calendarEventKey: undefined }), undefined, today)).toMatchObject({
-      booked: false, past: false, canReschedule: false, action: 'schedule', label: 'Not scheduled',
+      // Main distinguishes a source appointment from a durable LMS booking.
+      booked: false, past: false, canReschedule: false, action: 'schedule', label: 'Scheduled', sourceScheduled: true,
     });
   });
 
@@ -360,4 +363,81 @@ describe('programme order follows the planned date, not the date a review was co
     const planned = imported('planned', '2027-08-25', '2027-08-25', 5);
     expect(reviewOverview([undated, planned], [], today).all.map(item => item.session.id)).toEqual(['planned', 'undated']);
   });
+});
+});
+
+describe("Aptem presentation", () => {
+
+const review = (overrides: Partial<LearnerCalendarEvent> = {}): LearnerCalendarEvent => ({
+  id: 'imported-review:42', eventKey: 'imported-review:42', title: 'Progress Review 1',
+  source: 'progress-review', type: 'review', sequence: 1, reviewSource: 'aptem', status: 'scheduled',
+  date: '2026-12-16', targetDate: '2026-12-16', scheduledDate: '2026-12-16', scheduledTime: '10:00',
+  durationMinutes: 60, coachName: 'Synthetic Coach', coachEmail: 'coach@example.test',
+  meetingLink: 'https://teams.microsoft.com/meet/example', meetingProvider: 'Microsoft Teams', notes: '',
+  importedReview: { id: '42', aptemReviewId: '42', name: 'Progress Review 1', type: 'Progress Review',
+    reviewerName: 'Synthetic Coach', plannedDate: '2026-12-08', plannedTime: '12:00', targetDate: '2026-11-25', completedDate: null,
+    status: 'scheduled', extractionStatus: 'partial', detailsAvailable: false, sections: [] }, ...overrides,
+});
+
+it('uses the visible Progress Review position when Aptem sequences include other review types', () => {
+  const first = review({ id: 'imported-review:first', targetDate: '2026-09-11', sequence: 1,
+    importedReview: { ...review().importedReview!, targetDate: '2026-09-11' } });
+  const current = review({ id: 'imported-review:current', targetDate: '2027-01-12', sequence: 6 });
+  const later = review({ id: 'imported-review:later', targetDate: '2027-03-09', sequence: 7,
+    importedReview: { ...review().importedReview!, targetDate: '2027-03-09' } });
+  const order = progressReviewDisplayOrder([later, current, first]);
+
+  expect(order.get(current.id)).toBe(2);
+  expect(progressReviewTitle(current, order)).toBe('Progress Review #2');
+  expect(current.sequence).toBe(6);
+  expect(progressReviewTitle({ ...current, reviewSource: 'curriculum', importedReview: undefined,
+    reviewTypeCode: 'progress_review', occurrenceNumber: 6 }, order)).toBe('Progress Review #6');
+});
+
+it('keeps the Aptem target separate from its later appointment when choosing the next review', () => {
+  const scheduled = review({ id: 'imported-review:scheduled', targetDate: '2027-01-12',
+    importedReview: { ...review().importedReview!, plannedDate: '2027-01-12', plannedTime: '14:00' } });
+  const later = review({ id: 'imported-review:later', status: 'not-scheduled', targetDate: '2027-03-09',
+    scheduledDate: null, scheduledTime: null,
+    importedReview: { ...review().importedReview!, status: 'not-scheduled', plannedDate: '2027-03-09',
+      plannedTime: null, targetDate: '2027-03-09' } });
+  const overview = reviewOverview([later, scheduled], [], '2026-12-09');
+
+  expect(reviewTargetDate(scheduled)).toBe('2026-11-25');
+  expect(overview.all.map(item => item.session.id)).toEqual([scheduled.id, later.id]);
+  expect(overview.current?.session.id).toBe(scheduled.id);
+  expect(overview.current?.date).toBe('2027-01-12');
+});
+
+describe('Aptem schedule presentation preserves LMS booking behavior', () => {
+  it.each(['participant', 'employer'] as const)('shows the source appointment without creating a booking for %s', viewer => {
+    const row = review();
+    const before = structuredClone(row);
+    expect(presentReview(row, undefined, '2026-12-08', undefined, viewer)).toMatchObject({
+      label: 'Scheduled', date: '2026-12-08', sourceScheduled: true,
+      booked: false, canReschedule: false, joinUrl: null, action: viewer === 'participant' ? 'schedule' : 'view',
+    });
+    expect(row).toEqual(before);
+  });
+
+  it('keeps a confirmed local appointment ahead of the source date', () => {
+    const row = review({ calendarEventKey: 'calendar:42', scheduledDate: '2026-12-10', scheduledTime: '15:00' });
+    expect(presentReview(row, undefined, '2026-12-08')).toMatchObject({
+      label: 'Scheduled', date: '2026-12-10', sourceScheduled: false, booked: true, canReschedule: true,
+    });
+  });
+
+  it('keeps an unscheduled source as a booking reminder', () => {
+    const row = review({ status: 'not-scheduled', scheduledDate: null,
+      importedReview: { ...review().importedReview!, status: 'not-scheduled', plannedTime: null } });
+    expect(presentReview(row, undefined, '2026-12-08')).toMatchObject({
+      label: 'Not scheduled', sourceScheduled: false, booked: false, action: 'schedule', joinUrl: null,
+    });
+  });
+
+  it.each(['in-progress', 'awaiting-signature', 'completed', 'cancelled'])('does not promote a locally resolved %s review to scheduled', status => {
+    const row = review({ status, effectiveLmsStatus: status });
+    expect(presentReview(row, undefined, '2026-12-08')).toMatchObject({ status, sourceScheduled: false, action: 'view' });
+  });
+});
 });

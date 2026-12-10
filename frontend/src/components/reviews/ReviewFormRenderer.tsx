@@ -40,7 +40,7 @@ interface ReviewFormRendererProps {
   respondentRole?: 'participant' | 'employer';
   /** Show a green indicator when a read-only viewer has saved content. */
   showSavedAnswerStatus?: boolean;
-  /** Required structured planning outside the template fields. */
+  /** Sections with required planning details outside the template fields. */
   incompleteSectionIds?: Set<string>;
   openSectionId: string;
   onOpenSectionChange: (sectionId: string) => void;

@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, FileText, X } from 'lucide-react';
@@ -44,8 +45,8 @@ export default function EvidencePdfDialog({ open, url, kind, filename, busy, err
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-background-200 px-4 py-3 sm:px-6">
         <h2 id={titleId} className="inline-flex items-center gap-2 text-base font-bold"><FileText size={18} />{title}</h2>
         <div className="flex items-center gap-2">
-          <button type="button" onClick={onDownload} disabled={busy || !url} className="inline-flex items-center gap-1.5 rounded-lg bg-primary-600 px-3 py-2 text-xs font-semibold text-white hover:bg-primary-700 disabled:opacity-50"><Download size={14} />Download PDF</button>
-          <button ref={closeButton} type="button" aria-label="Close PDF preview" onClick={onClose} className="rounded-lg p-2 text-foreground-600 hover:bg-background-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"><X size={18} /></button>
+          <RecordingButton variant="primary" type="button" onClick={onDownload} disabled={busy || !url} className="inline-flex items-center gap-1.5 rounded-lg bg-primary-600 px-3 py-2 text-xs font-semibold text-white hover:bg-primary-700 disabled:opacity-50"><Download size={14} />Download PDF</RecordingButton>
+          <RecordingButton variant="icon" ref={closeButton} type="button" aria-label="Close PDF preview" onClick={onClose} className="rounded-lg p-2 text-foreground-600 hover:bg-background-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"><X size={18} /></RecordingButton>
         </div>
       </header>
       <div className="min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5">
@@ -53,7 +54,7 @@ export default function EvidencePdfDialog({ open, url, kind, filename, busy, err
           label={kind === 'transcript' ? 'Transcript PDF preview' : 'AI analysis PDF preview'} /> :
           <div className="flex min-h-[50dvh] flex-col items-center justify-center gap-4 rounded-xl bg-background-50 p-6 text-center">
             {error ? <div role="alert" className="space-y-3 text-sm text-amber-900"><p>{error}</p>
-              <button type="button" onClick={onRetry} className="rounded-lg border border-primary-200 bg-white px-4 py-2 font-semibold text-primary-700">Retry PDF</button></div> :
+              <RecordingButton type="button" onClick={onRetry} className="rounded-lg border border-primary-200 bg-white px-4 py-2 font-semibold text-primary-700">Retry PDF</RecordingButton></div> :
               <><div aria-hidden="true" className="h-8 w-8 animate-spin rounded-full border-2 border-primary-100 border-t-primary-600 motion-reduce:animate-none" />
                 <p role="status" className="text-sm text-foreground-600">Preparing PDF…</p></>}
           </div>}

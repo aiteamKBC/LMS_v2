@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, X } from 'lucide-react';
@@ -67,12 +68,12 @@ export default function FeedbackStatusCell({ responseId, ticket, onSaved }: {
   };
 
   return <>
-    <button ref={triggerRef} type="button" className={styles.statusTrigger} data-status={ticket.status.toLowerCase()}
+    <RecordingButton ref={triggerRef} type="button" className={styles.statusTrigger} data-status={ticket.status.toLowerCase()}
       disabled={ticket.syncPending || ticket.unavailable} aria-label={`Change ticket status for feedback response ${responseId}`}
       aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
       onClick={() => { if (open) close(); else { operation.current = null; setOpen(true); } }}>
       <span className={styles.statusDot} aria-hidden="true" />{ticket.status}<ChevronDown size={12} aria-hidden="true" />
-    </button>
+    </RecordingButton>
     <small>{ticket.publicId}{ticket.syncPending ? ' · Sync pending' : ''}</small>
     {open && createPortal(<div id={id} ref={panelRef} role="dialog" tabIndex={-1}
       aria-label={`Update ticket status for feedback response ${responseId}`} aria-busy={loading || saving}
@@ -80,18 +81,18 @@ export default function FeedbackStatusCell({ responseId, ticket, onSaved }: {
         if (event.key === 'Escape' && !inFlight.current) { event.preventDefault(); event.stopPropagation(); close(); }
       }}>
       <div className={styles.statusHeading}><strong>Update status · {detail?.publicId || ticket.publicId}</strong>
-        <button type="button" disabled={saving} aria-label="Close status options" onClick={close}><X size={15} aria-hidden="true" /></button>
+        <RecordingButton variant="icon" type="button" disabled={saving} aria-label="Close status options" onClick={close}><X size={15} aria-hidden="true" /></RecordingButton>
       </div>
       {loading && <p role="status">Loading ticket status…</p>}
       {error && <p role="alert">{error}</p>}
-      {!loading && detail && <div className={styles.statusChoices}>{statuses.map(status => <button key={status} type="button"
+      {!loading && detail && <div className={styles.statusChoices}>{statuses.map(status => <RecordingButton key={status} type="button"
         aria-pressed={detail.status === status} disabled={saving || detail.syncPending || detail.unavailable}
-        onClick={() => void save(status)}>{status}</button>)}</div>}
+        onClick={() => void save(status)}>{status}</RecordingButton>)}</div>}
       {!loading && !detail && !error && <p>No Quality ticket is linked to this response.</p>}
       {detail?.syncPending && <p>Finish ticket synchronization before changing its status.</p>}
       {detail?.unavailable && <p>{detail.error || 'The Ticketing system copy is unavailable.'}</p>}
       {saving && <p role="status">Saving status…</p>}
-      {error && <button type="button" className={styles.button} disabled={saving || loading} onClick={() => setRetry(value => value + 1)}>Refresh ticket</button>}
+      {error && <RecordingButton type="button" className={styles.button} disabled={saving || loading} onClick={() => setRetry(value => value + 1)}>Refresh ticket</RecordingButton>}
     </div>, document.body)}
   </>;
 }

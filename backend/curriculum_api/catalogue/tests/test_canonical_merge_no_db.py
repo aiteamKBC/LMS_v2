@@ -17,8 +17,8 @@ class CanonicalMergeTests(SimpleTestCase):
             'ksb_mappings', CURRICULUM_SCHEMA='curriculum',
             _TABLE_COLUMNS_CACHE={'curriculum.ksb_component_mappings': {'id', 'standard_ksb_id'}},
             columns_listed=lambda: True, connection=Mock(vendor='postgresql'),
-            defaultdict=None, fetch_all=read, free_course_columns=lambda: {},
-            mark_columns_listed=Mock(), native_only=lambda: False, quote_ident=lambda value: value,
+            defaultdict=None, fetch_all=read,
+            mark_columns_listed=Mock(), quote_ident=lambda value: value,
         )
         self.assertEqual(columns, {'id', 'standard_ksb_id'})
         read.assert_not_called()

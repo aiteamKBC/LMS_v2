@@ -22,7 +22,11 @@ def function(path, name):
 
 
 CHANGED = {'programme_authoring_module_rows', 'programme_authoring_modules',
-           'programme_config_modules', 'enrich_curriculum_modules_with_authoring_details'}
+           'programme_config_modules', 'enrich_curriculum_modules_with_authoring_details',
+           # status/authoringStatus/lastUpdated are the module row's own instead of
+           # 'published' and ''. Executable old/new parity on every other field and
+           # the correction itself: test_module_read_boundary_no_db.
+           'build_modules'}
 
 
 class ModuleReadContracts(unittest.TestCase):

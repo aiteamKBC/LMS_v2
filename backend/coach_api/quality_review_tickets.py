@@ -1,6 +1,6 @@
 """Quality Team tickets owned by saved Quality reviews, never Feedback responses.
 
-A saved coaching review that is completed with at least one Red rating gets
+A saved coaching review that is completed with at least one Red or Amber rating gets
 one durable ticket job (teaching/lecture reviews never do). Historical
 completed reviews can also be backfilled by the explicit management command.
 The job lives with the review so failed Ticketing synchronization is visible
@@ -29,7 +29,7 @@ from learner_api.constants import ACCESS_CURRICULUM
 from login.models import LoginAccount
 from login.permissions import authenticate_request, require_access
 
-from .quality_review_store import ReviewUnavailable, connect
+from .quality_review_store import ReviewConflict, ReviewUnavailable, connect, save_evidence
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,15 @@ COACHING_SQL = "coalesce(r.payload->>'scope','coaching')='coaching'"
 # JSON null or a non-object criteria value never qualifies (and never errors).
 RED_SQL = """EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(r.payload->'form'->'criteria')='object'
     THEN r.payload->'form'->'criteria' ELSE '{}'::jsonb END) AS c(key,value) WHERE c.value->>'rating'='red')"""
-UNAVAILABLE_MESSAGE = 'The Ticketing system copy of this ticket is unavailable. Please retry.'
+CONCERN_SQL = """EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(r.payload->'form'->'criteria')='object'
+    THEN r.payload->'form'->'criteria' ELSE '{}'::jsonb END) AS c(key,value) WHERE c.value->>'rating' IN ('red','amber'))"""
+
+
+# Ticket attachments live with the review's evidence files under their own section.
+TICKET_FILE_SECTION = 'ticket'
+TICKET_FILE_MAX_BYTES = 25 * 1024 * 1024
+WRITE_DENIED = 'Only the assigned staff member or an admin can add notes and attachments to this ticket.'
+UNAVAILABLE_MESSAGE ='The Ticketing system copy of this ticket is unavailable. Please retry.'
 
 
 def _meeting_date(value):
@@ -66,7 +74,7 @@ def _ticket(row):
         'id': str(row['ticket_id']), 'qualityStorage': 'quality_review',
         'qualityReviewId': str(row['review_id']),
         'title': (f'Quality review: {title} · {learner_name}' if learner.get('name') else f'Quality review: {title}')[:200],
-        'description': (f'Completed Quality audit with at least one Red rating requires Quality Team review.\n\n'
+        'description': (f'Completed Quality audit with at least one Red or Amber rating requires Quality Team review.\n\n'
                         f'Quality form: {title}\nLearner: {learner_name}\n'
                         f'Coach: {coach.get("name") or coach.get("email") or "Not recorded"}\n'
                         f'Meeting: {meeting.get("title") or "Not recorded"}\n'
@@ -84,7 +92,7 @@ def _ticket(row):
 def _pending(row):
     return {
         'id': str(row['ticket_id']), 'publicId': '', 'status': 'Pending synchronization',
-        'assignedTo': '', 'assignedAccountId': None, 'notesCount': 0, 'notes': [],
+        'assignedTo': '', 'assignedAccountId': None, 'notesCount': 0, 'notes': [], 'files': [], 'filesCount': 0,
         'lastUpdate': row['updated_at'].isoformat(),
         'version': _hash([str(row['review_id']), row['state'], row['attempts'], row['updated_at']]),
         'syncPending': True, 'automationPending': True, 'automationError': row['error'],
@@ -98,15 +106,39 @@ def _unavailable(row, message=UNAVAILABLE_MESSAGE):
     return {
         'id': str(row['ticket_id']), 'publicId': ticket.get('publicId', '') or '', 'status': 'unavailable',
         'assignedTo': ticket.get('assignedTo', '') or '', 'assignedAccountId': private.get('assignedAccountId'),
-        'notesCount': len(private.get('notes', []) or []), 'notes': [], 'lastUpdate': ticket.get('lastUpdate'),
+        'notesCount': len(private.get('notes', []) or []), 'notes': [], 'files': [],
+        'filesCount': len(private.get('files', []) or []), 'lastUpdate': ticket.get('lastUpdate'),
         'version': _hash([str(row['review_id']), 'unavailable', str(row.get('updated_at'))]),
         'syncPending': False, 'unavailable': True, 'error': message,
     }
 
 
+def _private_list(ticket, key):
+    private = ticket.get(PRIVATE_KEY) if isinstance(ticket.get(PRIVATE_KEY), dict) else {}
+    value = private.get(key)
+    return value if isinstance(value, list) else []
+
+
+def _full(ticket, summary):
+    """Ticket summary plus the staff-only notes and attachments the assignee added."""
+    files = _private_list(ticket, 'files')
+    return {**summary, 'notes': _private_list(ticket, 'notes'), 'files': files, 'filesCount': len(files)}
+
+
+def can_write(actor, assigned_account_id):
+    """Notes and attachments: the assigned staff member, or an admin covering for them."""
+    if actor is None:
+        return False
+    if getattr(actor, 'role', None) == 'admin':
+        return True
+    return assigned_account_id is not None and getattr(actor, 'pk', None) == assigned_account_id
+
+
 def _flags(row, summary):
     """Review facts shown beside the ticket; they never change the ticket."""
-    return {**summary, 'reviewStatus': row.get('review_status'), 'redCleared': row.get('has_red') is False}
+    return {**summary, 'reviewStatus': row.get('review_status'),
+            'redCleared': row.get('has_red') is False,
+            'concernCleared': row.get('has_concern') is False}
 
 
 def _decoded_ticket(row):
@@ -129,7 +161,8 @@ def _decoded_ticket(row):
 def _job(connection, review_id, *, lock=False, skip_locked=False, decode=True):
     row = connection.execute('''SELECT t.review_id,t.ticket_id,t.state,t.attempts,t.error,t.ticket_data,
         t.requested_at,t.updated_at,r.payload,r.status AS review_status,
-        coalesce(r.payload->>'scope','coaching') AS review_scope,''' + RED_SQL + ''' AS has_red
+        coalesce(r.payload->>'scope','coaching') AS review_scope,''' + RED_SQL + ''' AS has_red,
+        ''' + CONCERN_SQL + ''' AS has_concern
         FROM lms_quality.review_ticket t JOIN lms_quality.review r ON r.id=t.review_id
         WHERE t.review_id=%s''' + (' FOR UPDATE OF t' + (' SKIP LOCKED' if skip_locked else '') if lock else ''),
         [review_id]).fetchone()
@@ -327,7 +360,7 @@ def _summaries(rows):
         try:
             if _reconcile(ticket, remote):
                 changed.append((str(row['review_id']), str(row['ticket_id']), ticket['status']))
-            summary = {**_summary(ticket, remote), 'notes': ticket.get(PRIVATE_KEY, {}).get('notes', [])}
+            summary = _full(ticket, _summary(ticket, remote))
         except support.TicketError as error:
             summary = _unavailable(row, str(error))
         result[str(row['review_id'])] = _flags(row, summary)
@@ -340,6 +373,46 @@ def collection(request):
     if request.method != 'GET':
         return JsonResponse({'error': 'Method not allowed.'}, status=405)
     try:
+        if request.GET.get('index') == '1':
+            offset_text = request.GET.get('offset', '0')
+            page_size_text = request.GET.get('pageSize', '100')
+            if not offset_text.isdecimal() or not page_size_text.isdecimal():
+                raise support.TicketError('Choose a valid Quality ticket page.')
+            offset = int(offset_text)
+            page_size = int(page_size_text)
+            if not 0 <= offset <= 100000 or not 1 <= page_size <= 500:
+                raise support.TicketError('Choose a valid Quality ticket page.')
+            with connect() as connection:
+                rows = connection.execute('''SELECT t.review_id,t.ticket_id,t.state,t.attempts,t.error,
+                    t.ticket_data,t.requested_at,t.updated_at,r.status AS review_status,
+                    ''' + RED_SQL + ''' AS has_red,''' + CONCERN_SQL + ''' AS has_concern,
+                    r.payload->'definition'->>'title' AS form_title,
+                    r.payload->'coach'->>'name' AS coach_name,
+                    r.payload->'learner'->>'name' AS learner_name,
+                    r.payload->'meeting'->>'startsAt' AS meeting_starts_at
+                    FROM lms_quality.review_ticket t
+                    JOIN lms_quality.review r ON r.id=t.review_id
+                    WHERE ''' + COACHING_SQL + '''
+                    ORDER BY t.requested_at DESC,t.review_id DESC LIMIT %s OFFSET %s''',
+                    [page_size + 1, offset]).fetchall()
+            page = rows[:page_size]
+            summaries = _summaries(page)
+            listed = []
+            for row in page:
+                review_id = str(row['review_id'])
+                ticket = {key: value for key, value in summaries[review_id].items() if key not in {'notes', 'files'}}
+                listed.append({'reviewId': review_id, 'formTitle': row['form_title'] or 'Quality audit',
+                               'coachName': row['coach_name'] or 'Not recorded',
+                               'learnerName': row['learner_name'] or 'Not recorded',
+                               'meetingStartsAt': row['meeting_starts_at'],
+                               'requestedAt': row['requested_at'].isoformat(),
+                               'ticket': ticket})
+            response = JsonResponse({'tickets': listed,
+                                     'nextOffset': offset + page_size if len(rows) > page_size else None})
+            if any(row['state'] in {'pending', 'failed'} for row in page):
+                _retry_soon()
+            response['Cache-Control'] = 'private, no-store'
+            return response
         values = request.GET.get('reviews', '').split(',')
         if not 1 <= len(values) <= 200:
             raise support.TicketError('Select up to 200 saved Quality reviews.')
@@ -347,7 +420,8 @@ def collection(request):
         # Existing tickets stay visible whatever the review's current status.
         with connect() as connection:
             rows = connection.execute('''SELECT t.review_id,t.ticket_id,t.state,t.attempts,t.error,
-                t.ticket_data,t.requested_at,t.updated_at,r.status AS review_status,''' + RED_SQL + ''' AS has_red
+                t.ticket_data,t.requested_at,t.updated_at,r.status AS review_status,''' + RED_SQL + ''' AS has_red,
+                ''' + CONCERN_SQL + ''' AS has_concern
                 FROM lms_quality.review_ticket t
                 JOIN lms_quality.review r ON r.id=t.review_id
                 WHERE t.review_id=ANY(%s::uuid[]) AND ''' + COACHING_SQL, [ids]).fetchall()
@@ -433,6 +507,8 @@ def _update(review_id, body, actor):
         if row['state'] != 'synced':
             raise support.TicketError('Finish ticket synchronization before updating it.', 409)
         ticket = _validate(row)
+        if action == 'note' and not can_write(actor, ticket.get(PRIVATE_KEY, {}).get('assignedAccountId')):
+            raise support.TicketError(WRITE_DENIED, 403)
         requests = ticket.get(PRIVATE_KEY, {}).get('requests', {})
         portal = _portal_rows([ticket['id']]).get(ticket['id'])
         if not portal:
@@ -443,7 +519,7 @@ def _update(review_id, body, actor):
         if request_id in requests:
             if requests[request_id] != request_hash:
                 raise support.TicketError('This request ID belongs to another action.', 409)
-            return _flags(row, {**current, 'notes': ticket.get(PRIVATE_KEY, {}).get('notes', [])})
+            return _flags(row, _full(ticket, current))
         pending = (portal or {}).get('pending') or {}
         if current['syncPending']:
             if action != 'sync' and (pending.get('requestId') != request_id or pending.get('hash') != request_hash):
@@ -451,10 +527,10 @@ def _update(review_id, body, actor):
             if portal['status'] != pending.get('status'):
                 raise support.TicketError('The Ticketing system status changed. Reconcile the linked ticket.', 409)
             _finish_status(connection, row, ticket, pending)
-            return _flags(row, {**_summary(ticket, portal), 'notes': ticket.get(PRIVATE_KEY, {}).get('notes', [])})
+            return _flags(row, _full(ticket, _summary(ticket, portal)))
         if action == 'sync':
             # Nothing to synchronize: return the current state whatever version the caller held.
-            return _flags(row, {**current, 'notes': ticket.get(PRIVATE_KEY, {}).get('notes', [])})
+            return _flags(row, _full(ticket, current))
         if body['expectedVersion'] != current['version']:
             raise support.TicketError('The ticket changed. Refresh before saving. Your note has been kept.', 409)
         now = datetime.now(timezone.utc).isoformat()
@@ -486,7 +562,7 @@ def _update(review_id, body, actor):
             requests[request_id] = request_hash
             ticket['lastUpdate'] = now
             _save(connection, row, ticket)
-        return _flags(row, {**_summary(ticket, portal), 'notes': ticket.get(PRIVATE_KEY, {}).get('notes', [])})
+        return _flags(row, _full(ticket, _summary(ticket, portal)))
 
 
 @csrf_protect
@@ -495,6 +571,7 @@ def detail(request, review_id):
     if request.method not in {'GET', 'POST'}:
         return JsonResponse({'error': 'Method not allowed.'}, status=405)
     try:
+        actor = authenticate_request(request)
         if request.method == 'GET':
             ticket = _read_detail(review_id)
             assignees = list(LoginAccount.objects.filter(is_active=True, subject_type='staff',
@@ -507,7 +584,9 @@ def detail(request, review_id):
             body = json.loads(request.body)
             if not isinstance(body, dict):
                 raise support.TicketError('Send a JSON object.')
-            payload = {'ticket': _update(review_id, body, authenticate_request(request))}
+            payload = {'ticket': _update(review_id, body, actor)}
+        # Tells the page whether this viewer may add notes and attachments (the server still enforces it).
+        payload['canWrite'] = bool(payload['ticket']) and can_write(actor, payload['ticket'].get('assignedAccountId'))
         response = JsonResponse(payload)
     except support.TicketError as error:
         response = JsonResponse({'error': str(error)}, status=error.status)
@@ -515,5 +594,68 @@ def detail(request, review_id):
         response = JsonResponse({'error': 'Invalid Quality ticket request.'}, status=400)
     except (ReviewUnavailable, DatabaseError):
         response = JsonResponse({'error': 'Quality audit tickets are unavailable. Your changes have been kept; retry to confirm synchronization.'}, status=503)
+    response['Cache-Control'] = 'private, no-store'
+    return response
+
+def _add_file(review_id, upload, actor):
+    """Attach one evidence file to a synced ticket; re-sending the same file is a no-op."""
+    from pathlib import PurePosixPath
+    import re
+    if not upload or not 0 < upload.size <= TICKET_FILE_MAX_BYTES:
+        raise support.TicketError('Choose a file of up to 25 MB.')
+    filename = re.sub(r'[\x00-\x1f\x7f]', '', PurePosixPath(upload.name.replace('\\', '/')).name)[:200] or 'ticket-file'
+    content = upload.read(TICKET_FILE_MAX_BYTES + 1)
+    if len(content) != upload.size:
+        raise support.TicketError('The file could not be read completely. Please retry.')
+    def checked(connection, *, lock):
+        row = _job(connection, str(review_id), lock=lock)
+        if not row or row.get('review_scope', 'coaching') != 'coaching':
+            raise support.TicketError('This Quality review has no ticket.', 404)
+        if row['state'] != 'synced':
+            raise support.TicketError('Finish ticket synchronization before adding attachments.', 409)
+        ticket = _validate(row)
+        if not can_write(actor, ticket.get(PRIVATE_KEY, {}).get('assignedAccountId')):
+            raise support.TicketError(WRITE_DENIED, 403)
+        return row, ticket
+
+    # Check first without a lock, store the file (it locks the review row), then lock the
+    # ticket and check again: never hold the ticket lock while waiting on the review.
+    with connect() as connection:
+        checked(connection, lock=False)
+    try:
+        saved = save_evidence(str(review_id), TICKET_FILE_SECTION, filename, content, 'application/octet-stream')
+    except ReviewConflict as error:
+        raise support.TicketError(str(error), 409) from None
+    with connect(write=True) as connection:
+        row, ticket = checked(connection, lock=True)
+        portal = _portal_rows([ticket['id']]).get(ticket['id'])
+        if not portal:
+            raise support.TicketError(UNAVAILABLE_MESSAGE, 503)
+        files = ticket.setdefault(PRIVATE_KEY, {}).setdefault('files', [])
+        if not any(item.get('id') == saved['id'] for item in files if isinstance(item, dict)):
+            now = datetime.now(timezone.utc).isoformat()
+            files.append(dict(id=saved['id'], filename=saved['filename'], size=saved['size'],
+                              author=actor.display_name or actor.email, createdAt=now))
+            ticket.setdefault('timeline', []).append(dict(event='Attachment added', timestamp=now,
+                detail=f'{actor.display_name or actor.email}: {saved["filename"]}'))
+            ticket['lastUpdate'] = now
+            _save(connection, row, ticket)
+        return _flags(row, _full(ticket, _summary(ticket, portal)))
+
+
+@csrf_protect
+@require_access(ACCESS_CURRICULUM)
+def files(request, review_id):
+    """POST one attachment (multipart field "file") to a Quality ticket."""
+    if request.method != 'POST':
+        return JsonResponse({'error': 'Method not allowed.'}, status=405)
+    try:
+        actor = authenticate_request(request)
+        ticket = _add_file(review_id, request.FILES.get('file'), actor)
+        response = JsonResponse({'ticket': ticket, 'canWrite': True}, status=201)
+    except support.TicketError as error:
+        response = JsonResponse({'error': str(error)}, status=error.status)
+    except (ReviewUnavailable, DatabaseError):
+        response = JsonResponse({'error': 'The attachment could not be saved. Please retry.'}, status=503)
     response['Cache-Control'] = 'private, no-store'
     return response

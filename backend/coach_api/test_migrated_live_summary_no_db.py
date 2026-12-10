@@ -299,6 +299,21 @@ class LiveReviewSummaryTests(SimpleTestCase):
         self.assert_ready_during_call(payload)
         self.graph.assert_not_called()
 
+    def test_opted_in_signed_pr_generates_suggestion_without_changing_answers_or_completing(self):
+        from .progress_review_completion import begin_signing, completion_ready
+        self.overlay.status = self.record.status = 'awaiting-signature'
+        self.definition.update(readOnly=True, instance={'status': 'awaiting-signature'})
+        self.overlay.signature_requirements = {'advisor': True, 'participant': True, 'employer': True}
+        begin_signing(self.overlay)
+        self.published = True
+        status, payload = self.check(generate=True)
+        self.assertEqual(status, 200)
+        self.assertIn('two examples', payload['summaryBinding']['suggestionText'])
+        self.assertEqual(self.overlay.answers, {})
+        self.assertFalse(completion_ready(self.overlay))
+        self.assertEqual(self.overlay.status, 'awaiting-signature')
+        self.assertIsNone(self.overlay.completed_at)
+
     def test_submitted_answers_cannot_be_regenerated(self):
         for stage in ('awaiting-signature', 'completed'):
             with self.subTest(stage=stage):

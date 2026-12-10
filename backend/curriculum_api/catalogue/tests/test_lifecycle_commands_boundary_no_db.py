@@ -11,7 +11,8 @@ from unittest.mock import Mock, patch
 
 from django.db import DatabaseError
 from django.test import SimpleTestCase
-from curriculum_api import views, module_collaboration
+from curriculum_api import views
+from curriculum_api.catalogue.api import module_collaboration
 from curriculum_api.catalogue.application import programme_lifecycle
 from curriculum_api.catalogue.infrastructure import database_reads
 from curriculum_api.catalogue.tests.parity.lifecycle_commands_oracle import SNAPSHOT
@@ -176,8 +177,18 @@ class LifecycleBoundaryParity(SimpleTestCase):
             return result, events
         for force, refuse in ((False, False), (True, False), (False, True)):
             with self.subTest(force=force, refuse=refuse):
-                result, events = self.compare(lambda old: scenario(old, force, refuse))
+                result, events = scenario(False, force, refuse)
+                expected, prior_events = scenario(True, force, refuse)
+                # Dev preserves notification history: the RESTRICT relation,
+                # rather than deleting history, can refuse module removal.
+                if isinstance(expected, dict):
+                    self.assertEqual(expected.pop('tutor_module_notifications'), 1)
+                    prior_events = [event for event in prior_events if not (
+                        event[0] == 'delete' and event[1][0] == 'tutor_module_notifications'
+                        or event[0] == 'storage' and event[1][1] == 'tutor_module_notifications')]
+                self.assertEqual((result, events), (expected, prior_events))
                 deleted = [e[1][0] for e in events if e[0] == 'delete']
+                self.assertNotIn('tutor_module_notifications', deleted)
                 if refuse:
                     self.assertEqual(deleted, [])
                 else:

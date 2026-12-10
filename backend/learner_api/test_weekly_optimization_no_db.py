@@ -252,7 +252,10 @@ class WeeklyCalendarTests(SimpleTestCase):
                   'session_overrides': {'2': {'date': '2026-10-27', 'startTime': '09:00', 'endTime': '10:00', 'durationMinutes': 60}}}
         plan = module_session_plan_for_count(module, 2, holidays=[])
         self.assertEqual([slot['date'] for slot in plan['slots']], ['2026-10-19', '2026-10-27'])
-        self.assertEqual(plan['slots'][0]['holidays'][0]['label'], 'Module closure')
+        # Approved merge policy excludes authored closures from delivery,
+        # while preserving saved input and explicit session overrides.
+        self.assertEqual(plan['slots'][0]['holidays'], [])
+        self.assertEqual(module['session_holidays'][0]['label'], 'Module closure')
         other = module_session_plan_for_count({**module, 'session_holidays': [], 'session_overrides': {}}, 2, holidays=[])
         self.assertEqual([slot['date'] for slot in other['slots']], ['2026-10-19', '2026-10-26'])
         self.assertEqual(other['slots'][0]['holidays'], [])

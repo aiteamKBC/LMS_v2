@@ -57,7 +57,6 @@ from login.permissions import learner_self_or_staff, staff_only
 
 from .constants import DELIVERY_PROGRAMME_STATUS
 from .free_course_selectors import assignment_version, assigned_course_ids, canonical_learner
-from .learner_progression import advance_learner
 from .mappers import ValidationError, _s, get_training_plan, stored_training_plan, training_plan_field
 from .models import EnrolmentUser, LearnerProfile, LearnerTrainingPlanModule
 from .placement_links import placement_ids, placement_payload
@@ -169,7 +168,7 @@ def install_canonical_training_plan_module_ids(source, owner):
     return plan
 
 
-def install_canonical_training_plan_modules(source, profile):
+def install_canonical_training_plan_modules(source, profile, *, module_id=None):
     """Attach a compact normalized plan tree in one read.
 
     Monthly Plan originally used only the module FK list and rebuilt every
@@ -177,6 +176,8 @@ def install_canonical_training_plan_modules(source, profile):
     boundary.  Keep the performance benefit of a single values query while
     retaining the complete canonical ownership chain and saved placement.
     """
+    if module_id is not None and hasattr(source, "_canonical_training_plan"):
+        raise ValueError("A scoped plan requires a fresh projection source.")
     if hasattr(source, "_canonical_training_plan"):
         return source._canonical_training_plan
     source_id = getattr(source, "pk", None) or getattr(source, "id", None)
@@ -189,7 +190,7 @@ def install_canonical_training_plan_modules(source, profile):
         raise ValueError("The learner profile does not own this enrolment source.")
     using = getattr(getattr(profile, "_state", None), "db", None) or "enrolment"
     with connections[using].cursor() as cursor:
-        cursor.execute('''
+        statement = '''
             SELECT plan_module.id,plan_module.curriculum_module_id,module.title,
                    plan_week.id,plan_week.curriculum_week_id,week.title,
                    plan_component.id,plan_component.curriculum_component_id
@@ -206,7 +207,13 @@ def install_canonical_training_plan_modules(source, profile):
             ORDER BY plan_module.position,plan_module.id,
                      plan_week.position,plan_week.id,
                      plan_component.position,plan_component.id
-        ''', [profile_id])
+        '''
+        params = [profile_id]
+        if module_id is not None:
+            statement = statement.replace('WHERE plan_module.learner_id=%s',
+                'WHERE plan_module.learner_id=%s AND plan_module.curriculum_module_id=%s')
+            params.append(module_id)
+        cursor.execute(statement, params)
         rows = cursor.fetchall()
 
     modules = {}
@@ -584,7 +591,7 @@ _LIVE_MODULE_SQL = f"""
     SELECT m.module_catalogue_id, m.title, m.programme_id, {module_placement_names_sql('m')},
            {module_expected_otjh_sql('m')} AS total_otjh,
            (SELECT COUNT(*) FROM curriculum.weeks w WHERE w.module_catalogue_id=m.module_catalogue_id AND {visible_week_sql('w')}) AS weeks_number,
-           m.source_type, m.start_date, m.end_date, m.learner_roster_mode
+           m.source_type, m.sessions_number, m.start_date, m.end_date, m.learner_roster_mode
     FROM curriculum.modules m
     WHERE TRUE
 """
@@ -1053,6 +1060,38 @@ def _canonical_tree_for_modules(module_ids):
     ]
 
 
+def _editor_authorization(request, profile, enrolment_id):
+    account = getattr(request, "login_account", None)
+    role = _s(getattr(account, "role", "")).casefold()
+    if role == "learner":
+        try:
+            owns_source = int(getattr(account, "subject_id", 0)) == int(enrolment_id)
+        except (TypeError, ValueError):
+            owns_source = False
+        if not owns_source:
+            raise TrainingPlanAuthorizationError(
+                "learner_access_denied",
+                "The caller is not authorized to modify this learner's Training Plan.",
+            )
+        return TrainingPlanAuthorization.for_learner(profile.id)
+    if role in {"staff", "admin"}:
+        return TrainingPlanAuthorization.for_staff()
+    raise TrainingPlanAuthorizationError(
+        "authorization_required",
+        "An authenticated learner owner or staff member is required.",
+    )
+
+
+def _in_bulk_columns(model, ids, fields, chunk_size=200):
+    """in_bulk over the Training Plan database, loading only ``fields``, in chunks."""
+    unique_ids = list(dict.fromkeys(ids))
+    rows = {}
+    manager = model._base_manager.using(TRAINING_PLAN_DATABASE)
+    for start in range(0, len(unique_ids), chunk_size):
+        rows.update(manager.only(*fields).in_bulk(unique_ids[start:start + chunk_size]))
+    return rows
+
+
 def _compatibility_projection(canonical_plan):
     """Derive legacy JSON and title summaries from canonical assignments only."""
     module_ids = [row["moduleId"] for row in canonical_plan]
@@ -1066,12 +1105,14 @@ def _compatibility_projection(canonical_plan):
         for component in week.get("components", [])
     ]
     module_payloads = _modules_by_id(module_ids, using=TRAINING_PLAN_DATABASE)
-    weeks = ModuleAuthoringWeek._base_manager.using(
-        TRAINING_PLAN_DATABASE
-    ).in_bulk(week_ids)
-    components = ModuleAuthoringComponent._base_manager.using(
-        TRAINING_PLAN_DATABASE
-    ).in_bulk(component_ids)
+    # Only the columns the projection reads, a page of ids at a time. Loading
+    # whole component rows (their authored content included) for a large plan
+    # in one statement hit the statement timeout, so that learner's legacy
+    # mirror could never be refreshed.
+    weeks = _in_bulk_columns(ModuleAuthoringWeek, week_ids, ("id", "title", "week_number"))
+    components = _in_bulk_columns(
+        ModuleAuthoringComponent, component_ids, ("id", "title", "type", "expected_otjh"),
+    )
     missing = {
         "moduleIds": [value for value in module_ids if value not in module_payloads],
         "weekIds": [value for value in week_ids if value not in weeks],
@@ -1108,28 +1149,6 @@ def _compatibility_projection(canonical_plan):
             "weeks": projected_weeks,
         })
     return projection
-
-
-def _editor_authorization(request, profile, enrolment_id):
-    account = getattr(request, "login_account", None)
-    role = _s(getattr(account, "role", "")).casefold()
-    if role == "learner":
-        try:
-            owns_source = int(getattr(account, "subject_id", 0)) == int(enrolment_id)
-        except (TypeError, ValueError):
-            owns_source = False
-        if not owns_source:
-            raise TrainingPlanAuthorizationError(
-                "learner_access_denied",
-                "The caller is not authorized to modify this learner's Training Plan.",
-            )
-        return TrainingPlanAuthorization.for_learner(profile.id)
-    if role in {"staff", "admin"}:
-        return TrainingPlanAuthorization.for_staff()
-    raise TrainingPlanAuthorizationError(
-        "authorization_required",
-        "An authenticated learner owner or staff member is required.",
-    )
 
 
 def _write_compatibility_projection(learner, projection):
@@ -1189,7 +1208,11 @@ def reconcile_canonical_module_selection(
     reorder=False,
     reason="training-plan-mutation",
 ):
-    """Atomically mutate normalized ownership then derive compatibility JSON."""
+    """Reconcile normalized ownership without writing retired JSON columns.
+
+    The third return value retains the adapter's tuple contract; it is the
+    canonical tree, not a rehydration of historical Curriculum placements.
+    """
     profile = _canonical_profile_for(learner)
     if profile is None:
         raise TrainingPlanConflict(
@@ -1212,13 +1235,12 @@ def reconcile_canonical_module_selection(
             reorder=reorder,
             using=TRAINING_PLAN_DATABASE,
         )
-        projection = _compatibility_projection(result.plan)
-        _write_compatibility_projection(learner, projection)
-        transaction.on_commit(
-            lambda: _invalidate_training_plan_caches(learner, reason=reason),
-            using=TRAINING_PLAN_DATABASE,
-        )
-    return profile, result, projection
+        if result.changed:
+            transaction.on_commit(
+                lambda: _invalidate_training_plan_caches(learner, reason=reason),
+                using=TRAINING_PLAN_DATABASE,
+            )
+    return profile, result, list(result.plan)
 
 
 def _legacy_serialize(learner):
@@ -1408,7 +1430,9 @@ def _serialize(learner, *, canonical_plan, plan_version):
 def learning_plan(request, pk):
     """GET the learner's plan (with preset + pickable modules), or PATCH to save."""
     try:
-        learner = EnrolmentUser.all_learners.get(pk=pk)
+        learner = EnrolmentUser.all_learners.defer(
+            "learning_plan", "training_plan", "modules", "weeks", "components"
+        ).get(pk=pk)
     except EnrolmentUser.DoesNotExist:
         return _error("Learner not found.", 404)
     except DatabaseError as exc:
@@ -1434,7 +1458,7 @@ def canonical_learning_plan(request, pk):
     try:
         learner = EnrolmentUser.all_learners.using(
             TRAINING_PLAN_DATABASE
-        ).get(pk=pk)
+        ).defer("learning_plan", "training_plan", "modules", "weeks", "components").get(pk=pk)
     except EnrolmentUser.DoesNotExist:
         return _error("Learner not found.", 404)
     except DatabaseError:
@@ -1492,10 +1516,9 @@ def canonical_learning_plan(request, pk):
             editor_request.module_ids,
             authorization=authorization,
             expected_version=editor_request.expected_plan_version,
-            reorder=True,
+            reorder=False,
             reason="training-plan-editor",
         )
-        advance_learner(learner)
         response_payload = _serialize(
             learner,
             canonical_plan=result.plan,
@@ -1643,16 +1666,10 @@ def _module_learners_payload(module, learners, canonical_plans):
 
 
 def _picker_learners():
-    """Every learner in enrolment."Created_users", both kinds, by name.
-
-    Whole rows, not ``.only(*_PICKER_FIELDS)``. A save runs advance_learner
-    on each learner it touches, and that reads columns the picker itself
-    never shows -- the delivery dates, the apprenticeship window. On a
-    deferred instance each of those reads is its own query, so narrowing the
-    select traded one wide read for dozens of narrow ones, and left the write
-    depending on which columns a caller happened to list.
-    """
-    return list(EnrolmentUser.all_learners.order_by("username", "id"))
+    """Read both learner kinds without the retired plan projection columns."""
+    return list(EnrolmentUser.all_learners.using(TRAINING_PLAN_DATABASE).defer(
+        "learning_plan", "training_plan", "modules", "weeks", "components"
+    ).order_by("username", "id"))
 
 
 @ensure_csrf_cookie
@@ -1747,7 +1764,6 @@ def canonical_module_learners(request, module_id):
                 reason="module-learner-assignment",
             )
             changed += int(result.changed)
-            advance_learner(learner)
         except (TrainingPlanWriteError, DatabaseError):
             logger.exception(
                 "module_learners: canonical save failed for learner %s", learner.pk
