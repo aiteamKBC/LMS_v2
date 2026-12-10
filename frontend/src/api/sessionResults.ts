@@ -57,7 +57,8 @@ export interface AttendanceCandidate {
   learnerProfileId: number; email: string; name: string;
 }
 export interface SessionFile {
-  id: string; type: 'recording' | 'transcript'; state: 'pending' | 'ready' | 'failed';
+  id: string; type: 'recording' | 'transcript' | 'attachment'; state: 'pending' | 'ready' | 'failed';
+  fileName?: string; contentType?: string; sizeBytes?: number;
   playbackProvider?: 'bunny';
   createdAt?: string; text?: string | null;
   hiddenFromLearners?: boolean;
@@ -155,8 +156,17 @@ export const loadModuleSessions = (moduleId: string, signal?: AbortSignal) =>
   read<ModuleSessionResults>(`/curriculum_api/curriculum/modules/${encodeURIComponent(moduleId)}/session-results/`, signal);
 export const loadSessionResult = (seriesId: string, number: number, learner?: SessionLearner, signal?: AbortSignal, moduleId?: string) => {
   const context = !learner && moduleId ? `?moduleId=${encodeURIComponent(moduleId)}` : '';
-  return read<{ sessions: SessionResult[]; job?: SessionSyncJob | null }>(`${sessionBase(seriesId, learner)}/sessions/${number}/${context}`, signal);
+  return read<{ sessions: SessionResult[]; job?: SessionSyncJob | null; attachmentSettings?: SessionAttachmentSettings }>(`${sessionBase(seriesId, learner)}/sessions/${number}/${context}`, signal);
 };
+export interface SessionAttachmentSettings { maxBytes: number; automaticImport: boolean; storageProvider: 'bunny' | 'lms' | 'unavailable' }
+export async function uploadSessionAttachment(seriesId: string, number: number, file: File) {
+  const body = new FormData();
+  body.append('file', file);
+  const response = await coachFetch(`${sessionBase(seriesId)}/sessions/${number}/attachments/`, { method: 'POST', body });
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error || 'The session attachment could not be saved.');
+  return payload as { id: string; state: 'ready' };
+}
 export const sessionFileUrl = (seriesId: string, file: SessionFile, learner?: SessionLearner, text = false) =>
   personalLearningUrl(`${sessionBase(seriesId, learner)}/artifacts/${encodeURIComponent(file.id)}/${text ? '?format=txt' : ''}`);
 export const loadRecordingPlayer = (seriesId: string, file: SessionFile, learner?: SessionLearner, signal?: AbortSignal) =>
@@ -284,14 +294,35 @@ export const loadRecordingsLibrary = (signal?: AbortSignal) =>
 export const recordingDownloadUrl = (seriesId: string, artifactId: string) =>
   `${adminBase}/${encodeURIComponent(seriesId)}/artifacts/${encodeURIComponent(artifactId)}/?download=1`;
 
-/** Resolve one staff-only Azure URL while the browser session is still valid. */
+/** Resolve one authorized saved recording while the browser session is still valid. */
 export async function resolveRecordingUrl(seriesId: string, artifactId: string, download = false, signal?: AbortSignal): Promise<string> {
   const path = download ? recordingDownloadUrl(seriesId, artifactId) : sessionFileUrl(seriesId, { id: artifactId, type: 'recording', state: 'ready' });
-  const response = await learningFetch(`${path}${path.includes('?') ? '&' : '?'}resolve=1`, {
-    credentials: 'include', cache: 'no-store', signal,
-  });
-  if (response.status === 401) throw new Error('Your session has expired. Sign in again to play or download this recording.');
-  const result = await response.json() as { url?: string; error?: string };
-  if (!response.ok || !result.url) throw new Error(result.error || 'The saved recording could not be opened.');
-  return result.url;
+  // Playback only signs an already saved file. A draining/unresponsive API
+  // task must not leave its spinner pending indefinitely. Retry that read
+  // once; original-file downloads retain their longer preparation lifetime.
+  for (let attempt = 0; attempt < (download ? 1 : 2); attempt += 1) {
+    if (signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
+    const controller = download ? null : new AbortController();
+    const cancel = () => controller?.abort();
+    let timedOut = false;
+    signal?.addEventListener('abort', cancel, { once: true });
+    const timer = controller ? window.setTimeout(() => { timedOut = true; controller.abort(); }, 10_000) : null;
+    try {
+      const response = await learningFetch(`${path}${path.includes('?') ? '&' : '?'}resolve=1`, {
+        credentials: 'include', cache: 'no-store', signal: controller?.signal ?? signal,
+      });
+      if (response.status === 401) throw new Error('Your session has expired. Sign in again to play or download this recording.');
+      const result = await response.json() as { url?: string; error?: string };
+      if (!response.ok || !result.url) throw new Error(result.error || 'The saved recording could not be opened.');
+      return result.url;
+    } catch (error) {
+      if (signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
+      if (!timedOut) throw error;
+      if (attempt === 1) throw new Error('The video preview timed out. Please retry playback.');
+    } finally {
+      if (timer !== null) window.clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
+    }
+  }
+  throw new Error('The saved recording could not be opened.');
 }

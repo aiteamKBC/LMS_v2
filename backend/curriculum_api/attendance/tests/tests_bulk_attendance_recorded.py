@@ -28,18 +28,23 @@ class BulkRecordedOutcomeTests(SimpleTestCase):
         self.watched = set()
         for target, kwargs in (
             ('curriculum_api.attendance.infrastructure.recorded_outcomes.recorded_sources', {'side_effect': lambda ids: {k: v for k, v in self.sources.items() if k in ids}}),
-            ('curriculum_api.attendance.infrastructure.recorded_outcomes.register_context', {'return_value': {'live:1': {'source_id': 'OCC-1'}}}),
+            ('curriculum_api.attendance.infrastructure.recorded_outcomes.register_context', {
+                'return_value': {'live:1': {'source_id': 'OCC-1', 'learner_profile_id': 1}}}),
             ('curriculum_api.attendance.infrastructure.recorded_outcomes.manual_corrections', {'side_effect': lambda _: self.corrections}),
             ('curriculum_api.attendance.infrastructure.recorded_outcomes.LiveSessionOccurrence.objects.filter', {}),
             ('curriculum_api.recording_views.fully_watched_occurrences', {'side_effect': lambda *args: self.watched}),
             ('learner_api.recorded_attendance.timezone.now', {'return_value': NOW}),
+            ('coach_api.models.CoachAttendanceSourceAdjustment.objects.filter', {}),
         ):
             mocked = patch(target, **kwargs).start()
             self.addCleanup(patch.stopall)
-            if target.endswith('objects.filter'):
+            if target.endswith('LiveSessionOccurrence.objects.filter'):
                 mocked.return_value.values.side_effect = lambda *args: self.occurrences
             if target.endswith('fully_watched_occurrences'):
                 self.watch = mocked
+            if target.endswith('CoachAttendanceSourceAdjustment.objects.filter'):
+                mocked.return_value.values.side_effect = None
+                mocked.return_value.values.return_value = []
 
     def test_last_four_and_history_keep_raw_absence_and_scope_completion_by_identity(self):
         rows = [record(), record('kbc-key', occurrenceId=None, source='kbc'),
@@ -92,13 +97,38 @@ class BulkRecordedOutcomeTests(SimpleTestCase):
 
     def test_shared_module_manual_correction_keeps_its_exact_source_identity(self):
         self.corrections = {(17, 'microsoft-teams', 'OCC-1:shared-module')}
-        with patch.object(recorded, 'register_context', return_value={'live:1': {'source_id': 'OCC-1:shared-module'}}):
+        with patch.object(recorded, 'register_context', return_value={
+                'live:1': {'source_id': 'OCC-1:shared-module', 'learner_profile_id': 1}}):
             rows = [record()]
             self.assertEqual(recorded.apply_recorded_outcomes(rows), rows)
         self.watch.assert_not_called()
 
 
 class RecordedSourceIdentityTests(SimpleTestCase):
+    def test_live_correction_uses_the_canonical_profile_without_changing_another_learner(self):
+        from coach_api.models import CoachAttendanceSourceAdjustment
+
+        original_filter = CoachAttendanceSourceAdjustment.objects.filter
+        correction = {'learner_profile_id': 2, 'source_id': 'OCC-1',
+                      'status': 'present', 'is_deleted': False}
+
+        def scoped_query(**filters):
+            # Resolve real ORM fields before substituting the database result.
+            original_filter(**filters).values('learner_profile_id', 'source_id', 'status', 'is_deleted')
+            self.assertEqual(filters, {'learner_profile_id__in': {2, 3},
+                                      'source': 'microsoft-teams', 'source_id__in': {'OCC-1'}})
+            result = MagicMock()
+            result.values.return_value = [correction]
+            return result
+
+        rows = [record('live:2', '302'), record('live:3', '303')]
+        contexts = {f'live:{ident}': {'learner_profile_id': ident, 'source_id': 'OCC-1'} for ident in (2, 3)}
+        with patch.object(CoachAttendanceSourceAdjustment.objects, 'filter', side_effect=scoped_query):
+            updated, corrected = recorded.apply_live_corrections(rows, contexts)
+        self.assertEqual([row['attendance'] for row in updated], ['present', 'absent'])
+        self.assertEqual(corrected, {'live:2'})
+        self.assertEqual([row['attendance'] for row in rows], ['absent', 'absent'])
+
     def setUp(self):
         # Created_users deliberately does not exist. Run the real mode join
         # against a disposable fixture; ORM identity reads return profile rows.

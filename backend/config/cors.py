@@ -10,8 +10,8 @@ ALLOWED_ORIGINS = {
 }
 
 
-class ChatCorsMiddleware:
-    """Allow the deployed LMS frontend to use the separate chat API host."""
+class ApiCorsMiddleware:
+    """Allow the deployed LMS frontend to use the separate API host."""
 
     def __init__(self, get_response):
         self.get_response = get_response

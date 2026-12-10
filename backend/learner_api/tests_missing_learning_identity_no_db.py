@@ -86,7 +86,6 @@ class ActiveProfileAptemTests(SimpleTestCase):
              patch("learner_api.coach_assignment.source_coach_id", return_value=None), \
              patch.object(active_users.transaction, "atomic"), \
              patch("learner_api.placement_links.placement_profile", return_value=existing), \
-             patch.object(active_users, "hydrate_source_training_plan", return_value=source.learning_plan), \
              patch.object(active_users, "LearnerProfile") as model, \
              patch.object(active_users, "replace_training_plan"), \
              patch.object(active_users, "refresh_learner_ksb_snapshot"):
@@ -131,25 +130,23 @@ class ActiveIdentityWritePathTests(SimpleTestCase):
             views._create_enrolment_user(RequestFactory().post("/"), {"programme_id": "PROGRAMME-1"})
         ensure.assert_called_once_with(source)
 
-    def test_plan_save_repairs_missing_active_owner_without_replacing_hydrated_children(self):
+    def test_compatibility_sync_never_creates_an_owner_from_legacy_json(self):
         source = learner(programme_status="Active")
-        with patch.object(learning_plan, "EnrolmentUser"), \
-             patch("learner_api.models.LearnerProfile") as profiles, \
+        with patch.object(learning_plan, "_canonical_profile_for", return_value=None), \
              patch.object(active_users, "ensure_active_learner_profile") as ensure, \
              patch.object(active_users, "replace_training_plan") as replace:
-            profiles.objects.only.return_value.filter.return_value.first.return_value = None
-            self.assertEqual(learning_plan.sync_learning_plan_mirror(source, strict=True), 1)
-        ensure.assert_called_once_with(source)
+            with self.assertRaises(learning_plan.TrainingPlanConflict):
+                learning_plan.sync_learning_plan_mirror(source, strict=True)
+        ensure.assert_not_called()
         replace.assert_not_called()
 
     def test_draft_plan_save_does_not_create_an_active_owner(self):
         source = learner(programme_status="Delivery")
-        with patch.object(learning_plan, "EnrolmentUser"), \
-             patch("learner_api.models.LearnerProfile") as profiles, \
+        with patch.object(learning_plan, "_canonical_profile_for", return_value=None), \
              patch.object(active_users, "ensure_active_learner_profile") as ensure, \
              patch.object(active_users, "replace_training_plan"):
-            profiles.objects.only.return_value.filter.return_value.first.return_value = None
-            learning_plan.sync_learning_plan_mirror(source, strict=True)
+            with self.assertRaises(learning_plan.TrainingPlanConflict):
+                learning_plan.sync_learning_plan_mirror(source, strict=True)
         ensure.assert_not_called()
 
     def test_audit_import_ensures_new_and_existing_active_identities(self):

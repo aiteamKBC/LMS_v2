@@ -24,7 +24,7 @@ def _owners(occurrence_ids):
         return {}
     from .session_results import read
     rows = read('''SELECT o.id AS occurrence_id,s.id AS series_id,
-        m.module_catalogue_id,m.title,m.deleted_at,m.is_programme_deleted,m.source_type
+        m.module_catalogue_id,m.title,m.status,m.source_type
         FROM curriculum.live_session_occurrences o
         JOIN curriculum.live_sessions s ON s.id=o.live_session_id
         JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
@@ -90,7 +90,7 @@ def organize_ready_recordings(limit=20, client=None):
         owner = owners.get(occurrence)
         if not owner:
             log.warning('Unfiled LiveSessions video has no canonical occurrence owner; review required.')
-        elif not owner.get('deleted_at') and not owner.get('is_programme_deleted') and owner.get('source_type') != 'free_course':
+        elif str(owner.get('status') or '').strip().lower() != 'inactive' and owner.get('source_type') != 'free_course':
             eligible.append((video, occurrence, owner))
     moved = 0
     needs_retry = False

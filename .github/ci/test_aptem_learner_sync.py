@@ -55,7 +55,8 @@ class AptemSyncRunnerTests(unittest.TestCase):
         execute = MagicMock(return_value=self.result())
         _, outcome = runner.run_cycle(self.environment, execute, self.connect)
         self.assertEqual(outcome, "applied")
-        self.assertEqual(execute.call_args.args[0][-3:], ["sync_aptem_learner_details", "--apply", "--all"])
+        self.assertEqual(execute.call_args.args[0][-4:],
+                         ["sync_aptem_learner_details", "--apply", "--all", "--status-only"])
         runtime = execute.call_args.kwargs["env"]
         self.assertEqual(runtime["ENROLMENT_DATABASE_URL"], self.environment["APTEM_SYNC_DATABASE_URL"])
         self.assertEqual(runtime["CACHE_URL"], "")

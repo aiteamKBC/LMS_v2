@@ -20,8 +20,8 @@ export interface LearningPlanModule {
   /** The programme this module belongs to — not necessarily the learner's. */
   programmeId: string;
   programmeName: string;
-  /** Off-the-job hours for this module (curriculum.modules.total_otjh). */
-  hours: number;
+  /** Learner-specific planned module hours; null when the target is unknown. */
+  hours: number | null;
   /** Standalone additional learning, shown separately from programme modules. */
   isFreeCourse?: boolean;
   /**
@@ -80,8 +80,8 @@ export interface LearningPlanMeeting {
 
 export interface LearningPlanTotals {
   moduleCount: number;
-  /** Module hours alone — the modules table's own subtotal. */
-  moduleHours: number;
+  /** Learner-specific module targets, excluding recurring meetings. */
+  moduleHours: number | null;
   freeCourseCount?: number;
   freeCourseHours?: number;
   plannedFreeCourseHours?: number;
@@ -89,7 +89,7 @@ export interface LearningPlanTotals {
   /** Meeting hours alone — the meetings table's own subtotal. */
   meetingHours: number;
   /** Core modules + meetings; additional course hours only for commercial learners. */
-  totalHours: number;
+  totalHours: number | null;
 }
 
 export interface LearningPlanResponse {
@@ -224,16 +224,15 @@ export async function saveLearningPlan(
     expectedPlanVersion,
   };
   const csrf = cookie('csrftoken');
+  if (!csrf) throw new Error('Request verification is unavailable. Reload the Learning Plan and try again.');
   const result = await parse(
     await fetch(`${BASE}/${learnerId}/`, {
       method: 'PATCH',
       credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
-        ...(csrf ? {
-          'X-CSRFToken': csrf,
-          'X-Requested-With': 'XMLHttpRequest',
-        } : {}),
+        'X-CSRFToken': csrf,
+        'X-Requested-With': 'XMLHttpRequest',
       },
       body: JSON.stringify(body),
     }),
@@ -290,8 +289,8 @@ export function formatPlanDate(value?: string): string {
   return parsed.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-export function formatHours(hours: number): string {
-  return formatHoursMinutes(Number(hours || 0));
+export function formatHours(hours: number | null): string {
+  return hours == null ? 'Unavailable' : formatHoursMinutes(Number(hours));
 }
 
 // ---------------------------------------------------------------------------
@@ -339,6 +338,8 @@ export interface ModuleLearnersResponse {
   totals: { learnerCount: number; assignedCount: number };
   /** Only on a save: how many learners' plans actually changed. */
   changedCount?: number;
+  failedIds?: string[];
+  failureMessage?: string;
 }
 
 export async function fetchModuleLearners(moduleId: string): Promise<ModuleLearnersResponse> {
@@ -354,10 +355,17 @@ export async function saveModuleLearners(
   moduleId: string,
   learnerIds: Array<string | number>,
 ): Promise<ModuleLearnersResponse> {
+  const csrf = cookie('csrftoken');
+  if (!csrf) throw new Error('Request verification is unavailable. Reload the learner list and try again.');
   const result = await parse(
     await fetch(`${MODULE_BASE}/${encodeURIComponent(moduleId)}/`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': csrf,
+        'X-Requested-With': 'XMLHttpRequest',
+      },
       body: JSON.stringify({ learnerIds: learnerIds.map(String) }),
     }),
   );

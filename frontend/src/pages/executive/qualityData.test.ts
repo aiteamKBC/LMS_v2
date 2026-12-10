@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   feedbackForms: vi.fn(), feedbackResponses: vi.fn(), getForm: vi.fn(), insights: vi.fn(),
 }));
 vi.mock('@/api/coachingQualityReviews', () => ({
-  qualityForms: mocks.forms, qualityReviews: mocks.reviews, qualityDefinition: mocks.definition,
+  overviewQualityForms: mocks.forms, overviewQualityReviews: mocks.reviews, qualityDefinition: mocks.definition,
 }));
 vi.mock('@/api/feedback', () => ({
   feedbackApi: { listForms: mocks.feedbackForms, responses: mocks.feedbackResponses, getForm: mocks.getForm, insightsDashboard: mocks.insights },

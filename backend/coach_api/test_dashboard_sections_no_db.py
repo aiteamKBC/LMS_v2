@@ -1,7 +1,7 @@
 """Dashboard section contracts, authorization and paging, with no live I/O."""
 
 from copy import deepcopy
-from datetime import date
+from datetime import date, timedelta
 from inspect import unwrap
 import json
 from types import SimpleNamespace
@@ -17,7 +17,7 @@ from coach_api.dashboard_cache import (
     invalidate_coach_dashboard_cache,
 )
 from coach_api.dashboard_view import coach_dashboard_section
-from coach_api.models import CoachDashboardSnapshot
+from read_models.models import ReadModel
 from coach_api.services.dashboard.sections import (
     DashboardSectionProjection, load_section, normalize_otjh_contract, paginate_learners, project_section, summarize_meetings,
 )
@@ -491,9 +491,10 @@ class DashboardSectionTests(SimpleTestCase):
     @patch("coach_api.services.dashboard.profile_dates.fetch_dashboard_profile_dates", return_value=[])
     @patch("coach_api.auth._staff_access", side_effect=lambda staff: staff.access)
     @patch("coach_api.auth._find_coach_staff")
+    @patch("coach_api.auth._find_canonical_coach", side_effect=lambda email: SimpleNamespace(pk=f"id:{email}", id=f"id:{email}", email=email, name="Coach", status="active"))
     @patch("coach_api.auth.staff_actor")
     @patch("login.permissions._accesses_of")
-    def test_allowed_sessions_load_only_the_server_selected_coach(self, accesses, staff, find_coach, _access, _profiles, load, _refresh):
+    def test_allowed_sessions_load_only_the_server_selected_coach(self, accesses, staff, _canonical, find_coach, _access, _profiles, load, _refresh):
         account = SimpleNamespace(subject_type="staff", subject_id=1, role="staff")
         selected = SimpleNamespace(id=2, email="coach-b@example.invalid", access="coach")
         find_coach.return_value = selected
@@ -530,7 +531,8 @@ class DashboardSectionTests(SimpleTestCase):
     def test_postgres_projection_is_parameterized_and_does_not_select_full_payload(self):
         connection = DatabaseWrapper({"NAME": "isolated_compile_only", "ENGINE": "django.db.backends.postgresql"})
         for section in ("summary", "learners", "meetings", "risk"):
-            query = CoachDashboardSnapshot.objects.filter(owner_email="coach@example.invalid").annotate(
+            query = ReadModel.objects.filter(model_key="coach.dashboard", scope_type="coach",
+                                             scope_id="coach@example.invalid").annotate(
                 projected=DashboardSectionProjection("payload", section),
             ).values("projected")
             sql, params = query.query.get_compiler(connection=connection).as_sql()
@@ -541,7 +543,7 @@ class DashboardSectionTests(SimpleTestCase):
             self.assertNotIn("coach@example.invalid", sql)
             self.assertEqual(sql.count("%s"), len(params))
 
-    @patch("coach_api.models.CoachDashboardSnapshot.objects")
+    @patch("read_models.models.ReadModel.objects")
     @patch("coach_api.services.dashboard.current.build_current")
     def test_persistent_snapshot_is_ignored_in_favour_of_current_scoped_sources(self, current, objects):
         current.return_value = self.payload

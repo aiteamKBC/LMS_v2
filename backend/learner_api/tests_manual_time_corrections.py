@@ -44,7 +44,6 @@ class ManualTimeCorrectionTests(SimpleTestCase):
                 programme_profile_id,programme_id,month_status,updated_at);
             CREATE TABLE Learner.learner_monthly_signatures(learner_id,report_month,review_confirmed);
             CREATE TABLE Learner.manual_month_finalization_events(id,learner_id,report_month,event_type);
-            CREATE TABLE Learner.monthly_audit_signoffs(learner_id,report_month,review_confirmed);
             CREATE TABLE Audit.monthly_audit_signoffs(learner_id,report_month,review_confirmed);
         ''')
         row = dict(id=1, learner_id=70, component_ref='C1', component_type='reading', kind='component',
@@ -249,16 +248,17 @@ class ManualTimeCorrectionTests(SimpleTestCase):
         checks = [
             ("INSERT INTO Learner.learner_monthly_signatures VALUES(70,'2026-10',true)", 'learner_monthly_signatures'),
             ("INSERT INTO Learner.manual_month_finalization_events VALUES(1,70,'2026-10','finalized')", 'manual_month_finalization_events'),
-            ("INSERT INTO Learner.monthly_audit_signoffs VALUES('42','2026-10',true)", 'monthly_audit_signoffs'),
+            ("INSERT INTO Audit.monthly_audit_signoffs VALUES('42','2026-10',true)", 'Audit.monthly_audit_signoffs'),
         ]
         for statement, table in checks:
             before = self.row()
             self.db.execute(statement); self.db.commit()
             with self.assertRaises(ServiceError): self.correct()
             self.assertEqual(self.row(), before)
-            self.db.execute(f'DELETE FROM Learner.{table}'); self.db.commit()
+            qualified = table if '.' in table else f'Learner.{table}'
+            self.db.execute(f'DELETE FROM {qualified}'); self.db.commit()
 
-    def test_active_audit_signoff_missing_from_compatibility_view_rejects_correction(self):
+    def test_canonical_audit_signoff_rejects_correction(self):
         before = self.row()
         self.db.execute("INSERT INTO Audit.monthly_audit_signoffs VALUES('42','2026-10',true)")
         self.db.commit()
@@ -267,8 +267,8 @@ class ManualTimeCorrectionTests(SimpleTestCase):
         self.assertEqual(self.row(), before)
 
     def test_duplicate_audit_scope_and_other_learner_do_not_change_protection(self):
-        self.db.execute("INSERT INTO Learner.monthly_audit_signoffs VALUES('42','2026-10',true)")
-        self.db.execute("INSERT INTO Audit.monthly_audit_signoffs VALUES('42','2026-10',true),('99','2026-10',true)")
+        self.db.execute("INSERT INTO Audit.monthly_audit_signoffs VALUES"
+                        "('42','2026-10',true),('42','2026-10',true),('99','2026-10',true)")
         self.db.commit()
         with self.assertRaisesRegex(ServiceError, 'audit signature'):
             self.correct()

@@ -7,15 +7,16 @@ import { hasCoachAccess, loadCompletionNotifications, updateCompletionNotificati
 export default function CompletionNotifications({ account }: { account: AuthUser | null | undefined }) {
   const [items, setItems] = useState<CompletionNotification[]>([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [unavailable, setUnavailable] = useState('');
   const [attempt, setAttempt] = useState(0);
   const eligible = hasCoachAccess(account);
   useEffect(() => {
-    setItems([]); setError('');
+    setItems([]); setError(''); setUnavailable('');
     if (!account || !eligible) return;
     let cancelled = false;
     setBusy(true);
     void loadCompletionNotifications(account, attempt > 0).then(value => {
-      if (!cancelled) setItems(value);
+      if (!cancelled) { setItems(value.items); setUnavailable(value.available ? '' : value.message); }
     }).catch(reason => {
       if (!cancelled) setError(reason instanceof Error ? reason.message : 'Completion reminders could not be loaded.');
     }).finally(() => { if (!cancelled) setBusy(false); });
@@ -39,7 +40,8 @@ export default function CompletionNotifications({ account }: { account: AuthUser
     </div>
     {busy && <p  className="mt-3 text-xs text-foreground-600"><LoadingSkeleton label="Loading reminders…" variant="rows" /></p>}
     {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
-    {!busy && !error && !items.length && <p className="mt-3 text-sm text-foreground-600">No verified completion reminders are currently available.</p>}
+    {!busy && !error && unavailable && <p role="status" className="mt-3 text-sm text-foreground-600">{unavailable}</p>}
+    {!busy && !error && !unavailable && !items.length && <p className="mt-3 text-sm text-foreground-600">No verified completion reminders are currently available.</p>}
     <ul className="mt-3 divide-y divide-background-200">{items.map(item => <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
       <div className="min-w-0 flex-1"><p className={`break-words text-sm ${item.unread ? 'font-semibold text-foreground-900' : 'text-foreground-600'}`}>{item.text}</p>
         <time className="mt-1 block text-xs text-foreground-500" dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString('en-GB')}</time></div>

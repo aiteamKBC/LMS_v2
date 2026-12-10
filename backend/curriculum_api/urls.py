@@ -15,6 +15,7 @@ from curriculum_api.catalogue.api import free_course_authoring as free_course_au
 from .module_live import curriculum_live, curriculum_module_changes
 from .module_collaboration import collaboration_configuration
 from .module_uploads import module_uploaded_files
+from .session_attachments import upload_attachment
 from .web_week_points import week_points
 from . import learner_directory
 from . import learner_directory_details
@@ -34,6 +35,7 @@ from .teams_calendar_state import sync_calendar_state
 from .teams_people_refresh import teams_people_refresh
 from .teams_directory import search_teams_directory
 from .bulk_attendance_learners import bulk_attendance_learners
+from .bulk_attendance_cohorts import bulk_attendance_cohorts
 from .attendance.api.history import (
     bulk_attendance_kbc_history,
     bulk_attendance_kbc_recent,
@@ -145,6 +147,7 @@ urlpatterns = [
     path('curriculum/learner-directory/membership/', learner_directory_details.membership),
     path('curriculum/modules/<str:module_id>/collaboration/', collaboration_configuration, name='module-collaboration'),
     path('curriculum/bulk-attendance/learners/', bulk_attendance_learners, name='curriculum-bulk-attendance-learners'),
+    path('curriculum/bulk-attendance/cohorts/', bulk_attendance_cohorts, name='curriculum-bulk-attendance-cohorts'),
     path('curriculum/bulk-attendance/kbc-history/', bulk_attendance_kbc_history, name='curriculum-bulk-attendance-kbc-history'),
     path('curriculum/bulk-attendance/kbc-recent/', bulk_attendance_kbc_recent, name='curriculum-bulk-attendance-kbc-recent'),
     path('curriculum/bulk-attendance/kbc-month-records/', bulk_attendance_kbc_month_records, name='curriculum-bulk-attendance-kbc-month-records'),
@@ -175,6 +178,7 @@ urlpatterns = [
     path('curriculum/session-recordings/', recordings_library.recordings_library, name='curriculum-session-recordings'),
     path('curriculum/session-results/<str:series_id>/sync/', session_results.queue_sync),
     path('curriculum/session-results/<str:series_id>/sessions/<int:session_number>/', session_results.admin_session),
+    path('curriculum/session-results/<str:series_id>/sessions/<int:session_number>/attachments/', upload_attachment),
     path('curriculum/session-results/<str:series_id>/sessions/<int:session_number>/day-results/', recordings_day.lecture_day_results),
     path('curriculum/session-results/<str:series_id>/sessions/<int:session_number>/attendance-alias/', session_results.link_attendance_alias),
     path('curriculum/session-results/<str:series_id>/sessions/<int:session_number>/attendance-correction/', session_attendance_correction),

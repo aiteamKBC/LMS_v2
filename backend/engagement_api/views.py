@@ -20,7 +20,7 @@ from .permissions import (
     actor_name, is_staff, learner_read_scope, learner_target_identity, require_learner_identity,
     require_self_or_staff, require_staff, staff_error,
 )
-from .services import compute_engagement_score, compute_message_response_rates, grant_points, points_summary
+from .services import compute_engagement_score, grant_points, points_summary
 
 FLASH_CARD_RULE_KEY = 'flash_card_opened'
 DECK_STATUSES = {'draft', 'published'}
@@ -627,8 +627,6 @@ def learner_analytics(request):
         AttendanceIntervention.objects.filter(enrolment_id__in=learner_ids, resolved=False).order_by('-created_at')
     ):
         open_interventions.setdefault(intervention.enrolment_id, intervention)  # most recent wins
-    response_rates = compute_message_response_rates(learner_ids)
-
     learners = []
     for row in profiles:
         engagement_id = str(row.enrolment_id)
@@ -668,7 +666,9 @@ def learner_analytics(request):
             'evidenceSubmitted': base['evidenceCompletedCount'],
             'evidenceTarget': base['evidenceCount'],
             'quizAverage': quiz_average,
-            'messageResponse': response_rates.get(engagement_id),
+            # Retain the response field for existing consumers; the retired
+            # legacy chat subsystem no longer supplies this optional metric.
+            'messageResponse': None,
             'clubActivity': club_counts.get(engagement_id, 0),
             'lastActive': _last_active(progress_entries, attendance),
             'points': points_all_time.get(engagement_id, 0),
@@ -1726,6 +1726,18 @@ def _is_placeholder_training_value(value):
     return 'test' in text or 'delete' in text
 
 
+TRAINING_PLAN_OPTIONS_SQL = '''
+    select p.name,m.title,m.programme_id
+    from curriculum.modules m
+    join curriculum.programmes p on p.programme_id=m.programme_id
+    where coalesce(trim(p.name),'')<>''
+      and coalesce(trim(m.title),'')<>''
+      and lower(btrim(coalesce(m.status,'')))<>'inactive'
+      and lower(btrim(coalesce(p.status,'')))<>'inactive'
+    order by p.name,m.title
+'''
+
+
 def training_plan_options(request):
     """Programme/module options for the deck builder's selectors."""
     if request.method != 'GET':
@@ -1738,15 +1750,7 @@ def training_plan_options(request):
             # being mislabelled as the programme id here (module_catalogue_id
             # is unrelated to which programme a module belongs to). Mirrors
             # quiz_api.views.training_plan_options' simplest fallback query.
-            cursor.execute(
-                '''
-                select programme_name, title, programme_id
-                from curriculum.modules
-                where coalesce(trim(programme_name), '') <> ''
-                  and coalesce(trim(title), '') <> ''
-                order by programme_name, title
-                '''
-            )
+            cursor.execute(TRAINING_PLAN_OPTIONS_SQL)
             rows = cursor.fetchall()
     except Exception:
         rows = []

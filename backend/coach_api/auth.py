@@ -1,9 +1,10 @@
 """Authentication and ownership boundary for the Coach workspace.
 
-Coach data is still keyed by email in some schemas. The email used for that
-lookup comes from the Coach profile linked to the authenticated account, never
-from the browser. Legacy ``owner_email``/``ownerEmail`` values are accepted only as
-an equality assertion while the frontend is migrated away from sending them.
+Coach data is keyed by ``curriculum.coaches.id``.  The authenticated staff email
+is only the lookup input for that canonical row; compatibility APIs continue to
+receive the canonical coach email as a derived projection.  Legacy
+``owner_email``/``ownerEmail`` values are accepted only as an equality assertion
+while the frontend is migrated away from sending them.
 
 One deliberate exception exists: a ``super-admin`` may **read** a named coach's
 workspace by asking for it explicitly with ``viewAsCoach``.  See
@@ -21,7 +22,7 @@ from django.db import DatabaseError
 from django.http import JsonResponse
 
 from learner_api.constants import ACCESS_COACH, ACCESS_SUPER_ADMIN
-from learner_api.models import StaffUser
+from learner_api.models import PlacementCoach, StaffUser
 from login.permissions import require_access
 from login.security import normalize_email
 from login.workspace_grants import staff_actor
@@ -157,6 +158,41 @@ def _find_coach_staff(email: str):
     return coach_for_email(email) if email else None
 
 
+def _find_canonical_coach(email: str):
+    """Return exactly one canonical Coach row for an authenticated address."""
+    if not email:
+        return None
+    matches = list(
+        PlacementCoach.objects.filter(email__iexact=email)
+        .only("id", "name", "email", "status")[:2]
+    )
+    return matches[0] if len(matches) == 1 else None
+
+
+def _install_coach_identity(request, *, staff, email: str):
+    try:
+        coach = _find_canonical_coach(email)
+    except DatabaseError:
+        logger.exception("canonical_coach_lookup_failed staff_id=%s", staff.id)
+        return _forbidden(
+            code="coach_lookup_unavailable",
+            message="Unable to confirm the canonical Coach identity right now.",
+        )
+    if coach is None:
+        return _forbidden(
+            code="coach_identity_unavailable",
+            message="The account is not linked to one canonical Coach identity.",
+        )
+    canonical_email = normalize_email(coach.email)
+    if not canonical_email:
+        return _forbidden(message="The canonical Coach identity has no email address.")
+    request.coach_staff = staff
+    request.coach = coach
+    request.coach_id = coach.pk
+    request.coach_email = canonical_email
+    return None
+
+
 def _legacy_owner_mismatch(request, canonical_email: str):
     for supplied in _legacy_owner_values(request):
         if normalize_email(supplied) != canonical_email:
@@ -241,16 +277,17 @@ def coach_access_required(view):
                     message="That account does not have Coach access.",
                 )
 
-            canonical_email = normalize_email(coach.email)
-            if not canonical_email:
-                return _forbidden(message="The selected Coach account has no email address.")
+            identity_error = _install_coach_identity(
+                request, staff=coach, email=normalize_email(coach.email),
+            )
+            if identity_error is not None:
+                return identity_error
+            canonical_email = request.coach_email
 
             mismatch = _legacy_owner_mismatch(request, canonical_email)
             if mismatch is not None:
                 return mismatch
 
-            request.coach_staff = coach
-            request.coach_email = canonical_email
             request.coach_view_as = True
             request.coach_view_as_admin = staff
             logger.info(
@@ -266,25 +303,27 @@ def coach_access_required(view):
         if access != ACCESS_COACH:
             return _forbidden()
 
-        canonical_email = normalize_email(staff.email)
-        if not canonical_email:
+        staff_email = normalize_email(staff.email)
+        if not staff_email:
             return _forbidden(message="The authenticated Coach account has no email address.")
 
         # A coach naming somebody else — through either parameter — is refused
         # rather than quietly served their own data, matching how the legacy
         # ``owner_email`` assertion has always been treated.
-        if requested_view_as and requested_view_as != canonical_email:
+        if requested_view_as and requested_view_as != staff_email:
             return _forbidden(
                 code="coach_identity_mismatch",
                 message="The requested Coach identity does not match the authenticated session.",
             )
 
+        identity_error = _install_coach_identity(request, staff=staff, email=staff_email)
+        if identity_error is not None:
+            return identity_error
+        canonical_email = request.coach_email
         mismatch = _legacy_owner_mismatch(request, canonical_email)
         if mismatch is not None:
             return mismatch
 
-        request.coach_staff = staff
-        request.coach_email = canonical_email
         return _invalidate_dashboard_after_mutation(
             view, request, view(request, *args, **kwargs), canonical_email,
         )
@@ -296,6 +335,12 @@ def authenticated_coach_email(request) -> str:
     """Return the canonical identity installed by ``coach_access_required``."""
 
     return request.coach_email
+
+
+def authenticated_coach_id(request) -> str:
+    """Return the canonical ``curriculum.coaches.id`` installed by the guard."""
+
+    return request.coach_id
 
 
 def is_coach_view_as(request) -> bool:

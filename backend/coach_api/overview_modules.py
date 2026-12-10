@@ -1,5 +1,6 @@
 """Read-only learner-dashboard inputs for the coach's module progress card."""
 from django.db import connections
+from curriculum_api.week_visibility import visible_week_sql
 
 from learner_api import canonical_learning
 from learner_api.journal_sources import learner_journal_reads
@@ -33,7 +34,8 @@ def read_overview_catalogue(context):
     with connections['enrolment'].cursor() as cur:
         ids, links = plan_module_ids(cur, context.source, owner)
         cur.execute(f'''SELECT m.module_catalogue_id AS id,m.title,m.start_date,m.end_date,
-            {module_expected_otjh_sql('m')} AS total_otjh,m.sessions_number
+            {module_expected_otjh_sql('m')} AS total_otjh,m.sessions_number,m.source_type,
+            (SELECT COUNT(*) FROM curriculum.weeks w WHERE w.module_catalogue_id=m.module_catalogue_id AND {visible_week_sql('w')}) AS weeks_number
             FROM curriculum.modules m WHERE m.module_catalogue_id=ANY(%s)
             ORDER BY m.title,m.module_catalogue_id''', [ids])
         modules = [{**row, 'title': clean_text(row['title']), 'total_otjh': number(row['total_otjh']),
@@ -45,6 +47,8 @@ def read_overview_catalogue(context):
             links[key] = {'id': row['curriculum_module_ref'], 'title': row['source_course_title']}
     suppressed = {row['curriculum_module_ref'] for row in courses if row['curriculum_module_ref']}
     allowed = {f'current:{mid}' for mid in ids if mid not in suppressed} | set(historical)
+    from learner_api.legacy_planned_hours import project_modules
+    modules = project_modules(modules, owner, links)
     return {'modules': modules, 'moduleLinks': links, 'allowed': allowed}
 
 

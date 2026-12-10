@@ -29,7 +29,7 @@ class AptemPlannedTotalTests(unittest.TestCase):
         cursor.fetchall.return_value = [(410,)]
         cursor.fetchone.return_value = (12, [])
         namespace = {
-            'canonical_learning': SimpleNamespace(enabled=lambda _: False),
+            'canonical_learning': SimpleNamespace(enabled=lambda _: False, profile=lambda _: {'id': 7}),
             'read_accepted_ksb_rows': lambda *args: [], '_MISSING': object(), 'connections': connections, 'number': lambda value: value,
             'read_planned_hours': lambda *args: 999, 'rows': lambda cursor: [],
             'completed_otjh': lambda *args: 12, 'completed_actual_otjh': lambda *args: 12, 'programme_totals': lambda *args: {},
@@ -37,7 +37,8 @@ class AptemPlannedTotalTests(unittest.TestCase):
         }
         exec(compile(tree, '<metrics>', 'exec'), namespace)
         result = namespace['metrics_from_loaded'](SimpleNamespace(pk=7, aptem_id='42'), 'commercial',
-            migrated=True, native=[], progress=[], direct_progress=[], historical=[], attempts={}, links={}, history_ready=True)
+            migrated=True, native=[], progress=[], direct_progress=[], historical=[], attempts={}, links={},
+            history_ready=True, manual_hours=12)
         self.assertEqual(result['aptem_planned_total'], 410)
         self.assertEqual(result['otjh'], {'historical': 12, 'actual': 12, 'completed_actual': 12, 'new': 0, 'planned': 999})
 

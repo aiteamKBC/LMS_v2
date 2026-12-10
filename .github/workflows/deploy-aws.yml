@@ -47,8 +47,10 @@ on:
 
 # No run-level queue: every push runs its checks straight away. Only the
 # deploy job takes turns (see its concurrency): a deploy in progress is never
-# interrupted, and if several pushes wait, only the newest deploys - it
-# already contains everything merged before it. (A FIFO queue of whole runs
+# interrupted. A guard inside the deploy lock refreshes main and blocks an
+# automatic candidate that is no longer its latest commit. Explicit manual
+# refs retain the reviewed rollback path.
+# (A FIFO queue of whole runs
 # made merges wait hours behind each other.)
 
 permissions:
@@ -111,11 +113,11 @@ jobs:
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then all "no earlier successful deploy found"; fi
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
           FILES=$(git diff --name-only "$BASE" "$COMMIT")
-          echo "Changed since $BASE (last successful deploy):"; echo "$FILES" | sed 's/^/  /' | head -50
-          echo "$FILES" | grep -q '^\.github/' && all "CI files changed"
+          echo "Changed since $BASE (last successful deploy):"; printf '%s\n' "$FILES" | sed -n '1,50{s/^/  /;p;}'
+          grep -q '^\.github/' <<< "$FILES" && all "CI files changed"
           b=false; f=false
-          echo "$FILES" | grep -q '^backend/' && b=true
-          echo "$FILES" | grep -q '^frontend/' && f=true
+          grep -q '^backend/' <<< "$FILES" && b=true
+          grep -q '^frontend/' <<< "$FILES" && f=true
           echo "backend=$b" >> "$GITHUB_OUTPUT"; echo "frontend=$f" >> "$GITHUB_OUTPUT"
           echo "backend=$b frontend=$f"
 
@@ -287,7 +289,7 @@ jobs:
       - name: Unit tests
         run: |
           set -o pipefail
-          npx vitest run --reporter=dot 2>&1 | tee vitest.txt
+          npm test -- --reporter=dot --maxWorkers=2 2>&1 | tee vitest.txt
       - name: Test summary
         if: always()
         run: |
@@ -371,10 +373,26 @@ jobs:
     name: Recording regression guards
     uses: ./.github/workflows/recording-checks.yml
 
+  session-attachments:
+    name: Session attachment guards
+    needs: changes
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
+    uses: ./.github/workflows/session-attachment-checks.yml
+    with:
+      ref: ${{ needs.changes.outputs.commit }}
+
+  assignment-checks:
+    name: Learner assignment regression guards
+    needs: changes
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
+    uses: ./.github/workflows/learner-assignment-checks.yml
+    with:
+      ref: ${{ needs.changes.outputs.commit }}
+
   # ------------------------------------------------------------------ deploy
   deploy:
     name: Deploy to AWS
-    needs: [changes, backend, backend-tests, frontend, frontend-tests, security, teams, release-guards, architecture-acceptance, recording-checks]
+    needs: [changes, backend, backend-tests, frontend, frontend-tests, security, teams, release-guards, architecture-acceptance, recording-checks, assignment-checks, session-attachments]
     # Runs when the changed parts passed; parts that didn't change are skipped
     if: >-
       !cancelled()
@@ -429,6 +447,13 @@ jobs:
           # Use current reviewed tooling even when rolling back an older app.
           ref: ${{ github.sha }}
           sparse-checkout: .github/ci
+          fetch-depth: 0
+
+      - name: Reject outdated automatic deployments before any live mutation
+        env:
+          DEPLOY_EVENT: ${{ github.event_name }}
+          MANUAL_REF: ${{ inputs.ref }}
+        run: python3 .github/ci/deployment_freshness.py --commit "$COMMIT" --event "$DEPLOY_EVENT" --manual-ref "$MANUAL_REF"
 
       - name: Verify release operational policy before external access
         run: python3 .github/ci/calendar_release.py operational-preflight
@@ -464,6 +489,7 @@ jobs:
         with:
           name: calendar-release-receipt
           path: |
+            .deploy-state/freshness.json
             .deploy-state/candidate.json
             .deploy-state/schema-proof.json
           include-hidden-files: true

@@ -488,23 +488,25 @@ it('uses the authored end-of-week due date and the UK calendar day for overdue w
   expect(isOverdueAssignment(rows[1], '2026-03-30')).toBe(false);
 });
 
-it('shows the actual marking result and reviewer directly below the question', async () => {
+it('shows the actual marking result and reviewer in the assignment feedback dialog', async () => {
   const markedReal = { ...real, componentMarkingStatus: { A1: { status: 'accepted', feedback: 'Clear analysis with relevant workplace evidence.',
     reviewedBy: 'Sam Taylor', reviewedAt: '2026-09-13T12:00:00Z' } } };
   vi.mocked(useMonthlySubmission).mockReturnValue({ real: markedReal, loading: false, loadError: null, includesDetails: false, refresh: vi.fn() });
   mockRequests({ statuses: { A1: 'accepted' } });
   mount('?month=2026-09&assignment=A1');
-  const result = await screen.findByRole('region', { name: 'Assignment marking result' });
+  const trigger = await screen.findByRole('button', { name: 'Feedback' });
+  await waitFor(() => expect(trigger).toBeEnabled());
+  expect(screen.queryByText('Clear analysis with relevant workplace evidence.')).not.toBeInTheDocument();
+  fireEvent.click(trigger);
+  const result = within(screen.getByRole('dialog', { name: 'Assignment feedback' })).getByRole('region', { name: 'Assignment marking result' });
   expect(within(result).getByText('Accepted')).toBeVisible();
   expect(within(result).getByText('Clear analysis with relevant workplace evidence.')).toBeVisible();
   expect(within(result).getByText('Reviewed by Sam Taylor')).toBeVisible();
   expect(within(result).getByText('13 September 2026')).toBeVisible();
-  expect((await screen.findByText('Explain how data informs your marketing decisions.')).nextElementSibling).toBe(result);
   expect(within(result).queryByRole('button', { name: 'View full feedback' })).toBeNull();
 });
 
-it('expands long feedback, collapses it and resets the expanded state on assignment changes', async () => {
-  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(400);
+it('shows complete feedback in the dialog and resets it on assignment changes', async () => {
   const markedReal = { ...real, componentMarkingStatus: {
     A1: { status: 'referred', feedback: 'Add measurable outcomes.\nProvide supporting evidence.\nExplain the benefit to your employer.', reviewedBy: 'Sam Taylor', reviewedAt: null },
     A2: { status: 'accepted', feedback: 'Good evaluation.\nStrong evidence.\nClear application to your role.', reviewedBy: 'Jo Smith', reviewedAt: null },
@@ -512,29 +514,34 @@ it('expands long feedback, collapses it and resets the expanded state on assignm
   vi.mocked(useMonthlySubmission).mockReturnValue({ real: markedReal, loading: false, loadError: null, includesDetails: false, refresh: vi.fn() });
   mockRequests({ statuses: { A1: 'referred', A2: 'accepted' } });
   mount();
-  const expand = await screen.findByRole('button', { name: 'View full feedback' });
-  expect(expand).toHaveAttribute('aria-expanded', 'false');
-  const content = document.getElementById(expand.getAttribute('aria-controls')!);
-  expect(content).toHaveTextContent('Explain the benefit to your employer.');
-  fireEvent.click(expand);
-  expect(screen.getByRole('button', { name: 'Show less feedback' })).toHaveAttribute('aria-expanded', 'true');
-  fireEvent.click(screen.getByRole('button', { name: 'Show less feedback' }));
-  expect(screen.getByRole('button', { name: 'View full feedback' })).toHaveAttribute('aria-expanded', 'false');
-  fireEvent.click(screen.getByRole('button', { name: 'View full feedback' }));
+  const firstTrigger = await screen.findByRole('button', { name: 'Feedback' });
+  await waitFor(() => expect(firstTrigger).toBeEnabled());
+  fireEvent.click(firstTrigger);
+  expect(within(screen.getByRole('dialog')).getByText(/Explain the benefit to your employer/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Close feedback' }));
   fireEvent.click(screen.getByRole('button', { name: /Digital analytics/ }));
-  const nextResult = screen.getByRole('region', { name: 'Assignment marking result' });
+  const nextTrigger = await screen.findByRole('button', { name: 'Feedback' });
+  await waitFor(() => expect(nextTrigger).toBeEnabled());
+  fireEvent.click(nextTrigger);
+  const nextResult = within(screen.getByRole('dialog')).getByRole('region', { name: 'Assignment marking result' });
   expect(within(nextResult).getByText(/Good evaluation/)).toBeVisible();
   expect(within(nextResult).queryByText(/Add measurable outcomes/)).toBeNull();
-  expect(within(nextResult).getByRole('button', { name: 'View full feedback' })).toHaveAttribute('aria-expanded', 'false');
 });
 
 it('distinguishes an unmarked draft from an assignment awaiting review', async () => {
   mount();
-  const result = await screen.findByRole('region', { name: 'Assignment marking result' });
+  const draftTrigger = await screen.findByRole('button', { name: 'Feedback' });
+  await waitFor(() => expect(draftTrigger).toBeEnabled());
+  fireEvent.click(draftTrigger);
+  const result = within(screen.getByRole('dialog')).getByRole('region', { name: 'Assignment marking result' });
   expect(within(result).getByText('Draft ? not submitted for review')).toBeVisible();
   expect(within(result).getByText('Your assignment is still a draft. Submit it when you are ready for your coach to review it.')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Close feedback' }));
   fireEvent.click(screen.getByRole('button', { name: /Digital analytics/ }));
-  const pending = screen.getByRole('region', { name: 'Assignment marking result' });
+  const pendingTrigger = await screen.findByRole('button', { name: 'Feedback' });
+  await waitFor(() => expect(pendingTrigger).toBeEnabled());
+  fireEvent.click(pendingTrigger);
+  const pending = within(screen.getByRole('dialog')).getByRole('region', { name: 'Assignment marking result' });
   expect(within(pending).getByText('Awaiting coach review')).toBeVisible();
   expect(within(pending).queryByRole('button')).toBeNull();
 });

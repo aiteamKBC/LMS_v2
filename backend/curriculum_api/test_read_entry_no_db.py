@@ -26,9 +26,10 @@ class ReadEntryBindings(SimpleTestCase):
              patch('curriculum_api.directory.infrastructure.membership_runtime.status_counts', return_value={'M':{'total':3}}) as profiles:
             module={'id':'M'}
             self.assertIsNone(views.attach_module_assignment_counts([module]))
-            self.assertEqual(module['assignments'],7); profiles.assert_not_called()
-            views.attach_module_assignment_counts([module], learner_profiles=True)
             self.assertEqual(module['assignments'],3)
+            legacy.assert_not_called()
+            views.attach_module_assignment_counts([module], learner_profiles=False)
+            self.assertEqual(module['assignments'],7)
             legacy.assert_called_once_with({'M'}); profiles.assert_called_once_with('module',['M'])
             self.assertEqual(app.call_count,2)
 

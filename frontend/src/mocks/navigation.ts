@@ -1,5 +1,5 @@
 import type { SidebarNavItem } from '@/components/feature/Sidebar';
-import { CHAT_ENABLED, LEARNER_FEEDBACK_ENABLED, LEARNER_POST_LECTURE_FEEDBACK_ENABLED } from '@/lib/featureFlags';
+import { LEARNER_FEEDBACK_ENABLED, LEARNER_POST_LECTURE_FEEDBACK_ENABLED } from '@/lib/featureFlags';
 import { inclusionLoginUrl } from '@/features/inclusion/navigation';
 
 const inclusionLoginHref = inclusionLoginUrl();
@@ -66,7 +66,6 @@ export const learnerNavItems: SidebarNavItem[] = [
   // demonstration records, so they are not advertised in learner navigation.
 
   // The learner's database-backed coach conversation.
-  { id: 'learner-messages', label: 'Messages', icon: 'ri-message-3-line', href: '/learner/messages' },
 ];
 
 // ============================================================================
@@ -146,7 +145,6 @@ export const coachNavItems: SidebarNavItem[] = [
 // ============================================================================
 export const tutorNavItems: SidebarNavItem[] = [
   { id: 'tutor-dashboard', label: 'My Teaching', icon: 'ri-presentation-line', href: '/workspace/tutor' },
-  { id: 'tutor-messages', label: 'Messages', icon: 'ri-mail-line', href: '/messages' },
 ];
 
 // ============================================================================
@@ -214,7 +212,6 @@ export const employerNavItems: SidebarNavItem[] = [
     icon: 'ri-mail-line',
     children: [
       { id: 'employer-notifications', label: 'Notifications', icon: 'ri-notification-3-line', href: '/notifications' },
-      { id: 'employer-messages', label: 'Messages', icon: 'ri-mail-line', href: '/messages', statusDot: 'blue' },
       { id: 'employer-support', label: 'Support Requests', icon: 'ri-question-line', href: '/employer/support' },
     ],
   },
@@ -464,7 +461,6 @@ export const misNavItems: SidebarNavItem[] = [
     icon: 'ri-mail-line',
     href: '',
     children: [
-      { id: 'mis-messages', label: 'Messages', icon: 'ri-mail-line', href: '/messages', badge: 2 },
     ],
   },
   { id: 'mis-reports', label: 'Reporting & Exports', icon: 'ri-bar-chart-box-line', href: '/mis/reports' },
@@ -539,7 +535,6 @@ export const qaNavItems: SidebarNavItem[] = [
     icon: 'ri-mail-line',
     href: '',
     children: [
-      { id: 'qa-messages', label: 'Messages', icon: 'ri-mail-line', href: '/messages', badge: 1 },
     ],
   },
   { id: 'qa-reports', label: 'Reporting & Insights', icon: 'ri-bar-chart-box-line', href: '/qa/reports' },
@@ -620,7 +615,6 @@ export const leadershipNavItems: SidebarNavItem[] = [
     label: 'Communication',
     icon: 'ri-mail-line',
     children: [
-      { id: 'leadership-messages', label: 'Messages', icon: 'ri-mail-line', href: '/messages', statusDot: 'blue' },
     ],
   },
 
@@ -697,7 +691,6 @@ export const financeNavItems: SidebarNavItem[] = [
   { id: 'finance-invoices', label: 'Invoicing', icon: 'ri-bill-line', href: '/finance/invoices' },
   { id: 'finance-payments', label: 'Payments', icon: 'ri-money-pound-circle-line', href: '/finance/payments' },
   { id: 'finance-budgets', label: 'Budgets', icon: 'ri-pie-chart-2-line', href: '/finance/budgets' },
-  { id: 'finance-messages', label: 'Messages', icon: 'ri-mail-line', href: '/messages' },
   { id: 'finance-reports', label: 'Reports', icon: 'ri-bar-chart-box-line', href: '/finance/reports' },
 ];
 
@@ -739,7 +732,6 @@ export const supportNavItems: SidebarNavItem[] = [
     label: 'Communication',
     icon: 'ri-mail-line',
     children: [
-      { id: 'support-messages', label: 'Messages', icon: 'ri-mail-line', href: '/messages', statusDot: 'blue' },
     ],
   },
   { id: 'support-reports', label: 'Reports', icon: 'ri-bar-chart-box-line', href: '/support/reports' },
@@ -823,16 +815,14 @@ export const safeguardingNavItems: SidebarNavItem[] = [
   { id: 'sg-reports', label: 'Reporting', icon: 'ri-bar-chart-box-line', href: '/safeguarding/reports', statusDot: 'blue' },
 ];
 
-// The chat-backed "Messages" pages. When CHAT_ENABLED is false these entry
-// points are stripped from every role's sidebar (audit A10 — chat disabled).
+// Retired chat destinations are stripped from historical role-navigation data.
 // Note: /safeguarding/communication is a separate feature and is NOT listed.
-const CHAT_NAV_HREFS = new Set(['/messages', '/learner/messages']);
+const RETIRED_CHAT_HREFS = new Set(['/messages', '/learner/messages']);
 
-function stripChatNavItems(items: SidebarNavItem[]): SidebarNavItem[] {
-  if (CHAT_ENABLED) return items;
+function stripRetiredChatNavItems(items: SidebarNavItem[]): SidebarNavItem[] {
   return items
-    .filter(item => !(item.href && CHAT_NAV_HREFS.has(item.href)))
-    .map(item => (item.children ? { ...item, children: stripChatNavItems(item.children) } : item));
+    .filter(item => !(item.href && RETIRED_CHAT_HREFS.has(item.href)))
+    .map(item => (item.children ? { ...item, children: stripRetiredChatNavItems(item.children) } : item));
 }
 
 const baseRoleNavMap: Record<string, { items: SidebarNavItem[]; label: string; workspaceLabel: string }> = {
@@ -859,5 +849,5 @@ const baseRoleNavMap: Record<string, { items: SidebarNavItem[]; label: string; w
 
 export const roleNavMap: Record<string, { items: SidebarNavItem[]; label: string; workspaceLabel: string }> =
   Object.fromEntries(
-    Object.entries(baseRoleNavMap).map(([role, cfg]) => [role, { ...cfg, items: stripChatNavItems(cfg.items) }]),
+    Object.entries(baseRoleNavMap).map(([role, cfg]) => [role, { ...cfg, items: stripRetiredChatNavItems(cfg.items) }]),
   );

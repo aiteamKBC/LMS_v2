@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { AppIcon } from './AppIcon';
 import { SessionAccountCheck } from './SessionAccountCheck';
 import { SessionRecordingPlayer } from './SessionRecordingPlayer';
+import { SessionAttachments } from './SessionAttachments';
 import { SessionSyncStatus } from './SessionSyncStatus';
 import { SessionSyncIssues } from './SessionSyncIssues';
 import { recordingDay } from './recordingDay';
@@ -114,13 +115,14 @@ export function SessionResults({ seriesId, sessionNumber, moduleId, displayTitle
     setEditingLink(undefined); setCorrectionLearner('');
   }, [seriesId, sessionNumber, moduleId, kind, learnerId]);
   const files = session?.artifacts?.filter(file => ((!learner && !preview) || !file.hiddenFromLearners)
-    && (!recordingDate || recordingDay(file.createdAt) === recordingDate)) || [];
+    && (file.type === 'attachment' || !recordingDate || recordingDay(file.createdAt) === recordingDate)) || [];
   const recordings = files.filter(file => file.type === 'recording');
   const transcripts = files.filter(file => file.type === 'transcript');
+  const attachments = files.filter(file => file.type === 'attachment');
   const playableTranscripts = session?.artifacts?.filter(file => file.type === 'transcript'
     && ((!learner && !preview) || !file.hiddenFromLearners)) || [];
   const savedSessionReady = !upcoming && session?.reportReady && session.archiveReady !== false
-    && recordings.length > 0 && files.every(file => file.state === 'ready');
+    && recordings.length > 0 && files.filter(file => file.type !== 'attachment').every(file => file.state === 'ready');
   const recordingWatchTotal = recordings.reduce((total, file) => total + (recordingWatchSeconds[file.id] || 0), 0);
   useEffect(() => { onRecordingWatchTimeChange?.(recordingWatchTotal); }, [onRecordingWatchTimeChange, recordingWatchTotal]);
   const matchesSearch = (person: SessionPerson) => `${person.name} ${person.email}`.toLowerCase().includes(query.trim().toLowerCase());
@@ -157,8 +159,23 @@ export function SessionResults({ seriesId, sessionNumber, moduleId, displayTitle
       ? aliasChoices[key]
       : String(person.suggestedLearnerProfileId || '');
   };
+  const existingLinkFor = (person: SessionPerson) => {
+    const ids = person.sourceRecordIds || [];
+    const matches = (session?.linkedIdentities || []).filter(link =>
+      !link.automatic && ids.length > 0 && ids.every(id => link.sourceRecordIds.includes(id)));
+    return matches.length === 1 ? matches[0] : undefined;
+  };
   const linkAlias = async (person: SessionPerson) => {
     const key = identityKey(person);
+    const existing = existingLinkFor(person);
+    if (existing) {
+      setEditingLink(existing);
+      setCorrectionLearner(selectedLearnerId(person) ||
+        (session?.attendanceCandidates?.some(row => row.learnerProfileId === existing.learnerProfileId)
+          ? String(existing.learnerProfileId) : ''));
+      setError('');
+      return;
+    }
     const learnerProfileId = Number(selectedLearnerId(person) || 0);
     if (!learnerProfileId) return;
     setAliasBusy(key); setError(''); setNotice(''); setNoticeKind('identity');
@@ -245,6 +262,8 @@ export function SessionResults({ seriesId, sessionNumber, moduleId, displayTitle
               onWatchTimeChange={seconds => setRecordingWatchSeconds(current => current[file.id] === seconds ? current : { ...current, [file.id]: seconds })} />
               : <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm">{session.archiveReady === false ? 'Teams has a recording for this session. A saved playback copy is not available yet.' : file.state === 'failed' ? 'Saving this recording needs retry. An administrator can request synchronization.' : 'Recording found. Saving a copy for playback…'}</p>}</div>)}
         </div>}
+        {tab === 'recordings' && <SessionAttachments seriesId={seriesId} sessionNumber={sessionNumber} files={attachments} learner={learner}
+          preview={preview} settings={saved.data?.attachmentSettings} onSaved={saved.refresh} />}
         {tab === 'transcripts' && <div className="space-y-4">{!transcripts.length && <p className="text-sm text-foreground-500">{upcoming ? 'Transcripts will appear here if this session is transcribed.' : 'No transcript has been received yet.'}</p>}
           {transcripts.map((file, index) => <div key={file.id} className="rounded-xl border p-4"><div className="mb-3 flex justify-between gap-3"><h3 className="font-semibold">Transcript {index + 1}</h3>
             {file.state === 'ready' && <a className="text-sm font-semibold text-primary-700 underline" href={sessionFileUrl(seriesId, file, learner, true)}>Download TXT</a>}</div>
@@ -282,9 +301,9 @@ export function SessionResults({ seriesId, sessionNumber, moduleId, displayTitle
                   </select>
                   {person.suggestedLearnerProfileId && !Object.prototype.hasOwnProperty.call(aliasChoices, key) && <span className="mt-1 block font-normal text-primary-700">Suggested from the Teams name — confirm before linking.</span>}
                 </label>
-                <button type="button" disabled={Boolean(aliasBusy) || !selectedLearnerId(person)}
+                <button type="button" disabled={Boolean(aliasBusy) || (!selectedLearnerId(person) && !existingLinkFor(person))}
                   onClick={() => void linkAlias(person)} className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
-                  {aliasBusy === key ? 'Linking…' : 'Link identity'}
+                  {aliasBusy === key ? 'Linking…' : existingLinkFor(person) ? 'Review existing link' : 'Link identity'}
                 </button>
               </div>})}
             </div>}

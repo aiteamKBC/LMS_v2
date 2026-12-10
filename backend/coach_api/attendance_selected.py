@@ -24,8 +24,8 @@ ASSIGNMENTS_SQL = '''WITH source AS (
     JOIN "Learner".learner_training_plan_modules m ON m.learner_id=l.id
 ), eligible AS (
     SELECT DISTINCT assigned.id,assigned.email,cm.module_catalogue_id
-    FROM assigned JOIN curriculum.modules cm ON cm.module_catalogue_id=assigned.module_id
-    WHERE (cm.deleted_at IS NULL OR COALESCE(cm.deleted_via_parent,'')<>'')
+    FROM assigned JOIN curriculum.modules cm ON cm.module_catalogue_id=assigned.curriculum_module_id
+    WHERE lower(btrim(coalesce(cm.status,''))) <> 'inactive'
       AND coalesce(assigned.email,'')<>''
 ) '''
 
@@ -45,18 +45,20 @@ def selected_rows(profiles, occurrence_id, timing):
     sources = {profile._caseload_source.id: profile._caseload_source for profile in available}
     source_ids = list(sources)
     profile_ids = [profile.id for profile in available]
-    report_ids = {source_id: str(canonical.report_id({
-        'learner_id': source_id, 'source': 'microsoft-teams', 'session_id': occurrence_id}))
-        for source_id in source_ids}
+    source_id_by_profile_id = {profile.id: profile._caseload_source.id for profile in available}
+    report_ids = {profile.id: str(canonical.report_id({
+        'learner_id': profile._caseload_source.id, 'source': 'microsoft-teams', 'session_id': occurrence_id}))
+        for profile in available}
     reports, targets = {}, defaultdict(dict)
     with timing.stage('absence_reports'):
         for report in CoachAbsenceReport.objects.filter(
-                enrolment_id__in=source_ids, attendance_id__in=list(report_ids.values())).order_by('created_at', 'id'):
-            if str(report.attendance_id) != report_ids.get(report.enrolment_id):
+                learner_profile_id__in=profile_ids, attendance_id__in=list(report_ids.values())).order_by('created_at', 'id'):
+            if str(report.attendance_id) != report_ids.get(report.learner_profile_id):
                 continue
-            reports[report.enrolment_id] = report
+            source_id = source_id_by_profile_id[report.learner_profile_id]
+            reports[source_id] = report
             if report.status == CoachAbsenceReport.STATUS_APPROVED and report.recovery_method == ALTERNATIVE_METHOD:
-                targets[report.enrolment_id][str(report.attendance_id)] = alternative_occurrence_id(report.catchup_event_key)
+                targets[source_id][str(report.attendance_id)] = alternative_occurrence_id(report.catchup_event_key)
 
     wanted = sorted({occurrence_id} | {value for values in targets.values() for value in values.values() if value})
     scheduled, records = defaultdict(list), defaultdict(list)

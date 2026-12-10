@@ -11,8 +11,7 @@ from .source_material_content import hydrate_material
 from audit_api.last_audit_ledger_views import _activity_payload, _dict_rows
 from audit_api.last_audit_ledger_views import _json_list
 from .subject_dates import activity_schedule, apply_section_placement
-from .ksb_domain import official_progress_relation
-from .ksb_exclusions import and_not_excluded
+from .ksb_domain import official_evidenced_codes_sql
 
 
 def read_activity_sources(cursor, group_ids, module_ids):
@@ -331,15 +330,28 @@ def read_audit_hour_totals_bulk(cursor, aptem_ids):
                   if str(value or '').strip().isdigit() and int(str(value).strip()) > 0})
     if not ids:
         return {}
-    cursor.execute('''SELECT l.aptem_id,
-        (SELECT sum(t.target_hours) FROM "Learner".learner_monthly_targets t
-          WHERE t.learner_id=l.id) AS planned,
-        coalesce((SELECT sum(p.actual_seconds) / 3600.0
-          FROM "Learner".learner_progress_entries p
-          WHERE p.learner_id=l.id AND p.deleted_at IS NULL AND p.accepted IS TRUE
-            AND ''' + canonical_learning.main_programme_progress_sql('p') + '''),0) AS actual
-        FROM "Learner".learners l WHERE l.aptem_id=ANY(%s)
-          AND (SELECT count(*) FROM "Learner".learners other WHERE other.aptem_id=l.aptem_id)=1
+    cursor.execute('''WITH eligible AS (
+          SELECT aptem_id,min(id) AS learner_id
+            FROM "Learner".learners
+           WHERE aptem_id=ANY(%s)
+           GROUP BY aptem_id HAVING count(*)=1
+        ), planned AS (
+          SELECT t.learner_id,sum(t.target_hours) AS hours
+            FROM "Learner".learner_monthly_targets t
+            JOIN eligible e ON e.learner_id=t.learner_id
+           GROUP BY t.learner_id
+        ), actual AS (
+          SELECT p.learner_id,sum(p.actual_seconds) / 3600.0 AS hours
+            FROM "Learner".learner_progress_entries p
+            JOIN eligible e ON e.learner_id=p.learner_id
+           WHERE p.deleted_at IS NULL AND p.accepted IS TRUE
+             AND ''' + canonical_learning.main_programme_progress_sql('p') + '''
+           GROUP BY p.learner_id
+        )
+        SELECT e.aptem_id,planned.hours,coalesce(actual.hours,0)
+          FROM eligible e
+          LEFT JOIN planned ON planned.learner_id=e.learner_id
+          LEFT JOIN actual ON actual.learner_id=e.learner_id
         ''', [ids])
     return {int(item[0]): {
         'audit_tp_planned': round(float(item[1]), 2) if item[1] is not None else None,
@@ -354,16 +366,38 @@ def read_evidenced_ksb_counts_bulk(cursor, aptem_ids):
                   if str(value or '').strip().isdigit() and int(str(value).strip()) > 0})
     if not ids:
         return {}
-    cursor.execute('''SELECT l.aptem_id,count(DISTINCT k.ksb_code)
-        FROM "Learner".learners l
-        LEFT JOIN "Learner".learner_progress_entries p
-          ON p.learner_id=l.id AND p.deleted_at IS NULL AND p.accepted IS TRUE
-        LEFT JOIN ''' + official_progress_relation() + ''' k ON k.progress_id=p.id''' + and_not_excluded('k', getattr(cursor, 'db', None)) + '''
-        WHERE l.aptem_id=ANY(%s)
-          AND (p.id IS NULL OR ''' + canonical_learning.main_programme_progress_sql('p') + ''')
-          AND (SELECT count(*) FROM "Learner".learners other WHERE other.aptem_id=l.aptem_id)=1
-        GROUP BY l.aptem_id''', [ids])
-    return {int(item[0]): int(item[1]) for item in cursor.fetchall()}
+    cursor.execute('''SELECT aptem_id,min(id) AS learner_id
+          FROM "Learner".learners WHERE aptem_id=ANY(%s)
+         GROUP BY aptem_id HAVING count(*)=1''', [ids])
+    eligible = [(int(aptem_id), int(learner_id)) for aptem_id, learner_id in cursor.fetchall()]
+    if not eligible:
+        return {}
+    learner_ids = [learner_id for _aptem_id, learner_id in eligible]
+    cursor.execute('''SELECT p.learner_id,p.id
+          FROM "Learner".learner_progress_entries p
+         WHERE p.learner_id=ANY(%s) AND p.deleted_at IS NULL
+           AND p.accepted IS TRUE AND ''' + canonical_learning.main_programme_progress_sql('p'),
+        [learner_ids])
+    progress = [(int(learner_id), int(progress_id))
+                for learner_id, progress_id in cursor.fetchall()]
+    codes = {learner_id: set() for learner_id in learner_ids}
+    if progress:
+        progress_ids = [progress_id for _learner_id, progress_id in progress]
+        progress_learners = sorted({learner_id for learner_id, _progress_id in progress})
+        cursor.execute('''WITH canonical AS MATERIALIZED (
+              SELECT p.id,p.learner_id,p.free_course_ref,p.free_component_ref
+                FROM "Learner".learner_progress_entries p
+               WHERE p.learner_id=ANY(%s) AND p.id=ANY(%s)
+                 AND p.deleted_at IS NULL
+            )
+            ''' + official_evidenced_codes_sql(), [progress_learners, progress_ids])
+        for learner_id, code in cursor.fetchall():
+            codes[int(learner_id)].add(str(code))
+    aptem_by_learner = {learner_id: aptem_id for aptem_id, learner_id in eligible}
+    return {
+        aptem_by_learner[learner_id]: len(values)
+        for learner_id, values in codes.items()
+    }
 
 
 def read_student_activity(cursor, aptem_id):

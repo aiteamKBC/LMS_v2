@@ -173,6 +173,28 @@ def approved_evidence_ids(payload):
         return {str(row[0]) for row in cur.fetchall()}
 
 
+def valid_answer_file(payload):
+    """Only a scanned file for this learner and assignment can replace answer text."""
+    selected = mapping(mapping(payload.get("monthlyAssignment")).get("answerFile"))
+    file_id = text(selected.get("id"))
+    if not file_id:
+        return False
+    with connections["enrolment"].cursor() as cur:
+        learner_profile_id = profile_id_for_source(cur, payload.get("learnerKind"), payload.get("learnerId"))
+        if learner_profile_id is None:
+            return False
+        cur.execute(
+            'SELECT original_filename FROM "Learner"."evidence_files" '
+            "WHERE id::text = %s AND learner_kind = %s AND learner_profile_id = %s "
+            "AND section_ref = %s AND status = 'approved' AND size_bytes > 0 AND size_bytes <= %s",
+            [file_id, payload.get("learnerKind"), learner_profile_id,
+             payload.get("activityId"), 50 * 1024 * 1024],
+        )
+        row = cur.fetchone()
+    return bool(row and text(row[0]) == text(selected.get("name"))
+                and text(row[0]).lower().endswith((".pdf", ".doc", ".docx")))
+
+
 def coaching_meeting_booked(kind, learner_id, meeting_key):
     """Verify the owned appointment for checks and topic inheritance, without writes."""
     from .calendar import _learner_calendar_record, coaching_events_for_learner, SOURCE_MODELS
@@ -276,9 +298,12 @@ def available_ksb_codes(payload):
     return set(component_ksb_codes(payload.get("activityId"))) | {k["code"] for k in (programme_items or (profile.ksbs if profile else []))}
 
 
-def assignment_checks(payload, *, evidence_ids=None, meeting_booked=None, allowed_ksbs=None, claimed_hours=None, today=None):
+def assignment_checks(payload, *, evidence_ids=None, meeting_booked=None, allowed_ksbs=None, claimed_hours=None, today=None, answer_file_valid=None):
     """Dependencies are injectable for schema-free tests; production verifies DB ownership."""
     monthly = mapping(payload.get("monthlyAssignment"))
+    has_answer_file = bool(text(mapping(monthly.get("answerFile")).get("id")))
+    file_is_valid = (valid_answer_file(payload) if answer_file_valid is None else answer_file_valid) if has_answer_file else False
+    answer_valid = (words(payload.get("assignmentAnswer")) >= 120 or file_is_valid) and (not has_answer_file or file_is_valid)
     evidence = [mapping(e) for e in items(monthly.get("evidence"))]
     owned = approved_evidence_ids(payload) if evidence_ids is None and evidence else (evidence_ids or set())
     answer_lines = [line.strip() for line in text(payload.get("assignmentAnswer")).splitlines() if line.strip()]
@@ -321,7 +346,7 @@ def assignment_checks(payload, *, evidence_ids=None, meeting_booked=None, allowe
                    if daily_limit else "Record each topic with positive hours (maximum 8 per topic)")
     hours_label += " and a working date on or before today (no weekends or bank holidays)"
     checks = [
-        ("answer", "Assignment answer: at least 120 words", words(payload.get("assignmentAnswer")) >= 120),
+        ("answer", "Assignment answer: at least 120 words or an approved PDF/Word file", answer_valid),
         ("learning", "Learned, understood and gained skills: at least 20 words each", all(words(v) >= 20 for v in [payload.get("whatYouLearned"), monthly.get("understood"), monthly.get("gainedSkills")])),
         ("evidence", "Evidence files and links are optional; any provided items and answer point numbers must be valid", evidence_valid),
         ("ksbs", "Every claimed programme KSB has a 20-word explanation; evidence links are optional and must be valid if selected", bool(claims) and len(set(claimed_codes)) == len(claimed_codes) and set(claimed_codes) <= allowed and all(words(c.get("explanation")) >= 20 and set(str(e) for e in items(c.get("evidenceIds"))) <= linked_ids for c in claims)),

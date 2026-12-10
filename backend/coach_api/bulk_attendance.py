@@ -44,7 +44,7 @@ def delivery_occurrences(programme, group, occurrence_id=None, lock=False, *, pr
     # serializes bulk writers and prevents cancellation during validation.
     scope = {'group_id': group} if profiles is None else {}
     modules = ModuleAuthoringModule.objects.using('enrolment').filter(
-        programme_id=programme, deleted_at__isnull=True, is_programme_deleted=False, **scope)
+        programme_id=programme, **scope).exclude(status__iexact='inactive')
     if profiles is not None:
         modules = modules.filter(Q(group_id=group) | Q(module_catalogue_id__in=(
             assigned_module_ids(profiles) if assigned_modules is None else assigned_modules)))

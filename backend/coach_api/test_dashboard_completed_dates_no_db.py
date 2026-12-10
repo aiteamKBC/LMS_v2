@@ -65,7 +65,7 @@ class DashboardCompletedDatesTests(SimpleTestCase):
         original = {"learners": [{"id": "1", "lastPr": "2026-10-26", "lastReview": "2026-11-26"}],
                     "events": [{"date": "2026-11-26"}]}
         before = deepcopy(original)
-        values = {"fetch_caseload_learner_profiles": [SimpleNamespace(id=1)],
+        values = {"fetch_caseload_dashboard_profiles": [SimpleNamespace(id=1)],
                   "caseload_canonical_metrics": {}, "caseload_aptem_ids": {},
                   "dashboard_attendance_rows": [], "caseload_schedule_values": (None, None, None),
                   "caseload_profile_start_date": None}
@@ -74,14 +74,14 @@ class DashboardCompletedDatesTests(SimpleTestCase):
             stack.enter_context(patch("coach_api.services.dashboard.service.saved_completed_review_dates", return_value={
                 1: {"lastPr": "27 Oct 2026", "lastMcm": "26 Oct 2026"}}))
             stack.enter_context(patch("coach_api.services.dashboard.otjh.refresh_otjh_rows"))
-            save = stack.enter_context(patch("coach_api.dashboard_service.CoachDashboardSnapshot.objects.update_or_create"))
+            save = stack.enter_context(patch.object(CoachDashboardService, "_put_shared"))
             result = CoachDashboardService("coach@example.invalid").refresh_metric_projection(original)
         self.assertEqual(original, before)
         self.assertEqual(result["events"], before["events"])
         learner = result["learners"][0]
         self.assertEqual((learner["lastPr"], learner["lastProgressReview"]), ("2026-10-27", "2026-10-27"))
         self.assertEqual((learner["lastMcm"], learner["lastReview"]), ("2026-10-26", "2026-10-26"))
-        self.assertEqual(save.call_args.kwargs["defaults"], {"payload": result, "schema_version": CoachDashboardService.SCHEMA_VERSION})
+        save.assert_called_once_with(result)
 
     def test_live_projection_uses_completion_not_booking_and_keeps_row_aliases_aligned(self):
         row = SimpleNamespace(id=1, training_plan=[])
@@ -92,7 +92,7 @@ class DashboardCompletedDatesTests(SimpleTestCase):
             {"eventKey": "four", "learnerId": "1", "source": "mcr", "status": "completed", "date": "2026-12-26", "reviewCompletedAt": None},
         ]
         values = {
-            "fetch_caseload_learner_profiles": [row], "serialize_caseload_learner": {"id": "1", "lastReview": "1999-01-01"},
+            "fetch_caseload_dashboard_profiles": [row], "serialize_caseload_dashboard_learner": {"id": "1", "lastReview": "1999-01-01"},
             "caseload_canonical_metrics": {}, "caseload_dashboard_progress_projections": {1: {"lastProgressReview": "1999-01-01"}},
             "caseload_audit_hour_totals": {}, "caseload_evidenced_ksb_counts": {}, "caseload_aptem_ids": {},
             "curriculum_expected_otjh_by_component_id": {}, "caseload_progress_history": {}, "build_monthly_risk_history": [],

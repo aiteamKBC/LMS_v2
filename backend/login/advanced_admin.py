@@ -799,36 +799,6 @@ def learner_compliance_file(request, profile_id, document_id):
 
 @require_GET
 @require_access(ACCESS_ADVANCED_ADMIN)
-def learner_messages(request, profile_id):
-    """Isolated read-only history; never invokes the disabled chat bootstrap."""
-    profile = _profile_in_scope(profile_id)
-    if profile is None:
-        return JsonResponse({'error': 'Learner not found.'}, status=404)
-    from chat.models import Conversation, Message, MessageDeletion
-    try:
-        conversations = list(Conversation.objects.filter(learner_id=profile.id)
-                             .select_related('coach').order_by('-updated_at')[:30])
-        items = []
-        for conversation in conversations:
-            hidden = MessageDeletion.objects.filter(
-                participant_type='learner', participant_id=str(profile.id)).values('message_id')
-            messages = list(Message.objects.filter(conversation_id=conversation.id,
-                                                    is_deleted=False).exclude(id__in=hidden)
-                            .order_by('-created_at')[:200])
-            items.append({'id': conversation.id, 'coach': conversation.coach.name,
-                          'messages': [{'id': item.id, 'sender': item.sender_type,
-                                        'body': item.body,
-                                        'createdAt': item.created_at.isoformat()}
-                                       for item in reversed(messages)]})
-    except DatabaseError:
-        return JsonResponse({'error': 'Message history is unavailable.'}, status=503)
-    response = JsonResponse({'items': items})
-    response['Cache-Control'] = 'private, no-store'
-    return response
-
-
-@require_GET
-@require_access(ACCESS_ADVANCED_ADMIN)
 def learner_monthly_logs(request, profile_id):
     profile = _profile_in_scope(profile_id)
     if profile is None:

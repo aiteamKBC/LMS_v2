@@ -135,13 +135,16 @@ class OtjhKsbProjectionTests(SimpleTestCase):
             db.create_function('uk_month', 1, lambda value:
                 datetime.fromisoformat(value.replace('Z', '+00:00')).astimezone(ZoneInfo('Europe/London')).strftime('%Y-%m')
                 if value else None)
-            db.execute('CREATE TABLE Learner.learner_progress_entries(learner_id,reporting_month,actual_seconds,accepted,deleted_at,submitted_at,declared_completed_at)')
+            db.execute('CREATE TABLE Learner.learner_progress_entries(learner_id,reporting_month,actual_seconds,accepted,deleted_at,submitted_at,declared_completed_at,free_course_ref,free_component_ref)')
             db.executemany('INSERT INTO Learner.learner_progress_entries(learner_id,reporting_month,actual_seconds,accepted,deleted_at) VALUES(?,?,?,?,?)', [
                 (101,'2026-01',3600,1,None), (101,'2026-01',300,1,None),
                 (101,'2026-01',1200,0,None), (101,'2026-01',600,None,None),
                 (101,'2026-01',-300,1,None), (101,'2026-01',None,1,None),
                 (101,'2026-01','NaN',1,None), (101,'2026-01','Infinity',0,None),
                 (101,'2026-01',9000,1,'deleted'), (999,'2026-01',99000,1,None)])
+            db.executemany('INSERT INTO Learner.learner_progress_entries(learner_id,reporting_month,actual_seconds,accepted,free_course_ref,free_component_ref) VALUES(?,?,?,?,?,?)', [
+                (101, '2026-01', 36000, 1, 'FREE-COURSE-1', None),
+                (101, '2026-01', 72000, 0, None, 'FREE-COMPONENT-1')])
             def query(sql, params):
                 # SQLite spelling only; exercise the actual aggregate/predicates.
                 sql = sql.replace("to_char(submitted_at AT TIME ZONE 'Europe/London','YYYY-MM')", 'uk_month(submitted_at)')

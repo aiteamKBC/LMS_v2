@@ -207,7 +207,8 @@ def save_weekday_calendar(payload, graph_settings, series=None):
     if people_only:
         # A people-only save never touches a date, so every day must already be
         # exactly where the LMS holds it -- checked for all of them before
-        # anything is written. Drift is reported, never repaired here: the
+        # invitations are published. Only privacy metadata may be repaired.
+        # Drift is reported, never repaired here: the
         # repair moves or re-creates sessions, which is a schedule update.
         for day, day_payload, *_rest in prepared:
             previous = next((item for item in manifest if item.get('day') == day), {})
@@ -219,7 +220,7 @@ def save_weekday_calendar(payload, graph_settings, series=None):
                 if not event_id:
                     raise CalendarMismatch(f'{day} has no Teams series saved for its sessions.')
                 verify_calendar(microsoft_graph_request, owner, event_id, targets, previous.get('joinUrl') or '',
-                                day_payload['repeat'] != 'none')
+                                day_payload['repeat'] != 'none', privacy_headers=v.GRAPH_SILENT_INVITE_HEADERS)
             except CalendarMismatch as mismatch:
                 if mismatch.code == 'teams_attendee_privacy_unconfirmed':
                     return v.json_error(
@@ -230,7 +231,7 @@ def save_weekday_calendar(payload, graph_settings, series=None):
                     )
                 return v.json_error(
                     'The Teams calendar dates no longer match the dates saved here, so the invitations were not '
-                    'saved. Nothing was changed in Teams. Update the Teams calendar dates first, then save the '
+                    'saved. Invitations and session dates were not changed in Teams. Update the Teams calendar dates first, then save the '
                     'invitations again.',
                     status=409, code='teams_schedule_drift', detail=str(mismatch), liveSessionId=live_id,
                 )
@@ -349,13 +350,17 @@ def save_weekday_calendar(payload, graph_settings, series=None):
                     # it -- see `vacated_occurrence_keys` / `tracked_occurrence_keys`.
                     shift_warnings, _, stale = v.apply_teams_occurrence_shifts(owner, quote(event_id, safe=''), body['subject'], targets, invited_people)
                     warnings.extend(shift_warnings)
-                pruned, holiday_warnings = v.prune_study_week_fillers(
-                    microsoft_graph_request, owner, event_id,
-                    v.clean_str(series.get('module_catalogue_id') or combined.get('moduleCatalogueId')),
-                    targets, graph_settings, stored_rows, allow_delete=not people_only and (creating or notify_attendees),
-                    allow_uninvited_delete=not people_only,
-                )
-                warnings.extend(holiday_warnings)
+                pruned = set()
+                # People/settings saves leave unrelated recurrence padding
+                # for the explicit schedule update, including its mail choice.
+                if not people_only:
+                    pruned, holiday_warnings = v.prune_study_week_fillers(
+                        microsoft_graph_request, owner, event_id,
+                        v.clean_str(series.get('module_catalogue_id') or combined.get('moduleCatalogueId')),
+                        targets, graph_settings, stored_rows, allow_delete=creating or notify_attendees,
+                        allow_uninvited_delete=True,
+                    )
+                    warnings.extend(holiday_warnings)
                 leftover_slots.extend(v.flag_teams_occurrence_leftovers(
                     [item for item in stale if item.get('instance_id') not in pruned],
                     live_session_id=v.clean_str(body.get('liveSessionId')),

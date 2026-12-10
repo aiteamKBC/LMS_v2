@@ -16,10 +16,11 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
 application = get_wsgi_application()
 
 from curriculum_api.country_calendar_scheduler import CountryCalendarWSGI
-from coach_api.dashboard_snapshot_scheduler import CoachDashboardSnapshotWSGI
 from curriculum_api.session_sync_runtime import SessionSyncWSGI
 from learner_api.catchup_reminders import CatchupReminderWSGI
 from learner_api.monthly_actual_scheduler import MonthlyActualWSGI
 
-application = CountryCalendarWSGI(CoachDashboardSnapshotWSGI(
+from engagement_api.quality_ticket_runtime import FeedbackQualityWSGI
+
+application = FeedbackQualityWSGI(CountryCalendarWSGI(
     MonthlyActualWSGI(CatchupReminderWSGI(SessionSyncWSGI(application)))))

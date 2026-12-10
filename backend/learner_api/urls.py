@@ -1,5 +1,7 @@
 from . import working_hours_holidays
 from . import reward_tracking
+from . import employer_contracts
+from . import employer_meetings
 from .coach_availability import coach_available_slots, case_owner_available_slots
 from . import presentation_design
 from . import personal_learning
@@ -40,6 +42,7 @@ from .dashboard_tabs import dashboard_tab
 from .dashboard_training import training_module
 from . import module_progress, extra_activities, absence_reports, apprenticeship_agreement, attendance, calendar, components, curriculum, calendar_connections, employer_portal, employers, evidence, free_course_assignments, free_courses_view, ilr_document, monthly_assignment, training_plan_document, written_agreement, learner_detail, learning_plan, lms_schema, media_proxy, module_shift, quizzes, reflection_ai, reflection_submissions, review_form, student_activity, time_tracking, training_plan_view, training_plan_dashboard, videos, views
 from .my_learning import my_learning
+from .employer_review_booking import employer_review_booking
 from . import progress_transfer
 from . import support_tickets
 from . import reading_ocr
@@ -117,7 +120,7 @@ urlpatterns = [
     path("enrolment-users/<int:pk>/finish/", views.enrolment_user_finish, name="enrolment-user-finish"),
     # The learner's learning plan: their group's modules, editable within the
     # same programme. Offered once the learner reaches Delivery.
-    path("learning-plan/<int:pk>/", learning_plan.learning_plan, name="learning-plan"),
+    path("learning-plan/<int:pk>/", learning_plan.canonical_learning_plan, name="learning-plan"),
     path(
         "learning-plan/<int:pk>/free-courses/",
         free_course_assignments.free_course_assignments,
@@ -126,7 +129,7 @@ urlpatterns = [
     # The same assignment from the module's side: one module, every learner,
     # ticked on or off. A tick is a plan save, so it writes the very same
     # "Created_users" plan the route above reads.
-    path("module-learners/<str:module_id>/", learning_plan.module_learners, name="module-learners"),
+    path("module-learners/<str:module_id>/", learning_plan.canonical_module_learners, name="module-learners"),
     # The modules taught alongside one module — the alternatives a learner can be
     # shifted onto. The shift itself is a plan save, so it has no endpoint here.
     # "options/" before the <int:pk> route, which would otherwise never be
@@ -185,6 +188,9 @@ urlpatterns = [
     # Declared before "employers/<int:pk>/" is irrelevant (different prefix), but
     # the signature route is declared before the learner route for clarity.
     path("employer-portal/<int:employer_id>/", employer_portal.employer_portal, name="employer-portal"),
+    path("employer-portal/<int:employer_id>/meetings/", employer_meetings.employer_meetings, name="employer-meetings"),
+    path("employer-portal/<int:employer_id>/learner/<str:kind>/<int:learner_id>/contracts/",
+         employer_contracts.employer_learner_contracts, name="employer-learner-contracts"),
     path(
         "employer-portal/<int:employer_id>/documents/",
         employer_portal.employer_portal_documents,
@@ -245,6 +251,10 @@ urlpatterns = [
          employer_portal.employer_dashboard_metrics, name="employer-dashboard-metrics"),
     path("employer-portal/<int:employer_id>/learner/<str:kind>/<int:learner_id>/progress-reviews/",
          employer_portal.employer_portal_progress_reviews, name="employer-progress-reviews"),
+    path("employer-portal/<int:employer_id>/learner/<str:kind>/<int:learner_id>/mcm-timeline/",
+         employer_portal.employer_portal_mcm_timeline, name="employer-mcm-timeline"),
+    path("employer-portal/<int:employer_id>/learner/<str:kind>/<int:learner_id>/progress-reviews/<path:event_key>/booking/",
+         employer_review_booking, name="employer-review-booking"),
     path("employer-portal/<int:employer_id>/learner/<str:kind>/<int:learner_id>/progress-reviews/<path:event_key>/pdf/",
          employer_portal.employer_portal_progress_reviews, {"as_pdf": True}, name="employer-progress-review-pdf"),
     path("employer-portal/<int:employer_id>/learner/<str:kind>/<int:learner_id>/progress-reviews/<path:event_key>/artifacts/",

@@ -333,6 +333,40 @@ class GenericQuizCompatibilityTests(SimpleTestCase):
         all_learners.get.assert_called_once_with(pk="19")
         default_manager.get.assert_not_called()
 
+    def test_standalone_programme_quiz_requires_the_exact_assigned_identity(self):
+        from .quiz_component_identity import standalone_quiz_component_id
+
+        for kind in ("commercial", "apprenticeship"):
+            with self.subTest(kind=kind):
+                source_row = source()
+                model = SimpleNamespace(objects=Mock(), DoesNotExist=type("Missing", (Exception,), {}))
+                model.objects.get.return_value = source_row
+                assigned = {"moduleId": "MAIN-1", "weekId": "WEEK-1",
+                            "isQuiz": True, "quizMeta": {"quizId": 7}}
+                identity = standalone_quiz_component_id("MAIN-1", "WEEK-1", 7)
+                with patch.dict(quizzes.SOURCE_MODELS, {kind: model}), \
+                     patch("learner_api.learner_detail.build_learner_detail",
+                           return_value={"components": [assigned]}) as projection:
+                    _, component, error = quizzes._programme_quiz_context(kind, "19", 7, identity)
+                    self.assertIs(component, assigned)
+                    self.assertIsNone(error)
+                    projection.assert_called_with(
+                        source_row, "19", compact=True, read_only=True, quiz_view=True,
+                        activity_component_id=identity,
+                    )
+                    for other in (
+                        standalone_quiz_component_id("MAIN-2", "WEEK-1", 7),
+                        standalone_quiz_component_id("MAIN-1", "WEEK-2", 7),
+                        standalone_quiz_component_id("MAIN-1", "WEEK-1", 8),
+                    ):
+                        _, component, error = quizzes._programme_quiz_context(kind, "19", 7, other)
+                        self.assertIsNone(component)
+                        self.assertEqual(error.status_code, 404)
+                    projection.return_value = {"components": []}
+                    _, component, error = quizzes._programme_quiz_context(kind, "19", 7, identity)
+                    self.assertIsNone(component)
+                    self.assertEqual(error.status_code, 404)
+
     def test_generic_access_check_failure_is_safe_and_fail_closed(self):
         with patch.object(permissions, "authenticate_request", return_value=LEARNER_19), \
              patch.object(quizzes, "_programme_quiz_context", side_effect=DatabaseError("secret-host")):
@@ -378,8 +412,13 @@ class StaffPreviewWriteTests(SimpleTestCase):
 
 class FreeCourseQuizSubmissionTests(SimpleTestCase):
     def setUp(self):
+        self.enterContext(patch('learner_api.free_course_ksbs.project_configured_evidence'))
         from .test_free_course_attempts_no_db import empty_attempt_storage
         self.enterContext(empty_attempt_storage())
+        self.enterContext(patch(
+            'learner_api.free_course_ksbs.project_configured_evidence',
+            return_value=None,
+        ))
         self.factory = RequestFactory()
         self.enterContext(patch.object(free_courses_view.free_course_attempts, "history", return_value=[]))
         self.enterContext(patch.dict("os.environ", {"LEARNER_API_REQUIRE_AUTH": "1"}))
@@ -616,7 +655,9 @@ class WithdrawnFreeCourseAccessTests(SimpleTestCase):
              patch.object(free_courses_view, '_scoped_rows', return_value=catalogue_rows()), \
              patch.object(free_courses_view, '_completed_refs', return_value={('FREE-1','C-1')}), \
              patch.object(free_courses_view, '_activity_states', return_value={}), \
+             patch.object(free_courses_view, 'achievements_by_course', return_value={}), \
              patch.object(free_courses_view, 'accepted_activity_seconds', return_value={('FREE-1','C-1'):3600}), \
+             patch.object(free_courses_view, 'achievements_by_course', return_value={}), \
              patch.object(free_courses_view.free_course_attempts, 'activity_times', return_value={}):
             response = free_courses_view.free_courses(self.factory.get('/'),kind='commercial',pk=19)
             detail = free_courses_view.free_course_detail(self.factory.get('/'),kind='commercial',pk=19,course_id='FREE-1')

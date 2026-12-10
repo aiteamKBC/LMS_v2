@@ -34,8 +34,11 @@ class ImportedRecordingArchiveTests(SimpleTestCase):
         self.db = sqlite3.connect(':memory:')
         self.addCleanup(self.db.close)
         self.db.execute("ATTACH DATABASE ':memory:' AS Coach")
+        self.db.execute("ATTACH DATABASE ':memory:' AS curriculum")
+        self.db.execute('CREATE TABLE curriculum.coaches (id text primary key, email text not null)')
+        self.db.execute("INSERT INTO curriculum.coaches (id,email) VALUES ('coach-1','coach@example.invalid'),('coach-2','other')")
         self.db.execute('''CREATE TABLE Coach.coach_meeting_artifacts (
-            event_key text, graph_artifact_id text, owner_email text,
+            event_key text, graph_artifact_id text, coach_id text,
             graph_organizer_email text, graph_event_id text, artifact_type text,
             created_datetime text, blob_name text, blob_container text,
             blob_size_bytes integer, blob_content_type text, blob_uploaded_at text,
@@ -44,8 +47,10 @@ class ImportedRecordingArchiveTests(SimpleTestCase):
             metadata text, last_seen_at text,
             UNIQUE(event_key, artifact_type, graph_artifact_id))''')
         self.db.execute('''CREATE TABLE Coach.coach_meeting_attendance (
-            event_key text, is_current boolean, updated_at text)''')
-        self.record = SimpleNamespace(event_key='imported-review:synthetic',
+            event_key text, coach_id text, calendar_event_id integer,
+            is_current boolean, updated_at text)''')
+        self.record = SimpleNamespace(id=51, pk=51, event_key='imported-review:synthetic',
+            owner_coach_id='coach-1', learner_profile_id=91,
             owner_email='coach@example.invalid', graph_organizer_email='organizer@example.invalid',
             graph_event_id='graph-synthetic', scheduled_date=date(2026, 10, 24),
             scheduled_time=time(10), duration_minutes=60)
@@ -58,6 +63,7 @@ class ImportedRecordingArchiveTests(SimpleTestCase):
         self.mock('coach_api.recording_archive.blob_columns_ready', return_value=True)
         self.records = self.mock('coach_api.models.CoachCalendarEvent.objects')
         self.records.using.return_value.filter.return_value.first.return_value = self.record
+        self.records.using.return_value.select_for_update.return_value.get.return_value = self.record
         self.records.filter.return_value.first.return_value = self.record
         self.context = self.mock('coach_api.background_meeting_sync.imported_context',
                                  return_value={'family': 'PR', 'completed': True})
@@ -80,7 +86,7 @@ class ImportedRecordingArchiveTests(SimpleTestCase):
 
     def row(self, *, key=None, error='temporary upload failure', blob='', **changes):
         values = dict(event_key=key or self.record.event_key, graph_artifact_id='recording-1',
-            owner_email=self.record.owner_email, graph_organizer_email=self.record.graph_organizer_email,
+            coach_id=self.record.owner_coach_id, graph_organizer_email=self.record.graph_organizer_email,
             graph_event_id=self.record.graph_event_id, artifact_type='recording',
             created_datetime='2026-10-24T10:05:00Z', blob_name=blob, blob_upload_error=error)
         values.update(changes)
@@ -138,7 +144,7 @@ class ImportedRecordingArchiveTests(SimpleTestCase):
         self.assertEqual(self.pending(), [])
 
     def test_old_owner_organizer_or_graph_event_is_not_retried(self):
-        for field in ('owner_email', 'graph_organizer_email', 'graph_event_id'):
+        for field in ('coach_id', 'graph_organizer_email', 'graph_event_id'):
             with self.subTest(field=field):
                 self.db.execute('DELETE FROM Coach.coach_meeting_artifacts')
                 self.row(**{field: 'other'})

@@ -93,6 +93,9 @@ def _quiz_reference(component, course_id, quiz_id, malformed, quiz_by_id, links_
     if len(links) > 1 or len(exact_links) > 1:
         owner = "canonical" if quiz_week == week_id else None
         classification = "duplicate-canonical-link"
+    elif not quiz_week and len(exact_links) == 1:
+        owner = "canonical"
+        classification = "canonical"
     elif quiz_week and quiz_week != week_id:
         owner = "canonical"
         classification = "owner-mismatch"
@@ -229,8 +232,8 @@ def ownership_issues(course_id, weeks, components, quizzes, quiz_links, referenc
         if (
             link_week_id not in week_by_id
             or quiz is None
-            or str(quiz.get("free_course_week_id") or "") != link_week_id
-            or bool(quiz.get("week_id"))
+            or (bool(quiz.get("free_course_week_id")) and
+                (str(quiz.get("free_course_week_id")) != link_week_id or bool(quiz.get("week_id"))))
             or bool(link.get("week_id"))
             or bool(link.get("module_catalogue_id"))
         ):

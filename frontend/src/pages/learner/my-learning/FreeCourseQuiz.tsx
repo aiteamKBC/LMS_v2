@@ -6,7 +6,7 @@ import { fetchFreeCourseQuiz, submitFreeCourseQuiz, type FreeCourseQuizData, typ
 import type { LearnerKind } from '@/api/learnerDetail';
 // The question renderer is shared with the normal quiz player — only the submit
 // path differs (free courses store nothing in OTJH/KSBs).
-import { QuestionInput } from '@/pages/learner/quiz-take/page';
+import { QuestionInput } from '@/components/feature/QuizQuestionInput';
 import { QuizQuestionImage } from '@/components/feature/QuizQuestionImage';
 
 export function FreeCourseQuiz({ kind, learnerId, componentId, quizId, onPassed, readOnly = false, completed = false }: {

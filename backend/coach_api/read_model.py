@@ -15,25 +15,42 @@ EVENT_REFRESH_REQUESTED = "coach.dashboard.refresh_requested"
 
 
 def coach_dashboard_scope_ids(limit: int):
-    """Bounded reconciliation source during the legacy-to-shared migration."""
-    from coach_api import dashboard_service as compatibility
+    """Bounded canonical Coach identities eligible for reconciliation."""
+    from learner_api.constants import ACCESS_COACH
+    from learner_api.models import StaffUser
 
-    return compatibility.CoachDashboardSnapshot.objects.order_by("refreshed_at").values_list(
-        "owner_email", flat=True,
-    )[:max(int(limit), 1)]
+    emails = []
+    for staff in StaffUser.objects.only("email", "access", "access_extra"):
+        email = normalize_email(staff.email)
+        if email and str(staff.access or "").strip().casefold() == ACCESS_COACH:
+            emails.append(email)
+            if len(emails) >= max(int(limit), 1):
+                break
+    return emails
 
 
 def build_coach_dashboard(owner_email: str) -> dict:
-    """Build from sources and keep the legacy row current during migration."""
-    from coach_api import dashboard_service as compatibility
+    """Build the canonical shared dashboard projection from source readers."""
     from coach_api.services.dashboard.service import CoachDashboardService
 
     service = CoachDashboardService(owner_email)
     payload = service.build_live()
-    compatibility.CoachDashboardSnapshot.objects.update_or_create(
-        owner_email=service.context.owner_email,
-        defaults={"payload": payload, "schema_version": service.SCHEMA_VERSION},
-    )
+    required_types = {
+        "owner": dict,
+        "learners": list,
+        "meetings": dict,
+        "marking": dict,
+        "errors": dict,
+    }
+    invalid = [
+        key for key, expected in required_types.items()
+        if not isinstance(payload.get(key), expected)
+    ]
+    if invalid:
+        raise ValueError(
+            "Coach Dashboard payload is missing canonical fields: "
+            + ", ".join(invalid)
+        )
     return payload
 
 

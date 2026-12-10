@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FeedbackDashboardFilters, FeedbackDashboardReport } from '@/api/feedback';
 import FeedbacksPage from '@/pages/curriculum/hubs/QualityFeedbacks';
 
-const mocks = vi.hoisted(() => ({ insightsDashboard: vi.fn(), response: vi.fn() }));
+const mocks = vi.hoisted(() => ({ insightsDashboard: vi.fn(), response: vi.fn(), qualityTicketDetail: vi.fn().mockResolvedValue({ ticket: null, assignees: [] }), qualityTickets: vi.fn().mockResolvedValue({ tickets: {} }) }));
 vi.mock('@/api/feedback', () => ({ feedbackApi: mocks }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account: { id: 7 } } }) }));
 vi.mock('@/features/feedback/FormRenderer', () => ({ FormRenderer: () => <div>Saved answers</div> }));
 
 const responses = [
@@ -62,7 +63,8 @@ describe('Quality Feedbacks', () => {
     expect(within(region).getByText('Neutral responses')).toBeInTheDocument();
     expect(within(region).getByText('Positive responses')).toBeInTheDocument();
     expect(within(region).getAllByText('Unscored')).toHaveLength(1);
-    expect(within(region).getAllByText('No action needed', { exact: false })).toHaveLength(3);
+    expect(within(region).queryByText('No action needed')).not.toBeInTheDocument();
+    expect(within(screen.getByRole('table')).getAllByText('Positive', { exact: true })).toHaveLength(3);
     expect(within(region).queryByText('Assessed')).not.toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Wellbeing' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'MCM Feedback' })).toBeInTheDocument();
@@ -91,7 +93,7 @@ describe('Quality Feedbacks', () => {
     await screen.findByText('Session one');
     expect(screen.queryByText('Session two')).not.toBeInTheDocument();
     expect(screen.getByText('1 of 1 responses shown', { exact: false })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'View answers' }));
+    await user.click(screen.getByRole('button', { name: 'View feedback response 1' }));
     expect(await screen.findByText('Saved answers')).toBeInTheDocument();
     expect(mocks.response).toHaveBeenCalledWith(1);
   });

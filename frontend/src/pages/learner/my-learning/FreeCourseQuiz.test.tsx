@@ -4,7 +4,7 @@ import { fetchFreeCourseQuiz, submitFreeCourseQuiz, type FreeCourseQuizData } fr
 import { FreeCourseQuiz } from './FreeCourseQuiz';
 
 vi.mock('@/api/freeCourses', () => ({ fetchFreeCourseQuiz: vi.fn(), submitFreeCourseQuiz: vi.fn() }));
-vi.mock('@/pages/learner/quiz-take/page', () => ({ QuestionInput: () => <div>Question input</div> }));
+vi.mock('@/components/feature/QuizQuestionInput', () => ({ QuestionInput: () => <div>Question input</div> }));
 
 it('keeps withdrawn history read-only even without a preview prop', async () => {
   vi.mocked(fetchFreeCourseQuiz).mockResolvedValue({ ...quiz, historyOnly: true, questions: [] });

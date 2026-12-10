@@ -36,7 +36,8 @@ def read_hour_totals(owner):
             CASE WHEN actual_seconds::text IN ('NaN','Infinity','-Infinity')
                  THEN 0 ELSE GREATEST(COALESCE(actual_seconds,0),0) END AS seconds
             FROM "Learner".learner_progress_entries
-            WHERE learner_id=%s AND deleted_at IS NULL) p
+            WHERE learner_id=%s AND deleted_at IS NULL
+              AND {canonical.main_programme_progress_sql('learner_progress_entries')}) p
         GROUP BY reporting_month''', [owner['id']])
     months = {row['month']: {**row, 'completed': float(row['completed'] or 0),
                             'submitted': float(row['submitted'] or 0)} for row in totals}

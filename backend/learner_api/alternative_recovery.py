@@ -9,7 +9,9 @@ repository has no stronger authored-component relationship to choose safely.
 from collections import defaultdict
 import re
 from datetime import timezone as datetime_timezone
+from types import SimpleNamespace
 
+from django.db import connections
 from django.db.models import Q
 from django.db.models.expressions import RawSQL
 from django.utils import timezone
@@ -195,21 +197,45 @@ def _alternatives_by_occurrence(original_occurrence_ids, *, at=None, database="e
         return result
     now = at or timezone.now()
 
-    occurrences = {
-        occurrence.id: occurrence
-        for occurrence in LiveSessionOccurrence.objects.using(database).filter(pk__in=ids)
-        if _active(occurrence.status)
-    }
-    sessions = {
-        session.id: session
-        for session in LiveSession.objects.using(database).filter(
-            pk__in={occurrence.live_session_id for occurrence in occurrences.values()})
-        if _active(session.status)
-    }
-    first_module = {}
-    for module in (_recovery_modules(database)
-                   .filter(module_catalogue_id__in={session.module_catalogue_id for session in sessions.values()})
-                   .order_by("pk")):
+    # Resolve original occurrence, series and delivery identity in one scoped
+    # read. The previous ORM sequence paid three network round trips before it
+    # could decide whether any original was usable.
+    with connections[database].cursor() as cursor:
+        cursor.execute('''SELECT o.id AS occurrence_id,o.live_session_id,o.session_number,
+                o.scheduled_start,o.scheduled_end,o.status AS occurrence_status,
+                s.module_catalogue_id,s.module_title,s.status AS session_status,
+                m.title,m.programme_id,m.cohort_id,m.group_id,
+                g.group_name,c.cohort_name
+            FROM curriculum.live_session_occurrences o
+            JOIN curriculum.live_sessions s ON s.id=o.live_session_id
+            JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
+            LEFT JOIN curriculum.groups g ON g.group_id=m.group_id
+            LEFT JOIN curriculum.cohorts c ON c.cohort_id=m.cohort_id
+            WHERE o.id=ANY(%s) ORDER BY o.id''', [ids])
+        columns = [column[0] for column in cursor.description]
+        original_rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
+
+    occurrences, sessions, first_module = {}, {}, {}
+    for row in original_rows:
+        occurrence = SimpleNamespace(
+            id=row['occurrence_id'], live_session_id=row['live_session_id'],
+            session_number=row['session_number'], scheduled_start=row['scheduled_start'],
+            scheduled_end=row['scheduled_end'], status=row['occurrence_status'],
+        )
+        session = SimpleNamespace(
+            id=row['live_session_id'], module_catalogue_id=row['module_catalogue_id'],
+            module_title=row['module_title'], status=row['session_status'],
+        )
+        module = SimpleNamespace(
+            module_catalogue_id=row['module_catalogue_id'], title=row['title'],
+            programme_id=row['programme_id'], cohort_id=row['cohort_id'],
+            group_id=row['group_id'], _group_display_name=row['group_name'],
+            _cohort_display_name=row['cohort_name'],
+        )
+        if _active(occurrence.status):
+            occurrences[occurrence.id] = occurrence
+        if _active(session.status):
+            sessions[session.id] = session
         first_module.setdefault(str(module.module_catalogue_id), module)
 
     contexts = {}
@@ -225,22 +251,60 @@ def _alternatives_by_occurrence(original_occurrence_ids, *, at=None, database="e
     # Every cohort's modules and series in two queries, however many cohorts
     # the lectures span; one query pair per cohort cost a round trip each.
     cohorts = {(module.programme_id, module.cohort_id) for _o, _s, module in contexts.values()}
-    cohort_filter = Q()
-    for programme_id, cohort_id in cohorts:
-        cohort_filter |= Q(programme_id=programme_id, cohort_id=cohort_id)
-    modules_by_cohort = defaultdict(list)
-    for module in (_recovery_modules(database)
-                   .filter(cohort_filter)
-                   .exclude(Q(group_id__isnull=True) | Q(group_id=""))):
-        modules_by_cohort[(module.programme_id, module.cohort_id)].append(module)
-    catalogue_ids = {
-        str(module.module_catalogue_id)
-        for modules in modules_by_cohort.values() for module in modules
-    }
-    sessions_by_module = defaultdict(list)
-    if catalogue_ids:
-        for series in LiveSession.objects.using(database).filter(module_catalogue_id__in=list(catalogue_ids)):
-            sessions_by_module[str(series.module_catalogue_id)].append(series)
+    # All delivery modules, series and candidate occurrences for the relevant
+    # cohorts are one joined read. LEFT joins retain modules/series with no
+    # candidate occurrence because their presence is part of the ambiguity rule.
+    pair_sql = ' OR '.join('(m.programme_id=%s AND m.cohort_id=%s)' for _ in cohorts)
+    numbers = sorted({context[0].session_number for context in contexts.values()})
+    instant_sql = '' if all_occurrences else (
+        'AND o.scheduled_end<=%s' if completed else 'AND o.scheduled_start>%s'
+    )
+    params = [numbers]
+    if not all_occurrences:
+        params.append(now)
+    for programme_id, cohort_id in sorted(cohorts):
+        params.extend([programme_id, cohort_id])
+    with connections[database].cursor() as cursor:
+        cursor.execute(f'''SELECT m.module_catalogue_id,m.title,m.programme_id,m.cohort_id,m.group_id,
+                g.group_name,c.cohort_name,
+                s.id AS live_session_id,s.module_title,s.status AS session_status,
+                o.id AS occurrence_id,o.session_number,o.scheduled_start,o.scheduled_end,
+                o.status AS occurrence_status
+            FROM curriculum.modules m
+            LEFT JOIN curriculum.groups g ON g.group_id=m.group_id
+            LEFT JOIN curriculum.cohorts c ON c.cohort_id=m.cohort_id
+            LEFT JOIN curriculum.live_sessions s ON s.module_catalogue_id=m.module_catalogue_id
+            LEFT JOIN curriculum.live_session_occurrences o
+              ON o.live_session_id=s.id AND o.session_number=ANY(%s) {instant_sql}
+            WHERE m.group_id IS NOT NULL AND m.group_id<>'' AND ({pair_sql})
+            ORDER BY m.module_catalogue_id,s.id,o.scheduled_start,o.id''', params)
+        columns = [column[0] for column in cursor.description]
+        cohort_facts = [dict(zip(columns, row)) for row in cursor.fetchall()]
+
+    modules_by_cohort, sessions_by_module = defaultdict(list), defaultdict(list)
+    module_seen, session_seen, candidate_occurrences = set(), set(), {}
+    for row in cohort_facts:
+        module_id = str(row['module_catalogue_id'])
+        if module_id not in module_seen:
+            module_seen.add(module_id)
+            modules_by_cohort[(row['programme_id'], row['cohort_id'])].append(SimpleNamespace(
+                module_catalogue_id=row['module_catalogue_id'], title=row['title'],
+                programme_id=row['programme_id'], cohort_id=row['cohort_id'],
+                group_id=row['group_id'], _group_display_name=row['group_name'],
+                _cohort_display_name=row['cohort_name'],
+            ))
+        if row['live_session_id'] and row['live_session_id'] not in session_seen:
+            session_seen.add(row['live_session_id'])
+            sessions_by_module[module_id].append(SimpleNamespace(
+                id=row['live_session_id'], module_catalogue_id=row['module_catalogue_id'],
+                module_title=row['module_title'], status=row['session_status'],
+            ))
+        if row['occurrence_id']:
+            candidate_occurrences.setdefault(row['occurrence_id'], SimpleNamespace(
+                id=row['occurrence_id'], live_session_id=row['live_session_id'],
+                session_number=row['session_number'], scheduled_start=row['scheduled_start'],
+                scheduled_end=row['scheduled_end'], status=row['occurrence_status'],
+            ))
     cohort_rows = {}
     for cohort in cohorts:
         modules = modules_by_cohort.get(cohort, [])
@@ -261,14 +325,11 @@ def _alternatives_by_occurrence(original_occurrence_ids, *, at=None, database="e
 
     series_ids = {pair[1].id for series in matched.values() for pair in series.values()}
     numbers = {contexts[occurrence_id][0].session_number for occurrence_id in matched}
-    candidates = LiveSessionOccurrence.objects.using(database).filter(
-        live_session_id__in=list(series_ids), session_number__in=list(numbers),
+    candidates = sorted(
+        (occurrence for occurrence in candidate_occurrences.values()
+         if occurrence.live_session_id in series_ids and occurrence.session_number in numbers),
+        key=lambda occurrence: (occurrence.scheduled_start, occurrence.id),
     )
-    if not all_occurrences:
-        candidates = candidates.filter(
-            **({"scheduled_end__lte": now} if completed else {"scheduled_start__gt": now})
-        )
-    candidates = list(candidates.order_by("scheduled_start", "id"))
     for occurrence_id, series in matched.items():
         original = contexts[occurrence_id][0]
         session_context = {pair[1].id: (group_id, pair[0]) for group_id, pair in series.items()}
@@ -354,6 +415,69 @@ def alternative_target_details(
     return data
 
 
+def alternative_target_details_bulk(
+    event_keys,
+    *,
+    include_join_url: bool = False,
+    database: str = "enrolment",
+) -> dict[str, dict | None]:
+    """Resolve recovery targets with one query per canonical delivery table."""
+    occurrence_by_key = {
+        str(event_key): alternative_occurrence_id(event_key)
+        for event_key in event_keys
+        if event_key and alternative_occurrence_id(event_key)
+    }
+    if not occurrence_by_key:
+        return {}
+
+    occurrences = {
+        str(row.id): row
+        for row in LiveSessionOccurrence.objects.using(database).filter(
+            pk__in=set(occurrence_by_key.values())
+        ).only(
+            "id", "live_session_id", "session_number", "scheduled_start",
+            "scheduled_end", "status", "join_url",
+        )
+    }
+    sessions = {
+        str(row.id): row
+        for row in LiveSession.objects.using(database).filter(
+            pk__in={row.live_session_id for row in occurrences.values()}
+        ).only("id", "module_catalogue_id", "module_title", "join_url")
+    }
+    modules = {}
+    for module in _recovery_modules(database).filter(
+        module_catalogue_id__in={row.module_catalogue_id for row in sessions.values()}
+    ):
+        modules.setdefault(str(module.module_catalogue_id), module)
+
+    result = {}
+    for event_key, occurrence_id in occurrence_by_key.items():
+        occurrence = occurrences.get(str(occurrence_id))
+        session = sessions.get(str(occurrence.live_session_id)) if occurrence else None
+        module = modules.get(str(session.module_catalogue_id)) if session else None
+        if occurrence is None or session is None or module is None:
+            result[event_key] = None
+            continue
+        start, end = _local(occurrence.scheduled_start), _local(occurrence.scheduled_end)
+        data = {
+            "id": occurrence.id,
+            "title": f"{session.module_title or module.title or 'Live session'} â€” Session {occurrence.session_number}",
+            "dateIso": start.date().isoformat(),
+            "startTime": start.strftime("%H:%M"),
+            "endTime": end.strftime("%H:%M") if end else "",
+            "groupId": str(module.group_id or ""),
+            "group": module._group_display_name or "",
+            "cohortId": str(module.cohort_id or ""),
+            "cohort": module._cohort_display_name or "",
+            "status": occurrence.status,
+        }
+        if include_join_url and _active(occurrence.status) and _future_instant(occurrence.scheduled_end):
+            data["joinUrl"] = occurrence.join_url or session.join_url or ""
+        result[event_key] = data
+    return result
+
+
 def approved_alternative_guests(
     database: str = "enrolment", current_emails_by_enrolment: dict[int, str] | None = None,
     *, occurrence_ids=None,
@@ -369,22 +493,31 @@ def approved_alternative_guests(
     if current_emails_by_enrolment is not None:
         if not current_emails_by_enrolment:
             return defaultdict(set)
-        reports_query = reports_query.filter(enrolment_id__in=current_emails_by_enrolment)
-    reports = list(reports_query.values("enrolment_id", "learner_email", "catchup_event_key"))
+        profile_ids = LearnerProfile.objects.using(database).filter(
+            enrolment_id__in=current_emails_by_enrolment
+        ).values_list('id', flat=True)
+        reports_query = reports_query.filter(learner_profile_id__in=profile_ids)
+    # learner_email was a denormalized display alias and is not part of the
+    # current absence ledger.  Resolve the current canonical profile email for
+    # every approved learner instead of reading a stale snapshot column.
+    reports = list(reports_query.order_by().values("learner_profile_id", "catchup_event_key"))
     if not reports:
         return defaultdict(set)
-    current_emails = current_emails_by_enrolment
-    if current_emails is None:
-        current_emails = {
-            profile.enrolment_id: str(profile.email or "").strip().casefold()
-            for profile in LearnerProfile.objects.using(database).filter(
-                enrolment_id__in=[report["enrolment_id"] for report in reports]
-            ).only('enrolment_id', 'email')
-        }
+    profiles = LearnerProfile.objects.using(database).filter(
+        id__in=[report["learner_profile_id"] for report in reports]
+    ).only('id', 'enrolment_id', 'email')
+    current_emails = {
+        profile.id: (
+            current_emails_by_enrolment.get(profile.enrolment_id, '')
+            if current_emails_by_enrolment is not None
+            else str(profile.email or '').strip().casefold()
+        )
+        for profile in profiles
+    }
     guests = defaultdict(set)
     for report in reports:
         occurrence_id = alternative_occurrence_id(report["catchup_event_key"])
-        email = current_emails.get(report["enrolment_id"]) or str(report["learner_email"] or "").strip().casefold()
+        email = current_emails.get(report["learner_profile_id"])
         if occurrence_id and email:
             guests[occurrence_id].add(email)
     return guests

@@ -158,6 +158,12 @@ def _achievement_query(request, name, *aliases):
     )
 
 
+def scope_impact_fingerprint(learner_ids):
+    """Compatibility entry point for the reporting query boundary."""
+    from curriculum_api.reporting.infrastructure.achievement_cache import scope_impact_fingerprint as read
+    return read(learner_ids, DatabaseError=DatabaseError, connection=connection, logger=logger)
+
+
 def achievement_inputs_fingerprint(programme_id, cache_key):
     """Compatibility entry point for the reporting query boundary."""
     from curriculum_api.reporting.infrastructure.achievement_cache import achievement_inputs_fingerprint as read

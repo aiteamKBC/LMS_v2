@@ -74,12 +74,12 @@ def prepare_database():
             ADD COLUMN reporting_month text;
         CREATE TABLE enrolment."Created_users"(id bigint PRIMARY KEY);
         CREATE TABLE curriculum.coaches(id text PRIMARY KEY,name text,email text);
-        CREATE TABLE curriculum.components(id text PRIMARY KEY,module_catalogue_id text,settings_json jsonb,deleted_at timestamptz,is_programme_deleted boolean);
-        CREATE TABLE curriculum.modules(module_catalogue_id text PRIMARY KEY,deleted_at timestamptz);
-        CREATE TABLE curriculum.weeks(id text PRIMARY KEY,module_catalogue_id text,deleted_at timestamptz,is_programme_deleted boolean);
+        CREATE TABLE curriculum.components(id text PRIMARY KEY,module_catalogue_id text,settings_json jsonb,status text NOT NULL DEFAULT 'active');
+        CREATE TABLE curriculum.modules(module_catalogue_id text PRIMARY KEY,status text NOT NULL DEFAULT 'active');
+        CREATE TABLE curriculum.weeks(id text PRIMARY KEY,module_catalogue_id text,status text NOT NULL DEFAULT 'active');
         CREATE TABLE curriculum.week_template_components(settings_json jsonb);
         CREATE TABLE curriculum.quiz_component_links(id bigserial PRIMARY KEY,quiz_id bigint,component_id text);
-        CREATE TABLE curriculum.quiz_course_links(id bigserial PRIMARY KEY,quiz_id bigint,module_catalogue_id text,week_id text)''')
+        CREATE TABLE curriculum.quiz_course_links(id bigserial PRIMARY KEY,quiz_id bigint,module_catalogue_id text,week_id text,free_course_id text,free_course_week_id text)''')
     from .tests_question_fk_migration_postgres import apply_migration
     apply_migration()
     from importlib import import_module
@@ -406,6 +406,11 @@ class QuizHistoryPostgresTests(unittest.TestCase):
         self.assertEqual((reply['grade'],reply['achievedScore'],reply['totalScore']), (1,1,1))
         answer = LearnerQuizAnswer.objects.get(progress__learner=self.learner)
         self.assertEqual(answer.result_snapshot['questionText'], 'Two plus two?')
+        options = answer.result_snapshot['answerOptions']
+        self.assertEqual([option['text'] for option in options], ['Four', 'Five'])
+        QuizAnswer.objects.filter(pk=self.answer.pk).update(answer_text='Edited later')
+        answer.refresh_from_db()
+        self.assertEqual(answer.result_snapshot['answerOptions'], options)
 
     def test_question_deleted_after_loading_returns_409_and_rolls_back_everything(self):
         view = self.submission_context()
@@ -526,11 +531,11 @@ class QuizHistoryPostgresTests(unittest.TestCase):
         request = RequestFactory().patch('/free-quiz/', json.dumps({
             'componentId':'FREECOMP-TEST','removeMissing':True,'questions':[],
             'expectedRevision':'fcv1:'+'a'*64}), content_type='application/json')
-        with patch.object(free, 'require_mode'), patch.object(free, '_catalogue_lock'), \
+        with patch.object(free.storage, 'require_canonical'), patch.object(free.storage, '_catalogue_lock'), \
              patch.object(free, '_document', return_value={'revision':'fcv1:'+'a'*64}), \
-             patch.object(free, '_quiz_owner', return_value=self.quiz), \
-             patch.object(free, '_owned_component', return_value={'componentId':'FREECOMP-TEST','type':'quiz','settings':{'linkedQuizId':str(self.quiz.pk)}}), \
-             patch.object(free, '_history_count', return_value=0), \
+             patch.object(free.storage, '_quiz_owner', return_value=self.quiz), \
+             patch.object(free.storage, '_owned_component', return_value={'componentId':'FREECOMP-TEST','type':'quiz','settings':{'linkedQuizId':str(self.quiz.pk)}}), \
+             patch.object(free.storage, '_history_count', return_value=0), \
              patch.object(views, 'referenced_question_ids', return_value=set()):
             response = view(request, 'FREE-TEST', self.quiz.pk)
         self.assertEqual(response.status_code, 409)

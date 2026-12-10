@@ -61,7 +61,15 @@ class CanonicalRepository:
             session_id TEXT UNIQUE NOT NULL, record TEXT NOT NULL,
             activity TEXT NOT NULL)""")
 
-    def save(self, profile, record, activity):
+    def save(self, profile, record, activity, **_options):
+        if record.get("kind") == "quiz" and record.get("quizId") is not None:
+            prior = [
+                row for row in self.read(profile.pk)
+                if row.get("kind") == "quiz" and str(row.get("quizId")) == str(record["quizId"])
+            ]
+            record["attempt"] = max(
+                len(prior), max((int(row.get("attempt") or 0) for row in prior), default=0),
+            ) + 1
         with self.connection:
             self.connection.execute(
                 "INSERT INTO progress_rows(profile_id,source_id,kind,session_id,record,activity) VALUES(?,?,?,?,?,?)",
@@ -115,6 +123,11 @@ class CanonicalRoundTripTests(unittest.TestCase):
         package.__path__ = [str(SOURCE_ROOT / "learner_api")]
         quiz_package = fixture("quiz_api")
         quiz_package.__path__ = [str(SOURCE_ROOT / "quiz_api")]
+        # quiz_api.history is imported by the maintained quiz writer. The
+        # isolated facade model fixture predates retained question-answer
+        # history, so expose that model boundary without replacing the real
+        # history guard or its production import path.
+        sys.modules["learner_api.models"].LearnerQuizAnswer = SimpleNamespace(objects=Mock())
 
         self.sources = {
             501: SimpleNamespace(pk=501, learner_type="apprenticeship", username="Synthetic A", programme="Test"),
@@ -152,7 +165,12 @@ class CanonicalRoundTripTests(unittest.TestCase):
         fixture(PACKAGE + ".identity", learner_profile_for_source=lambda source, learner_id, **kwargs:
                 self.profiles[source.pk] if int(learner_id) == source.pk else None)
         fixture(PACKAGE + ".active_users", ComponentReferenceError=ValueError,
-                save_progress_record=self.repo.save, sync_active_user=lambda source: self.profiles[source.pk])
+                save_progress_record=self.repo.save, sync_active_user=lambda source: self.profiles[source.pk],
+                _progress_record_minutes=lambda record: max(float(
+                    record.get('verifiedSeconds') or record.get('verified_seconds') or 0
+                ), 0) / 60)
+        fixture(PACKAGE + ".learner_detail", ActivityComponentNotFound=ValueError,
+                build_learner_detail=self.read_detail)
         fixture(PACKAGE + ".working_hours_holidays", is_working_hours_holiday=lambda day: False)
         fixture(PACKAGE + ".working_rules", DeclaredCompletionError=ValueError,
                 resolve_completion_instants=lambda *args, **kwargs: (None, None),
@@ -160,10 +178,17 @@ class CanonicalRoundTripTests(unittest.TestCase):
         fixture(PACKAGE + ".marking_queue_entry", requires_tutor_validation=lambda cid: False,
                 queue_for_marking=Mock(side_effect=AssertionError("No provider/marking writes in this fixture")))
         fixture(PACKAGE + ".assignment_topics", topic_id=lambda value: "" if value is None else value)
+        fixture(PACKAGE + ".live_session_access", access_refusal=lambda *args, **kwargs: None)
         permission_patch = patch.object(sys.modules["login.permissions"], "learner_self_or_admin",
                                         lambda **kwargs: lambda view: view, create=True)
         permission_patch.start()
         self.addCleanup(permission_patch.stop)
+        staff_permission_patch = patch.object(
+            sys.modules["login.permissions"], "learner_self_or_staff",
+            lambda **kwargs: lambda view: view, create=True,
+        )
+        staff_permission_patch.start()
+        self.addCleanup(staff_permission_patch.stop)
         self.timer = source_module(PACKAGE + ".time_tracking", "learner_api/time_tracking.py")
         self.timer.tracking_session_already_used = self.repo.used
         self.audio_writer = source_module(PACKAGE + ".components", "learner_api/components.py")
@@ -213,7 +238,7 @@ class CanonicalRoundTripTests(unittest.TestCase):
                                            {"id": 13, "text": "Incorrect", "isCorrect": False, "sortOrder": 2}]}]}
 
     def read_detail(self, source, learner_id, **kwargs):
-        self.assertEqual(source.pk, learner_id)
+        self.assertEqual(source.pk, int(learner_id))
         rows = self.repo.read(self.profiles[source.pk].pk)
         content = copy.deepcopy(self.content[source.pk])
         module = self.plans[source.pk][0]["moduleId"]
@@ -253,7 +278,7 @@ class CanonicalRoundTripTests(unittest.TestCase):
             self.assertEqual(result.status_code, 200, result.content)
         rows = self.repo.read(991)
         self.assertEqual([row["kind"] for row in rows], ["component", "video", "quiz"])
-        self.assertEqual([row.get("componentId") for row in rows], ["RISK-AUDIO", "RISK-VIDEO", None])
+        self.assertEqual([row.get("componentId") for row in rows], ["RISK-AUDIO", "RISK-VIDEO", "RISK-QUIZ"])
         self.assertEqual(rows[2]["quizId"], 77)
         self.assertEqual((rows[2]["passed"], rows[2]["grade"], rows[2]["achievedScore"]), (True, 1.0, 1))
         self.assertTrue(all(59 <= row["verifiedSeconds"] <= 62 for row in rows))
@@ -275,7 +300,7 @@ class CanonicalRoundTripTests(unittest.TestCase):
         self.assertEqual(session["activityId"], "88")
         record = self.repo.read(991)[0]
         self.assertEqual(record["quizId"], 88)
-        self.assertNotIn("componentId", record)
+        self.assertFalse(record.get("componentId"))
         self.assertEqual(self.progress()["completedComponentIds"], [item["componentId"]])
 
     def test_wrong_quiz_answer_is_actually_graded_and_does_not_complete(self):
@@ -314,7 +339,8 @@ class CanonicalRoundTripTests(unittest.TestCase):
                     learner_kind="apprenticeship", learner_id=501, counting_mode="active_quiz",
                     issued_at=datetime.now(timezone.utc) - timedelta(seconds=45))
         request = self.request("POST", {"trackingToken": session["trackingToken"], "timeTakenSeconds": 30,
-                                       "answers": {"10": 12}, "module": "Risk", "week": "Week 1"},
+                                       "answers": {"10": 12}, "module": "Risk", "week": "Week 1",
+                                       "componentId": "RISK-QUIZ"},
                                query="?kind=apprenticeship&learnerId=501")
         result = self.quiz_writer.submit_quiz_attempt(request, 77)
         self.assertEqual(result.status_code, 200, result.content)

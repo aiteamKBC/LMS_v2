@@ -1,6 +1,7 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { initialReviewBookingDate, initialReviewBookingDuration } from './importedReviewBooking';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { ReviewFormRenderer } from '@/components/reviews/ReviewFormRenderer';
@@ -31,6 +32,7 @@ import {
   initializeMigratedReview,
   reopenReviewInstance,
   reopenMigratedReview,
+  retryCoachMonthlyLogSignature,
   downloadMigratedReviewRevision,
   saveReviewInstanceAnswers,
   signReviewInstance,
@@ -47,14 +49,27 @@ import {
 import { ModalHeader, ModalShell } from './ModalHeader';
 import { UnsavedReviewChangesDialog } from './UnsavedReviewChangesDialog';
 import { useUnsavedReviewGuard } from './useUnsavedReviewGuard';
-import { formatDateLabel } from './calendarEvents';
+import { fetchCoachCalendarEvents, formatDateLabel, type CoachCalendarEvent } from './calendarEvents';
+import ImportedReviewBookingDialog from './ImportedReviewBookingDialog';
+import { CoachNextReviewBookingDialog } from './CoachNextReviewBookingDialog';
+import { normalizeResolvedReviews } from './resolvedReviewRows';
 import { SignaturePad } from '@/pages/users/wizard/steps/SignaturePad';
 import { useAuth } from "@/hooks/useAuth";
 import { useCoachIdentity } from '@/hooks/useCoachIdentity';
 import { useImportedMeetingJoin } from './useImportedMeetingJoin';
 import { MigratedMeetingIntelligence } from './MigratedMeetingIntelligence';
+import { mergeMigratedReviewAnswers } from './mergeMigratedReviewAnswers';
 import { CoachMeetingArtifactsPanel } from './CoachMeetingArtifactsPanel';
+import { EvidencePdfActions } from '@/pages/coaching-recordings/SavedEvidencePdf';
+import { loadPreviousReviewTranscriptPdf } from '@/api/coachReviewTranscriptPdf';
 import { MigratedSummaryActions } from './MigratedSummaryActions';
+import { isNextMeetingQuestion, nextReviewBooking, reviewBookingFamily } from '@/pages/shared/nextReviewBooking';
+import { NextReviewBookingLink } from '@/pages/shared/NextReviewBookingLink';
+import { MonthlyLog } from '@/features/monthly-logs/page';
+import { getLogMonth, getLogSummary } from '@/features/monthly-logs/api';
+import monthlyLogDesign from '@/features/old-otjh/design.module.css';
+import monthlyLogJournal from '@/features/old-otjh/journal.module.css';
+import monthlyLogStyles from '@/features/monthly-logs/monthlyLogs.module.css';
 import type { CoachMeetingArtifactsResponse } from './calendarEvents';
 import { adoptExistingMigratedMeeting, canInitializeMigratedReview } from './importedReviewBooking';
 
@@ -261,9 +276,8 @@ function reviewTypeLabel(definition: ReviewInstanceFormDefinition) {
  * per-Review-type hard-coded form. The header always shows the Review's
  * live Curriculum name (`definition.template.name`), never a fixed string.
  *
- * Deliberately does not touch scheduling/Teams/calendar state -- this modal
- * only reads/writes the Review's own answers via the review instance API;
- * the calendar event it was opened from is untouched here.
+ * Reads and writes the Review's answers through the review instance API.
+ * The next-meeting action opens the booking dialog for the next calendar event.
  */
 export function ReviewInstanceModal(props: Omit<Parameters<typeof ReviewInstanceContent>[0], 'coachIdentity'>) {
   const coachIdentity = useCoachIdentity();
@@ -302,6 +316,29 @@ function ReviewInstanceContent({
   const { auth } = useAuth();
   const isViewingAsCoach = coachIdentity.isViewingAsCoach;
   const [definition, setDefinition] = useState<ReviewInstanceFormDefinition | null>(null);
+  const [nextBookingEvent, setNextBookingEvent] = useState<CoachCalendarEvent | null>(null);
+  const [nextBookingNotice, setNextBookingNotice] = useState('');
+  const [findingNextBooking, setFindingNextBooking] = useState(false);
+  const findingNextBookingRef = useRef(false);
+  const bookNextMeeting = async (currentInstanceId: string) => {
+    if (isViewingAsCoach || findingNextBookingRef.current) return;
+    findingNextBookingRef.current = true;
+    setFindingNextBooking(true);
+    setNextBookingNotice('');
+    try {
+      const calendar = await fetchCoachCalendarEvents(undefined, {
+        includeLiveSessions: false, includeSchedulerQueues: false,
+      });
+      const result = nextReviewBooking(normalizeResolvedReviews(calendar.events || []), currentInstanceId);
+      if (result.kind === 'book') setNextBookingEvent(result.event);
+      else setNextBookingNotice(result.kind === 'booked' ? 'The next review is already booked.' : result.reason);
+    } catch (reason) {
+      setNextBookingNotice(reason instanceof Error ? reason.message : 'Unable to load the next review booking.');
+    } finally {
+      findingNextBookingRef.current = false;
+      setFindingNextBooking(false);
+    }
+  };
   const [answers, setAnswers] = useState<Record<string, unknown>>({});
   const answersRef = useRef<Record<string, unknown>>({});
   const savedAnswersRef = useRef<Record<string, unknown>>({});
@@ -436,6 +473,7 @@ function ReviewInstanceContent({
   const [previousSession, setPreviousSession] = useState<PreviousReviewSession | null>(null);
   const [previousSessionLoading, setPreviousSessionLoading] = useState(false);
   const [previousSessionOpen, setPreviousSessionOpen] = useState(false);
+  const [previousSessionRevision, setPreviousSessionRevision] = useState(0);
   const [previousSessionError, setPreviousSessionError] = useState<string | null>(null);
   const previousSessionRequestRef = useRef<AbortController | null>(null);
   const expandSummaryButtonRef = useRef<HTMLButtonElement>(null);
@@ -501,6 +539,7 @@ function ReviewInstanceContent({
         if (!active) return;
         setDefinition(data);
         const initialAnswers = persistedReviewAnswers(data);
+        const savedInitialAnswers = { ...initialAnswers };
         const source = data.meetingSummarySource;
         const hasFormalAnswer = Boolean(
           source && Object.prototype.hasOwnProperty.call(initialAnswers, source.fieldId),
@@ -531,7 +570,7 @@ function ReviewInstanceContent({
         setPreviousSessionOpen(false);
         setPreviousSessionError(null);
         answersRef.current = initialAnswers;
-        savedAnswersRef.current = { ...initialAnswers };
+        savedAnswersRef.current = savedInitialAnswers;
         editedFieldsRef.current.clear();
         setAnswers(initialAnswers);
         setOpenSectionId(data.sections.find((s) => s.enabled)?.id || '');
@@ -653,6 +692,27 @@ function ReviewInstanceContent({
   const requiredSignatures = definition ? Object.values(definition.signatures).filter(state => state.required) : [];
   const personalSupportForm = Boolean(definition?.migratedForm && definition.template.reviewTypeCode === 'aptem_psp');
   const isMonthlyCoachingMeeting = ['mcm', 'aptem_mcm'].includes(definition?.template.reviewTypeCode || '');
+  const monthlyLogPreview = definition?.monthlyLogPreview;
+  const coachMcmLog = useQuery({
+    queryKey: ['coach-mcm-log-preview', auth.account?.id, coachIdentity.email, definition?.instance.id,
+      monthlyLogPreview?.learnerId, monthlyLogPreview?.month],
+    enabled: advisorSignaturePending && isMonthlyCoachingMeeting && !isViewingAsCoach && Boolean(monthlyLogPreview),
+    queryFn: async () => {
+      if (!monthlyLogPreview) throw new Error('The Monthly Log learner and month are unavailable.');
+      const learnerId = String(monthlyLogPreview.learnerId);
+      const [summary, detail] = await Promise.all([
+        getLogSummary(learnerId, undefined, 'coach', monthlyLogPreview.month, 'mcm'),
+        getLogMonth(learnerId, monthlyLogPreview.month, undefined, 'coach', false, 'mcm'),
+      ]);
+      if (detail.month !== monthlyLogPreview.month || !summary.months.some(row => row.month === monthlyLogPreview.month)) {
+        throw new Error('The Monthly Log preview does not match this MCM month.');
+      }
+      return { summary, detail };
+    },
+    retry: false,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+  });
   const signatureFreePersonalSupport = personalSupportForm && requiredSignatures.length === 0;
   const allRequiredSignaturesSaved = requiredSignatures.length > 0 && requiredSignatures.every(state => state.signed);
   const waitingForOtherSignatures = Boolean(
@@ -704,7 +764,7 @@ function ReviewInstanceContent({
   };
 
   const handleAnswerChange = (fieldId: string, value: unknown) => {
-    if (formReadOnly || (checkingSession && !generatingMigratedSummary)) return;
+    if (formReadOnly || (saving && definition?.migratedForm) || (checkingSession && !generatingMigratedSummary)) return;
     if (definition?.migratedForm && fieldId !== MCM_TARGETS_KEY && fieldId !== MCM_OUTCOMES_KEY) editedFieldsRef.current.add(fieldId);
     setAnswers((current) => {
       const next = { ...current, [fieldId]: value };
@@ -740,6 +800,31 @@ function ReviewInstanceContent({
     setShowErrors(false);
   };
 
+  const writeMigratedAnswers = async (
+    submittedAnswers: Record<string, unknown>,
+    write: (answersToWrite: Record<string, unknown>, answerVersion: string) => Promise<ReviewInstanceFormDefinition>,
+  ) => {
+    if (!definition?.answerVersion) throw new Error('Review version is unavailable. Reopen this review before saving.');
+    try {
+      return await write(submittedAnswers, definition.answerVersion);
+    } catch (err) {
+      if ((err as { code?: string } | null)?.code !== 'ANSWER_CONFLICT') throw err;
+      const latest = await fetchReviewInstanceForm(definition.instance.id);
+      if (!latest.migratedForm || latest.readOnly || latest.instance.status !== definition.instance.status
+          || !latest.answerVersion || latest.templateSync?.status === 'conflict') throw err;
+      const latestAnswers = persistedReviewAnswers(latest);
+      const merged = mergeMigratedReviewAnswers(savedAnswersRef.current, submittedAnswers, latestAnswers);
+      if (merged.conflicts.length) {
+        throw new Error('Another change affected the same review answer. Reopen the review to compare it before saving; your text remains on screen.');
+      }
+      savedAnswersRef.current = latestAnswers;
+      answersRef.current = merged.answers;
+      setAnswers(merged.answers);
+      setDefinition(latest);
+      return write(merged.answers, latest.answerVersion);
+    }
+  };
+
   const saveDraft = async () => {
     if (!definition || formReadOnly) return false;
     if (definition.reviewPlanning && !previousSession) {
@@ -750,16 +835,26 @@ function ReviewInstanceContent({
     setSaving(true);
     setError(null);
     try {
-      const write = migratedPlanningWrite(answers, definition.reviewPlanning, previousSession);
       const updated = definition.migratedForm
-        ? await saveReviewInstanceAnswers(definition.instance.id, write.answers, ...(definition.answerVersion || write.reviewPlanning ? [{
-          ...(definition.answerVersion ? { answerVersion: definition.answerVersion, editedFields: [...editedFieldsRef.current] } : {}),
-          ...(write.reviewPlanning ? { reviewPlanning: write.reviewPlanning } : {}),
-        }] : []))
+        ? await writeMigratedAnswers(answers, (answersToWrite, answerVersion) => {
+          const write = migratedPlanningWrite(answersToWrite, definition.reviewPlanning, previousSession);
+          return saveReviewInstanceAnswers(definition.instance.id, write.answers, {
+            answerVersion, editedFields: [...editedFieldsRef.current],
+            ...(write.reviewPlanning ? { reviewPlanning: write.reviewPlanning } : {}),
+          });
+        })
         : await saveReviewInstanceAnswers(definition.instance.id, answers);
-      savedAnswersRef.current = { ...answers };
-      for (const key of editedFieldsRef.current) {
-        if (answersRef.current[key] === answers[key]) editedFieldsRef.current.delete(key);
+      if (definition.migratedForm) {
+        const savedAnswers = persistedReviewAnswers(updated);
+        savedAnswersRef.current = savedAnswers;
+        answersRef.current = savedAnswers;
+        setAnswers(savedAnswers);
+        editedFieldsRef.current.clear();
+      } else {
+        savedAnswersRef.current = { ...answers };
+        for (const key of editedFieldsRef.current) {
+          if (answersRef.current[key] === answers[key]) editedFieldsRef.current.delete(key);
+        }
       }
       setDefinition(updated);
       if (personalSupportForm) onStatusChanged?.(updated.instance.status);
@@ -769,7 +864,7 @@ function ReviewInstanceContent({
         if (savedCurrentSummary) setSummaryMessage('');
       }
       // Do not leave with a late edit that was not part of the saved snapshot.
-      if (JSON.stringify(answersRef.current) !== JSON.stringify(answers)) {
+      if (JSON.stringify(answersRef.current) !== JSON.stringify(savedAnswersRef.current)) {
         setError('There are newer changes that have not been saved. Save again before leaving.');
         return false;
       }
@@ -823,14 +918,23 @@ function ReviewInstanceContent({
     setSaving(true);
     setError(null);
     try {
-      const write = migratedPlanningWrite(answers, definition.reviewPlanning, previousSession);
       const completed = definition.migratedForm
-        ? await submitMigratedReview(definition.instance.id, write.answers, ...(definition.answerVersion || write.reviewPlanning ? [{
-          ...(definition.answerVersion ? { answerVersion: definition.answerVersion, editedFields: [...editedFieldsRef.current] } : {}),
-          ...(write.reviewPlanning ? { reviewPlanning: write.reviewPlanning } : {}),
-        }] : []))
+        ? await writeMigratedAnswers(answers, (answersToWrite, answerVersion) => {
+          const write = migratedPlanningWrite(answersToWrite, definition.reviewPlanning, previousSession);
+          return submitMigratedReview(definition.instance.id, write.answers, {
+            answerVersion, editedFields: [...editedFieldsRef.current],
+            ...(write.reviewPlanning ? { reviewPlanning: write.reviewPlanning } : {}),
+          });
+        })
         : await completeReviewInstance(definition.instance.id, answers);
       setDefinition(completed);
+      if (definition.migratedForm) {
+        const completedAnswers = persistedReviewAnswers(completed);
+        savedAnswersRef.current = completedAnswers;
+        answersRef.current = completedAnswers;
+        setAnswers(completedAnswers);
+        editedFieldsRef.current.clear();
+      }
       onStatusChanged?.(completed.instance.status);
     } catch (err) {
       if (isAbortError(err)) return;
@@ -1003,6 +1107,7 @@ function ReviewInstanceContent({
       const previous = await fetchPreviousReviewSession(definition.instance.id, controller.signal);
       if (controller.signal.aborted || previousSessionRequestRef.current !== controller) return;
       setPreviousSession(previous);
+      setPreviousSessionRevision(value => value + 1);
       setPreviousSessionOpen(previous.available);
     } catch (err) {
       if (controller.signal.aborted || previousSessionRequestRef.current !== controller || isAbortError(err)) return;
@@ -1449,13 +1554,17 @@ function ReviewInstanceContent({
                     )}
 
                     {previousSession.transcriptAvailable ? (
-                      <details open className="rounded-xl border border-background-200 bg-background-50 p-3">
-                        <summary className="cursor-pointer text-[12px] font-bold text-foreground-800">Session transcript</summary>
-                        <pre aria-label="Previous session transcript" className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-background-200 bg-white p-3 text-[12px] leading-5 text-foreground-700">{previousSession.transcriptText}</pre>
-                        {previousSession.transcriptTruncated ? (
-                          <p className="mt-2 text-[11px] leading-5 text-amber-700">This transcript is truncated to keep the review responsive.</p>
-                        ) : null}
-                      </details>
+                      <div className="rounded-xl border border-background-200 bg-background-50 p-3">
+                        <p className="mb-3 text-[12px] font-bold text-foreground-800">Session transcript</p>
+                        <EvidencePdfActions
+                          key={`${definition.instance.id}:${previousSessionRevision}`}
+                          kind="transcript"
+                          filename="previous-review-transcript.pdf"
+                          previewFilename="Previous session - full transcript.pdf"
+                          autoPreview
+                          loadPdf={signal => loadPreviousReviewTranscriptPdf(definition.instance.id, signal)}
+                        />
+                      </div>
                     ) : (
                       <p className="rounded-xl border border-background-200 bg-background-50 px-3 py-2 text-[12px] text-foreground-600">
                         No stored transcript is available for this session.
@@ -1509,7 +1618,7 @@ function ReviewInstanceContent({
               onAnswerChange={handleAnswerChange}
               errors={showErrors ? { missingFieldIds } : undefined}
               incompleteSectionIds={!formReadOnly && planningGap && planningSection ? new Set([planningSection.id]) : undefined}
-              readOnly={formReadOnly || (checkingSession && !generatingMigratedSummary)}
+              readOnly={formReadOnly || (saving && definition.migratedForm) || (checkingSession && !generatingMigratedSummary)}
               renderSectionContent={definition.mcmPlanning || definition.reviewPlanning ? (section, renderFields) => {
                 const imported = definition.source === 'aptem';
                 const renderRemaining = (remaining: typeof section.fields) => imported
@@ -1570,6 +1679,14 @@ function ReviewInstanceContent({
                 )) : undefined}
               openSectionId={openSectionId}
               onOpenSectionChange={setOpenSectionId}
+              renderFieldFooter={(field) => {
+                const code = definition.template.reviewTypeCode;
+                const family = reviewBookingFamily(code);
+                if (!family || !isNextMeetingQuestion(field, code) || String(answers[field.id] || '').toLowerCase() !== 'no'
+                    || isViewingAsCoach || definition.previewOnly) return null;
+                return <NextReviewBookingLink family={family} busy={findingNextBooking} feedback={nextBookingNotice && <p role="status" className="mt-2 font-semibold">{nextBookingNotice}</p>}
+                  onBook={() => { void bookNextMeeting(definition.instance.id); }} />;
+              }}
               renderFieldAddon={(field) => field.configuration?.semanticKey === 'meeting_summary' ? (
                 definition.migratedForm || isMigratedTemplatePreview ? (migratedSummaryBinding?.fieldKey === field.id ? <MigratedSummaryActions
                   instanceId={definition.instance.id} binding={migratedSummaryBinding}
@@ -1699,7 +1816,28 @@ function ReviewInstanceContent({
             {advisorSignaturePending && !isViewingAsCoach ? (
               <section aria-label="Review signature step" tabIndex={-1} className="rounded-2xl border border-violet-200 bg-violet-50 p-4">
                 <h3 className="mb-3 text-sm font-bold text-violet-950">Coach signature required</h3>
-                {auth.user?.fullName ? (
+                {isMonthlyCoachingMeeting && (
+                  <div className="mb-5 space-y-3 rounded-xl border border-violet-200 bg-white p-3 sm:p-4" aria-label="Monthly Log review before coach signature">
+                    <div>
+                      <h4 className="font-bold text-violet-950">Review the Monthly Log before signing</h4>
+                      <p className="mt-1 text-sm text-violet-800">Your MCM signature will also be saved on this month's log. Review its activities and hours first. Any hours awarded by completing this MCM will appear after completion in the completion month.</p>
+                    </div>
+                    {!monthlyLogPreview ? <p role="alert" className="text-sm text-red-700">This MCM's Monthly Log learner or month is unavailable. The coach signature cannot be saved yet.</p>
+                      : coachMcmLog.isPending ? <LoadingSkeleton label="Loading Monthly Log..." variant="rows" />
+                      : coachMcmLog.error ? <p role="alert" className="text-sm text-red-700">{coachMcmLog.error.message} <button type="button" className="font-semibold underline" onClick={() => void coachMcmLog.refetch()}>Retry Monthly Log preview</button></p>
+                      : coachMcmLog.data ? (
+                        <div className="max-h-[60vh] overflow-y-auto rounded-xl border border-violet-100">
+                          <div className={`${monthlyLogDesign.scope} ${monthlyLogDesign.page} ${monthlyLogStyles.theme} ${monthlyLogJournal.canvas}`}>
+                            <MonthlyLog key={`${monthlyLogPreview.learnerId}:${monthlyLogPreview.month}`}
+                              id={String(monthlyLogPreview.learnerId)} month={monthlyLogPreview.month}
+                              summary={coachMcmLog.data.summary} loadedDetail={coachMcmLog.data.detail}
+                              base="" perspective="coach" workflow="mcm" embedded observer />
+                          </div>
+                        </div>
+                      ) : null}
+                  </div>
+                )}
+                {(!isMonthlyCoachingMeeting || (monthlyLogPreview && coachMcmLog.data && !coachMcmLog.error)) && (auth.user?.fullName ? (
                   <fieldset disabled={saving} className="min-w-0 border-0 p-0">
                     <SignaturePad
                       signatoryName={auth.user.fullName}
@@ -1708,9 +1846,25 @@ function ReviewInstanceContent({
                         signatureSaveInFlightRef.current = true;
                         setSaving(true);
                         setError(null);
-                        return (definition.migratedForm
-                          ? signMigratedReviewAsCoach(definition.instance.id, signature, definition.reviewRevision)
-                          : signReviewInstance(definition.instance.id, 'advisor', auth.user?.fullName || 'Coach', signature))
+                        return (async () => {
+                          if (isMonthlyCoachingMeeting) {
+                            const before = coachMcmLog.data?.detail;
+                            if (!before) throw new Error('Review the Monthly Log before signing.');
+                            const refreshed = await coachMcmLog.refetch();
+                            if (refreshed.error || !refreshed.data) {
+                              throw refreshed.error || new Error('The Monthly Log could not be refreshed before signing.');
+                            }
+                            const reviewedVersion = JSON.stringify([before.snapshot_digest, before.rows, before.actual_hours, before.training_plan_target]);
+                            const current = refreshed.data.detail;
+                            const currentVersion = JSON.stringify([current.snapshot_digest, current.rows, current.actual_hours, current.training_plan_target]);
+                            if (currentVersion !== reviewedVersion) {
+                              throw new Error('The Monthly Log changed. Review the updated activities and hours, then sign again.');
+                            }
+                          }
+                          return definition.migratedForm
+                            ? signMigratedReviewAsCoach(definition.instance.id, signature, definition.reviewRevision)
+                            : signReviewInstance(definition.instance.id, 'advisor', auth.user?.fullName || 'Coach', signature);
+                        })()
                           .then((updated) => {
                             setDefinition(updated);
                             onStatusChanged?.(updated.instance.status);
@@ -1718,6 +1872,7 @@ function ReviewInstanceContent({
                           .catch((err) => {
                             if (isAbortError(err)) return;
                             setError(err instanceof Error ? err.message : 'Unable to save your signature.');
+                            throw err;
                           })
                           .finally(() => {
                             signatureSaveInFlightRef.current = false;
@@ -1731,7 +1886,7 @@ function ReviewInstanceContent({
                   <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-700">
                     Your account has no name on record, so this cannot be signed.
                   </p>
-                )}
+                ))}
               </section>
             ) : null}
             {advisorSignatureSaved ? (
@@ -1739,6 +1894,30 @@ function ReviewInstanceContent({
                 Coach signature saved.
               </div>
             ) : null}
+            {advisorSignatureSaved && definition.coachMonthlyLog && (
+              <div className={`rounded-2xl border p-4 text-sm font-semibold ${['synced', 'already-synced'].includes(definition.coachMonthlyLog.status)
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-amber-200 bg-amber-50 text-amber-900'}`} role="status">
+                {['synced', 'already-synced'].includes(definition.coachMonthlyLog.status)
+                  ? `Coach signature also saved in Monthly Logs${definition.coachMonthlyLog.month ? ` for ${definition.coachMonthlyLog.month}` : ''}.`
+                  : definition.coachMonthlyLog.status === 'skipped'
+                    ? 'This historical Monthly Log month cannot accept a copied signature.'
+                    : definition.coachMonthlyLog.message || 'The MCM was signed, but the Monthly Log signature needs a retry.'}
+                {['pending', 'failed'].includes(definition.coachMonthlyLog.status) && !isViewingAsCoach && (
+                  <button type="button" className="ml-3 underline disabled:opacity-50" disabled={saving}
+                    onClick={() => {
+                      if (saving) return;
+                      setSaving(true); setError(null);
+                      void retryCoachMonthlyLogSignature(definition.instance.id, !!definition.migratedForm)
+                        .then(setDefinition)
+                        .catch(err => setError(err instanceof Error ? err.message : 'Could not retry the Monthly Log signature.'))
+                        .finally(() => setSaving(false));
+                    }}>
+                    {saving ? 'Retrying…' : 'Retry Monthly Log signature'}
+                  </button>
+                )}
+              </div>
+            )}
             {waitingForOtherSignatures ? (
               <div className="rounded-2xl border border-violet-200 bg-violet-50 p-4 text-sm font-semibold text-violet-900">
                 Your part is complete. The review is waiting for the remaining required signatures.
@@ -1795,9 +1974,26 @@ function ReviewInstanceContent({
     </>
   );
 
+  const nextBookingDialog = nextBookingEvent && (
+    nextBookingEvent.reviewSource === 'aptem' || nextBookingEvent.aptemReviewId
+      ? <ImportedReviewBookingDialog key={nextBookingEvent.eventKey || nextBookingEvent.id}
+          event={nextBookingEvent} viewingAsCoach={isViewingAsCoach}
+          onClose={() => setNextBookingEvent(null)}
+          onSaved={(_updated, notice, options) => {
+            setNextBookingNotice(notice);
+            if (!options?.keepOpen) setNextBookingEvent(null);
+          }} />
+      : <CoachNextReviewBookingDialog key={nextBookingEvent.eventKey || nextBookingEvent.id}
+          event={nextBookingEvent} onClose={() => setNextBookingEvent(null)}
+          onBooked={(_updated, warning) => {
+            setNextBookingNotice(warning || 'The next review has been booked.');
+            setNextBookingEvent(null);
+          }} />
+  );
+
   if (pageMode) {
-    return <div className="mx-auto w-full max-w-[1500px] overflow-hidden rounded-3xl border border-background-200 bg-white shadow-[0_18px_50px_rgba(44,24,78,0.08)]">{content}</div>;
+    return <><div className="mx-auto w-full max-w-[1500px] overflow-hidden rounded-3xl border border-background-200 bg-white shadow-[0_18px_50px_rgba(44,24,78,0.08)]">{content}</div>{nextBookingDialog}</>;
   }
 
-  return <ModalShell busy={busy} onClose={requestClose}>{content}</ModalShell>;
+  return <><ModalShell busy={busy} onClose={requestClose}>{content}</ModalShell>{nextBookingDialog}</>;
 }

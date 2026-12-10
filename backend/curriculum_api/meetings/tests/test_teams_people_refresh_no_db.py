@@ -156,7 +156,7 @@ class PeopleRefreshTests(SimpleTestCase):
         self.assertTrue(all(call.kwargs == {'automatic': True} for call in service.call_args_list))
         self.assertNotIn('private', '\n'.join(logs.output))
         self.assertIn("s.status='active'", cursor.execute.call_args.args[0])
-        self.assertIn('m.deleted_at IS NULL', cursor.execute.call_args.args[0])
+        self.assertIn("lower(btrim(coalesce(m.status,''))) <> 'inactive'", cursor.execute.call_args.args[0])
         self.assertEqual(cursor.execute.call_args.args[1], [False, ['OLD', 'DUE', 'RECENT']])
 
     def _worker_failure_log(self, failure, identity='LIVE-SYNTHETIC'):

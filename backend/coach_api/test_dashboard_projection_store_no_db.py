@@ -10,8 +10,8 @@ class DashboardProjectionStoreTests(SimpleTestCase):
         for section in ('summary', 'learners', 'risk', 'meetings'):
             with self.subTest(section=section), patch('coach_api.services.dashboard.current.build_current',
                     return_value={'readModel': {'source': 'current-tables'}, 'learners': [], 'meetings': {'events': []}}) as current, \
-                 patch('coach_api.models.CoachDashboardSnapshot.objects') as legacy, \
-                 patch('coach_api.directory_projection.dashboard_projection_sql') as shared:
+                 patch('read_models.models.ReadModel.objects') as legacy, \
+                 patch('read_models.repository.get_read_model') as shared:
                 result = sections.load_section('coach@example.invalid', section)
                 current.assert_called_once_with('coach@example.invalid', section=section)
                 legacy.filter.assert_not_called()

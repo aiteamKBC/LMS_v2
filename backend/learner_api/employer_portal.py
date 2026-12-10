@@ -368,7 +368,7 @@ def _written_agreement_signing_row(doc):
     }
 
 
-def _active_documents(model, keys):
+def _active_documents(model, keys, *, strict_read=False):
     """{(kind, learner_id): the active row of `model`}, in one query.
 
     The models order newest first, so the first row seen per learner is the
@@ -386,16 +386,18 @@ def _active_documents(model, keys):
             found.setdefault((doc.learner_kind, doc.learner_id), doc)
         return found
     except DatabaseError:
+        if strict_read:
+            raise
         logger.exception("_active_documents: %s lookup failed for %s", model.__name__, keys)
         return {}
 
 
-def _document_signing_rows(kind, learner_id):
+def _document_signing_rows(kind, learner_id, *, strict_read=False):
     """One learner's signable documents. See _document_signing_rows_for."""
-    return _document_signing_rows_for([(kind, learner_id)])[(kind, learner_id)]
+    return _document_signing_rows_for([(kind, learner_id)], strict_read=strict_read)[(kind, learner_id)]
 
 
-def _document_signing_rows_for(keys):
+def _document_signing_rows_for(keys, *, strict_read=False):
     """{(kind, learner_id): signable documents} for many learners at once.
 
     The Apprenticeship Agreement, Training Plan and Written Agreement come
@@ -419,14 +421,15 @@ def _document_signing_rows_for(keys):
         (TrainingPlanDocument, _training_plan_signing_row),
         (WrittenAgreement, _written_agreement_signing_row),
     ):
-        for key, doc in _active_documents(model, keys).items():
+        for key, doc in _active_documents(model, keys, strict_read=strict_read).items():
             if key in out:
                 out[key].append(to_row(doc))
 
     learner_ids = list(dict.fromkeys(learner_id for _kind, learner_id in keys))
     placeholders = ", ".join(["%s"] * len(learner_ids))
     try:
-        ensure_enrolment_documents_table()
+        if not strict_read:
+            ensure_enrolment_documents_table()
         with connections["enrolment"].cursor() as cur:
             cur.execute(
                 f'''
@@ -442,6 +445,8 @@ def _document_signing_rows_for(keys):
             )
             rows = cur.fetchall()
     except DatabaseError:
+        if strict_read:
+            raise
         logger.exception("_document_signing_rows_for: lookup failed for %s", keys)
         return out
 
@@ -528,6 +533,8 @@ def _learner_cards(employer_id):
             "cohort": _s(learner.cohort),
             "programmeStatus": status,
             "onboardingStatus": _s(learner.onboarding_status),
+            "learnerStartDate": _s(learner.learner_start_date),
+            "learnerEndDate": _s(learner.learner_end_date),
             # Drives which panel the learner page leads with. Both are shown
             # either way — see the module docstring.
             "isActive": status.lower() == ACTIVE_STATUS,
@@ -544,6 +551,7 @@ def _attach_learner_otjh_progress(cards, learners):
         return
 
     from . import canonical_learning
+    from .dashboard_metrics import coach_otjh_target_to_date
     from .journal_sources import learner_journal_reads
     from .training_plan_dashboard import plan_planned_hours
 
@@ -560,7 +568,7 @@ def _attach_learner_otjh_progress(cards, learners):
     profiles_by_learner = {}
     duplicate_profiles = set()
     profiles = LearnerProfile.objects.filter(enrolment_id__in=learner_ids).values(
-        'id', 'enrolment_id',
+        'id', 'enrolment_id', 'start_date', 'end_date', 'email', 'aptem_id', 'otjh_status',
     )
     for profile in profiles:
         enrolment_id = profile['enrolment_id']
@@ -576,8 +584,33 @@ def _attach_learner_otjh_progress(cards, learners):
     cards_by_learner = {int(card['id']): card for card in cards}
     for learner in learners:
         learner._plan_preset_cache = preset_cache
+        owner = profiles_by_learner.get(learner.pk)
+        if owner is not None:
+            canonical_learning._validated_profile({
+                **owner, 'account_record_id': learner.pk,
+                'account_email': learner.email, 'account_aptem_id': learner.aptem_id,
+            })
         metric = metrics_by_learner.get(learner.pk)
         otjh = (metric or {}).get('otjh')
+        if owner is not None and (otjh is None or otjh.get('planned') is None
+                                  or otjh.get('completed_actual', otjh.get('actual')) is None):
+            # Match dashboard summary reads when the bulk projection is incomplete.
+            # Read Student Home's canonical values, never legacy hour snapshots.
+            try:
+                # This reader closes its connections; keep it off the request thread.
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    home_progress = executor.submit(_read_employer_home_progress, learner).result()
+                home_otjh = (home_progress or {}).get('otjh')
+                if otjh is None:
+                    otjh = home_otjh
+                elif home_otjh is not None:
+                    otjh = dict(otjh)
+                    if otjh.get('completed_actual', otjh.get('actual')) is None:
+                        otjh['completed_actual'] = home_otjh.get('completed_actual', home_otjh.get('actual'))
+                    if otjh.get('planned') is None:
+                        otjh['planned'] = home_otjh.get('planned')
+            except Exception:
+                logger.exception('employer list OTJ fallback unavailable for learner %s', learner.pk)
         progress = None
         if otjh is not None:
             actual = (otjh.get('completed_actual') if 'completed_actual' in otjh
@@ -595,10 +628,16 @@ def _attach_learner_otjh_progress(cards, learners):
                             "employer list OTJ plan unavailable for learner %s", learner.pk,
                         )
             percent = round(actual / planned * 100, 2) if actual is not None and planned else None
-            progress = {'actual': actual, 'planned': planned, 'percent': percent}
+            owner = profiles_by_learner.get(learner.pk)
+            target = coach_otjh_target_to_date(
+                learner, {'actual': actual, 'planned': planned}, owner=owner,
+            ) if owner is not None else None
+            progress = {'actual': actual, 'planned': planned, 'percent': percent,
+                        'targetToDate': target}
         card = cards_by_learner.get(int(learner.pk))
         if card is not None:
             card['otjhProgress'] = progress
+            card['otjhRisk'] = _dashboard_otjh_risk(owner.get('otjh_status')) if owner is not None else 'unavailable'
 
 
 def _recording_absence_notification(report, employer_id):
@@ -628,9 +667,15 @@ def employer_absence_notifications(request, employer_id):
             .filter(employer_id=employer_id)
             .values_list("id", flat=True)
         )
+        profile_ids = list(_active_profile_ids([
+            ("apprenticeship", learner_id, source)
+            for learner_id, source in SOURCE_MODELS["apprenticeship"].all_learners
+            .filter(id__in=learner_ids)
+            .in_bulk().items()
+        ]).values())
         reports = (
             CoachAbsenceReport.objects
-            .filter(enrolment_id__in=learner_ids, recovery_method="recorded")
+            .filter(learner_profile_id__in=profile_ids, recovery_method="recorded")
             .order_by("-created_at")[:50]
         )
         items = [_recording_absence_notification(report, employer_id) for report in reports]
@@ -695,10 +740,11 @@ def _read_employer_module_progress(source, profile):
     """Read one learner's catalogue rollup in an isolated worker."""
     from django.db import close_old_connections, connections
     from .module_progress import canonical_module_progress
+    from .employer_learning import without_free_courses
 
     close_old_connections()
     try:
-        return canonical_module_progress(source, profile)
+        return without_free_courses(canonical_module_progress(source, profile))
     finally:
         connections.close_all()
 
@@ -723,11 +769,10 @@ def employer_dashboard_metrics(request, employer_id):
 
     try:
         fields = ('id', 'email', 'aptem_id',
-                  'programme_id', 'cohort_id', 'group_id', 'training_plan', 'learning_plan') if section == 'summary' else (
+                  'programme_id', 'cohort_id', 'group_id') if section == 'summary' else (
             ('id', 'email', 'aptem_id') if section == 'status' else (
             (*HOME_SOURCE_FIELDS, 'learner_type') if section == 'progress' else (
-            *HOME_SOURCE_FIELDS, 'programme_id', 'cohort_id', 'group_id',
-            'training_plan', 'learning_plan', 'modules', 'weeks', 'components')
+            *HOME_SOURCE_FIELDS, 'programme_id', 'cohort_id', 'group_id')
         ))
         learners = list(SOURCE_MODELS["apprenticeship"].all_learners
                         .filter(employer_id=employer.pk).only(*fields))
@@ -1155,10 +1200,6 @@ def employer_portal_learner_plan(request, employer_id, kind, learner_id):
 #: the learner's timeline and progress rather than a second calculation of them.
 OVERVIEW_PARTS = frozenset({"week", "schedule", "contract", "hours", "photo", "attendance", "dashboard", "training"})
 
-#: Attendance-register totals the dashboard's Attendance figure needs. The
-#: employer gets the counts only, never the per-session register behind them.
-_ATTENDANCE_FIELDS = ("sessions", "present", "absent", "late", "attendanceRate")
-
 #: Monthly-log fields the dashboard's hours figures need. The employer gets the
 #: per-month totals only, never the activity rows or signatures behind them.
 _HOURS_MONTH_FIELDS = ("month", "source", "training_plan_target", "not_accepted_hours", "actual_hours")
@@ -1189,16 +1230,13 @@ def _overview_part(part, learner, kind=None):
         from .employer_learning import read_schedule
         return read_schedule(learner, 'contract' if part == 'contract' else 'overview')
     if part == "attendance":
-        from .attendance import _summarize_attendance
-        from .attendance_lectures import lecture_register
+        from .employer_attendance import read_attendance
+        from .live_attendance_reporting import AttendanceHistoryUnavailable
 
-        # The same register the learner's dashboard and the coach case file
-        # count, so all three show one figure. Timetabled sessions are not
-        # attendance: a class with no register entry is neither attended nor
-        # missed. Read-only: catch-up outcomes are settled by the learner's
-        # own reads, not by their employer viewing the page.
-        summary = _summarize_attendance(lecture_register(learner))
-        return {"attendance": {key: summary[key] for key in _ATTENDANCE_FIELDS} if summary else None}
+        try:
+            return {"attendance": read_attendance(learner, kind)}
+        except AttendanceHistoryUnavailable:
+            return {"attendance": None, "attendanceUnavailable": "delivery-history"}
 
     from old_otjh import service as old_service
     from . import monthly_log_sources, monthly_logs
@@ -1476,6 +1514,51 @@ def _employer_progress_review_rows(learner, event_key=None, month=None):
 
 @csrf_exempt
 @employer_or_staff()
+def employer_portal_mcm_timeline(request, employer_id, kind, learner_id):
+    """Dates/status only for an owned learner's coach-and-learner meetings."""
+    if request.method != "GET":
+        return _error("Method not allowed.", 405)
+    learner, err = _owned_learner(employer_id, kind, learner_id)
+    if err is not None:
+        return err
+    from .calendar import _calendar_profile, coaching_events_for_learner
+    from .attendance_confirmation import read_confirmations
+    from .meeting_attendance import ledger_id
+
+    try:
+        profile = _calendar_profile(learner, learner.pk)
+        events = coaching_events_for_learner(
+            learner, profile, only_sources={"mcr"}, dates_only=True, header_only=True,
+        )
+        # Explicit projection: no meeting links, notes, answers, forms or artifacts.
+        fields = ("eventKey", "sequence", "occurrenceNumber", "status", "bookingStatus",
+                  "date", "targetDate", "scheduledDate")
+        rows = [{key: event.get(key) for key in fields} for event in events
+                if review_event_category(event) == "mcr"
+                and not any(_s(event.get(field)).lower().replace("_", "-").replace(" ", "-")
+                            in {"cancelled", "deleted", "superseded"}
+                            for field in ("status", "bookingStatus"))]
+        confirmations = read_confirmations(learner.pk) if rows else {}
+        events_by_key = {event['eventKey']: event for event in events}
+        for row in rows:
+            event = events_by_key[row['eventKey']]
+            # Use the same ledger identity as meeting_records; an imported
+            # occurrence's attendance belongs to its review, not its booking key.
+            meeting_id = (f"imported-review:{event['reviewId']}"
+                          if event.get('reviewSource') == 'aptem'
+                          else event.get('id') or event['eventKey'])
+            row['reviewAttendance'] = ('attended' if confirmations.get(
+                ledger_id(learner, {'id': meeting_id})) else None)
+    except DatabaseError:
+        logger.exception("employer_portal_mcm_timeline: dates unavailable for %s", learner.pk)
+        return _error("Could not load monthly coaching meetings. Please try again.", 503)
+    response = JsonResponse({"events": rows})
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+@csrf_exempt
+@employer_or_staff()
 def employer_portal_progress_reviews(request, employer_id, kind, learner_id, event_key=None, as_pdf=False):
     """Same programme review source as the learner, with employer visibility."""
     if request.method != "GET":
@@ -1682,10 +1765,15 @@ def employer_portal_monthly_logs(request, employer_id, kind, learner_id, month=N
 
 #: A learner's handed-in assignments: every status except an unsent draft.
 _SUBMITTED_ASSIGNMENTS_SQL = """
-    select activity_id, activity_title, module_title, week_title, status, submitted_at, date_completed
-    from "Learner"."learning_reflection_submissions"
-    where learner_kind = %s and learner_id = %s and activity_type = 'assignment' and status <> 'draft'
-    order by coalesce(submitted_at, date_completed) desc nulls last, activity_title
+    select s.activity_id, s.activity_title, s.module_title, s.week_title, s.status, s.submitted_at, s.date_completed
+    from "Learner"."learning_reflection_submissions" s
+    where s.learner_kind = %s and s.learner_id = %s and s.activity_type = 'assignment' and s.status <> 'draft'
+      and not exists (
+        select 1 from curriculum.components c
+        join curriculum.modules m on m.module_catalogue_id = c.module_catalogue_id
+        where c.id = s.activity_id and {free_course_module}
+      )
+    order by coalesce(s.submitted_at, s.date_completed) desc nulls last, s.activity_title
 """
 
 #: Scanned-clean uploads, keyed by the activity they were uploaded to.
@@ -1716,8 +1804,12 @@ def _learner_assignments(kind, learner):
     if profile is None:
         return []
 
+    from .employer_course_visibility import free_course_module_sql
+    from curriculum_api.learning_storage import read_sql
+
     with connections["enrolment"].cursor() as cur:
-        cur.execute(_SUBMITTED_ASSIGNMENTS_SQL, [kind, profile.pk])
+        cur.execute(read_sql(_SUBMITTED_ASSIGNMENTS_SQL.format(
+            free_course_module=free_course_module_sql(cur.db)), cur.db), [kind, profile.pk])
         submissions = cur.fetchall()
         files_by_activity = {}
         activity_ids = [row[0] for row in submissions]

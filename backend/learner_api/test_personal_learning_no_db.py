@@ -102,9 +102,12 @@ class PersonalLearningTests(unittest.TestCase):
         self.quiz._fetch_quiz = lambda _: {'title': 'Final quiz', 'passingGrade': 70, 'questions': [{'id': 1, 'text': 'Q', 'type': 'single_choice', 'points': 1,
             'answers': [{'id': 10, 'text': 'Correct', 'isCorrect': True}, {'id': 9, 'text': 'Wrong', 'isCorrect': False}]}]}
         self.quiz._grade_question = lambda q, answer: {'earned': int(answer == 10), 'possible': 1, 'correct': answer == 10}
+        delivery_calendar = types.ModuleType('curriculum_api.delivery_calendar')
+        delivery_calendar.CalendarUnavailable = type('CalendarUnavailable', (Exception,), {})
         self.modules = {'learner_api': types.ModuleType('learner_api'), 'learner_api.personal_learning_store': self.store,
             'learner_api.time_tracking': tracking, 'learner_api.certificates': certificates, 'learner_api.quizzes': self.quiz,
-            'learner_api.certificate_display': certificate_display}
+            'learner_api.certificate_display': certificate_display,
+            'curriculum_api.delivery_calendar': delivery_calendar}
         modules = patch.dict(sys.modules, self.modules)
         modules.start()
         self.addCleanup(modules.stop)

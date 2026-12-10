@@ -64,6 +64,7 @@ from .security import (
     normalize_email,
     register_failure,
     register_success,
+    reset_ip_exhausted,
     reset_requests_exhausted,
     user_agent,
     validate_password_strength,
@@ -236,11 +237,18 @@ def login(request):
         return _error(GENERIC_LOGIN_ERROR, 401)
 
     # --- authenticated ---
+    subject = identity.fetch_subject(account.subject_type, account.subject_id)
+    if subject is None:
+        record(
+            EVENT_LOGIN, email=email, account_id=account.id,
+            succeeded=False, reason="missing_subject", ip=ip, user_agent=ua,
+        )
+        return _error(GENERIC_LOGIN_ERROR, 401)
     register_success(account, ip=ip)
     token, session, ttl = issue_session(account, remember=remember, ip=ip, user_agent=ua)
     record(EVENT_LOGIN, email=email, account_id=account.id, succeeded=True, ip=ip, user_agent=ua)
 
-    response = JsonResponse({"user": identity.account_payload(account)})
+    response = JsonResponse({"user": identity.account_payload(account, subject=subject)})
     return set_session_cookie(response, token, ttl, remember=remember)
 
 
@@ -391,6 +399,9 @@ def forgot_password(request):
         return _error("Enter a valid email address.", 400)
 
     try:
+        if reset_ip_exhausted(ip):
+            record(EVENT_LOGIN, email=email, succeeded=False, reason="reset_ip_throttled", ip=ip, user_agent=ua)
+            return uniform
         if reset_requests_exhausted(email):
             record(EVENT_LOGIN, email=email, succeeded=False, reason="reset_throttled", ip=ip, user_agent=ua)
             return uniform

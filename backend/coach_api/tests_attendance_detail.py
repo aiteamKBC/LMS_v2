@@ -64,6 +64,7 @@ class CoachDetailProjectionTests(SimpleTestCase):
             elif 'SourceAdjustment.objects' in target:
                 self.adjustment_manager = mock
                 mock.filter.return_value.__iter__.side_effect = lambda: iter(self.adjustments)
+                mock.filter.return_value.only.side_effect = lambda *_: self.adjustments
         self.sync = patch('learner_api.catchup_outcomes.sync_catchup_outcomes', side_effect=AssertionError('GET must not settle catch-ups')).start()
         self.graph = patch('coach_api.views.microsoft_graph_request', side_effect=AssertionError('No live Teams reads')).start()
         patch('socket.create_connection', side_effect=AssertionError('Offline test only')).start()
@@ -252,7 +253,7 @@ class CoachDetailProjectionTests(SimpleTestCase):
         self.reports = [SimpleNamespace(id=7, attendance_id=report_id, status='submitted', evidence_image_url=''),
                         SimpleNamespace(id=8, attendance_id=report_id, status='approved', evidence_image_url='/evidence/synthetic')]
         actual = self.read(pageSize=1)
-        self.report_manager.filter.assert_called_once_with(enrolment_id=901, attendance_id__in=[report_id])
+        self.report_manager.filter.assert_called_once_with(learner_profile_id=42, attendance_id__in=[report_id])
         self.assertEqual(actual['records'][0]['absenceReport'], {'id': '8', 'status': 'approved', 'url': '/evidence/synthetic'})
 
     def test_empty_history_keeps_null_rate_and_does_not_query_reports(self):
@@ -378,9 +379,10 @@ class HistoricalScheduleQueryTests(SimpleTestCase):
     def test_evidence_loads_only_historical_occurrences_and_approved_recovery_targets(self):
         source = SimpleNamespace(id=901, email='synthetic@example.test')
         with patch.object(detail, 'kbc_attendance_rows', return_value=[]), \
-                patch.object(canonical, '_approved_alternative_targets', return_value={'report': 'recovery-target'}), \
+                patch.object(canonical, '_approved_alternative_targets', return_value={'report': 'recovery-target'}) as targets, \
                 patch.object(detail, 'fetch_verified_teams_attendance_rows', return_value=[]) as evidence:
-            self.assertEqual(detail.historical_evidence(source, [{'session_id': 'historical'}]), [])
+            self.assertEqual(detail.historical_evidence(source, [{'session_id': 'historical'}], 42), [])
+        targets.assert_called_once_with(42)
         evidence.assert_called_once_with(learner_emails=[source.email], occurrence_ids=['historical', 'recovery-target'])
 
     def test_future_schedule_is_excluded_in_sql_before_normalization(self):

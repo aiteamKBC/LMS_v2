@@ -7,9 +7,11 @@ Dirty rows retain their last value, and a lease protects concurrent changes.
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 import logging
+import os
 import threading
 import uuid
 
+from django.conf import settings
 from django.db import connections, transaction
 from django.db.models import Q
 from django.db.models.functions import Lower, Trim
@@ -132,22 +134,18 @@ def _claim(scope_ids):
 def build_payload(profile_id, *, as_of):
     from .dashboard_activity_plan import plan_activity_counts
     from .activity_plan_reconcile import fingerprints
-    from learner_api.learning_plan import _effective_plan_ids, request_preset_cache
-    from learner_api.mappers import stored_training_plan
-    from learner_api.placement_links import placement_ids
+    from learner_api.learning_plan import install_canonical_training_plan_modules
     revision = fingerprints([profile_id]).get(profile_id)
     profile = LearnerProfile.objects.using(ALIAS).get(pk=profile_id)
     source = EnrolmentUser.all_learners.using(ALIAS).get(pk=profile.enrolment_id)
+    canonical_plan = install_canonical_training_plan_modules(source, profile)
     plan = plan_activity_counts(source, profile, as_of=as_of, include_record_counts=True)
     records = plan.pop('completedRecords')
     if not revision or fingerprints([profile_id]).get(profile_id) != revision:
         raise ValueError('Source changed while calculating activity counts')
-    saved = stored_training_plan(source)
-    inherits_group = not hasattr(source, '_canonical_training_plan') and (
-        saved is None or bool(saved) and not any(p.get('assignmentMode') == 'explicit' for p in saved))
     return {'enrolmentId': source.pk, 'activityPlan': plan, 'completedRecords': records,
-            'activityModuleIds': list(_effective_plan_ids(source, request_preset_cache(source))),
-            'activityInheritedGroupId': placement_ids(source)['group_id'] if inherits_group else None,
+            'activityModuleIds': [entry['moduleId'] for entry in canonical_plan if entry.get('moduleId')],
+            'activityInheritedGroupId': None,
             'calculatedAt': as_of.isoformat(), 'sourceFingerprint': revision}
 
 
@@ -180,6 +178,28 @@ def refresh_one(scope_ids):
         return False
     finally:
         connections.close_all()
+
+
+RECONCILE_CLAIM_KEY = 'coach:activity-plan-reconcile'
+
+
+def reconcile_interval():
+    return max(int(getattr(settings, 'COACH_ACTIVITY_PLAN_RECONCILE_SECONDS', 60)), 5)
+
+
+def claim_reconcile(interval):
+    """True for exactly one process per interval across all coach tasks.
+
+    Retained for explicit reconciliation callers; event-driven refreshes do
+    not start a polling worker. The shared cache lets one caller claim each
+    interval. Cache failure permits reconciliation rather than blocking it.
+    """
+    try:
+        from django.core.cache import cache
+        return bool(cache.add(RECONCILE_CLAIM_KEY, os.getpid(), timeout=interval))
+    except Exception:
+        log.warning('activity_plan_reconcile_claim_failed', exc_info=True)
+        return True
 
 
 def request_refresh(ids):

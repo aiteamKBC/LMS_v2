@@ -8,7 +8,7 @@ import { BookOpen, CalendarDays, CalendarOff, ChevronLeft, ChevronRight, Clock3,
 import type { LearnerKind } from '@/api/learnerDetail';
 import type { WeeklyLearningDetail } from '@/api/weeklyLearning';
 import { selectedNavigation, studentWeekId } from '@/api/weeklyLearningContract';
-import type { ReflectionKsbSelection } from '@/api/weeklyLearningContract';
+import type { CanonicalSelectedWeek, ReflectionKsbSelection } from '@/api/weeklyLearningContract';
 import { useWeeklyLearning, useWeeklyLearningWeek } from '@/hooks/useWeeklyLearning';
 import type { CurriculumRow } from '@/pages/learner/training-plan-timeline/model';
 import { learningToday } from '@/pages/learner/my-learning/subjectLearning';
@@ -119,8 +119,6 @@ function WeeklyLearningPlanView({ kind, learnerId, canOpenActivities = true, act
   const ksbProgress = { achieved: canonical?.achievedKsbCount ?? 0, total: canonical?.ksbCount ?? 0,
     percent: canonical?.ksbCount ? Math.round(canonical.achievedKsbCount / canonical.ksbCount * 10000) / 100 : 0,
     codes: [...new Set(canonicalDetail?.activities.flatMap(activity => activity.ksbCodes))].sort() };
-  const weekHours = { plannedHours: canonical?.plannedOtjhHours ?? 0, actualHours: canonical?.otjhHours ?? null, untimed: canonical?.untimedActivities ?? 0,
-    percent: canonical?.otjhHours != null && canonical.plannedOtjhHours ? Math.round(canonical.otjhHours / canonical.plannedOtjhHours * 10000) / 100 : null };
   const actualHours = useMemo(() => Object.fromEntries(canonicalDetail?.activities.map(activity => [activity.id, activity.actualHours]) ?? []), [canonicalDetail]);
   const hasSchedule = !!real;
   const windowForWeek = (index: number) => {
@@ -231,12 +229,12 @@ function WeeklyLearningPlanView({ kind, learnerId, canOpenActivities = true, act
     <div className={cn(planLayout.weekDetail, 'min-w-0 rounded-2xl border border-foreground-100 bg-background-50 p-4 shadow-sm')}>
       {!selectedWeek ? <Panel><EmptyState title="No weeks scheduled yet" description="This module's weekly schedule isn't available yet." /></Panel> : <>
         <div className="overflow-hidden">
-          <div className="flex flex-col gap-4 border-b border-foreground-100 pb-5 xl:flex-row xl:items-start xl:justify-between">
+          <div className="flex min-w-0 flex-col gap-4 border-b border-foreground-100 pb-5">
             <div className="min-w-0 border-l-4 border-primary-600 pl-3">
           <p className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-primary-700">
             {selectedWeek.kind === 'reading-week' ? 'Reading week' : `Week ${selectedWeek.sessionNumber}`}
           </p>
-          <h2 className="mt-1 text-2xl font-extrabold leading-tight text-foreground-950">
+          <h2 className="mt-1 break-words text-2xl font-extrabold leading-tight text-foreground-950">
             {selectedWeek.kind === 'reading-week' ? 'Reading week' : selectedWeek.weekTitle || 'This week'}
           </h2>
           {selectedIndex >= 0 ? <p className="mt-1 text-sm font-medium text-foreground-500">
@@ -246,18 +244,14 @@ function WeeklyLearningPlanView({ kind, learnerId, canOpenActivities = true, act
 
             </div>
 
-            {isTeachingWeek && weekRead.data && <div className="grid w-full shrink-0 grid-cols-1 gap-3 sm:grid-cols-3 xl:w-[660px]">
+            {isTeachingWeek && weekRead.data && <div className={planLayout.weekStats}>
               <WeekStatCard label="Week progress" value={`${progress.percent}%`} percent={progress.total ? progress.percent : null} tone="bg-primary-600"
                 caption={`${progress.completed} of ${progress.total} activities`} />
               <WeekStatCard label="KSBs this week" value={ksbProgress.total ? `${ksbProgress.percent}%` : '—'}
                 percent={ksbProgress.total ? ksbProgress.percent : null} tone="bg-emerald-600"
                 caption={ksbProgress.total ? `${ksbProgress.achieved} of ${ksbProgress.total} KSBs` : 'No KSBs mapped this week'}
                 title={ksbProgress.codes.join(', ') || undefined} />
-              <WeekStatCard label="OTJH this week" value={weekHours.percent != null ? `${weekHours.percent}%` : '—'}
-                percent={weekHours.plannedHours ? weekHours.percent : null} tone="bg-amber-500"
-                caption={weekHours.actualHours == null ? 'Recorded hours unavailable' : weekHours.plannedHours
-                  ? `${formatHoursMinutes(weekHours.actualHours)} of ${formatHoursMinutes(weekHours.plannedHours)} hours${weekHours.untimed ? ` · ${weekHours.untimed} untimed` : ''}`
-                  : 'No expected time set'} />
+              <WeekOtjhStatCard summary={canonical} />
             </div>}
           </div>
 
@@ -300,13 +294,28 @@ export function WeekStatCard({ label, value, percent, tone, caption, title }: {
   label: string; value: string; percent: number | null; tone: string; caption: string; title?: string;
 }) {
   return <div className="min-w-0 rounded-xl border border-foreground-100 bg-background-50 p-3.5 shadow-sm" title={title}>
-    <div className="flex items-end justify-between gap-2">
-      <span className="min-w-0 truncate whitespace-nowrap text-[11px] font-bold text-foreground-700">{label}</span>
+    <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <span className="min-w-0 text-[11px] font-bold text-foreground-700">{label}</span>
       <strong className="shrink-0 whitespace-nowrap text-xl font-bold tabular-nums text-foreground-900">{value}</strong>
     </div>
     <ProgressBar percent={percent} tone={tone} height="h-2" className="mt-2" />
-    <p className="mt-1.5 truncate text-[11px] font-medium text-foreground-500">{caption}</p>
+    <p className="mt-1.5 text-[11px] font-medium text-foreground-500">{caption}</p>
   </div>;
+}
+
+/** Recorded time remains visible even when there is no expected-hours target. */
+export function WeekOtjhStatCard({ summary }: { summary?: CanonicalSelectedWeek['summary'] }) {
+  const actual = summary?.otjhHours ?? null;
+  const planned = summary?.plannedOtjhHours ?? 0;
+  const untimed = summary?.untimedActivities ?? 0;
+  const percent = actual != null && planned > 0 ? Math.round(actual / planned * 10000) / 100 : null;
+  const caption = actual == null ? 'Recorded hours unavailable' : planned > 0
+    ? `${formatHoursMinutes(actual)} of ${formatHoursMinutes(planned)} hours`
+    : 'Recorded · No expected time set';
+  return <WeekStatCard label="OTJH this week"
+    value={percent != null ? `${percent}%` : actual != null ? formatHoursMinutes(actual) : '—'}
+    percent={percent} tone="bg-amber-500"
+    caption={`${caption}${actual != null && untimed ? ` · ${untimed} untimed` : ''}`} />;
 }
 
 function PaginationControls({ page, pageCount, onPageChange, label, className }: {

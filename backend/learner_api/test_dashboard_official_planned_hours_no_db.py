@@ -108,7 +108,13 @@ class OfficialPlannedHoursTests(SimpleTestCase):
                 value = learner['metrics']['otjh']['officialPlannedHours']
                 self.assertNotIn(value, (400.0, 420.0, 576.0, 20.0, 308.0))
                 calls.plan.assert_not_called()
-                calls.reviews.assert_not_called()
+                self.assertEqual(calls.reviews.call_count, 2)
+                for call in calls.reviews.call_args_list:
+                    actual = call.args[0][0]['programme_planned_hours']
+                    if isinstance(raw, Decimal) and raw.is_nan():
+                        self.assertTrue(actual.is_nan())
+                    else:
+                        self.assertEqual(actual, raw)
                 calls.selector_query.assert_not_called()
 
     # 9-11: Actual, hours.planned and monthly rows preserved
@@ -142,13 +148,15 @@ class OfficialPlannedHoursTests(SimpleTestCase):
         for raw in (Decimal('288'), None):
             with self.subTest(raw=raw):
                 _l, _e, calls, (identity, bulk), _o = self.read(raw)
-                self.assertEqual((identity, bulk), (2, 2))    # one owner + one metrics read per request (learner, employer)
+                self.assertEqual((identity, bulk), (2, 0))    # owner reused by the one-record aggregate; no bulk reread
                 calls.selector_query.assert_not_called()
                 calls.save.assert_not_called()
 
     # 14: real routes and gates: learner self/staff preview, Employer ownership
     def route(self, view_call, account, raw=Decimal('288')):
+        from django.core.cache import cache
         from login import permissions
+        cache.clear()
         with self.dashboard(raw) as (source, _owner, _calls), ExitStack() as stack:
             stack.enter_context(patch.object(permissions, '_auth_gate_enabled', return_value=True))
             stack.enter_context(patch.object(permissions, 'authenticate_request', return_value=account))

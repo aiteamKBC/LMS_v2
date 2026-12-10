@@ -66,7 +66,8 @@ class RemainingLatencyTests(SimpleTestCase):
             resolved['quiz_meta'] = cached
         with patch.object(learner_detail,'connections',{'enrolment':connection}):
             _, _, components = learner_detail._resolve_from_master([],[],[],assigned_modules=[{'moduleId':'M1'}],
-                identities_only=True,catalogue_facts=batched,live_session_ids=False,resolved_metadata=resolved,strict=True)
+                identities_only=True,catalogue_facts=batched,live_session_ids=False,
+                resolved_metadata=resolved,strict=True,include_presentation=not batched)
         return components, cursor
 
     def test_native_quiz_links_and_metadata_use_one_select_instead_of_three(self):
@@ -78,9 +79,9 @@ class RemainingLatencyTests(SimpleTestCase):
             self.assertEqual(before[0][key], after[0][key])
         self.assertEqual(after[0]['quizMeta'], {'quizId':10})
         component_sql, component_params = new.execute.call_args_list[0].args
-        self.assertIn('week_id = ANY(%s)', component_sql)
-        self.assertNotIn('EXISTS (SELECT 1 FROM curriculum.weeks', component_sql)
-        self.assertEqual(component_params, [['M1'], ['W1']])
+        self.assertIn('module_catalogue_id = ANY(%s)', component_sql)
+        self.assertIn('EXISTS (SELECT 1 FROM curriculum.weeks visible_parent', component_sql)
+        self.assertEqual(component_params, [['M1']])
         self.assertIn('FROM curriculum.quiz_component_links normalized', component_sql)
 
     def test_catalogue_identity_sql_does_not_transfer_activity_detail_fallbacks(self):
@@ -88,7 +89,7 @@ class RemainingLatencyTests(SimpleTestCase):
         sql = cursor.execute.call_args_list[0].args[0]
         self.assertNotIn('_pointLegacySettings', sql)
         self.assertNotIn('_audioAlternativeLegacy', sql)
-        self.assertNotIn('linkedLiveSessionComponentId', sql)
+        self.assertIn('linkedLiveSessionComponentId', sql)
         self.assertIn("'_cataloguePlayable'", sql)
         self.assertNotIn("'resourceUrl',settings_json->'resourceUrl'", sql)
 
@@ -119,9 +120,12 @@ class RemainingLatencyTests(SimpleTestCase):
         with patch.object(canonical,'query',return_value=[]) as query, \
              patch.object(canonical,'current_records',return_value=[]):
             canonical.entries_for({'id':9},catalogue_summary=True)
-            catalogue = query.call_args.args[0]
+            catalogue = next(call.args[0] for call in query.call_args_list
+                             if 'reporting_segments AS' in call.args[0])
+            query.reset_mock()
             canonical.entries_for({'id':9},training_summary=True)
-            other = query.call_args.args[0]
+            other = next(call.args[0] for call in query.call_args_list
+                         if 'reporting_segments AS' in call.args[0])
         self.assertIn("'[{}]'::jsonb AS payload", catalogue)
         self.assertNotIn('jsonb_agg(jsonb_build_object(\'id\',s.id)',catalogue)
         self.assertIn('p.learner_id=s.learner_id',catalogue)

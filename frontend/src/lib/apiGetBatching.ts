@@ -7,7 +7,6 @@ const API_PREFIXES = [
   '/hours_test_api/',
   '/engagement_api/',
   '/enrolment_api/',
-  '/api/chat/',
   '/api/calendar/',
 ];
 // This lives below an established production proxy prefix. Some LiteSpeed
@@ -62,7 +61,6 @@ function isBatchable(request: Request, url: URL) {
     && url.origin === globalThis.location.origin
     && API_PREFIXES.some(prefix => url.pathname.startsWith(prefix))
     && url.pathname !== BATCH_ENDPOINT
-    && url.pathname !== '/api/chat/session/'
     && !NON_BATCHABLE_PATH.test(url.pathname)
     && !request.headers.has('range');
 }

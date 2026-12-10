@@ -41,7 +41,7 @@ def source_job(context=None, *, available=True):
 
 class CoachingRecordingsApiTests(SimpleTestCase):
     def test_lms_cancellation_survives_microsoft_outage_with_its_date_basis(self):
-        self.bookings.return_value = [{'event_key': 'mcr:1', 'owner_email': OWNER, 'learner_id': 1,
+        self.bookings.return_value = [{'event_key': 'mcr:1', 'owner_email': OWNER, 'learner_profile_id': 1,
             'event_type': 'mcr', 'status': 'not-scheduled', 'sync_state': 'cancelled',
             'scheduled_date': None, 'scheduled_time': None,
             'updated_at': datetime(2026, 10, 20, tzinfo=timezone.utc)}]
@@ -420,7 +420,7 @@ class CoachingRecordingsApiTests(SimpleTestCase):
 
     @staticmethod
     def roster_booking(**changes):
-        return {'event_key': 'mcr:1', 'owner_email': OWNER, 'learner_id': 1, 'event_type': 'mcr',
+        return {'event_key': 'mcr:1', 'owner_email': OWNER, 'learner_profile_id': 1, 'event_type': 'mcr',
             'target_date': date(2026, 10, 19), 'scheduled_date': date(2026, 10, 20), 'scheduled_time': time(10),
             'duration_minutes': 60, 'sequence': 1, 'status': 'awaiting-signature', 'sync_state': 'synced',
             'review_completed_at': None, 'updated_at': datetime(2026, 10, 21, tzinfo=timezone.utc), **changes}
@@ -483,7 +483,7 @@ class CoachingRecordingsApiTests(SimpleTestCase):
 
     def test_learner_roster_filters_transferred_learners_and_another_owners_booking(self):
         self.roster_bookings.return_value = [self.roster_booking(), self.roster_booking(event_key='other-owner', owner_email=OTHER),
-            self.roster_booking(event_key='former-learner', learner_id=2)]
+            self.roster_booking(event_key='former-learner', learner_profile_id=2)]
         _, data = self.roster_get()
         self.assertEqual([row['eventKey'] for row in data['learners'][0]['bookings']], ['mcr:1'])
 
@@ -860,7 +860,7 @@ class CoachingRecordingsApiTests(SimpleTestCase):
 
     def test_native_booking_mismatch_and_lms_only_are_scoped(self):
         self.bookings.return_value = [{
-            'event_key': 'mcr:1:1', 'owner_email': OWNER, 'learner_id': 1,
+            'event_key': 'mcr:1:1', 'owner_email': OWNER, 'learner_profile_id': 1,
             'event_type': 'mcr', 'graph_event_id': 'event-1', 'meeting_link': '',
             'scheduled_date': date(2026, 10, 20), 'scheduled_time': time(10),
             'duration_minutes': 60, 'status': 'scheduled', 'sync_state': 'synced'}]
@@ -880,7 +880,7 @@ class CoachingRecordingsApiTests(SimpleTestCase):
         return view(request)
 
     def record(self, **changes):
-        return SimpleNamespace(**{'event_key': 'mcr:1', 'owner_email': OWNER, 'learner_id': 1,
+        return SimpleNamespace(**{'event_key': 'mcr:1', 'owner_email': OWNER, 'learner_profile_id': 1,
             'scheduled_date': date(2026, 10, 20), 'scheduled_time': time(10), 'duration_minutes': 60, **changes})
 
     def test_details_read_stored_attendance_without_refresh_or_writes(self):
@@ -911,7 +911,7 @@ class CoachingRecordingsApiTests(SimpleTestCase):
 
     def test_transferred_learner_is_not_readable_by_former_coach(self):
         with patch.object(api.CoachCalendarEvent.objects, 'filter') as query:
-            query.return_value.first.return_value = self.record(learner_id=2)
+            query.return_value.first.return_value = self.record(learner_profile_id=2)
             self.assertEqual(self.media_get(api.coaching_recording_content).status_code, 404)
 
     def test_curriculum_can_read_other_coach_session_and_missing_report_stays_pending(self):
@@ -919,7 +919,7 @@ class CoachingRecordingsApiTests(SimpleTestCase):
         with patch.object(api.CoachCalendarEvent.objects, 'filter') as query, \
                 patch.object(views, 'stored_coach_meeting_snapshot', return_value={
                     'storage': {'stored': True}, 'attendance': {'reportCount': 0, 'tracker': []}}):
-            query.return_value.first.return_value = self.record(owner_email=OTHER, learner_id=2)
+            query.return_value.first.return_value = self.record(owner_email=OTHER, learner_profile_id=2)
             response = self.media_get(api.coaching_recording_session)
         self.assertEqual(json.loads(response.content)['attendance']['state'], 'pending')
 
@@ -928,7 +928,7 @@ class CoachingRecordingsApiTests(SimpleTestCase):
         with patch.object(api.CoachCalendarEvent.objects, 'filter') as query, \
                 patch.object(views, 'stored_coach_meeting_snapshot', return_value={
                     'storage': {'stored': True}, 'attendance': {'reportCount': 0, 'tracker': []}}):
-            query.return_value.first.return_value = self.record(owner_email=OTHER, learner_id=2)
+            query.return_value.first.return_value = self.record(owner_email=OTHER, learner_profile_id=2)
             response = self.media_get(api.coaching_recording_session)
         self.assertEqual(response.status_code, 200)
         self.learners.assert_called_once_with(OTHER)
@@ -1048,7 +1048,7 @@ class CoachingRecordingsApiTests(SimpleTestCase):
             self.assertEqual(view(self.factory.post('/coach_api/coaching-recordings/session')).status_code, 405)
 
     def test_ended_meeting_stays_ready_for_review_when_microsoft_recording_is_unavailable(self):
-        self.bookings.return_value = [{'event_key': 'mcr:1', 'owner_email': OWNER, 'learner_id': 1,
+        self.bookings.return_value = [{'event_key': 'mcr:1', 'owner_email': OWNER, 'learner_profile_id': 1,
             'event_type': 'mcr', 'graph_event_id': 'event-1', 'meeting_link': '',
             'scheduled_date': date(2026, 10, 20), 'scheduled_time': time(10),
             'duration_minutes': 60, 'status': 'scheduled', 'sync_state': 'synced'}]
@@ -1151,8 +1151,24 @@ class CoachingArchiveInventoryTests(SimpleTestCase):
 
 
 class CoachingRecordingsQueriesTests(SimpleTestCase):
+    def test_explicit_test_accounts_are_excluded_but_inactive_history_is_preserved(self):
+        rows = [SimpleNamespace(id=1, email=OWNER, username='Coach', status='FullUser'),
+                SimpleNamespace(id=2, email=OTHER, username='Archived coach', status='archived'),
+                SimpleNamespace(id=3, email='test@example.invalid', username='Test coach', status='FullUser')]
+        with patch('curriculum_api.recording_identities.policy', return_value={'excluded_staff_ids': [3]}), \
+                patch('coach_api.identities.coach_identities', return_value=rows), \
+                patch('login.models.LoginAccount.objects') as accounts:
+            accounts.filter.return_value.values_list.return_value = []
+            self.assertEqual({row['email'] for row in api._coaches()}, {OWNER, OTHER})
+            self.assertEqual([row['email'] for row in api._coaches(active_only=True)], [OWNER])
+            accounts.filter.assert_called_once_with(
+                subject_type='staff', is_active=False, subject_id__in=[1, 2])
+            accounts.filter.return_value.values_list.return_value = [1]
+            self.assertEqual(api._coaches(active_only=True), [])
+
     def test_coach_directory_uses_authorised_canonical_profiles(self):
-        with patch('coach_api.identities.coach_identities', return_value=[SimpleNamespace(email=OWNER,username='Coach')]) as query:
+        with patch('coach_api.identities.coach_identities', return_value=[
+                SimpleNamespace(id=1, email=OWNER, username='Coach', status='FullUser')]) as query:
             self.assertEqual(api._coaches(), [{'email': OWNER, 'name': 'Coach'}])
         query.assert_called_once_with()
 

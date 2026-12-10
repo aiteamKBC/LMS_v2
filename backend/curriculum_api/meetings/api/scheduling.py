@@ -300,6 +300,7 @@ def curriculum_teams_meeting_schedule(
             current = verify_teams_calendar_with_standalones(
                 microsoft_graph_request, owner_key, event_id, without_missing(targets, known_missing), current_join,
                 repeat != 'none', current_occurrences,
+                privacy_headers=GRAPH_SILENT_INVITE_HEADERS if people_only else None,
             )
             dates_already_verified = True
         except CalendarMismatch as mismatch:
@@ -314,11 +315,11 @@ def curriculum_teams_meeting_schedule(
                     )
                 # Except on a people-only save, which must never touch a date.
                 # Repairing the drift here would move, or re-create, sessions
-                # as a side effect of saving who is invited. Nothing has been
-                # written yet; the author updates the schedule on its own.
+                # as a side effect of saving who is invited. Invitations and
+                # dates are untouched; the author updates the schedule on its own.
                 return json_error(
                     'The Teams calendar dates no longer match the dates saved here, so the invitations were not '
-                    'saved. Nothing was changed in Teams. Update the Teams calendar dates first, then save the '
+                    'saved. Invitations and session dates were not changed in Teams. Update the Teams calendar dates first, then save the '
                     'invitations again.',
                     status=409, code='teams_schedule_drift', detail=str(mismatch), liveSessionId=live_session_id,
                 )
@@ -412,7 +413,8 @@ def curriculum_teams_meeting_schedule(
             owner_key, event_id, current_occurrences, invited_people, meeting_options, groups=option_groups,
         )
 
-    if repeat != 'none':
+    # A people/settings save must not prune scheduled occurrences.
+    if repeat != 'none' and not people_only:
         pruned, holiday_warnings = prune_study_week_fillers(
             microsoft_graph_request, owner_key, event_id, clean_str(series.get('module_catalogue_id')),
             targets, graph_settings, current_occurrences, allow_delete=not people_only and notify_attendees,

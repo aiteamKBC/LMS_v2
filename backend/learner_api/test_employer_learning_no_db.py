@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from django.test import SimpleTestCase, RequestFactory
+from django.db import DatabaseError
 
 from . import (canonical_learning as canonical, dashboard_tabs, dashboard_overview,
                dashboard_training, employer_learning, employer_portal, learning_plan,
@@ -15,13 +16,60 @@ from .journal_sources import learner_journal_reads, enabled
 from old_otjh.service import ServiceError
 
 
+DEFAULT_PLAN = object()
+
+
+def catalogue_connection(rows=()):
+    cursor = MagicMock()
+    cursor.db = SimpleNamespace(vendor='sqlite')
+    cursor.__enter__.return_value = cursor
+    cursor.fetchall.return_value = list(rows)
+    return SimpleNamespace(cursor=lambda: cursor)
+
+
+class EmployerModuleHoursTests(SimpleTestCase):
+    def test_imported_card_uses_exact_curriculum_target_without_changing_actual_hours(self):
+        from .employer_performance import module_learning_metrics
+        module = {'id': 'legacy:8', 'moduleId': 'M1', 'detail': {'total_otjh': 10}}
+        card = {'id': 'legacy:8', 'moduleId': 'M1', 'actualHours': 12, 'planModule': None}
+        before = deepcopy(card)
+        with patch('learner_api.my_learning.read_catalogue', return_value={'modules': [card]}):
+            result = module_learning_metrics(SimpleNamespace(), 'commercial', {'id': 17}, [module])
+        self.assertEqual(result['legacy:8']['hoursProgress'], {'actual': 12, 'planned': 10})
+        self.assertEqual(card, before)
+
+    def test_existing_card_target_including_zero_is_preserved(self):
+        from .employer_performance import module_learning_metrics
+        for planned in (0, 20):
+            with self.subTest(planned=planned):
+                card = {'id': 'current:M1', 'actualHours': 5, 'planModule': {'total_otjh': planned}}
+                module = {'id': 'current:M1', 'detail': {'total_otjh': 10}}
+                with patch('learner_api.my_learning.read_catalogue', return_value={'modules': [card]}):
+                    result = module_learning_metrics(SimpleNamespace(), 'apprenticeship', {}, [module])
+                self.assertEqual(result['current:M1']['hoursProgress'], {'actual': 5, 'planned': planned})
+
+    def test_missing_values_stay_unknown_and_another_modules_card_cannot_supply_hours(self):
+        from .employer_performance import module_learning_metrics
+        modules = [{'id': 'legacy:8', 'moduleId': 'M1', 'detail': {}},
+                   {'id': 'current:M2', 'moduleId': 'M2', 'detail': {'total_otjh': 10}}]
+        card = {'id': 'legacy:8', 'moduleId': 'M1', 'actualHours': None, 'planModule': None}
+        with patch('learner_api.my_learning.read_catalogue', return_value={'modules': [card]}):
+            result = module_learning_metrics(SimpleNamespace(), 'commercial', {}, modules)
+        self.assertEqual(result['legacy:8']['hoursProgress'], {'actual': None, 'planned': None})
+        self.assertIsNone(result['current:M2']['hoursProgress'])
+
+
 class EmployerLearningParityTests(SimpleTestCase):
     @contextmanager
-    def fixture(self, plan=None, planned=None, today=date(2026, 10, 15), imported=False):
+    def fixture(self, plan=DEFAULT_PLAN, planned=None, today=date(2026, 10, 15), imported=False):
+        canonical_plan = ([{'moduleId': 'M1'}, {'moduleId': 'M2'}]
+                          if plan is DEFAULT_PLAN else list(plan or []))
         owner = {'id': 17, 'enrolment_id': 265, 'start_date': date(2026, 9, 1), 'end_date': date(2026, 11, 30)}
         source = SimpleNamespace(id=265, pk=265, employer_id=9, programme='Synthetic programme', group='G1',
-                                 email='learner@example.test', training_plan=plan, learning_plan=None,
+                                 email='learner@example.test',
+                                 training_plan=None if plan is DEFAULT_PLAN else plan, learning_plan=None,
                                  start_date=owner['start_date'], end_date=owner['end_date'])
+        source._canonical_training_plan = canonical_plan
         profile = SimpleNamespace(pk=17, enrolment_id=265)
         module_data = {mid: {'id': mid, 'title': mid, 'start_date': '2027-01-01', 'end_date': '2027-12-31',
                             'total_otjh': hours, 'educational_session_count': 0}
@@ -54,12 +102,20 @@ class EmployerLearningParityTests(SimpleTestCase):
         cursor = MagicMock()
         cursor.__enter__.return_value = cursor
         cursor.fetchone.return_value = (100,)
-        connection = SimpleNamespace(cursor=lambda: cursor)
+        cursor.description = [(name,) for name in ('id', 'total_otjh', 'weeks_number', 'source_type')]
+        cursor.fetchall.return_value = [('M1', 40, None, ''), ('M2', 60, None, '')]
+        connection = SimpleNamespace(cursor=lambda: cursor, vendor='sqlite')
         with ExitStack() as stack:
             stack.enter_context(patch(
                 'learner_api.learning_plan.install_canonical_training_plan_modules',
                 side_effect=lambda source, profile: setattr(
-                    source, '_canonical_training_plan', plan,
+                    source, '_canonical_training_plan', canonical_plan,
+                ),
+            ))
+            stack.enter_context(patch(
+                'learner_api.learning_plan.install_canonical_training_plan_module_ids',
+                side_effect=lambda source, profile: setattr(
+                    source, '_canonical_training_plan', canonical_plan,
                 ),
             ))
             for target, value in (
@@ -71,6 +127,7 @@ class EmployerLearningParityTests(SimpleTestCase):
                 ('learner_api.canonical_learning.entries_for', records),
                 ('learner_api.canonical_learning.targets_for', {}),
                 ('learner_api.canonical_learning.query', []),
+                ('learner_api.monthly_actuals.snapshot', None),
                 ('learner_api.training_plan_dashboard._plan_session_rows', []),
                 ('learner_api.training_plan_dashboard.plan_reviews', []),
                 ('learner_api.training_plan_dashboard.current_coach', {'coach_name': 'Coach', 'coach_email': ''}),
@@ -85,6 +142,7 @@ class EmployerLearningParityTests(SimpleTestCase):
             stack.enter_context(patch.object(schedule, 'connections', {'enrolment': connection}))
             stack.enter_context(patch.object(dashboard_overview, 'connections', {'enrolment': connection}))
             stack.enter_context(patch.object(dashboard_training, 'connections', {'enrolment': connection}))
+            stack.enter_context(patch.object(employer_learning, 'connections', {'enrolment': catalogue_connection()}))
             for target in ('learner_api.dashboard_overview.module_rows', 'learner_api.dashboard_training.module_rows'):
                 stack.enter_context(patch(target, side_effect=lambda cur, ids: {mid: module_data[mid] for mid in ids}))
             stack.enter_context(patch.object(canonical, 'metrics_bulk', side_effect=metrics))
@@ -102,10 +160,55 @@ class EmployerLearningParityTests(SimpleTestCase):
         self.assertFalse(enabled())
         return actual
 
+    def test_delivery_history_gap_keeps_learning_facts_and_marks_attendance_unknown(self):
+        from .live_attendance_reporting import AttendanceHistoryUnavailable
+        for kind in ('commercial', 'apprenticeship'):
+            with self.subTest(kind=kind), self.fixture() as (source, owner, profile):
+                request = RequestFactory().get('/employer/')
+                healthy = employer_learning.read_dashboard(source, kind, 'overview', request)
+                with patch.object(dashboard_overview, 'saved_attendance_rows',
+                                  side_effect=AttendanceHistoryUnavailable('Verified history required')):
+                    partial = employer_learning.read_dashboard(source, kind, 'overview', request)
+                    self.assertEqual(partial['attendanceUnavailable'], 'delivery-history')
+                    self.assertIsNone(partial['attendance'])
+                    self.assertEqual(len(partial['modules']), 2)
+                    self.assertTrue(all(module['attendance'] is None for module in partial['modules']))
+                    for field in ('metrics', 'hours', 'programme', 'reviews'):
+                        self.assertEqual(partial[field], healthy[field])
+                    self.assertEqual(partial['modules'], healthy['modules'])
+                    # The learner's existing strict contract remains unchanged.
+                    with self.assertRaises(AttendanceHistoryUnavailable):
+                        dashboard_tabs.read_tab(source, kind, 'overview', request)
+
+    def test_unrelated_database_errors_still_fail_the_employer_projection(self):
+        with self.fixture() as (source, *_), patch.object(dashboard_overview, 'saved_attendance_rows',
+                                                        side_effect=DatabaseError('Storage offline')):
+            with self.assertRaises(DatabaseError):
+                employer_learning.read_dashboard(source, 'commercial', 'overview', RequestFactory().get('/'))
+
+    def test_employer_performance_includes_learner_wide_legacy_submissions_only_when_requested(self):
+        from . import employer_performance
+        for kind in ('commercial', 'apprenticeship'):
+            with self.subTest(kind=kind), self.fixture() as (source, *_):
+                with patch.object(employer_performance, 'legacy_assignment_count', return_value=12) as legacy, \
+                     patch.object(employer_performance, 'module_learning_metrics',
+                                  return_value={'current:M1': {}, 'current:M2': {}}):
+                    baseline = employer_learning.read_dashboard(source, kind, 'overview', RequestFactory().get('/'))
+                    legacy.assert_not_called()
+                    self.assertNotIn('legacyAssignments', baseline)
+                    actual = employer_learning.read_dashboard(source, kind, 'overview',
+                                                              RequestFactory().get('/?performance=1'))
+                legacy.assert_called_once_with(kind, source.pk)
+                self.assertEqual(actual['legacyAssignments'], {'submitted': 12})
+                self.assertTrue(all(row['assignments'] == {'submitted': 0, 'total': 0}
+                                    for row in actual['modules']))
+                for field in ('metrics', 'hours', 'programme', 'reviews', 'attendance'):
+                    self.assertEqual(actual[field], baseline[field])
+
     def test_null_explicit_additive_and_explicitly_empty_assignments_match_both_learner_tabs(self):
-        for plan, ids in ((None, ['M1', 'M2']), ([], []),
+        for plan, ids in ((None, []), ([], []),
                           ([{'moduleId': 'M1', 'assignmentMode': 'explicit'}], ['M1']),
-                          ([{'moduleId': 'M1'}], ['M1', 'M2'])):
+                          ([{'moduleId': 'M1'}], ['M1'])):
             with self.subTest(plan=plan), self.fixture(plan=plan) as (source, *_):
                 overview = self.compare(source, 'overview')
                 training = self.compare(source, 'training')
@@ -159,7 +262,7 @@ class EmployerLearningParityTests(SimpleTestCase):
     def test_header_schedule_receives_verified_owner_and_learner_perspective(self):
         source = SimpleNamespace(pk=265)
         owner = {'id': 17, 'enrolment_id': 265}
-        profile = SimpleNamespace(pk=17, enrolment_id=265)
+        profile = SimpleNamespace(pk=17, enrolment_id=265, cohort_id=None)
         def read(prepared, *, section):
             self.assertTrue(enabled())
             self.assertIs(prepared._canonical_profile, owner)
@@ -168,12 +271,29 @@ class EmployerLearningParityTests(SimpleTestCase):
             return {'modules': [{'id': 'imported-module'}], 'sessions': [{'joinUrl': 'private'}]}
         with patch.object(canonical, 'require_profile', return_value=owner), \
                 patch.object(employer_learning, 'learner_profile_for_source', return_value=profile) as lookup, \
+                patch('learner_api.learning_plan.install_canonical_training_plan_module_ids',
+                      side_effect=lambda source, owner: setattr(source, '_canonical_training_plan', [])), \
+                patch.object(employer_learning, 'connections', {'enrolment': catalogue_connection()}), \
+                patch('curriculum_api.views.cohort_selected_holidays_by_cohort', return_value={}), \
                 patch.object(schedule, 'read_dashboard', side_effect=read):
             result = employer_learning.read_schedule(source, 'overview')
         lookup.assert_called_once_with(source, 265, heal=False)
         self.assertEqual(result['modules'], [{'id': 'imported-module'}])
         self.assertIsNone(result['sessions'][0]['joinUrl'])
         self.assertFalse(enabled())
+
+    def test_employer_filter_excludes_free_courses_without_mutating_learner_data(self):
+        baseline = {'modules': [{'id': 'M1'}, {'id': 'FREE'}],
+                    'programme': [{'id': 'current:FREE'}, {'id': 'legacy:8'}],
+                    'freeCourses': [{'id': 'FREE'}], 'standaloneCourses': [{'id': 'FREE'}]}
+        before = deepcopy(baseline)
+        rows = [('M1', 'Assigned', False, 'native', None),
+                ('FREE', 'Free', True, 'mba-legacy', '8')]
+        with patch.object(employer_learning, 'connections', {'enrolment': catalogue_connection(rows)}):
+            result = employer_learning.without_free_courses(baseline)
+        self.assertEqual(baseline, before)
+        self.assertEqual(result, {'modules': [{'id': 'M1'}], 'programme': [],
+                                  'freeCourses': [], 'standaloneCourses': []})
 
 
 class EmployerLearningSecurityTests(SimpleTestCase):
@@ -232,14 +352,19 @@ class EmployerLearningSecurityTests(SimpleTestCase):
         content = {'modules': ['M1'], 'week': [], 'components': [], 'retiredQuizComponents': []}
         with ExitStack() as stack:
             forbidden = [stack.enter_context(patch.object(learner_detail, name, side_effect=AssertionError(name)))
-                         for name in ('build_learner_detail', 'advance_learner', 'hydrate_source_training_plan', 'persist_live_otjh_snapshot')]
+                         for name in ('build_learner_detail', 'advance_learner', 'persist_live_otjh_snapshot')]
             stack.enter_context(patch.object(canonical, 'require_profile', return_value={'id': 17}))
             lookup = stack.enter_context(patch.object(employer_learning, 'learner_profile_for_source', return_value=profile))
+            stack.enter_context(patch(
+                'learner_api.learning_plan.install_canonical_training_plan_module_ids',
+                side_effect=lambda source, owner: setattr(source, '_canonical_training_plan', []),
+            ))
             stack.enter_context(patch.object(mappers, 'to_learner_detail', return_value={'id': '265'}))
             stack.enter_context(patch.object(weekly_learning, 'build_learning_content_summary', return_value=content))
             stack.enter_context(patch.object(learner_detail, '_annotate_otjh', return_value=([], 0)))
             stack.enter_context(patch.object(learner_detail, '_live_otjh_snapshot', return_value={}))
             stack.enter_context(patch.object(learner_detail, '_apply_live_otjh_snapshot'))
+            stack.enter_context(patch.object(employer_learning, 'connections', {'enrolment': catalogue_connection()}))
             response = self.response('plan')
             self.assertEqual(response.status_code, 200)
             self.assertEqual(json.loads(response.content)['modules'], ['M1'])

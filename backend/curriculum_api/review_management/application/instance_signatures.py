@@ -81,6 +81,8 @@ def record_review_instance_signature(instance_row, role, *, signed_by, signed_na
                         'Reload it and try again.'
                     )
                 completed_at = updated[0].get('completed_at') or completed_at
+                from coach_api.native_mcm_otjh import record_completion as record_mcm_hours
+                record_mcm_hours(updated[0])
             elif current_status != STATUS_COMPLETED:
                 raise ValueError('This review must be awaiting signature before it can be completed.')
             _mirror_linked_calendar_after_signature(

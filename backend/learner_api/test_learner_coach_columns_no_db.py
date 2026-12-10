@@ -154,33 +154,6 @@ class SchemaProbeTests(SimpleTestCase):
         with self.assertRaisesRegex(ValueError, 'read-only'):
             LearnerProfile.objects.filter(pk=1).update(coach_name='Legacy')
 
-    def test_chat_profile_defaults_use_canonical_nullable_relationships(self):
-        from types import SimpleNamespace
-        from chat.views import _learner_profile_defaults
-        from .models import LearnerProfile
-
-        source = SimpleNamespace(
-            pk=501,
-            username='Synthetic Learner',
-            phone_number='',
-            programme_status='Active',
-            status='',
-            learner_type='commercial',
-            programme_id='PROGRAMME-1',
-            cohort_id=None,
-            group_id=None,
-        )
-        defaults = _learner_profile_defaults(source, 'synthetic@example.test')
-        profile = LearnerProfile(**defaults)
-        self.assertEqual(profile.enrolment_id, 501)
-        self.assertEqual(profile.programme_id, 'PROGRAMME-1')
-        self.assertIsNone(profile.cohort_id)
-        self.assertIsNone(profile.group_id)
-        self.assertIsNone(profile.aptem_id)
-        for legacy in ('coach_name', 'coach_email', 'learning_plan',
-                       'programme', 'cohort', 'group_name'):
-            self.assertNotIn(legacy, defaults)
-
     def test_monthly_log_queries_use_the_canonical_coach_expression(self):
         from . import monthly_log_sources
 

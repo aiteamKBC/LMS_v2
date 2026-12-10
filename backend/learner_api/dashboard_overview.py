@@ -11,9 +11,10 @@ from . import canonical_learning as canonical, training_plan_dashboard as schedu
 from .dashboard_monthly import day, review_day, display_subjects, display_date, MONTH
 from .dashboard_training import display_modules, module_rows, percentage
 from .monthly_log_attendance import read_rows as saved_attendance_hours
+from .live_attendance_reporting import AttendanceHistoryUnavailable, delivery_timeline, project_live_attendance
 
 
-def saved_attendance_rows(source, profile, *, now):
+def saved_attendance_rows(source, profile, *, now, current_module_ids=None):
     """Read saved current-plan attendance, excluding unfinished/unmarked sessions."""
     from coach_api.bulk_register import register_rows
     from old_otjh.service import ServiceError
@@ -30,15 +31,18 @@ def saved_attendance_rows(source, profile, *, now):
                 for row in rows if attendance_outcome(row, now)[1]]
 
     historical = counted(kbc_attendance_rows(source), 'kbc')
-    live = register_rows([SimpleNamespace(id=profile.pk, _caseload_source=source)])
-    current_modules = set(map(str, assigned_module_ids(source)))
+    live = register_rows([SimpleNamespace(id=profile.pk, _caseload_source=source)], include_shared_deliveries=True)
+    current_modules = set(map(str, current_module_ids if current_module_ids is not None
+                              else assigned_module_ids(source)))
     # Historical KBC rows often have no stable curriculum id and remain visible.
     # Final-register rows do have one, so exclude rows from a previous plan
     # without deleting or rewriting the historical attendance record.
     current_live = [row for row in live[str(profile.pk)]
                     if not row.get('module_catalogue_id')
                     or str(row['module_catalogue_id']) in current_modules]
-    return historical, counted(current_live, 'live')
+    timeline = delivery_timeline(source.pk, learner_id=profile.pk)
+    return (project_live_attendance(historical, timeline, now=now),
+            project_live_attendance(counted(current_live, 'live'), timeline, now=now))
 
 
 def attendance_to_date(source, profile, *, now=None, register=None):
@@ -194,7 +198,7 @@ def overview_subjects(learning):
     return subjects
 
 
-def read_overview(source, kind, owner, profile, request):
+def read_overview(source, kind, owner, profile, request, *, employer_performance=False, allow_partial_attendance=False):
     from .overview_week import read_week
     from .module_progress import aggregate_module_progress
     from .dashboard_metrics import coach_otjh_target_to_date
@@ -216,11 +220,25 @@ def read_overview(source, kind, owner, profile, request):
     native = learning['detail']
     subjects = overview_subjects(learning)
     bounds_by_module = {r['module_id']: r for r in bounds}
-    displayed = display_modules(subjects, modules, links, bounds_by_module)
+    displayed = display_modules(subjects, modules, links, bounds_by_module, owner=owner)
     attendance_now = timezone.now()
-    register = saved_attendance_rows(source, profile, now=attendance_now)
-    attendance_by_module = module_attendance_to_date(displayed, register, now=attendance_now,
-        legacy_subjects=(learning['activity'] or {}).get('subjects', []))
+    attendance_unavailable = False
+    try:
+        # ``plan_module_ids`` above is the same verified canonical-plan scope
+        # used by the attendance assignment reader. Reuse it instead of making
+        # another remote round trip before filtering the saved register.
+        register = saved_attendance_rows(source, profile, now=attendance_now,
+                                         current_module_ids=ids)
+    except AttendanceHistoryUnavailable:
+        if not allow_partial_attendance:
+            raise
+        # Delivery history affects attendance targets, not learning progress.
+        # Keep unknown attendance distinct from an empty or zero register.
+        register = None
+        attendance_unavailable = True
+    attendance_by_module = ({module['id']: None for module in displayed} if attendance_unavailable else
+        module_attendance_to_date(displayed, register, now=attendance_now,
+            legacy_subjects=(learning['activity'] or {}).get('subjects', [])))
     # The duplicate-date fallback historically used the first row for a module,
     # whereas display_modules uses the last. Preserve both rules explicitly.
     first_bounds_by_module = {}
@@ -232,6 +250,11 @@ def read_overview(source, kind, owner, profile, request):
     historical_hours = defaultdict(list)
     for row in actual_rows:
         historical_hours[row['groupId']].append(row['hours'])
+    assignments = learning_metrics = None
+    if employer_performance:
+        from .employer_performance import module_assignments, module_learning_metrics
+        assignments = module_assignments(source, kind, displayed, components=native.get('components', []))
+        learning_metrics = module_learning_metrics(source, kind, owner, displayed)
     chart_modules = []
     for module in displayed:
         entry = ledger.get(str(module['moduleId']))
@@ -242,6 +265,9 @@ def read_overview(source, kind, owner, profile, request):
             'attendance': attendance_by_module[module['id']],
             'hours': {'actual': actual, 'planned': module['detail'].get('total_otjh')},
             'ksb': {key: entry['ksb'][key] for key in ('completed', 'total')} if entry else None})
+        if assignments is not None:
+            chart_modules[-1]['assignments'] = assignments[module['id']]
+            chart_modules[-1].update(learning_metrics[module['id']])
         duplicate_rows = [a for a in module['_subject']['activities'] if duplicates.get(a.get('dedupe'), 0) > 1]
         if duplicate_rows:
             # Only cross-subject duplicate identities leave the reader. Browser
@@ -287,11 +313,11 @@ def read_overview(source, kind, owner, profile, request):
     # official rule (no read): 0 stays 0; unset or invalid is null. It is the
     # programme total, never hours.planned (the Training Plan aggregate).
     metrics['otjh']['officialPlannedHours'] = normalise_official_planned_hours(metrics['otjh'].get('planned'))[0]
-    attendance = attendance_to_date(source, profile, now=attendance_now, register=register)
+    attendance = None if attendance_unavailable else attendance_to_date(source, profile, now=attendance_now, register=register)
     payload_months = [*(m for m in targets if m <= today[:7]), *(r['month'] for r in actual_rows), *(review_day(r)[:7] for r in reviews)]
     end = max([day(owner.get('end_date')),
                *(m + '-28' for m in payload_months if MONTH.fullmatch(m))], default='')[:7]
-    return {'metrics': {key: {field: metrics[key].get(field) for field in fields} for key, fields in {
+    result = {'metrics': {key: {field: metrics[key].get(field) for field in fields} for key, fields in {
                 'ksb': ('completed', 'total', 'percent'),
                 'otjh': ('actual', 'targetToDate', 'officialPlannedHours')}.items()},
             'attendance': attendance, 'reviews': reviews_to_date(reviews, today),
@@ -302,3 +328,9 @@ def read_overview(source, kind, owner, profile, request):
                       'end': end},
             'programmeStartDate': day(owner.get('start_date')) or None,
             'programmeEndDate': day(owner.get('end_date')) or None}
+    if attendance_unavailable:
+        result['attendanceUnavailable'] = 'delivery-history'
+    if employer_performance:
+        from .employer_performance import legacy_assignment_count
+        result['legacyAssignments'] = {'submitted': legacy_assignment_count(kind, source.pk)}
+    return result

@@ -25,11 +25,14 @@ def resolve_cohort_row(
     normalise=_default_normalise,
     curriculum_row_effectively_deleted,
 ):
-    """Look up a cohort row by canonical id first, then fall back to name match.
+    """Look up a cohort row by its canonical id.
 
-    Name matching is used only for validation/lookup tolerance (e.g. legacy
-    clients passing a name); the returned row always carries its stored
-    canonical ``cohort_id``, which is what callers use for updates.
+    Only the id identifies a cohort: modules, groups and learners all point at
+    it through the ``cohort_id`` foreign key, and no caller passes a name any
+    more. A name is never used to find a cohort, so a namesake (live or
+    archived) can never be picked up by mistake. ``normalise`` and
+    ``curriculum_row_effectively_deleted`` stay in the signature for the
+    composition seam.
     """
     ident = clean_str(identifier)
     if not ident:
@@ -40,16 +43,6 @@ def resolve_cohort_row(
     for candidate in authoring_fetch_all(COHORT_AUTHORING_DETAILS_TABLE):
         if matches_curriculum_identifier(candidate.get('cohort_id'), ident):
             return candidate
-    # A name can now be shared by a live cohort and an archived namesake, so
-    # the live one wins; the tombstone is only returned when nothing else holds
-    # the name.
-    name_matches = [
-        candidate for candidate in authoring_fetch_all(COHORT_AUTHORING_DETAILS_TABLE)
-        if normalise(candidate.get('cohort_name')) == normalise(ident)
-    ]
-    surviving = [row for row in name_matches if not curriculum_row_effectively_deleted(row)]
-    for candidate in surviving or name_matches:
-        return candidate
     return None
 
 
@@ -65,7 +58,13 @@ def resolve_group_row(
     curriculum_row_effectively_deleted,
     logger,
 ):
-    """Look up a group row by canonical id first, then fall back to name match."""
+    """Look up a group row by its canonical id; a name never identifies a group.
+
+    Group names are unique only inside a cohort, and every reference to a group
+    is the ``group_id`` foreign key. ``normalise``, ``logger`` and
+    ``curriculum_row_effectively_deleted`` stay in the signature for the
+    composition seam.
+    """
     ident = clean_str(identifier)
     if not ident:
         return None
@@ -75,29 +74,6 @@ def resolve_group_row(
     for candidate in authoring_fetch_all(GROUPS_TABLE):
         if matches_curriculum_identifier(candidate.get('group_id'), ident):
             return candidate
-    # Group names are only unique within a cohort, so a bare-name lookup can be
-    # ambiguous. Returning an arbitrary match writes modules into whichever row
-    # the scan happened to reach first; refuse instead and let the caller supply
-    # a canonical id (or a cohort-scoped lookup).
-    # Archived namesakes do not make a name ambiguous: recreating a group under
-    # an archived group's name is legal, and the live row is unmistakably the
-    # one meant. Only fall back to the archived rows when no live row holds the
-    # name at all.
-    name_matches = [
-        candidate for candidate in authoring_fetch_all(GROUPS_TABLE)
-        if normalise(candidate.get('group_name')) == normalise(ident)
-    ]
-    surviving = [row for row in name_matches if not curriculum_row_effectively_deleted(row)]
-    name_matches = surviving or name_matches
-    if len(name_matches) == 1:
-        return name_matches[0]
-    if len(name_matches) > 1:
-        logger.warning(
-            'Ambiguous group name %r matches %d rows (%s); refusing to guess.',
-            ident,
-            len(name_matches),
-            ', '.join(clean_str(row.get('group_id')) for row in name_matches),
-        )
     return None
 
 

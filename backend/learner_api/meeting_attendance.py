@@ -107,8 +107,20 @@ def meeting_attendance(request, kind, learner_id):
         source = _source(kind, learner_id)
         if source is None:
             return JsonResponse({'error': 'Learner not found.'}, status=404)
+        from .identity import learner_profile_for_source
+        profile = learner_profile_for_source(source, learner_id)
+        if profile is None:
+            return JsonResponse({'error': 'Learner profile not found.'}, status=404)
         from coach_api.models import CoachAbsenceReport
-        reports = {str(value) for value in CoachAbsenceReport.objects.filter(enrolment_id=learner_id).values_list('attendance_id', flat=True)}
+        # The canonical table no longer stores copied learner identity columns.
+        # Clear the model's legacy default ordering (learner_name) so this
+        # projection reads only the stable attendance key.
+        reports = {
+            str(value)
+            for value in CoachAbsenceReport.objects.filter(learner_profile_id=profile.id)
+            .order_by()
+            .values_list('attendance_id', flat=True)
+        }
         confirmations = read_confirmations(learner_id)
         return JsonResponse({'sessions': [attendance_context(source, item, confirmations, reports) for item in meeting_records(source, kind)],
             'today': timezone.localdate().isoformat(), 'timeZone': timezone.get_current_timezone_name(), 'csrfToken': get_token(request)})

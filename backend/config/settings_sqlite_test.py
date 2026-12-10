@@ -26,7 +26,11 @@ if any(config.get('ENGINE') != 'django.db.backends.sqlite3' for config in DATABA
 # quiz_api.0005 also depends on learner_api.0001; keep that dependent graph
 # together. Its managed test models remain eligible for syncdb/fixture creation.
 MIGRATION_MODULES = {**MIGRATION_MODULES, 'curriculum_api': None, 'learner_api': None,
-                     'quiz_api': None}
+                     'quiz_api': None, 'engagement_api': None}
+
+# Recording identity configuration is an injected dependency in isolated
+# suites. Tests of its durable loader supply their own explicit database double.
+RECORDING_IDENTITY_POLICY = {}
 
 # ``learner_api``/``login`` (and anything else routed by
 # learner_api.routers.EnrolmentRouter) reads and writes via the 'enrolment'

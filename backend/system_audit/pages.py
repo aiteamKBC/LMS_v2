@@ -92,6 +92,7 @@ EXCLUDED = (
     '/lecture-feedback',
     # Public coach booking pages have no signed-in account to attribute.
     '/coach-booking/',
+    '/unsubscribe/monthly-learner-resources',
     # The learner content runner. One row per quiz question or video is noise,
     # and the learner's own progress records say it better.
     '/learner/quiz/',
@@ -264,7 +265,6 @@ LEARNER = (
     ('/learner/rewards', 'learner-rewards', 'Rewards', '', ''),
     ('/learner/rewards/badge/{badgeId}', 'learner-reward-badge', 'Reward badge', 'badge', 'badgeId'),
     ('/learner/compliance-documents', 'compliance-documents', 'Compliance documents', '', ''),
-    ('/learner/messages', 'learner-messages', 'Messages', '', ''),
     ('/learner/support', 'learner-support', 'Support', '', ''),
     ('/learner/profile', 'learner-profile', 'Profile', '', ''),
 )
@@ -444,7 +444,6 @@ AUDIT = (
 PLATFORM = (
     ('/', 'root', 'Entry', '', ''),
     ('/home', 'home', 'Home', '', ''),
-    ('/messages', 'messages', 'Messages', '', ''),
     ('/starred-messages', 'starred-messages', 'Starred messages', '', ''),
     ('/notifications', 'notifications', 'Notifications', '', ''),
     ('/tasks', 'tasks', 'Tasks', '', ''),

@@ -71,14 +71,14 @@ class WeeklyHoursProjectionTests(SimpleTestCase):
         ledger = Mock(side_effect=responses)
         attendance = Mock(return_value=[])
         def query(sql, params):
-            for table, copies in (
-                ('learner_monthly_signatures', 1),
-                ('SELECT learner_id,report_month FROM "Learner".learner_monthly_targets', 3),
-                ('live_session_learner_attendance', 1),
-            ):
-                if table in sql:
-                    self.assertEqual(params, [owner['id']] * copies)
-                    return attendance(sql, params)
+            protected_fragments = (
+                'learner_monthly_signatures',
+                'SELECT learner_id,report_month FROM "Learner".learner_monthly_targets',
+                'live_session_learner_attendance',
+            )
+            if all(table in sql for table in protected_fragments):
+                self.assertEqual(params, [owner['id']] * 5)
+                return attendance(sql, params)
             if not any(fragment in sql for fragment in (
                 'FROM "Learner".learner_progress_entries progress',
                 'FROM "Learner".learning_reflection_submissions',
@@ -110,7 +110,7 @@ class WeeklyHoursProjectionTests(SimpleTestCase):
                     with patch.object(canonical_learning, 'query', side_effect=read) as query:
                         actual = canonical_learning.weekly_hour_records(owner)
                     self.assertEqual(ledger.call_count, 1)
-                    self.assertEqual(attendance.call_count, 3)
+                    self.assertEqual(attendance.call_count, 1)
                     modules = [{'id': mid, 'title': mid} for mid in ('module-alpha', 'module-beta')]
                     self.assertEqual(weekly_hours.module_activity_hours(actual, modules),
                                      weekly_hours.module_activity_hours(expected, modules))
@@ -137,7 +137,7 @@ class WeeklyHoursProjectionTests(SimpleTestCase):
         with patch.object(canonical_learning, 'query', side_effect=read) as query:
             actual = canonical_learning.weekly_hour_records(owner)
         self.assertEqual(ledger.call_count, 2)
-        self.assertEqual(attendance.call_count, 3)
+        self.assertEqual(attendance.call_count, 1)
         modules = [{'id': 'M1', 'title': 'Module'}]
         self.assertEqual(weekly_hours.module_activity_hours(actual, modules),
                          weekly_hours.module_activity_hours(expected, modules))
@@ -158,15 +158,16 @@ class WeeklyHoursProjectionTests(SimpleTestCase):
             self.assertEqual(canonical_learning.weekly_hour_records(owner), [])
         # Native extras already belong to Progress; no reflection supplement.
         self.assertEqual(ledger.call_count, 1)
-        self.assertEqual(attendance.call_count, 3)
+        self.assertEqual(attendance.call_count, 1)
         self.assertIn('FROM "Learner".learner_progress_entries progress', ledger.call_args.args[0])
         self.assertEqual(ledger.call_args.args[1], [17, 17])
-        self.assertEqual(query.call_count, 4)
-        for call, table, expected in zip(attendance.call_args_list,
-                ('learner_monthly_signatures', 'SELECT learner_id,report_month FROM "Learner".learner_monthly_targets', 'live_session_learner_attendance'),
-                ([17], [17, 17, 17], [17])):
-            self.assertIn(table, call.args[0])
-            self.assertEqual(call.args[1], expected)
+        self.assertEqual(query.call_count, 2)
+        combined_sql, combined_params = attendance.call_args.args
+        for table in ('learner_monthly_signatures',
+                      'SELECT learner_id,report_month FROM "Learner".learner_monthly_targets',
+                      'live_session_learner_attendance'):
+            self.assertIn(table, combined_sql)
+        self.assertEqual(combined_params, [17] * 5)
     def test_extra_hours_cte_types_normalized_owner_ids_without_weakening_ownership(self):
         # Retain the historical case ID: the retired CTE must never run again.
         owners = [
@@ -208,7 +209,7 @@ class WeeklyHoursProjectionTests(SimpleTestCase):
              patch.object(canonical_learning, 'query', side_effect=read):
             result = canonical_learning.weekly_hour_records(owner)
         self.assertEqual(ledger.call_count, 1)
-        self.assertEqual(attendance.call_count, 3)
+        self.assertEqual(attendance.call_count, 1)
         self.assertEqual(len(result), 1)
         self.assertEqual([item['id'] for item in result], [71])
         self.assertEqual(result[0]['actual_seconds'], 3600)

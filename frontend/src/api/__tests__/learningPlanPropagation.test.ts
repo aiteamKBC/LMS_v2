@@ -10,7 +10,11 @@ const oldDetail = { id: '101', modules: ['Existing'] };
 const newDetail = { id: '101', modules: ['Existing', 'New'] };
 
 describe('module assignment propagation', () => {
-  beforeEach(() => { invalidateLearnerDetailCache(); invalidateLearnerFreeCourses(); });
+  beforeEach(() => {
+    document.cookie = 'csrftoken=verified-token; path=/';
+    invalidateLearnerDetailCache();
+    invalidateLearnerFreeCourses();
+  });
   afterEach(() => { vi.unstubAllGlobals(); invalidateLearnerDetailCache(); invalidateLearnerFreeCourses(); });
 
   it('stores the plan version returned by GET and tolerates the pre-activation response', async () => {

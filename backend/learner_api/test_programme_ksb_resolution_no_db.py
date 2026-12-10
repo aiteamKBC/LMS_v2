@@ -97,8 +97,10 @@ class ProgrammeKsbResolutionTests(unittest.TestCase):
     def test_picker_returns_enrolled_ksbs_for_both_learner_kinds_without_changing_history(self):
         for kind in ('commercial', 'apprenticeship'):
             with self.subTest(kind=kind):
-                source = SimpleNamespace(programme='Project Controls', learner_type=kind, training_plan=self.plan)
-                learner = SimpleNamespace(programme='Project Controls', ksbs=[{'code': 'K9', 'description': 'Saved history'}])
+                source = SimpleNamespace(programme='Project Controls', programme_id='PROG-PROJECT',
+                                         learner_type=kind, training_plan=self.plan)
+                learner = SimpleNamespace(programme='Project Controls', programme_id='PROG-PROJECT',
+                                          ksbs=[{'code': 'K9', 'description': 'Saved history'}])
                 original = copy.deepcopy((self.plan, learner.ksbs))
                 result = self.scope['current_curriculum_ksb_items_for_learner'](learner, source=source)
                 self.assertEqual(result, self.project_ksbs)
@@ -106,12 +108,12 @@ class ProgrammeKsbResolutionTests(unittest.TestCase):
 
     def test_another_learner_keeps_their_own_programme(self):
         result = self.scope['current_curriculum_ksb_items_for_learner'](
-            source=SimpleNamespace(programme='Marketing', training_plan=self.plan))
+            source=SimpleNamespace(programme='Marketing', programme_id='PROG-MARKETING', training_plan=self.plan))
         self.assertEqual(result, self.marketing_ksbs)
 
     def test_learner_without_a_profile_still_uses_the_enrolment_programme(self):
         result = self.scope['current_curriculum_ksb_items_for_learner'](
-            source=SimpleNamespace(programme='Project Controls', training_plan=self.plan))
+            source=SimpleNamespace(programme='Project Controls', programme_id='PROG-PROJECT', training_plan=self.plan))
         self.assertEqual(result, self.project_ksbs)
 
     def test_exact_programme_match_wins_over_a_newer_prefix_match(self):

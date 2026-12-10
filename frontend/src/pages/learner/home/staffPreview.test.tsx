@@ -11,8 +11,7 @@ vi.mock('@/api/auth', async original => ({ ...await original<typeof import('@/ap
   apiMe: vi.fn(async () => session.account), apiLogout: vi.fn(async () => undefined),
   apiLogin: vi.fn(async () => session.account),
 }));
-vi.mock('@/api/chat', () => ({ clearChatSession: vi.fn() }));
-vi.mock('@/lib/featureFlags', () => ({ LEARNER_FEEDBACK_ENABLED: false, LEARNER_POST_LECTURE_FEEDBACK_ENABLED: false, CHAT_ENABLED: false }));
+vi.mock('@/lib/featureFlags', () => ({ LEARNER_FEEDBACK_ENABLED: false, LEARNER_POST_LECTURE_FEEDBACK_ENABLED: false }));
 vi.mock('@/components/SupportChatWidget', () => ({ SupportChatWidget: () => null }));
 vi.mock('./StudentHomeHeader', () => ({ StudentHomeHeader: () => null }));
 vi.mock('./ContinueLearning', () => ({ ContinueLearning: () => null }));

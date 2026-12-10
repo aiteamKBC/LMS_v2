@@ -1,6 +1,5 @@
 """Concrete catalogue application operations; dependencies supplied by outer adapters."""
 
-from curriculum_api.catalogue.application.scope_identity import authoring_summary_delivery_signature as _default_authoring_summary_delivery_signature
 from curriculum_api.catalogue.domain.content_values import training_module_identifier as _default_training_module_identifier
 from curriculum_api.catalogue.domain.delivery_identity import actual_cohort_identity as _default_actual_cohort_identity
 from curriculum_api.catalogue.domain.delivery_identity import actual_group_identity as _default_actual_group_identity
@@ -51,7 +50,6 @@ def resolve_authoring_catalogue_id(
     actual_cohort_identity=_default_actual_cohort_identity,
     actual_group_identity=_default_actual_group_identity,
     authoring_catalogue_summaries,
-    authoring_summary_delivery_signature=_default_authoring_summary_delivery_signature,
     best_authoring_summary=_default_best_authoring_summary,
     canonical_programme_name=_default_canonical_programme_name,
     clean_str=_default_clean_str,
@@ -100,27 +98,14 @@ def resolve_authoring_catalogue_id(
                 training_module_identifier(training_id),
                 training_row_module_catalogue_id(row),
             }
-            try:
-                programme_name = canonical_programme_name(row, program_config_by_id(get_program_config_rows()))
-            except Exception:
-                programme_name = row.get('Program') or 'Unassigned programme'
-            cohort_identity = actual_cohort_identity(row, programme_name)
-            group_identity = actual_group_identity(row, cohort_identity['id']) if cohort_identity else None
-            delivery_signature = '|'.join([
-                normalise(programme_name),
-                normalise(row.get('module_name')),
-                normalise((cohort_identity or {}).get('id') or (cohort_identity or {}).get('name')),
-                normalise((group_identity or {}).get('id') or (group_identity or {}).get('name')),
-            ])
+            # A legacy training-module id resolves through its own ids only,
+            # never by programme/module/cohort/group names.
             for summary in summaries.values():
                 summary_identifiers = {
                     clean_str(summary.get('catalogueId')),
                     clean_str(summary.get('sourceId')),
                 }
                 if summary_identifiers.intersection(legacy_ids):
-                    add_candidate(summary)
-                    continue
-                if delivery_signature and authoring_summary_delivery_signature(summary) == delivery_signature:
                     add_candidate(summary)
 
     best = best_authoring_summary(candidates)

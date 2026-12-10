@@ -44,6 +44,7 @@ class UnknownDateProgressReadTests(SimpleTestCase):
     def setUp(self):
         self.enterContext(patch.object(view.free_course_attempts, "activity_times", return_value={}))
         self.enterContext(patch.object(view, "accepted_activity_seconds", return_value={}))
+        self.enterContext(patch.object(view, "achievements_by_course", return_value={}))
 
     def summary(self, completed):
         with patch.object(view, "_resolve_source", return_value=(LEARNER, None)), \
@@ -87,6 +88,7 @@ class CompletionWriteTests(SimpleTestCase):
         cursor = self.enterContext(empty_attempt_storage())
         cursor.fetchone.side_effect = None
         cursor.fetchone.return_value = (501,)
+        self.enterContext(patch("learner_api.free_course_ksbs.project_configured_evidence"))
 
     def complete(self, objects, component_id="GDPR-3"):
         request = RequestFactory().post("/", data=json.dumps({"componentId": component_id}),

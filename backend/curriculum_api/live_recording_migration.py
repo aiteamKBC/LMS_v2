@@ -30,7 +30,13 @@ def checked_previous(asset):
         previous = CurriculumVideoImport.objects.get(pk=previous_id, target_kind='live_session')
     except (CurriculumVideoImport.DoesNotExist, ValueError, ValidationError, TypeError):
         raise VideoImportError('The historical recording reference could not be verified.') from None
-    if (asset.target_kind != 'live_session' or asset.library_id != live_library_id()
+    from .shared_recordings import reference_owner
+    shared = reference_owner(asset)
+    from .tutor_video_rebuild import same_library_upgrade, is_visual_upgrade
+    tutor_upgrade = same_library_upgrade(asset, previous)
+    if is_visual_upgrade(asset) and not tutor_upgrade:
+        raise VideoImportError('The tutor visual replacement changed its verified source or destination.')
+    if (asset.target_kind != 'live_session' or (asset.library_id != live_library_id() and shared is None and not tutor_upgrade)
             or previous.target_id != asset.target_id or previous.component_id != asset.component_id
             or previous.source_at_start != asset.source_at_start or previous.source_url != asset.source_url
             or any(previous.scope.get(key) != asset.scope.get(key) for key in OWNER_FIELDS)):
@@ -39,24 +45,37 @@ def checked_previous(asset):
 
 
 def replacement_import(asset, *, include_pending=True):
-    replacement_id = asset.scope.get(REPLACEMENT)
-    if not replacement_id:
-        return asset
-    try:
-        replacement = CurriculumVideoImport.objects.get(pk=replacement_id, target_kind='live_session')
-    except (CurriculumVideoImport.DoesNotExist, ValueError, ValidationError, TypeError):
-        raise VideoImportError('The replacement recording identity could not be verified.') from None
-    previous = checked_previous(replacement)
-    if previous is None or previous.pk != asset.pk or replacement.scope.get(REPLACEMENT):
-        raise VideoImportError('The replacement recording points to a different historical import.')
-    if replacement.status == 'superseded':
-        raise VideoImportError('The replacement recording was superseded; historical playback is retained.')
-    return replacement if include_pending or replacement.status == 'ready' else asset
+    from .tutor_video_rebuild import is_visual_upgrade
+    current, ready, seen = asset, asset, {asset.pk}
+    # Only verified tutor render upgrades may extend the existing single-hop
+    # migration. Retain the newest ready player while its successor is pending.
+    for depth in range(8):
+        replacement_id = current.scope.get(REPLACEMENT)
+        if not replacement_id:
+            return current if include_pending else ready
+        try:
+            replacement = CurriculumVideoImport.objects.get(pk=replacement_id, target_kind='live_session')
+        except (CurriculumVideoImport.DoesNotExist, ValueError, ValidationError, TypeError):
+            raise VideoImportError('The replacement recording identity could not be verified.') from None
+        previous = checked_previous(replacement)
+        if (replacement.pk in seen or previous is None or previous.pk != current.pk
+                or (depth and not is_visual_upgrade(replacement))):
+            raise VideoImportError('The replacement recording points to a different historical import.')
+        if replacement.status == 'superseded':
+            raise VideoImportError('The replacement recording was superseded; historical playback is retained.')
+        seen.add(replacement.pk)
+        current = replacement
+        if current.status == 'ready':
+            ready = current
+    raise VideoImportError('The recording replacement chain requires operator review.')
 
 
 def queue_migration(asset, *, peer_mapping=None):
     """Queue only. The normal AWS worker owns downloads/uploads and playback switch."""
     library = require_live_credentials()
+    from .shared_recordings import reference_owner
+    if reference_owner(asset) is not None:
+        raise VideoImportError('This recording already uses one protected shared original; no duplicate migration is needed.')
     if asset.target_kind != 'live_session' or asset.library_id == library or asset.status != 'ready':
         raise VideoImportError('Only a ready historical live recording can be queued for this migration.')
     if not asset.video_id or not asset.scope.get('graph_artifact_id'):
@@ -106,9 +125,14 @@ def queue_migration(asset, *, peer_mapping=None):
 
 def verify_live_playback(asset, client):
     """Verify protected play-data before changing any historical LMS player ref."""
-    if asset.library_id != live_library_id() or asset.status != 'ready':
+    from .tutor_video_rebuild import is_visual_upgrade
+    tutor_upgrade = is_visual_upgrade(asset)
+    if (asset.library_id != live_library_id() and not tutor_upgrade) or asset.status != 'ready':
         return
-    require_live_credentials()
+    if tutor_upgrade:
+        checked_previous(asset)
+    if asset.library_id == live_library_id():
+        require_live_credentials()
     if (asset.scope.get('live_playback_verified_video_id') == asset.video_id
             and asset.scope.get('live_playback_verified_library_id') == asset.library_id):
         return
@@ -121,10 +145,17 @@ def verify_live_playback(asset, client):
         raise VideoImportError('LiveSessions protected playback has not been verified; historical playback is retained.')
     if video.get('videoLibraryId') is not None and str(video['videoLibraryId']) != asset.library_id:
         raise VideoImportError('The protected player returned a different library.')
-    if client.verify_embed(url, referrer=os.environ.get('APP_URL') or os.environ.get('FRONTEND_URL') or '') is not True:
+    verify_options = {'referrer': os.environ.get('APP_URL') or os.environ.get('FRONTEND_URL') or ''}
+    if tutor_upgrade and asset.library_id != live_library_id():
+        # A corrected render must not impose LiveSessions security settings on
+        # an existing materials library used by unrelated courses.
+        verify_options['require_token_rejection'] = False
+    if client.verify_embed(url, **verify_options) is not True:
         raise VideoImportError('The signed LiveSessions player could not be verified.')
     asset.scope = {**asset.scope, 'live_playback_verified_video_id': asset.video_id,
         'live_playback_verified_library_id': asset.library_id}
+    if tutor_upgrade and asset.library_id != live_library_id():
+        asset.scope['playback_verification_policy'] = 'existing_library'
     asset.save(update_fields=['scope', 'updated_at'])
 
 

@@ -75,3 +75,18 @@
   .stepBody { padding: 14px; }
   .stepHeader { padding: 10px 14px; }
 }
+
+/* Step 5: the learner's extra activities and full-month reflection table. */
+.monthly { display: grid; gap: 18px; }
+.monthly h5 { margin: 0 0 8px; color: #4b6080; font-size: 10px; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; }
+.monthly .table td, .monthly .table th { text-align: left; white-space: normal; }
+.monthly .table td:nth-child(2) { white-space: nowrap; }
+.meta { display: block; margin: 2px 0 0; color: var(--muted); font-size: 11px; }
+.impactCell { min-width: 240px; max-width: 320px; }
+.clamp { display: -webkit-box; margin: 0; overflow: hidden; color: var(--ink); line-height: 1.55; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
+.tableNote { margin: 0; padding: 10px 12px; color: var(--muted); font-size: 12px; }
+.extraActivity { display: grid; gap: 2px; margin-top: 8px; padding: 12px; border: 1px solid #e0e7ef; border-radius: 12px; background: #fbfcfe; }
+.extraActivity header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.extraActivity header strong { color: var(--navy); font-size: 12.5px; }
+.extraActivity header span { padding: 3px 8px; border-radius: 999px; background: #e8eef5; color: #3d5170; font-size: 10px; font-weight: 700; }
+.extraText { margin: 6px 0 0; color: var(--ink); font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; }

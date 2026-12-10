@@ -7,7 +7,6 @@ import type { RoleDef, PermissionLevel, AccessScope } from '@/mocks/rbac';
 import { ALL_ROLES, ALL_PERMISSIONS, PERMISSION_LEVELS, ROUTE_PERMISSIONS, NAV_PERMISSIONS } from '@/mocks/rbac';
 import { kbcUsers } from '@/mocks/users';
 import { kbcTenant, demoProviderTenant, type Tenant } from '@/mocks/tenant';
-import { clearChatSession } from '@/api/chat';
 import { apiLogin, apiLogout, apiMe, type AuthUser, type Role } from '@/api/auth';
 import { rememberSignedInLearner } from '@/hooks/useMyLearner';
 import { syncPersonalLearningAccount } from '@/lib/personalLearning';
@@ -324,7 +323,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(() => {
     clearAllCachedResources();
     cachedIdentity = null;
-    void clearChatSession();
     // Revoke server-side first so the session dies even if this tab is closed
     // before navigation completes; the local state is cleared regardless.
     void apiLogout().catch(() => undefined);

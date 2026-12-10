@@ -224,14 +224,6 @@ ON "Learner".learner_monthly_signatures FOR EACH ROW EXECUTE FUNCTION "Learner".
 CREATE TRIGGER trg_guard_new_month_status BEFORE INSERT
 ON "Learner".learner_monthly_targets FOR EACH ROW EXECUTE FUNCTION "Learner".guard_new_month_status();
 
-CREATE VIEW "Learner".monthly_audit_signoffs AS
-SELECT id,source_learner_id AS learner_id,programme_key,report_month,signer_role,
- signer_name,review_confirmed,signature_data,signed_at,signature_source_type,
- signature_source_document_id,signature_source_document_name,
- signature_source_review_date,signature_extraction_method,
- snapshot_digest AS snapshot_hash,audit_version,created_at,updated_at
-FROM "Learner".learner_monthly_signatures;
-
 CREATE TABLE "Audit".monthly_audit_signoffs (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  learner_id text NOT NULL,programme_key text NOT NULL,report_month text NOT NULL,

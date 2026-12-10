@@ -37,11 +37,15 @@ from .feedback_delivery import QR_SCHEDULE_SOURCE, ensure_delivery_questions, le
 from .feedback_analytics import lecture_analytics_options, question_analytics
 from .feedback_scoring import IMPORTANCE_WEIGHTS, analytics_settings, answer_score, score_classification, validate_analytics_settings
 from .feedback_question_overrides import effective_question_ids
+from .feedback_question_links import validate_question_link
 
 QUALITY_DASHBOARD_HIDDEN_FORM_TITLE_PATTERN = r'\(\s*t\s*\)'
 from .module_feedback import MODULE_FORM_TYPES, assigned_active_module_ids, module_delivery_accessible, sync_module_feedback
 from .review_feedback import ALL_REVIEW_FORM_TYPES, EMPLOYER_REVIEW_FORM_TYPE, sync_review_feedback
 from .quality_tickets import quality_ticket_id as _quality_ticket_id
+from .quality_tickets import is_test_form as _quality_is_test_form, respondent_is_learner as _quality_respondent_is_learner
+from learner_api.constants import ACCESS_CURRICULUM as _ACCESS_CURRICULUM
+from login.permissions import require_access as _require_access
 from .form_reporting import form_report_counts
 from .models import (
     FeedbackAnswer, FeedbackAssignment, FeedbackDelivery, FeedbackDeliveryRecipient,
@@ -55,13 +59,13 @@ from .permissions import (
 )
 
 QUESTION_TYPES = {
-    'short_text', 'long_text', 'yes_no', 'single_choice', 'multiple_choice',
+    'short_text', 'long_text', 'yes_no', 'yes_no_link', 'single_choice', 'multiple_choice',
     'dropdown', 'rating', 'likert', 'number', 'date',
     'name', 'email', 'photo_upload',
 }
 CHOICE_TYPES = {'single_choice', 'multiple_choice', 'dropdown', 'likert'}
 VERSIONED_FORM_TYPES = {'post_lecture', *ALL_REVIEW_FORM_TYPES, *MODULE_FORM_TYPES}
-FORM_TYPES = {'general', 'post_lecture', 'post_event', 'event_rsvp', *ALL_REVIEW_FORM_TYPES, *MODULE_FORM_TYPES}
+FORM_TYPES = {'general', 'attendee_feedback', 'post_lecture', 'post_event', 'event_rsvp', *ALL_REVIEW_FORM_TYPES, *MODULE_FORM_TYPES}
 SECTION_ICONS = {
     'ri-file-list-3-line', 'ri-user-line', 'ri-book-open-line',
     'ri-star-line', 'ri-chat-3-line', 'ri-lightbulb-line',
@@ -139,6 +143,8 @@ def _section_dict(section):
 
 
 def _assigned_count(form):
+    if form.form_type == 'attendee_feedback':
+        return form.attendee_recipients.filter(revoked_at__isnull=True).count()
     if form.form_type == 'post_event':
         return FeedbackEventRecipient.objects.filter(
             event__feedback_campaigns__form=form,
@@ -237,6 +243,7 @@ def _forms_queryset(*, current_only=False, prefetch=True):
 def _form_has_history(form):
     return (
         form.responses.exists() or form.deliveries.exists()
+        or (form.form_type == 'attendee_feedback' and form.attendee_recipients.exists())
         or FeedbackReviewDelivery.objects.filter(form=form).exists()
         or (form.form_type == EMPLOYER_REVIEW_FORM_TYPE and FeedbackEmployerReviewDelivery.objects.filter(form=form).exists())
     )
@@ -282,6 +289,21 @@ def _curriculum_scope_changed(form, payload):
     return any(key in payload and not _same_identifier(payload[key], current) for key, current in fields.items())
 
 
+CURRICULUM_SCOPE_SQL = '''
+    select p.programme_id,p.name,c.cohort_id,c.cohort_name,g.group_id,g.group_name,
+           m.module_catalogue_id,m.title
+    from curriculum.modules m
+    inner join curriculum.groups g on g.group_id=m.group_id
+    inner join curriculum.cohorts c on c.cohort_id=g.cohort_id
+    inner join curriculum.programmes p on p.programme_id=c.programme_id
+    where lower(btrim(coalesce(p.status,'')))<>'inactive'
+      and lower(btrim(coalesce(c.status,'')))<>'inactive'
+      and lower(btrim(coalesce(g.status,'')))<>'inactive'
+      and lower(btrim(coalesce(m.status,'')))<>'inactive'
+    order by p.name,c.cohort_name,g.group_name,m.title
+'''
+
+
 def _curriculum_scope_options():
     """Return the active curriculum hierarchy without building the full bundle.
 
@@ -291,34 +313,7 @@ def _curriculum_scope_options():
     """
     try:
         with connection.cursor() as cursor:
-            cursor.execute('''
-                select
-                    p.programme_id,
-                    p.name,
-                    c.cohort_id,
-                    c.cohort_name,
-                    g.group_id,
-                    g.group_name,
-                    m.module_catalogue_id,
-                    m.title
-                from "curriculum"."modules" m
-                inner join "curriculum"."groups" g
-                    on g.group_id = m.group_id
-                inner join "curriculum"."cohorts" c
-                    on c.cohort_id = g.cohort_id
-                inner join "curriculum"."programmes" p
-                    on p.programme_id = c.programme_id
-                where p.deleted_at is null
-                  and c.deleted_at is null
-                  and g.deleted_at is null
-                  and m.deleted_at is null
-                  and coalesce(p.is_archived, false) = false
-                  and coalesce(g.is_programme_deleted, false) = false
-                  and coalesce(m.is_programme_deleted, false) = false
-                  and lower(coalesce(p.status, 'active')) <> 'archived'
-                  and lower(coalesce(c.status, 'active')) <> 'archived'
-                order by p.name, c.cohort_name, g.group_name, m.title
-            ''')
+            cursor.execute(CURRICULUM_SCOPE_SQL)
             rows = cursor.fetchall()
     except DatabaseError as exc:
         raise CurriculumScopeUnavailable from exc
@@ -360,7 +355,7 @@ def _apply_curriculum_scope(form, payload):
     if requested_type not in FORM_TYPES:
         raise ValueError('Unsupported feedback form type.')
     form.form_type = requested_type
-    if requested_type in {'general', 'post_event', 'event_rsvp', *ALL_REVIEW_FORM_TYPES}:
+    if requested_type in {'general', 'attendee_feedback', 'post_event', 'event_rsvp', *ALL_REVIEW_FORM_TYPES}:
         form.delivery_scope = 'manual'
         for field in (
             'programme_id', 'programme_name', 'cohort_id', 'cohort_name',
@@ -443,10 +438,14 @@ def _validated_sections(raw_sections, *, form_type=None, require_scores=False):
             config = raw_question.get('config') or {}
             if kind not in QUESTION_TYPES:
                 raise ValueError(f'Question {question_index + 1} has an unsupported type.')
+            if form_type == 'attendee_feedback' and kind == 'photo_upload':
+                raise ValueError('Online Event Feedback does not support photo uploads. Choose another question type.')
             if not text:
                 raise ValueError(f'Question {question_index + 1} in {title} needs text.')
             if not isinstance(config, dict):
                 raise ValueError(f'Question {question_index + 1} has invalid configuration.')
+            if kind == 'yes_no_link':
+                config = validate_question_link(config)
             if kind in CHOICE_TYPES:
                 options = config.get('options')
                 if not isinstance(options, list) or len([x for x in options if str(x).strip()]) < 2:
@@ -497,6 +496,10 @@ def _replace_structure(form, raw_sections):
 
 def _validate_published_scoring(form):
     for question in FeedbackQuestion.objects.filter(section__form=form):
+        if question.question_type == 'yes_no_link':
+            validate_question_link(question.config or {})
+        if form.form_type == 'attendee_feedback' and question.question_type == 'photo_upload':
+            raise ValueError('Online Event Feedback does not support photo uploads. Choose another question type.')
         try:
             validate_analytics_settings(question.question_type, question.config or {}, require_complete=True)
         except ValueError as exc:
@@ -581,6 +584,9 @@ def form_detail(request, pk):
         return json_error('Invalid JSON body.')
     if not form.is_current:
         return json_error('Historical form versions are read-only. Edit the current version instead.', status=409)
+    if (form.form_type == 'attendee_feedback' and form.attendee_recipients.exists()
+            and payload.get('formType', form.form_type) != form.form_type):
+        return json_error('An Online Event Feedback form with an imported roster cannot change type.', status=409)
     if form.form_type in VERSIONED_FORM_TYPES and _form_has_history(form) and payload.get('formType', form.form_type) != form.form_type:
         return json_error('A used versioned feedback template cannot be changed to another form type.', status=409)
     if form.form_type not in VERSIONED_FORM_TYPES and 'sections' in payload and form.responses.exists():
@@ -836,6 +842,8 @@ def _response_activity(response, review_coaches=None):
     """List-only context from the response's own delivery/recipient, without syncing."""
     kind = response.form.form_type
     activity = {'kind': 'general', 'title': 'General feedback', 'date': None, 'tutorName': ''}
+    if kind == 'attendee_feedback':
+        activity.update(title=response.form.title)
     delivery = response.delivery if response.delivery_id else None
     if kind == 'post_lecture':
         activity.update(kind='lecture', title=(getattr(delivery, 'session_title', '') or 'Lecture details not recorded'),
@@ -869,6 +877,8 @@ def _response_activity(response, review_coaches=None):
 def _response_assigned_at(response):
     """Recorded assignment time, independent of activity/response dates."""
     kind = response.form.form_type
+    if kind == 'attendee_feedback' and response.event_recipient_id:
+        return response.event_recipient.created_at
     if response.delivery_id:
         recipients = response.delivery.response_assignment_recipients
         return next((item.assigned_at for item in recipients
@@ -1012,33 +1022,47 @@ def _feedback_response_score(response):
     return sum(score * importance for score, importance in weighted) / weight if weight else None
 
 
-def ensure_quality_ticket_for_response(response, *, actor='Feedback automation'):
-    """Open one idempotent Quality Team ticket when a response is negative."""
-    if not isinstance(response, FeedbackResponse):
+def quality_ticket_classification(response):
+    """Score band of a completed response, or None for drafts."""
+    if not isinstance(response, FeedbackResponse) or response.status != 'completed':
         return None
-    if response.status != 'completed' or score_classification(_feedback_response_score(response)) != 'negative':
+    return score_classification(_feedback_response_score(response))
+
+
+def ensure_quality_ticket_for_response(response, *, actor='Feedback automation'):
+    """Open one idempotent Quality Team ticket for submitted Neutral/Negative feedback."""
+    if not isinstance(response, FeedbackResponse) or _quality_is_test_form(response.form):
+        return None
+    classification = quality_ticket_classification(response)
+    if classification not in {'negative', 'neutral'}:
         return None
     if 'assistant_conversations' not in connections.databases:
         raise support_tickets.TicketError('The technicalsupport database connection is not configured.', 503)
-    try:
-        enrolment_id = int(str(response.enrolment_id))
-    except (TypeError, ValueError):
-        raise support_tickets.TicketError('This response is not linked to a learner account.', 409) from None
-    learner_account = account_for_subject('learner', enrolment_id)
-    context = getattr(response.delivery, 'session_title', '') or getattr(response.delivery, 'module_name', '') or response.form.title
+    anonymous = bool(response.form.anonymous_responses)
+    # Employer reviews are linked to the apprentice's learner_id; they must never
+    # become a ticket the apprentice owns and can read.
+    general = (anonymous or not str(response.enrolment_id or '').isdecimal()
+               or not _quality_respondent_is_learner(response))
+    learner_account = None if general else account_for_subject('learner', int(str(response.enrolment_id)))
+    general = general or learner_account is None
+    context = (response.form.title if anonymous else
+               getattr(response.delivery, 'session_title', '') or getattr(response.delivery, 'module_name', '') or response.form.title)
     ticket_id = _quality_ticket_id(response.id)
     ticket = {
         'title': f'Quality review: {context}'[:200],
         'description': (
-            f'Negative feedback response #{response.id} requires Quality Team review.\n\n'
+            f'{classification.title()} feedback response #{response.id} requires Quality Team review.\n\n'
             f'Feedback form: {response.form.title}\n'
-            f'Learner: {response.learner_name or "Learner"}\n'
+            f'Respondent: {"Anonymous respondent" if anonymous else response.learner_name or "Respondent"}\n'
             f'Context: {context}\n'
             f'Response submitted: {response.submitted_at.isoformat() if response.submitted_at else "Unknown"}'
         ),
         'category': 'Learning Support',
         'priority': 'high',
     }
+    if general:
+        from .quality_ticket_automation import create_general_ticket
+        return create_general_ticket(response, ticket={'id': str(ticket_id), **ticket}, actor=actor)
     return support_tickets.create_staff_ticket(
         learner_account=learner_account,
         ticket={'id': str(ticket_id), **ticket},
@@ -1046,9 +1070,13 @@ def ensure_quality_ticket_for_response(response, *, actor='Feedback automation')
     )
 
 
-@require_staff
+@_require_access(_ACCESS_CURRICULUM)
 def response_quality_ticket(request, pk):
-    """Create or retrieve the Quality Team ticket for a negative response."""
+    """Create or retrieve the Quality Team ticket for Neutral/Negative feedback.
+
+    Explicit, Quality-only escalation. Dashboards read ticket states through the
+    batched quality-ticket collection and never call this to create tickets.
+    """
     if request.method not in {'GET', 'POST'}:
         return json_error('Method not allowed.', status=405)
     try:
@@ -1069,12 +1097,17 @@ def response_quality_ticket(request, pk):
             'assignedTeam': 'Quality Team',
             'status': current_status,
         }})
+    if _quality_is_test_form(response.form):
+        return json_error('Test forms do not create Quality tickets.', status=409)
     try:
         saved = ensure_quality_ticket_for_response(response, actor=actor_name(request) or 'Quality reviewer')
     except support_tickets.TicketError as exc:
         return json_error(str(exc), status=exc.status)
+    except DatabaseError:
+        logger.warning('Quality ticket escalation unavailable for feedback response %s.', response.id)
+        return json_error('Quality tickets are unavailable. Please retry.', status=503)
     if saved is None:
-        return json_error('Only negative completed feedback can be escalated.', status=409)
+        return json_error('Only Neutral or Negative completed feedback can be escalated.', status=409)
     current_status = None
     try:
         current_status = support_tickets.assistant_conversations.ticket_status(ticket_id=saved['id'])
@@ -1404,6 +1437,22 @@ def learner_forms(request):
             })
     # These sources are queried independently. Keep newly assigned work at the
     # top instead of appending a new event below an older feedback backlog.
+    attendee_recipients = FeedbackEventRecipient.objects.select_related('form').filter(
+        enrolment_id=learner_id, revoked_at__isnull=True, form__form_type='attendee_feedback',
+        form__status='published', form__is_current=True,
+    ).filter(Q(form__start_date__isnull=True) | Q(form__start_date__lte=now))
+    attendee_responses = {row.event_recipient_id: row for row in FeedbackResponse.objects.filter(
+        enrolment_id=learner_id, form__form_type='attendee_feedback', event_recipient__isnull=False,
+    )}
+    for recipient in attendee_recipients:
+        form, response = recipient.form, attendee_responses.get(recipient.id)
+        items.append({
+            'id': form.id, 'deliveryId': None, 'eventRecipientId': recipient.id,
+            'formType': form.form_type, 'moduleName': '', 'title': form.title, 'description': form.description,
+            'sessionTitle': '', 'sessionStartsAt': None, 'assignedAt': _iso(recipient.created_at),
+            'dueDate': _iso(form.due_date), 'status': response.status if response else 'not_started',
+            'responseId': response.id if response else None,
+        })
     items.sort(key=lambda item: item.get('assignedAt') or '', reverse=True)
     return JsonResponse({'forms': items})
 
@@ -1433,6 +1482,8 @@ def _form_recipient_rows(form):
             event__feedback_campaigns__status='open',
             revoked_at__isnull=True,
         ).distinct().order_by('-invitation_sent_at', '-updated_at', '-id'))
+    elif form.form_type == 'attendee_feedback':
+        event_recipients = list(form.attendee_recipients.filter(revoked_at__isnull=True).order_by('-created_at', '-id'))
     review_deliveries = []
     if form.form_type in ALL_REVIEW_FORM_TYPES:
         review_model = FeedbackEmployerReviewDelivery if form.form_type == EMPLOYER_REVIEW_FORM_TYPE else FeedbackReviewDelivery
@@ -1544,22 +1595,22 @@ def _form_recipient_rows(form):
         learner = learners.get(learner_id)
         event = recipient.event
         rows.append({
-            'key': f'event-{event.id}-{recipient.id}',
+            'key': f'event-{event.id}-{recipient.id}' if event else f'attendee-{recipient.id}',
             'deliveryId': None, 'occurrenceKey': '',
             'learnerId': learner_id,
             'learnerName': recipient.attendee_name,
             'email': recipient.attendee_email,
             'programme': getattr(learner, 'programme', '') or '',
             'source': 'event_attendance',
-            'sourceKey': f'event:{event.id}',
+            'sourceKey': f'event:{event.id}' if event else 'attendee_import',
             'sourceType': 'event',
-            'sourceLabel': 'Event attendance',
-            'sourceTitle': event.title,
-            'sourceSubtitle': event.location,
-            'sourceStartsAt': _iso(event.event_date),
+            'sourceLabel': 'Event attendance' if event else 'Imported attendees',
+            'sourceTitle': event.title if event else form.title,
+            'sourceSubtitle': event.location if event else recipient.organization,
+            'sourceStartsAt': _iso(event.event_date) if event else None,
             # Legacy lecture fields remain present while callers migrate to
             # the neutral source fields above.
-            'sessionTitle': event.title, 'sessionStartsAt': None, 'moduleName': '',
+            'sessionTitle': event.title if event else '', 'sessionStartsAt': None, 'moduleName': '',
             'assignedAt': _iso(recipient.invitation_sent_at or recipient.updated_at),
             'dueDate': _iso(form.due_date),
             'responseStatus': event_status.get((form.id, recipient.id), 'not_started'),
@@ -1668,20 +1719,37 @@ def form_recipients(request, pk):
         form = FeedbackForm.objects.get(pk=pk)
     except FeedbackForm.DoesNotExist:
         return json_error('Feedback form not found.', status=404)
-    if request.GET.get('groupBy') == 'coach':
+    grouping = request.GET.get('groupBy')
+    if grouping in {'coach', 'day'}:
         if form.form_type != 'post_mcm_review':
-            return json_error('Coach grouping is available for Monthly Coaching Meeting feedback only.')
+            return json_error('This grouping is available for Monthly Coaching Meeting feedback only.')
         try:
             page = max(int(request.GET.get('page', 1)), 1)
             page_size = min(max(int(request.GET.get('pageSize', 25)), 1), 100)
         except (TypeError, ValueError):
             return json_error('Page values must be integers.')
+        if grouping == 'day':
+            from .recipient_daily import assignment_range, daily_mcm_recipients, report_date
+            try:
+                start, end = assignment_range(request.GET)
+                day = _clean(request.GET.get('day'))
+                if day:
+                    report_date(day)
+                day_page = max(int(request.GET.get('dayPage', 1)), 1)
+            except (TypeError, ValueError) as exc:
+                return json_error(str(exc))
         rows = _form_recipient_rows(form)
         # One scoped scalar lookup, including both learner types. No ownership,
         # review history, assignment or response records are changed by this view.
         learner_ids = {row['learnerId'] for row in rows}
         coaches = {str(learner['id']): learner for learner in
                    EnrolmentUser.all_learners.filter(id__in=learner_ids).values('id', 'coach_name', 'coach_email')}
+        if grouping == 'day':
+            return JsonResponse(daily_mcm_recipients(
+                rows, coaches, start=start, end=end, search=_clean(request.GET.get('search')),
+                coach_key=_clean(request.GET.get('coach')), day=day, day_page=day_page,
+                page=page, page_size=page_size,
+            ))
         from .recipient_coaches import group_mcm_recipients
         return JsonResponse(group_mcm_recipients(
             rows, coaches, search=_clean(request.GET.get('search')),
@@ -1740,6 +1808,14 @@ def _learner_feedback_context(
             return None, None, None
         return form, None, review_delivery
     if event_recipient_id is not None:
+        independent = FeedbackEventRecipient.objects.select_related('form').filter(
+            pk=event_recipient_id, enrolment_id=learner_id, revoked_at__isnull=True,
+            form_id=form_id, form__form_type='attendee_feedback', form__status='published', form__is_current=True,
+        ).first()
+        if independent is not None:
+            if independent.form.start_date and independent.form.start_date > now:
+                return None, None, None
+            return independent.form, None, independent
         try:
             recipient = FeedbackEventRecipient.objects.select_related('event').get(
                 pk=event_recipient_id, enrolment_id=learner_id,
@@ -1885,6 +1961,8 @@ def _valid_answer(question, value):
         return isinstance(value, dict) and isinstance(value.get('uploadId'), str)
     if question.question_type == 'yes_no':
         return value in (True, False, 'yes', 'no')
+    if question.question_type == 'yes_no_link':
+        return type(value) is bool or (isinstance(value, str) and value in ('yes', 'no'))
     if question.question_type in {'single_choice', 'dropdown', 'likert'}:
         return isinstance(value, str) and value in config.get('options', [])
     if question.question_type == 'multiple_choice':
@@ -2018,11 +2096,8 @@ def save_owned_response(request, *, learner_id, learner_name, form, delivery, re
             response.save(update_fields=['status', 'submitted_at', 'updated_at'])
         else:
             response.save(update_fields=['updated_at'])
-    if submit:
-        try:
-            ensure_quality_ticket_for_response(response)
-        except support_tickets.TicketError as exc:
-            logger.warning('Could not open Quality Team ticket for feedback response %s: %s', response.id, exc)
+    # The completion signal captures a durable job in this transaction and runs
+    # it after commit for every submission entry point, including guests/RSVP.
     return JsonResponse({'response': {
         'id': response.id, 'status': response.status,
         'submittedAt': _iso(response.submitted_at), 'updatedAt': _iso(response.updated_at),

@@ -63,6 +63,22 @@ class Command(BaseCommand):
         requested_ids = list(dict.fromkeys(value.strip() for value in options.get('live_session_ids', []) if value.strip()))
         scope_params = [requested_ids] if requested_ids else []
         if options['scheduled']:
+            try:
+                from curriculum_api.tutor_video_jobs import reconcile_jobs, resume_repaired_jobs, resume_uploaded_publications
+                reconcile_jobs(limit=options['limit'], series_ids=requested_ids)
+                resume_repaired_jobs(limit=options['limit'], series_ids=requested_ids)
+                resume_uploaded_publications(limit=options['limit'], series_ids=requested_ids)
+            except Exception as processor_failure:
+                logger.warning('Tutor processor reconciliation needs retry (%s).', type(processor_failure).__name__)
+            # An already discovered recording must not depend on another Graph
+            # series pass (or that series' attempt limit) to finish publication.
+            try:
+                from curriculum_api.recording_retry import run_pending as retry_recordings
+                checked = retry_recordings(limit=options['limit'], kinds=('live_session',), series_ids=requested_ids)
+                if checked:
+                    self.stdout.write(f'Checked {checked} saved live recording transfers.')
+            except Exception as recording_failure:
+                logger.warning('Saved live recording transfers need retry (%s).', type(recording_failure).__name__)
             if not requested_ids:
                 try:
                     from coach_api.recordings_bunny import run_pending as run_coaching
@@ -172,6 +188,13 @@ class Command(BaseCommand):
                 if not error:
                     phase = 'feedback'
                     sync_post_lecture_feedback(series_id)
+                # Attachment failures retain their own retry without suppressing
+                # recording publication or the existing attendance feedback.
+                phase = 'attachments'
+                from curriculum_api.session_attachment_import import sync_series_attachments
+                attachment_errors = sync_series_attachments(series_id)
+                if attachment_errors:
+                    error = '; '.join([value for value in [error, *attachment_errors] if value])
             except Exception as failure:
                 status = getattr(failure, 'status_code', None) or getattr(getattr(failure, 'response', None), 'status_code', None)
                 status_label = f', HTTP {status}' if type(status) is int and 400 <= status < 600 else ''
@@ -207,6 +230,13 @@ class Command(BaseCommand):
             except Exception as people_failure:
                 logging.getLogger(__name__).warning('Teams people phase is unavailable (%s); session job outcomes are unchanged.',
                                                     type(people_failure).__name__)
+        if options['scheduled']:
+            try:
+                from curriculum_api.recording_health import publish_if_due
+                publish_if_due()
+            except Exception as health_failure:
+                logger.warning('Video worker health reporting is unavailable (%s); session outcomes are unchanged.',
+                               type(health_failure).__name__)
         if failed:
             error = CommandError('Some session jobs need retry; saved results remain available.')
             error.session_jobs_need_retry = True

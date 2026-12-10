@@ -4,8 +4,8 @@ import type { LearnerDetail } from '@/api/learnerDetail';
 import type { StudentActivityResponse } from '@/api/studentActivity';
 import {
   advancedAdminAttendance, advancedAdminCompliance, advancedAdminComplianceFile, advancedAdminEnrolment,
-  advancedAdminMessages, advancedAdminMonthlyLogs, advancedAdminReviews,
-  type AdvancedAdminComplianceDocument, type AdvancedAdminConversation, type AdvancedAdminEnrolment,
+  advancedAdminMonthlyLogs, advancedAdminReviews,
+  type AdvancedAdminComplianceDocument, type AdvancedAdminEnrolment,
   type AdvancedAdminMonthlyLog, type AdvancedAdminAttendance, type AdvancedAdminReview,
 } from '@/api/advancedAdmin';
 import { buildUnifiedLearningSummary } from '@/pages/learner/my-learning/learningSummary';
@@ -101,22 +101,6 @@ export function PreviewCompliance({ learnerId }: { learnerId: number }) {
       <div><strong>{item.type}</strong><p className="text-sm text-foreground-600">{item.filename} · {item.generatedAt?.slice(0, 10) || 'Date not recorded'} · {item.signed ? 'Signed' : 'Unsigned'}</p></div>
       <button type="button" onClick={() => open(item.id)} className="rounded-lg border border-primary-300 px-3 py-2 text-sm font-semibold text-primary-700">View document</button>
     </li>)}</ul> : <p className="rounded-xl border bg-white p-4 text-sm">No generated compliance documents recorded for this learner.</p>)}
-  </section>;
-}
-
-export function PreviewMessages({ learnerId }: { learnerId: number }) {
-  const { data, error } = usePreviewData<{ items: AdvancedAdminConversation[] }>(learnerId, advancedAdminMessages);
-  return <section className="space-y-4"><h2 className="text-xl font-semibold">Messages</h2>
-    <p className="text-sm text-foreground-600">Saved coach conversations. Reading this page does not mark messages as read.</p>
-    <State error={error} ready={!!data} />
-    {data && (data.items.length ? data.items.map(conversation => <article key={conversation.id} className="rounded-2xl border bg-white p-5">
-      <h3 className="font-semibold">{conversation.coach}</h3>
-      <ol className="mt-4 space-y-3">{conversation.messages.map(item => <li key={item.id} className="rounded-xl bg-foreground-50 p-3 text-sm">
-        <div className="flex justify-between gap-3 text-xs text-foreground-500"><strong>{item.sender === 'learner' ? 'Learner' : 'Coach'}</strong><time dateTime={item.createdAt}>{item.createdAt.slice(0, 16).replace('T', ' ')}</time></div>
-        <p className="mt-1 whitespace-pre-wrap break-words">{item.body}</p>
-      </li>)}</ol>
-      {!conversation.messages.length && <p className="mt-3 text-sm text-foreground-500">No visible messages in this conversation.</p>}
-    </article>) : <p className="rounded-xl border bg-white p-4 text-sm">No saved conversations for this learner.</p>)}
   </section>;
 }
 

@@ -1,4 +1,4 @@
-"""Project saved recording outcomes without changing attendance evidence."""
+"""Project staff corrections and recording outcomes without changing evidence."""
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
@@ -68,9 +68,49 @@ def manual_corrections(sources):
             if row['status'] or row['is_deleted']}
 
 
+def apply_live_corrections(records, contexts):
+    """Use the same correction ledger as Module Builder and the learner register.
+
+    Resolve by profile and occurrence/module identity, never by email or date.
+    An empty status is a reset and leaves the underlying outcome intact.
+    """
+    from coach_api.models import CoachAttendanceSourceAdjustment
+
+    if not contexts:
+        return records, set()
+    corrections = {
+        (row['learner_profile_id'], row['source_id']): row
+        for row in CoachAttendanceSourceAdjustment.objects.filter(
+            learner_profile_id__in={context['learner_profile_id'] for context in contexts.values()},
+            source='microsoft-teams',
+            source_id__in={context['source_id'] for context in contexts.values()},
+        ).values('learner_profile_id', 'source_id', 'status', 'is_deleted')
+    }
+    result = []
+    corrected_keys = set()
+    for record in records:
+        context = contexts.get(record['recordKey'])
+        correction = corrections.get((context['learner_profile_id'], context['source_id'])) if context else None
+        if correction and correction['is_deleted']:
+            continue
+        if correction and correction['status'] in {'present', 'absent'}:
+            record = {**record, 'attendance': correction['status']}
+            # These fields describe derived recording/parallel outcomes in the
+            # Bulk contract. A staff correction wins, without inventing a new
+            # frontend status or changing the stored provider evidence.
+            record.pop('effectiveAttendance', None)
+            record.pop('attendanceBasis', None)
+            corrected_keys.add(record['recordKey'])
+        result.append(record)
+    return result, corrected_keys
+
+
 def apply_recorded_outcomes(records):
+    contexts = register_context(records)
+    records, corrected_keys = apply_live_corrections(records, contexts)
     candidates = [record for record in records if record.get('attendance') != 'present'
                   and record.get('effectiveAttendance') != 'present'
+                  and record['recordKey'] not in corrected_keys
                   and record.get('countsAsSession') is not False]
     if not candidates:
         return records
@@ -78,7 +118,6 @@ def apply_recorded_outcomes(records):
     candidates = [record for record in candidates if record['learnerId'] in sources]
     if not candidates:
         return records
-    contexts = register_context(candidates)
     occurrences = {row['id']: row for row in LiveSessionOccurrence.objects.filter(
         id__in={record['occurrenceId'] for record in candidates if record.get('occurrenceId')}
     ).values('id', 'scheduled_start', 'scheduled_end', 'status')}

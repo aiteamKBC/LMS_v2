@@ -29,10 +29,14 @@ from .subject_dates import schedule_read_scope
 from . import canonical_learning as canonical
 from .journal_sources import learner_journal_view, enabled as journal_enabled
 from .learner_detail import SOURCE_MODELS
-from .learning_plan import (CANONICAL_TRAINING_PLAN_PREFETCH, effective_training_plan,
-                            install_canonical_training_plan, request_preset_cache)
+from .learning_plan import (
+    effective_training_plan,
+    install_canonical_training_plan_modules,
+    request_preset_cache,
+)
 from .progress_rules import progress_counts_as_achieved
 from .activity_requirements import has_required_hours
+from .legacy_planned_hours import is_imported_module, planned_hours
 from .projection_performance import projection_stage, local_catalogue_trace
 
 # Created_users stores placement ids only. The programme/cohort/group names are
@@ -283,6 +287,7 @@ def catalogue_module_rows(cur, ids, *, identity_metadata):
         coalesce(cohort_names.name,'') AS cohort_name,
         coalesce(group_names.name,'') AS group_name,
         {module_expected_otjh_sql('m')} AS total_otjh,m.sessions_number,m.source_type,m.source_id,
+        (SELECT COUNT(*) FROM curriculum.weeks w WHERE w.module_catalogue_id=m.module_catalogue_id AND {visible_week_sql('w')}) AS weeks_number,
         m.session_week_day,m.session_start_time,m.session_end_time,m.cohort_id,
         to_jsonb(m)->'session_overrides' AS session_overrides,
         {STUDY_WEEK_SCHEDULE_SQL} AS study_schedule
@@ -293,7 +298,7 @@ def catalogue_module_rows(cur, ids, *, identity_metadata):
         LEFT JOIN tutor_names ON tutor_names.id=m.tutor_id
         ORDER BY m.title''',[ids])
     found = rows(cur)
-    modules = {r['id']:plan_module({**r,'weeks_number':None}) for r in found}
+    modules = {r['id']:plan_module(r) for r in found}
     cur.execute(f'''SELECT w.id,w.module_catalogue_id,w.week_number,w.title,w.display_order
         FROM curriculum.weeks w
         WHERE w.module_catalogue_id=ANY(%s)
@@ -713,12 +718,11 @@ def load_context(source, owner, subject_id=None, *, purpose='catalogue', records
     source._canonical_profile = owner
     with projection_stage('profile'):
         profile = (LearnerProfile.objects.only('id', 'enrolment_id', 'email')
-                   .filter(pk=owner['id'], enrolment_id=source.pk)
-                   .prefetch_related(CANONICAL_TRAINING_PLAN_PREFETCH).first())
+                   .filter(pk=owner['id'], enrolment_id=source.pk).first())
     if profile is None:
         raise ServiceError('The consolidated learner identity needs review.', 'identity_review_required', 409)
     source._case_file_profile = profile
-    install_canonical_training_plan(source, profile)
+    install_canonical_training_plan_modules(source, profile)
     with projection_stage('assignments'):
         assigned = list(source._canonical_training_plan or [])
         if getattr(source, '_learner_plan_only', False):
@@ -871,7 +875,7 @@ def load_context(source, owner, subject_id=None, *, purpose='catalogue', records
 @weekly_read_scope()
 @request_read_scope()
 @schedule_read_scope()
-def read_catalogue(source, kind, owner, *, upcoming_only=False):
+def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_only=False):
     assigned, ids, records, native, courses, definitions, done, started, hours, metadata, credits = load_context(
         source, owner, approved_replacements_only=True)
     modules = metadata['modules']
@@ -897,6 +901,12 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False):
     with projection_stage('card_aggregation'):
         cards, summary = assemble_cards(native, metadata['current_subjects'], courses, definitions, done, started, hours, metadata, records, modules, credits,
                                        show_current_replacements=True, ksb_mappings=ksb_mappings)
+        for card in cards:
+            module = modules.get(card.get('moduleId') or card['id'].removeprefix('current:')) or {}
+            if is_imported_module(card['id'], module):
+                card['plannedHours'] = planned_hours(card['id'], module, owner)
+                if card.get('planModule') is not None:
+                    card['planModule'] = {**card['planModule'], 'total_otjh': card['plannedHours']}
         # Standalone assignments open from Free courses. Keep their ownership,
         # content and actual-hours records intact; this is only the My courses list.
         free_ids = set(metadata.get('free_course_module_ids', []))
@@ -904,6 +914,12 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False):
             cards = [card for card in cards if (card.get('moduleId') or (
                 card['id'][8:] if card['id'].startswith('current:') else None)) not in free_ids]
             summary = card_totals(cards)
+    if card_metrics_only:
+        # Employer observers need the exact learner card points and hours,
+        # without covers, upcoming navigation or programme-wide hour reads.
+        return {'modules': [{key: card.get(key) for key in ('id', 'moduleId', 'ksbProgress', 'actualHours', 'plannedHours', 'planModule')
+                             if key != 'plannedHours' or key in card}
+                            for card in cards]}
     if upcoming_only:
         # Reuse native completion before selecting deadlines, just as the
         # initial catalogue does. No cover or programme metric reads on expansion.
@@ -1100,6 +1116,7 @@ def read_module(source, kind, owner, subject_id):
         if mid else subject_id.startswith('unlinked:') and not entry.get('moduleId') and entry.get('moduleTitle')==subject_id[9:])]
     selected.training_plan = chosen_plan
     selected.learning_plan = chosen_plan
+    selected._canonical_training_plan = chosen_plan
     progress = tuple(native.get(bucket,[]) for bucket in ('quizAttempts','videoProgress','componentProgress'))
     detail = build_learning_content_summary(selected,source.pk,learning_summary=True,assigned_modules=chosen_plan,
         progress=progress,strict=True,include_component_details=True,
@@ -1129,6 +1146,8 @@ def read_module(source, kind, owner, subject_id):
     with connections['enrolment'].cursor() as cur:
         modules=module_rows(cur,scope_ids,rich_id=mid) if scope_ids else {}
         sessions=plan_sessions(cur,str(source.email or '').strip().casefold(),scope_ids) if scope_ids else []
+    if mid in modules:
+        modules[mid] = {**modules[mid], 'total_otjh': planned_hours(subject_id, modules[mid], owner)}
     visible_refs = {subject_id, *(f'current:{value}' for value in scope_ids), *(f'legacy:{value}' for value in course_refs)}
     clean_metadata={k:{ref:value for ref,value in metadata[k].items() if ref in visible_refs}
         for k in ('covers','builder_subjects','imported_courses','replacement_courses','previous_learning_groups')}

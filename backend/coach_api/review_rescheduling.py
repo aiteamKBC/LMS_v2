@@ -146,6 +146,7 @@ def archive_booking(record, candidate, *, overlay=None):
                 calendar_event_id=record.pk, booking_fingerprint=booking_fingerprint(record),
                 defaults=dict(learner_id=record.learner_id, event_key=record.event_key,
                               graph_event_id=record.graph_event_id, owner_email=record.owner_email,
+                              owner_coach_id=record.owner_coach_id,
                               scheduled_date=record.scheduled_date, scheduled_time=record.scheduled_time,
                               duration_minutes=record.duration_minutes, session_claim=claim,
                               evidence_manifest=manifest),

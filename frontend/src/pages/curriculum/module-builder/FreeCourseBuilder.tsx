@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { SharedQuizPicker } from '../free-courses/SharedQuizPicker';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { AppIcon } from '@/components/feature/AppIcon';
@@ -73,9 +74,8 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
   const [savedNotice, setSavedNotice] = useState('');
   const busy = useRef(false);
   const [quiz, setQuiz] = useState<{ id: number; componentId: string; revision: string } | null>(null);
+  const [sharedQuizOpen, setSharedQuizOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  // The week editor's Add component opens the rail's component picker.
-  const [addRequest, setAddRequest] = useState(0);
   const [points, setPoints] = useState<Partial<Record<ModuleComponent['type'], number>>>({});
   const videoFiles = usePendingVideoFiles(courseId);
   const dirty = videoFiles.hasPending || Boolean(draft && stored && JSON.stringify(draft) !== JSON.stringify(stored));
@@ -213,7 +213,7 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
         tutorValidationRequired: item.tutorValidationRequired, displayOrder: index, settings };
     }) });
   };
-  const openQuiz = async () => {
+  const openQuiz = async (existingQuizId?: number) => {
     if (!component || !week || !stored || busy.current) return;
     if (dirty) { setError('Save your course changes before opening its quiz.'); return; }
     busy.current = true;
@@ -224,13 +224,17 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
       let document = stored;
       if (!id) {
         const result = await createFreeCourseQuiz(courseId, { expectedRevision: stored.revision,
-          freeCourseWeekId: week.freeCourseWeekId, componentId: component.id, title: component.title });
+          freeCourseWeekId: week.freeCourseWeekId, componentId: component.id, title: component.title,
+          ...(existingQuizId ? { quizId: existingQuizId } : {}) });
         id = result.quiz.quiz.id;
         document = result.course;
         setStored(document); setDraft(document);
       }
       setQuiz({ id, componentId: component.id, revision: document.revision });
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not open the quiz.'); }
+    } catch (reason) {
+      if (existingQuizId) throw reason;
+      setError(reason instanceof Error ? reason.message : 'Could not open the quiz.');
+    }
     finally { busy.current = false; setSaving(false); }
   };
   const closeQuiz = async () => {
@@ -401,7 +405,7 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
                     </button>
                     {open && <div className="border-t border-background-200 bg-white"><WeekComponentRail weekId={weekId} displayWeek={{ id: weekId, title: item.title }}
                       components={item.components.map(freeCourseEditorComponent)} selectedId={componentId || null} onSelectId={id => setComponentId(id || '')}
-                      onChange={changeComponents} pointsByType={points} variant="nested" selfStudyOnly allowedTypes={freeCourseTypes} addRequest={addRequest} /></div>}
+                      onChange={changeComponents} pointsByType={points} variant="nested" selfStudyOnly allowedTypes={freeCourseTypes} /></div>}
                   </div>;
                 })}
               </div>
@@ -420,12 +424,6 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
                     <input className={inputClass} value={week.title} onChange={event => changeWeek(weekId, { title: event.target.value })} />
                   </label>
                 </div>
-                <div className="flex flex-wrap items-center gap-2 lg:justify-end">
-                  <button type="button" onClick={() => setAddRequest(value => value + 1)} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-primary-500 px-3 text-[11px] font-semibold text-white shadow-sm transition-smooth hover:bg-primary-600">
-                    <AppIcon className="ri-add-line"></AppIcon>
-                    Add component
-                  </button>
-                </div>
               </div>}
               {component && week ? <ComponentEditor key={component.id} component={freeCourseEditorComponent(component)} displayWeek={{ id: weekId, title: week.title }}
                 onChange={patch => changeWeek(weekId, { components: week.components.map(item => item.id === component.id ? freeCourseComponentChange(item, patch) : item) })}
@@ -434,6 +432,7 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
                 uploadResource={uploadWeekComponentResource} selfStudyOnly canonicalFreeCourse
                 quizEditor={<div className="space-y-4 p-4"><label className="block text-sm font-semibold">Title<input className={inputClass} value={component.title} onChange={event => changeWeek(weekId, { components: week.components.map(item => item.id === component.id ? { ...item, title: event.target.value } : item) })} /></label>
                   <button type="button" onClick={() => { void openQuiz(); }} className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-bold text-white">{component.settings.linkedQuizId ? 'Edit quiz' : 'Create quiz'}</button>
+                  {!component.settings.linkedQuizId && <button type="button" disabled={dirty || saving || isNew} onClick={() => setSharedQuizOpen(true)} className="ml-2 text-sm text-primary-700 underline">Link existing quiz</button>}
                   {Boolean(component.settings.linkedQuizId) && <button type="button" onClick={() => { void unlinkQuiz(); }} className="ml-2 text-sm text-red-700 underline">Unlink quiz</button>}
                   <label className="flex gap-2 text-sm"><input type="checkbox" checked={Boolean(component.settings.manualUnlock)} onChange={event => changeWeek(weekId, { components: week.components.map(item => item.id === component.id ? { ...item, settings: { ...item.settings, manualUnlock: event.target.checked } } : item) })} />Manual unlock</label>
                 </div>} />
@@ -509,9 +508,10 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
               {statusText}
             </span>
             <button type="button" disabled={saving || Boolean(quiz)} onClick={() => { void save(); }}
+              aria-label={isNew ? 'Create free course' : dirty ? 'Save free course' : 'Free course saved'}
               className={`inline-flex h-10 items-center gap-2 rounded-lg px-5 text-[12px] font-bold text-white shadow-sm disabled:opacity-50 ${dirty || isNew ? 'bg-primary-600 hover:bg-primary-700' : 'bg-emerald-500 hover:bg-emerald-600'}`}>
               <AppIcon className={dirty || isNew ? 'ri-save-3-line' : 'ri-check-line'} />
-              {isNew ? 'Create free course' : dirty ? 'Save free course' : 'Free course saved'}
+              {isNew ? 'Create free course' : dirty ? 'Save free course' : 'Saved'}
             </button>
           </div>
         </div>}
@@ -531,6 +531,7 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
           });
           setDraft({ ...draft, weeks: [...draft.weeks, ...added] }); setWeekId(added[0].freeCourseWeekId); setComponentId(''); setImportOpen(false);
         }} />}
+        {sharedQuizOpen && <SharedQuizPicker onClose={() => setSharedQuizOpen(false)} onSelect={openQuiz} />}
         {quiz && <div role="dialog" aria-modal="true" aria-label="Free course quiz editor" className="fixed inset-0 z-50 overflow-y-auto bg-background-100 p-5">
           <Suspense fallback={<p role="status">Loading quiz editor...</p>}><QuizEditor quizId={quiz.id} freeCourseContext={{ courseId, componentId: quiz.componentId, expectedRevision: quiz.revision }} onClose={() => { void closeQuiz(); }} /></Suspense>
         </div>}

@@ -479,13 +479,13 @@ def _target_learner_id(request, kwargs, *, kwarg, query_param, body_field):
         return None
 
 
-def staff_owns_learner(account, learner_id):
-    """Match a staff account to the same enrolment exposed by its /me payload.
+def _linked_staff_account_owns_learner(account, learner_id):
+    """Match a staff subject to the learner enrolment exposed by its /me payload.
 
     The account's authenticated email is authoritative, never a learner id or
     email supplied by the client. Keep the staff identity and grants intact.
     """
-    if (getattr(account, "role", None) != "staff" or getattr(account, "subject_type", None) != "staff"
+    if (getattr(account, "subject_type", None) != "staff"
             or not learner_id or learner_id <= 0 or not getattr(account, "email", None)):
         return False
     from django.db import DatabaseError
@@ -496,6 +496,11 @@ def staff_owns_learner(account, learner_id):
         return learner is not None and learner.pk == learner_id
     except DatabaseError:
         return False
+
+
+def staff_owns_learner(account, learner_id):
+    """Allow a staff member to work on their own linked enrolment."""
+    return getattr(account, "role", None) == "staff" and _linked_staff_account_owns_learner(account, learner_id)
 
 
 def coach_owns_learner(account, learner_id):
@@ -552,7 +557,7 @@ def audit_admin_learner_action(request, learner_id, response):
     )
 
 
-def _learner_progress_gate(view, *, kwarg, query_param, body_field, allow_staff, allow_admin=False):
+def _learner_progress_gate(view, *, kwarg, query_param, body_field, allow_staff, allow_admin=False, allow_linked_admin=False):
     """Enforce ownership and each learner endpoint's allowed privileged roles."""
 
     @functools.wraps(view)
@@ -562,7 +567,7 @@ def _learner_progress_gate(view, *, kwarg, query_param, body_field, allow_staff,
             return view(request, *args, **kwargs)
 
         # OPTIONS is a CORS/preflight probe: it carries no identity and returns no
-        # data, and ChatCorsMiddleware answers real cross-origin preflights before
+        # data, and ApiCorsMiddleware answers real cross-origin preflights before
         # the view is reached. Leave it to the view. GET and HEAD are now
         # ownership-scoped below, exactly like writes: reading another learner's
         # record by changing the id in the URL is the A5 read-path IDOR
@@ -576,6 +581,19 @@ def _learner_progress_gate(view, *, kwarg, query_param, body_field, allow_staff,
         account = authenticate_request(request)
         if account is None:
             return _unauthenticated(request)
+
+        if allow_linked_admin and account.role == "admin":
+            target_id = _target_learner_id(
+                request, kwargs, kwarg=kwarg, query_param=query_param, body_field=body_field
+            )
+            if target_id is None or target_id <= 0:
+                return _error_bad_target()
+            if not _linked_staff_account_owns_learner(account, target_id):
+                return _read_only_learner_view()
+            request.login_account = account
+            response = view(request, *args, **kwargs)
+            audit_admin_learner_action(request, target_id, response)
+            return response
 
         if allow_admin and account.role == "admin":
             target_id = _target_learner_id(
@@ -619,9 +637,11 @@ def _learner_progress_gate(view, *, kwarg, query_param, body_field, allow_staff,
                 # 404, not 403 — a learner poking at another learner's id must
                 # not have its existence confirmed.
                 return JsonResponse({"error": "Not found."}, status=404)
+            request.login_account = account
             return view(request, *args, **kwargs)
 
         if allow_staff and account.role in {"admin", "staff"}:
+            request.login_account = account
             return view(request, *args, **kwargs)
 
         return _read_only_learner_view()
@@ -648,6 +668,18 @@ def learner_self_only(*, kwarg=None, query_param=None, body_field=None):
     def decorator(view):
         return _learner_progress_gate(
             view, kwarg=kwarg, query_param=query_param, body_field=body_field, allow_staff=False
+        )
+
+    return decorator
+
+
+def learner_self_or_linked_admin(*, kwarg=None, query_param=None, body_field=None):
+    """Allow a learner or an admin studying only their own linked enrolment."""
+
+    def decorator(view):
+        return _learner_progress_gate(
+            view, kwarg=kwarg, query_param=query_param, body_field=body_field,
+            allow_staff=False, allow_linked_admin=True,
         )
 
     return decorator

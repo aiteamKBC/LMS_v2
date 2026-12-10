@@ -43,6 +43,8 @@ def provision_module_authoring_tables(
     json_type = authoring_json_type()
     postgres = connection.vendor == 'postgresql'
     serial_key = 'bigserial primary key' if postgres else 'integer primary key autoincrement'
+    weekend_days_type = 'text[]' if postgres else json_type
+    weekend_days_default = "ARRAY[]::text[]" if postgres else "'[]'"
     with connection.cursor() as cursor:
         if postgres:
             cursor.execute(f'create schema if not exists {quote_ident(CURRICULUM_SCHEMA)}')
@@ -67,12 +69,14 @@ def provision_module_authoring_tables(
                 schedule_mode varchar(16) not null default 'group',
                 week_starts_on varchar(9),
                 week_boundary_mode varchar(16),
-                calendar_policy {json_type},
+                calendar_country_code varchar(2),
+                observe_public_holidays boolean,
+                weekend_days_mode varchar(10) not null default 'inherit',
+                weekend_days {weekend_days_type} not null default {weekend_days_default},
                 source_type varchar(64),
                 source_id varchar(255),
                 cover_image_url text,
                 weekly_schedule {json_type},
-                session_holidays {json_type},
                 session_overrides {json_type} not null default '{{}}',
                 learner_roster_mode varchar(32) not null default 'inherited',
                 teams_shared_source_module_id varchar(128),
@@ -83,13 +87,10 @@ def provision_module_authoring_tables(
         ''')
         if connection.vendor == 'postgresql':
             cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists sessions_number integer not null default 0')
-            cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists weeks_number integer')
             cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists start_date date')
             cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists end_date date')
             cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists cohort_id varchar(255)')
-            cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists cohort_name varchar(255)')
             cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists group_id varchar(255)')
-            cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists group_name varchar(255)')
             cursor.execute(f"alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists learner_roster_mode varchar(32) not null default 'inherited'")
             cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists teams_shared_source_module_id varchar(128)')
             cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists ksb_remap_report text')
@@ -100,31 +101,26 @@ def provision_module_authoring_tables(
             cursor.execute(f"alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists schedule_mode varchar(16) not null default 'group'")
             cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists week_starts_on varchar(9)')
             cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists week_boundary_mode varchar(16)')
+            cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists calendar_country_code varchar(2)')
+            cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists observe_public_holidays boolean')
+            cursor.execute(f"alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists weekend_days_mode varchar(10) not null default 'inherit'")
+            cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists weekend_days text[] not null default ARRAY[]::text[]')
             cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists source_type varchar(64)')
             cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists source_id varchar(255)')
-            cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists tutor_name varchar(255)')
-            cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists tutor_email varchar(320)')
-            cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists is_programme_deleted boolean not null default false')
             cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column if not exists cover_image_url text')
         else:
             cursor.execute(f'pragma table_info({quote_ident(AUTHORING_MODULES_TABLE)})')
             columns = {row[1] for row in cursor.fetchall()}
             if 'sessions_number' not in columns:
                 cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column sessions_number integer not null default 0')
-            if 'weeks_number' not in columns:
-                cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column weeks_number integer')
             if 'start_date' not in columns:
                 cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column start_date date')
             if 'end_date' not in columns:
                 cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column end_date date')
             if 'cohort_id' not in columns:
                 cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column cohort_id varchar(255)')
-            if 'cohort_name' not in columns:
-                cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column cohort_name varchar(255)')
             if 'group_id' not in columns:
                 cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column group_id varchar(255)')
-            if 'group_name' not in columns:
-                cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column group_name varchar(255)')
             if 'learner_roster_mode' not in columns:
                 cursor.execute(f"alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column learner_roster_mode varchar(32) not null default 'inherited'")
             if 'teams_shared_source_module_id' not in columns:
@@ -145,16 +141,18 @@ def provision_module_authoring_tables(
                 cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column week_boundary_mode varchar(16)')
             if 'week_starts_on' not in columns:
                 cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column week_starts_on varchar(9)')
+            if 'calendar_country_code' not in columns:
+                cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column calendar_country_code varchar(2)')
+            if 'observe_public_holidays' not in columns:
+                cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column observe_public_holidays boolean')
+            if 'weekend_days_mode' not in columns:
+                cursor.execute(f"alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column weekend_days_mode varchar(10) not null default 'inherit'")
+            if 'weekend_days' not in columns:
+                cursor.execute(f"alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column weekend_days {json_type} not null default '[]'")
             if 'source_type' not in columns:
                 cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column source_type varchar(64)')
             if 'source_id' not in columns:
                 cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column source_id varchar(255)')
-            if 'tutor_name' not in columns:
-                cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column tutor_name varchar(255)')
-            if 'tutor_email' not in columns:
-                cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column tutor_email varchar(320)')
-            if 'is_programme_deleted' not in columns:
-                cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column is_programme_deleted boolean not null default false')
             if 'cover_image_url' not in columns:
                 cursor.execute(f'alter table {authoring_table_name(AUTHORING_MODULES_TABLE)} add column cover_image_url text')
         cursor.execute(f'''
@@ -287,21 +285,10 @@ def provision_module_authoring_tables(
                 duration_months integer not null default 0,
                 color varchar(32),
                 status varchar(32) not null default 'planned',
-                training_plan_ids {json_type},
-                group_ids {json_type},
-                module_names {json_type},
-                holiday_ids {json_type},
-                selected_holidays {json_type},
-                holidays_in_range {json_type},
-                holiday_summary {json_type},
-                -- The holidays a human unticked in the cohort drawer, from the
-                -- holidays_in_range list above. A deny-list, not the selection
-                -- itself: empty means nothing excluded, so a fresh cohort and
-                -- one whose period later grows to include a new holiday both
-                -- default to every holiday applying, same as before this
-                -- column existed.
-                excluded_holiday_ids {json_type},
-                calendar_policy {json_type},
+                calendar_country_code varchar(2),
+                observe_public_holidays boolean,
+                weekend_days_mode varchar(10) not null default 'inherit',
+                weekend_days {weekend_days_type} not null default {weekend_days_default},
                 notes text,
                 source_type varchar(64) not null default 'training_plan',
                 created_at timestamp not null default current_timestamp,

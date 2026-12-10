@@ -83,6 +83,8 @@ export default function QualityReviewDialog({ teachingLecture, eventKey = '', re
       currentReview.current = saved;
       setEvidenceFiles(saved.evidenceFiles ?? []);
       if (saved.document?.state === 'failed') setError(saved.document.message || 'Review saved. The PDF could not be prepared; use Preview PDF to retry.');
+      if (saved.ticketSync === 'failed') setError(current => [current,
+        'Review saved. Quality ticket synchronization is pending; use Manage ticket beside the audit to retry it.'].filter(Boolean).join(' '));
       if (pdfObject.current) URL.revokeObjectURL(pdfObject.current);
       pdfObject.current = ''; setPdfUrl('');
       return saved;

@@ -53,7 +53,7 @@ class MigratedReviewCompletionTests(SimpleTestCase):
             lookup.return_value.exists.return_value = True
             self.assertTrue(_serialize_event(event, review_types_by_template={}, templates_by_id={})["migratedForm"])
             lookup.assert_called_once_with(
-                event_key=event.event_key, learner_id=event.learner_profile_id,
+            event_key=event.event_key, learner_profile_id=event.learner_profile_id,
                 source_review_id__isnull=False,
             )
             lookup.return_value.exists.return_value = False

@@ -1,33 +1,18 @@
+import { AppIcon } from '@/components/feature/AppIcon';
+import { resolveQuizResultSnapshot } from '@/lib/quizResultSnapshot';
+import { QuizQuestionImage } from '@/components/feature/QuizQuestionImage';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useState } from 'react';
 import { useNavigate, type NavigateFunction } from 'react-router-dom';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { roleNavMap } from '@/mocks/navigation';
 import { EmptyState } from '@/pages/users/components/ui';
-import type { ComponentMarking, LearnerDetail, LearnerKind, LearnerQuizAttempt, LearnerQuizQuestionResult } from '@/api/learnerDetail';
+import type { ComponentMarking, LearnerDetail, LearnerKind, LearnerQuizAttempt } from '@/api/learnerDetail';
 import { fetchQuiz, type Quiz } from '@/api/quizzes';
 import { EvidenceFilesButton } from '@/components/feature/EvidenceFilesButton';
 import { buildLearnerJourney, componentTypeMeta, formatHoursMinutes, gradePercent, hasComponentContent, isOpenableComponent, type JourneyModule, type JourneyWeek, type JourneyComponent } from '@/utils/learnerJourney';
 import { useLearnerWorkspaceAccess } from '@/hooks/useLearnerWorkspaceAccess';
 import { RowsSkeleton } from '@/components/feature/Skeletons';
-
-/** Resolve a stored (id-only) attempt question to display text using the fetched
- * quiz. Free-text types carry chosenText; others resolve answer ids -> text. */
-function resolveQuestion(q: LearnerQuizQuestionResult, quiz: Quiz | null) {
-  const question = quiz?.questions.find((x) => x.id === q.questionId);
-  const questionText = question?.text ?? `Question ${q.questionId}`;
-  const byId = new Map<number, string>();
-  for (const a of question?.answers ?? []) byId.set(a.id, a.text ?? a.left ?? String(a.id));
-  const idsToText = (ids: number | number[] | null | undefined) => {
-    if (ids == null) return null;
-    const arr = Array.isArray(ids) ? ids : [ids];
-    const parts = arr.map((i) => byId.get(i)).filter(Boolean) as string[];
-    return parts.length ? parts.join(', ') : null;
-  };
-  const chosen = q.chosenText ?? idsToText(q.chosenAnswerId);
-  const correct = idsToText(q.correctAnswerId);
-  return { questionText, chosen, correct };
-}
 
 const learnerNav = roleNavMap.learner;
 
@@ -655,7 +640,9 @@ function ComponentRow({ component: c, module, week, kind, learnerId, canStartQui
               {' · '}{viewAttempt.submittedAt ? new Date(viewAttempt.submittedAt).toLocaleString() : ''}
             </p>
             {(viewAttempt.questions || []).map((q, i) => {
-              const r = resolveQuestion(q, quiz);
+              const current = String(viewAttempt.quizId) === String(quiz?.id)
+                ? quiz?.questions.find(question => String(question.id) === String(q.questionId)) : undefined;
+              const r = resolveQuizResultSnapshot(q, current);
               return (
                 <div key={q.questionId} className={`rounded-lg border p-2.5 ${q.correct ? 'border-emerald-200 bg-emerald-50/50' : 'border-red-200 bg-red-50/50'}`}>
                   <div className="flex items-start gap-2">
@@ -666,13 +653,14 @@ function ComponentRow({ component: c, module, week, kind, learnerId, canStartQui
                       <span className="text-foreground-400">Q{i + 1}.</span> {r.questionText}
                     </p>
                   </div>
+                  <QuizQuestionImage imageUrl={r.imageUrl} />
                   <div className="pl-6 mt-1 space-y-0.5">
                     <p className="text-[11px] text-foreground-600">
-                      <span className="text-foreground-400">Your answer: </span>{r.chosen || <span className="italic">No answer</span>}
+                      <span className="text-foreground-400">Your answer: </span>{r.chosenAnswer || <span className="italic">No answer</span>}
                     </p>
-                    {!q.correct && r.correct && (
+                    {!q.correct && r.correctAnswer && (
                       <p className="text-[11px] text-emerald-700">
-                        <span className="font-medium">Correct answer: </span>{r.correct}
+                        <span className="font-medium">Correct answer: </span>{r.correctAnswer}
                       </p>
                     )}
                   </div>

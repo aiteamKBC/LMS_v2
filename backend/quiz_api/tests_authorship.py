@@ -89,12 +89,33 @@ class QuizAuthorshipTests(SimpleTestCase):
     def test_cookie_session_is_resolved_by_the_existing_authentication_service(self):
         request = RequestFactory().post('/quiz_api/quizzes/', '{}', content_type='application/json')
         request.COOKIES[sessions.COOKIE_NAME] = 'synthetic-session-token'
-        account = SimpleNamespace(role='staff', display_name='Cookie creator', email='creator@example.invalid')
+        account = SimpleNamespace(role='staff', display_name='Cookie creator', email='creator@example.invalid',
+                                  subject_type='staff', subject_id=19)
         with patch.object(sessions, 'resolve_session', return_value=SimpleNamespace(account=account)) as resolve, \
-             patch.object(sessions, 'touch_session'), patch.object(sessions, '_refresh_staff_role'):
+             patch.object(sessions, 'touch_session'), patch.object(sessions, '_refresh_staff_role'), \
+             patch('login.identity.fetch_subject', return_value=SimpleNamespace(pk=19)) as subject:
             response = self.create(request)
         resolve.assert_called_once_with('synthetic-session-token')
+        subject.assert_called_once_with('staff', 19)
+        self.assertEqual(response.status_code, 201)
         self.assertEqual(json.loads(response.content)['author'], 'Cookie creator')
+
+    def test_cookie_account_without_authoritative_owner_cannot_create(self):
+        request = RequestFactory().post('/quiz_api/quizzes/', '{}', content_type='application/json')
+        request.COOKIES[sessions.COOKIE_NAME] = 'synthetic-session-token'
+        account = SimpleNamespace(role='staff', display_name='Deleted creator',
+                                  subject_type='staff', subject_id=19)
+        with patch.object(sessions, 'resolve_session', return_value=SimpleNamespace(account=account)), \
+             patch('login.identity.fetch_subject', return_value=None) as subject, \
+             patch.object(sessions, '_event'), \
+             patch.object(sessions, 'touch_session') as touch, \
+             patch.object(views, '_ensure_quiz_assessment_type_column') as schema:
+            response = self.create(request)
+        subject.assert_called_once_with('staff', 19)
+        self.assertEqual(response.status_code, 401)
+        self.packages.create.assert_not_called()
+        schema.assert_not_called()
+        touch.assert_not_called()
 
     def test_anonymous_and_expired_sessions_cannot_create_or_run_schema_helpers(self):
         for complete in (False, True):

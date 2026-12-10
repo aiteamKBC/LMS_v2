@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import copy
 import functools
-import hashlib
 import io
 import json
 import math
@@ -307,8 +306,8 @@ def _eligible_components(request):
         cid = row.get("componentId")
         standalone = qid is not None and not cid
         if standalone:
-            identity = json.dumps([row["moduleId"], row.get("weekId"), qid], separators=(",", ":"))
-            cid = "mobile-quiz-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()
+            from .quiz_component_identity import standalone_quiz_component_id
+            cid = standalone_quiz_component_id(row["moduleId"], row.get("weekId"), qid)
         if not isinstance(cid, str) or not ACTIVITY_ID.fullmatch(cid):
             continue
         item = {**row, "componentId": cid, "mobileMode": mode,

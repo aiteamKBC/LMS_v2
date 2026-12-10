@@ -71,42 +71,35 @@ CREATE UNIQUE INDEX IF NOT EXISTS curriculum_live_parallel_source_unique
 
 -- 2. Deleting QR evidence undoes the parallel attendance it created
 --    (migration 0085_qr_attendance_delete_cleanup; the FK change is left out, see above).
+--    On the new database qr_attendance.learner_id is the FK onto "Learner".learners
+--    and replaced enrolment_id, so the profile is read straight from the row. This
+--    is the definition already applied on the deployment database; the old
+--    enrolment_id lookup would fail every DELETE (the column no longer exists).
 CREATE OR REPLACE FUNCTION curriculum.qr_attendance_delete_cleanup()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $function$
-DECLARE
-    profile_id bigint;
 BEGIN
-    SELECT learner.id
-    INTO profile_id
-    FROM "Learner".learners learner
-    WHERE learner.enrolment_id = OLD.enrolment_id
-    ORDER BY learner.id
-    LIMIT 1;
+    DELETE FROM curriculum.live_session_learner_attendance
+    WHERE learner_profile_id = OLD.learner_id
+      AND parallel_source_occurrence_id = OLD.occurrence_id
+      AND parallel_source_module_id = OLD.module_id
+      AND parallel_created = true;
 
-    IF profile_id IS NOT NULL THEN
-        DELETE FROM curriculum.live_session_learner_attendance
-        WHERE learner_profile_id = profile_id
-          AND parallel_source_occurrence_id = OLD.occurrence_id
-          AND parallel_source_module_id = OLD.module_id
-          AND parallel_created = true;
-
-        UPDATE curriculum.live_session_learner_attendance
-        SET attendance_status = COALESCE(parallel_previous_status, 'absent'),
-            attendance_basis = COALESCE(parallel_previous_basis, 'teams'),
-            parallel_source_occurrence_id = NULL,
-            parallel_source_module_id = NULL,
-            parallel_previous_status = NULL,
-            parallel_previous_basis = NULL,
-            parallel_created = false,
-            updated_at = CURRENT_TIMESTAMP
-        WHERE learner_profile_id = profile_id
-          AND parallel_source_occurrence_id = OLD.occurrence_id
-          AND parallel_source_module_id = OLD.module_id
-          AND parallel_created = false
-          AND attendance_basis = 'parallel';
-    END IF;
+    UPDATE curriculum.live_session_learner_attendance
+    SET attendance_status = COALESCE(parallel_previous_status, 'absent'),
+        attendance_basis = COALESCE(parallel_previous_basis, 'teams'),
+        parallel_source_occurrence_id = NULL,
+        parallel_source_module_id = NULL,
+        parallel_previous_status = NULL,
+        parallel_previous_basis = NULL,
+        parallel_created = false,
+        updated_at = CURRENT_TIMESTAMP
+    WHERE learner_profile_id = OLD.learner_id
+      AND parallel_source_occurrence_id = OLD.occurrence_id
+      AND parallel_source_module_id = OLD.module_id
+      AND parallel_created = false
+      AND attendance_basis = 'parallel';
 
     RETURN OLD;
 END;

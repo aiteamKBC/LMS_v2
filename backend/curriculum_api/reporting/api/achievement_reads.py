@@ -7,7 +7,11 @@ def scope_learner_ksb_impact_payload(
     identifier,
     *,
     _scope_learner_ksb_impact_payload,
-    curriculum_read_scope
+    curriculum_read_scope,
+    cached_curriculum_value=None,
+    request_bypasses_curriculum_cache=None,
+    scope_impact_fingerprint=None,
+    ttl=None,
 ):
     """The one read behind every scope's achievement view.
 
@@ -27,7 +31,85 @@ def scope_learner_ksb_impact_payload(
     programme would be the more expensive half of the trade here.
     """
     with curriculum_read_scope(targeted_child_reads=True):
-        return _scope_learner_ksb_impact_payload(request, scope, identifier)
+        if cached_curriculum_value is None or scope not in CACHED_IMPACT_SCOPES:
+            return _scope_learner_ksb_impact_payload(request, scope, identifier)
+        return _cached_scope_impact_payload(
+            request, scope, identifier,
+            _scope_learner_ksb_impact_payload=_scope_learner_ksb_impact_payload,
+            cached_curriculum_value=cached_curriculum_value,
+            request_bypasses_curriculum_cache=request_bypasses_curriculum_cache,
+            scope_impact_fingerprint=scope_impact_fingerprint,
+            ttl=ttl,
+        )
+
+
+# A module's or week's payload is a few MB; a programme's was 268 MB, too large
+# to keep a copy of per process. The wider scopes are rebuilt per request.
+CACHED_IMPACT_SCOPES = frozenset({'module', 'week'})
+
+# Query parameters that change how a request is served, not what it reads:
+# ``view`` is a projection applied to the payload afterwards, and the other two
+# ask for a fresh build (request_bypasses_curriculum_cache).
+_IMPACT_KEY_IGNORED_PARAMS = frozenset({'view', 'skipCache', '_ts'})
+
+# cache key -> the learner ids its last build read, for its fingerprint.
+_IMPACT_LEARNER_IDS = {}
+
+
+class _UncachedImpactError(Exception):
+    def __init__(self, response):
+        super().__init__()
+        self.response = response
+
+
+def _cached_scope_impact_payload(
+    request, scope, identifier, *, _scope_learner_ksb_impact_payload, cached_curriculum_value,
+    request_bypasses_curriculum_cache, scope_impact_fingerprint, ttl,
+):
+    """The scope payload, built once and served to every view of it.
+
+    The module Learners dialog rebuilt the whole payload on every open, 304
+    included -- ~45 queries, 19-25 s from a remote database -- though only
+    learner activity moves it. The account-dependent activity-status enrichment
+    (canChangeStatus) is applied afterwards by the caller, per request.
+
+    Freshness is the codebase's learner-data contract (see cached_curriculum_value):
+    any curriculum write bumps the generation and retires the entry -- the
+    activity-status save among them -- and learner-side data, which no epoch
+    covers, is re-checked by scope_impact_fingerprint once ``ttl`` has passed.
+    Stored pickled, so each request gets its own copy: the enrichment and the
+    summary views edit the payload in place. Errors are never cached.
+    """
+    import pickle
+
+    params = sorted(
+        (name, tuple(request.GET.getlist(name)))
+        for name in request.GET
+        if name not in _IMPACT_KEY_IGNORED_PARAMS
+    )
+    key = f'scope-ksb-impact-v1:{scope}:{identifier}:{params!r}'
+
+    def build():
+        payload, error = _scope_learner_ksb_impact_payload(request, scope, identifier)
+        if error is not None:
+            raise _UncachedImpactError(error)
+        _IMPACT_LEARNER_IDS[key] = {
+            str(row.get('sourceId') if row.get('sourceKind') == 'learner' else row.get('id'))
+            for row in payload.get('assignedLearners') or []
+        }
+        return pickle.dumps(payload, protocol=pickle.HIGHEST_PROTOCOL)
+
+    try:
+        blob = cached_curriculum_value(
+            key, build,
+            force=request_bypasses_curriculum_cache(request),
+            ttl=ttl,
+            shared=False,
+            fingerprint=lambda: scope_impact_fingerprint(_IMPACT_LEARNER_IDS.get(key) or ()),
+        )
+    except _UncachedImpactError as failure:
+        return (None, failure.response)
+    return (pickle.loads(blob), None)
 
 
 def _scope_learner_ksb_impact_payload(
@@ -186,7 +268,7 @@ def curriculum_programme_learner_ksb_impact(
     if request.GET.get('view') == 'summary':
         from curriculum_api.learner_impact_summary import learner_impact_summary
         payload = learner_impact_summary(payload)
-    return JsonResponse(payload)
+    return JsonResponse(achievement_view(request, payload))
 
 
 def curriculum_programme_ksb_achievement(
@@ -249,7 +331,7 @@ def curriculum_cohort_learner_ksb_impact(
     scope_learner_ksb_impact_payload
 ):
     payload, error = scope_learner_ksb_impact_payload(request, 'cohort', cohort_id)
-    return error or JsonResponse(payload)
+    return error or JsonResponse(achievement_view(request, payload))
 
 
 def curriculum_group_learner_ksb_impact(
@@ -260,7 +342,7 @@ def curriculum_group_learner_ksb_impact(
     scope_learner_ksb_impact_payload
 ):
     payload, error = scope_learner_ksb_impact_payload(request, 'group', group_id)
-    return error or JsonResponse(payload)
+    return error or JsonResponse(achievement_view(request, payload))
 
 
 def curriculum_module_learner_ksb_impact(
@@ -274,17 +356,90 @@ def curriculum_module_learner_ksb_impact(
     scope_learner_ksb_impact_payload,
     load_activity_enricher
 ):
+    from config.performance import stage
+
     payload, error = scope_learner_ksb_impact_payload(request, 'module', module_catalogue_id)
     if not error and request.GET.get('moduleProgress') == '1':
         enrich = load_activity_enricher()
         try:
-            enrich(payload, getattr(request, 'login_account', None))
+            with stage('impact-enrich'):
+                enrich(payload, getattr(request, 'login_account', None))
         except (SchemaNotProvisioned, DatabaseError):
             return json_error('Activity status storage is unavailable. Apply curriculum migration 0070.', status=503)
         if request.GET.get('view') == 'summary':
             from curriculum_api.learner_impact_summary import module_progress_dialog_summary
-            payload = module_progress_dialog_summary(payload)
-    return error or JsonResponse(payload)
+            with stage('impact-summary'):
+                payload = module_progress_dialog_summary(payload)
+        elif request.GET.get('enrolmentId') or request.GET.get('learnerId'):
+            # One learner's progress page reads coverage only to tag each
+            # activity with the KSB codes mapped to its component. The full
+            # mapping rows were 8.7 MB of a 9.7 MB single-learner response, and
+            # every figure (including the enrichment above) is already computed.
+            payload['coverage'] = _coverage_codes_by_component(payload.get('coverage') or {})
+    if error:
+        return error
+    with stage('impact-serialise'):
+        return JsonResponse(achievement_view(request, payload))
+
+
+def achievement_view(request, payload):
+    """``?view=achievement``: the Achievement KSBs panel's read.
+
+    Every figure is computed exactly as before; only what that panel never reads
+    is left out -- the per-row progress, excluded-progress and reflection lists
+    under consumptionSources (their counts stay), the KSB coverage, and the
+    activity fields listed below. PCP-L6: 268 MB -> 60 MB. Any other view is
+    unchanged.
+    """
+    if request.GET.get('view') != 'achievement' or not isinstance(payload, dict):
+        return payload
+    sources = payload.get('consumptionSources')
+    slim = {key: value for key, value in payload.items() if key != 'coverage'}
+    if isinstance(sources, dict):
+        slim['consumptionSources'] = {key: value for key, value in sources.items() if not isinstance(value, list)}
+    activities = payload.get('learnerActivities')
+    if isinstance(activities, list):
+        slim['learnerActivities'] = [_achievement_activity(activity) for activity in activities]
+    return slim
+
+
+# Activity fields scopeAchievement.tsx (the panel's only reader) never reads:
+# the reflection and evidence bodies, the declared-reflection KSBs and the
+# source labels. ~20 MB of 82,763 activities on PCP-L6.
+_ACHIEVEMENT_ACTIVITY_DROPPED = frozenset({
+    'reflection', 'evidence', 'declaredReflectionKsbs', 'declaredReflectionKsbWeightTotal',
+    'expectedOtjhSource', 'actualOtjhSource', 'passed',
+})
+
+
+def _achievement_activity(activity):
+    if not isinstance(activity, dict):
+        return activity
+    slim = {key: value for key, value in activity.items() if key not in _ACHIEVEMENT_ACTIVITY_DROPPED}
+    snapshot = activity.get('ksbSnapshot')
+    if isinstance(snapshot, list):
+        slim['ksbSnapshot'] = [
+            {key: value for key, value in entry.items() if key != 'weightClass'} if isinstance(entry, dict) else entry
+            for entry in snapshot
+        ]
+    return slim
+
+
+def _coverage_codes_by_component(coverage):
+    return {
+        # The heatmap (4.3 MB on a 584-activity module) is not read by that page.
+        **{key: value for key, value in coverage.items() if key not in {'items', 'heatmap'}},
+        'items': [
+            {
+                'code': item.get('code'),
+                'mappings': [
+                    {'component_id': mapping.get('component_id') or mapping.get('componentId')}
+                    for mapping in (item.get('mappings') or [])
+                ],
+            }
+            for item in coverage.get('items', [])
+        ],
+    }
 
 
 def curriculum_week_learner_ksb_impact(
@@ -295,7 +450,7 @@ def curriculum_week_learner_ksb_impact(
     scope_learner_ksb_impact_payload
 ):
     payload, error = scope_learner_ksb_impact_payload(request, 'week', week_id)
-    return error or JsonResponse(payload)
+    return error or JsonResponse(achievement_view(request, payload))
 
 
 def curriculum_scope_learner_ksb_impact(
@@ -321,7 +476,7 @@ def curriculum_scope_learner_ksb_impact(
     if not identifier:
         return json_error('An identifier is required.')
     payload, error = scope_learner_ksb_impact_payload(request, scope, identifier)
-    return error or JsonResponse(payload)
+    return error or JsonResponse(achievement_view(request, payload))
 
 
 def curriculum_scope_learner_roster(

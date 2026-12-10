@@ -26,7 +26,8 @@ class PostgresHoursTests(TransactionTestCase):
     def setUpClass(cls):
         super().setUpClass()
         statements = [
-            'CREATE SCHEMA IF NOT EXISTS "Learner"', 'CREATE SCHEMA IF NOT EXISTS enrolment',
+            'CREATE SCHEMA IF NOT EXISTS "Learner"', 'CREATE SCHEMA IF NOT EXISTS "Audit"',
+            'CREATE SCHEMA IF NOT EXISTS enrolment',
             '''CREATE TABLE "Learner".learners (id bigint primary key,enrolment_id bigint,aptem_id bigint,completed_hours numeric)''',
             '''CREATE TABLE enrolment."Created_users" (id bigint primary key)''',
             '''CREATE TABLE "Learner".reviews (id bigint primary key,learner_id bigint,aptem_review_id text,
@@ -42,14 +43,15 @@ class PostgresHoursTests(TransactionTestCase):
             '''CREATE TABLE "Learner".learner_monthly_targets (learner_id bigint,report_month text,month_status text)''',
             '''CREATE TABLE "Learner".learner_monthly_signatures (learner_id bigint,report_month text,review_confirmed boolean)''',
             '''CREATE TABLE "Learner".manual_month_finalization_events (id bigint,learner_id bigint,report_month text,event_type text)''',
-            '''CREATE TABLE "Learner".monthly_audit_signoffs (learner_id text,report_month text,review_confirmed boolean)''',
+            '''CREATE TABLE "Audit".monthly_audit_signoffs (learner_id text,report_month text,review_confirmed boolean)''',
         ]
         for sql in statements: hours.query(sql)
 
     @classmethod
     def tearDownClass(cls):
         # Only objects provisioned above, inside the runner's disposable DB.
-        for name in ("monthly_audit_signoffs", "manual_month_finalization_events", "learner_monthly_signatures",
+        hours.query('DROP TABLE "Audit".monthly_audit_signoffs')
+        for name in ("manual_month_finalization_events", "learner_monthly_signatures",
                      "learner_monthly_targets", "learner_progress_entries", "reviews", "learners"):
             hours.query(f'DROP TABLE "Learner"."{name}"')
         hours.query('DROP TABLE enrolment."Created_users"')
@@ -59,7 +61,8 @@ class PostgresHoursTests(TransactionTestCase):
         booking = patch("coach_api.migrated_completion_views.booking_for_overlay", return_value=None)
         booking.start()
         self.addCleanup(booking.stop)
-        for name in ("monthly_audit_signoffs", "manual_month_finalization_events", "learner_monthly_signatures",
+        hours.query('DELETE FROM "Audit".monthly_audit_signoffs')
+        for name in ("manual_month_finalization_events", "learner_monthly_signatures",
                      "learner_monthly_targets", "learner_progress_entries", "reviews", "learners"):
             hours.query(f'DELETE FROM "Learner"."{name}"')
         hours.query('DELETE FROM enrolment."Created_users"')

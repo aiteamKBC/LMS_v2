@@ -7,9 +7,20 @@ def eligible(alias='t'):
         raise ValueError('Unknown target alias')
     return f'''{alias}.month_status='open'
         AND NOT EXISTS (SELECT 1 FROM "Learner".learner_monthly_signatures s
-            WHERE s.learner_id={alias}.learner_id AND s.report_month={alias}.report_month
-              AND s.review_confirmed IS TRUE AND s.source_system='lms'
-              AND s.source_ref LIKE 'lms-monthly:%%')
+            WHERE s.learner_id={alias}.learner_id
+              AND s.report_month={alias}.report_month)
+        AND NOT EXISTS (SELECT 1
+            FROM "Learner".learners learner
+            JOIN "Learner".monthly_audit_signoffs s
+              ON s.learner_id::text=learner.aptem_id::text
+            WHERE learner.id={alias}.learner_id
+              AND s.report_month={alias}.report_month)
+        AND NOT EXISTS (SELECT 1
+            FROM "Learner".learners learner
+            JOIN "Audit".monthly_audit_signoffs s
+              ON s.learner_id::text=learner.aptem_id::text
+            WHERE learner.id={alias}.learner_id
+              AND s.report_month={alias}.report_month)
         AND (SELECT e.event_type FROM "Learner".manual_month_finalization_events e
              WHERE e.learner_id={alias}.learner_id AND e.report_month={alias}.report_month
              ORDER BY e.id DESC LIMIT 1) IS DISTINCT FROM 'finalized' '''

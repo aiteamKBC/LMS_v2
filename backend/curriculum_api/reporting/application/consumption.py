@@ -100,7 +100,7 @@ def learner_progress_ksb_consumption(learner_ids, programme_ksb_codes, component
             scope_status, scope_basis = 'in_scope', 'unfiltered'
         elif component_ref and component_ref in scope_filter:
             scope_status, scope_basis = 'in_scope', 'component'
-        elif scope_ref and lineage_ref and lineage_ref == scope_ref:
+        elif scope_ref and lineage_ref and lineage_ref == scope_ref and not clean_str(row.get('component_fk')):
             # The component is gone from this scope's live content — deleted, or
             # re-authored — but the row was stamped with this scope when the
             # learner completed it. Their work belongs here, not nowhere.

@@ -96,7 +96,7 @@ def upsert_live_session_artifact(
             # of one type are written one at a time; the lock ends with the transaction.
             cursor.execute('SELECT pg_advisory_xact_lock(hashtext(%s))',
                            [f"live-session-artifact|{occurrence['id']}|{artifact_type}"])
-        cursor.execute(f'SELECT metadata FROM {authoring_table_name(LIVE_SESSION_ARTIFACTS_TABLE)} '
+        cursor.execute(f'SELECT metadata, id FROM {authoring_table_name(LIVE_SESSION_ARTIFACTS_TABLE)} '
                        'WHERE occurrence_id=%s AND artifact_type=%s AND graph_artifact_id=%s' + lock,
                        [occurrence['id'], artifact_type, graph_id])
         existing = cursor.fetchone()
@@ -124,6 +124,9 @@ def upsert_live_session_artifact(
             )
             return True
         if existing:
+            # A reviewed occurrence repair retains the artifact's original ID,
+            # archive and learner links on every later discovery/retry.
+            payload['id'] = existing[1]
             saved_metadata = parse_json_value(existing[0], {})
             metadata['lmsHiddenFromLearners'] = saved_metadata.get('lmsHiddenFromLearners') is True
             if 'lmsTranscriptTimeline' in saved_metadata:

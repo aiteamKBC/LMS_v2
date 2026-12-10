@@ -22,7 +22,6 @@ afterEach(() => {
 
 async function learnerFeedbackRoutes(enabled?: boolean) {
   if (enabled !== undefined) vi.doMock('@/lib/featureFlags', () => ({
-    CHAT_ENABLED: false,
     LEARNER_FEEDBACK_ENABLED: enabled,
     LEARNER_POST_LECTURE_FEEDBACK_ENABLED: true,
   }));

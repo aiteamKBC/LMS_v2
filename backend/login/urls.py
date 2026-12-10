@@ -6,6 +6,7 @@ from . import inclusion_sso
 from . import support_sso
 from . import coach_directory
 from . import lms_introduction
+from . import monthly_learner_unsubscribe
 
 from . import admin_certificates, admin_evidence, advanced_admin, announcements, advanced_admin_assignment_uploads, access_requests, microsoft_sso, platform_admin, saved_signature, views
 from old_otjh.entry import entry_status
@@ -41,7 +42,6 @@ urlpatterns = [
     restricted_path('advanced-admin/learners/<int:profile_id>/enrolment/', advanced_admin.learner_enrolment, name='advanced-admin-learner-enrolment'),
     restricted_path('advanced-admin/learners/<int:profile_id>/compliance/', advanced_admin.learner_compliance, name='advanced-admin-learner-compliance'),
     restricted_path('advanced-admin/learners/<int:profile_id>/compliance/<uuid:document_id>/open/', advanced_admin.learner_compliance_file, name='advanced-admin-learner-compliance-file'),
-    restricted_path('advanced-admin/learners/<int:profile_id>/messages/', advanced_admin.learner_messages, name='advanced-admin-learner-messages'),
     restricted_path('advanced-admin/learners/<int:profile_id>/monthly-logs/', advanced_admin.learner_monthly_logs, name='advanced-admin-learner-monthly-logs'),
     restricted_path('advanced-admin/learners/<int:profile_id>/evidence/', advanced_admin.learner_evidence, name='advanced-admin-learner-evidence'),
     restricted_path('advanced-admin/learners/<int:profile_id>/legacy-assignments/', advanced_admin.learner_legacy_assignments, name='advanced-admin-learner-legacy-assignments'),
@@ -70,6 +70,7 @@ urlpatterns = [
     path("inclusion/authorize/", inclusion_sso.authorize, name="inclusion-authorize"),
     path('public/coaches/<slug:slug>/', coach_directory.public_coach, name='public-coach-booking'),
     path('public/lms-introduction/', lms_introduction.public_request, name='public-lms-introduction'),
+    path('public/monthly-learner-resources/unsubscribe/', monthly_learner_unsubscribe.confirm, name='public-monthly-learner-unsubscribe'),
     path('admin/coach-directory/', coach_directory.directory, name='admin-coach-directory'),
     path('admin/coach-directory/<int:pk>/', coach_directory.directory, name='admin-coach-directory-item'),
     path("safeguarding/authorize/", safeguarding_sso.authorize, name="safeguarding-authorize"),

@@ -284,16 +284,18 @@ class CaseFileOverviewTests(SimpleTestCase):
             {'id': 4, 'accepted': False, 'actual_seconds': 0, 'activity_status': 'failed', 'ksbs': ['S1']},
         ]
         def load(sql, params):
-            if 'WITH canonical AS' in sql:
+            if "SELECT 'protected' AS row_kind" in sql:
+                return []
+            if 'WITH canonical AS (' in sql:
                 return [{'payload': {key: value for key, value in r.items() if key not in ('ksbs', 'sources')},
                          'ksbs': r['ksbs'], 'sources': r.get('sources', []),
                          'segments': [], 'journal_routes': [], 'historical_components': []} for r in deepcopy(records)]
             if 'FROM "Learner".learners l' in sql:
                 return [deepcopy(owner)]
-            if 'FROM "Learner".learner_progress_entries p' in sql:
+            if 'FROM "Learner".learner_progress_entries p' in sql and 'WITH canonical AS MATERIALIZED' not in sql:
                 return [{'owner_id': 101, **{key: value for key, value in r.items() if key not in ('ksbs', 'sources')}}
                         for r in deepcopy(records)]
-            if 'learner_progress_ksbs' in sql:
+            if '"Learner".ksb_learner_progress' in sql:
                 return [{'progress_id': r['id'], 'ksb_code': code} for r in records for code in r['ksbs']]
             if 'learner_activity_sources s' in sql:
                 return [{'progress_id': r['id'], **source} for r in records for source in r.get('sources', [])]
@@ -307,6 +309,8 @@ class CaseFileOverviewTests(SimpleTestCase):
                  patch.object(canonical_learning, 'current_records', side_effect=lambda owner, records: records), \
                  patch.object(canonical_learning, 'current_records_bulk',
                               side_effect=lambda owners, records: {201: records[101]}), \
+                  patch.object(canonical_learning, '_owner_coach_sql',
+                               return_value='NULL::text AS coach_email'), \
                  patch('learner_api.journal_sources.enabled', return_value=enabled):
                 previous = canonical_learning.metrics_bulk([201], learner_workspace=True)[201]
                 current, _ = read_overview_learning(self.context())

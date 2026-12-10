@@ -91,6 +91,25 @@ class TheLearnerAndTheCurriculumShareOneScheduler(SimpleTestCase):
 
         self.assertEqual(learner_module(row)['curriculumSlots'], planner(row)['slots'])
 
+    def test_weekly_reader_can_retain_calendar_windows_without_changing_slots(self):
+        row = {**module_row(delivery='Monday, Wednesday', sessions=12),
+               'week_boundary_mode': 'calendar', 'week_starts_on': 'Monday'}
+        resolved = holidays(excluded=['england-and-wales:2026-05-04', 'england-and-wales:2026-05-25'])
+        payload = {row['id']: {'id': row['id']}}
+        authored = {(row['id'], number): {
+            'id': f'W{number}', 'title': f'Week {number}', 'learningOutcomes': []}
+            for number in range(1, 13)}
+        with patch('learner_api.weekly_calendar.prepare_weekly_calendars',
+                   side_effect=lambda rows: prepared_modules(rows, resolved)):
+            attach_curriculum_slots([row], payload, {row['id']: 12}, authored,
+                                    include_week_windows=True, strict=True)
+
+        module = payload[row['id']]
+        self.assertEqual(len(module['curriculumWeekWindows']), 12)
+        self.assertEqual(module['curriculumWeekWindows'][0]['weekId'], 'W1')
+        self.assertEqual(module['curriculumWeekWindows'][-1]['weekId'], 'W12')
+        self.assertEqual(len(module['curriculumSlots']), 24)
+
     def test_the_cohort_id_is_not_published_to_the_learner(self):
         # It is read so the scheduler can resolve holidays, and nothing else.
         self.assertNotIn('cohort_id', learner_module())

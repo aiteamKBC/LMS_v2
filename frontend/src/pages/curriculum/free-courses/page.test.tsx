@@ -205,9 +205,9 @@ describe('Revision-aware Free Course pricing', () => {
   });
   it('loads stored pricing and saves it with stable identities and week metadata', async () => {
     await edit();
-    expect(screen.getByLabelText('Available for sale')).toBeChecked();
-    expect(screen.getByPlaceholderText('e.g. 49.99')).toHaveValue('49.99');
-    fireEvent.change(screen.getByPlaceholderText('e.g. 49.99'), { target: { value: '59.95' } });
+    expect(screen.getByRole('checkbox', { name: 'For sale' })).toBeChecked();
+    expect(screen.getByRole('textbox', { name: 'Price (GBP)' })).toHaveValue('49.99');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Price (GBP)' }), { target: { value: '59.95' } });
     fireEvent.click(screen.getByRole('button', { name: /^(Save free course|Free course saved)$/ }));
     await waitFor(() => expect(api.updateFreeCourseAuthoring).toHaveBeenCalledWith('FREE-1', expect.objectContaining({
       expectedRevision: 'revision-1', deletedWeekIds: [], deletedComponentIds: [],
@@ -219,14 +219,14 @@ describe('Revision-aware Free Course pricing', () => {
 
   it('clears price explicitly when sale is disabled', async () => {
     await edit();
-    fireEvent.click(screen.getByLabelText('Available for sale'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'For sale' }));
     fireEvent.click(screen.getByRole('button', { name: /^(Save free course|Free course saved)$/ }));
     await waitFor(() => expect(api.updateFreeCourseAuthoring).toHaveBeenCalledWith('FREE-1', expect.objectContaining({ course: expect.objectContaining({ isForSale: false, price: null, currency: 'GBP' }) })));
   });
 
   it.each(['0', '-1', '1.234', '100000000', 'abc'])('blocks invalid sale price %s', async price => {
     await edit();
-    fireEvent.change(screen.getByPlaceholderText('e.g. 49.99'), { target: { value: price } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Price (GBP)' }), { target: { value: price } });
     fireEvent.click(screen.getByRole('button', { name: /^(Save free course|Free course saved)$/ }));
     expect(api.updateFreeCourseAuthoring).not.toHaveBeenCalled();
     expect(screen.getByRole('alert')).toHaveTextContent('Enter a GBP price');

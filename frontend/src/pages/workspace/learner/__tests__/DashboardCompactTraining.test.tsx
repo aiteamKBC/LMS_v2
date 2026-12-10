@@ -66,7 +66,7 @@ describe('compact Training Plan', () => {
   it('loads only the requested deep-link module and includes subject/month in the initial URL', async () => {
     mount({}, '/?subject=current%3AM2&month=2026-11');
     await screen.findByText('Description M2');
-    expect(requests()).toEqual(['/learner_api/dashboard/commercial/265/training/?subject=current%3AM2&month=2026-11&programmeStartDate=2026-10-01']);
+    expect(requests()).toEqual(['/learner_api/dashboard/commercial/265/training/?deferSelected=1&subject=current%3AM2&month=2026-11&programmeStartDate=2026-10-01']);
   });
 
   it('partitions cached module details by learner', async () => {

@@ -42,6 +42,12 @@ class RecordingIdentityTests(SimpleTestCase):
             video(OTHER, identity='another-part'), video()], self.scope)['guid'], VIDEO)
         self.assertIsNone(routing.select_existing_recording([video(OTHER, identity='another-part')], self.scope))
 
+    def test_a_prepared_tutor_copy_is_never_adopted_as_the_original_source(self):
+        prepared = video(extra={'lms.tutor_video_version': 'tutor-video-v1'})
+        self.assertFalse(routing.matches_source(prepared, self.scope))
+        self.assertIsNone(routing.select_existing_recording([prepared], self.scope))
+        self.assertEqual(routing.select_existing_recording([prepared, video(OTHER)], self.scope)['guid'], OTHER)
+
     def test_live_cutover_cannot_select_the_materials_library(self):
         with patch.dict(os.environ, {**ENV, 'BUNNY_LIVE_STREAM_LIBRARY_ID': '798153', routing.UPLOAD_FLAG: 'true'}):
             with self.assertRaisesRegex(VideoImportError, 'separate library'):
@@ -125,6 +131,29 @@ class RecordingIdentityTests(SimpleTestCase):
             self.assertNotIn('AccessKey', call.kwargs['headers'])
             self.assertEqual(call.kwargs['headers']['Referer'], 'https://example.invalid/')
             self.assertFalse(call.kwargs['allow_redirects'])
+
+    def test_explicit_materials_probe_confirms_playability_without_changing_library_security(self):
+        client = BunnyStream('798153', api_key='synthetic-api-key-must-not-be-sent')
+        url = f'https://iframe.mediadelivery.net/embed/798153/{VIDEO}?token=' + 'a'*64 + '&expires=200'
+        with patch('curriculum_api.bunny_stream.requests.get', return_value=
+                nullcontext(Mock(status_code=200, text=f'<video src="/{VIDEO}/playlist.m3u8"></video>'))) as get:
+            self.assertIs(client.verify_embed(url, require_token_rejection=False), True)
+        self.assertEqual(get.call_count, 1)
+        self.assertNotIn('AccessKey', get.call_args.kwargs['headers'])
+
+    def test_materials_playability_probe_still_rejects_a_denied_or_wrong_player(self):
+        client = BunnyStream('798153', api_key='synthetic')
+        url = f'https://iframe.mediadelivery.net/embed/798153/{VIDEO}?token=' + 'a'*64 + '&expires=200'
+        for body in ('<p>403</p><p>403</p>', '<video src="/another-video/playlist.m3u8"></video>'):
+            with patch('curriculum_api.bunny_stream.requests.get', return_value=nullcontext(Mock(status_code=200, text=body))):
+                with self.assertRaises(VideoImportError): client.verify_embed(url, require_token_rejection=False)
+
+    def test_live_library_cannot_opt_out_of_tampered_token_rejection(self):
+        client = BunnyStream('796471', api_key='synthetic')
+        with patch('curriculum_api.bunny_stream.requests.get') as get:
+            with self.assertRaisesRegex(VideoImportError, 'cannot be disabled'):
+                client.verify_embed('unused', require_token_rejection=False)
+        get.assert_not_called()
 
     def test_public_player_probe_accepts_the_observed_http_200_static_403_page(self):
         client = BunnyStream('796471', api_key='synthetic')

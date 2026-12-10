@@ -19,6 +19,8 @@ const questionHtml = (text: string) => DOMPurify.sanitize(text, {
   ALLOWED_TAGS: ['p', 'br', 'strong', 'b', 'i', 'em', 'sub', 'sup', 'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'img'],
   ALLOWED_ATTR: ['src', 'alt', 'colspan', 'rowspan'],
 });
+const questionImage = (url?: string | null) => url
+  ? `<img src="${escapeHtml(url)}" alt="Question diagram">` : '';
 const CORRECT_ICON = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle"><path d="M21.801 10A10 10 0 1 1 17 3.335"/><path d="m9 11 3 3L22 4"/></svg>';
 
 function quizOptions(value: unknown): { option_text: string; is_selected?: boolean }[] | null {
@@ -41,13 +43,13 @@ export function QuizPreview({ quiz, title }: { quiz: NonNullable<ActivityContent
   if ((!attempt || !questions.length || quiz.answers_available === false) && definitionQuestions.length) {
     const definition = quiz.definition;
     const html = `<h1>${escapeHtml(title)}</h1><p>Original quiz questions</p>${questionHtml(definition.description || '')}<ol>${definitionQuestions.map(question =>
-      `<li><div>${questionHtml(question.question_text)}</div>${question.answer_options.length ? `<ul>${question.answer_options.map(option => `<li>${escapeHtml(option.option_text)}</li>`).join('')}</ul>` : ''}</li>`).join('')}</ol>`;
+      `<li><div>${questionHtml(question.question_text)}${questionImage(question.imageUrl)}</div>${question.answer_options.length ? `<ul>${question.answer_options.map(option => `<li>${escapeHtml(option.option_text)}</li>`).join('')}</ul>` : ''}</li>`).join('')}</ol>`;
     return <div className="space-y-3"><p role="alert" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">Learner answers are unavailable. This view shows the original quiz questions only.</p>
       <HtmlPreview html={html} title={`Original quiz questions: ${title}`} /></div>;
   }
   if (!attempt || !questions.length) return <p role="alert" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">The quiz result is recorded, but its questions and answers are unavailable. The source record needs to be restored before signing.</p>;
   const html = `<h1>${escapeHtml(title)}</h1><p>Saved quiz attempt · ${escapeHtml(attempt.status)} · ${escapeHtml(attempt.score ?? '—')} / ${escapeHtml(attempt.maximum_score ?? '—')}</p><p>Attempt ${escapeHtml(attempt.attempt_number)} · ${questions.length} questions</p><ol>${questions.map(question =>
-    `<li><div>${questionHtml(question.question_text)}</div>
+    `<li><div>${questionHtml(question.question_text)}${questionImage(question.imageUrl)}</div>
       <p><strong>Your answer:</strong> ${question.learner_selected_answers.map(escapeHtml).join(', ') || '—'}</p>
       <p>${question.is_correct ? `${CORRECT_ICON} Correct` : `Incorrect · Correct answer: ${question.correct_answers.map(escapeHtml).join(', ') || '—'}`}</p>
       ${question.answer_options?.length ? `<details><summary>Answer options</summary><ul>${question.answer_options.map(option => `<li>${escapeHtml(option.option_text)}${option.is_selected ? ' (selected)' : ''}</li>`).join('')}</ul></details>` : ''}</li>`).join('')}</ol>`;

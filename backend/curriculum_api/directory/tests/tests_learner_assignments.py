@@ -205,8 +205,9 @@ class AssignmentEndpointTests(SimpleTestCase):
         self.atomic = self.enterContext(patch.object(assignments.transaction, 'atomic', side_effect=lambda **kw: nullcontext()))
         self.model = self.enterContext(patch.object(assignments, 'EnrolmentUser'))
         self.model.all_learners.db = 'enrolment'
-        self.model.all_learners.filter.return_value.count.return_value = 1
-        self.model.all_learners.select_for_update.return_value.filter.return_value.first.return_value = learner([])
+        self.sources = self.model.all_learners.using.return_value
+        self.sources.filter.return_value.count.return_value = 1
+        self.sources.select_for_update.return_value.filter.return_value.first.return_value = learner([])
         self.invalidate = self.enterContext(patch('curriculum_api.views.invalidate_curriculum_cache'))
 
     def post(self, data):
@@ -222,7 +223,7 @@ class AssignmentEndpointTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         assign.assert_called_once()
         self.atomic.assert_called_once_with(using='enrolment')
-        self.model.all_learners.select_for_update.return_value.filter.assert_called_once_with(pk=1)
+        self.sources.select_for_update.return_value.filter.assert_called_once_with(pk=1)
         self.invalidate.assert_called_once()
 
     def test_delete_removes_only_selected_learners(self):
@@ -243,7 +244,7 @@ class AssignmentEndpointTests(SimpleTestCase):
         assign.assert_not_called()
 
     def test_unknown_id_aborts_whole_selection_before_writing(self):
-        self.model.all_learners.filter.return_value.count.return_value = 1
+        self.sources.filter.return_value.count.return_value = 1
         with patch.object(assignments, '_assign') as assign:
             self.assertEqual(self.post({'learnerIds': ['1', '2']}).status_code, 400)
         assign.assert_not_called()
@@ -313,7 +314,7 @@ class ModuleRosterTests(SimpleTestCase):
 
 class AssignmentTransactionTests(TransactionTestCase):
     """Exercise a real transaction on isolated SQLite, never the configured server."""
-    databases = {'default'}
+    databases = {'default', 'enrolment'}
 
     def setUp(self):
         self.assertEqual(connections['default'].vendor, 'sqlite')
@@ -325,9 +326,10 @@ class AssignmentTransactionTests(TransactionTestCase):
         self.enterContext(patch('curriculum_api.views.invalidate_curriculum_cache'))
         self.model = self.enterContext(patch.object(assignments, 'EnrolmentUser'))
         self.model.all_learners.db = 'default'
-        self.model.all_learners.filter.return_value.count.return_value = 2
+        self.sources = self.model.all_learners.using.return_value
+        self.sources.filter.return_value.count.return_value = 2
         rows = {1: learner([]), 2: learner([], pk=2)}
-        self.model.all_learners.select_for_update.return_value.filter.side_effect = (
+        self.sources.select_for_update.return_value.filter.side_effect = (
             lambda pk: SimpleNamespace(first=lambda: rows.get(pk)))
 
     def tearDown(self):
@@ -359,7 +361,7 @@ class AssignmentTransactionTests(TransactionTestCase):
             self.assertEqual([row[0] for row in cursor.fetchall()], [1])
 
     def test_a_failing_learner_leaves_no_half_written_row_of_its_own(self):
-        self.model.all_learners.filter.return_value.count.return_value = 1
+        self.sources.filter.return_value.count.return_value = 1
         def save(row, *_):
             with connections['default'].cursor() as cursor:
                 cursor.execute('INSERT INTO assignment_atomic_probe (learner_id) VALUES (%s)', [row.pk])

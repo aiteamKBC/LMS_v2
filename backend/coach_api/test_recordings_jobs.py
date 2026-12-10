@@ -54,6 +54,7 @@ class RecordingJobsTests(unittest.TestCase):
         patch.object(jobs.router, 'db_for_read', return_value=self.alias).start()
         patch.object(jobs.router, 'db_for_write', return_value=self.alias).start()
         patch.object(api, '_coaches', return_value=[{'email': OWNER, 'name': 'Coach'}]).start()
+        self.start_workers_function = jobs.start_workers
         self.workers = patch.object(jobs, 'start_workers', return_value=False).start()
         CoachingCalendarIndex.objects.using(self.alias).all().delete()
         CoachingRecordingJob.objects.using(self.alias).all().delete()
@@ -323,6 +324,149 @@ class RecordingJobsTests(unittest.TestCase):
         with patch.object(jobs.timezone, 'now', return_value=later):
             jobs.calendar_snapshots([{'email': OWNER}], start, end)
             self.assertEqual(jobs.claim_job(('evidence',)).key, focused.key)
+
+    def test_overdue_retry_cannot_starve_behind_continuously_refreshed_work(self):
+        old = self.make(context={**CONTEXT, 'event': 'older'}, state='failed',
+                        error_code='evidence_unavailable', next_run_at=clock.now()-timedelta(hours=2))
+        self.make(context={**CONTEXT, 'event': 'recent'}, next_run_at=clock.now()-timedelta(minutes=2))
+        self.assertEqual(jobs.claim_job(('evidence',), prefer_overdue=True).key, old.key)
+
+    def test_historical_backlog_cannot_delay_a_new_occurrence(self):
+        now=clock.now()
+        for index in range(30):
+            row=self.make(context={**CONTEXT,'event':f'historical-{index}'},state='idle',
+                last_success_at=now-timedelta(days=3),next_run_at=now-timedelta(hours=4,minutes=index))
+            CoachingRecordingJob.objects.filter(pk=row.pk).update(updated_at=row.last_success_at)
+        recent={**CONTEXT,'event':'new-lecture','start':(now-timedelta(hours=2)).isoformat(),
+                'end':(now-timedelta(hours=1)).isoformat()}
+        new=self.make(context=recent)
+        self.assertEqual(jobs.claim_job(('evidence',)).key,new.key)
+        old=jobs.claim_job(('evidence',),prefer_overdue=True)
+        self.assertTrue(old.context['event'].startswith('historical-'))
+
+    def test_recent_maintenance_cycles_oldest_due_without_hot_row_starvation(self):
+        now=clock.now()
+        context={**CONTEXT,'start':(now-timedelta(hours=3)).isoformat(),
+                 'end':(now-timedelta(hours=2)).isoformat()}
+        old=self.make(context={**context,'event':'older-current'},state='idle',
+            last_success_at=now-timedelta(minutes=40),next_run_at=now-timedelta(minutes=35))
+        new=self.make(context={**context,'event':'hot-current'},state='idle',
+            last_success_at=now-timedelta(minutes=10),next_run_at=now-timedelta(minutes=5))
+        for row in (old,new):
+            CoachingRecordingJob.objects.filter(pk=row.pk).update(updated_at=row.last_success_at)
+        self.assertEqual(jobs.claim_job(('evidence',)).key,old.key)
+
+    def test_automatic_cutover_scope_does_not_consume_old_history(self):
+        old=self.make(next_run_at=clock.now()-timedelta(days=1))
+        boundary=datetime(2026,11,26,tzinfo=timezone.utc)
+        self.assertIsNone(jobs.claim_job(('evidence',),not_before=boundary))
+        old.refresh_from_db();self.assertEqual(old.state,'queued')
+        current=self.make(context={**CONTEXT,'event':'after-cutover','start':'2026-11-27T09:00:00+00:00',
+            'end':'2026-11-27T10:00:00+00:00'})
+        self.assertEqual(jobs.claim_job(('evidence',),not_before=boundary).key,current.key)
+
+    def test_background_worker_reserves_every_fifth_claim_for_overdue_work(self):
+        with patch.object(jobs._stop,'is_set',side_effect=[False]*6+[True]), \
+                patch.object(jobs,'run_one',return_value='complete') as run:
+            jobs._loop(('evidence',))
+        self.assertEqual(run.call_count,6)
+        self.assertEqual([call.kwargs.get('prefer_overdue',False) for call in run.call_args_list],
+                         [False,False,False,False,True,False])
+
+    def test_manual_processor_reserves_aging_claims_without_losing_owner_scope(self):
+        with patch.object(process,'run_one',return_value='complete') as run:
+            process.Command(stdout=StringIO()).handle(limit=6,coach_email=OWNER,kind='metadata')
+        self.assertEqual([call.kwargs.get('prefer_overdue',False) for call in run.call_args_list],
+                         [False,False,False,False,True,False])
+        self.assertTrue(all(call.kwargs['owner']==OWNER for call in run.call_args_list))
+        self.assertTrue(all('not_before' not in call.kwargs for call in run.call_args_list))
+
+    def test_automatic_bunny_discovery_keeps_cutover_scope_and_aging_slots(self):
+        from coach_api import recordings_bunny as bunny
+        with patch.object(bunny,'enabled',return_value=True),patch.object(api,'_coaches',return_value=[]), \
+                patch.object(jobs,'run_one',return_value='complete') as run, \
+                patch('curriculum_api.recording_retry.run_pending',return_value=0), \
+                patch.object(bunny.CurriculumVideoImport,'objects'):
+            bunny.run_pending(limit=6)
+        self.assertEqual(run.call_count,6)
+        self.assertTrue(all(call.kwargs['not_before'].astimezone(bunny.ZoneInfo(settings.TIME_ZONE)).date()
+                            ==bunny.CUTOVER_DAY for call in run.call_args_list))
+        self.assertEqual([call.kwargs.get('prefer_overdue',False) for call in run.call_args_list],
+                         [False,False,False,False,True,False])
+
+    def test_disabled_calendar_owner_is_rechecked_daily_without_provider_calls(self):
+        row = self.make('calendar', {'owner':OWNER,'start':'2026-11-26T00:00:00+00:00','end':'2026-12-24T00:00:00+00:00'})
+        with patch.object(api, '_coaches', return_value=[]), \
+                patch('coach_api.recordings_calendar.load_coach_calendar') as read:
+            self.assertEqual(jobs.run_one(('calendar',)), 'failed')
+        row.refresh_from_db()
+        self.assertEqual(row.error_code, 'access_revoked')
+        self.assertFalse(row.retryable)
+        self.assertGreater(row.next_run_at,clock.now()+timedelta(hours=23))
+        read.assert_not_called()
+
+    def test_foreign_meeting_keeps_its_access_boundary_in_the_saved_error(self):
+        from coach_api.recordings_errors import ExternalMeetingTenant
+        row=self.make()
+        with patch.object(jobs, 'execute_job', side_effect=ExternalMeetingTenant()):
+            self.assertEqual(jobs.run_one(('evidence',)), 'failed')
+        row.refresh_from_db()
+        self.assertEqual(row.error_code, 'evidence_external_tenant')
+        self.assertFalse(row.retryable)
+
+    def test_saved_graph_retry_honours_provider_cooldown_without_sleeping_in_the_worker(self):
+        from coach_api.graph_transport import GraphRequestError
+        row=self.make()
+        error=GraphRequestError('private Graph detail',status=429,retry_after=7200)
+        with patch.object(jobs,'execute_job',side_effect=error):
+            self.assertEqual(jobs.run_one(('evidence',)), 'failed')
+        row.refresh_from_db()
+        self.assertGreater(row.next_run_at,clock.now()+timedelta(minutes=119))
+        self.assertNotIn('private Graph detail',str(row.result))
+
+    def test_single_pass_cli_does_not_start_daemons_that_die_with_the_command(self):
+        import os
+        # Exercise the production guard itself, rather than the fixture's
+        # background-worker double or test-mode early return.
+        with patch.object(jobs.settings, 'COACH_TEST_MODE', False), \
+                patch.dict(os.environ, COACH_RECORDINGS_AUTOMATIC='true'), \
+                patch.object(jobs.threading, 'Thread') as thread:
+            os.environ.pop('PYTEST_CURRENT_TEST', None)
+            for command in ('process_session_results','process_coaching_recordings'):
+                with self.subTest(command=command), patch.object(jobs.sys, 'argv', ['manage.py',command]):
+                    self.assertFalse(self.start_workers_function())
+            thread.assert_not_called()
+
+    def test_web_process_keeps_background_discovery_without_starting_real_threads(self):
+        import os
+        with patch.object(jobs.settings, 'COACH_TEST_MODE', False), \
+                patch.dict(os.environ, COACH_RECORDINGS_AUTOMATIC='true'), \
+                patch.object(jobs.sys, 'argv', ['gunicorn','config.wsgi:application']), \
+                patch.object(jobs, '_threads', []), \
+                patch.object(jobs.threading, 'Thread') as thread:
+            os.environ.pop('PYTEST_CURRENT_TEST', None)
+            self.assertTrue(self.start_workers_function())
+            self.assertEqual(thread.call_count,4)
+            self.assertEqual(thread.return_value.start.call_count,4)
+
+    def test_overdue_work_drains_oldest_due_first_even_when_another_row_was_just_updated(self):
+        old = self.make(context={**CONTEXT, 'event': 'oldest'}, next_run_at=clock.now()-timedelta(hours=3))
+        self.make(context={**CONTEXT, 'event': 'newer'}, next_run_at=clock.now()-timedelta(hours=2))
+        self.assertEqual(jobs.claim_job(('evidence',), prefer_overdue=True).key, old.key)
+
+    def test_changed_occurrence_retains_saved_playback_and_reports_daily_recheck(self):
+        from coach_api.recordings_errors import CalendarOccurrenceChanged
+        artifact = {'graph_artifact_id': 'file', 'lmsBunnyRecording': {'state':'ready'}}
+        row = self.make(result={'artifacts': [artifact]}, last_success_at=clock.now())
+        with patch.object(jobs, 'execute_job', side_effect=CalendarOccurrenceChanged('Moved')):
+            self.assertEqual(jobs.run_one(('evidence',)), 'failed')
+        row.refresh_from_db()
+        self.assertFalse(row.retryable)
+        self.assertEqual(row.error_code, 'evidence_occurrence_changed')
+        self.assertEqual(row.result['artifacts'], [artifact])
+        self.assertGreater(row.next_run_at, clock.now()+timedelta(hours=23))
+        self.assertEqual(jobs.source_summary(row)['readyCount'], 1)
+        self.assertEqual(jobs.source_summary(row)['check']['errorCode'], 'evidence_occurrence_changed')
 
     def test_calendar_publishes_events_and_enqueues_ended_evidence_with_event_seed(self):
         row = self.make('calendar', {'owner': OWNER, 'start': '2026-10-20T00:00:00+00:00', 'end': '2026-10-21T00:00:00+00:00'})

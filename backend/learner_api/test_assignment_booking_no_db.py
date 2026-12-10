@@ -172,7 +172,7 @@ class AssignmentBookingTests(unittest.TestCase):
                     elif isinstance(target, ast.Name) and target.id == 'DIRECT_COACH_BOOKING_TYPES':
                         # frozenset((...)): read the literal inside the call.
                         self.ns[target.id] = frozenset(ast.literal_eval(node.value.args[0]))
-        load_functions(ROOT / 'calendar.py', {'_error', 'learner_calendar_book'}, self.ns)
+        load_functions(ROOT / 'calendar.py', {'_error', 'learner_calendar_book', 'book_calendar_session'}, self.ns)
 
     def persist_reservation(self, record, *, review_event=None):
         # First linkage is now part of the reservation's atomic write.

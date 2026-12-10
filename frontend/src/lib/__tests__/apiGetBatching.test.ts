@@ -77,9 +77,8 @@ describe('API GET batching', () => {
       fetch(`${location.origin}/learner_api/learners/`, { method: 'POST' }),
       fetch('https://example.com/data'),
       fetch(`${location.origin}/learner_api/evidence/1/download/`),
-      fetch(`${location.origin}/api/chat/session/`, { credentials: 'include' }),
     ]);
 
-    expect(transport).toHaveBeenCalledTimes(4);
+    expect(transport).toHaveBeenCalledTimes(3);
   });
 });

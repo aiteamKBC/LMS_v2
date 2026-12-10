@@ -74,6 +74,25 @@ from .services import sync_account
 MAX_PAGE_SIZE = 200
 DEFAULT_PAGE_SIZE = 50
 
+# ``lifecycle_status`` is the normalized ownership lifecycle while
+# ``programme_status`` is the business programme stage. Existing Admin and
+# Coach readers treat Active and Delivery as current delivery, but the fields
+# must still agree: contradictory rows require reconciliation and must not be
+# counted as active delivery.
+CANONICAL_ACTIVE_LEARNER_PREDICATE = """
+lower(btrim(coalesce(lifecycle_status, ''))) = lower(btrim(coalesce(programme_status, '')))
+AND lower(btrim(coalesce(programme_status, ''))) IN ('active', 'delivery')
+""".strip()
+CANONICAL_INACTIVE_LEARNER_PREDICATE = (
+    f"NOT ({CANONICAL_ACTIVE_LEARNER_PREDICATE})"
+)
+CANONICAL_DELIVERY_COUNTS_SQL = f"""
+SELECT
+  count(*) FILTER (WHERE {CANONICAL_ACTIVE_LEARNER_PREDICATE}) AS active_learners,
+  count(*) FILTER (WHERE {CANONICAL_INACTIVE_LEARNER_PREDICATE}) AS inactive_learners
+FROM "Learner".learners
+"""
+
 
 def _sanitized_layout_config(value):
     """Guard against a client accidentally spreading a JSON string into an
@@ -394,28 +413,26 @@ def overview(request):
         """
     )
 
-    # The normalised curriculum schema has no programmes.is_archived; adapt_sql
-    # reads it through the legacy-shaped relation there (a no-op otherwise).
-    from curriculum_api.schema_compat import adapt_sql
-
-    curriculum_counts = _optional_scalars(adapt_sql(
+    curriculum_counts = _optional_scalars(
         """
         SELECT
           (SELECT count(DISTINCT name) FROM curriculum.programmes
-             WHERE coalesce(is_archived, false) = false)                                      AS programmes,
+             WHERE lower(btrim(coalesce(status, ''))) <> 'inactive')                          AS programmes,
           (SELECT count(DISTINCT cohort_name) FROM curriculum.cohorts
              WHERE cohort_name IS NOT NULL AND cohort_name <> '')                             AS cohorts,
           (SELECT count(*) FROM curriculum.modules)                                           AS modules
         """
-    ))
-
-    delivery = _optional_scalars(
-        """
-        SELECT
-          (SELECT count(*) FROM "Learner"."Active_users")                                     AS active_learners,
-          (SELECT count(*) FROM "Learner"."Unactive_users")                                   AS inactive_learners
-        """
     )
+
+    # Learner.learners is the required canonical delivery relation. Preserve
+    # the section-level availability contract, but surface a real schema/query
+    # failure instead of silently converting it into a zero.
+    try:
+        delivery = _scalars_or_raise(CANONICAL_DELIVERY_COUNTS_SQL)
+        delivery_error = None
+    except DatabaseError as exc:
+        delivery = {}
+        delivery_error = str(exc)
 
     return JsonResponse({
         "generatedAt": _iso(now),
@@ -477,6 +494,7 @@ def overview(request):
         },
         "delivery": {
             "available": bool(delivery),
+            "error": delivery_error,
             "activeLearners": delivery.get("active_learners", 0),
             "inactiveLearners": delivery.get("inactive_learners", 0),
         },
@@ -1376,11 +1394,7 @@ def curriculum(request):
     facts and the console should show both — an authored programme with no
     learners is exactly the thing worth noticing.
     """
-    # adapt_sql: see overview(). Learners link to a programme by programme_id
-    # where Created_users no longer carries the "Programme" name column.
-    from curriculum_api.schema_compat import adapt_sql
-
-    error, programmes = _optional_rows(adapt_sql(
+    error, programmes = _optional_rows(
         '''SELECT p.name AS name,
                   (SELECT count(*) FROM curriculum.cohorts c
                      WHERE c.programme_id = p.programme_id)
@@ -1391,10 +1405,10 @@ def curriculum(request):
                      WHERE u.programme_id = p.programme_id)         AS learner_count
            FROM (SELECT DISTINCT COALESCE(NULLIF(name,''), programme_id) AS name, programme_id
                  FROM curriculum.programmes
-                 WHERE COALESCE(is_archived, false) = false) p
+                 WHERE lower(btrim(coalesce(status, ''))) <> 'inactive') p
            WHERE p.name IS NOT NULL
            ORDER BY p.name'''
-    ))
+    )
 
     programme_filter = (request.GET.get("programme") or "").strip()
     cohort_sql = '''
@@ -1414,7 +1428,7 @@ def curriculum(request):
     cohort_sql += " GROUP BY c.cohort_name, c.cohort_id, c.programme_id ORDER BY c.cohort_name"
     # Cohort dates are optional columns on some deployments; the programme list
     # is still worth returning without them.
-    _, cohorts = _optional_rows(adapt_sql(cohort_sql), params)
+    _, cohorts = _optional_rows(cohort_sql, params)
 
     return JsonResponse({
         "available": error is None,
@@ -1728,7 +1742,7 @@ DRILL_METRICS = {
     "curriculum.programmes": {
         "label": "Programmes",
         "table": "curriculum.programmes",
-        "predicate": "coalesce(is_archived, false) = false",
+        "predicate": "lower(btrim(coalesce(status, ''))) <> 'inactive'",
         "columns": "DISTINCT name",
         "order": "name",
         "note": "The report counts DISTINCT name, so programmes sharing a name appear once.",
@@ -1783,17 +1797,19 @@ DRILL_METRICS = {
     # -- delivery --------------------------------------------------------
     "delivery.activeLearners": {
         "label": "Active learners",
-        "table": '"Learner"."Active_users"',
-        "predicate": "",
-        "columns": "*",
-        "order": None,
+        "table": '"Learner".learners',
+        "predicate": CANONICAL_ACTIVE_LEARNER_PREDICATE,
+        "columns": "id, enrolment_id, full_name, email, learner_type, lifecycle_status, programme_status, programme_id, cohort_id, group_id",
+        "order": "full_name, id",
+        "note": "Current delivery means a matching Active/Active or Delivery/Delivery canonical status pair; neither field substitutes for the other.",
     },
     "delivery.inactiveLearners": {
-        "label": "Archived learners",
-        "table": '"Learner"."Unactive_users"',
-        "predicate": "",
-        "columns": "*",
-        "order": None,
+        "label": "Learners not in active delivery",
+        "table": '"Learner".learners',
+        "predicate": CANONICAL_INACTIVE_LEARNER_PREDICATE,
+        "columns": "id, enrolment_id, full_name, email, learner_type, lifecycle_status, programme_status, programme_id, cohort_id, group_id",
+        "order": "lifecycle_status, programme_status, full_name, id",
+        "note": "Includes onboarding, withdrawn, on-break, completed, blank, missing and inconsistent lifecycle/programme states.",
     },
 }
 

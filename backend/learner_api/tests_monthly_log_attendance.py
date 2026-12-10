@@ -31,7 +31,10 @@ class MonthlyLogAttendanceTests(SimpleTestCase):
             INSERT INTO curriculum.modules VALUES ('M1','Synthetic module'),('M2','Second module');
             CREATE TABLE curriculum.live_session_occurrences (
                 id text,live_session_id text,session_number integer,scheduled_start text,scheduled_end text,status text);
-            CREATE TABLE curriculum.components (id text,settings_json text,module_catalogue_id text,type text);
+            CREATE TABLE curriculum.components (
+                id text,settings_json text,module_catalogue_id text,type text,
+                status text DEFAULT 'active'
+            );
             CREATE TABLE Learner.learners (id integer,aptem_id integer);
             INSERT INTO Learner.learners VALUES (70,7001),(80,8001);
             CREATE TABLE Learner.source_lms_attendance (source_key text,aptem_id integer,learner_id integer);
@@ -44,7 +47,6 @@ class MonthlyLogAttendanceTests(SimpleTestCase):
                 id integer,learner_id integer,report_month text,signature_data text,review_confirmed boolean,signed_at text);
             CREATE TABLE Learner.learner_monthly_targets(learner_id bigint,report_month text,month_status text);
             CREATE TABLE Learner.manual_month_finalization_events (id integer,learner_id integer,report_month text,event_type text);
-            CREATE TABLE Learner.monthly_audit_signoffs (learner_id text,report_month text,review_confirmed boolean);
             CREATE TABLE Audit.monthly_audit_signoffs (learner_id text,report_month text,review_confirmed boolean);
         ''')
         self.reader = self.enterContext(patch.object(attendance, 'query', side_effect=self.read))
@@ -90,7 +92,10 @@ class MonthlyLogAttendanceTests(SimpleTestCase):
     def allocation(self, *, payload=None, session_ref='', settings=None, owner=70, seconds=3600,
                    deleted=None, accepted=True, basis=None):
         component = f'C{self.db.execute("SELECT count(*) FROM curriculum.components").fetchone()[0]}'
-        self.db.execute('INSERT INTO curriculum.components VALUES (?,?,?,?)', [component, json.dumps(settings or {}), 'M1', 'live_session'])
+        self.db.execute(
+            'INSERT INTO curriculum.components (id,settings_json,module_catalogue_id,type) VALUES (?,?,?,?)',
+            [component, json.dumps(settings or {}), 'M1', 'live_session'],
+        )
         self.db.execute('''INSERT INTO Learner.learner_progress_entries
             (source_payload,time_tracking_session_ref,module_ref,component_ref,learner_id,actual_seconds,deleted_at,accepted,actual_basis)
             VALUES (?,?,?,?,?,?,?,?,?)''', [json.dumps(payload or {}), session_ref, 'M1', component,

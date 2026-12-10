@@ -4,12 +4,18 @@ from collections import defaultdict
 from django.db import connections
 
 from learner_api import attendance_lectures as canonical
-from learner_api.attendance import fetch_kbc_attendance_rows_bulk, fetch_verified_teams_attendance_rows
+from learner_api.attendance import fetch_kbc_attendance_rows_bulk
 from learner_api.student_activity_access import student_activity_available
 from learner_api.attendance_confirmation import EVENT
-from learner_api.alternative_recovery import ALTERNATIVE_METHOD, alternative_occurrence_id
+from learner_api.alternative_recovery import (
+    ALTERNATIVE_METHOD,
+    alternative_occurrence_id,
+    completed_alternatives_by_occurrence,
+)
+from learner_api.recorded_attendance import saved_delivery_modes
 from curriculum_api.models import LiveSessionAbsence
 from .models import CoachAttendanceSourceAdjustment, CoachAbsenceReport, CoachManualAttendance
+from .bulk_register import register_rows
 
 
 def compact_recent(contract):
@@ -26,6 +32,11 @@ def group_contracts(profiles):
         return {}
     source_ids = list(sources)
     profile_ids = [profile.id for profile in profiles]
+    source_id_by_profile_id = {
+        profile.id: profile._caseload_source.id
+        for profile in profiles
+        if getattr(profile, '_caseload_source', None) is not None
+    }
     records, scheduled, confirmations, targets, completed, manuals, adjustments = (
         defaultdict(list), defaultdict(list), defaultdict(dict), defaultdict(dict),
         defaultdict(set), defaultdict(list), defaultdict(dict))
@@ -44,11 +55,25 @@ def group_contracts(profiles):
             records[source.id].append({**row, 'learner_id': source.id,
                 'learner_name': source.username or '', 'learner_email': source.email or '',
                 'source': 'kbc-attendance'})
-    emails = [source.email for source in sources.values() if source.email]
-    for row in (fetch_verified_teams_attendance_rows(learner_emails=emails) if emails else []):
-        source_id = row.get('enrolment_id')
-        if source_id in sources:
-            records[source_id].append({**row, 'learner_id': source_id, 'source': 'microsoft-teams'})
+    # The normalized learner register is the canonical bulk Teams projection.
+    # Re-reading provider reports here repeated the same identity, roster and
+    # occurrence queries once for the register and again for parallel recovery.
+    # Saved outcomes are still merged into the complete authored schedule below,
+    # so future/unmarked history remains visible.
+    saved_records = register_rows(profiles)
+    for profile in profiles:
+        source = getattr(profile, '_caseload_source', None)
+        if source is None:
+            continue
+        for row in saved_records.get(str(profile.id), []):
+            records[source.id].append({
+                **row,
+                'source': 'live-register',
+                'learner_id': source.id,
+                'enrolment_id': source.id,
+                'learner_name': source.username or '',
+                'learner_email': source.email or '',
+            })
 
     # Current schedule eligibility comes only from normalized plan ownership,
     # expanded across source IDs. The attendance predicate remains scoped to
@@ -62,8 +87,8 @@ def group_contracts(profiles):
         JOIN "Learner".learner_training_plan_modules m ON m.learner_id=l.id
     ), eligible AS (
         SELECT DISTINCT assigned.id, assigned.email, cm.module_catalogue_id
-        FROM assigned JOIN curriculum.modules cm ON cm.module_catalogue_id=assigned.module_id
-        WHERE (cm.deleted_at IS NULL OR COALESCE(cm.deleted_via_parent, '') <> '')
+        FROM assigned JOIN curriculum.modules cm ON cm.module_catalogue_id=assigned.curriculum_module_id
+        WHERE lower(btrim(coalesce(cm.status, 'active'))) NOT IN ('inactive', 'archived')
           AND coalesce(assigned.email,'')<>''
     ) '''
     native_sql = canonical.NATIVE_OCCURRENCES_SQL.replace(
@@ -83,10 +108,19 @@ def group_contracts(profiles):
             ORDER BY p.id''', [source_ids, EVENT])
         for row in canonical.dict_rows(cur):
             confirmations[row['enrolment_id']][row['lecture_id']] = row
+    occurrence_ids = {
+        str(row.get('attendance_source_occurrence_id') or row.get('occurrence_id') or row.get('session_id'))
+        for rows in scheduled.values() for row in rows
+        if row.get('attendance_source_occurrence_id') or row.get('occurrence_id') or row.get('session_id')
+    }
+    parallel_alternatives = completed_alternatives_by_occurrence(occurrence_ids)
+    recorded_modes = saved_delivery_modes(source_ids)
     for report in CoachAbsenceReport.objects.filter(
-            enrolment_id__in=source_ids, status=CoachAbsenceReport.STATUS_APPROVED,
+            learner_profile_id__in=profile_ids, status=CoachAbsenceReport.STATUS_APPROVED,
             recovery_method=ALTERNATIVE_METHOD):
-        targets[report.enrolment_id][str(report.attendance_id)] = alternative_occurrence_id(report.catchup_event_key)
+        source_id = source_id_by_profile_id.get(report.learner_profile_id)
+        if source_id is not None:
+            targets[source_id][str(report.attendance_id)] = alternative_occurrence_id(report.catchup_event_key)
     for learner_id, occurrence_id in LiveSessionAbsence.objects.filter(
             source_learner_id__in=source_ids, recovery_method='catch-up',
             recovery_status=LiveSessionAbsence.RECOVERY_COMPLETED).values_list('source_learner_id', 'occurrence_id'):
@@ -110,7 +144,14 @@ def group_contracts(profiles):
             records=list(unique.values()), preloaded={
                 'scheduled': canonical.normalize_native_occurrences(source, scheduled[source.id]),
                 'confirmations': confirmations[source.id], 'targets': targets[source.id],
-                'completed': completed[source.id], 'adjustments': adjustments[profile.id]})
+                'completed': completed[source.id], 'adjustments': adjustments[profile.id],
+                'parallel_alternatives': parallel_alternatives,
+                'parallel_evidence': records[source.id],
+                'parallel_assigned': {
+                    str(row.get('module_catalogue_id')) for row in scheduled[source.id]
+                    if row.get('module_catalogue_id')
+                },
+            }, recorded_mode=recorded_modes.get(source.id, 'live'))
         result[str(profile.id)] = canonical.attendance_read_contract(source,
             learner_profile_id=profile.id, register=register, manual_rows=manuals[profile.id], compact=True)
     return result

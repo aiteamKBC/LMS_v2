@@ -55,7 +55,10 @@ def lock():
 
 
 def component_reference(row):
-    return str(row.get('curriculum_component_ref') or '').strip() or str(row.get('component_ref') or '').strip()
+    # The curriculum FK first; the text columns only where it was never set.
+    return (str(row.get('curriculum_component_fk') or '').strip()
+            or str(row.get('curriculum_component_ref') or '').strip()
+            or str(row.get('component_ref') or '').strip())
 
 
 def allowed(account, owner, module, grants=None):
@@ -78,7 +81,7 @@ def selected_native_seconds(row):
     return seconds if seconds is not None and isfinite(seconds) and seconds >= 0 else None
 
 
-def protected_native_months(records):
+def protected_native_months(records, protected_months_for=None):
     ids = sorted({int(row['learner_id']) for row in records
                   if row.get('learner_id') is not None and row.get('actual_seconds') is None
                   and not row.get('source_system') and row.get('accepted') is True
@@ -87,8 +90,30 @@ def protected_native_months(records):
                   and row.get('submitted_at') and selected_native_seconds(row) is not None})
     if not ids:
         return {}
+    if protected_months_for is not None:
+        return protected_months_for(ids)
     from learner_api.attendance_otjh import protected_months
     return protected_months(ids, query, table)
+
+
+def protected_months_reader(learner_ids):
+    """``protected_months`` for any subset of ``learner_ids``, read once.
+
+    One learner's protected months come from that learner's rows alone, so one
+    read for every learner of the module answers each caller's subset. The
+    hour rows and the attendance register both asked, two queries each.
+    """
+    known, read = set(), {}
+
+    def protected_months_for(ids):
+        wanted = {int(value) for value in ids}
+        if not wanted <= known:
+            from learner_api.attendance_otjh import protected_months
+            missing = sorted((wanted | set(learner_ids)) - known)
+            read.update(protected_months(missing, query, table))
+            known.update(missing)
+        return {learner: months for learner, months in read.items() if learner in wanted}
+    return protected_months_for
 
 
 def recorded_hour_rows(records, *, protected=None):
@@ -193,13 +218,15 @@ def load_records(learner_ids, component_ids, module_id=None):
         return []
     learner_slots = ','.join(['%s'] * len(learner_ids))
     component_slots = ','.join(['%s'] * len(component_ids))
-    matches = [f"coalesce(nullif(trim(curriculum_component_ref),''),nullif(trim(component_ref),'')) IN ({component_slots})"] if component_ids else []
+    matches = [f"coalesce(curriculum_component_fk,nullif(trim(curriculum_component_ref),''),nullif(trim(component_ref),'')) IN ({component_slots})"] if component_ids else []
     if module_id:
-        matches.append('module_ref=%s')
+        matches.append(f'''(module_ref=%s OR (nullif(trim(module_ref),'') IS NULL AND
+            (trim(module_title)=%s OR lower(trim(module_title))=(SELECT lower(trim(title))
+             FROM {table('modules', 'curriculum')} WHERE module_catalogue_id=%s))))''')
     return query(f'''SELECT * FROM {table('learner_progress_entries')}
         WHERE learner_id IN ({learner_slots}) AND ({' OR '.join(matches)})
           AND deleted_at IS NULL AND coalesce(kind,'') <> 'activity_event'
-          ORDER BY id''', [*learner_ids, *component_ids, *([module_id] if module_id else [])])
+          ORDER BY id''', [*learner_ids, *component_ids, *([module_id] * 3 if module_id else [])])
 
 
 def earlier_progress(rows, linked_keys, *, hour_rows=None):
@@ -229,6 +256,7 @@ def enrich(payload, account):
                          | {int(row['learnerId']) for row in otjh_learners if str(row.get('learnerId')).isdigit()})
     component_ids = sorted({row['componentId'] for row in plan})
     current_components = set(component_ids)
+    protected_months_for = protected_months_reader(learner_ids)
     records = defaultdict(list)
     earlier_rows = defaultdict(list)
     loaded_records = load_records(learner_ids, component_ids, payload['identifier'])
@@ -247,7 +275,7 @@ def enrich(payload, account):
             WHERE learner_id IN ({slots}) AND module_id=%s''', [*learner_ids, payload['identifier']])}
     # The existing assignment roster is the membership authority. Ownership is
     # verified again on POST; this capability is only a UI hint.
-    owners = {str(row['id']): row for row in query(f'''SELECT id,enrolment_id,learner_type,
+    owners = {str(row['id']): row for row in query(f'''SELECT id,enrolment_id,aptem_id,learner_type,
         {owner_coach_sql('learner')} FROM {table('learners')} learner
         WHERE id IN ({','.join(['%s'] * len(learner_ids))})''', learner_ids)} if learner_ids else {}
     canonical_records = completion_records(loaded_records, owners, query, table)
@@ -261,25 +289,34 @@ def enrich(payload, account):
             completion_by_component[(learner, component_reference(record))].append(record)
         else:
             earlier_rows[learner].append(record)
-    for record in recorded_hour_rows(canonical_records, protected=protected_native_months(canonical_records)):
+    for record in recorded_hour_rows(canonical_records, protected=protected_native_months(canonical_records, protected_months_for)):
         if component_reference(record) in current_components:
             hour_rows[(str(record['learner_id']), component_reference(record))].append(record)
         else:
             earlier_hour_rows[str(record['learner_id'])].append(record)
-    from . import views
-    # The tutor's name/email are the tutor record's (the module keeps tutor_id).
-    modules = curriculum_names.attach('modules', query(f'SELECT * FROM {table("modules", "curriculum")} WHERE module_catalogue_id=%s', [payload['identifier']]))
+    from learner_api.module_hours import planned_module_sql, read_hour_records, project_module_hour_records, module_hour_summary
+    modules = curriculum_names.attach('modules', query(f'SELECT m.*, {planned_module_sql()} AS component_planned_hours FROM {table("modules", "curriculum")} m WHERE module_catalogue_id=%s', [payload['identifier']]))
     module = modules[0] if modules else {}
+    component_details = query(f'''SELECT c.id,c.type,c.settings_json,
+        coalesce(l.quiz_id,CASE WHEN c.settings_json->>'linkedQuizId' ~ '^[0-9]+$'
+            THEN (c.settings_json->>'linkedQuizId')::bigint END) AS quiz_id
+        FROM {table('components', 'curriculum')} c
+        LEFT JOIN {table('quiz_component_links', 'curriculum')} l ON l.component_id=c.id
+        WHERE c.module_catalogue_id=%s AND c.id IN ({','.join(['%s'] * len(component_ids))})''',
+        [payload['identifier'], *component_ids]) if component_ids else []
+    projected_hours = project_module_hour_records(owners.values(), read_hour_records(owners.values(), query), query)
+    summaries = {ident: module_hour_summary(projected_hours[int(ident)],
+        {'id': payload['identifier'], 'title': module.get('title')}, component_details) for ident in owners}
     attendance_components = {}
     occurrence_rows = []
     register_attendance = {}
     if any(attendance.is_attendance(row) for row in plan):
-        attendance_components = {row['id']: row for row in query(f'''SELECT id,type,settings_json
-            FROM {table('components', 'curriculum')} WHERE module_catalogue_id=%s
-            AND type IN ('live_session','live-session','attendance','lecture')''', [payload['identifier']])}
+        attendance_components = {row['id']: row for row in component_details
+                                 if row['type'] in ('live_session','live-session','attendance','lecture')}
         occurrence_rows = attendance.occurrences(query, payload['identifier'], table)
         from curriculum_api.attendance.infrastructure.module_register import read_attendance
-        register_attendance = read_attendance(plan, attendance_components, payload['identifier'], query, table, saved_rows=hour_rows)
+        register_attendance = read_attendance(plan, attendance_components, payload['identifier'], query, table, saved_rows=hour_rows,
+                                              protected_months_for=protected_months_for)
     grants = _accesses_of(account) if account else frozenset()
     for row in plan:
         key = (str(row['learnerId']), row['componentId'])
@@ -304,8 +341,6 @@ def enrich(payload, account):
     payload['moduleProgressHoursSource'] = 'Activity Log · accepted saved or learner-selected time, with verified time as fallback; module history reported separately'
     totals = defaultdict(float)
     unallocated = defaultdict(int)
-    module_totals = defaultdict(float)
-    module_unallocated = defaultdict(int)
     completion = defaultdict(lambda: {'totalActivities': 0, 'completedActivities': 0, 'inProgressActivities': 0})
     linked_keys = defaultdict(set)
     for (learner, _component), rows in hour_rows.items():
@@ -316,13 +351,6 @@ def enrich(payload, account):
         learner = str(row['learnerId'])
         totals[learner] += row['logState']['acceptedOtjh']
         unallocated[learner] += row['logState']['unallocatedAcceptedRecords']
-        attendance_credit = row.get('registerAttendance', {}).get('creditedOtjh')
-        # Presence replaces this lecture's saved allocation in this view; it
-        # is never added on top of recording/manual hours for the same lecture.
-        module_totals[learner] += (attendance_credit if attendance_credit is not None
-                                  else row['logState']['acceptedOtjh'])
-        if attendance_credit is None:
-            module_unallocated[learner] += row['logState']['unallocatedAcceptedRecords']
         counts = completion[learner]
         counts['totalActivities'] += 1
         if row['displayStatus'] == 'completed':
@@ -359,15 +387,23 @@ def enrich(payload, account):
         'source': payload['moduleProgressHoursSource'],
     }
     # Keep the original ledger summary intact for existing consumers/audits.
-    # Only the module progress view uses this attendance-aware projection.
-    module_hours = [{**row, 'achievedOtjh': module_totals[str(row['learnerId'])],
-                     'unallocatedAcceptedRecords': module_unallocated[str(row['learnerId'])]}
-                    for row in hours_rows]
+    # The module total uses the learner's canonical Input/Timer, retake and
+    # attendance rules, including accepted retained work and quiz-only saves.
+    module_hours = []
+    for row in hours_rows:
+        summary = summaries.get(str(row['learnerId']), {})
+        module_hours.append({**row, 'plannedOtjh': float(module.get('component_planned_hours') or 0),
+            'achievedOtjh': summary.get('actual', 0), 'historicalOtjh': summary.get('historical', 0),
+            'unallocatedAcceptedRecords': summary.get('unallocated', 0),
+            'historicalUnallocatedRecords': summary.get('historical_unallocated', 0)})
     payload['moduleProgressOtjh'] = {
         **payload['activityLogOtjh'], 'learners': module_hours,
         'achievedTotal': sum(row['achievedOtjh'] for row in module_hours),
+        'plannedTotal': sum(row['plannedOtjh'] for row in module_hours),
+        'historicalTotal': sum(row['historicalOtjh'] for row in module_hours),
+        'historicalUnallocatedRecords': sum(row['historicalUnallocatedRecords'] for row in module_hours),
         'unallocatedAcceptedRecords': sum(row['unallocatedAcceptedRecords'] for row in module_hours),
-        'source': 'Live attendance: 2.5 hours per lecture; otherwise accepted Activity Log time, including entered recording time',
+        'source': 'Accepted module time including retained activities; live attendance: 2.5 hours once per lecture, otherwise entered recording time',
     }
     apply_ksb_metrics(payload, canonical_records, query, table, connection)
 
@@ -480,7 +516,7 @@ def save(account, module_id, learner_id, component_id, payload):
         if not is_attendance and 'attendanceMode' in payload:
             raise ServiceError('Attendance choices apply only to a lecture activity.')
         records = query(f'''SELECT * FROM {table('learner_progress_entries')}
-            WHERE learner_id=%s AND coalesce(nullif(trim(curriculum_component_ref),''),nullif(trim(component_ref),''))=%s
+            WHERE learner_id=%s AND coalesce(curriculum_component_fk,nullif(trim(curriculum_component_ref),''),nullif(trim(component_ref),''))=%s
               AND deleted_at IS NULL AND coalesce(kind,'') <> 'activity_event' ORDER BY id{lock()}''', [learner_id, component_id])
         rows = query(f'''SELECT * FROM {table(TABLES[0], 'curriculum')}
             WHERE learner_id=%s AND module_id=%s AND component_id=%s{lock()}''', [learner_id, module_id, component_id])
@@ -538,7 +574,7 @@ def save(account, module_id, learner_id, component_id, payload):
                 # same occurrence. Staff confirmations are evidence only.
                 other_records = query(f'''SELECT id,source_payload,time_tracking_session_ref FROM {table('learner_progress_entries')}
                     WHERE learner_id=%s AND deleted_at IS NULL AND actual_seconds>0 AND accepted IS TRUE
-                    AND coalesce(nullif(trim(curriculum_component_ref),''),nullif(trim(component_ref),'')) IS DISTINCT FROM %s''', [learner_id, component_id])
+                    AND coalesce(curriculum_component_fk,nullif(trim(curriculum_component_ref),''),nullif(trim(component_ref),'')) IS DISTINCT FROM %s''', [learner_id, component_id])
                 if any(row.get('time_tracking_session_ref') == lecture['lectureId'] or
                        source_payload_metadata(row.get('source_payload')).get('original_source_ref') == lecture['sourceRef'] or
                        source_payload_metadata(row.get('source_payload')).get('staff_time_entry', {}).get('lecture_id') == lecture['lectureId']
@@ -558,7 +594,7 @@ def save(account, module_id, learner_id, component_id, payload):
             if len(durable) > 1:
                 raise ServiceError('Multiple recorded allocations require a separate Activity Log review.', 'ambiguous_activity', 409)
             overlap = query(f'''SELECT id FROM {table('learner_progress_entries')}
-                WHERE learner_id=%s AND deleted_at IS NULL AND coalesce(nullif(trim(curriculum_component_ref),''),nullif(trim(component_ref),'')) IS DISTINCT FROM %s
+                WHERE learner_id=%s AND deleted_at IS NULL AND coalesce(curriculum_component_fk,nullif(trim(curriculum_component_ref),''),nullif(trim(component_ref),'')) IS DISTINCT FROM %s
                 AND reporting_started_at < %s AND reporting_ended_at > %s LIMIT 1''', [learner_id, component_id, end, start]) if start else []
             if overlap:
                 raise ServiceError('This time overlaps another recorded activity.', 'time_overlap', 409)
@@ -574,7 +610,7 @@ def save(account, module_id, learner_id, component_id, payload):
                         reporting_started_at=%s,reporting_ended_at=%s,reporting_month=%s,
                         reporting_timestamp_label=%s,source_payload=%s,accepted=CASE WHEN %s THEN true ELSE accepted END,
                         curriculum_component_fk=%s,ssot_updated_at=CURRENT_TIMESTAMP
-                    WHERE id=%s AND learner_id=%s AND coalesce(nullif(trim(curriculum_component_ref),''),nullif(trim(component_ref),''))=%s AND deleted_at IS NULL''',
+                    WHERE id=%s AND learner_id=%s AND coalesce(curriculum_component_fk,nullif(trim(curriculum_component_ref),''),nullif(trim(component_ref),''))=%s AND deleted_at IS NULL''',
                     [seconds, start, end, month, timestamp_label, encode(source_payload), is_attendance, component['id'],
                      selected['id'], learner_id, component_id])
             else:

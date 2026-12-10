@@ -1,11 +1,12 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { showCurriculumConfirm } from '@/components/feature/CurriculumSweetAlert';
 import {
-  changeProgrammeMembership, fetchAssignedLearnerProgress, type ActivityMetric,
-  type AssignedLearner, type AssignedLearnerProgress, type LearnerTarget,
+  changeProgrammeMembership, type ActivityMetric,
+  type AssignedLearner, type LearnerTarget,
 } from '@/api/assignedLearners';
+import type { ProgressLoader } from './assignedLearnerProgressLoader';
 import { Context } from './assignedLearnerDirectory';
 import { learnerStatusLabel } from './learnerStatusLabels';
 
@@ -35,33 +36,18 @@ function Metric({ label, metric, due = false }: { label: string; metric: Activit
   </div>;
 }
 
-export function AssignedLearnerList({ target, learners, onChanged, onBusyChange }: {
-  target: LearnerTarget; learners: AssignedLearner[]; onChanged: (message: string) => void; onBusyChange: (busy: boolean) => void;
+export function AssignedLearnerList({ target, learners, progressLoader, onChanged, onBusyChange }: {
+  target: LearnerTarget; learners: AssignedLearner[]; progressLoader: ProgressLoader;
+  onChanged: (message: string) => void; onBusyChange: (busy: boolean) => void;
 }) {
   const context = useContext(Context);
-  const [progress, setProgress] = useState<Record<string, AssignedLearnerProgress>>({});
-  const [retry, setRetry] = useState(0);
+  // Progress lives in the dialog's loader, not here: a filter, search or page
+  // change re-points its queue instead of discarding finished learners.
+  useSyncExternalStore(progressLoader.subscribe, progressLoader.version);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const pending = useRef(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    setProgress({});
-    void (async () => {
-      // Bounded batches let the first rows render without waiting for the whole roster.
-      for (let offset = 0; offset < learners.length && !controller.signal.aborted; offset += 5) {
-        const batch = learners.slice(offset, offset + 5).map(learner => learner.id);
-        try {
-          const rows = await fetchAssignedLearnerProgress(target, batch, controller.signal);
-          if (!controller.signal.aborted) setProgress(previous => ({ ...previous, ...rows }));
-        } catch (reason) {
-          if (!controller.signal.aborted) setProgress(previous => ({ ...previous, ...Object.fromEntries(batch.map(id => [id,
-            { error: reason instanceof Error ? reason.message : 'Progress is unavailable. Please retry.' }])) }));
-        }
-      }
-    })();
-    return () => controller.abort();
-  }, [target, learners, retry]);
+  useEffect(() => { progressLoader.want(learners.map(learner => learner.id)); }, [progressLoader, learners]);
 
   const change = async (learner: AssignedLearner, action: 'remove' | 'restore') => {
     if (pending.current) return;
@@ -87,15 +73,15 @@ export function AssignedLearnerList({ target, learners, onChanged, onBusyChange 
       pending.current = false; setBusyId(null); onBusyChange(false);
     }
   };
-  const errors = Object.values(progress).some(row => 'error' in row);
+  const errors = progressLoader.hasErrors(learners.map(learner => learner.id));
   return <>
     {error && <p role="alert" className="mb-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
     {errors && <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
       <span>Some learner progress could not be loaded. Membership actions remain available.</span>
-      <button type="button" onClick={() => setRetry(value => value + 1)} className="shrink-0 rounded-lg border border-amber-300 px-3 py-1.5 font-bold">Retry progress</button>
+      <button type="button" onClick={() => progressLoader.retryErrors()} className="shrink-0 rounded-lg border border-amber-300 px-3 py-1.5 font-bold">Retry progress</button>
     </div>}
     <ul className="space-y-3">{learners.map(learner => {
-      const row = progress[learner.id];
+      const row = progressLoader.get(learner.id);
       const state = normalized(learner.status);
       const action = state === 'withdrawn' ? 'restore' : ['active', 'on break'].includes(state) ? 'remove' : null;
       const canChange = Boolean(action && learner.enrolmentId && learner.programme);

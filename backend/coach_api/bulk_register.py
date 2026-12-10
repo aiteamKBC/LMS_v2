@@ -13,13 +13,14 @@ from .models import CoachAbsenceReport, CoachAttendanceSourceAdjustment
 REGISTER_SQL = """
     SELECT r.learner_profile_id,r.occurrence_id,r.live_session_id,
            r.module_catalogue_id,r.attendance_status,r.updated_at,
+           r.attendance_basis,r.teams_attendance_status,
            r.attended_seconds,r.attendance_report_id,
            o.scheduled_start,o.scheduled_end,o.session_number,m.title AS module_title
     FROM curriculum.live_session_learner_attendance r
     JOIN curriculum.live_session_occurrences o
       ON o.id=r.occurrence_id AND o.live_session_id=r.live_session_id
     JOIN curriculum.live_sessions s
-      ON s.id=r.live_session_id AND s.module_catalogue_id=r.module_catalogue_id
+      ON s.id=r.live_session_id
     JOIN curriculum.modules m ON m.module_catalogue_id=r.module_catalogue_id
     WHERE r.learner_profile_id=ANY(%s)
       AND lower(btrim(s.status)) NOT IN ('cancelled','canceled','deleted','failed','superseded')
@@ -50,7 +51,7 @@ def saved_module_ids(profiles):
     return sorted({module for modules in saved_modules_by_source(profiles).values() for module in modules})
 
 
-def register_rows(profiles, *, occurrence_id=None, lock=False):
+def register_rows(profiles, *, occurrence_id=None, lock=False, include_shared_deliveries=False):
     """One scoped read; curriculum joins supply dates/titles, never attendance."""
     available = {int(profile.id): profile for profile in profiles
                  if getattr(profile, '_caseload_source', None) is not None}
@@ -58,6 +59,11 @@ def register_rows(profiles, *, occurrence_id=None, lock=False):
     if not available:
         return result
     sql, params = REGISTER_SQL, [sorted(available)]
+    # Overview reads the saved delivery's module, which may share another
+    # module's meeting. Keep the occurrence/series and learner joins exact;
+    # the persisted register row supplies delivery membership and title.
+    if not include_shared_deliveries:
+        sql += ' AND s.module_catalogue_id=r.module_catalogue_id'
     if occurrence_id is not None:
         sql += ' AND r.occurrence_id=%s'
         params.append(occurrence_id)
@@ -154,10 +160,10 @@ def selected_rows(profiles, occurrence_id, timing):
     reports = {}
     with timing.stage('absence_reports'):
         for report in CoachAbsenceReport.objects.filter(
-                enrolment_id__in=list(report_ids), attendance_id__in=list(report_ids.values())
+                learner_profile_id__in=list(report_ids), attendance_id__in=list(report_ids.values())
         ).order_by('created_at', 'id'):
-            if str(report.attendance_id) == report_ids.get(report.enrolment_id):
-                reports[report.enrolment_id] = report
+            if str(report.attendance_id) == report_ids.get(report.learner_profile_id):
+                reports[report.learner_profile_id] = report
     result = {}
     for profile in profiles:
         key = str(profile.id)

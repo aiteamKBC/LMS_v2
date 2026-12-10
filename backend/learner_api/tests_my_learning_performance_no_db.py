@@ -111,15 +111,15 @@ class CataloguePerformanceTests(SimpleTestCase):
         ledger_calls=[call for call in query.call_args_list if 'WITH canonical AS' in call.args[0]]
         self.assertEqual(len(ledger_calls),1)
         # Keep the ledger's one-read budget and check the added attendance reads separately.
-        for table, expected in (
-            ('learner_monthly_signatures', [9]),
-            ('SELECT learner_id,report_month FROM "Learner".learner_monthly_targets', [9, 9, 9]),
-            ('live_session_learner_attendance', [9]),
+        for table in (
+            'learner_monthly_signatures',
+            'SELECT learner_id,report_month FROM "Learner".learner_monthly_targets',
+            'live_session_learner_attendance',
         ):
             calls=[call for call in query.call_args_list if table in call.args[0]]
             self.assertEqual(len(calls),1)
-            self.assertEqual(calls[0].args[1],expected)
-        self.assertEqual(query.call_count,4)
+            self.assertEqual(calls[0].args[1],[9, 9, 9, 9, 9])
+        self.assertEqual(query.call_count,2)
         sql,params=ledger_calls[0].args
         self.assertEqual(params,[9])
         self.assertNotIn('learner_progress_ksbs',sql)
@@ -138,7 +138,7 @@ class CataloguePerformanceTests(SimpleTestCase):
         module_row=('M1','Module','https://assets.example.test/cover.png',date(2026,1,1),date(2026,12,31),
             'Tutor','P','Programme','C','G',12,2,'mba-legacy','00050',None,None,None,None,None)
         def execute(sql,params):
-            if 'FROM curriculum.weeks w' in sql:
+            if sql.lstrip().startswith('SELECT w.id'):
                 cur.description=[(key,) for key in ('id','module_catalogue_id','week_number','title','display_order')]
                 cur.fetchall.return_value=[('W1','M1',1,'Week 1',1),('W0','M1',0,'Introduction',0)]
             else:

@@ -782,10 +782,12 @@ def alternative_recovery_events_for_learner(learner_id):
 
     events = []
     reports = CoachAbsenceReport.objects.filter(
-        enrolment_id=learner_id,
+        learner_profile_id=learner_id,
         status=CoachAbsenceReport.STATUS_APPROVED,
         recovery_method=ALTERNATIVE_METHOD,
-    )
+    ).only(
+        "id", "catchup_event_key", "session_title", "session_date",
+    ).order_by("-session_date", "id")
     for report in reports:
         target = alternative_target_details(report.catchup_event_key, include_join_url=True)
         if not target:
@@ -1574,6 +1576,7 @@ def _annotate_linked_catchups(events):
     linked = dict(
         CoachAbsenceReport.objects.filter(catchup_event_key__in=keys)
         .exclude(status=CoachAbsenceReport.STATUS_DECLINED)
+        .order_by()
         .values_list("catchup_event_key", "id")
     )
     for event in events:
@@ -1624,9 +1627,17 @@ def _catchup_time_error(owner_email, scheduled_date, scheduled_time, duration_mi
     return _error("Your coach is not available at that time. Choose one of the available times.", 409)
 
 
-def _coach_session_time_error(owner_email, scheduled_date, scheduled_time, duration_minutes, *, record=None):
+def _coach_session_time_error(owner_email, scheduled_date, scheduled_time, duration_minutes, *, record=None, session_type=""):
     """Require verified Outlook working time and LMS availability for direct bookings."""
+    from coach_api.booking_hours import validate_coach_session_start
     from .coach_availability import AvailabilityUnavailable, coach_session_slot_is_free
+    try:
+        validate_coach_session_start(
+            getattr(record, 'event_type', None) or session_type,
+            scheduled_date, scheduled_time, duration_minutes, existing=record,
+        )
+    except ValueError as exc:
+        return _error(str(exc), 400)
     try:
         if coach_session_slot_is_free(owner_email, scheduled_date, scheduled_time,
                                       duration_minutes, record=record):
@@ -1655,9 +1666,8 @@ def learner_calendar(request, kind, pk):
         return _error("Learner not found.", 404)
 
     try:
-        # The Active_users mirror carries the source row's id (see
-        # active_users.sync_active_user), and coach events store that mirror's
-        # id + email — so the mirror email is the authoritative one here.
+        # Coach events store the canonical learner profile id and email, so
+        # the normalized profile email is authoritative for event ownership.
         mirror = _calendar_profile(learner, pk)
     except DatabaseError as exc:
         logger.exception("learner_calendar: mirror lookup failed")
@@ -1681,7 +1691,8 @@ def learner_calendar(request, kind, pk):
 
     try:
         events = coaching_events_for_learner(learner, mirror, include_unlinked_bookings=True)
-        events.extend(alternative_recovery_events_for_learner(pk))
+        if mirror is not None:
+            events.extend(alternative_recovery_events_for_learner(mirror.id))
 
         # Live curriculum sessions belong to the learner's explicit module
         # assignment, not to a possibly stale profile group label. Fall back to
@@ -1776,7 +1787,13 @@ def onboarding_review_idempotency_parts(kind, pk, session_type, cancelled_count)
 # session is administration, not a claim about the learner's own work.
 @learner_self_or_staff(kwarg="pk")
 def learner_calendar_book(request, kind, pk):
+    return book_calendar_session(request, kind, pk)
+
+
+def book_calendar_session(request, kind, pk, *, payload=None):
     """Book a session with the learner's assigned coach.
+
+    The caller must authorize the learner and permitted meeting type first.
 
         POST /learner_api/calendar/<kind>/<pk>/book/
         {"sessionType": "catch-up" | "student-support",
@@ -1786,7 +1803,7 @@ def learner_calendar_book(request, kind, pk):
     Mirrors coach_api.views.coach_timetable_schedule_event: same
     coach_calendar_event row shape, same event-key format, same Microsoft
     Graph Teams sync (meeting created on the coach's calendar, learner as
-    attendee). The coach comes from the Active_users mirror's coach_email.
+    attendee). The coach comes from the canonical profile's coach_email.
     """
     # Imported here (not module level) to keep the heavyweight coach views
     # module out of learner_api's import path until a booking actually happens.
@@ -1823,10 +1840,11 @@ def learner_calendar_book(request, kind, pk):
     if learner is None:
         return _error("Learner not found.", 404)
 
-    try:
-        payload = json.loads(request.body or b"{}")
-    except json.JSONDecodeError:
-        return _error("Invalid JSON body.", 400)
+    if payload is None:
+        try:
+            payload = json.loads(request.body or b"{}")
+        except json.JSONDecodeError:
+            return _error("Invalid JSON body.", 400)
 
     session_type = _s(payload.get("sessionType"))
     is_onboarding_review = session_type in ONBOARDING_REVIEW_TYPES
@@ -2430,7 +2448,8 @@ def learner_calendar_book(request, kind, pk):
             )
 
         if session_type in DIRECT_COACH_BOOKING_TYPES:
-            busy_error = _coach_session_time_error(owner_email, scheduled_date, scheduled_time, duration_minutes)
+            busy_error = _coach_session_time_error(owner_email, scheduled_date, scheduled_time, duration_minutes,
+                                                  session_type=session_type)
             if busy_error:
                 return busy_error
 

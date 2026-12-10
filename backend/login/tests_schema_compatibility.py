@@ -8,8 +8,12 @@ from django.db import DatabaseError
 from django.db import models as django_models
 from django.test import RequestFactory, SimpleTestCase
 
-from learner_api.models import CommercialUser, EnrolmentUser, LearnerProfile
+from learner_api.models import (
+    CommercialUser, EnrolmentUser, LearnerProfile, PlacementCohort,
+    PlacementGroup, PlacementProgramme,
+)
 from learner_api import models as learner_models
+from learner_api import placement_links
 
 from . import identity, views
 from .learner_enrolment import existing_learner_record
@@ -83,21 +87,32 @@ class LoginSchemaCompatibilityTests(SimpleTestCase):
         self.audit.assert_not_called()
 
     def test_login_and_me_project_programme_from_real_model_without_requiring_a_link(self):
-        with patch.object(learner_models, 'connections') as connections:
-            cursor = connections.__getitem__.return_value.cursor.return_value.__enter__.return_value
-            for kind in ('commercial', 'apprenticeship'):
-                for placement, expected in ((('Current Programme', None, None), 'Current Programme'),
-                                             (None, None)):
-                    with self.subTest(kind=kind, linked=placement is not None):
-                        cursor.fetchone.return_value = placement
-                        record = EnrolmentUser(pk=42, learner_type=kind)
-                        with patch.object(identity, 'fetch_subject', return_value=record):
-                            response = self.login()
-                            self.assertEqual(response.status_code, 200)
-                            user = json.loads(response.content)['user']
-                            self.assertEqual(user['programme'], expected)
-                            self.assertEqual(user['subjectId'], 42)
-                            self.assertEqual(json.loads(self.me().content)['user'], user)
+        for kind in ('commercial', 'apprenticeship'):
+            for linked, expected in ((True, 'Current Programme'), (False, None)):
+                with self.subTest(kind=kind, linked=linked):
+                    record = EnrolmentUser(pk=42, learner_type=kind)
+                    record.__dict__[placement_links.CACHE] = (
+                        self._placement_profile() if linked else None
+                    )
+                    with patch.object(identity, 'fetch_subject', return_value=record):
+                        response = self.login()
+                        self.assertEqual(response.status_code, 200)
+                        user = json.loads(response.content)['user']
+                        self.assertEqual(user['programme'], expected)
+                        self.assertEqual(user['subjectId'], 42)
+                        self.assertEqual(json.loads(self.me().content)['user'], user)
+
+    @staticmethod
+    def _placement_profile(*, name='Current Programme', cohort='Current Cohort',
+                           group='Current Group', enrolment_id=42, pk=900):
+        return LearnerProfile(
+            pk=pk, enrolment_id=enrolment_id,
+            programme_record=PlacementProgramme(programme_id='P', name=name),
+            cohort_record=PlacementCohort(cohort_id='C', cohort_name=cohort, programme_id='P'),
+            group_record=PlacementGroup(
+                group_id='G', group_name=group, programme_id='P', cohort_id='C',
+            ),
+        )
 
     def test_invalid_password_remains_401_and_never_issues_session(self):
         self.password.return_value = False
@@ -109,6 +124,13 @@ class LoginSchemaCompatibilityTests(SimpleTestCase):
 
     def test_unknown_account_remains_generic_401(self):
         self.lookup.return_value = None
+        response = self.login()
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(json.loads(response.content)['error'], views.GENERIC_LOGIN_ERROR)
+        self.issue.assert_not_called()
+
+    def test_account_without_owner_cannot_issue_a_session(self):
+        identity.fetch_subject.return_value = None
         response = self.login()
         self.assertEqual(response.status_code, 401)
         self.assertEqual(json.loads(response.content)['error'], views.GENERIC_LOGIN_ERROR)
@@ -206,11 +228,16 @@ class LoginSchemaCompatibilityTests(SimpleTestCase):
 
 class IdentityModelCompatibilityTests(SimpleTestCase):
     def setUp(self):
-        self.connection = MagicMock()
-        self.cursor = self.connection.cursor.return_value.__enter__.return_value
-        self.cursor.fetchone.return_value = ('Current Programme', 'Current Cohort', 'Current Group')
-        self.connections = self.enterContext(patch.object(learner_models, 'connections'))
-        self.connections.__getitem__.return_value = self.connection
+        self.manager = self.enterContext(patch.object(placement_links.LearnerProfile, 'objects'))
+        self.query = self.manager.using.return_value.select_related.return_value.only.return_value
+        self.query.get.return_value = self._profile()
+
+    @staticmethod
+    def _profile(*, name='Current Programme', cohort='Current Cohort',
+                 group='Current Group', enrolment_id=42, pk=900):
+        return LoginSchemaCompatibilityTests._placement_profile(
+            name=name, cohort=cohort, group=group, enrolment_id=enrolment_id, pk=pk,
+        )
 
     def test_touched_models_pass_non_database_django_checks(self):
         for model in (EnrolmentUser, LearnerProfile):
@@ -235,7 +262,7 @@ class IdentityModelCompatibilityTests(SimpleTestCase):
                 for column in deleted:
                     self.assertNotIn(f'."{column}"', sql)
                 self.assertFalse(model._meta.managed)
-        self.connection.cursor.assert_not_called()
+        self.manager.using.assert_not_called()
 
     def test_all_four_dates_map_to_distinct_lowercase_date_columns(self):
         names = ('start_date', 'end_date', 'learner_start_date', 'learner_end_date')
@@ -258,56 +285,60 @@ class IdentityModelCompatibilityTests(SimpleTestCase):
         self.assertTrue(EnrolmentUser._meta.get_field('cohort_id').null)
         group = EnrolmentUser._meta.get_field('group_id')
         self.assertEqual(group.column, 'group_id')
-        self.assertEqual(group.max_length, 128)
+        self.assertEqual(group.target_field.max_length, 128)
         self.assertTrue(group.null)
 
     def test_enrolment_labels_use_enrolment_fk_not_learner_pk_and_one_query(self):
         record = EnrolmentUser(pk=42, programme_id='stale-enrolment-programme')
         self.assertEqual((record.programme, record.cohort, record.group),
                          ('Current Programme', 'Current Cohort', 'Current Group'))
-        self.cursor.execute.assert_called_once()
-        sql, params = self.cursor.execute.call_args.args
-        self.assertIn('WHERE l.enrolment_id = %s', sql)
-        self.assertEqual(params, [42])
-        for table, key in (('programmes', 'programme_id'), ('cohorts', 'cohort_id'), ('groups', 'group_id')):
-            self.assertIn(f'LEFT JOIN curriculum.{table}', sql)
-            self.assertIn(f'l.{key}', sql)
-        self.assertNotIn('Created_users', sql)
-        self.assertNotIn('stale-enrolment-programme', sql)
+        self.query.get.assert_called_once_with(enrolment_id=42)
+        self.manager.using.return_value.select_related.assert_called_once_with(
+            *placement_links.RELATIONS,
+        )
 
     def test_profile_labels_use_profile_pk_even_when_enrolment_id_differs(self):
         record = LearnerProfile(pk=900, enrolment_id=42)
+        record.programme_record = PlacementProgramme(programme_id='P', name='Current Programme')
+        record.cohort_record = PlacementCohort(
+            cohort_id='C', cohort_name='Current Cohort', programme_id='P',
+        )
+        record.group_record = PlacementGroup(
+            group_id='G', group_name='Current Group', programme_id='P', cohort_id='C',
+        )
         self.assertEqual((record.programme, record.cohort, record.group_name, record.group),
                          ('Current Programme', 'Current Cohort', 'Current Group', 'Current Group'))
-        self.cursor.execute.assert_called_once()
-        sql, params = self.cursor.execute.call_args.args
-        self.assertIn('WHERE l.id = %s', sql)
-        self.assertEqual(params, [900])
+        self.manager.using.assert_not_called()
 
     def test_no_link_preserves_nullable_enrolment_labels_without_fabricating_placement(self):
-        self.cursor.fetchone.return_value = None
+        self.query.get.side_effect = LearnerProfile.DoesNotExist
         record = EnrolmentUser(pk=42, programme_id='enrolment-only-programme')
         self.assertEqual((record.programme, record.cohort, record.group), (None, None, None))
-        self.cursor.execute.assert_called_once()
+        self.query.get.assert_called_once_with(enrolment_id=42)
 
     def test_optional_links_and_unsaved_records_do_not_invent_names(self):
-        self.cursor.fetchone.return_value = ('Programme', None, None)
-        record = LearnerProfile(pk=900, enrolment_id=None)
+        record = LearnerProfile(
+            pk=900, enrolment_id=None,
+            programme_record=PlacementProgramme(programme_id='P', name='Programme'),
+        )
         self.assertEqual((record.programme, record.cohort, record.group_name), ('Programme', '', ''))
-        self.connection.cursor.reset_mock()
+        self.query.get.side_effect = LearnerProfile.DoesNotExist
         self.assertEqual(EnrolmentUser().programme, None)
         self.assertEqual(LearnerProfile().group_name, '')
-        self.connection.cursor.assert_not_called()
+        self.query.get.assert_not_called()
 
     def test_placement_cache_is_scoped_to_instance_and_uses_loaded_database_alias(self):
         first, second = EnrolmentUser(pk=42), EnrolmentUser(pk=43)
         first._state.db = 'enrolment'
-        self.cursor.fetchone.side_effect = [('Programme A', None, None), ('Programme B', None, None)]
+        self.query.get.side_effect = [
+            self._profile(name='Programme A', cohort=None, group=None, enrolment_id=42),
+            self._profile(name='Programme B', cohort=None, group=None, enrolment_id=43),
+        ]
         self.assertEqual(first.programme, 'Programme A')
         self.assertEqual(second.programme, 'Programme B')
         self.assertEqual(first.programme, 'Programme A')
-        self.assertEqual(self.cursor.execute.call_count, 2)
-        self.connections.__getitem__.assert_called_with('enrolment')
+        self.assertEqual(self.query.get.call_count, 2)
+        self.manager.using.assert_any_call('enrolment')
 
     def test_compatibility_labels_are_read_only_and_do_not_silently_drop_writes(self):
         for record, names in ((EnrolmentUser(pk=42), ('programme', 'cohort', 'group')),
@@ -316,10 +347,10 @@ class IdentityModelCompatibilityTests(SimpleTestCase):
                 with self.subTest(model=type(record).__name__, field=name):
                     with self.assertRaises(AttributeError):
                         setattr(record, name, 'unapproved placement write')
-        self.connection.cursor.assert_not_called()
+        self.manager.using.assert_not_called()
 
     def test_placement_database_errors_propagate_instead_of_fabricating_empty_success(self):
-        self.cursor.execute.side_effect = DatabaseError('unavailable')
+        self.query.get.side_effect = DatabaseError('unavailable')
         with self.assertRaises(DatabaseError):
             _ = EnrolmentUser(pk=42).programme
 
@@ -349,6 +380,7 @@ class IdentityModelCompatibilityTests(SimpleTestCase):
         for kind in ('commercial', 'apprenticeship'):
             with self.subTest(kind=kind), patch('old_otjh.service.enabled', return_value=False):
                 record = EnrolmentUser(pk=42, learner_type=kind)
+                record.__dict__[placement_links.CACHE] = self._profile()
                 user = identity.account_payload(account, subject=record)
                 self.assertEqual(user['programme'], 'Current Programme')
                 self.assertEqual(user['subjectId'], 42)

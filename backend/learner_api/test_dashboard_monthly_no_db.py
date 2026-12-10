@@ -21,6 +21,7 @@ class MonthlyProjectionTests(SimpleTestCase):
              patch.object(monthly.canonical, 'entries_for', return_value=records or []) as entries, \
              patch.object(monthly.canonical, 'targets_for', return_value={'2026-10': 50} if targets is None else targets), \
              patch.object(monthly.canonical, 'query', return_value=[]), \
+             patch('learner_api.monthly_actuals.monthly_snapshot', return_value=None), \
              patch.object(dashboard_tabs, 'learning_projection', return_value={}), \
              patch.object(monthly, 'display_subjects', return_value=subjects), \
              patch.object(monthly.schedule, 'read_dashboard', return_value=spine) as schedule, \
@@ -296,7 +297,8 @@ class MonthlySourceReadTests(SimpleTestCase):
             [('Q1', 'W1', 'M1', 'quiz', 'Quiz', '', {}, None, 0, None, False, None, False, 1)], [], []]
         connection = MagicMock()
         connection.cursor.return_value.__enter__.return_value = cursor
-        with patch.object(learner_detail, 'connections', {'enrolment': connection}):
+        with patch.object(learner_detail, 'connections', {'enrolment': connection}), \
+             patch.object(learner_detail, 'read_sql', side_effect=lambda statement, *args: statement):
             learner_detail._resolve_from_master([], [], [], assigned_modules=[{'moduleId': 'M1'}],
                 compact=True, compact_content=True, expected_otjh=True, live_session_ids=False, strict=True)
         sql, parameters = cursor.execute.call_args_list[3].args
@@ -328,7 +330,8 @@ class MonthlySourceReadTests(SimpleTestCase):
             [('W1', 'M1', 'Week 1', 1, 0), ('W2', 'M1', 'Week 2', 2, 1)], []]
         connection = MagicMock()
         connection.cursor.return_value.__enter__.return_value = cursor
-        with patch.object(learner_detail, 'connections', {'enrolment': connection}):
+        with patch.object(learner_detail, 'connections', {'enrolment': connection}), \
+             patch.object(learner_detail, 'read_sql', side_effect=lambda statement, *args: statement):
             learner_detail._resolve_from_master([], [], [], assigned_modules=[{'moduleId': 'M1'}],
                 compact=True, compact_content=True, expected_otjh=True, live_session_ids=False, strict=True)
         sql, parameters = cursor.execute.call_args_list[2].args
@@ -442,7 +445,7 @@ class MonthlySourceReadTests(SimpleTestCase):
             result = attendance.read_workspace(source, 'commercial', monthly='2026-10')
         self.assertEqual(result, {'lectures': []})
         self.assertEqual(build.call_args.args[0], [register[0]])
-        native.assert_called_once_with(source, {'M1'}, monthly=True)
+        native.assert_called_once_with(source, {'M1'}, monthly=True, verified_module_refs=True)
         normalized.assert_called_once_with(source, teams_only=True)
         for unused in (legacy, assigned, mode, recordings):
             unused.assert_not_called()

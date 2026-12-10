@@ -577,24 +577,15 @@ class CanonicalAssignmentWriteProtectionTests(SimpleTestCase):
         endpoint = learning_plan_module.learning_plan
         while hasattr(endpoint, "__wrapped__"):
             endpoint = endpoint.__wrapped__
-        with patch.object(
-            learning_plan_module.EnrolmentUser.all_learners,
-            "get",
-            return_value=self.learner,
-        ), patch.object(
-            learning_plan_module,
-            "_canonical_free_course_assignment_ids",
-            return_value=["FREE-1"],
-        ), patch.object(
-            learning_plan_module,
-            "_all_modules",
-            side_effect=AssertionError("catalogue must not run after assignment conflict"),
-        ), patch.object(
-            learning_plan_module,
-            "sync_learning_plan_mirror",
-        ) as sync:
+        with patch.object(learning_plan_module.EnrolmentUser.all_learners, "get",
+                          return_value=self.learner), \
+                patch.object(learning_plan_module, "canonical_learning_plan",
+                          return_value=learning_plan_module._error(
+                              "Free Course assignments changed. Reload the learner and try again.", 409)) as canonical, \
+                patch.object(learning_plan_module, "sync_learning_plan_mirror") as sync:
             response = endpoint(request, pk=19)
         self.assertEqual(response.status_code, 409)
+        canonical.assert_called_once_with(request, 19)
         self.learner.save.assert_not_called()
         sync.assert_not_called()
 
@@ -610,30 +601,20 @@ class CanonicalAssignmentWriteProtectionTests(SimpleTestCase):
         endpoint = learning_plan_module.learning_plan
         while hasattr(endpoint, "__wrapped__"):
             endpoint = endpoint.__wrapped__
-        with patch.object(
-            learning_plan_module.EnrolmentUser.all_learners,
-            "get",
-            return_value=self.learner,
-        ), patch.object(
-            learning_plan_module,
-            "_canonical_free_course_assignment_ids",
-            return_value=["FREE-1"],
-        ), patch.object(learning_plan_module, "_all_modules", return_value=[]), \
-             patch.object(learning_plan_module, "_plan_entries", return_value=[]), \
-             patch.object(learning_plan_module, "learner_programme_modules", return_value=[]), \
-             patch.object(learning_plan_module, "learner_group_module_ids", return_value=[]), \
-             patch.object(learning_plan_module, "training_plan_field", return_value="training_plan"), \
-             patch.object(learning_plan_module, "sync_learning_plan_mirror") as sync, \
-             patch.object(learning_plan_module, "advance_learner"), \
-             patch.object(learning_plan_module, "_legacy_serialize", return_value={"freeCourses": []}):
+        with patch.object(learning_plan_module.EnrolmentUser.all_learners, "get",
+                          return_value=self.learner), \
+             patch.object(learning_plan_module, "canonical_learning_plan",
+                          return_value=learning_plan_module.JsonResponse({"plan": []})) as canonical, \
+             patch.object(learning_plan_module, "sync_learning_plan_mirror") as sync:
             response = endpoint(request, pk=19)
         self.assertEqual(response.status_code, 200)
-        self.learner.save.assert_called_once_with(update_fields=["training_plan"])
+        canonical.assert_called_once_with(request, 19)
+        self.learner.save.assert_not_called()
         self.assertEqual(
             self.learner.free_courses,
             [{"freeCourseId": "LEGACY", "courseName": "Legacy title"}],
         )
-        sync.assert_called_once_with(self.learner)
+        sync.assert_not_called()
 
     def test_legacy_rebuild_hook_is_removed_and_progress_is_not_touched(self):
         self.assertFalse(hasattr(active_users, "replace_free_courses"))

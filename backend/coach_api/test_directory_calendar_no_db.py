@@ -48,6 +48,8 @@ class MissingBookingTests(SimpleTestCase):
         self.assertIn((('graph_event_id', ''),), [tuple(call.kwargs.items()) for call in self.query.exclude.call_args_list])
         self.query.exclude.assert_any_call(status='cancelled')
         self.query.exclude.assert_any_call(sync_state='cancelled')
+        owner_key = self.manager.annotate.call_args.kwargs['owner_key']
+        self.assertIn('owner_coach__email', str(owner_key))
 
     def test_reconciled_and_imported_identities_do_not_duplicate_bookings(self):
         for field, value in [('eventKey', 'booking-1'), ('calendarEventKey', 'booking-1'),

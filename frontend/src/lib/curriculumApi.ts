@@ -1622,7 +1622,24 @@ export interface CurriculumSession {
  * keyed by module. Listing pages read this instead of pulling every module's
  * full week structure just to inspect a live-session component's settings.
  */
+export interface CurriculumHolidayInvitationNotice {
+  code: 'existing_holiday_invitations';
+  timeZone: string;
+  invitationCount: number;
+  invitations: Array<{
+    occurrenceId: string;
+    scheduledStart: string;
+    localDate: string;
+    weekStart: string;
+    weekEnd: string;
+    holidayLabels: string[];
+  }>;
+}
+
 export interface CurriculumTeamsMeetingSummary {
+  /** Staff-only guidance for saved invitations in the cohort's holiday weeks. */
+  holidayInvitationNotice?: CurriculumHolidayInvitationNotice;
+  holidayInvitationNoticeUnavailable?: boolean;
   meetingType?: string;
   calendarManagement?: 'external' | 'lms';
   timeZone?: string;
@@ -3578,7 +3595,7 @@ export function fetchCurriculumProgrammeLearnerKsbSummary(programmeId: string, p
   );
 }
 
-export function fetchCurriculumProgrammeLearnerRoster(programmeId: string, params: { cohort?: string; group?: string; learnerStatus?: string } = {}, signal?: AbortSignal): Promise<CurriculumProgrammeLearnerRosterResponse> {
+export function fetchCurriculumProgrammeLearnerRoster(programmeId: string, params: { cohortId?: string; groupId?: string; learnerStatus?: string } = {}, signal?: AbortSignal): Promise<CurriculumProgrammeLearnerRosterResponse> {
   return fetchCurriculumScopeLearnerRoster('programme', programmeId, params, signal);
 }
 
@@ -3627,13 +3644,14 @@ function scopePath(
 export function fetchCurriculumScopeLearnerRoster(
   scope: CurriculumLearnerScope,
   identifier: string,
-  params: { cohort?: string; group?: string; learnerStatus?: string; revalidate?: boolean } = {},
+  params: { cohortId?: string; groupId?: string; learnerStatus?: string; revalidate?: boolean } = {},
   signal?: AbortSignal,
   options: { timeoutMs?: number; compact?: boolean } = {},
 ): Promise<CurriculumScopeLearnerRosterResponse> {
   const query = new URLSearchParams();
-  if (params.cohort) query.set('cohort', params.cohort);
-  if (params.group) query.set('group', params.group);
+  // Placement ids, never names: cohort and group names repeat.
+  if (params.cohortId) query.set('cohortId', params.cohortId);
+  if (params.groupId) query.set('groupId', params.groupId);
   if (params.learnerStatus) query.set('learnerStatus', params.learnerStatus);
   if (options.compact) query.set('compact', 'true');
   return fetchJson<CurriculumScopeLearnerRosterResponse>(
@@ -3652,13 +3670,24 @@ export function fetchCurriculumScopeLearnerRoster(
 export function fetchCurriculumScopeLearnerKsbImpact(
   scope: CurriculumLearnerScope,
   identifier: string,
-  params: { sourceType?: string; sourceId?: string; learnerStatus?: string; moduleProgress?: boolean; view?: 'summary' } = {},
+  params: {
+    sourceType?: string; sourceId?: string; learnerStatus?: string; moduleProgress?: boolean;
+    /** 'achievement': the Achievement KSBs panel's read -- the same figures without the
+     *  per-row progress lists, coverage and activity fields it never reads (268 MB -> 60 MB on PCP-L6). */
+    view?: 'summary' | 'achievement';
+    /** Build the read for this one learner only (profile id). Scope roll-ups then describe just them. */
+    learnerId?: string;
+    /** Same, by enrolment id; takes precedence over learnerId, matching the progress page's resolution. */
+    enrolmentId?: string;
+  } = {},
   signal?: AbortSignal,
 ): Promise<CurriculumScopeLearnerKsbImpactResponse> {
   const query = new URLSearchParams();
   if (params.sourceType) query.set('source_type', params.sourceType);
   if (params.sourceId) query.set('source_id', params.sourceId);
   if (params.learnerStatus) query.set('learnerStatus', params.learnerStatus);
+  if (params.enrolmentId) query.set('enrolmentId', params.enrolmentId);
+  else if (params.learnerId) query.set('learnerId', params.learnerId);
   if (params.moduleProgress) query.set('moduleProgress', '1');
   if (params.view) query.set('view', params.view);
   return fetchJson<CurriculumScopeLearnerKsbImpactResponse>(
@@ -3970,8 +3999,15 @@ export function fetchCurriculumTeamsMeetingSummaries(
   // against the module's stored session plan, and they are the bulk of the payload.
   if (options.occurrenceDates) query.set('occurrence_dates', '1');
   const suffix = query.toString() ? `?${query.toString()}` : '';
+  const path = `/curriculum/teams-meetings/summary/${suffix}`;
+  if (options.occurrenceDates) {
+    // This response contains role-specific staff guidance. Do not retain it
+    // or share an in-flight response across an account change on this device.
+    return fetchJsonUncached<CurriculumCollection<CurriculumTeamsMeetingSummary>>(path,
+      { signal, skipCache: true }).then(payload => payload.results);
+  }
   return fetchCollection<CurriculumTeamsMeetingSummary>(
-    `/curriculum/teams-meetings/summary/${suffix}`,
+    path,
     { signal, skipCache: options.skipCache, revalidate: options.revalidate },
   );
 }
@@ -4112,9 +4148,11 @@ export function fetchCurriculumOverview(signal?: AbortSignal, options: { compact
 // is a large share of the document. `omitWeekComponents` sends every module's
 // `weekStructure` as an outline -- weeks without components, flagged
 // `weekStructureOutline` -- for a caller that reads week titles and order only.
+// `omitHolidayCalendar` leaves out every module's `holidayCalendar` (the full
+// holiday list, repeated per module), for a caller that never shows holidays.
 // Parameters are sent in camelCase; the server still accepts the old snake_case
 // spellings.
-export function fetchCurriculumProgrammeDetail(id: string, signal?: AbortSignal, options: { visibility?: 'all' | 'operational'; deferStats?: boolean; omitComponents?: boolean; omitTree?: boolean; omitWeekComponents?: boolean; skipCache?: boolean; revalidate?: boolean; timeoutMs?: number } = {}): Promise<CurriculumProgrammeDetail> {
+export function fetchCurriculumProgrammeDetail(id: string, signal?: AbortSignal, options: { visibility?: 'all' | 'operational'; deferStats?: boolean; omitComponents?: boolean; omitTree?: boolean; omitWeekComponents?: boolean; omitHolidayCalendar?: boolean; skipCache?: boolean; revalidate?: boolean; timeoutMs?: number } = {}): Promise<CurriculumProgrammeDetail> {
   const query = new URLSearchParams();
   if (options.visibility === 'all') query.set('visibility', 'all');
   if (options.deferStats) query.set('deferStats', '1');
@@ -4122,6 +4160,7 @@ export function fetchCurriculumProgrammeDetail(id: string, signal?: AbortSignal,
     options.omitComponents ? 'components' : '',
     options.omitTree ? 'tree' : '',
     options.omitWeekComponents ? 'weekComponents' : '',
+    options.omitHolidayCalendar ? 'holidayCalendar' : '',
   ].filter(Boolean);
   if (omit.length) query.set('omit', omit.join(','));
   const suffix = query.toString() ? `?${query.toString()}` : '';

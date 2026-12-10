@@ -25,7 +25,7 @@ describe('completion reminders client', () => {
     await expect(loadCompletionNotifications(account)).rejects.toThrow('could not be loaded');
   });
   it('coalesces reads and keeps accounts separate without polling or document requests', async () => {
-    vi.mocked(coachFetch).mockImplementation(async () => response({ items: [item] }));
+    vi.mocked(coachFetch).mockImplementation(async () => response({ items: [item], available: true, message: '' }));
     await Promise.all([loadCompletionNotifications(account), loadCompletionNotifications(account)]);
     await loadCompletionNotifications(account);
     expect(coachFetch).toHaveBeenCalledTimes(1);
@@ -34,12 +34,18 @@ describe('completion reminders client', () => {
     await loadCompletionNotifications(account, true); expect(coachFetch).toHaveBeenCalledTimes(3);
   });
   it('invalidates only after successful read/dismiss mutation', async () => {
-    vi.mocked(coachFetch).mockImplementation(async (_url, init) => response(init?.method === 'POST' ? { updated: 1 } : { items: [item] }));
+    vi.mocked(coachFetch).mockImplementation(async (_url, init) => response(init?.method === 'POST' ? { updated: 1 } : { items: [item], available: true, message: '' }));
     await loadCompletionNotifications(account);
     await updateCompletionNotifications(account, [1], 'read');
     await loadCompletionNotifications(account);
     expect(coachFetch).toHaveBeenCalledTimes(3);
     expect(vi.mocked(coachFetch).mock.calls[1][1]?.body).toBe(JSON.stringify({ ids: [1], action: 'read' }));
+  });
+  it('returns the stable unavailable contract without treating it as a transport failure', async () => {
+    vi.mocked(coachFetch).mockResolvedValue(response({ items: [], available: false,
+      message: 'Completion reminders are temporarily unavailable.' }));
+    await expect(loadCompletionNotifications(account)).resolves.toEqual({ items: [], available: false,
+      message: 'Completion reminders are temporarily unavailable.' });
   });
   it('rejects malformed data, external targets and permission failures without caching success', async () => {
     for (const body of [null, { items: [{ ...item, link: 'https://other.invalid' }] }, { items: [{ ...item, reminderId: '1' }] }]) {

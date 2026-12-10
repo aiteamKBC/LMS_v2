@@ -6,6 +6,10 @@ on:
       - '.github/ci/deploy.sh'
       - '.github/ci/calendar_*.py'
       - '.github/ci/test_calendar_*.py'
+      - '.github/ci/deployment_freshness.py'
+      - '.github/ci/test_deployment_freshness.py'
+      - '.github/ci/tutor_video_release.py'
+      - '.github/ci/test_tutor_video_release.py'
       - '.github/workflows/deploy-aws.yml'
       - '.github/workflows/calendar-deployment-checks.yml'
   workflow_call:
@@ -19,7 +23,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Test out-of-order deployment protection without GitHub or AWS
+        run: python3 -m unittest discover -s .github/ci -p 'test_deployment_freshness.py' -v
       - name: Test candidate, migration and rollback ordering without AWS
         run: python3 -m unittest discover -s .github/ci -p 'test_calendar_*.py' -v
       - name: Check deployment shell syntax
         run: bash -n .github/ci/deploy.sh
+      - name: Test Tutors processor release isolation without AWS
+        run: python3 -m unittest discover -s .github/ci -p 'test_tutor_video_release.py' -v

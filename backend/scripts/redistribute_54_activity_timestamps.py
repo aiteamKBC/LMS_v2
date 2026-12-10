@@ -2,8 +2,9 @@
 
 This is a one-off, auditable maintenance script.  It changes only SSOT
 reporting timestamps/segments and adds reviewed Old-LMS rows which are not
-already represented.  Old Schema, Aptem mirrors, Attendance rows, Journal
-rows, and application/schema code are read-only inputs.
+already represented. Old Schema, Aptem evidence sources, Attendance rows,
+Journal rows, and application/schema code are read-only inputs. The canonical
+learner record supplies the eligibility period.
 
 The default command is read-only.  Apply is gated by the generated plan
 fingerprint and database name.  Attendance is never moved; date-only
@@ -140,7 +141,7 @@ def kind_rank(kind: str) -> int:
 def load_state(conn) -> dict[str, Any]:
     with conn.cursor() as cur:
         owners = cur.execute('SELECT id,enrolment_id,programme_id,aptem_id,full_name FROM "Learner".learners WHERE aptem_id=ANY(%s)', [base.ROSTER]).fetchall()
-        periods = cur.execute('SELECT "ID"::bigint AS aptem_id,"Start-Date" AS start_date,"End-Date" AS end_date FROM "Learner"."Aptem_users" WHERE "ID"=ANY(%s)', [base.ROSTER]).fetchall()
+        periods = cur.execute('SELECT aptem_id,learner_start_date AS start_date,learner_end_date AS end_date FROM "Learner".learners WHERE aptem_id=ANY(%s)', [base.ROSTER]).fetchall()
         entries = cur.execute('''SELECT p.*,l.aptem_id AS owner_aptem_id FROM "Learner".learner_progress_entries p
             JOIN "Learner".learners l ON l.id=p.learner_id
             WHERE l.aptem_id=ANY(%s) AND p.accepted IS TRUE AND p.deleted_at IS NULL AND COALESCE(p.actual_seconds,0)>0''', [base.ROSTER]).fetchall()

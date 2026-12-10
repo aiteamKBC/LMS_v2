@@ -20,7 +20,7 @@ from unittest.mock import MagicMock, patch
 from django.test import Client
 from .tests_support.transaction_cases import CoachTransactionTestCase
 
-from learner_api.models import StaffUser
+from learner_api.models import LearnerProfile, PlacementCoach, StaffUser
 from login.identity import ensure_account
 from login.models import LoginAccount, LoginSession
 from login.sessions import COOKIE_NAME, issue_session
@@ -87,20 +87,20 @@ class CoachAuthorizationSecurityTests(CoachTransactionTestCase):
     databases = {"default", "enrolment"}
 
     def setUp(self):
+        # This suite verifies the real authentication gate, which generic Django
+        # tests disable by default for older unauthenticated app fixtures.
+        self.enterContext(patch.dict('os.environ', {'API_REQUIRE_AUTH': '1'}))
         from django.core.cache import cache
-        from .models import CoachDashboardSnapshot
         cache.clear()
-        CoachDashboardSnapshot.objects.filter(owner_email__in=['coach-a@example.com', 'coach-b@example.com']).delete()
         from read_models.models import ReadModel
         ReadModel.objects.filter(model_key='coach.dashboard', scope_type='coach',
                                  scope_id__in=['coach-a@example.com', 'coach-b@example.com']).delete()
         self.client = Client(SERVER_NAME="localhost")
         self._accounts: list[LoginAccount] = []
         self._staff: list[StaffUser] = []
+        self._coaches: list[PlacementCoach] = []
 
     def tearDown(self):
-        from .models import CoachDashboardSnapshot
-        CoachDashboardSnapshot.objects.filter(owner_email__in=['coach-a@example.com', 'coach-b@example.com']).delete()
         from read_models.models import ReadModel
         ReadModel.objects.filter(model_key='coach.dashboard', scope_type='coach',
                                  scope_id__in=['coach-a@example.com', 'coach-b@example.com']).delete()
@@ -112,6 +112,9 @@ class CoachAuthorizationSecurityTests(CoachTransactionTestCase):
         staff_ids = [staff.id for staff in self._staff]
         if staff_ids:
             StaffUser.objects.filter(id__in=staff_ids).delete()
+        coach_ids = [coach.pk for coach in self._coaches]
+        if coach_ids:
+            PlacementCoach.objects.filter(pk__in=coach_ids).delete()
         super().tearDown()
 
     def _make_staff_account(self, *, email: str, access: str) -> LoginAccount:
@@ -126,6 +129,12 @@ class CoachAuthorizationSecurityTests(CoachTransactionTestCase):
         account, _ = ensure_account("staff", staff.id, subject=staff)
         self._staff.append(staff)
         self._accounts.append(account)
+        if access == "coach":
+            coach = PlacementCoach.objects.create(
+                id=f"security-coach-{uuid.uuid4()}", name=staff.username or "Coach",
+                email=email, status="active",
+            )
+            self._coaches.append(coach)
         return account
 
     def _make_non_staff_account(self, *, role: str) -> LoginAccount:
@@ -418,11 +427,21 @@ class CoachAuthorizationSecurityTests(CoachTransactionTestCase):
         self._authenticate(
             self._make_staff_account(email="coach-a@example.com", access="coach")
         )
+        owner = PlacementCoach.objects.create(
+            id=f"security-coach-{uuid.uuid4()}", name="Coach B",
+            email="coach-b@example.com", status="active",
+        )
+        self.addCleanup(PlacementCoach.objects.filter(pk=owner.pk).delete)
+        learner = LearnerProfile.objects.create(
+            full_name="Learner B", email=f"security-{uuid.uuid4()}@example.invalid",
+            lifecycle_status="active", learner_type="apprenticeship",
+            coach_id=owner.pk,
+        )
+        self.addCleanup(LearnerProfile.objects.filter(pk=learner.pk).delete)
         report = CoachAbsenceReport.objects.create(
             attendance_id=5001,
-            owner_email="coach-b@example.com",
-            owner_name="Coach B",
-            enrolment_id=202,
+            coach_id=owner.pk,
+            learner_profile_id=learner.pk,
             learner_name="Learner B",
             learner_email="learner-b@example.com",
             session_title="Session",

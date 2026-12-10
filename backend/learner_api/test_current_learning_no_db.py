@@ -283,7 +283,8 @@ class CurrentLearningTests(unittest.TestCase):
     def test_dashboard_refresh_reads_new_saved_completion_and_time(self, _planned):
         scope = self.scope
         load('canonical_learning.py', scope, {'metrics', 'metrics_from_records',
-            'recorded_seconds', 'allocations', 'completion_reporting_instant', 'counts_as_completed', 'point_ratio'})
+            'is_free_course_record', 'main_programme_records', 'recorded_seconds', 'allocations',
+            'completion_reporting_instant', 'counts_as_completed', 'point_ratio'})
         scope['number'] = lambda value: float(value or 0)
         owner = {'id': 1, 'enrolment_id': 123}
         scope['require_profile'] = lambda _: owner
@@ -303,7 +304,8 @@ class CurrentLearningTests(unittest.TestCase):
     def test_quiz_only_completion_does_not_credit_unapproved_hours(self, _planned):
         scope = self.scope
         load('canonical_learning.py', scope, {'metrics', 'metrics_from_records',
-            'recorded_seconds', 'allocations', 'completion_reporting_instant', 'counts_as_completed', 'point_ratio'})
+            'is_free_course_record', 'main_programme_records', 'recorded_seconds', 'allocations',
+            'completion_reporting_instant', 'counts_as_completed', 'point_ratio'})
         scope['number'] = lambda value: float(value or 0)
         owner = {'id': 1, 'enrolment_id': 123}
         scope['require_profile'] = lambda _: owner

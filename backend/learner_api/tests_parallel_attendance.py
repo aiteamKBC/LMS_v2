@@ -167,65 +167,66 @@ class ParallelAttendanceTests(SimpleTestCase):
 
 
 class CompletedDeliveryMatchingTests(SimpleTestCase):
+    def _run_bulk_lookup(self, recovery, original_rows, cohort_rows, reader, now):
+        cursor = MagicMock()
+        datasets = iter((original_rows, cohort_rows))
+
+        def execute(_sql, _params):
+            rows = next(datasets)
+            cursor.description = [(key,) for key in rows[0]]
+            cursor.fetchall.return_value = [tuple(row.values()) for row in rows]
+
+        cursor.execute.side_effect = execute
+        connection = MagicMock()
+        connection.cursor.return_value.__enter__.return_value = cursor
+        with patch.object(recovery, 'connections') as connections:
+            connections.__getitem__.return_value = connection
+            return reader(['O1'], at=now)
+
     def test_equivalent_delivery_finds_future_occurrence_without_claiming_attendance(self):
         from . import alternative_recovery as recovery
         now = datetime(2026, 10, 20, 12, tzinfo=timezone.utc)
-        own = SimpleNamespace(module_catalogue_id='M1', title='Business', group_id='G1', programme_id='P1', cohort_id='C1', is_programme_deleted=False)
-        other = SimpleNamespace(module_catalogue_id='M2', title='Business copy', group_id='G2', programme_id='P1', cohort_id='C1', group_name='Group 2', cohort_name='Cohort', is_programme_deleted=False)
-        first = SimpleNamespace(id='S1', module_catalogue_id='M1', module_title='Business', status='active')
-        second = SimpleNamespace(id='S2', module_catalogue_id='M2', module_title='Business', status='active')
-        original = SimpleNamespace(id='O1', live_session_id='S1', session_number=1, status='active')
-        target = SimpleNamespace(id='O2', live_session_id='S2', session_number=1, status='active', scheduled_start=now + timedelta(days=1), scheduled_end=now + timedelta(days=1, hours=1))
-        candidates, modules, sessions, occurrences = (MagicMock() for _ in range(4))
-        candidates.order_by.return_value = [target]
-        modules.filter.return_value.order_by.return_value = [own]
-        modules.filter.return_value.exclude.return_value = [own, other]
-        sessions.filter.side_effect = [[first], [first, second]]
-        occurrences.filter.side_effect = [[original], candidates]
-        with patch.object(recovery.LiveSessionOccurrence.objects, 'using', return_value=occurrences), \
-             patch.object(recovery.LiveSession.objects, 'using', return_value=sessions), \
-             patch.object(recovery.ModuleAuthoringModule.objects, 'using', return_value=modules):
-            result = recovery.equivalent_alternatives_by_occurrence(['O1'], at=now)
+        original_rows = [dict(occurrence_id='O1', live_session_id='S1', session_number=1,
+            scheduled_start=now-timedelta(days=1), scheduled_end=now, occurrence_status='active',
+            module_catalogue_id='M1', module_title='Business', session_status='active', title='Business',
+            programme_id='P1', cohort_id='C1', group_id='G1', group_name='Group 1', cohort_name='Cohort')]
+        cohort_rows = [dict(module_catalogue_id=mid, title=title, programme_id='P1', cohort_id='C1',
+            group_id=group, group_name=label, cohort_name='Cohort', live_session_id=session,
+            module_title='Business', session_status='active', occurrence_id=occurrence,
+            session_number=1, scheduled_start=start, scheduled_end=start+timedelta(hours=1),
+            occurrence_status='active')
+            for mid,title,group,label,session,occurrence,start in (
+                ('M1','Business','G1','Group 1','S1',None,now),
+                ('M2','Business copy','G2','Group 2','S2','O2',now+timedelta(days=1)),
+            )]
+        result = self._run_bulk_lookup(
+            recovery, original_rows, cohort_rows,
+            recovery.equivalent_alternatives_by_occurrence, now,
+        )
         self.assertEqual([(row['id'], row['moduleCatalogueId'], row['groupId']) for row in result['O1']], [('O2', 'M2', 'G2')])
-        candidates.filter.assert_not_called()
 
     def test_matches_completed_same_number_within_programme_and_cohort(self):
         from . import alternative_recovery as recovery
         now = datetime(2026, 10, 20, 12, tzinfo=timezone.utc)
-        original_module = SimpleNamespace(
-            module_catalogue_id='M1', title='Business', group_id='G1',
-            programme_id='P1', cohort_id='C1', is_programme_deleted=False,
+        original_rows = [dict(occurrence_id='O1', live_session_id='S1', session_number=1,
+            scheduled_start=now-timedelta(days=5), scheduled_end=now-timedelta(days=5, hours=-1),
+            occurrence_status='active', module_catalogue_id='M1', module_title='Business',
+            session_status='active', title='Business', programme_id='P1', cohort_id='C1',
+            group_id='G1', group_name='Group 1', cohort_name='Cohort')]
+        cohort_rows = [dict(module_catalogue_id=mid, title=title, programme_id='P1', cohort_id='C1',
+            group_id=group, group_name=label, cohort_name='Cohort', live_session_id=session,
+            module_title='Business', session_status='active', occurrence_id=occurrence,
+            session_number=number, scheduled_start=now-timedelta(days=4),
+            scheduled_end=now-timedelta(days=4, hours=-1), occurrence_status=status)
+            for mid,title,group,label,session,occurrence,number,status in (
+                ('M1','Business','G1','Group 1','S1',None,1,'active'),
+                ('M2','Business copy','G2','Group 2','S2','O2',1,'active'),
+                ('M2','Business copy','G2','Group 2','S2','O3',2,'active'),
+                ('M2','Business copy','G2','Group 2','S2','O4',1,'cancelled'),
+            )]
+        result = self._run_bulk_lookup(
+            recovery, original_rows, cohort_rows,
+            recovery.completed_alternatives_by_occurrence, now,
         )
-        other_module = SimpleNamespace(
-            module_catalogue_id='M2', title='Business copy', group_id='G2',
-            programme_id='P1', cohort_id='C1', _group_display_name='Group 2', _cohort_display_name='Cohort',
-            is_programme_deleted=False,
-        )
-        first = SimpleNamespace(id='S1', module_catalogue_id='M1', module_title='Business', status='active')
-        second = SimpleNamespace(id='S2', module_catalogue_id='M2', module_title='Business', status='active')
-        original = SimpleNamespace(id='O1', live_session_id='S1', session_number=1, status='active')
-        target = SimpleNamespace(id='O2', live_session_id='S2', session_number=1, status='active',
-                                 scheduled_start=now-timedelta(days=4), scheduled_end=now-timedelta(days=4, hours=-1))
-        wrong_number = SimpleNamespace(**{**vars(target), 'id': 'O3', 'session_number': 2})
-        cancelled = SimpleNamespace(**{**vars(target), 'id': 'O4', 'status': 'cancelled'})
-        candidates = MagicMock()
-        candidates.filter.return_value.order_by.return_value = [target, wrong_number, cancelled]
-        modules = MagicMock()
-        modules.only.return_value.annotate.return_value = modules
-        modules.filter.return_value.order_by.return_value = [original_module]
-        modules.filter.return_value.exclude.return_value = [original_module, other_module]
-        sessions = MagicMock()
-        sessions.filter.side_effect = [[first], [first, second]]
-        occurrences = MagicMock()
-        occurrences.filter.side_effect = [[original], candidates]
-        with patch.object(recovery.LiveSessionOccurrence.objects, 'using', return_value=occurrences), \
-             patch.object(recovery.LiveSession.objects, 'using', return_value=sessions), \
-             patch.object(recovery.ModuleAuthoringModule.objects, 'using', return_value=modules):
-            result = recovery.completed_alternatives_by_occurrence(['O1'], at=now)
         self.assertEqual([row['id'] for row in result['O1']], ['O2'])
         self.assertEqual(result['O1'][0]['moduleCatalogueId'], 'M2')
-        candidates.filter.assert_called_once_with(scheduled_end__lte=now)
-        self.assertIn(
-            {'programme_id': 'P1', 'cohort_id': 'C1'},
-            [call.kwargs for call in modules.filter.call_args_list],
-        )

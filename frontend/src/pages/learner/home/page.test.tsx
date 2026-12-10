@@ -16,7 +16,6 @@ const state = vi.hoisted(() => ({ profileError: '', name: 'Alex Morgan', role: '
 const featureFlags = vi.hoisted(() => ({ fullFeedback: true, lectureFeedback: true }));
 const progressState = vi.hoisted(() => ({ error: '' }));
 vi.mock('@/lib/featureFlags', () => ({
-  CHAT_ENABLED: false,
   get LEARNER_FEEDBACK_ENABLED() { return featureFlags.fullFeedback; },
   get LEARNER_POST_LECTURE_FEEDBACK_ENABLED() { return featureFlags.lectureFeedback; },
 }));

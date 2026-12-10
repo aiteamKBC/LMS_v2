@@ -117,6 +117,36 @@ describe('compact My Learning route', () => {
     expect(urls().every(url => url.includes('/certificates/') || url.includes('/free-courses/'))).toBe(true);
     expect(urls().filter(url => url.includes('/courses/FC-1/'))).toHaveLength(1);
   });
+
+  it.each(['commercial', 'apprenticeship'] as const)('loads the quizzes tab without the full learner summary (%s)', async kind => {
+    vi.mocked(fetch).mockImplementation(async input => {
+      const url = String(input);
+      if (!url.endsWith('/7/?content=quiz-list')) throw new Error(`Unexpected API request: ${url}`);
+      return reply({ id: '7', name: 'Synthetic learner', programme: 'Programme', cohort: '',
+        components: [{ componentId: 'Q1', module: 'Module', week: 'Week 1', component: 'Knowledge quiz',
+          isQuiz: true, quizMeta: { quizId: 21, questions: 5 } }],
+        quizAttempts: [{ quizId: 21, componentId: 'Q1', passed: true, grade: null, startedAt: '', submittedAt: '' }] });
+    });
+    route(`/learner/my-learning/${kind}/7?tab=quizzes`);
+    expect(await screen.findByText('Knowledge quiz')).toBeVisible();
+    const row = screen.getByText('Knowledge quiz').closest('tr')!;
+    expect(within(row).getByText('Completed')).toBeVisible();
+    expect(within(row).queryByText('0%')).not.toBeInTheDocument();
+    expect(urls()).toEqual([expect.stringContaining(`/learner-detail/${kind}/7/?content=quiz-list`)]);
+  });
+
+  it('retries a failed quiz list only after the learner clicks Retry', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(reply({ error: 'Quiz service unavailable' }));
+    route('/learner/my-learning/commercial/7?tab=quizzes');
+    expect(await screen.findByText('Could not load your quizzes. Please try again.')).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    vi.mocked(fetch).mockResolvedValueOnce(reply({ id: '7', name: 'Learner', programme: '', cohort: '', components: [], quizAttempts: [] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('No quizzes linked yet')).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(urls().every(url => url.includes('content=quiz-list'))).toBe(true);
+  });
+
   it.each(['commercial', 'apprenticeship'] as const)('keeps an existing certificate accessible below a newly published threshold (%s)', async kind => {
     const catalogue = makeCatalogue(kind);
     vi.mocked(fetch).mockImplementation(async input => String(input).includes('/certificates/')
@@ -169,6 +199,32 @@ describe('compact My Learning route', () => {
     expect(screen.getByText(/Staff preview is read-only/)).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Mark as complete' })).not.toBeInTheDocument();
     expect(urls().some(url => url.includes('/modules/'))).toBe(false);
+  });
+
+  it.each(['commercial', 'apprenticeship'] as const)('uses the imported learner target for hours while preserving native hours (%s)', async kind => {
+    const catalogue = makeCatalogue(kind);
+    catalogue.modules[1].plannedHours = 80;
+    catalogue.modules[1].planModule = { start_date: null, end_date: null, tutor_name: '', total_otjh: 160.4 };
+    vi.mocked(fetch).mockImplementation(async input => String(input).includes('/certificates/')
+      ? reply({ template: null, csrfToken: '' }) : reply(catalogue));
+    route(`/learner/my-learning/${kind}/7`);
+    await screen.findByRole('heading', { name: 'Old' });
+    expect(screen.getByRole('progressbar', { name: 'Old hours progress' })).toHaveAttribute('aria-valuenow', '2.5');
+    expect(screen.getByRole('progressbar', { name: 'One hours progress' })).toHaveAttribute('aria-valuenow', '10');
+  });
+
+  it.each(['commercial', 'apprenticeship'] as const)('keeps an unknown weekly target unavailable instead of substituting component hours (%s)', async kind => {
+    const catalogue = makeCatalogue(kind);
+    catalogue.modules[1].plannedHours = null;
+    catalogue.modules[1].planModule = { start_date: null, end_date: null, tutor_name: '', total_otjh: 160.4 };
+    vi.mocked(fetch).mockImplementation(async input => String(input).includes('/certificates/')
+      ? reply({ template: null, csrfToken: '' }) : reply(catalogue));
+    route(`/learner/my-learning/${kind}/7`);
+    const card = within((await screen.findByRole('heading', { name: 'Old' })).closest('article')!);
+    expect(card.getByRole('progressbar', { name: 'Old hours progress' })).not.toHaveAttribute('aria-valuenow');
+    expect(card.getByText('Planned Unavailable')).toBeVisible();
+    expect(card.getByText('Completed 2h')).toBeVisible();
+    expect(screen.getByRole('progressbar', { name: 'One hours progress' })).toHaveAttribute('aria-valuenow', '10');
   });
 
   it.each(['commercial', 'apprenticeship'] as const)('shows each course KSB percentage from the catalogue (%s)', async kind => {

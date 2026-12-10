@@ -18,7 +18,7 @@ function mount(path = '/learner/home', strict = false) {
       <Route path="/learner/home" element={<p>Personalised student home</p>} />
       <Route path="/learner/my-learning" element={<p>Learning content</p>} />
       <Route path="/old-otjh/months" element={<div>Complete monthly document<Link to="/learner/home">Cancel and return</Link></div>} />
-      <Route path="/messages" element={<p>Contact the support team</p>} />
+      <Route path="/learner/support" element={<p>Contact the support team</p>} />
     </Routes></LearnerEntryGate>
   </MemoryRouter></QueryClientProvider>;
   return render(strict ? <StrictMode>{content}</StrictMode> : content);

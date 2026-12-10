@@ -11,7 +11,9 @@ from .attendance_assignments import assigned_module_ids
 from .teams_attendance import fetch_verified_teams_attendance_rows
 
 
-def apply_parallel_attendance(rows, source, *, records=(), alternatives=None, evidence=None, now=None):
+def apply_parallel_attendance(
+        rows, source, *, records=(), alternatives=None, evidence=None,
+        assigned=None, now=None):
     now = now or timezone.now()
     email = str(getattr(source, 'email', '') or '').strip().casefold()
     candidates = [
@@ -31,10 +33,13 @@ def apply_parallel_attendance(rows, source, *, records=(), alternatives=None, ev
     # Selected-session projections do not carry the rest of the learner's
     # schedule. Check assignment as well so a second required delivery cannot
     # be reused as recovery just because it is outside that selected view.
-    assigned = set(map(str, assigned_module_ids(source))) if any(
-        item.get('moduleCatalogueId')
-        for original in originals for item in alternatives.get(original, [])
-    ) else set()
+    if assigned is None:
+        assigned = set(map(str, assigned_module_ids(source))) if any(
+            item.get('moduleCatalogueId')
+            for original in originals for item in alternatives.get(original, [])
+        ) else set()
+    else:
+        assigned = set(map(str, assigned))
     owners = defaultdict(set)
     explanations = {}
     scheduled_ids = {str(row.get('occurrence_id') or row['session_id'])

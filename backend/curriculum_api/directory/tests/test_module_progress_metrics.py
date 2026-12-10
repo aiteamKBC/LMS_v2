@@ -118,6 +118,8 @@ class ModuleProgressMetricsTests(SimpleTestCase):
         records = [self.record(ident) for ident in range(1, 1001)]
         metrics.apply_ksb_metrics(self.payload, records, read, lambda name: name, SimpleNamespace(vendor='postgresql'))
         sql, params = read.call_args.args
-        self.assertIn('k.progress_id = ANY(%s)', sql)
+        # The entries are scoped first by id, then their official links staged.
+        self.assertIn('WHERE p.id = ANY(%s)', sql)
+        self.assertIn('official as materialized', sql)
         self.assertEqual(len(params), 1)
         self.assertEqual(len(params[0]), 1000)

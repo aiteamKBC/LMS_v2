@@ -329,6 +329,9 @@ def result_rows(series, *, session_number=None, email=None, identity=False, modu
     for artifact in artifacts:
         if email is not None and artifact['id'] in hidden:
             continue
+        from .session_attachment_policy import public_metadata, recording_only_access
+        if artifact['artifact_type'] == 'attachment' and recording_only_access(series):
+            continue  # A cross-module recording link grants only recording/transcript access.
         bunny_value = artifact_metadata(artifact).get('lmsBunnyRecording')
         bunny = bunny_value if isinstance(bunny_value, dict) else {}
         uses_bunny = bool(bunny) or recording_uses_bunny(by_occurrence.get(artifact['occurrence_id'], {}), artifact)
@@ -336,6 +339,7 @@ def result_rows(series, *, session_number=None, email=None, identity=False, modu
             'id': artifact['id'], 'type': artifact['artifact_type'], 'createdAt': artifact['created_datetime'],
             'state': (bunny.get('state') or 'pending') if uses_bunny else (artifact['archive_status'] or 'pending'),
             'text': artifact['transcript_text'],
+            **(public_metadata(artifact) if artifact['artifact_type'] == 'attachment' else {}),
             **({'playbackProvider': 'bunny'} if uses_bunny else {}),
             'hiddenFromLearners': artifact['id'] in hidden,
             'endsAt': instant(artifact.get('end_datetime')),
@@ -393,13 +397,18 @@ def result_rows(series, *, session_number=None, email=None, identity=False, modu
             for (kind, value), rule in visible_rules.items():
                 sources = [row for row in attendance_by_id[item['id']]
                            if (identity_key(row) if kind != 'record' else record_key(row)) == (kind, value)]
+                source_ids = {str(row['id']) for row in sources}
+                resolved_emails = {str(row.get('email') or '').strip().casefold()
+                                   for row in reviewed_records if str(row['id']) in source_ids
+                                   and not row.get('identityReviewRequired')}
+                resolved_email = next(iter(resolved_emails)) if len(resolved_emails) == 1 else rule['canonical_email']
                 linked_identities.append({
                     'identityKind': kind, 'identityValue': value, 'revision': rule.get('revision', 0),
                     'name': rule.get('display_name') or (attendance_display_name(sources[0]) if sources else value),
                     'aliasEmail': value if kind == 'email' else '',
                     'sourceRecordIds': [str(row['id']) for row in sources],
                     'learnerProfileId': rule['learner_profile_id'],
-                    'learnerName': (learner_by_email.get(rule['canonical_email']) or {}).get('learner_name') or rule['canonical_email'],
+                    'learnerName': (learner_by_email.get(resolved_email) or {}).get('learner_name') or rule['canonical_email'],
                     'scope': 'session' if kind == 'record' else 'module',
                     'automatic': bool(rule.get('automatic')),
                 })
@@ -425,8 +434,13 @@ def result_rows(series, *, session_number=None, email=None, identity=False, modu
                     finalOutcome=status,
                 )
         runs = session_runs(item, attendance_by_id[item['id']])
+        # A saved link may point at an email no longer on this module's roster.
+        # Classify using the reviewed identity, but present the original Teams
+        # identity for correction. A mapped email is not source-report evidence.
         unmatched_records = [] if email is not None else [
-            row for row in reviewed_records
+            {**source, 'identityReviewRequired': row.get('identityReviewRequired', False),
+             'identityAmbiguous': row.get('identityAmbiguous', False)}
+            for source, row in zip(attendance_by_id[item['id']], reviewed_records)
             if (str(row.get('email') or '').strip().casefold() not in expected or row.get('identityReviewRequired'))
             and (str(row.get('email') or '').strip().casefold() in expected or not attendance_bot(row))
             and (str(row.get('email') or '').strip().casefold() not in known_emails
@@ -875,7 +889,8 @@ def admin_session(request, series_id, session_number):
         except DatabaseError as error:
             if not archive_schema_missing(error):
                 raise
-        return JsonResponse({'sessions': sessions, 'job': job})
+        from .session_attachment_policy import settings_payload
+        return JsonResponse({'sessions': sessions, 'job': job, 'attachmentSettings': settings_payload()})
     except DatabaseError:
         return unavailable()
 
@@ -1149,6 +1164,13 @@ def stored_content(request, series_id, artifact_id, *, learner_view=False):
     if not rows or state != 'ready':
         return JsonResponse({'error': 'This file is still being saved. Please try again later.'}, status=409)
     row = rows[0]
+    if row['artifact_type'] == 'attachment':
+        from .session_attachment_storage import file_response
+        try:
+            return file_response(row)
+        except Exception as error:
+            log.warning('Session attachment access unavailable (%s).', type(error).__name__)
+            return JsonResponse({'error': 'Session attachment access is temporarily unavailable.'}, status=503)
     if row['artifact_type'] == 'recording' and request.GET.get('format') == 'engagement':
         from .recording_engagement import recording_engagement
         data = recording_engagement(series_id, row, learner_view=learner_view)

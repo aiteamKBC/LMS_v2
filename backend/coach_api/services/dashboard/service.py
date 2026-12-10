@@ -94,23 +94,13 @@ class CoachDashboardService:
             refresh_otjh_rows(payload, rows, today=self.context.today)
         return payload
 
-    @staticmethod
-    def _snapshot_payload(snapshot, *, version: int) -> dict:
-        payload = dict(snapshot.payload)
-        payload["readModel"] = {
-            "version": version,
-            "refreshedAt": snapshot.refreshed_at.isoformat(),
-        }
-        return payload
-
     def refresh_metric_projection(self, previous_payload: dict) -> dict:
         """Upgrade a prior Dashboard snapshot without rebuilding unrelated domains."""
-        from coach_api import dashboard_service as compatibility
         from coach_api import views as domain
 
         payload = deepcopy(previous_payload)
         learners = payload.get("learners") or []
-        rows = domain.fetch_caseload_learner_profiles(self.context.owner_email)
+        rows = domain.fetch_caseload_dashboard_profiles(self.context.owner_email)
         rows_by_id = {int(row.id): row for row in rows}
         review_dates = saved_completed_review_dates(
             rows, owner_email=self.context.owner_email,
@@ -149,37 +139,37 @@ class CoachDashboardService:
             learner["attendanceAvailable"] = bool(learner.get("attendanceRateAvailable"))
         from .otjh import refresh_otjh_rows
         refresh_otjh_rows(payload, rows, today=self.context.today)
-        compatibility.CoachDashboardSnapshot.objects.update_or_create(
-            owner_email=self.context.owner_email,
-            defaults={"payload": payload, "schema_version": self.SCHEMA_VERSION},
-        )
+        self._put_shared(payload)
         return payload
 
     def refresh(self) -> dict:
-        from coach_api import dashboard_service as compatibility
         payload = self.build_live()
-        snapshot, _created = compatibility.CoachDashboardSnapshot.objects.update_or_create(
-            owner_email=self.context.owner_email,
-            defaults={"payload": payload, "schema_version": self.SCHEMA_VERSION},
-        )
-        shared = None
-        if getattr(settings, "READ_MODEL_DUAL_WRITE_ENABLED", False):
-            from coach_api.read_model import MODEL_KEY, SCOPE_TYPE
-            from read_models.repository import put_read_model
-            shared = put_read_model(
-                MODEL_KEY,
-                SCOPE_TYPE,
-                self.context.owner_email,
-                payload,
-                schema_version=self.SCHEMA_VERSION,
-                ttl_seconds=max(int(getattr(settings, "COACH_DASHBOARD_SNAPSHOT_MAX_AGE", 30)), 1),
-            )
+        shared = self._put_shared(payload)
+        from coach_api.dashboard_refresh import read_model_metadata
+
         response_payload = dict(payload)
-        response_payload["readModel"] = {
-            "version": self.SCHEMA_VERSION,
-            "refreshedAt": (shared.refreshed_at if shared else snapshot.refreshed_at).isoformat(),
-        }
+        response_payload["readModel"] = read_model_metadata(
+            version=self.SCHEMA_VERSION,
+            refreshed_at=shared.refreshed_at,
+            expires_at=shared.expires_at,
+        )
         return response_payload
+
+    def _put_shared(self, payload: dict):
+        from coach_api.read_model import MODEL_KEY, SCOPE_TYPE
+        from read_models.repository import put_read_model
+
+        shared = put_read_model(
+            MODEL_KEY,
+            SCOPE_TYPE,
+            self.context.owner_email,
+            payload,
+            schema_version=self.SCHEMA_VERSION,
+            ttl_seconds=max(int(getattr(settings, "COACH_DASHBOARD_SNAPSHOT_MAX_AGE", 30)), 1),
+        )
+        if shared is None:
+            raise RuntimeError("The shared Coach dashboard read model is unavailable.")
+        return shared
 
     def build_live(self) -> dict:
         # Imported lazily to avoid moving the established domain functions in
@@ -188,21 +178,19 @@ class CoachDashboardService:
         from coach_api import views as domain
 
         context = self.context
-        context.rows = domain.fetch_caseload_learner_profiles(context.owner_email)
+        context.rows = domain.fetch_caseload_dashboard_profiles(context.owner_email)
         context.learners = [
-            domain.serialize_caseload_learner(row, refresh_live_snapshots=False)
+            domain.serialize_caseload_dashboard_learner(row)
             for row in context.rows
         ]
         canonical_metrics = domain.caseload_canonical_metrics(context.rows, learner_workspace=True)
-        ksb_fallback_rows = [
-            row for row in context.rows
-            if (
-                (canonical_metrics.get(int(row.id)) or {}).get("ksb") or {}
-            ).get("status") != "ready"
-        ]
+        # The Learner canonical projection is authoritative for KSB progress.
+        # A missing canonical metric remains explicitly unavailable; running
+        # the legacy evidence join as a fallback duplicates the Learner rule
+        # and can exceed the statement timeout for a normal coach caseload.
         progress_projections = domain.caseload_dashboard_progress_projections(
             context.rows,
-            ksb_rows=ksb_fallback_rows,
+            ksb_rows=[],
         )
         audit_totals = domain.caseload_audit_hour_totals(context.rows)
         ksb_counts = domain.caseload_evidenced_ksb_counts(context.rows)
@@ -210,7 +198,7 @@ class CoachDashboardService:
 
         # Dashboard monthly risk uses the already-prefetched learner plan.  It
         # must never hydrate curriculum once per learner.
-        plans = {int(row.id): getattr(row, "training_plan", None) or [] for row in context.rows}
+        plans = {int(row.id): domain.monthly_target_training_plan(row) for row in context.rows}
         component_ids = [
             component_id
             for plan in plans.values()

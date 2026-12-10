@@ -16,7 +16,7 @@ from . import learning_plan
 from .active_users import cohort_delivery_window, mirror_learner_placement
 from .apprenticeship_agreement import _group_dates
 from .learner_detail import _apply_cohort_schedule, _cohort_schedule
-from .models import EnrolmentUser
+from .models import EnrolmentUser, LearnerProfile
 from .placement_links import placement_ids
 
 
@@ -29,8 +29,10 @@ def _cursor(connections_path, row):
 
 
 class PlacementIdsTests(SimpleTestCase):
-    def rows(self, manager, rows):
-        manager.using.return_value.filter.return_value.values_list.return_value.__getitem__.return_value = rows
+    def profile(self, manager, *, programme_id='PROG-1', cohort_id='COH-1', group_id='GRP-1'):
+        profile = SimpleNamespace(programme_id=programme_id, cohort_id=cohort_id, group_id=group_id)
+        manager.using.return_value.select_related.return_value.only.return_value.get.return_value = profile
+        return profile
 
     def test_a_profile_answers_for_itself_without_a_query(self):
         profile = SimpleNamespace(programme_id='PROG-1', cohort_id='COH-1', group_id='GRP-1')
@@ -40,34 +42,33 @@ class PlacementIdsTests(SimpleTestCase):
         manager.using.assert_not_called()
 
     def test_an_enrolment_reaches_its_profile_by_enrolment_id_only(self):
-        source = EnrolmentUser(id=7, programme='Old programme', cohort='Old cohort', group='Old group')
+        source = EnrolmentUser(id=7)
         with patch('learner_api.placement_links.LearnerProfile.objects') as manager:
-            self.rows(manager, [('PROG-1', 'COH-1', 'GRP-1')])
+            self.profile(manager)
             self.assertEqual(placement_ids(source)['cohort_id'], 'COH-1')
         manager.using.assert_called_once_with('default')
-        manager.using.return_value.filter.assert_called_once_with(enrolment_id=7)
+        manager.using.return_value.select_related.return_value.only.return_value.get.assert_called_once_with(
+            enrolment_id=7)
 
-    def test_the_answer_is_reused_until_the_placement_names_change(self):
-        source = EnrolmentUser(id=7, programme='P', cohort='C', group='G')
+    def test_the_answer_is_reused_for_the_enrolment_instance(self):
+        source = EnrolmentUser(id=7)
         with patch('learner_api.placement_links.LearnerProfile.objects') as manager:
-            self.rows(manager, [('PROG-1', 'COH-1', 'GRP-1')])
+            self.profile(manager)
             placement_ids(source)
             placement_ids(source)
             self.assertEqual(manager.using.call_count, 1)
-            source.cohort = 'Another cohort'
-            placement_ids(source)
-            self.assertEqual(manager.using.call_count, 2)
 
     def test_no_profile_and_non_text_ids_mean_no_id(self):
-        source = EnrolmentUser(id=7, programme='P', cohort='C')
+        source = EnrolmentUser(id=7)
         with patch('learner_api.placement_links.LearnerProfile.objects') as manager:
-            self.rows(manager, [])
+            manager.using.return_value.select_related.return_value.only.return_value.get.side_effect = \
+                LearnerProfile.DoesNotExist
             self.assertEqual(placement_ids(source), {'programme_id': '', 'cohort_id': '', 'group_id': ''})
-        self.assertEqual(placement_ids(MagicMock())['cohort_id'], '')
+        self.assertEqual(placement_ids(SimpleNamespace())['cohort_id'], '')
 
     def test_an_unsaved_record_is_not_looked_up(self):
         with patch('learner_api.placement_links.LearnerProfile.objects') as manager:
-            placement_ids(EnrolmentUser(programme='P', cohort='C'))
+            placement_ids(EnrolmentUser())
         manager.using.assert_not_called()
 
 
@@ -94,7 +95,7 @@ class CohortDatesByIdTests(SimpleTestCase):
                 patch('learner_api.active_users.cohort_dates',
                       return_value=(date(2026, 9, 16), date(2028, 10, 31))) as dates:
             self.assertEqual(_group_dates(learner), (date(2026, 9, 16), date(2028, 10, 31), 'cohort'))
-        dates.assert_called_once_with('P', 'Old name', 'COH-1')
+        dates.assert_called_once_with('', '', 'COH-1')
 
     def test_learner_page_schedule_reads_the_cohort_by_id(self):
         connections, cursor = _cursor('learner_api.learner_detail.connections',
@@ -111,7 +112,7 @@ class CohortDatesByIdTests(SimpleTestCase):
                    return_value={'cohort_id': 'COH-1', 'programme_id': 'PROG-1', 'group_id': ''}), \
                 patch('learner_api.learner_detail._cohort_schedule', return_value={}) as schedule:
             _apply_cohort_schedule(detail, SimpleNamespace(cohort='Old name', programme='P'))
-        schedule.assert_called_once_with('Old name', 'P', 'COH-1', programme_id='PROG-1')
+        schedule.assert_called_once_with('', '', 'COH-1', programme_id='PROG-1')
 
 
 class MirrorKeepsTheWindowTests(SimpleTestCase):
@@ -125,28 +126,24 @@ class MirrorKeepsTheWindowTests(SimpleTestCase):
             end_date=date(2028, 10, 31), gateway_review_date=date(2028, 8, 2), updated_at=None,
         )
         source = SimpleNamespace(pk=91, programme='P', cohort='Oct 2026', group='G')
-        with patch('learner_api.active_users.learner_profile_for_source', return_value=profile), \
-                patch('learner_api.active_users._resolve_linkable_programme_id', return_value='PROG-1'), \
-                patch('learner_api.active_users._linkable_placement_ids', return_value=('', '')), \
+        with patch('learner_api.placement_links.placement_profile', return_value=profile), \
                 patch('learner_api.active_users.cohort_dates',
                       return_value=(date(2026, 9, 16), date(2028, 10, 31))) as dates:
             self.assertIsNone(mirror_learner_placement(source))
-        dates.assert_called_once_with('P', 'Oct 2026', 'COH-1')
+        dates.assert_called_once_with('', '', 'COH-1')
         self.assertEqual(profile.start_date, date(2026, 9, 16))
         profile.save.assert_not_called()
 
     def test_a_cleared_cohort_reads_no_window(self):
         profile = SimpleNamespace(
-            id=248, save=Mock(), programme='P', programme_id='PROG-1', cohort='C', cohort_id='COH-1',
+            id=248, save=Mock(), programme='P', programme_id='PROG-1', cohort='', cohort_id='',
             group_name='', group_id='', start_date=None, end_date=None, gateway_review_date=None,
             updated_at=None,
         )
-        with patch('learner_api.active_users.learner_profile_for_source', return_value=profile), \
-                patch('learner_api.active_users._resolve_linkable_programme_id', return_value=''), \
-                patch('learner_api.active_users._linkable_placement_ids', return_value=('', '')), \
+        with patch('learner_api.placement_links.placement_profile', return_value=profile), \
                 patch('learner_api.active_users.cohort_dates', return_value=(None, None)) as dates:
             mirror_learner_placement(SimpleNamespace(pk=91, programme='P', cohort='', group=''))
-        dates.assert_called_once_with('P', '', '')
+        dates.assert_not_called()
 
 
 class LearningPlanByIdTests(SimpleTestCase):
@@ -163,8 +160,10 @@ class LearningPlanByIdTests(SimpleTestCase):
         self.assertEqual(rows.call_args.args[1], ['Programme', 'Programme'])
 
     def test_the_group_preset_is_read_by_group_id(self):
-        with patch.object(learning_plan, '_rows', return_value=[{'module_ids': ['M1', 'M2']}]) as rows, \
-                patch.object(learning_plan, '_manual_roster_module_ids', return_value={'M2'}):
+        with patch('learner_api.learning_plans.infrastructure.assignment_reads._rows',
+                   return_value=[{'module_ids': ['M1', 'M2']}]) as rows, \
+                patch('learner_api.learning_plans.infrastructure.assignment_reads._manual_roster_module_ids',
+                      return_value={'M2'}):
             self.assertEqual(learning_plan._group_module_ids('P', 'Old group name', group_id='GRP-1'), ['M1'])
         sql, params = rows.call_args.args
         self.assertEqual(params, ['GRP-1'])
@@ -178,13 +177,15 @@ class LearningPlanByIdTests(SimpleTestCase):
                 patch.object(learning_plan, '_group_module_ids', return_value=[]) as preset:
             learning_plan.learner_programme_modules(learner)
             learning_plan.learner_group_module_ids(learner)
-        catalogue.assert_called_once_with('Old programme', 'PROG-1')
-        preset.assert_called_once_with('Old programme', 'Old group', group_id='GRP-1')
+        catalogue.assert_called_once_with('', 'PROG-1',
+                                          owner={'start_date': None, 'programme': 'Old programme'})
+        preset.assert_called_once_with('', '', group_id='GRP-1')
 
     def test_the_request_cache_keys_a_linked_group_by_its_id(self):
         learner = SimpleNamespace(programme='P', group='G', group_id='GRP-1')
         cache = {}
-        with patch.object(learning_plan, '_group_module_ids', return_value=['M1']) as preset:
+        with patch('learner_api.learning_plans.infrastructure.assignment_reads._group_module_ids',
+                   return_value=['M1']) as preset:
             self.assertEqual(learning_plan._preset_ids_for(learner, cache), ['M1'])
             learning_plan._preset_ids_for(learner, cache)
         preset.assert_called_once_with('', '', group_id='GRP-1')

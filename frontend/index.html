@@ -3,6 +3,27 @@
   <head>
     <meta charset="UTF-8" />
     <script>
+      // Remove the emailed token before third-party styles or app code load.
+      if (location.pathname === '/unsubscribe/monthly-learner-resources') {
+        const referrer = document.createElement('meta');
+        referrer.name = 'referrer';
+        referrer.content = 'no-referrer';
+        referrer.dataset.kbcUnsubscribe = '';
+        document.head.append(referrer);
+        const robots = document.createElement('meta');
+        robots.name = 'robots';
+        robots.content = 'noindex, nofollow';
+        robots.dataset.kbcUnsubscribe = '';
+        document.head.append(robots);
+        const url = new URL(location.href);
+        const token = url.searchParams.get('token');
+        if (token !== null) {
+          url.searchParams.delete('token');
+          history.replaceState({ ...(history.state || {}), kbcMonthlyUnsubscribeToken: token }, '', url.pathname + url.search + url.hash);
+        }
+      }
+    </script>
+    <script>
       (() => {
         try {
           const params = new URLSearchParams(location.search);

@@ -124,6 +124,7 @@ class CatchupProfileIdentityTests(SimpleTestCase):
             'scheduledDate': '2099-01-05', 'scheduledTime': '10:00', 'durationMinutes': 60,
         }), content_type='application/json', HTTP_IDEMPOTENCY_KEY='synthetic-catchup')
         request.coach_email = 'coach@example.invalid'
+        request.coach_id = 'synthetic-coach'
         return unwrap(views.coach_timetable_book_event)(request)
 
     def test_new_coach_booking_links_profile_when_enrolment_id_differs(self):
@@ -133,7 +134,7 @@ class CatchupProfileIdentityTests(SimpleTestCase):
         self.assertEqual(self.booking_mocks['reserve_coach_calendar_booking'].call_args.kwargs['learner_id'], 99)
         self.assertEqual(self.report.attendance_id, _kbc_attendance_report_id('12:teams:missed'))
         self.reports.filter.assert_called_once_with(
-            pk=5, owner_email__iexact='coach@example.invalid', enrolment_id=12,
+            pk=5, owner_coach_id='synthetic-coach', learner_profile_id=99,
         )
 
     def test_existing_booking_replay_links_profile_without_reserving_another_meeting(self):

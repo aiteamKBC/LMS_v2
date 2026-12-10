@@ -646,7 +646,21 @@ class LearnerPlanWeekManager(models.Manager):
 
 class LearnerPlanComponentManager(models.Manager):
     def get_queryset(self):
-        return super().get_queryset().select_related("curriculum_component")
+        # Plan rows read only the component's id and title (component_ref /
+        # component_title). The wide text columns are left behind: a learner on
+        # a large programme has ~6.4k plan components, and settings_json alone
+        # was 21.5 MB of a 24.7 MB prefetch -- long enough to hit the 15 s
+        # statement_timeout over a remote link. Code that needs settings_json
+        # reads it with its own SQL, never through this relation.
+        return (
+            super().get_queryset()
+            .select_related("curriculum_component")
+            .defer(
+                "curriculum_component__settings_json",
+                "curriculum_component__description",
+                "curriculum_component__reflection_question",
+            )
+        )
 
 
 class LearnerProfile(models.Model):
@@ -1576,164 +1590,6 @@ class LearnerQuizChosenAnswer(models.Model):
         ordering = ("position",)
 
 
-class ActiveUser(models.Model):
-    """Unmanaged mapping of "Learner"."Active_users".
-
-    Populated automatically whenever an apprenticeship (EnrolmentUser) or
-    commercial (CommercialUser) learner's programme status is set to "Active".
-    The `id` column is GENERATED ALWAYS AS IDENTITY, so Django never supplies it
-    on insert. Lives in the case-sensitive `Learner` schema of the same Neon DB.
-    """
-
-    id = models.AutoField(primary_key=True, db_column="id")
-
-    username = models.TextField(db_column="Username ", null=True, blank=True)  # NB: trailing space
-    email = models.TextField(db_column="Email", null=True, blank=True)
-    phone_number = models.TextField(db_column="Phone_number", null=True, blank=True)
-    programme = models.TextField(db_column="Programme", null=True, blank=True)
-    programme_status = models.TextField(db_column="Programme_status", null=True, blank=True)
-    cohort = models.TextField(db_column="Cohort", null=True, blank=True)
-    group = models.TextField(db_column="Group", null=True, blank=True)
-    # Cohort delivery window, copied from curriculum."cohort_authoring_details"
-    # (matched by Programme + Cohort name — see cohort_dates in active_users.py).
-    # Refreshed on every Active mirror sync.
-    start_date = models.DateField(db_column="Start_date", null=True, blank=True)
-    end_date = models.DateField(db_column="End_date", null=True, blank=True)
-    # Maintained by a database trigger whenever End_date changes.
-    alert_notify_for_epa = models.DateField(db_column="Alert_notify_for_EPA", null=True, blank=True)
-    enter_epa = models.DateField(db_column="Enter_EPA", null=True, blank=True)
-    gateway_review_date = models.DateField(db_column="Gateway_review_date", null=True, blank=True)
-    minimum_hours = models.TextField(db_column="Minimum_hours", null=True, blank=True)
-    maximum_hours = models.TextField(db_column="Maximum_hours", null=True, blank=True)
-    # Coach contact, set per-learner on the delivery "Enrolled learners" page and
-    # stored on the mirror only. Preserved across re-syncs because sync_active_user
-    # uses UPDATE with a fixed field list that excludes these (see active_users.py);
-    # a status toggle to non-Active deletes the row, so coach data is re-entered on
-    # reactivation. Real DB columns are lowercase (unlike the rest of this table).
-    coach_name = models.TextField(db_column="coach_name", null=True, blank=True)
-    coach_email = models.TextField(db_column="coach_email", null=True, blank=True)
-    coach_rag = models.TextField(db_column="coach_rag", null=True, blank=True)
-    # Total on-the-job hours the learner has completed, summed from the reflection
-    # time on their training_plan_progress records. Stored as text (this table
-    # keeps all hour columns as text). Recomputed on every progress submit.
-    completed_hours = models.TextField(db_column="Completed_hours", null=True, blank=True)
-    # Total OTJ hours the learner's training plan plans for (sum of every
-    # component's authored expected_otjh). Written on learner-detail load.
-    planned_hours = models.TextField(db_column="planned_hours", null=True, blank=True)
-    # Cumulative planned hours up to & including the current week (the "target"
-    # the learner should have reached by now). Grows week by week.
-    target_hours = models.TextField(db_column="Target_hours", null=True, blank=True)
-    # completed - target (hours ahead[+]/behind[-] the current-week target).
-    progress_hours = models.TextField(db_column="Progress_Hours", null=True, blank=True)
-    # (completed - target) / target, as a decimal (e.g. -0.88). '' when target=0.
-    progress_variance = models.TextField(db_column="Progress_variance", null=True, blank=True)
-    # RAG status derived from progress_variance: "On track" (> -5%),
-    # "Need attention" (-15% < v <= -5%), "At risk" (v <= -15%).
-    otjh_status = models.TextField(db_column="OTJHoursStatus", null=True, blank=True)
-
-    # --- json columns (SafeJSONField: psycopg3 pre-parses json) ---
-    # Structured plan: [{moduleId, moduleTitle, weeks: [{weekId, weekTitle,
-    # components: [{componentId, componentTitle}]}]}] — same shape as
-    # CommercialUser.training_plan / EnrolmentUser.learning_plan.
-    training_plan = SafeJSONField(db_column="Training_plan", null=True, blank=True)
-    ksbs = SafeJSONField(db_column="KSBs", null=True, blank=True)
-    # Quiz attempts: [{week, attempt, grade, Score, module, passed, quizId, quizName,
-    # ksbs, feedback, reportedTime, questions, startedAt, submittedAt, timeTaken}, ...]
-    # — legacy read-only store; new attempts go to training_plan_progress.
-    weekly_quizzes = SafeJSONField(db_column="Weekly_Quizzes", null=True, blank=True)
-    # Legacy JSON mirror retained only for compatibility. Current dashboards
-    # project their feed from Learner.learner_progress_entries.
-    activity_feed = SafeJSONField(db_column="Activity_Feed", null=True, blank=True)
-    # Legacy mirror of the learner progress log. Current dashboards read from
-    # Learner.learner_progress_entries via LearnerProfile.training_plan_progress.
-    training_plan_progress = SafeJSONField(db_column="Training_plan_progress", null=True, blank=True)
-
-    class Meta:
-        managed = False
-        # Emitted by Django as "Learner"."Active_users".
-        db_table = 'Learner"."Active_users'
-
-    def __str__(self):
-        return f"{self.username or 'Unnamed'} <{self.email or 'no-email'}>"
-
-
-class UnactiveUser(models.Model):
-    """Unmanaged mapping of "Learner"."Unactive_users" — the archive for learners
-    whose programme status is NOT Active.
-
-    Same shape as ActiveUser so a learner's full row (coach, progress, hours,
-    KSBs, plan) is preserved when they leave Active, and restored when they
-    return. NB the column names differ slightly from Active_users: Username has
-    NO trailing space here, and there is an extra `status` column (the non-Active
-    status the learner was moved out under). Move logic lives in active_users.py.
-    """
-
-    id = models.AutoField(primary_key=True, db_column="id")
-
-    username = models.TextField(db_column="Username", null=True, blank=True)  # no trailing space (unlike Active_users)
-    email = models.TextField(db_column="Email", null=True, blank=True)
-    phone_number = models.TextField(db_column="Phone_number", null=True, blank=True)
-    programme = models.TextField(db_column="Programme", null=True, blank=True)
-    programme_status = models.TextField(db_column="Programme_status", null=True, blank=True)
-    cohort = models.TextField(db_column="Cohort", null=True, blank=True)
-    group = models.TextField(db_column="Group", null=True, blank=True)
-    # Cohort delivery window, mirrored from the Active_users row on archive
-    # (copied automatically by _archive_active_user's shared-field loop).
-    start_date = models.DateField(db_column="Start_date", null=True, blank=True)
-    end_date = models.DateField(db_column="End_date", null=True, blank=True)
-    # Maintained by the same database trigger as the active mirror.
-    alert_notify_for_epa = models.DateField(db_column="Alert_notify_for_EPA", null=True, blank=True)
-    enter_epa = models.DateField(db_column="Enter_EPA", null=True, blank=True)
-    gateway_review_date = models.DateField(db_column="Gateway_review_date", null=True, blank=True)
-    coach_name = models.TextField(db_column="coach_name", null=True, blank=True)
-    coach_email = models.TextField(db_column="coach_email", null=True, blank=True)
-    coach_rag = models.TextField(db_column="coach_rag", null=True, blank=True)
-    completed_hours = models.TextField(db_column="Completed_hours", null=True, blank=True)
-    # The non-Active status the learner currently holds (e.g. "Withdrawn", "On break").
-    status = models.TextField(db_column="status", null=True, blank=True)
-
-    training_plan = SafeJSONField(db_column="Training_plan", null=True, blank=True)
-    ksbs = SafeJSONField(db_column="KSBs", null=True, blank=True)
-    # Legacy archive mirror retained for compatibility; current UI reads from
-    # Learner.learner_progress_entries when a learner profile is available.
-    training_plan_progress = SafeJSONField(db_column="Training_plan_progress", null=True, blank=True)
-    # Legacy mirror retained for archive compatibility; current UI projects the
-    # feed from Learner.learner_progress_entries.
-    activity_feed = SafeJSONField(db_column="Activity_Feed", null=True, blank=True)
-
-    class Meta:
-        managed = False
-        db_table = 'Learner"."Unactive_users'
-
-    def __str__(self):
-        return f"{self.username or 'Unnamed'} <{self.email or 'no-email'}> [{self.status or '?'}]"
-
-
-class LearnerAbsence(models.Model):
-    """Stored attendance/absence summary used by the coach attendance table."""
-
-    learner_email = models.EmailField(primary_key=True, db_column="learner_email")
-    learner_profile_id = models.IntegerField(db_column="learner_id")
-    learner_id = legacy_field_alias("learner_profile_id")
-    learner_name = models.TextField(db_column="learner_name")
-    sessions = models.PositiveIntegerField(db_column="sessions", default=0)
-    present = models.PositiveIntegerField(db_column="present", default=0)
-    absent = models.PositiveIntegerField(db_column="absent", default=0)
-    late = models.PositiveIntegerField(db_column="late", default=0)
-    catchup = models.PositiveIntegerField(db_column="catchup", default=0)
-    risk = models.CharField(db_column="risk", max_length=16, blank=True)
-    last_session_date = models.DateField(db_column="last_session_date", null=True, blank=True)
-    consecutive_missed = models.PositiveIntegerField(db_column="consecutive_missed", default=0)
-    updated_at = models.DateTimeField(db_column="updated_at", auto_now=True)
-
-    class Meta:
-        managed = False
-        db_table = 'Learner"."Absence'
-
-    def __str__(self):
-        return f"{self.learner_name}: {self.present}/{self.sessions} present"
-
-
 class EnrolmentReview(models.Model):
     """One row per booked enrolment review — enrolment."Enrolment_Reviews".
 
@@ -1744,7 +1600,7 @@ class EnrolmentReview(models.Model):
 
     Kept deliberately denormalised (names stored alongside ids) because it is a
     compliance record — it must still read correctly after a learner is renamed,
-    archived to Unactive_users, or a case owner leaves and their staff row goes.
+    archived or made inactive, or a case owner leaves and their staff row goes.
 
     Written by learner_api.calendar on book/cancel; created by
     `python manage.py apply_enrolment_reviews_table`.

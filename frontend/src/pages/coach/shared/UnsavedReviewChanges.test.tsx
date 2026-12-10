@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render as testingRender, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fetchReviewInstanceForm, saveReviewInstanceAnswers, type ReviewInstanceFormDefinition } from '@/api/reviewInstances';
@@ -159,3 +160,8 @@ it.each(['Cancel', 'Close form', 'backdrop'])('protects modal exit through %s', 
   expect(await screen.findByRole('dialog', { name: 'Save your answers before leaving?' })).toBeVisible();
   expect(onClose).not.toHaveBeenCalled();
 });
+
+function render(ui: Parameters<typeof testingRender>[0]) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return testingRender(ui, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+}

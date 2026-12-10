@@ -1,7 +1,6 @@
 from django.conf import settings
 from django.db import models
 from config.legacy_identity import legacy_field_alias
-from django.db.models.functions import Lower
 from .calendar_identity import CalendarIdentityField, CalendarManager, ALIASES
 from .domain_identity import CoachOwned, IdentityText, EnrolmentIdentity
 import uuid
@@ -423,6 +422,15 @@ class MigratedReviewSignature(models.Model):
     overlay = models.ForeignKey(ImportedReviewInstance, on_delete=models.PROTECT, related_name="migrated_signatures")
     role = models.CharField(max_length=16)
     signer_account_id = models.BigIntegerField()
+    signer_account_link = models.ForeignKey(
+        "login.LoginAccount",
+        db_column="signer_account_link_id",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="+",
+        db_index=False,
+    )
     signer_name = models.CharField(max_length=255)
     signer_email = models.EmailField(max_length=255, blank=True)
     signature = models.TextField()
@@ -493,26 +501,6 @@ class CoachCalendarSequence(models.Model):
         ]
 
 
-class CoachDashboardSnapshot(models.Model):
-    """Persistent read model for the Coach Dashboard summary only.
-
-    Source tables remain authoritative.  A controlled refresh rebuilds this
-    projection; HTTP reads never recompute cross-schema learner aggregates.
-    """
-
-    owner_email = models.EmailField(max_length=255, unique=True)
-    payload = models.JSONField(default=dict)
-    schema_version = models.PositiveSmallIntegerField(default=1)
-    refreshed_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = _table_name(
-            "coach_test_dashboard_snapshots",
-            'Coach"."coach_dashboard_snapshot',
-        )
-        indexes = [
-            models.Index(fields=["-refreshed_at"], name="coach_dash_snapshot_fresh_idx"),
-        ]
 
 
 class CoachAbsenceReport(CoachOwned):
@@ -828,50 +816,3 @@ class CoachingCalendarMeeting(models.Model):
     class Meta:
         db_table = _table_name('coach_test_calendar_meeting', 'Coach"."coaching_calendar_meeting')
         indexes = [models.Index(fields=['snapshot', 'starts_at', 'ends_at'], name='coach_cal_meeting_window')]
-
-
-class CoachingCompletionSession(models.Model):
-    """Read-only Aptem projection; never marks a source review complete."""
-    key = models.CharField(max_length=64, primary_key=True)
-    component_id = models.BigIntegerField(db_index=True)
-    source_meeting_id = models.CharField(max_length=64)
-    owner_email = models.EmailField(max_length=320, db_index=True)
-    learner_name = models.CharField(max_length=255)
-    learner_email = models.EmailField(max_length=320)
-    family = models.CharField(max_length=3)
-    event_id = models.CharField(max_length=1024)
-    starts_at = models.DateTimeField()
-    ends_at = models.DateTimeField()
-    state = models.CharField(max_length=32)
-    source_status = models.CharField(max_length=64)
-    source_updated_at = models.DateTimeField()
-    checked_at = models.DateTimeField()
-    class Meta:
-        db_table = _table_name('coach_test_completion_session', 'Coach"."coaching_completion_session')
-        indexes = [models.Index(fields=['state', 'ends_at'], name='coach_completion_due'),
-            models.Index(fields=['owner_email', 'starts_at'], name='coach_completion_occurrence')]
-
-
-class CoachingCompletionDigest(models.Model):
-    owner_email = models.EmailField(max_length=320)
-    day = models.DateField()
-    state = models.CharField(max_length=16, default='sending')
-    created_at = models.DateTimeField()
-    sent_at = models.DateTimeField(null=True)
-    class Meta:
-        db_table = _table_name('coach_test_completion_digest', 'Coach"."coaching_completion_digest')
-        constraints = [models.UniqueConstraint(fields=['owner_email', 'day'], name='coach_completion_digest_once')]
-
-
-class CoachingCompletionReminder(models.Model):
-    session = models.ForeignKey(CoachingCompletionSession, on_delete=models.PROTECT, related_name='reminders')
-    stage = models.PositiveSmallIntegerField()
-    due_at = models.DateTimeField()
-    read_at = models.DateTimeField(null=True)
-    dismissed_at = models.DateTimeField(null=True)
-    cancelled_at = models.DateTimeField(null=True)
-    digest = models.ForeignKey(CoachingCompletionDigest, null=True, on_delete=models.PROTECT, related_name='reminders')
-    class Meta:
-        db_table = _table_name('coach_test_completion_reminder', 'Coach"."coaching_completion_reminder')
-        constraints = [models.UniqueConstraint(fields=['session', 'stage'], name='coach_completion_stage_once')]
-        indexes = [models.Index(fields=['cancelled_at', 'due_at'], name='coach_completion_inbox')]

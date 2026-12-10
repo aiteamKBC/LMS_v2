@@ -5,6 +5,7 @@ falling back to delivery position. Which *component* a piece of progress lands
 on is a human decision, so these cover the offer (which weeks and components
 are shown, and what is suggested) and the write (what is moved and archived).
 """
+import inspect
 import json
 from datetime import datetime, timezone as tz
 from types import SimpleNamespace
@@ -320,55 +321,17 @@ class ShiftedPlanTests(SimpleTestCase):
 
         self.assertNotIn("assignmentMode", shifted[0])
 
-    def test_save_uses_the_selected_plan_field_and_updates_only_the_shifted_mirror(self):
-        profile = SimpleNamespace(pk=248, learning_plan=None)
-        with (
-            patch("learner_api.module_shift.learner_profile_for_source", return_value=profile),
-            patch("learner_api.module_shift.LearnerProfile"),
-            patch("learner_api.module_shift.EnrolmentUser"),
-            patch("learner_api.module_shift._replace_json_plan_module", return_value=True) as json_replace,
-            patch("learner_api.module_shift._sync_legacy_titles_from_json"),
-            patch("learner_api.module_shift._replace_mirrored_module", return_value=True) as replace,
-            patch("learner_api.module_shift.sync_learning_plan_mirror") as full_mirror,
-        ):
-            field, saved_profile, mirrored = module_shift._save_shifted_plan(
-                self.learner, [self.target], "MOD-A", "MOD-B",
-            )
-
-        self.assertEqual(field, "learning_plan")
-        self.assertIs(saved_profile, profile)
-        self.assertTrue(mirrored)
-        self.assertEqual(self.learner.learning_plan, [self.target])
+    def test_legacy_json_first_shift_writer_is_removed(self):
+        self.assertFalse(hasattr(module_shift, "_save_shifted_plan"))
         self.learner.save.assert_not_called()
-        # The removed Learner.learners.learning_plan mirror is no longer a
-        # second JSON write; the enrolment plan is the single JSON source.
-        self.assertEqual(json_replace.call_count, 1)
-        replace.assert_called_once_with(profile, "MOD-A", self.target)
-        full_mirror.assert_not_called()
 
-    def test_save_respects_a_training_plan_backed_learner(self):
+    def test_canonical_save_does_not_use_the_legacy_plan_field_as_authority(self):
         self.learner.learning_plan = None
         self.learner.training_plan = [self.source]
-
-        profile = SimpleNamespace(pk=248, learning_plan=None)
-        with (
-            patch("learner_api.module_shift.learner_profile_for_source", return_value=profile),
-            patch("learner_api.module_shift.LearnerProfile"),
-            patch("learner_api.module_shift.EnrolmentUser"),
-            patch("learner_api.module_shift._replace_json_plan_module", return_value=True),
-            patch("learner_api.module_shift._sync_legacy_titles_from_json"),
-            patch("learner_api.module_shift._replace_mirrored_module", return_value=True),
-            patch("learner_api.module_shift.sync_learning_plan_mirror") as full_mirror,
-        ):
-            field, _profile, mirrored = module_shift._save_shifted_plan(
-                self.learner, [self.target], "MOD-A", "MOD-B",
-            )
-
-        self.assertEqual(field, "training_plan")
-        self.assertTrue(mirrored)
-        self.assertEqual(self.learner.training_plan, [self.target])
+        source = inspect.getsource(module_shift._save_canonical_shifted_plan)
+        self.assertIn("training_plan_snapshot", source)
+        self.assertNotIn("getattr(learner,", source)
         self.learner.save.assert_not_called()
-        full_mirror.assert_not_called()
 
 
 class MirroredModuleReconciliationTests(SimpleTestCase):
@@ -436,27 +399,33 @@ class MirroredModuleReconciliationTests(SimpleTestCase):
         ), patch.object(module_shift, 'LearnerTrainingPlanModule') as modules, \
                 patch.object(module_shift, 'LearnerTrainingPlanWeek') as week_model, \
                 patch.object(module_shift, 'LearnerTrainingPlanComponent') as component_model:
-            modules.objects.filter.return_value.__getitem__.return_value = [module_row]
+            module_manager = modules.objects.using.return_value
+            week_manager = week_model.objects.using.return_value
+            component_manager = component_model.objects.using.return_value
+            module_manager.filter.return_value.__getitem__.return_value = [module_row]
             result = module_shift._replace_mirrored_module(object(), 'MOD-A', target)
 
         self.assertTrue(result)
         self.assertEqual(module_row.curriculum_module_id, 'MOD-B')
-        module_row.save.assert_called_once_with(update_fields=['curriculum_module'])
-        self.assertEqual([row.pk for row in week_model.objects.bulk_update.call_args.args[0]], [101, 102])
+        module_row.save.assert_called_once_with(
+            using=module_shift.TRAINING_PLAN_DATABASE,
+            update_fields=['curriculum_module'],
+        )
+        self.assertEqual([row.pk for row in week_manager.bulk_update.call_args.args[0]], [101, 102])
         self.assertEqual([row.curriculum_week_id for row in weeks[:2]], ['W-B1', 'W-B2'])
-        week_model.objects.bulk_create.assert_not_called()
-        week_model.objects.filter.assert_called_once_with(pk__in=[103])
-        week_model.objects.filter.return_value.delete.assert_called_once_with()
+        week_manager.bulk_create.assert_not_called()
+        week_manager.filter.assert_called_once_with(pk__in=[103])
+        week_manager.filter.return_value.delete.assert_called_once_with()
         self.assertEqual(
-            [row.pk for row in component_model.objects.bulk_update.call_args.args[0]],
+            [row.pk for row in component_manager.bulk_update.call_args.args[0]],
             [201],
         )
         self.assertEqual(component.curriculum_component_id, 'C-B1')
         self.assertEqual(
-            component_model.objects.bulk_update.call_args.args[1],
+            component_manager.bulk_update.call_args.args[1],
             ['curriculum_component'],
         )
-        component_model.objects.bulk_create.assert_not_called()
+        component_manager.bulk_create.assert_not_called()
 
     def test_invalid_canonical_relationship_performs_no_mirror_write(self):
         from .mappers import ValidationError

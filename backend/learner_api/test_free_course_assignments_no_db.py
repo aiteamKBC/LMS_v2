@@ -159,11 +159,12 @@ class AssignmentEndpointTests(SimpleTestCase):
 
     def test_learning_plan_read_establishes_the_browser_csrf_cookie(self):
         manager = Mock()
-        manager.get.return_value = SimpleNamespace(pk=19)
+        manager.using.return_value.get.return_value = SimpleNamespace(pk=19)
         request = self.factory.get("/learner_api/learning-plan/19/")
         with patch.object(permissions, "authenticate_request", return_value=STAFF), \
              patch.object(learning_plan.EnrolmentUser, "all_learners", manager), \
-             patch.object(learning_plan, "_legacy_serialize", return_value={"freeCourses": []}):
+             patch.object(learning_plan, "_canonical_profile_for", return_value=None), \
+             patch.object(learning_plan, "_serialize", return_value={"freeCourses": []}):
             response = learning_plan.learning_plan(request, pk=19)
         self.assertEqual(response.status_code, 200)
         self.assertIn("csrftoken", response.cookies)

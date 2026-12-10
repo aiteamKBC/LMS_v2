@@ -183,9 +183,8 @@ USE_DISPOSABLE_POSTGRES_TEST = (
 # MIGRATION_MODULES and DATABASES blocks that both consult it — and fully wired
 # further down (host-inequality assertion, alias removal, hermetic env). The
 # branch is a schema clone of production where every table and the whole
-# migration graph already exist, so the test-mode migration nulling below must
-# NOT apply in this mode: nulling chat's migrations would make run-syncdb try to
-# CREATE its already-present managed table.
+# migration graph already exist, so test-mode migration changes below must not
+# apply in this mode.
 USE_SECURITY_TEST_BRANCH = (
     "test" in sys.argv
     and os.environ.get("USE_SECURITY_TEST_BRANCH", "").strip().lower()
@@ -334,17 +333,6 @@ if "test" in sys.argv:
     # directly against a stubbed feed.
     os.environ.setdefault("ENGLAND_HOLIDAY_AUTO_SYNC", "0")
 
-CHAT_DEMO_BOOTSTRAP_ENABLED = os.environ.get(
-    "CHAT_DEMO_BOOTSTRAP_ENABLED",
-    # Defaults to OFF: this bridge mints a Django session for an anonymous caller
-    # by email, so a deployment that has not deliberately opted in must resolve
-    # to disabled rather than silently enabling it. Environments that still need
-    # the demo bridge set CHAT_DEMO_BOOTSTRAP_ENABLED=true explicitly (the local
-    # .env does). Kept until the main application login is replaced by real
-    # Django auth.
-    "false",
-).lower() == "true"
-
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
 OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4.1-mini")
 EVIDENCE_AUDIT_SERVICE_URL = os.environ.get(
@@ -392,7 +380,6 @@ INSTALLED_APPS = [
     # Channels so its runserver command takes precedence in development.
     'daphne',
     'quiz_api',
-    'rest_framework',
     'channels',
     'django.contrib.admin',
     'django.contrib.auth',
@@ -409,7 +396,6 @@ INSTALLED_APPS = [
     'enrolment_api',
     'progress_reviews_api',
     'knowledge_base',
-    'chat',
     'mobile_comms',
     'integrations',
     # One shared projection table, one transactional outbox and one short-lived
@@ -435,7 +421,8 @@ MIDDLEWARE = [
     # Add ETag/Last-Modified handling so unchanged API/static responses can be
     # answered with a small 304 response instead of being downloaded again.
     'django.middleware.http.ConditionalGetMiddleware',
-    'config.cors.ChatCorsMiddleware',
+    'config.cors.ApiCorsMiddleware',
+    'content_export.middleware.ServiceRequestIsolation',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'config.performance.PerformanceTimingMiddleware',
@@ -445,6 +432,10 @@ MIDDLEWARE = [
     # Django's own AuthenticationMiddleware so both identities are available and
     # neither shadows the other while the admin still uses django.contrib.auth.
     'login.middleware.LoginSessionMiddleware',
+    # Per-account limits on the AI checks and the heaviest dashboards
+    # (improvement plan REL-6). Needs request.login_account, so it follows
+    # LoginSessionMiddleware. See config/request_throttle.py.
+    'config.request_throttle.RequestThrottleMiddleware',
     # A successful write to a learner's /learner_api/.../<kind>/<pk>/ paths
     # invalidates their cached dashboard/My Learning reads (learner_api/response_cache.py).
     'learner_api.response_cache.LearnerReadCacheMiddleware',
@@ -522,26 +513,16 @@ TEMPLATES = [
 WSGI_APPLICATION = 'config.wsgi.application'
 ASGI_APPLICATION = 'config.asgi.application'
 
-# Module Builder coordination is opt-in for a measured pilot. It does not
-# enable chat. Empty module list means all modules once explicitly enabled.
+# Module Builder coordination is opt-in for a measured pilot. Empty module list
+# means all modules once explicitly enabled.
 CURRICULUM_COLLABORATION_ENABLED = os.environ.get('CURRICULUM_COLLABORATION_ENABLED', 'false').lower() == 'true'
 CURRICULUM_COLLABORATION_MODULES = tuple(value.strip() for value in os.environ.get('CURRICULUM_COLLABORATION_MODULES', '').split(',') if value.strip())
 CURRICULUM_COLLABORATION_REDIS_URL = os.environ.get('CURRICULUM_COLLABORATION_REDIS_URL', '')
 
 
-# DRF is used by the chat API. Session authentication keeps it compatible with
-# Django's existing browser login flow; projects using another auth mechanism
-# can add it here without changing chat permissions.
-REST_FRAMEWORK = {
-    'DEFAULT_AUTHENTICATION_CLASSES': (
-        'rest_framework.authentication.SessionAuthentication',
-    ),
-}
-
-# Redis is used only as the Channels transport. Chat history and read state are
-# always persisted in PostgreSQL (or the configured Django default database).
-CHAT_REDIS_URL = (
-    os.environ.get('CHAT_REDIS_URL')
+# Redis is the Channels transport for Module Collaboration.
+CHANNEL_REDIS_URL = (
+    CURRICULUM_COLLABORATION_REDIS_URL
     or os.environ.get('REDIS_URL')
     or 'redis://127.0.0.1:6379/1'
 )
@@ -559,7 +540,7 @@ else:
         'default': {
             'BACKEND': 'channels_redis.core.RedisChannelLayer',
             'CONFIG': {
-                'hosts': [CHAT_REDIS_URL],
+                'hosts': [CHANNEL_REDIS_URL],
             },
         },
     }
@@ -675,11 +656,9 @@ DATABASE_URL = NEW_ENDPOINT_URL if USE_NEW_ENDPOINT else (
 # runner create the current managed models directly (``--run-syncdb`` is enabled
 # automatically for apps without migrations). Production keeps the complete,
 # already-applied migration graph unchanged.
-CHAT_TEST_MODE = USE_SQLITE_FOR_TESTS
 COACH_TEST_MODE = USE_SQLITE_FOR_TESTS
 if USE_SQLITE_FOR_TESTS:
     MIGRATION_MODULES = {
-        'chat': None,
         'coach_api': None,
         # Same reason curriculum_api is skipped on the Neon test build below:
         # several of its migrations run raw DDL against externally owned
@@ -696,15 +675,12 @@ elif "test" in sys.argv and not USE_SECURITY_TEST_BRANCH:
     # Neon test build only. Some apps' migrations DDL or query their externally
     # owned (managed = False) Neon tables during ``migrate``; those tables do not
     # exist on a fresh test database, so the build aborts before any test runs
-    # (see SECURITY_AUDIT.md finding A17). Skip exactly the apps whose migrations
-    # are broken this way: chat (0006 queries chat."conversations") and
-    # curriculum_api (0054 alters curriculum.components, plus siblings). Both are
-    # all-``managed = False`` here, so skipping their migrations creates no tables
-    # and needs no schema. coach_api's migrations correctly self-create the
+    # (see SECURITY_AUDIT.md finding A17). curriculum_api migration 0054 alters
+    # curriculum.components, plus siblings, so its migrations are skipped here.
+    # coach_api's migrations correctly self-create the
     # "Coach" schema and its tables, so they are kept and run normally. Guarded on
     # ``"test" in sys.argv`` so it can never take effect outside ``manage.py test``.
     MIGRATION_MODULES = {
-        'chat': None,
         'curriculum_api': None,
     }
     if USE_DISPOSABLE_POSTGRES_TEST:
@@ -727,8 +703,8 @@ elif "test" in sys.argv and not USE_SECURITY_TEST_BRANCH:
         })
 if USE_SQLITE_FOR_TESTS:
     # Password strength is not under test in these suites. A fast hasher keeps
-    # tests that create many authenticated chat users from spending most of
-    # their runtime in PBKDF2 while production retains the secure defaults.
+    # authenticated test setup from spending most of its runtime in PBKDF2 while
+    # production retains the secure defaults.
     PASSWORD_HASHERS = [
         'django.contrib.auth.hashers.MD5PasswordHasher',
     ]
@@ -1189,7 +1165,6 @@ AZURE_RECORDING_CONTAINERS_BY_TYPE = {
     # Curriculum live sessions are taught classes, not one-to-one coaching.
     "live-session": os.environ.get("AZURE_RECORDINGS_LIVE_SESSION_CONTAINER") or "recordings-live-session",
 }
-
 # Full WebVTT transcripts, which carry a timestamp cue per line and dominate the
 # row. The readable plain text stays in the database so transcripts remain
 # searchable in SQL; only the verbose cue file moves out here, which keeps the
@@ -1254,6 +1229,27 @@ if not DEBUG:
 # known to overwrite it — so it defaults to off and must be enabled deliberately
 # once the deployment is behind LiteSpeed/Cloudflare.
 TRUST_PROXY_IP_HEADER = os.environ.get("TRUST_PROXY_IP_HEADER", "false").lower() == "true"
+
+# How many proxies add themselves to X-Forwarded-For after the client. Each
+# proxy APPENDS the address it received the request from, so the client is the
+# N-th entry from the right; anything further left was sent by the client and
+# can be forged. Behind CloudFront -> load balancer this is 2 (CloudFront
+# appends the viewer, the load balancer appends the CloudFront edge). 0 keeps
+# the old behaviour (leftmost entry), for proxies that overwrite the header.
+try:
+    TRUSTED_PROXY_HOPS = max(0, int(os.environ.get("TRUSTED_PROXY_HOPS", "0")))
+except ValueError:
+    TRUSTED_PROXY_HOPS = 0
+
+# Request limits (config/request_throttle.py and the per-IP sign-in and reset
+# checks in login/security.py): off | log | enforce. Start with log.
+REQUEST_THROTTLE_MODE = os.environ.get("REQUEST_THROTTLE_MODE", "log").strip().lower()
+
+# Addresses or networks (comma-separated, e.g. the college office's public
+# address) that the per-IP sign-in and reset limits never apply to.
+LOGIN_THROTTLE_EXEMPT_IPS = [
+    value.strip() for value in os.environ.get("LOGIN_THROTTLE_EXEMPT_IPS", "").split(",") if value.strip()
+]
 
 # Prefer Argon2 when the optional dependency is installed, otherwise Django's
 # PBKDF2 default. Both are acceptable; Argon2 is the stronger choice and is what

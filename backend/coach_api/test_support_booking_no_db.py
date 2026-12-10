@@ -69,6 +69,7 @@ class CoachSessionBookingHoursTests(SimpleTestCase):
                                     json.dumps(payload), content_type="application/json",
                                     HTTP_IDEMPOTENCY_KEY="synthetic-booking")
         request.coach_email = "coach@example.invalid"
+        request.coach_id = 'synthetic-coach'
         view = views.coach_timetable_book_event if action == "book" else views.coach_timetable_schedule_event
         return unwrap(view)(request)
 

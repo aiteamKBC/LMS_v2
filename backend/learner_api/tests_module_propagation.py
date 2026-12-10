@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
+from django.http import JsonResponse
 from django.test import RequestFactory, SimpleTestCase
 
 from .learning_plan import _effective_plan_ids, learning_plan, module_learners
@@ -55,40 +56,38 @@ class ModuleAssignmentTests(SimpleTestCase):
         self.assertIsNone(stored_training_plan(source))
         self.assertEqual(get_training_plan(source)[0]['moduleTitle'], 'Historic course')
 
-    def test_saving_empty_training_plan_keeps_it_empty_in_the_response(self):
+    def test_legacy_learning_plan_import_delegates_writes_to_canonical_view(self):
         source = learner(training_plan=[MODULE])
         request = RequestFactory().patch('/', data=json.dumps({'modules': []}), content_type='application/json')
         with patch('login.permissions.authenticate_request', return_value=SimpleNamespace(role='admin')), \
                 patch('learner_api.learning_plan.EnrolmentUser') as model, \
-                patch('learner_api.learning_plan._all_modules', return_value=[MODULE]), \
-                patch('learner_api.learning_plan._programme_modules', return_value=[MODULE]), \
-                patch('learner_api.learning_plan._group_module_ids', return_value=['MOD-NEW']), \
-                patch('learner_api.learning_plan.advance_learner'), \
-                patch('learner_api.learning_plan.sync_learning_plan_mirror') as sync_mirror:
+                patch(
+                    'learner_api.learning_plan.canonical_learning_plan',
+                    return_value=JsonResponse({'plan': [], 'saved': False}),
+                ) as canonical:
             model.all_learners.get.return_value = source
             response = learning_plan(request, 101)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(json.loads(response.content)['plan'], [])
-        self.assertTrue(json.loads(response.content)['saved'])
-        source.save.assert_called_once_with(update_fields=['training_plan'])
-        sync_mirror.assert_called_once_with(source)
+        canonical.assert_called_once_with(request, 101)
+        source.save.assert_not_called()
 
-    def test_builder_assignment_uses_the_same_column_and_preserves_other_learners(self):
+    def test_legacy_module_roster_import_delegates_writes_to_canonical_view(self):
         source, other = learner(training_plan=[]), learner(id=102, pk=102, learning_plan=[])
         request = RequestFactory().patch('/', data=json.dumps({'learnerIds': ['101']}), content_type='application/json')
         with patch('login.permissions.authenticate_request', return_value=SimpleNamespace(role='admin')), \
                 patch('learner_api.learning_plan._all_modules', return_value=[MODULE]), \
                 patch('learner_api.learning_plan._picker_learners', return_value=[source, other]), \
-                patch('learner_api.learning_plan._group_module_ids', return_value=[]), \
-                patch('learner_api.learning_plan.advance_learner'), \
-                patch('learner_api.learning_plan.sync_learning_plan_mirror') as sync_mirror:
+                patch('learner_api.learning_plan._canonical_picker_plans', return_value={101: [], 102: []}), \
+                patch(
+                    'learner_api.learning_plan.canonical_module_learners',
+                    return_value=JsonResponse({'changedCount': 1}),
+                ) as canonical:
             response = module_learners(request, 'MOD-NEW')
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(get_training_plan(source), [MODULE])
-        self.assertEqual(get_training_plan(other), [])
-        source.save.assert_called_once_with(update_fields=['training_plan'])
+        canonical.assert_called_once_with(request, 'MOD-NEW')
+        source.save.assert_not_called()
         other.save.assert_not_called()
-        sync_mirror.assert_called_once_with(source)
 
 
 class LiveAssignedModuleTests(SimpleTestCase):
@@ -98,11 +97,20 @@ class LiveAssignedModuleTests(SimpleTestCase):
         supplied = iter(rows)
         # These cases author KSBs on the component itself; the separate mapping
         # table is empty. Keep that read from consuming a fixture for another query.
-        cursor.fetchall.side_effect = lambda: (
-            [] if 'FROM curriculum.ksb_mappings' in cursor.execute.call_args.args[0]
-            else next(supplied)
-        )
+        def result_rows():
+            query = cursor.execute.call_args.args[0]
+            # The component projection itself contains a correlated KSB
+            # subquery. Only the separate normalized-mapping read is empty in
+            # this fixture; matching the table name would also swallow the
+            # component rows supplied by each test.
+            if query.lstrip().startswith('SELECT mapping.component_id'):
+                return []
+            return next(supplied)
+
+        cursor.fetchall.side_effect = result_rows
         with patch('learner_api.learner_detail.connections', {'enrolment': connection}), \
+                patch('learner_api.learner_detail.read_sql',
+                      side_effect=lambda statement, _db=None: statement), \
                 patch('learner_api.shared_live_delivery.read_shared_live_delivery', return_value=shared_delivery or {}):
             result = _resolve_from_master(modules or [], weeks or [], components or [], assigned_modules=assigned, **options)
         return result, cursor
@@ -124,8 +132,13 @@ class LiveAssignedModuleTests(SimpleTestCase):
         self.assertEqual(result[2][0]['componentId'], 'C-NEW')
         self.assertEqual(result[2][0]['contentHtml'], html)
         self.assertEqual(result[2][0]['moduleId'], 'MOD-NEW')
-        for table in ('curriculum.quiz_component_links', 'curriculum.ksb_mappings'):
-            query = next(call for call in cursor.execute.call_args_list if table in call.args[0])
+        queries = [
+            next(call for call in cursor.execute.call_args_list
+                 if 'curriculum.quiz_component_links' in call.args[0]),
+            next(call for call in cursor.execute.call_args_list
+                 if call.args[0].lstrip().startswith('SELECT mapping.component_id')),
+        ]
+        for query in queries:
             self.assertIn('JOIN curriculum.components', query.args[0])
             self.assertEqual(query.args[1], [['MOD-NEW'], ['C-NEW']])
 

@@ -980,7 +980,7 @@ class Migrator:
                 cur.execute("SET LOCAL statement_timeout='30s'")
                 cur.execute('''SELECT id,updated_at,(SELECT coalesce(jsonb_object_agg(key,value),'{}'::jsonb)
                 FROM jsonb_each(settings_json) WHERE key=ANY(%s) AND value::text LIKE %s) AS settings_json
-                FROM curriculum.components WHERE deleted_at IS NULL AND id::text>%s
+                FROM curriculum.components WHERE lower(btrim(coalesce(status,''))) <> 'inactive' AND id::text>%s
                 AND EXISTS (SELECT 1 FROM jsonb_each(settings_json)
                     WHERE key=ANY(%s) AND value::text LIKE %s)
                 ORDER BY id::text LIMIT 500''',
@@ -1019,7 +1019,8 @@ class Migrator:
             conn = self.writer()
             with conn.transaction(), conn.cursor() as cur:
                 cur.execute('''UPDATE curriculum.components SET settings_json=settings_json||%s,updated_at=now()
-                    WHERE id=%s AND deleted_at IS NULL AND updated_at IS NOT DISTINCT FROM %s RETURNING id''',
+                    WHERE id=%s AND lower(btrim(coalesce(status,''))) <> 'inactive'
+                      AND updated_at IS NOT DISTINCT FROM %s RETURNING id''',
                     [self.Jsonb(patch), row['id'], row['updated_at']])
                 if not cur.fetchone():
                     raise ValueError('component_changed_during_transfer')

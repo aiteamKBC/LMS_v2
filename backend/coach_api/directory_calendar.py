@@ -1,6 +1,6 @@
 """Fill booked coaching meetings omitted by the bounded dashboard preview.
 
-This read never books/syncs meetings or refreshes dashboard snapshots. The
+This read never books/syncs meetings or refreshes dashboard read models. The
 normal timetable resolver retains imported-review identity and access scope.
 """
 import json
@@ -52,7 +52,9 @@ def missing_booking_owners(coach_emails, rows, start_date, end_date):
             (field, str(event[field])) for field in
             ('eventKey', 'calendarEventKey', 'calendarEventId', 'operationId') if event.get(field)
         )
-    bookings = (CoachCalendarEvent.objects.annotate(owner_key=Lower(Trim('owner_email')))
+    bookings = (CoachCalendarEvent.objects.annotate(
+                    owner_key=Lower(Trim('owner_coach__email')),
+                )
                 .filter(owner_key__in=sorted(coach_emails),
                         scheduled_date__range=(start_date, end_date), scheduled_time__isnull=False)
                 .exclude(graph_event_id='').exclude(status='cancelled').exclude(sync_state='cancelled')

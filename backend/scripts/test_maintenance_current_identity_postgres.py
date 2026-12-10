@@ -108,6 +108,42 @@ class MaintenanceCurrentIdentityPostgresTests(unittest.TestCase):
         self.assertGreaterEqual(checked, 7)
         self.assertEqual(self.db.execute('SELECT count(*) AS n FROM "Learner".learner_progress_entries').fetchone()['n'], 0)
 
+    def test_historical_reconciliation_period_reads_use_canonical_learner_dates(self):
+        names = (
+            'apply_additional_hours_approved_candidates.py',
+            'apply_femi_commercial_intelligence_write.py',
+            'apply_remaining_80_additional.py',
+            'reconcile_11_closure_exception.py',
+            'reconcile_additional_hours_social_media.py',
+            'reconcile_current_20_evidence.py',
+            'reconcile_femi_commercial_intelligence_dryrun.py',
+            'reconcile_old_lms_missing_ssot.py',
+            'reconcile_sharon_ai_group.py',
+            'reconcile_social_media_groups.py',
+            'redistribute_54_activity_timestamps.py',
+        )
+        checked = 0
+        for name in names:
+            path = Path(__file__).with_name(name)
+            queries = [
+                node.value
+                for node in ast.walk(ast.parse(path.read_text(encoding='utf-8-sig')))
+                if isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and re.match(r'\s*SELECT\b', node.value, re.IGNORECASE)
+                and 'learner_start_date AS start_date' in node.value
+                and 'learner_end_date AS end_date' in node.value
+            ]
+            with self.subTest(script=name):
+                self.assertEqual(len(queries), 1)
+                query = queries[0]
+                params = [[70001]] if 'ANY(%s)' in query else [70001]
+                row = self.db.execute(query, params).fetchone()
+                self.assertEqual(row['start_date'], date(2026, 1, 1))
+                self.assertEqual(row['end_date'], date(2026, 12, 31))
+            checked += 1
+        self.assertEqual(checked, 11)
+
     def test_catalogue_link_uses_current_progress_without_awarding_hours(self):
         pid = self.progress()
         progress = self.db.execute('SELECT * FROM "Learner".learner_progress_entries WHERE id=%s', [pid]).fetchone()

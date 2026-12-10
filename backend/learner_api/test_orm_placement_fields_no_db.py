@@ -13,7 +13,7 @@ from django.db.models.query import QuerySet
 from django.test import SimpleTestCase
 
 from . import module_progress, programme_access, student_activity
-from .models import EnrolmentUser
+from .models import EnrolmentUser, LearnerProfile
 from .placement_links import placement_ids
 
 LEARNER_ID = 101
@@ -53,29 +53,26 @@ class StaleNameCharacterisationTests(SimpleTestCase):
 
 class EffectiveCurrentSubjectsTests(SimpleTestCase):
     def read(self, kind='commercial', plan_ids=('M1',)):
-        get = CompilingGet(row=learner(kind))
         cursor = MagicMock()
-        cursor.fetchall.return_value = [('M1', 'Module One')]
-        with patch.object(QuerySet, 'get', autospec=True, side_effect=get), \
-                patch.object(student_activity, '_effective_plan_ids', return_value=list(plan_ids)) as plan:
+        cursor.fetchall.return_value = [(module_id, f'Module {module_id}') for module_id in plan_ids]
+        with patch.object(student_activity, 'read_sql', side_effect=lambda statement, _db: statement):
             result = student_activity._effective_current_subjects(cursor, LEARNER_ID)
-        return result, get, cursor, plan
+        return result, cursor
 
-    def test_selects_only_concrete_columns_for_both_kinds(self):
-        for kind in ('commercial', 'apprenticeship'):
-            with self.subTest(kind=kind):
-                _, get, cursor, plan = self.read(kind)
-                self.assertEqual(get.loaded_fields(),
-                                 {'programme_id', 'group_id', 'learning_plan', 'training_plan'})
-                self.assertEqual(plan.call_args.args[0].learner_type, kind)
-                # Read-only: the only statement is the module-title SELECT.
-                self.assertTrue(all(call.args[0].strip().startswith('SELECT')
-                                    for call in cursor.execute.call_args_list))
+    def test_reads_only_the_normalized_learner_owned_plan(self):
+        result, cursor = self.read()
+        sql, params = cursor.execute.call_args.args
+        self.assertEqual(result, [{'id': 'M1', 'title': 'Module M1'}])
+        self.assertIn('"Learner".learner_training_plan_modules', sql)
+        self.assertIn('learner.enrolment_id=%s', sql)
+        self.assertNotIn('Learning_plan', sql)
+        self.assertNotIn('Training_plan', sql)
+        self.assertEqual(params, [LEARNER_ID])
 
-    def test_empty_effective_plan_still_returns_empty_without_querying_modules(self):
-        result, _, cursor, _ = self.read(plan_ids=())
+    def test_empty_canonical_plan_returns_empty_after_one_scoped_read(self):
+        result, cursor = self.read(plan_ids=())
         self.assertEqual(result, [])
-        cursor.execute.assert_not_called()
+        cursor.execute.assert_called_once()
 
 
 class StartRefusalTests(SimpleTestCase):
@@ -108,29 +105,30 @@ class StartRefusalTests(SimpleTestCase):
 
 
 class PlacementResolutionTests(SimpleTestCase):
-    """The loaded id columns feed placement_ids exactly as before; names stay properties."""
+    """Only the canonical profile owns educational placement IDs."""
 
-    def test_loaded_ids_are_used_without_a_profile_lookup(self):
+    def test_canonical_profile_wins_over_stale_enrolment_ids(self):
         with patch('learner_api.placement_links.LearnerProfile.objects') as profiles:
+            profiles.using.return_value.select_related.return_value.only.return_value.get.return_value = \
+                SimpleNamespace(programme_id='PROG-9', cohort_id='COH-9', group_id='GRP-9')
             ids = placement_ids(learner())
-        self.assertEqual(ids, {'programme_id': 'PROG-1', 'cohort_id': 'COH-1', 'group_id': 'GRP-1'})
-        profiles.using.assert_not_called()
+        self.assertEqual(ids, {'programme_id': 'PROG-9', 'cohort_id': 'COH-9', 'group_id': 'GRP-9'})
+        profiles.using.return_value.select_related.return_value.only.return_value.get.assert_called_once_with(
+            enrolment_id=LEARNER_ID)
 
-    def test_null_ids_fall_back_only_to_an_agreeing_linked_profile(self):
-        source = learner(cohort_id=None, group_id=None)
+    def test_missing_canonical_profile_has_no_educational_placement(self):
         with patch('learner_api.placement_links.LearnerProfile.objects') as profiles:
-            profiles.using.return_value.filter.return_value.values_list.return_value.__getitem__.return_value = [
-                ('PROG-1', 'COH-9', 'GRP-9')]
-            ids = placement_ids(source)
-        self.assertEqual(ids, {'programme_id': 'PROG-1', 'cohort_id': 'COH-9', 'group_id': 'GRP-9'})
-        profiles.using.return_value.filter.assert_called_once_with(enrolment_id=LEARNER_ID)
+            profiles.using.return_value.select_related.return_value.only.return_value.get.side_effect = \
+                LearnerProfile.DoesNotExist()
+            ids = placement_ids(learner())
+        self.assertEqual(ids, {'programme_id': '', 'cohort_id': '', 'group_id': ''})
 
-    def test_missing_or_conflicting_placements_stay_blank(self):
-        for rows in ([], [('PROG-1', 'COH-1', 'GRP-1'), ('PROG-1', 'COH-2', 'GRP-2')]):
-            with self.subTest(rows=rows), patch('learner_api.placement_links.LearnerProfile.objects') as profiles:
-                profiles.using.return_value.filter.return_value.values_list.return_value.__getitem__.return_value = rows
-                ids = placement_ids(learner(cohort_id=None, group_id=None))
-            self.assertEqual((ids['cohort_id'], ids['group_id']), ('', ''))
+    def test_ambiguous_canonical_bridge_fails_closed(self):
+        with patch('learner_api.placement_links.LearnerProfile.objects') as profiles:
+            profiles.using.return_value.select_related.return_value.only.return_value.get.side_effect = \
+                LearnerProfile.MultipleObjectsReturned()
+            with self.assertRaises(LearnerProfile.MultipleObjectsReturned):
+                placement_ids(learner())
 
     def test_programme_and_group_names_still_resolve_through_the_property(self):
         with patch('learner_api.models._learner_placement_names', return_value=('Programme', 'Cohort', 'Group')) as names:
@@ -152,28 +150,31 @@ class ModuleProgressReachesCompletionTests(SimpleTestCase):
             with self.subTest(kind=kind):
                 source = learner(kind)
                 profile = MagicMock()
+                profile.pk = 1001
+                profile.enrolment_id = source.pk
+                profile._state.db = 'enrolment'
                 profile.progress_entries.using.return_value.filter.return_value.exclude.return_value.values.return_value = []
                 cursor = MagicMock()
                 cursor.fetchall.return_value = [('M1', 'Module One')]
                 connection = MagicMock()
                 connection.cursor.return_value.__enter__.return_value = cursor
-                get = CompilingGet(row=source)
-                with patch.object(QuerySet, 'get', autospec=True, side_effect=get), \
-                        patch('learner_api.learning_plan.effective_training_plan', return_value=[{'moduleId': 'M1'}]), \
+                with patch('learner_api.learning_plan.effective_training_plan', return_value=[{'moduleId': 'M1'}]), \
+                        patch('learner_api.learning_plan.install_canonical_training_plan_progress'), \
                         patch('learner_api.mappers.get_training_plan', return_value=[]), \
                         patch('learner_api.mappers.flatten_training_plan', return_value=([], [], [])), \
                         patch('learner_api.learner_detail._resolve_from_master', return_value=([], [], [])), \
                         patch('learner_api.learner_detail._apply_programme_assignment_template', side_effect=lambda c, p: c), \
                         patch('learner_api.learner_detail._append_week_quizzes', return_value=([], [])), \
-                        patch('learner_api.teams_attendance.annotate_attendance_completion', side_effect=lambda c, p: c), \
                         patch('learner_api.retained_quiz_progress.retain_quiz_progress'), \
-                        patch.object(student_activity, '_effective_plan_ids', return_value=['M1']), \
                         patch.object(student_activity, '_builder_subject_metadata', return_value=(None, {})), \
+                        patch.object(student_activity, 'read_sql', side_effect=lambda statement, _db: statement), \
                         patch('learner_api.models._learner_placement_names',
                               return_value=('Programme', 'Cohort', 'Group')), \
                         patch('django.db.connections', {'enrolment': connection}):
                     detail, current, progress, titles = module_progress.read_native_progress(source, profile)
                 # Reached past _effective_current_subjects: the current module came back.
                 self.assertEqual(len(current), 1)
-                self.assertEqual(get.loaded_fields(), {'programme_id', 'group_id', 'learning_plan', 'training_plan'})
+                sql = cursor.execute.call_args_list[0].args[0]
+                self.assertIn('"Learner".learner_training_plan_modules', sql)
+                self.assertNotIn('Learning_plan', sql)
                 self.assertEqual(progress, [])

@@ -2,7 +2,7 @@
 from curriculum_api.catalogue.domain.values import clean_str
 
 
-def attach_module_assignment_counts(modules, *, learner_profiles=False):
+def attach_module_assignment_counts(modules, *, learner_profiles=True):
     from curriculum_api.directory.application.assignment_counts import attach_module_assignment_counts as implementation
 
     def load_status_counts():

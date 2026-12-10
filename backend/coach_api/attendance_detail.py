@@ -10,9 +10,34 @@ from learner_api import recorded_attendance
 from learner_api.attendance import kbc_attendance_rows
 from learner_api.attendance_rules import INVALID, attendance_outcome
 from learner_api.teams_attendance import fetch_verified_teams_attendance_rows
+from curriculum_api.canonical_read_sql import current_status_sql
 from .attendance_projection import pagination_params
 from .bulk_register import learner_rows as saved_attendance_rows
 from .models import CoachAbsenceReport, CoachManualAttendance
+
+HISTORICAL_FUTURE_SQL = f'''SELECT o.id AS session_id,s.module_catalogue_id,m.title AS module_title,
+    o.scheduled_start,o.scheduled_end,o.session_number,NULL AS updated_at
+    FROM curriculum.live_session_occurrences o
+    JOIN curriculum.live_sessions s ON s.id=o.live_session_id
+    JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
+    WHERE s.module_catalogue_id=ANY(%s) AND o.scheduled_end>%s
+      AND (o.scheduled_start AT TIME ZONE %s)::date=ANY(%s)
+      AND {current_status_sql('m')}
+      AND lower(btrim(s.status)) NOT IN ('cancelled','canceled','deleted','failed','superseded')
+      AND lower(btrim(o.status)) NOT IN ('cancelled','canceled','deleted','failed','superseded')
+    ORDER BY o.scheduled_start,o.id'''
+
+PAGE_COMPONENTS_SQL = f'''SELECT c.id,c.module_catalogue_id,c.type,c.title,
+    jsonb_build_object('teamsOccurrenceId',c.settings_json->'teamsOccurrenceId',
+        'teamsLiveSessionId',c.settings_json->'teamsLiveSessionId',
+        'sessionDate',c.settings_json->'sessionDate',
+        'legacySettings',c.settings_json->'legacySettings') AS settings_json
+    FROM curriculum.components c
+    LEFT JOIN curriculum.weeks w ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id
+    WHERE c.module_catalogue_id=ANY(%s) AND c.type='live_session'
+      AND {current_status_sql('c')}
+      AND (w.id IS NULL OR {current_status_sql('w')})
+    ORDER BY c.display_order,c.id'''
 
 
 def historical_schedule(source, now, legacy_rows=()):
@@ -34,17 +59,8 @@ def historical_schedule(source, now, legacy_rows=()):
         days = sorted({row['session_date'] for row in legacy_rows
                        if row.get('source') == 'kbc-attendance' and row.get('session_date')})
         if days:
-            cursor.execute('''SELECT o.id AS session_id,s.module_catalogue_id,m.title AS module_title,
-                o.scheduled_start,o.scheduled_end,o.session_number,NULL AS updated_at
-                FROM curriculum.live_session_occurrences o
-                JOIN curriculum.live_sessions s ON s.id=o.live_session_id
-                JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
-                WHERE s.module_catalogue_id=ANY(%s) AND o.scheduled_end>%s
-                  AND (o.scheduled_start AT TIME ZONE %s)::date=ANY(%s)
-                  AND m.deleted_at IS NULL AND NOT coalesce(m.is_programme_deleted,false)
-                  AND lower(btrim(s.status)) NOT IN ('cancelled','canceled','deleted','failed','superseded')
-                  AND lower(btrim(o.status)) NOT IN ('cancelled','canceled','deleted','failed','superseded')
-                ORDER BY o.scheduled_start,o.id''', [modules, now, timezone.get_current_timezone_name(), days])
+            cursor.execute(HISTORICAL_FUTURE_SQL,
+                           [modules, now, timezone.get_current_timezone_name(), days])
             rows.extend(canonical.dict_rows(cursor))
         return canonical.normalize_native_occurrences(source, rows)
 
@@ -56,17 +72,7 @@ def page_components(rows):
     if not modules:
         return {}
     with connections['enrolment'].cursor() as cursor:
-        cursor.execute('''SELECT c.id,c.module_catalogue_id,c.type,c.title,
-            jsonb_build_object('teamsOccurrenceId',c.settings_json->'teamsOccurrenceId',
-                'teamsLiveSessionId',c.settings_json->'teamsLiveSessionId',
-                'sessionDate',c.settings_json->'sessionDate',
-                'legacySettings',c.settings_json->'legacySettings') AS settings_json
-            FROM curriculum.components c
-            LEFT JOIN curriculum.weeks w ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id
-            WHERE c.module_catalogue_id=ANY(%s) AND c.type='live_session' AND c.deleted_at IS NULL
-              AND NOT c.is_programme_deleted AND (w.id IS NULL OR
-                (w.deleted_at IS NULL AND NOT w.is_programme_deleted))
-            ORDER BY c.display_order,c.id''', [modules])
+        cursor.execute(PAGE_COMPONENTS_SQL, [modules])
         components = canonical.dict_rows(cursor)
     result = defaultdict(list)
     for component in components:
@@ -76,14 +82,14 @@ def page_components(rows):
     return result
 
 
-def historical_evidence(source, scheduled, legacy_rows=None):
+def historical_evidence(source, scheduled, learner_profile_id, legacy_rows=None):
     """Keep source identity/dedup rules; scope persisted Teams reads to history.
 
     Approved alternative occurrences must remain available as recovery evidence
     even when they are not assigned lectures in this learner's schedule.
     """
     rows = kbc_attendance_rows(source) if legacy_rows is None else legacy_rows
-    targets = canonical._approved_alternative_targets(source.id) if source.email else {}
+    targets = canonical._approved_alternative_targets(learner_profile_id) if source.email else {}
     occurrences = sorted({str(row['session_id']) for row in scheduled} |
                          {str(row['attendance_source_occurrence_id']) for row in scheduled
                           if row.get('attendance_source_occurrence_id')} |
@@ -124,7 +130,7 @@ def counted_history(source, learner_profile_id):
     # The same scoped reader as Bulk excludes cancelled/deleted occurrences.
     scheduled.extend(dict(row) for row in saved if str(row['session_id']) not in scheduled_ids
                      and row.get('scheduled_end') and row['scheduled_end'] <= now)
-    evidence = historical_evidence(source, scheduled, legacy_rows)
+    evidence = historical_evidence(source, scheduled, learner_profile_id, legacy_rows)
     # The canonical merger gives saved learner outcomes precedence over raw
     # Teams evidence, then applies recovery, confirmations and manual corrections.
     evidence.extend({**row, 'source': 'live-register', 'learner_email': source.email} for row in saved)
@@ -166,7 +172,7 @@ def detail_records(source, learner_profile_id, params):
     components = page_components([row for row, _ in selected])
     report_ids = [str(canonical.report_id(row)) for row, _ in selected if not row.get('_manual')]
     reports = {str(report.attendance_id): report for report in
-        (CoachAbsenceReport.objects.filter(enrolment_id=source.id, attendance_id__in=report_ids)
+        (CoachAbsenceReport.objects.filter(learner_profile_id=learner_profile_id, attendance_id__in=report_ids)
          .only('id', 'attendance_id', 'status', 'evidence_image_url').order_by('created_at', 'id') if report_ids else [])}
     records = []
     for row, status in selected:

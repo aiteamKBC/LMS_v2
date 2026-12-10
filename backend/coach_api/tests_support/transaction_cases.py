@@ -9,7 +9,7 @@ class CoachTransactionTestCase(TransactionTestCase):
     def _fixture_teardown(self):
         # Keep the full registry during requests (Django auth middleware needs
         # auth.User even though LMS login uses its own unmanaged tables).
-        # Restrict only flush: legacy chat FKs make an unrelated auth_user
+        # Restrict only flush: historical external FKs make an unrelated auth_user
         # TRUNCATE invalid. Subclasses explicitly clean their unmanaged rows.
         self.available_apps = ["coach_api"]
         apps.set_available_apps(self.available_apps)

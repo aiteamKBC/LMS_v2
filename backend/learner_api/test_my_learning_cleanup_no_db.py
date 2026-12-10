@@ -3,6 +3,7 @@ from learner_api.module_placement_sql import (
     group_coach_name_sql, module_placement_names_sql, module_tutor_name_sql,
 )
 from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
+from curriculum_api.canonical_read_sql import module_expected_otjh_sql
 import ast
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -39,6 +40,7 @@ class MyLearningScheduleTests(unittest.TestCase):
             plan_module=Mock(return_value=module), clean_text=str, as_list=lambda v: v,
             is_educational_live_session_week=lambda title: True,
             module_placement_names_sql=module_placement_names_sql,
+            module_expected_otjh_sql=module_expected_otjh_sql,
             module_tutor_name_sql=module_tutor_name_sql,
             group_coach_name_sql=group_coach_name_sql,
             visible_child_sql=visible_child_sql,

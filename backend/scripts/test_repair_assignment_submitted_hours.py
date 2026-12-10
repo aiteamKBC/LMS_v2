@@ -72,8 +72,8 @@ class MemoryConnection:
 
 class SubmittedHoursRepairTests(unittest.TestCase):
     def test_repair_read_uses_both_deduplicated_audit_protection_sources(self):
-        self.assertIn('"Learner".monthly_audit_signoffs', READ_SQL)
         self.assertIn('"Audit".monthly_audit_signoffs', READ_SQL)
+        self.assertNotIn('"Learner".monthly_audit_signoffs', READ_SQL)
         self.assertIn('UNION', READ_SQL)
 
     def test_postgres_typed_readback_matches_the_original_json_snapshot(self):

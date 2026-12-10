@@ -389,6 +389,13 @@ def callback(request):
             "Try again later."
         )
 
+    if identity.fetch_subject(account.subject_type, account.subject_id) is None:
+        record(
+            EVENT_LOGIN, email=email, account_id=account.id,
+            succeeded=False, reason="sso_missing_subject", ip=ip, user_agent=ua,
+        )
+        return _redirect_with_error(NO_ACCOUNT_ERROR)
+
     # Note what is *not* checked: ``has_password``. Somebody invited but never
     # onboarded can sign in this way and never set one — their tenant account is
     # the credential. The password form still refuses them.

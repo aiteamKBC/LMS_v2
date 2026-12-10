@@ -36,7 +36,6 @@ vi.mock('@/api/auth', async () => {
 });
 
 // The provider clears the chat session on sign-out; irrelevant here.
-vi.mock('@/api/chat', () => ({ clearChatSession: vi.fn() }));
 
 const { AuthProvider } = await import('../useAuth');
 const { useAuth } = await import('../useAuth.helpers');

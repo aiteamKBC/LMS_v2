@@ -63,13 +63,14 @@ class LearnerStatusReductionTests(SimpleTestCase):
         self.assertEqual(result['M1'], {'total': 1, 'statuses': {'active': 1}})
         self.assertEqual(result['manual'], {'total': 0, 'statuses': {}})
 
-    def test_a_batch_reads_learner_facts_once_and_resolves_programme_candidates_once(self):
+    def test_a_batch_reads_learner_facts_once_and_resolves_no_programme_candidates(self):
         with composition_fixture(counts, 'placement_lineages', side_effect=lambda scope, ids: {ident: lineage(groupId=ident) for ident in ids}), \
              composition_patch('curriculum_api.views.programme_identity_candidates', return_value=['Programme']) as candidates, \
              composition_fixture(counts, 'learner_facts', return_value=[fact(1)]) as facts:
             result = counts.status_counts('group', ['G1', 'G2'])
         facts.assert_called_once_with(set())
-        candidates.assert_called_once_with('P1')
+        # Membership matches by id alone, so the name candidates are never read.
+        candidates.assert_not_called()
         self.assertEqual((result['G1']['total'], result['G2']['total']), (1, 0))
 
 

@@ -268,6 +268,10 @@ export interface ReviewInstanceFormDefinition {
   /** MCM coach surface only. Omitted for Progress Reviews and unmapped legacy
    * instances. The formal answer is still attached to the field in sections. */
   meetingSummarySource?: ReviewMeetingSummarySource;
+  /** The coach's MCM mark copied to that month's Monthly Log. */
+  coachMonthlyLog?: { status: 'synced' | 'already-synced' | 'pending' | 'failed' | 'skipped'; month?: string; message?: string };
+  /** Server-resolved Monthly Log owner and target month for the coach's MCM review. */
+  monthlyLogPreview?: { learnerId: number; month: string };
   instance: {
     id: string;
     reviewTemplateId: string;
@@ -379,6 +383,14 @@ export async function submitMigratedReview(instanceId: string, answers: Record<s
 export async function signMigratedReviewAsCoach(instanceId: string, signature: string, reviewRevision?: number) {
   return readJsonResponse<ReviewInstanceFormDefinition>(await coachFetch(`${migratedUrl(instanceId)}/coach-sign`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ signature, reviewRevision }),
+  }));
+}
+
+export async function retryCoachMonthlyLogSignature(instanceId: string, migrated: boolean) {
+  const path = migrated ? `${migratedUrl(instanceId)}/coach-sign` : `${instanceUrl(instanceId)}/signatures`;
+  return readJsonResponse<ReviewInstanceFormDefinition>(await coachFetch(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(migrated ? { retryMonthlyLogSignature: true } : { role: 'advisor', retryMonthlyLogSignature: true }),
   }));
 }
 

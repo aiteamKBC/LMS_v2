@@ -5,6 +5,11 @@ import { createCachedResource } from './cachedRequest';
 export interface CompletionNotification {
   id: string; reminderId: number; text: string; createdAt: string; unread: boolean; link: string;
 }
+export interface CompletionInbox {
+  items: CompletionNotification[];
+  available: boolean;
+  message: string;
+}
 const endpoint = '/coach_api/coach/completion-notifications';
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object';
 function isNotification(value: unknown): value is CompletionNotification {
@@ -19,13 +24,17 @@ export function hasCoachAccess(account: AuthUser | null | undefined) {
   return (account?.role === 'staff' || account?.role === 'admin') && (account.access === 'coach' || account.accesses?.includes('coach'));
 }
 
-const resource = createCachedResource<CompletionNotification[]>('coaching-completion', async () => {
+const resource = createCachedResource<CompletionInbox>('coaching-completion', async () => {
   const response = await coachFetch(endpoint, { signal: AbortSignal.timeout(15000) });
   const value: unknown = await response.json();
   if (!response.ok || !record(value) || !Array.isArray(value.items) || !value.items.every(isNotification)) {
     throw new Error(record(value) && typeof value.error === 'string' ? value.error : 'Completion reminders could not be loaded.');
   }
-  return value.items;
+  return {
+    items: value.items,
+    available: value.available !== false,
+    message: typeof value.message === 'string' ? value.message : '',
+  };
 }, 30000, 2);
 
 export function loadCompletionNotifications(account: AuthUser, force = false) {

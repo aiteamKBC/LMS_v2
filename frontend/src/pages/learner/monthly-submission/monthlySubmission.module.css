@@ -82,6 +82,30 @@
 .feedbackText :is(ul, ol) { margin: .35em 0 .65em 1.4em; padding: 0; }
 .feedbackText :is(p, h2, h3, h4):last-child, .feedbackText :is(ul, ol):last-child { margin-bottom: 0; }
 .feedbackPreview { max-height: 10.5em; overflow: hidden; }
+.feedbackActions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+.feedbackButton { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 9px 16px; border: 1px solid var(--action-primary, #5b21b6); border-radius: var(--lms-radius, 16px); background: var(--action-primary, #5b21b6); color: white; font-size: 13px; font-weight: 650; cursor: pointer; }
+.feedbackButton:hover:not(:disabled) { background: var(--action-primary-hover, #6d28d9); }
+.feedbackButton:focus-visible { outline: 3px solid #a78bfa; outline-offset: 3px; }
+.feedbackButton:disabled { opacity: .55; cursor: wait; }
+.feedbackDialog .feedback { margin: 0; padding: 0; border: 0; background: transparent; }
+.feedbackDialog .error { margin: 0 0 20px; }
+.feedbackDialog .feedbackReviewer { margin-top: 12px; gap: 6px 16px; }
+.feedbackDialog .feedbackLabel { margin: 20px 0 8px; }
+.feedbackDialog .feedbackHeading h3, .feedbackDialog .feedbackHeading h4 { margin: 0; color: var(--kbc-text, #332272); font-size: 16px; font-weight: 700; }
+.feedbackDialog .feedbackContent, .feedbackDialog .feedbackText, .feedbackDialog .feedbackEmpty { margin-top: 18px; color: var(--kbc-text, #334155); font-size: 15px; line-height: 1.8; overflow-wrap: anywhere; }
+.feedbackDialog .feedbackReviewer, .feedbackDialog .feedbackLabel { color: var(--kbc-muted, #64748b); font-size: 13px; }
+.feedbackContent :is(p, h2, h3, h4) { margin: 0 0 .8em; }
+.feedbackContent :is(ul, ol) { margin: .5em 0 1em; padding-left: 24px; list-style: revert; }
+.feedbackContent :is(h2, h3, h4) { font-weight: 700; }
+.amendmentForm { display: grid; gap: 20px; font-size: 14px; line-height: 1.65; }
+.amendmentForm section { display: grid; gap: 12px; }
+.amendmentForm h3, .amendmentAnswer { font-weight: 650; }
+.amendmentForm ul { padding-left: 22px; list-style: disc; overflow-wrap: anywhere; }
+.amendmentForm input[type='file'] { display: block; max-width: 100%; margin-top: 8px; }
+.amendmentAnswer { display: grid; gap: 8px; }
+.amendmentAnswer textarea { width: 100%; padding: 12px; border: 1px solid #cbd5e1; border-radius: 12px; background: var(--kbc-surface, white); color: var(--kbc-text, #334155); font-weight: 400; }
+.amendmentNotice { padding: 14px 16px; border: 1px solid #ddd3f5; border-radius: 12px; background: var(--kbc-surface, #f7f4ff); }
+.amendmentFile { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; overflow-wrap: anywhere; }
 .feedbackToggle { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; margin-top: 12px; padding: 8px 12px; border: 1px solid #bbcede; border-radius: var(--lms-radius, 16px); background: white; color: #294e73; font-size: 12px; font-weight: 650; }
 .feedbackToggle:hover { background: #edf5ff; border-color: #6695c6; }
 .feedbackEmpty { margin-top: 12px; color: #62758b; font-size: 13px; line-height: 1.7; }

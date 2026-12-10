@@ -58,7 +58,7 @@ class ActivityViewerProjectionTests(SimpleTestCase):
             def mock(name, **kwargs):
                 return stack.enter_context(patch(name, **kwargs))
             prefix = 'learner_api.learner_detail.'
-            writes = [mock(prefix + name) for name in ('advance_learner', 'hydrate_source_training_plan', 'persist_live_otjh_snapshot')]
+            writes = [mock(prefix + name) for name in ('advance_learner', 'persist_live_otjh_snapshot')]
             snapshot = mock(prefix + '_live_otjh_snapshot')
             mock(prefix + 'effective_training_plan', return_value=plan)
             profile_read = mock(prefix + '_active_profile_for_source', return_value=SimpleNamespace(

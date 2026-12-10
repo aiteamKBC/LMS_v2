@@ -4,8 +4,8 @@
 
 `kind` is 'commercial' or 'apprenticeship', matching the vocabulary already
 used by the /training-plan/:kind/:userId route. Combines the learner's own
-record (CommercialUser / EnrolmentUser) with its "Learner"."Active_users"
-mirror (present only while the learner is Active) into one response shaped by
+record (CommercialUser / EnrolmentUser) with its canonical Learner.learners
+profile into one response shaped by
 mappers.to_learner_detail, then annotates each saved component with its
 authored expected_otjh (curriculum.components) and a
 programme-wide total.
@@ -33,13 +33,16 @@ from old_otjh.repository import request_read_scope
 from curriculum_api import content_cache
 from curriculum_api.session_component_identity import occurrence_fallbacks as _live_session_occurrence_fallbacks
 
-from .active_users import (fmt_hours, hydrate_source_training_plan,
-                           target_by_elapsed_time, week_by_elapsed_time)
+from .active_users import fmt_hours, target_by_elapsed_time, week_by_elapsed_time
 from .identity import learner_profile_for_source
 from .aptem_status import programme_status
 from .constants import DEFAULT_PROGRAMME_STATUS
 from .learner_progression import access_gate, advance_learner
-from .learning_plan import effective_training_plan, install_canonical_training_plan
+from .learning_plan import (
+    effective_training_plan,
+    install_canonical_training_plan,
+    install_canonical_training_plan_progress,
+)
 from .programme_access import cohort_programme_filter, learning_access
 from .weekly_read_cache import weekly_read_scope
 from .mappers import _s, get_training_plan, to_learner_detail
@@ -2832,6 +2835,11 @@ def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_vie
         activity_assignments, activity_owner = _activity_plan_assignments(
             source, learner_profile, activity_component_id)
         source._canonical_training_plan = activity_assignments
+    elif compact:
+        # Summary consumers need the complete display/progress contract, not
+        # editor ORM objects.  Read the normalized ownership tree directly so
+        # one learner cannot expand into thousands of full model instances.
+        install_canonical_training_plan_progress(source, learner_profile)
     else:
         install_canonical_training_plan(source, learner_profile)
     assigned_modules = effective_training_plan(source)
@@ -2873,6 +2881,7 @@ def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_vie
         detail["modules"], detail["week"], detail["components"],
         assigned_modules=resolution_assignments,
         **({"compact": True} if compact else {}),
+        **({"plan_owned_only": True} if compact else {}),
         **({"batch_modules": True} if quiz_view else {}),
         **({"strict": True} if activity_component_id else {}),
     )
@@ -3039,6 +3048,12 @@ def learner_detail(request, kind, pk):
             "learner_detail.source", exc, kind, pk, LEARNER_DETAIL_UNAVAILABLE)
 
     try:
+        if request.GET.get("content") == "quiz-list":
+            from .learner_quizzes import read_quiz_list
+            with measure_projection('learner-quiz-list', kind=kind, learner_id=pk):
+                response = JsonResponse(read_quiz_list(source, pk))
+            response['Cache-Control'] = 'private, no-store'
+            return response
         if request.GET.get("content") == "reading":
             reading = _reading_content(source, request.GET.get("component_id"))
             if reading is None:
@@ -3070,7 +3085,7 @@ def learner_detail(request, kind, pk):
             response = JsonResponse(detail)
             response['Cache-Control'] = 'private, no-store'
             return response
-        options = {"compact": True} if request.GET.get("content") == "summary" else {}
+        options = {"compact": True, "read_only": True} if request.GET.get("content") == "summary" else {}
         if request.GET.get("content") == "quiz":
             options = {"compact": True, "read_only": True, "quiz_view": True}
         with measure_projection(

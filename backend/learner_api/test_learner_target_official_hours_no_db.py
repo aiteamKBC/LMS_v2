@@ -188,7 +188,8 @@ class DashboardOverviewTests(SimpleTestCase):
             source, canonical_owner, _profile = stack.enter_context(
                 self.fixture(planned=official(raw), today=today))
             # The shared fixture's owner predates learner-specific dates.
-            canonical_owner.update(learner_start_date=start, learner_end_date=end)
+            canonical_owner.update(learner_start_date=start, learner_end_date=end,
+                                   programme_planned_hours=raw)
             stack.enter_context(patch('coach_api.bulk_register.register_rows', return_value={'17': []}))
             stack.enter_context(patch('learner_api.attendance.kbc_attendance_rows', return_value=[]))
             plan = stack.enter_context(patch.object(schedule, 'plan_planned_hours', return_value=PLAN))

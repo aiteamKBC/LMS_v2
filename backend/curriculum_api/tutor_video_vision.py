@@ -1,0 +1,318 @@
+"""Approved Teams layout, automatic name seeding and guarded camera tracking.
+
+Unknown layouts never expose their source pixels. Approved views cover shared
+content/right cameras and a separately verified full-speaker camera layout.
+"""
+import os
+from pathlib import Path
+
+from .tutor_video_policy import name_key
+
+CAMERAS = [(1594, 124, 326, 184), (1594, 468, 162, 92), (1756, 468, 164, 92),
+           (1594, 632, 162, 92), (1756, 632, 164, 92),
+           (1594, 798, 162, 92), (1756, 798, 164, 92)]
+LABELS = [(1594, 398, 326, 38), (1594, 562, 162, 38), (1756, 562, 164, 38),
+          (1594, 726, 162, 38), (1756, 726, 164, 38),
+          (1594, 892, 162, 38), (1756, 892, 164, 38)]
+
+
+class PrivacyReview(Exception):
+    def __init__(self, code, *, diagnostics=None, encoder_completed=False):
+        import math
+        self.review_code = code
+        self.encoder_completed = encoder_completed is True
+        allowed = {'expected_width', 'expected_height', 'expected_frames', 'source_fps',
+                   'measured_width', 'measured_height', 'measured_frames', 'measured_fps',
+                   'verified_frames', 'screen_frames', 'speaker_frames', 'gallery_frames'}
+        self.diagnostics = {key: value for key, value in (diagnostics or {}).items()
+                            if key in allowed and type(value) in (int, float) and math.isfinite(value)}
+        super().__init__('Tutor video requires privacy review.')
+
+
+def geometry(width, height):
+    if not (960 <= width <= 1920 and 540 <= height <= 1080) or abs(width / height - 16 / 9) > 0.01:
+        raise PrivacyReview('unsupported_recording_dimensions')
+    sx, sy = width / 1920, height / 1080
+
+    def rect(values):
+        return tuple(round(value * (sx if index % 2 == 0 else sy)) for index, value in enumerate(values))
+
+    return {'screen': rect((0, 90, 1592, 896)), 'cameras': [rect(r) for r in CAMERAS],
+            'labels': [rect(r) for r in LABELS]}
+
+
+def crop(frame, rect):
+    x, y, w, h = rect
+    return frame[y:y+h, x:x+w]
+
+
+def centered_camera(cv, background, camera):
+    """Fit only the verified camera into a medium, centered teaching view."""
+    height, width = background.shape[:2]
+    factor = min(width * .6 / camera.shape[1], height * .6 / camera.shape[0])
+    w = max(1, min(width, round(camera.shape[1] * factor)))
+    h = max(1, min(height, round(camera.shape[0] * factor)))
+    canvas = background.copy()
+    x, y = (width - w) // 2, (height - h) // 2
+    canvas[y:y+h, x:x+w] = cv.resize(camera, (w, h), interpolation=cv.INTER_CUBIC)
+    return canvas
+
+
+def shared_content_faces_allowed():
+    """An explicit content policy; never changes participant-strip cropping."""
+    return os.environ.get('TUTOR_VIDEO_ALLOW_SHARED_CONTENT_FACES', '').strip().lower() == 'true'
+
+
+def validate_shared_content_receipt(receipt, *, allow_faces=False):
+    """A stricter retry must not reuse bytes prepared under a looser policy."""
+    policy = receipt.get('shared_content_face_policy', 'review')
+    if policy not in ('review', 'allow') or (policy == 'allow' and not allow_faces):
+        raise PrivacyReview('prepared_shared_content_policy_changed')
+
+
+def _shared_layout_at(frame, rect):
+    import cv2
+    x, y, w, h = rect
+    if frame.shape[0] < y + h or frame.shape[1] < x + w + 2:
+        return False
+    top = frame[:max(1, y-2), :w]
+    bottom = frame[min(frame.shape[0]-1, y+h+2):, :w]
+    # Teams has a light separator, not a black gutter. The verified layout's
+    # black gap below the large camera is a stronger boundary check.
+    gap = frame[round(frame.shape[0]*0.30):round(frame.shape[0]*0.36), x+w:]
+    panel = crop(frame, rect)
+    def dark_fraction(region, upper):
+        if not region.size:
+            return 0.0
+        mask = cv2.inRange(region, (0, 0, 0), (upper, upper, upper))
+        return cv2.countNonZero(mask) / (region.shape[0] * region.shape[1])
+
+    # The exact full-pixel thresholds run in OpenCV's native implementation;
+    # allocating NumPy max/reduction arrays per 1080p frame dominated CPU cost.
+    return (dark_fraction(top, 39) >= 0.97 and dark_fraction(bottom, 39) >= 0.95
+            and dark_fraction(gap, 44) >= 0.95 and dark_fraction(panel, 35) <= 0.50)
+
+
+def shared_rect(frame, layout):
+    """Recognise two observed Teams share positions, keeping the same strip cut.
+
+    Some recordings place the 896px share 20px lower. Both variants require
+    the original black top/bottom bounds and right-camera gap; an unknown
+    gallery is never accepted by merely expanding the content rectangle.
+    """
+    x, y, w, h = layout['screen']
+    for rect in ((x, y, w, h), (x, y + round(20 * frame.shape[0] / 1080), w, h)):
+        if _shared_layout_at(frame, rect):
+            return rect
+    return None
+
+
+def shared_layout(frame, layout):
+    return shared_rect(frame, layout) is not None
+
+
+class CameraTracker:
+    def __init__(self, width, height):
+        import cv2
+        import numpy as np
+        self.cv, self.np = cv2, np
+        self.ocr = None  # Screen-only work does not load OCR or infer a name.
+        self.name_reader = None
+        self.layout = geometry(width, height)
+        self.width, self.height = width, height
+        self.background = np.full((height, width, 3), (39, 24, 16), dtype=np.uint8)
+        root = Path(os.environ.get('TUTOR_VIDEO_MODEL_DIR', '/opt/tutor-video/models'))
+        detector = root / 'face_detection_yunet_2023mar.onnx'
+        recognizer = root / 'face_recognition_sface_2021dec.onnx'
+        if not detector.is_file() or not recognizer.is_file():
+            raise PrivacyReview('vision_models_unavailable')
+        self.detector = cv2.FaceDetectorYN.create(str(detector), '', (320, 320), 0.80, 0.3, 100)
+        self.recognizer = cv2.FaceRecognizerSF.create(str(recognizer), '')
+        self.references = {}
+        self.active = None
+        self.last_slot = None
+        self.last_signature = None
+        self.last_verified = -100
+        self.next_names = 0
+        self.next_reacquire = 0
+        self.names = {}
+        self.speaker_view = None
+        self.gallery_view = None
+        self.stats = {'camera_frames': 0, 'camera_hidden_frames': 0,
+                      'screen_frames': 0, 'unshared_frames': 0, 'ocr_passes': 0}
+
+    def read_names(self, frame):
+        from .tutor_video_names import NameReader
+        if getattr(self, 'name_reader', None) is None:
+            self.name_reader = NameReader(self.cv, self.np, engine=self.ocr)
+        before = self.name_reader.passes
+        names = self.name_reader.read(frame, self.layout['labels'])
+        expected = name_key(getattr(self, 'expected_name', ''))
+        if expected and expected not in names.values():
+            detected = self.name_reader.detect(frame, self.layout['labels'])
+            names.update(detected)
+        self.ocr = self.name_reader.engine
+        self.stats['ocr_passes'] += self.name_reader.passes-before
+        return names
+
+    def faces(self, frame, slot):
+        cv = self.cv
+        patch = crop(frame, self.layout['cameras'][slot])
+        scaled = cv.resize(patch, (patch.shape[1] * 2, patch.shape[0] * 2))
+        self.detector.setInputSize((scaled.shape[1], scaled.shape[0]))
+        _, faces = self.detector.detect(scaled)
+        return scaled, [] if faces is None else list(faces)
+
+    def seed(self, frame, speaker_id, speaker_name, second):
+        matches = [slot for slot, text in self.names.items() if text == name_key(speaker_name)]
+        if len(matches) != 1 or not name_key(speaker_name):
+            return False
+        refs = self.references.setdefault(speaker_id, [])
+        if refs and (len(refs) >= 5 or second - refs[0][0] > 60 or second - refs[-1][0] < 5):
+            return True
+        patch, faces = self.faces(frame, matches[0])
+        faces.sort(key=lambda face: face[2] * face[3], reverse=True)
+        if not faces or (len(faces) > 1 and faces[0][2]*faces[0][3] < 2*faces[1][2]*faces[1][3]):
+            return False
+        feature = self.recognizer.feature(self.recognizer.alignCrop(patch, faces[0])).copy()
+        # A new pose must already match a trusted face. An unchanged name plate
+        # cannot authorize a face that failed identity verification.
+        if refs:
+            score = max(float(self.recognizer.match(ref, feature, self.cv.FaceRecognizerSF_FR_COSINE))
+                        for _, ref in refs)
+            if score < .5:
+                return False
+            if score >= .9:  # Avoid filling the bounded bank with near duplicates.
+                return True
+        refs.append((second, feature))
+        return bool(refs)
+
+    def similarity(self, frame, slot, speaker_id):
+        patch, faces = self.faces(frame, slot)
+        scores = []
+        for face in faces:
+            feature = self.recognizer.feature(self.recognizer.alignCrop(patch, face))
+            scores.append(max(float(self.recognizer.match(ref, feature, self.cv.FaceRecognizerSF_FR_COSINE))
+                              for _, ref in self.references[speaker_id]))
+        return max(scores, default=-1)
+
+    def signature(self, frame, slot):
+        image = self.cv.resize(crop(frame, self.layout['cameras'][slot]), (96, 54))
+        return self.cv.cvtColor(image, self.cv.COLOR_BGR2GRAY)
+
+    def locate(self, frame, speaker_id, speaker_name, second):
+        self.expected_name = speaker_name
+        if speaker_id != self.active:
+            self.active, self.last_slot, self.last_signature = speaker_id, None, None
+            self.next_names = 0
+            self.next_reacquire = 0
+        if not speaker_id:
+            return None
+        if second >= self.next_names:
+            try:
+                self.names = self.read_names(frame)
+            except (RuntimeError, ValueError):
+                self.names = {}
+            self.next_names = second + 5
+            self.seed(frame, speaker_id, speaker_name, second)
+        if not self.references.get(speaker_id):
+            return None
+        if self.last_slot is not None:
+            signature = self.signature(frame, self.last_slot)
+            if self.last_signature is not None and second - self.last_verified < 0.5:
+                difference = float(self.np.mean(self.cv.absdiff(signature, self.last_signature)))
+                correlation = float(self.cv.matchTemplate(signature, self.last_signature, self.cv.TM_CCOEFF_NORMED)[0, 0])
+                if difference < 12 and correlation >= 0.94:
+                    return self.last_slot
+            score = self.similarity(frame, self.last_slot, speaker_id)
+            if score >= 0.50:
+                self.last_signature, self.last_verified = signature, second
+                return self.last_slot
+        # A new slot must agree with both its current name and the reference face.
+        if second < self.next_reacquire:
+            return None
+        self.next_reacquire = second + 1
+        try:
+            self.names = self.read_names(frame)
+        except (RuntimeError, ValueError):
+            self.names = {}
+        candidates = [(self.similarity(frame, slot, speaker_id), slot)
+                      for slot, name in self.names.items() if name == name_key(speaker_name)]
+        if len(candidates) == 1 and candidates[0][0] >= 0.50:
+            _, self.last_slot = candidates[0]
+            self.last_signature = self.signature(frame, self.last_slot)
+            self.last_verified = second
+            return self.last_slot
+        self.last_slot, self.last_signature = None, None
+        return None
+
+    def shared_contains_face(self, frame):
+        patch = crop(frame, shared_rect(frame, self.layout) or self.layout['screen'])
+        self.detector.setInputSize((patch.shape[1], patch.shape[0]))
+        _, faces = self.detector.detect(patch)
+        return faces is not None and len(faces) > 0
+
+    def review_shared_content(self, frame, *, allow_faces=False):
+        """Keep slide illustrations/portraits under an explicit owner policy.
+
+        This checks only an already validated shared-content rectangle. Camera
+        selection and removal of participant pixels stay in compose(), and an
+        unknown gallery still becomes a neutral audio slate.
+        """
+        if not shared_layout(frame, self.layout) or allow_faces:
+            return False
+        # In allow mode the content-face result cannot change the decision.
+        # Do not scan a full slide just to collect unused telemetry. Camera
+        # identity verification still runs independently on its own rectangles.
+        detected = self.shared_contains_face(frame)
+        if detected:
+            raise PrivacyReview('face_inside_shared_content')
+        return detected
+
+    def compose(self, frame, speaker_id, speaker_name, second, *, camera_enabled):
+        cv, np = self.cv, self.np
+        screen = shared_rect(frame, self.layout)
+        valid = screen is not None
+        if valid:
+            self.stats['screen_frames'] += 1
+            if not camera_enabled:
+                x, y, w, h = screen
+                return cv.resize(frame[y:y+h, x:x+w], (self.width, self.height), interpolation=cv.INTER_CUBIC)
+        # Copy a neutral template instead of broadcasting its colour over every
+        # pixel again. Each output owns its pixels: a prior camera or slate must
+        # never survive into the next frame, and returned frames stay immutable.
+        canvas = self.background.copy()
+        if not valid:
+            if camera_enabled:
+                from .tutor_video_speaker import SpeakerTracker
+                if getattr(self, 'speaker_view', None) is None:
+                    self.speaker_view = SpeakerTracker(self)
+                rendered = self.speaker_view.compose_verified(frame, speaker_id, speaker_name, second)
+                if rendered is not None:
+                    self.stats['camera_frames'] += 1
+                    self.stats['speaker_frames'] = self.stats.get('speaker_frames', 0) + 1
+                    return rendered
+                from .tutor_video_gallery import GalleryTracker
+                if getattr(self, 'gallery_view', None) is None:
+                    self.gallery_view = GalleryTracker(self)
+                rendered = self.gallery_view.compose_verified(frame, speaker_id, speaker_name, second)
+                if rendered is not None:
+                    self.stats['camera_frames'] += 1
+                    self.stats['gallery_frames'] = self.stats.get('gallery_frames', 0) + 1
+                    return rendered
+            self.stats['unshared_frames'] += 1
+            self.last_slot, self.last_signature = None, None
+            cv.putText(canvas, 'Session audio', (self.width // 3, self.height // 2),
+                       cv.FONT_HERSHEY_SIMPLEX, self.width / 1200, (230, 230, 230), 2, cv.LINE_AA)
+            return canvas
+        x, y, w, h = screen
+        canvas[y:y+h, x:x+w] = frame[y:y+h, x:x+w]
+        slot = self.locate(frame, speaker_id, speaker_name, second)
+        if slot is not None:
+            cam_x, cam_y, cam_w, cam_h = self.layout['cameras'][0]
+            camera = cv.resize(crop(frame, self.layout['cameras'][slot]), (cam_w, cam_h), interpolation=cv.INTER_CUBIC)
+            canvas[cam_y:cam_y+cam_h, cam_x:cam_x+cam_w] = camera
+            self.stats['camera_frames'] += 1
+        else:
+            self.stats['camera_hidden_frames'] += 1
+        return canvas

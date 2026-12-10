@@ -25,7 +25,7 @@ class CurrentSourceTests(SimpleTestCase):
         for section in ('summary', 'learners', 'risk', 'meetings'):
             with self.subTest(section=section), patch.object(current, 'build_current', return_value={
                 'readModel': {'source': 'current-tables'}, 'learners': [], 'meetings': {'events': []},
-            }) as build, patch.object(models.CoachDashboardSnapshot, 'objects') as old:
+            }) as build, patch('read_models.models.ReadModel.objects') as old:
                 result = sections.load_section(OWNER, section)
                 build.assert_called_once_with(OWNER, section=section)
                 old.filter.assert_not_called()

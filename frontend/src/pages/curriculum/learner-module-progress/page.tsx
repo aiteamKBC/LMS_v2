@@ -250,7 +250,7 @@ export default function LearnerModuleProgressPage() {
       return () => controller.abort();
     }
     Promise.all([
-      fetchCurriculumScopeLearnerKsbImpact('module', moduleId, { learnerStatus: 'all', moduleProgress: true }, controller.signal),
+      fetchCurriculumScopeLearnerKsbImpact('module', moduleId, { learnerStatus: 'all', moduleProgress: true, learnerId, enrolmentId }, controller.signal),
       fetchCurriculumScopeLearnerRoster('module', moduleId, { learnerStatus: 'all' }, controller.signal),
       // Use the same stored sequence as Module Builder, including unnumbered weeks.
       fetchCurriculumJson<{ weekStructure: Array<{ id: string }> }>(
@@ -281,7 +281,8 @@ export default function LearnerModuleProgressPage() {
   const unallocatedRecords = logSummary?.unallocatedAcceptedRecords ?? activities.reduce((sum, row) => sum + (attendanceCredit(row) != null ? 0
     : 'logState' in row.activity ? row.activity.logState?.unallocatedAcceptedRecords || 0 : 0), 0);
   const actualHours = logSummary ? logSummary.achievedOtjh : logHours === undefined ? otjh?.achievedOtjh : logHours;
-  const othPercent = otjh && actualHours != null && unallocatedRecords === 0 ? ratioPercent(actualHours, otjh.plannedOtjh) : null;
+  const plannedHours = logSummary?.plannedOtjh ?? otjh?.plannedOtjh;
+  const othPercent = plannedHours != null && actualHours != null && unallocatedRecords === 0 ? ratioPercent(actualHours, plannedHours) : null;
   const ksbPercent = consumption ? ratioPercent(consumption.cappedConsumedWeightTotal, consumption.expectedWeightTotal) : null;
   const overall = overallPercent(othPercent, ksbPercent, activityPercent);
   const points = plannedPoints(activities);
@@ -334,7 +335,7 @@ export default function LearnerModuleProgressPage() {
           moduleProgressOtjh: updateSummary(current.moduleProgressOtjh, fixedAttendance ? 0 : hoursDelta, fixedAttendance ? 0 : missingDelta) };
       });
       try {
-        const refreshed = await fetchCurriculumScopeLearnerKsbImpact('module', moduleId, { learnerStatus: 'all', moduleProgress: true });
+        const refreshed = await fetchCurriculumScopeLearnerKsbImpact('module', moduleId, { learnerStatus: 'all', moduleProgress: true, learnerId, enrolmentId });
         if (activeScope.current === scopeKey) setData(refreshed);
       } catch { if (activeScope.current === scopeKey) setSaveError('Status saved. Could not refresh summaries; reload this page before editing again.'); }
     } finally { setSavingStatus(false); }
@@ -376,7 +377,7 @@ export default function LearnerModuleProgressPage() {
           <div className="lmp-summary-grid">
             <section className="lmp-panel" aria-labelledby="lmp-overview"><h2 id="lmp-overview">Progress Overview</h2><div className="lmp-overview-grid">
               <OverviewCard label="OTH Progress" tone="green" percent={othPercent}
-                value={otjh && actualHours != null ? `${formatHoursClock(actualHours)} / ${formatHoursClock(otjh.plannedOtjh)}` : 'Not available'} detail={`${data?.moduleProgressOtjh ? 'Live attendance + accepted Activity Log / planned hours' : logHours === undefined ? 'Credited / planned hours' : 'Activity Log accepted / planned hours'}${unallocatedRecords ? ` · ${unallocatedRecords} accepted record(s) without allocated time` : ''}`} />
+                value={plannedHours != null && actualHours != null ? `${formatHoursClock(actualHours)} / ${formatHoursClock(plannedHours)}` : 'Not available'} detail={`${data?.moduleProgressOtjh ? 'Accepted module hours, including retained activities / planned activity hours' : logHours === undefined ? 'Credited / planned hours' : 'Activity Log accepted / planned hours'}${unallocatedRecords ? ` · ${unallocatedRecords} accepted record(s) without allocated time` : ''}`} />
               <OverviewCard label="KSB Progress" tone="purple" percent={ksbPercent}
                 value={consumption ? `${numberLabel(consumption.cappedConsumedWeightTotal)} / ${numberLabel(consumption.expectedWeightTotal)}` : 'Not available'} detail="Achieved / current activity target, capped per KSB" />
               <OverviewCard label="Activities Progress" tone="blue" percent={activityPercent} value={`${completed} / ${activities.length} completed`} detail="All assigned activities" />
@@ -385,8 +386,8 @@ export default function LearnerModuleProgressPage() {
               <ProgressBar percent={overall} label="Overall module progress" tone="purple" /><small>Average of OTH, KSB and Activities progress · All assigned activities</small></div>
             {Boolean(logSummary?.historicalOtjh || logSummary?.historicalUnallocatedRecords || consumption?.historicalConsumedWeightTotal || consumption?.unallocatedPlannedWeight || (consumption && consumption.consumedWeightTotal > consumption.cappedConsumedWeightTotal)) && <div role="region" className="mt-4 rounded-lg border border-background-200 p-3 text-xs" aria-label="Historical and unallocated progress">
               <h2>Historical and unallocated records</h2>
-              <p>These records are preserved separately and excluded from current activity progress.</p>
-              {Boolean(logSummary?.historicalOtjh) && <p>Historical OTJH: {formatHoursClock(logSummary!.historicalOtjh!)}</p>}
+              <p>{data?.moduleProgressOtjh ? 'Accepted hours from previous activities are included in the module hours above. Activity completion and KSB progress use current activities.' : 'These records are preserved separately and excluded from current activity progress.'}</p>
+              {Boolean(logSummary?.historicalOtjh) && <p>Historical OTJH{data?.moduleProgressOtjh ? ' (included)' : ''}: {formatHoursClock(logSummary!.historicalOtjh!)}</p>}
               {Boolean(logSummary?.historicalUnallocatedRecords) && <p>{logSummary!.historicalUnallocatedRecords} historical accepted record(s) without allocated time.</p>}
               {Boolean(consumption?.historicalConsumedWeightTotal) && <p>Historical KSB weight: {numberLabel(consumption!.historicalConsumedWeightTotal!)}</p>}
               {Boolean(consumption?.unallocatedPlannedWeight) && <p>KSB weight mapped without a current activity target: {numberLabel(consumption!.unallocatedPlannedWeight!)}</p>}

@@ -1,0 +1,104 @@
+import type { OverviewModule } from '@/api/dashboardTabs';
+import type { EmployerLearnerCard } from '@/api/employerPortal';
+import { overviewModulesForDisplay } from '@/pages/workspace/learner/overviewFacts';
+import { learnerKey, reviewState, type DashboardAttendance, type DashboardReviews } from './employerDashboardData';
+import type { EmployerLearningRecords } from './useEmployerLearningSummary';
+import { combinedModulePercent, employerModuleGroups, employerModuleSelection } from './employerModuleGroups';
+
+export const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+export const ratio = (done: unknown, total: unknown) => finite(done) && finite(total) && total > 0 ? Math.min(100, done / total * 100) : null;
+export const mean = (values: (number | null | undefined)[]) => {
+  const available = values.filter(finite);
+  return { value: available.length ? available.reduce((sum, value) => sum + value, 0) / available.length : null, available: available.length };
+};
+
+function assignmentRate(modules: OverviewModule[]) {
+  // Missing fields remain unavailable, including older server responses.
+  if (!modules.length || modules.some(module => !module.assignments)) return null;
+  return ratio(modules.reduce((sum, module) => sum + module.assignments!.submitted, 0),
+    modules.reduce((sum, module) => sum + module.assignments!.total, 0));
+}
+
+function submittedAssignments(modules: OverviewModule[]) {
+  if (!modules.length || modules.some(module => !finite(module.assignments?.submitted))) return null;
+  return modules.reduce((sum, module) => sum + module.assignments!.submitted, 0);
+}
+
+function chartAssignmentCounts(modules: OverviewModule[]) {
+  const subjects = new Set<string>();
+  return modules.flatMap(module => {
+    const assignments = module.assignments;
+    if (!assignments) return [null];
+    const subject = assignments?.subject;
+    if (assignments.total > 0 || !subject) return [assignments];
+    if (subjects.has(subject.key)) return [];
+    subjects.add(subject.key);
+    return [subject];
+  });
+}
+
+function chartAssignmentRate(modules: OverviewModule[]) {
+  const counts = chartAssignmentCounts(modules);
+  if (counts.some(row => row == null)) return null;
+  return ratio(counts.reduce((sum, row) => sum + row!.submitted, 0), counts.reduce((sum, row) => sum + row!.total, 0));
+}
+
+export function employerPerformance(learners: EmployerLearnerCard[], records: EmployerLearningRecords,
+  attendance: DashboardAttendance, reviews: DashboardReviews) {
+  const rows = learners.map(learner => {
+    const key = learnerKey(learner);
+    const payload = records[key]?.data;
+    const register = attendance[key]?.data;
+    return { learner, attendance: register && register.sessions > 0 && finite(register.attendanceRate) ? register.attendanceRate : null,
+      assignments: assignmentRate(payload?.modules || []), submittedAssignments: submittedAssignments(payload?.modules || []),
+      hours: finite(learner.otjhProgress?.actual) ? learner.otjhProgress.actual : null,
+      otj: ratio(learner.otjhProgress?.actual, learner.otjhProgress?.planned),
+      ksb: ratio(payload?.metrics?.ksb?.completed, payload?.metrics?.ksb?.total),
+      reviews: ratio(payload?.reviews?.completed, payload?.reviews?.total) };
+  });
+  const rates = [mean(rows.map(row => row.attendance)), mean(rows.map(row => row.assignments)),
+    mean(rows.map(row => row.otj)), mean(rows.map(row => row.ksb)), mean(rows.map(row => row.reviews))];
+  const events = learners.flatMap(learner => {
+    const resource = reviews[learnerKey(learner)];
+    return resource?.status === 'ready' ? resource.data || [] : [];
+  });
+  const submissions = rows.map(row => row.submittedAssignments).filter(finite);
+  // Give all five indicators equal weight; assignment and review cards still show counts.
+  const performance = mean(rates.map(rate => rate.value));
+  return { rows, rates, performance, hours: mean(rows.map(row => row.hours)),
+    submissions: { value: submissions.length ? submissions.reduce((sum, value) => sum + value, 0) : null, available: submissions.length },
+    reviewCount: events.length, completedReviews: events.filter(event => reviewState(event) === 'completed').length,
+    reviewsAvailable: learners.filter(learner => reviews[learnerKey(learner)]?.status === 'ready').length };
+}
+
+export function modulePerformance(learners: EmployerLearnerCard[], records: EmployerLearningRecords, selected: string) {
+  const selectedKey = employerModuleSelection(records, selected);
+  const rows = learners.flatMap(learner => {
+    if (selectedKey) {
+      const group = employerModuleGroups(records[learnerKey(learner)]?.data).find(module => module.id === selectedKey);
+      if (!group?.facts.length) return [];
+      return [{ learner, values: [
+        combinedModulePercent(group.facts.map(module => ratio(module.hours.actual, module.hours.planned))),
+        combinedModulePercent(group.facts.map(module => ratio(module.ksb?.completed, module.ksb?.total))),
+        combinedModulePercent(chartAssignmentCounts(group.facts).map(row => row ? ratio(row.submitted, row.total) : null)),
+        combinedModulePercent(group.facts.map(module => ratio(module.attendance?.attended, module.attendance?.total))),
+      ] }];
+    }
+    const modules = overviewModulesForDisplay(records[learnerKey(learner)]?.data?.modules || [])
+      .filter(module => !selected || module.id === selected);
+    if (!modules.length) return [];
+    const sum = (get: (module: OverviewModule) => number | null | undefined) => {
+      const values = modules.map(get);
+      return values.every(finite) ? values.reduce<number>((total, value) => total + value!, 0) : null;
+    };
+    return [{ learner, values: [
+      ratio(sum(module => module.hours.actual), sum(module => module.hours.planned)),
+      ratio(sum(module => module.ksb?.completed), sum(module => module.ksb?.total)),
+      chartAssignmentRate(modules),
+      ratio(sum(module => module.attendance?.attended), sum(module => module.attendance?.total)),
+    ] }];
+  });
+  return { rows, measures: ['Off-the-job hours', 'KSBs', 'Assignment submission', 'Attendance'].map((label, index) => ({
+    label, ...mean(rows.map(row => row.values[index])),
+  })) };
+}
