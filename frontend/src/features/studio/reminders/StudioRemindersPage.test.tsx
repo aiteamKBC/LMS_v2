@@ -53,7 +53,7 @@ describe('Smart Reminders in-app integration', () => {
     expect(within(list).getAllByRole('heading', { name: 'Progress Review' })).toHaveLength(2);
     expect(within(list).queryByRole('link', { name: 'Reschedule' })).not.toBeInTheDocument();
   });
-  it.each(['/studio', '/studio/', '/studio/my-learning', '/studio/my-learning/'])('defers Home and compatibility-route sources and starts them when the bell opens: %s', path => {
+  it.each(['/studio', '/studio/', '/studio/my-learning', '/studio/my-learning/', '/studio/assignments', '/studio/assignments/', '/studio/assignments/CURRENT'])('defers optional sources and starts them when the bell opens: %s', path => {
     render(<MemoryRouter initialEntries={[path]}><StudioRemindersProvider><StudioReminderBell /><StudioReminderSummary /></StudioRemindersProvider></MemoryRouter>);
     expect(requests).toHaveLength(0);
     expect(screen.getByRole('link', { name: 'Smart Reminders' })).toHaveAttribute('aria-busy', 'true');

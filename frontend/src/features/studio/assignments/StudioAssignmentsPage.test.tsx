@@ -3,7 +3,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { LearnerComponentEntry } from '@/api/learnerDetail';
 import { useMonthlySubmission } from '@/pages/learner/monthly-submission/useMonthlySubmission';
-import { useMonthlyAssignmentPlan } from '@/pages/learner/monthly-submission/useMonthlyAssignmentPlan';
+import { useStudioAssignmentPlan } from './useStudioAssignmentPlan';
 import { useStudioIdentity } from '../learning/useStudioLearning';
 import StudioAssignmentsPage from './StudioAssignmentsPage';
 
@@ -12,7 +12,7 @@ vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account: { role: s
 vi.mock('../learning/useStudioLearning', () => ({ useStudioIdentity: vi.fn() }));
 vi.mock('../learning/model', () => ({ studioBasePath: () => '/studio' }));
 vi.mock('@/pages/learner/monthly-submission/useMonthlySubmission', () => ({ useMonthlySubmission: vi.fn() }));
-vi.mock('@/pages/learner/monthly-submission/useMonthlyAssignmentPlan', () => ({ useMonthlyAssignmentPlan: vi.fn() }));
+vi.mock('./useStudioAssignmentPlan', () => ({ useStudioAssignmentPlan: vi.fn() }));
 vi.mock('@/pages/learner/monthly-submission/AssignmentDetailsCard', () => ({ AssignmentDetailsCard: (props: { assignment: { title: string }; navigation: { assignmentHref: string }; readOnly: boolean }) =>
   <div><h2>{props.assignment.title}</h2>{props.readOnly ? <p>Read-only preview</p> : <a href={props.navigation.assignmentHref}>Start assignment</a>}</div> }));
 vi.mock('@/pages/learner/video-watch/page', () => ({ default: ({ studio }: { studio: { id: string; componentId: string; readOnly: boolean } }) =>
@@ -30,7 +30,7 @@ beforeEach(() => {
   state.role = 'learner';
   vi.mocked(useStudioIdentity).mockReturnValue({ kind: 'commercial', id: '42' });
   vi.mocked(useMonthlySubmission).mockReturnValue({ real: { id: '42', name: 'Test', components: [row('OLD', '2026-11-01'), row('CURRENT', '2026-12-01'), row('NEXT', '2027-01-01')] }, loading: false, loadError: null, refresh: vi.fn(), includesDetails: false });
-  vi.mocked(useMonthlyAssignmentPlan).mockReturnValue({ metadata: null, contract: null, statuses: {}, submissionCounts: {}, errors: [], loading: false, retry: vi.fn() });
+  vi.mocked(useStudioAssignmentPlan).mockReturnValue({ metadata: null, statuses: {}, submissionCounts: {}, errors: [], loading: false, retry: vi.fn() });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); sessionStorage.clear(); });
 
@@ -60,7 +60,7 @@ it('does not expose submission actions in staff preview', () => {
 });
 it('fails closed when canonical assignment dates fail and offers retry', () => {
   const retry = vi.fn();
-  vi.mocked(useMonthlyAssignmentPlan).mockReturnValue({ metadata: null, contract: null, statuses: null, submissionCounts: {}, errors: ['Assignment dates could not be loaded.'], loading: false, retry });
+  vi.mocked(useStudioAssignmentPlan).mockReturnValue({ metadata: null, statuses: null, submissionCounts: {}, errors: ['Assignment dates could not be loaded.'], loading: false, retry });
   view(); fireEvent.click(screen.getByRole('button', { name: 'Retry assignment' })); expect(retry).toHaveBeenCalledOnce();
   expect(screen.queryByRole('link', { name: 'Start assignment' })).toBeNull();
 });

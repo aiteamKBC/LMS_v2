@@ -36,13 +36,15 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal'); Reflect.deleteProperty(HTMLDialogElement.prototype, 'close'); });
 
 describe('Studio coaching integration', () => {
-  it.each(['/studio', '/studio/week/module/week'])('defers optional reads until primary content settles on %s', async path => {
+  it.each(['/studio', '/studio/week/module/week', '/studio/assignments', '/studio/assignments/CURRENT', '/studio/commercial/125/assignments'])('defers optional reads until requested on %s', async path => {
+    if (path.includes('/commercial/')) auth.account.role = 'staff';
     view(path); expect(fetchLearnerCalendarEvents).not.toHaveBeenCalled(); expect(fetchLearnerReviewSessions).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Primary content settled'));
-    await screen.findByRole('button', { name: 'Schedule' });
+    if (auth.account.role === 'staff') await screen.findAllByText('Read-only learner preview');
+    else await screen.findByRole('button', { name: 'Schedule' });
     expect(fetchLearnerCalendarEvents).toHaveBeenCalledTimes(1); expect(fetchLearnerReviewSessions).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('heading', { name: 'BR · Progress Review' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Completed' })).toBeVisible();
+    if (auth.account.role === 'learner') expect(screen.getByRole('button', { name: 'Completed' })).toBeVisible();
   });
   it.each(['/studio/calendar', '/studio/reminders'])('loads immediately on %s', async path => {
     view(path); await screen.findByRole('button', { name: 'Schedule' }); expect(fetchLearnerCalendarEvents).toHaveBeenCalledTimes(1);

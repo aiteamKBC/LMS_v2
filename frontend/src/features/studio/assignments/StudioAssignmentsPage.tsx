@@ -3,10 +3,10 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { AssignmentDetailsCard } from '@/pages/learner/monthly-submission/AssignmentDetailsCard';
 import { assignmentToday, groupMonthlyAssignments, monthName } from '@/pages/learner/monthly-submission/model';
-import { useMonthlyAssignmentPlan } from '@/pages/learner/monthly-submission/useMonthlyAssignmentPlan';
 import { useMonthlySubmission } from '@/pages/learner/monthly-submission/useMonthlySubmission';
-import { useStudioIdentity } from '../learning/useStudioLearning';
+import { useStudioIdentity, type StudioLearnerIdentity } from '../learning/useStudioLearning';
 import { studioBasePath } from '../learning/model';
+import { useStudioAssignmentPlan } from './useStudioAssignmentPlan';
 
 const AssignmentExperience = lazy(() => import('@/pages/learner/video-watch/page'));
 
@@ -14,22 +14,27 @@ const AssignmentExperience = lazy(() => import('@/pages/learner/video-watch/page
 export default function StudioAssignmentsPage() {
   const identity = useStudioIdentity();
   const { auth } = useAuth();
+  if (!identity) return <p role="alert">We could not verify the learner linked to this account.</p>;
+  return <MonthlyAssignment key={`${auth.account?.id}:${auth.account?.role}:${identity.kind}:${identity.id}`} identity={identity} />;
+}
+
+function MonthlyAssignment({ identity }: { identity: StudioLearnerIdentity }) {
+  const { auth } = useAuth();
   const { componentId } = useParams<{ componentId?: string }>();
   const [params, setParams] = useSearchParams();
   const source = useMonthlySubmission(identity?.kind, identity?.id);
-  const plan = useMonthlyAssignmentPlan(identity?.kind, identity?.id, { scopedDates: true });
+  const plan = useStudioAssignmentPlan(identity.kind, identity.id);
   const month = assignmentToday().slice(0, 7);
   const base = `${studioBasePath()}/assignments`;
   const isOwner = auth.account?.role === 'learner' && auth.account.subjectType === 'learner'
     && String(auth.account.subjectId) === identity?.id;
   const retry = () => { source.refresh(); plan.retry(); };
 
-  if (!identity) return <p role="alert">We could not verify the learner linked to this account.</p>;
-  if (source.loading || plan.loading) return <p role="status">Loading your monthly assignment…</p>;
   if (source.loadError || plan.errors.length) return <div role="alert">
     <p>{source.loadError || plan.errors.join(' ')}</p><button type="button" onClick={retry}>Retry assignment</button>
   </div>;
-  const group = source.real ? groupMonthlyAssignments(source.real, plan.metadata, plan.contract, plan.statuses, plan.submissionCounts)
+  if (source.loading || plan.loading) return <p role="status">Loading your monthly assignment…</p>;
+  const group = source.real ? groupMonthlyAssignments(source.real, plan.metadata, null, plan.statuses, plan.submissionCounts)
     .find(item => item.month === month) : undefined;
   const requested = componentId || params.get('assignment');
   const assignment = requested ? group?.assignments.find(item => item.id === requested)

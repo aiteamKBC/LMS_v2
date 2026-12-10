@@ -39,7 +39,8 @@ function AccountCoaching({ identity, preview, children }: { identity: StudioLear
   const requestLoad = useCallback(() => setRequested(true), []);
   const relativePath = pathname.slice(basePath.length).replace(/\/$/, '');
   const isHome = ['', '/my-learning'].includes(relativePath) || /^\/week\/[^/]+\/[^/]+$/.test(relativePath);
-  const active = requested || !isHome;
+  const isAssignment = /^\/assignments(?:\/|$)/.test(relativePath);
+  const active = requested || (!isHome && !isAssignment);
   const calendar = useLiveLearnerRead(identity.kind, identity.id, true, readCalendar, noSnapshot, active);
   const reviews = useLiveLearnerRead(identity.kind, identity.id, true, readReviews, noSnapshot, active);
   const combined = combineMeetingSources(calendar.error ? null : calendar.data, reviews.error ? null : reviews.data);

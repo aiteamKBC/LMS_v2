@@ -63,7 +63,10 @@ function AccountReminders({ identity, accountId, preview, children }: { identity
   const normalizedPath = pathname.replace(/\/$/, '');
   // The retired page redirects to Home; do not start sources before that redirect.
   const isHome = normalizedPath === basePath || normalizedPath === `${basePath}/my-learning` || /^\/week\/[^/]+\/[^/]+$/.test(normalizedPath.slice(basePath.length));
-  const data = useReminderData(identity, !isHome || requested);
+  // Assignment content has no dependency on dashboard reminders. Load them
+  // when requested, without competing with the assignment's own reads.
+  const isAssignment = /^\/assignments(?:\/|$)/.test(normalizedPath.slice(basePath.length));
+  const data = useReminderData(identity, (!isHome && !isAssignment) || requested);
   const key = `student-home-notifications:${accountId}:${identity.kind}:${identity.id}`;
   const [seen, setSeen] = useState<string[]>(() => {
     try { const value: unknown = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []; }
