@@ -1,8 +1,11 @@
 """Read-only learner access to reviews imported into the Learner schema."""
 
 import json
+import logging
 from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
+from django.conf import settings
 from django.db import DatabaseError, connection
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET
@@ -12,6 +15,9 @@ from login.permissions import learner_self_or_staff
 from .learner_detail import SOURCE_MODELS
 from .mappers import _s
 from coach_api.review_sources import review_profile_for_source, source_for_learner
+
+
+logger = logging.getLogger(__name__)
 
 
 REVIEW_TYPES = {
@@ -89,6 +95,25 @@ def _iso_date(value):
 def _iso_time(value):
     parsed = _parse_imported_datetime(value)
     return parsed.strftime("%H:%M") if parsed and parsed.hour + parsed.minute else None
+
+
+def _aptem_target_date(value):
+    """Aptem's original plan is an instant; show its UK calendar day."""
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, date):
+        return value.isoformat()
+    else:
+        raw = _s(value).strip()
+        if not raw:
+            return None
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return _iso_date(raw)
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(ZoneInfo(settings.TIME_ZONE))
+    return parsed.date().isoformat()
 
 
 def _learner_profile_id(cursor, source, kind):
@@ -191,9 +216,32 @@ def _field_value(sections, label):
 
 
 def _serialize_review(row, sections, *, historical_presentation=False):
+    from .aptem_review_visibility import modern_review_state
+
     data = _json_value(row.get("review_data"), dict, {})
     metadata = _json_value(data.get("source_metadata"), dict, {})
+    source_plan = _json_value(data.get("live_odata"), dict, {})
+    progress_review = _s(row.get("review_type")).strip().casefold() in {
+        value.casefold() for value in REVIEW_TYPES["progress-review"]
+    }
+    monthly_coaching = _s(row.get("review_type")).strip().casefold() in {
+        value.casefold() for value in REVIEW_TYPES["monthly-coaching"]
+    }
+    aptem_plan = progress_review or monthly_coaching
     planned_raw = row.get("planned_scheduled_date") or metadata.get("Planned / Scheduled Date")
+    modern = _json_value(data.get("aptem_modern"), dict, {})
+    source_status = _normalise_status(row.get("status") or metadata.get("Status"))
+    # The verified current Aptem capture can be newer than the legacy date
+    # column. Its planned_at is a source wall clock, not a UTC instant.
+    current_planned = _parse_imported_datetime(modern.get("planned_at"))
+    aptem_date_verified = bool(
+        modern.get("current") is True and modern.get("verified") is True
+        and modern.get("date_semantics") == "source_wall_clock"
+        and current_planned and current_planned.tzinfo is None
+    )
+    if (aptem_plan and source_status not in {"completed", "cancelled", "awaiting-signature"}
+            and aptem_date_verified):
+        planned_raw = current_planned
     completed_raw = row.get("completed_date") or metadata.get("Completed Date")
     review_sections = sections.get(row["id"], [])
     if not review_sections:
@@ -205,6 +253,7 @@ def _serialize_review(row, sections, *, historical_presentation=False):
         "id": str(row["id"]),
         "aptemReviewId": _s(row.get("aptem_review_id")),
         "aptemLearnerId": _s(data.get("aptem_learner_id")),
+        "modernVisibility": modern_review_state(row),
         "name": _s(row.get("review_name")) or _s(row.get("review_type")) or "Review",
         "type": _s(row.get("review_type")),
         "reviewerName": _s(row.get("reviewer_name")) or _s(metadata.get("Reviewer")),
@@ -212,6 +261,8 @@ def _serialize_review(row, sections, *, historical_presentation=False):
         "managerName": manager_name,
         "plannedDate": _iso_date(planned_raw),
         "plannedTime": _iso_time(planned_raw),
+        "targetDate": _aptem_target_date(source_plan.get("PlannedDate")) if aptem_plan else None,
+        "aptemDateVerified": aptem_date_verified if monthly_coaching else None,
         "completedDate": _iso_date(completed_raw),
         "status": _normalise_status(row.get("status") or metadata.get("Status")),
         "rawStatus": _s(row.get("status") or metadata.get("Status")),
@@ -259,6 +310,18 @@ def learner_review_history(request, kind, pk):
     serialized = [_serialize_review(row, sections, historical_presentation=True) for row in rows]
     serialized = [review for review in serialized if not review.get("aptemLearnerId")
                   or review["aptemLearnerId"] == str(review_source.aptem_id)]
+    if serialized:
+        from coach_api.models import ImportedReviewInstance
+        try:
+            saved_links = dict(ImportedReviewInstance.objects.filter(
+                learner_id=learner_id,
+                source_review_id__in=[int(review["id"]) for review in serialized],
+            ).values_list("source_review_id", "event_key"))
+        except DatabaseError:
+            logger.warning("Could not load saved LMS review links for imported history", exc_info=True)
+            saved_links = {}
+        for review in serialized:
+            review["lmsEventKey"] = saved_links.get(int(review["id"]))
     serialized.sort(
         key=lambda item: (
             item["completedDate"] or item["plannedDate"] or "",

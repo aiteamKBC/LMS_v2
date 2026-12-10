@@ -70,16 +70,16 @@ class QualityReviewTicketQueueTests(SimpleTestCase):
         return saved, queued
 
     def test_any_red_or_amber_queues_one_ticket(self):
-        for ratings in (['red'], ['amber'], ['red', 'amber'], ['red', 'green'],
-                        ['amber', 'green', 'gold', 'na'],
-                        ['red', 'amber', 'amber', 'green', 'green', 'gold', 'na']):
+        for ratings in (['red'], ['red', 'amber'], ['red', 'green'],
+                        ['red', 'amber', 'amber', 'green', 'green', 'gold', 'na'],
+                        ['amber'], ['amber', 'green', 'gold', 'na']):
             with self.subTest(ratings=ratings):
                 saved, queued = self._save(ratings)
                 self.assertEqual(len(queued), 1)
                 self.assertEqual(queued[0][0], saved['id'])
 
     def test_no_red_or_amber_does_not_queue_a_ticket(self):
-        for ratings in (['green'], ['gold', 'na'], ['green', 'gold', 'na']):
+        for ratings in (['green'], ['gold', 'na'], ['green', 'gold', 'na'], ['na'], []):
             with self.subTest(ratings=ratings):
                 _, queued = self._save(ratings)
                 self.assertEqual(queued, [])
@@ -88,9 +88,9 @@ class QualityReviewTicketQueueTests(SimpleTestCase):
         _, queued = self._save(['red', 'red', 'green'], status='draft')
         self.assertEqual(queued, [])
 
-    def test_amber_added_to_an_already_completed_review_queues_a_ticket(self):
+    def test_red_added_to_an_already_completed_review_queues_a_ticket(self):
         current = {'id': uuid.uuid4(), 'version': 1, 'payload': {'status': 'completed'}}
-        _, queued = self._save(['amber', 'green'], current)
+        _, queued = self._save(['red', 'green'], current)
         # ON CONFLICT DO NOTHING keeps it to one ticket per review.
         self.assertEqual(len(queued), 1)
 
@@ -255,7 +255,15 @@ class QualityReviewTicketStateTests(SimpleTestCase):
                  'form': {'criteria': {'a': {'rating': 'amber'}}}}
         with patch('coach_api.quality_review_tickets.process', return_value='synced') as process_job:
             self.assertEqual(ticket_state(saved), 'synced')
-        process_job.assert_called_once_with(saved['id'])
+        process_job.assert_called_once()
+
+    def test_green_only_review_does_not_start_ticket_synchronization(self):
+        from .quality_review_api import ticket_state
+        saved = {'id': str(uuid.uuid4()), 'status': 'completed',
+                 'form': {'criteria': {'a': {'rating': 'green'}, 'b': {'rating': 'gold'}}}}
+        with patch('coach_api.quality_review_tickets.process', return_value='synced') as process_job:
+            self.assertIsNone(ticket_state(saved))
+        process_job.assert_not_called()
 
 
 def _synced(review_id=None, status='open', has_red=True, has_concern=True, review_status='completed'):

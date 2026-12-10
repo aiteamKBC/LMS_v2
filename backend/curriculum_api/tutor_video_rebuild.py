@@ -101,6 +101,8 @@ def queue_visual_upgrade(asset, *, expected_video_id, source_sha256, task_defini
             'status': 'queued'})
         if checked_previous(replacement).pk != previous.pk:
             raise VideoImportError('A different source owns the visual replacement.')
+        from .tutor_video_layouts import inherit_reviewed_layout
+        inherit_reviewed_layout(previous, replacement, task_definition)
         previous.scope = {**previous.scope, REPLACEMENT: str(replacement.pk)}
         previous.save(update_fields=['scope', 'updated_at'])
         return replacement

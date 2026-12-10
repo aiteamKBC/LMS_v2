@@ -2,7 +2,7 @@ import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { getMigratedTemplate, type MigratedTemplate } from '@/api/migratedReviewTemplates';
-import { definitionCounts, updatedLabel } from './templateDisplay';
+import { definitionCounts, formSections, updatedLabel } from './templateDisplay';
 
 export const menuItemClass = 'w-full rounded-lg px-3 py-2 text-left text-sm text-foreground-700 hover:bg-background-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 disabled:opacity-50';
 
@@ -17,15 +17,16 @@ export function TemplateStatistics({ template }: { template: MigratedTemplate })
     let cancelled = false;
     setCounts(null); setFailed(false);
     void getMigratedTemplate(template.id).then(detail => {
-      if (!cancelled) setCounts(definitionCounts(detail.definition));
+      if (!cancelled) setCounts(detail.statistics || definitionCounts({ sections: formSections(detail.definition, detail.generated_sections) }));
     }).catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; };
   }, [template.id, template.updated_at, template.statistics]);
   return <div className="mt-4 space-y-1 text-xs text-foreground-500">
     {counts ? <p className="flex flex-wrap gap-x-4 gap-y-1" title="Includes conditional questions. Headings are not counted as questions.">
-      <span><strong className="text-foreground-800">{counts.questions}</strong> {counts.questions === 1 ? 'question' : 'questions'}</span>
-      <span><strong className="text-foreground-800">{counts.sections}</strong> {counts.sections === 1 ? 'section' : 'sections'}</span>
+      <span><strong className="text-foreground-800">{counts.questions}</strong> template {counts.questions === 1 ? 'question' : 'questions'}</span>
+      <span><strong className="text-foreground-800">{counts.sections}</strong> {counts.sections === 1 ? 'step' : 'steps'}</span>
     </p> : <p>{failed ? 'Question and section counts unavailable.' : <LoadingSkeleton label="Loading form details…" variant="text" />}</p>}
+    {template.review_family === 'PR_SKILLS_RADAR' && <p>Includes the Skills Radar step. Its learner-specific questions are not included in the template question count.</p>}
     <p>Updated {updatedLabel(template) || 'date unavailable'}</p>
   </div>;
 }

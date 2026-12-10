@@ -11,6 +11,7 @@ class NameReader:
         self.engine = engine
         self.cache_size = cache_size
         self.lines = OrderedDict()
+        self.grayscale_lines = OrderedDict()
         self.detections = OrderedDict()
         self.passes = 0
 
@@ -29,7 +30,7 @@ class NameReader:
         while len(cache) > self.cache_size:
             cache.popitem(last=False)
 
-    def patches(self, frame, rectangles):
+    def patches(self, frame, rectangles, *, preserve_gray=False):
         cv = self.cv
         result = []
         for x, y, width, height in rectangles:
@@ -44,23 +45,30 @@ class NameReader:
                 result.append(None)
                 continue
             a, b, w, h = cv.boundingRect(points)
-            binary = cv.copyMakeBorder(binary[b:b+h, a:a+w], 3, 3, 3, 3,
+            pixels = 255-gray if preserve_gray else binary
+            binary = cv.copyMakeBorder(pixels[b:b+h, a:a+w], 3, 3, 3, 3,
                                       cv.BORDER_CONSTANT, value=255)
             result.append(binary)
         return result
 
     @staticmethod
     def key(patch):
-        # Exact thresholded pixels, never an approximate image or name match.
+        # Exact OCR input pixels, never an approximate image or name match.
         return (patch.shape, hashlib.blake2b(patch.tobytes(), digest_size=16).digest())
 
     def read(self, frame, rectangles):
-        patches = self.patches(frame, rectangles)
+        return self._read(self.patches(frame, rectangles), self.lines)
+
+    def read_grayscale(self, frame, rectangles):
+        """Retry the same located text without erasing dim letter strokes."""
+        return self._read(self.patches(frame, rectangles, preserve_gray=True), self.grayscale_lines)
+
+    def _read(self, patches, cache):
         missing = OrderedDict()
         for patch in patches:
             if patch is not None:
                 key = self.key(patch)
-                if key not in self.lines:
+                if key not in cache:
                     missing.setdefault(key, patch)
         if missing:
             cv = self.cv
@@ -73,9 +81,9 @@ class NameReader:
                 raise RuntimeError('Camera-name recognition returned incomplete results.')
             self.passes += 1
             for key, word, score in zip(missing, data.txts, data.scores):
-                self._remember(self.lines, key, name_key(word) if float(score) >= 0.80 else '')
-        return {slot: self.lines.get(self.key(patch), '') for slot, patch in enumerate(patches)
-                if patch is not None and self.lines.get(self.key(patch), '')}
+                self._remember(cache, key, name_key(word) if float(score) >= 0.80 else '')
+        return {slot: cache.get(self.key(patch), '') for slot, patch in enumerate(patches)
+                if patch is not None and cache.get(self.key(patch), '')}
 
     def detect(self, frame, rectangles):
         """Retain the previous detector as a cached retry for a difficult name."""

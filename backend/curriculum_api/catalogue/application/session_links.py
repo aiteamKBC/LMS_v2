@@ -192,6 +192,7 @@ def authoring_session_links_by_catalogue(
         **({"strict": True} if strict else {}),
     )
 
+    from curriculum_api.component_schedule import component_schedule_slot
     links_by_catalogue = defaultdict(list)
     settings_by_catalogue = defaultdict(list)
     for catalogue_id, module_week_rows in weeks_by_catalogue.items():
@@ -211,6 +212,10 @@ def authoring_session_links_by_catalogue(
                         and parse_int(settings.get('teamsSessionNumber'), 0) > 0)
                 )
                 settings_by_catalogue[catalogue_id].append(settings)
+                schedule_slots, schedule_offset = week_slots, offset
+                if clean_str(settings.get('sessionScheduleWeekId')):
+                    planned = component_schedule_slot(settings, week_index, offset, module_week_rows, slots_by_week)
+                    schedule_slots, schedule_offset = ([planned] if planned else []), 0
                 links_by_catalogue[catalogue_id].append({
                     'weekId': week_id,
                     'componentId': clean_str(component.get('id')),
@@ -224,7 +229,7 @@ def authoring_session_links_by_catalogue(
                     # neither books it nor should be judged against it.
                     'additionalMeeting': bool(clean_str(settings.get('extraTeamsMeetingUrl'))),
                     'date': resolved_live_session_date(
-                        settings, offset, week_slots, session_plan,
+                        settings, schedule_offset, schedule_slots, session_plan,
                         stored_date=stored_date, booked_at_microsoft=booked_at_microsoft,
                     ),
                     'startTime': clean_str(settings.get('sessionTime')),

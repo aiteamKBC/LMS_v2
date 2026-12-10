@@ -17,6 +17,18 @@ def artifact_metadata(row):
         return {}
 
 
+def retained_occurrence_copy(row):
+    """A worker-retired wrong-week copy keeps its archive and historical URL."""
+    value = artifact_metadata(row).get('lmsRetainedDuplicate')
+    return (isinstance(value, dict) and type(value.get('version')) is int and value['version'] == 1
+            and isinstance(value.get('targetOccurrenceId'), str) and bool(value['targetOccurrenceId'])
+            and value['targetOccurrenceId'] != row.get('occurrence_id'))
+
+
+def active_artifacts(rows):
+    return [row for row in rows if not retained_occurrence_copy(row)]
+
+
 def recordings_for_transcript(transcript, recordings):
     """Prefer Graph's explicit correlation; never pair by list order or title."""
     correlation = transcript.get('content_correlation_id')
@@ -77,6 +89,7 @@ def transcript_timing_ready(artifact):
 
 
 def recording_transcript_links(recording, artifacts):
+    artifacts = active_artifacts(artifacts)
     recordings = [row for row in artifacts if row['artifact_type'] == 'recording']
     links = []
     recording_start = instant(recording.get('created_datetime'))

@@ -86,11 +86,11 @@ export function AssignmentCoachingBooking({ kind, learnerId, month, title, meeti
   // Learners with imported Aptem MCMs get no Curriculum MCMs on their coach's
   // timetable, so only their Aptem MCMs can be booked here.
   const aptemSourced = importedMcms.some(review => review.aptemReviewId);
-  const aptemPlan = importedMcms.filter(review => review.aptemReviewId).sort((a, b) =>
+  const aptemPlan = importedMcms.filter(review => review.aptemReviewId && review.modernVisibility !== 'absent').sort((a, b) =>
     (a.plannedDate || a.completedDate || '9999-12-31').localeCompare(b.plannedDate || b.completedDate || '9999-12-31')
     || a.id.localeCompare(b.id, undefined, { numeric: true }));
   const slots: { key: string; label: string; plannedDate?: string | null; eventKey?: string; reviewId?: string }[] = aptemSourced
-    ? importedMcms.filter(review => review.aptemReviewId && !review.completedDate && !CLOSED_REVIEW_STATUSES.includes(review.status)
+    ? importedMcms.filter(review => review.aptemReviewId && review.modernVisibility !== 'absent' && !review.completedDate && !CLOSED_REVIEW_STATUSES.includes(review.status)
         // Every imported MCM is also a calendar event; only a linked booking takes it.
         && !events.some(e => e.reviewId === review.id && e.calendarEventKey && occupiesBookingSlot(e)))
       .sort((a, b) => (a.plannedDate || '').localeCompare(b.plannedDate || ''))

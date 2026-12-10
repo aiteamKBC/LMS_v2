@@ -17,7 +17,7 @@ from .attendance_identity import identity_check, staff_roles
 from .attendance_link_policy import apply_reviewed_identities, identity_key, link_specs, record_key, unmatched_roster, attendance_bot, series_identity_emails
 from .attendance_link_store import identity_rules, save_rule
 from .session_results_policy import attendance_display_name, attendance_name_key, session_roster, attendance_csv, instant, session_runs
-from .session_media_policy import hidden_artifact_ids, recording_transcript_links, transcript_timing_ready, artifact_metadata
+from .session_media_policy import hidden_artifact_ids, recording_transcript_links, transcript_timing_ready, artifact_metadata, active_artifacts
 from .session_sync_runtime import start_requested_sync
 from .session_transfer_progress import summarize_transfers
 from .session_sync_issues import sync_issues
@@ -314,6 +314,7 @@ def result_rows(series, *, session_number=None, email=None, identity=False, modu
             NULL AS archive_status,NULL AS transcript_text,NULL AS archived_at
             FROM curriculum.live_session_artifacts WHERE occurrence_id=ANY(%s)
             ORDER BY created_datetime,id''', [ids])
+    artifacts = active_artifacts(artifacts)
     attendance_by_id, register_by_id, artifacts_by_id = defaultdict(list), defaultdict(list), defaultdict(list)
     for record in records:
         record['intervals'] = json_value(record.get('intervals'), [])
@@ -854,7 +855,10 @@ def module_results(request, module_id):
             o.scheduled_start AS "startsAt",o.scheduled_end AS "endsAt",o.status AS state,
             o.artifacts_synced_at AS "syncedAt",
             (o.attendance_report_id IS NOT NULL AND o.attendance_report_id<>'' AND o.actual_end IS NOT NULL) AS "reportReady",
-            (SELECT count(*) FROM curriculum.live_session_artifacts a WHERE a.occurrence_id=o.id) AS "fileCount"
+            (SELECT count(*) FROM curriculum.live_session_artifacts a WHERE a.occurrence_id=o.id
+                AND NOT (coalesce(a.metadata->'lmsRetainedDuplicate'->'version'='1'::jsonb,false)
+                    AND jsonb_typeof(a.metadata->'lmsRetainedDuplicate'->'targetOccurrenceId')='string'
+                    AND coalesce(a.metadata->'lmsRetainedDuplicate'->>'targetOccurrenceId','') NOT IN ('',a.occurrence_id))) AS "fileCount"
             FROM curriculum.live_session_occurrences o WHERE o.live_session_id=ANY(%s)
             ORDER BY o.session_number,o.id''', [ids]) if ids else []
         for item in occurrences:

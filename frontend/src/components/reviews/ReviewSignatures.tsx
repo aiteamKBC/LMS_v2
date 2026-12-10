@@ -47,7 +47,9 @@ function SignatureCard({ role, state }: { role: ReviewParticipantRole; state: Re
 }
 
 /** The same saved evidence and pending parties on the coach and learner forms. */
-export function ReviewSignatures({ signatures }: { signatures: Record<ReviewParticipantRole, ReviewSignatureState> }) {
+export function ReviewSignatures({ signatures, completionPending = false }: {
+  signatures: Record<ReviewParticipantRole, ReviewSignatureState>; completionPending?: boolean;
+}) {
   const required = roles.filter(role => signatures[role]?.required);
   if (!required.length) return null;
   const signed = required.filter(role => signatures[role].signed).length;
@@ -57,7 +59,9 @@ export function ReviewSignatures({ signatures }: { signatures: Record<ReviewPart
       <p className="text-sm text-foreground-500">{signed} of {required.length} required signatures saved</p>
     </div>
     <div className="grid gap-3 sm:grid-cols-2">{required.map(role => <SignatureCard key={role} role={role} state={signatures[role]}/>)}</div>
-    <p className="mt-4 text-sm text-foreground-600">{signed === required.length
+    <p className="mt-4 text-sm text-foreground-600">{completionPending
+      ? 'The review completes when all required signatures are saved and the coach saves the Meeting Summary.'
+      : signed === required.length
       ? 'All required signatures are saved.'
       : 'The review is complete once all required signatures have been saved.'}</p>
   </section>;

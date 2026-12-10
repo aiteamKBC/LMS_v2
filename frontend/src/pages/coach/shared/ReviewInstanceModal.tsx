@@ -11,6 +11,9 @@ import { McmPlanningSection } from '@/components/reviews/McmPlanningSection';
 import { firstTargetGap, mcmPlanningFields, mcmSummaryAnswers, planningDisplayFields, progressReviewTargetAnswer, reviewPlanningFields, type TargetGap } from '@/components/reviews/McmPlanningSection.helpers';
 import { computeMissingRequiredFields, computeVisibleRequiredFields } from "@/components/reviews/ReviewFormRenderer.helpers";
 import { ReviewSignatures } from '@/components/reviews/ReviewSignatures';
+import { progressReviewFormSections } from '@/components/reviews/progressReviewSummary';
+import { SavedProgressReviewSummary } from '@/components/reviews/SavedProgressReviewSummary';
+import { ProgressReviewSummaryDialog } from './ProgressReviewSummaryDialog';
 import { ReviewPdfDownload } from '@/components/reviews/ReviewPdfDownload';
 import { MigratedReviewHistory } from '@/components/reviews/MigratedReviewHistory';
 import { ReviewProgressPanel } from '@/components/reviews/ReviewProgressPanel';
@@ -431,6 +434,7 @@ function ReviewInstanceContent({
   const [initializationRetry, setInitializationRetry] = useState(0);
   const initializationAttemptsRef = useRef(new Map<string, ReturnType<typeof initializeMigratedReview>>());
   const [saving, setSaving] = useState(false);
+  const [summaryDialogOpen, setSummaryDialogOpen] = useState(false);
   const [bookingOpen, setBookingOpen] = useState(false);
   const [bookingDate, setBookingDate] = useState('');
   const [bookingTime, setBookingTime] = useState('09:00');
@@ -654,10 +658,8 @@ function ReviewInstanceContent({
     return () => { active = false; controller.abort(); };
   }, [bookingOpen, definition, bookingDate, bookingDuration, bookingAvailabilityRetry]);
 
-  const missingFieldIds = useMemo(
-    () => (definition ? computeMissingRequiredFields(definition.sections, answers) : new Set<string>()),
-    [definition, answers],
-  );
+  const formSections = useMemo(() => definition ? progressReviewFormSections(definition) : [], [definition]);
+  const missingFieldIds = useMemo(() => computeMissingRequiredFields(formSections, answers), [formSections, answers]);
   const planning = definition?.mcmPlanning || definition?.reviewPlanning;
   const planningSection = planning && definition?.sections.find(section => section.enabled && (
     definition.source === 'aptem'
@@ -698,8 +700,8 @@ function ReviewInstanceContent({
   // Counted from the fields actually on screen, so a conditional question
   // hidden behind an unanswered case block is not silently counted as done.
   const requiredCount = useMemo(
-    () => (definition ? computeVisibleRequiredFields(definition.sections, answers).size : 0),
-    [definition, answers],
+    () => computeVisibleRequiredFields(formSections, answers).size,
+    [formSections, answers],
   );
   const answeredCount = requiredCount - missingFieldIds.size;
   const isImportedReadOnly = Boolean(definition?.readOnly);
@@ -752,8 +754,8 @@ function ReviewInstanceContent({
   );
   const formReadOnly = isViewingAsCoach || isImportedReadOnly || isSignatureStage || templateSyncConflict;
   const displaySections = useMemo(() => definition
-    ? withNextReviewBookingLabels(definition.sections, definition.template.reviewTypeCode, isSignatureStage)
-    : [], [definition, isSignatureStage]);
+    ? withNextReviewBookingLabels(formSections, definition.template.reviewTypeCode, isSignatureStage)
+    : [], [definition, formSections, isSignatureStage]);
   useEffect(() => {
     if (!mcmConfirmationField || !currentMcmBooking?.result || currentMcmBooking.error || formReadOnly) return;
     if (currentMcmBooking?.revision !== mcmBookingRevision) return;
@@ -945,12 +947,12 @@ function ReviewInstanceContent({
     if (planningGap && planningSection) {
       const targetNumber = planningTargets.findIndex(target => target.id === planningGap.targetId) + 1;
       const fieldName = planningGap.field === 'focus' ? 'target / action'
-        : planningGap.field === 'evidence' ? 'expected evidence' : 'a valid UK deadline';
+        : planningGap.field === 'evidence' ? 'expected evidence' : 'a target month';
       setShowErrors(true);
       setOpenSectionId(planningSection.id);
       setPlanningFocusRequest({ ...planningGap, sequence: ++planningFocusSequence.current });
       setError(planningGap.field === 'add'
-        ? 'Add a target with its action, expected evidence and deadline before submitting this review.'
+        ? 'Add a target with its action, expected evidence and target month before submitting this review.'
         : `Complete target ${targetNumber}: enter ${fieldName} before submitting this review.`);
       return;
     }
@@ -1358,6 +1360,23 @@ function ReviewInstanceContent({
                   className="mt-3 min-h-11 rounded-lg bg-amber-700 px-4 py-2 font-semibold text-white disabled:opacity-50">Reopen review</button>
               </section>
             )}
+            {definition.progressReviewCompletion?.enabled && <div className="space-y-3 rounded-xl border border-primary-100 bg-primary-50 p-4 text-sm text-primary-900">
+              <p>{definition.progressReviewCompletion.signatureNotice}</p>
+              {definition.progressReviewCompletion.stage === 'preparing' && <p>Meeting Summary is completed separately after you submit this form for signatures. Use Meeting Summary in the meeting's Actions column.</p>}
+              {definition.instance.status === 'awaiting-signature' && <>
+                <p>{definition.progressReviewCompletion.stage === 'awaiting-summary' ? 'The coach must save the Meeting Summary to complete this review once all required signatures are saved.' : 'Meeting Summary saved. Waiting for the remaining signatures.'}</p>
+                {!isViewingAsCoach && <button type="button" disabled={busy} onClick={() => setSummaryDialogOpen(true)} className="rounded-lg bg-primary-700 px-4 py-2 font-bold text-white disabled:opacity-50">Meeting Summary</button>}
+              </>}
+            </div>}
+            <SavedProgressReviewSummary definition={definition} />
+            {summaryDialogOpen && <ProgressReviewSummaryDialog instanceId={definition.instance.id} onClose={() => setSummaryDialogOpen(false)} onSaved={updated => {
+              setDefinition(updated);
+              const saved = persistedReviewAnswers(updated);
+              savedAnswersRef.current = saved;
+              answersRef.current = saved;
+              setAnswers(saved);
+              onStatusChanged?.(updated.instance.status);
+            }} />}
             {definition.migratedForm && (
               <MigratedReviewHistory entries={definition.reopenHistory} signatureFree={signatureFreePersonalSupport}
                 onDownload={number => downloadMigratedReviewRevision(definition.instance.id, number)} />
@@ -1695,7 +1714,7 @@ function ReviewInstanceContent({
                   ? storedOutcomes.statuses || {} : planning.previousOutcomes;
                 return <><McmPlanningSection planning={planning} targets={targets} previousOutcomes={previousOutcomes}
                   reviewLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'Progress Review' : 'MCM'}
-                  periodLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'next review' : 'next month'}
+                  periodLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'next review' : 'this review'}
                   readOnly={formReadOnly || saving}
                   invalid={showErrors && Boolean(planningGap && planningSection?.id === section.id)}
                   focusRequest={planningSection?.id === section.id ? planningFocusRequest : null}
@@ -1745,6 +1764,8 @@ function ReviewInstanceContent({
                 definition.migratedForm || isMigratedTemplatePreview ? (migratedSummaryBinding?.fieldKey === field.id ? <MigratedSummaryActions
                   instanceId={definition.instance.id} binding={migratedSummaryBinding}
                   reviewAnswers={answers}
+                  automaticTeamsSource={definition.template.reviewTypeCode === 'aptem_progress_review' && !definition.booking?.conflict}
+                  answerVersion={definition.answerVersion} reviewRevision={definition.reviewRevision}
                   editable={!isMigratedTemplatePreview && !formReadOnly && ['scheduled', 'in-progress'].includes(definition.instance.status)}
                   showActions={showMigratedSummaryActions ? true : undefined}
                   teamsAvailable={Boolean(definition.booking?.booked && definition.booking.syncState === 'synced'
@@ -1999,8 +2020,8 @@ function ReviewInstanceContent({
                 returned. */}
             {(definition.migratedForm && isSignatureStage) || (!definition.migratedForm && (isHistoricalPdfAvailable || (EXPORTABLE_REVIEW_TYPES.includes(definition.template.reviewTypeCode || '') && isSignatureStage))) ? (
               <>
-                {!signatureFreePersonalSupport && (definition.migratedForm || !isHistoricalPdfAvailable) && <ReviewSignatures signatures={definition.signatures} />}
-                {definition.migratedForm && definition.localStatus === 'awaiting-signature' && allRequiredSignaturesSaved && !isViewingAsCoach ? (
+                {!signatureFreePersonalSupport && (definition.migratedForm || !isHistoricalPdfAvailable) && <ReviewSignatures signatures={definition.signatures} completionPending={definition.progressReviewCompletion?.stage === 'awaiting-summary'} />}
+                {definition.migratedForm && !definition.progressReviewCompletion?.enabled && definition.localStatus === 'awaiting-signature' && allRequiredSignaturesSaved && !isViewingAsCoach ? (
                   <button type="button" onClick={() => { void finalizeMigrated(); }} disabled={busy} className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60">Complete review</button>
                 ) : null}
                 {(definition.source !== 'aptem' || definition.instance.status === 'completed') && <ReviewPdfDownload

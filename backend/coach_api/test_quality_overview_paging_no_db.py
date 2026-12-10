@@ -61,7 +61,7 @@ class QualityOverviewPagingTests(SimpleTestCase):
     def test_store_overview_page_has_stable_next_offset(self):
         class Connection:
             def execute(self, statement, params):
-                self.params = params
+                self.statement, self.params = statement, params
                 return self
 
             def fetchall(self):
@@ -78,6 +78,8 @@ class QualityOverviewPagingTests(SimpleTestCase):
         self.assertEqual(len(rows), 200)
         self.assertEqual(offset, 200)
         self.assertEqual(connection.params[-2:], [201, 0])
+        self.assertIn("FROM jsonb_each(COALESCE(paged.payload->'form'->'criteria'", connection.statement)
+        self.assertNotIn('GROUP BY paged.payload', connection.statement)
 
     def test_store_large_page_preserves_all_rows_and_advances_offset(self):
         class Connection:
