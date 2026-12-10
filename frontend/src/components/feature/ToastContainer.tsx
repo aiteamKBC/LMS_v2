@@ -62,6 +62,15 @@ function ToastCard({ item, onDismiss }: { item: ToastItem; onDismiss: () => void
           {item.message && (
             <p className="text-[12px] text-foreground-500 mt-0.5 leading-snug">{item.message}</p>
           )}
+          {item.action && (
+            <button
+              type="button"
+              onClick={() => { item.action?.onClick(); onDismiss(); }}
+              className="mt-2 text-[12px] font-semibold text-primary-600 hover:text-primary-700 underline underline-offset-2 cursor-pointer"
+            >
+              {item.action.label}
+            </button>
+          )}
         </div>
 
         {/* Dismiss */}

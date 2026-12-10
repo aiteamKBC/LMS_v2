@@ -13,6 +13,7 @@ that used to be hard-coded: the DATES. They come from the Curriculum Review
 template's own recurrence, counted from the learner's own start date -- not
 from the retired 30-day / 12-week constants.
 """
+from copy import deepcopy
 from datetime import date, timedelta
 from types import SimpleNamespace
 
@@ -28,13 +29,26 @@ import curriculum_api.review_management.infrastructure.template_schema as review
 import curriculum_api.review_management.infrastructure.type_rows as review_infrastructure_type_rows
 import curriculum_api.review_management.infrastructure.type_schema as review_infrastructure_type_schema
 from curriculum_api import views as curriculum_views
+from curriculum_api.meeting_summary_fields import ensure_summary
 
 from .calendar import _generated_cycle_events
+from .models import PlacementCoach
 
 PROGRAMME_ID = 'PROG-REVIEW-PAGES'
 PROGRAMME_NAME = 'Review Pages Programme'
 # The learner's own start date, from enrolment."Created_users"."Start_date".
 LEARNER_START = date(2026, 8, 10)
+
+
+def with_canonical_review_summary(sections):
+    """Return authored sections plus the required canonical summary field."""
+    definition, _ = ensure_summary({'sections': deepcopy(sections)})
+    return definition['sections']
+
+
+def canonical_review_sections():
+    """Fresh fields required by enabled MCM/Progress Review test templates."""
+    return with_canonical_review_summary([])
 
 
 class LearnerReviewPageTestCase(TestCase):
@@ -48,6 +62,15 @@ class LearnerReviewPageTestCase(TestCase):
         review_infrastructure_instance_schema.provision_review_instance_tables()
         self._clear()
         self._programme()
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO curriculum.coaches (id, name, email, status) "
+                "VALUES (%s, %s, %s, 'active') ON CONFLICT (id) DO NOTHING",
+                ['learner-review-test-coach', 'Coach One', 'coach@example.com'],
+            )
+        self.review_coach = PlacementCoach.objects.using('default').get(
+            pk='learner-review-test-coach'
+        )
 
     def _ensure_programmes_table(self):
         with connection.cursor() as cursor:
@@ -102,7 +125,7 @@ class LearnerReviewPageTestCase(TestCase):
             'signatures': {'advisor': False, 'employer': False, 'participant': False, 'referrer': False},
             'visibleTo': {'advisor': True, 'employer': True, 'participant': True, 'referrer': True},
             'notifications': {'employer': False, 'participant': False},
-            'sections': [],
+            'sections': canonical_review_sections(),
         }, actor='test')
         self.assertIsNone(errors, errors)
         return review_id

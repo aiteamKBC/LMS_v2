@@ -1,18 +1,20 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { mayAccessRoute } from '@/lib/routeAccess';
 import { roleNavMap } from '@/mocks/navigation';
 import {
+  businessToday,
   caseOwnerOptions,
+  displayState,
   filterFirstSessionBookings,
   programmeOptions,
   type FirstSessionBooking,
   type FirstSessionBookingFilters,
 } from '@/api/firstSessionBookings';
 
-vi.mock('@/pages/users/presentation/EnrolmentPage', () => ({ EnrolmentPage: ({ children }: { children: ReactNode }) => <main>{children}</main> }));
+vi.mock('@/pages/users/presentation/EnrolmentPage', () => ({ EnrolmentPage: ({ heroMetadata, children }: { heroMetadata?: ReactNode; children: ReactNode }) => <main>{heroMetadata}{children}</main> }));
 vi.mock('@/pages/admin/_shared/AdminPage', () => ({
   AdminPage: ({ children }: { children: ReactNode }) => <main>{children}</main>,
   DataPanel: ({ loading, error, empty, emptyMessage, onRetry, children }: { loading: boolean; error: string | null; empty?: boolean; emptyMessage?: string; onRetry?: () => void; children: ReactNode }) =>
@@ -74,6 +76,14 @@ function renderPage(path = '/users/first-sessions') {
 
 beforeEach(() => {
   vi.unstubAllGlobals();
+  // "Today" decides which scheduled bookings read as past; pin it before every fixture date
+  // so the suite does not change meaning as the calendar moves on. Only Date is faked.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-07-01T12:00:00Z'));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('first-session booking filters', () => {
@@ -102,6 +112,24 @@ describe('first-session booking filters', () => {
   });
 });
 
+describe('first-session display state', () => {
+  it("takes today from the UK clock, not the browser's", () => {
+    // 23:30 UTC on 1 July is already 00:30 on 2 July in British Summer Time.
+    expect(businessToday(new Date('2026-07-01T23:30:00Z'))).toBe('2026-07-02');
+    // In winter the UK is on UTC.
+    expect(businessToday(new Date('2026-12-31T23:30:00Z'))).toBe('2026-12-31');
+  });
+
+  it('reads a scheduled booking whose day has gone by as past, and leaves every other state as recorded', () => {
+    const today = '2026-10-07';
+    expect(displayState(booking({ sessionDate: '2026-10-06' }), today)).toBe('past');
+    expect(displayState(booking({ sessionDate: '2026-10-07' }), today)).toBe('scheduled');
+    expect(displayState(booking({ sessionDate: null }), today)).toBe('scheduled');
+    expect(displayState(booking({ sessionDate: '2026-08-10', state: 'sync-failed' }), today)).toBe('sync-failed');
+    expect(displayState(booking({ sessionDate: '2026-09-05', state: 'cancelled' }), today)).toBe('cancelled');
+  });
+});
+
 describe('First sessions page', () => {
   it('lists every booking, including failed and cancelled ones, with links to the learner and meeting', async () => {
     const fetchMock = respond({ count: 3, results: rows });
@@ -125,7 +153,7 @@ describe('First sessions page', () => {
     expect(within(failed).getByText('No link')).toBeInTheDocument();
     expect(within(table).getByText('Cancelled')).toBeInTheDocument();
     const statuses = screen.getByRole('group', { name: 'Filter by session status' });
-    expect(within(statuses).getAllByRole('button').map(button => button.textContent)).toEqual(['All 3', 'Scheduled 1', 'Teams sync failed 1']);
+    expect(within(statuses).getAllByRole('button').map(button => button.textContent)).toEqual(['All 3', 'Upcoming 1', 'Past 0', 'Teams sync failed 1']);
     const scheduled = within(table).getByRole('link', { name: 'Alex Example' }).closest('tr')!;
     expect(within(scheduled).getByText('Tue, 6 Oct 2026')).toBeInTheDocument();
     expect(within(scheduled).getByText('10:00 UK time · 60 min')).toBeInTheDocument();
@@ -211,7 +239,7 @@ describe('First sessions page', () => {
     await screen.findByRole('table');
     const statuses = screen.getByRole('group', { name: 'Filter by session status' });
     expect(within(statuses).getByRole('button', { name: 'Teams sync failed 1' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(statuses).getByRole('button', { name: 'Scheduled 0' })).toBeInTheDocument();
+    expect(within(statuses).getByRole('button', { name: 'Upcoming 0' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Alex Example' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Sam Sample' })).toBeInTheDocument();
 
@@ -222,10 +250,38 @@ describe('First sessions page', () => {
     expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(4);
     expect(screen.getByRole('button', { name: 'Clear filters' })).toBeDisabled();
 
-    fireEvent.click(within(statuses).getByRole('button', { name: 'Scheduled 1' }));
+    fireEvent.click(within(statuses).getByRole('button', { name: 'Upcoming 1' }));
     expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(2);
     expect(screen.getByRole('link', { name: 'Alex Example' })).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows scheduled bookings whose day has passed as Past, without touching failed ones', async () => {
+    vi.setSystemTime(new Date('2026-10-07T09:00:00Z'));
+    const upcoming = booking({ id: 4, learnerId: 14, learnerName: 'Uma Upcoming', sessionDate: '2026-10-20' });
+    const fetchMock = respond({ count: 4, results: [...rows, upcoming] });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+
+    const table = await screen.findByRole('table');
+    expect(screen.getByText('1 upcoming')).toBeInTheDocument();
+    expect(screen.getByText(/4 bookings · 1 past · 0 awaiting approval · 0 completed/)).toBeInTheDocument();
+    expect(within(within(table).getByRole('link', { name: 'Alex Example' }).closest('tr')!).getByText('Past')).toBeInTheDocument();
+    expect(within(within(table).getByRole('link', { name: 'Uma Upcoming' }).closest('tr')!).getByText('Scheduled')).toBeInTheDocument();
+    // A failed sync stays visible as failed even though its day has gone by.
+    expect(within(within(table).getByRole('link', { name: 'Sam Sample' }).closest('tr')!).getByText('Teams sync failed')).toBeInTheDocument();
+    // The join link is kept on a past booking.
+    expect(within(table).getByRole('link', { name: 'Open Teams meeting for Alex Example' })).toBeInTheDocument();
+
+    const statuses = screen.getByRole('group', { name: 'Filter by session status' });
+    expect(within(statuses).getAllByRole('button').map(button => button.textContent)).toEqual(['All 4', 'Upcoming 1', 'Past 1', 'Teams sync failed 1']);
+    fireEvent.click(within(statuses).getByRole('button', { name: 'Past 1' }));
+    expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(2);
+    expect(screen.getByRole('link', { name: 'Alex Example' })).toBeInTheDocument();
+    expect(new URLSearchParams(screen.getByTestId('query').textContent ?? '').get('state')).toBe('past');
+    fireEvent.click(within(statuses).getByRole('button', { name: 'Upcoming 1' }));
+    expect(screen.getByRole('link', { name: 'Uma Upcoming' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Alex Example' })).not.toBeInTheDocument();
   });
 
   it('keeps unrecognised server states visible and filterable without relabelling them', async () => {

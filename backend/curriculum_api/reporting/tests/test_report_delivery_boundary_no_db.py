@@ -165,6 +165,34 @@ class ReportQueryContracts(SimpleTestCase):
                     self.assertIsNone(result[1])
                     self.assertEqual('learnerActivityPlan' in result[0],query.get('moduleProgress')=='1')
 
+    def test_programme_summary_splits_ksb_and_non_ksb_progress_without_evidence_reads(self):
+        non_ksb = [{
+            **self.progress[0], 'progressId': 8, 'code': '', 'weight': 0,
+            'componentId': 'NO-KSB', 'expectedOtjh': 1,
+        }]
+
+        def progress(*args, **kwargs):
+            if kwargs.get('activity_only'):
+                return {}, non_ksb, []
+            return {1: {'K1': 20}}, self.progress, self.outside
+
+        with composition_fixture(
+            views, 'learner_progress_ksb_consumption', side_effect=progress,
+        ) as reader, composition_fixture(
+            views, 'progress_evidence_index', side_effect=AssertionError('summary read evidence'),
+        ):
+            payload, error = views._scope_learner_ksb_impact_payload(
+                self.factory.get('/', {'view': 'summary'}), 'programme', 'P',
+            )
+
+        self.assertIsNone(error)
+        self.assertEqual(reader.call_count, 2)
+        self.assertTrue(reader.call_args_list[0].kwargs['codes_only'])
+        self.assertTrue(reader.call_args_list[1].kwargs['activity_only'])
+        self.assertEqual(reader.call_args_list[1].kwargs['exclude_progress_ids'], {6, 7})
+        self.assertEqual(payload['learnerActivityCount'], 3)
+        self.assertEqual(payload['consumptionSources']['progress'], self.progress)
+
     def test_scope_missing_target_preserves_http_error_and_skips_learner_reads(self):
         with composition_fixture(views,'scope_placement_lineage',return_value={'found':False}), \
              composition_fixture(views,'authoring_scope_data',return_value=([],[],[],[])), \

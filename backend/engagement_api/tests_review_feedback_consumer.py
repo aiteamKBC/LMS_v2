@@ -21,7 +21,7 @@ from django.db.models import QuerySet
 from django.utils import timezone
 
 from coach_api.models import ImportedReviewInstance
-from learner_api.models import Employer, EnrolmentUser, LearnerProfile
+from learner_api.models import Employer, EnrolmentUser, LearnerProfile, PlacementCoach
 from login.models import LoginAccount
 
 from . import review_feedback_consumer as consumer
@@ -29,7 +29,7 @@ from .models import FeedbackEmployerReviewDelivery, FeedbackForm, FeedbackReview
 
 
 MEASUREMENTS = {}
-MODELS = (Employer, EnrolmentUser, LearnerProfile, LoginAccount, ImportedReviewInstance,
+MODELS = (PlacementCoach, Employer, EnrolmentUser, LearnerProfile, LoginAccount, ImportedReviewInstance,
           FeedbackForm, FeedbackReviewDelivery, FeedbackEmployerReviewDelivery)
 
 
@@ -42,11 +42,15 @@ class ConsumerIntegrationTests(unittest.TestCase):
         consumer._sandbox_config(cls.directory)
         consumer._verify_connections(cls.directory)
         with connections['default'].cursor() as cursor:
-            for schema in ('Feedback', 'Learner', 'Coach', 'enrolment', 'login'):
+            schemas = {
+                model._meta.db_table.split('"."')[0].strip('"')
+                for model in MODELS if '"."' in model._meta.db_table
+            } | {'Feedback', 'Learner'}
+            for schema in sorted(schemas):
                 cursor.execute(f'CREATE SCHEMA "{schema}"')
             for model in MODELS:
                 definitions = []
-                for field in model._meta.local_fields:
+                for field in model._meta.local_concrete_fields:
                     name = connections['default'].ops.quote_name(field.column)
                     if field.primary_key and field.get_internal_type() in ('AutoField', 'BigAutoField'):
                         definition = f'{name} bigserial PRIMARY KEY'
@@ -127,7 +131,7 @@ class ConsumerIntegrationTests(unittest.TestCase):
         self.assertEqual((report['created'], report['employerCreated'], report['acknowledged']), (4, 2, 4))
         self.assertEqual(FeedbackEmployerReviewDelivery.objects.filter(employer_id__isnull=True).count(), 2)
         self.assertEqual(self.pending(), 0)
-        self.assertEqual(set(FeedbackReviewDelivery.objects.values_list('learner_id', flat=True)), {'71'})
+        self.assertEqual(set(FeedbackReviewDelivery.objects.values_list('enrolment_id', flat=True)), {'71'})
         MEASUREMENTS['mixed_types'] = report
 
     def test_dry_run_changes_neither_assignments_nor_queue(self):

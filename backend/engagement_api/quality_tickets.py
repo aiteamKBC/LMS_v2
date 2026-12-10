@@ -48,7 +48,7 @@ def sync_support_closure(ticket, *, learner_id):
         return False
     from .models import FeedbackResponse
     response_ids = FeedbackResponse.objects.filter(
-        learner_id=str(learner_id), status='completed',
+        enrolment_id=str(learner_id), status='completed',
     ).values_list('pk', flat=True)
     if not any(str(quality_ticket_id(pk)) == ticket.get('id') for pk in response_ids):
         return False

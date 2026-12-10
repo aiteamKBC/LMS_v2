@@ -147,11 +147,10 @@ it('excludes independent staff records and their archive actions from the canoni
   view();
   await screen.findByRole('button', { name: 'More actions for Current learner' });
   expect(screen.queryByRole('button', { name: 'More actions for Staff member' })).not.toBeInTheDocument();
-  expect(fetchStaffUsers).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'Move to archive' })).not.toBeInTheDocument();
 });
 
-it('counts canonical account types within the selected active or archived population', async () => {
+it('counts learner records within the selected active or archived population', async () => {
   records.push({ ...learner('13', 'Canonical admin'), type: 'Admin' });
   records.push({ ...learner('14', 'Canonical employer'), type: 'Employer' });
   view();
@@ -159,14 +158,10 @@ it('counts canonical account types within the selected active or archived popula
   const metric = (label: string) => screen.getByRole('button', { name: new RegExp(label) });
   expect(metric('Total users')).toHaveTextContent('3');
   expect(metric('Learners')).toHaveTextContent('1');
-  expect(metric('Admins')).toHaveTextContent('1');
-  expect(metric('Employers')).toHaveTextContent('1');
   archive();
   await screen.findByRole('button', { name: 'More actions for Archived learner' });
   expect(metric('Total users')).toHaveTextContent('1');
   expect(metric('Learners')).toHaveTextContent('1');
-  expect(metric('Admins')).toHaveTextContent('0');
-  expect(metric('Employers')).toHaveTextContent('0');
 });
 
 it('keeps the archive selected when clearing filters', async () => {

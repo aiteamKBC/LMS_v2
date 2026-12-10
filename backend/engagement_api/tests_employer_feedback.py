@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from threading import Barrier, local
 from unittest import mock
 
-from django.test import RequestFactory, SimpleTestCase
+from django.test import RequestFactory, SimpleTestCase, override_settings
 
 from . import employer_feedback as employer, feedback, review_feedback as reviews
 from . import tests_review_feedback as baseline
@@ -60,7 +60,7 @@ class EmployerSyncTests(SimpleTestCase):
         self.create.assert_not_called()
 
     def test_existing_student_delivery_does_not_suppress_new_employer_assignment(self):
-        self.f.existing.return_value = [SimpleNamespace(source_review_id=9001, learner_id='71')]
+        self.f.existing.return_value = [SimpleNamespace(source_review_id=9001, enrolment_id='71')]
         result = reviews.sync_review_feedback(71)
         self.assertEqual((result['existing'], result['employerCreated']), (1, 1))
 
@@ -205,7 +205,7 @@ class EmployerAuthorizationTests(SimpleTestCase):
 
     def test_save_ignores_forged_learner_and_employer_names_and_uses_owned_delivery(self):
         request = self.factory.post('/', data=json.dumps({'learnerId': 999, 'employerId': 999, 'learnerName': 'FORGED', 'answers': {}, 'submit': True}), content_type='application/json')
-        delivery = SimpleNamespace(id=501, learner_id='71', employer_name='Snapshot', form=object())
+        delivery = SimpleNamespace(id=501, enrolment_id='71', employer_name='Snapshot', form=object())
         with (mock.patch.object(employer, 'authenticate_request', return_value=self.account()),
               mock.patch.object(employer, 'delivery_context', return_value=delivery) as context,
               mock.patch.object(feedback, 'save_owned_response', return_value=SimpleNamespace(status_code=200)) as save):
@@ -288,6 +288,7 @@ class EmployerAuthorizationTests(SimpleTestCase):
         self.assertNotIn('INSERT INTO', migration.SQL)
         self.assertIn('employer_review_delivery_id IS NULL', migration.SQL)
 
+    @override_settings(MIGRATION_MODULES={})
     def test_migration_state_resolves_the_new_delivery_and_response_relation(self):
         from django.db.migrations.loader import MigrationLoader
         state = MigrationLoader(None).project_state([('engagement_api', '0010_employer_review_feedback')])
@@ -306,6 +307,7 @@ class EmployerAuthorizationTests(SimpleTestCase):
               mock.patch.object(feedback.FeedbackAssignment.objects, 'filter') as manual,
               mock.patch.object(FeedbackEmployerReviewDelivery.objects, 'select_related') as employers,
               mock.patch.object(feedback.EnrolmentUser.all_learners, 'only') as learners,
+              mock.patch.object(feedback, 'with_placements', side_effect=lambda rows: rows),
               mock.patch.object(feedback.FeedbackResponse.objects, 'filter', return_value=[])):
             forms.return_value.values_list.return_value = [83]
             lectures.return_value.filter.return_value.order_by.return_value = []

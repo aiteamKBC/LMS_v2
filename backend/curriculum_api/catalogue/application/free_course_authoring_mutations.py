@@ -259,6 +259,15 @@ def clone_normal_module(payload, *, staff_id, idempotency_key, read_structure, c
         components = []
         for component_index, component in enumerate(week.get("components") or []):
             settings = dict(component.get("settings") or {}) if isinstance(component.get("settings"), dict) else {}
+            source_week_id = _clean(week.get("id"), maximum=128)
+            source_component_id = _clean(component.get("id"), maximum=128)
+            if source_week_id and source_component_id:
+                settings["lmsMigrationLineage"] = {
+                    "kind": "module_to_free_course",
+                    "moduleCatalogueId": module_id,
+                    "weekId": source_week_id,
+                    "componentId": source_component_id,
+                }
             components.append({
                 "clientId": f"component:{week_index}:{component_index}:{component.get('id') or component_index}",
                 "type": component.get("type"),

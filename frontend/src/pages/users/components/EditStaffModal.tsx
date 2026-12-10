@@ -120,6 +120,11 @@ export function EditStaffModal({
     try {
       const updated = await updateStaffUser(row.id, patch);
       success('Changes saved', `${updated.name || row.name} was updated.`);
+      // The account saved either way; a curriculum record that did not follow
+      // is reported so somebody can fix it, never hidden.
+      const sync = updated.curriculumSync;
+      const problems = [sync?.error, ...(sync?.skipped ?? []), updated.curriculumProfile?.error].filter(Boolean);
+      if (problems.length > 0) error('Curriculum record not fully updated', problems.join(' '));
       onSaved(updated);
       onClose();
     } catch (err) {

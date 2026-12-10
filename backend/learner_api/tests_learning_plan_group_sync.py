@@ -141,8 +141,7 @@ class GroupSyncTests(SimpleTestCase):
                 patch("learner_api.learning_plan.learner_group_module_ids", return_value=preset), \
                 patch("learner_api.learning_plan._canonical_free_course_assignment_ids", return_value=[]), \
                 patch("learner_api.learning_plan._editor_authorization", return_value=SimpleNamespace()), \
-                patch("learner_api.learning_plan.reconcile_canonical_module_selection", side_effect=reconcile), \
-                patch("learner_api.learning_plan.advance_learner"):
+                patch("learner_api.learning_plan.reconcile_canonical_module_selection", side_effect=reconcile):
             model.all_learners.using.return_value.get.return_value = learner
             response = learning_plan(request, 19)
         return json.loads(response.content), learner.learning_plan

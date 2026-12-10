@@ -23,12 +23,12 @@ from .tests import _account, _patched
 def question(identifier=1, kind='rating', config=None, version=1, form_id=4):
     return Row(id=identifier, question_type=kind, question_text='Question?',
                config={} if config is None else config,
-               section=Row(form_id=form_id, form=Row(title='Feedback', version=version),
+               section=Row(form_id=form_id, form=Row(title='Feedback', version=version, form_type='post_lecture'),
                            title='Teaching', questions_per_delivery=1), submitted_answers=[])
 
 
 def answer(value, learner='1', delivery=30, form_id=4, status='completed', **extra):
-    return Row(answer=value, response=Row(learner_id=learner, delivery_id=delivery,
+    return Row(answer=value, response=Row(enrolment_id=learner, delivery_id=delivery,
                form_id=form_id, status=status, **extra))
 
 
@@ -565,7 +565,7 @@ class RuleBasedClassificationTests(SimpleTestCase):
     def test_response_uses_weighted_answer_scores_not_a_majority_vote_and_masks_anonymous_identity(self):
         form = Row(title='Lecture feedback', version=2, form_type='post_lecture', anonymous_responses=True)
         moment = datetime(2026, 10, 20, 9, tzinfo=timezone.utc)
-        response = Row(id=70, form_id=4, form=form, learner_id='1', learner_name='Private respondent', delivery_id=30, status='completed', submitted_at=moment)
+        response = Row(id=70, form_id=4, form=form, enrolment_id='1', learner_name='Private respondent', delivery_id=30, status='completed', submitted_at=moment)
         critical = question(config={'analytics': {'importance': 'critical'}})
         low = question(2, config={'analytics': {'importance': 'low'}})
         critical.section.form = low.section.form = form
@@ -583,7 +583,7 @@ class RuleBasedClassificationTests(SimpleTestCase):
     def test_text_only_empty_and_excluded_responses_remain_unscored_and_guests_do_not_merge_across_forms(self):
         form = Row(title='Event feedback', version=1, form_type='post_event', anonymous_responses=False)
         def response(identifier, form_id):
-            return Row(id=identifier, form_id=form_id, form=form, learner_id='', learner_name='Synthetic guest', delivery_id=None, event_recipient_id=9, status='completed', submitted_at=None)
+            return Row(id=identifier, form_id=form_id, form=form, enrolment_id='', learner_name='Synthetic guest', delivery_id=None, event_recipient_id=9, status='completed', submitted_at=None)
         first, second = response(70, 4), response(71, 5)
         q1, q2 = question(kind='long_text'), question(2, config={'analytics': {'includeInOverall': False}}, form_id=5)
         q1.section.form = q2.section.form = form
@@ -749,7 +749,7 @@ class FeedbackDashboardReadTests(SimpleTestCase):
     def test_module_report_scopes_answers_manual_opportunities_and_all_time_coverage(self):
         q = question()
         q.section.form = Row(title='Reusable feedback', version=1, form_type='post_lecture', group_id='G1', module_catalogue_id='M2')
-        response = Row(id=1, form_id=4, form=q.section.form, status='completed', learner_id='1', learner_name='Synthetic learner', delivery_id=30, submitted_at=None)
+        response = Row(id=1, form_id=4, form=q.section.form, status='completed', enrolment_id='1', learner_name='Synthetic learner', delivery_id=30, submitted_at=None)
         q.submitted_answers = [Row(answer=1, response=response)]
         result = self.report([q], completed=[response], group_id='G1', module_id='M1', dashboard=True,
                              deliveries=[{'id': 30, 'form_id': 4, 'question_set_pinned': True}], pins=[(30, 1)],
@@ -779,7 +779,7 @@ class FeedbackDashboardReadTests(SimpleTestCase):
         form = Row(title='Lecture feedback', version=1, form_type='post_lecture', anonymous_responses=True)
         q.section.form = form
         def completed(identifier, learner, value, moment):
-            response = Row(id=identifier, form_id=4, form=form, status='completed', learner_id=learner, learner_name='Private name', delivery_id=30, submitted_at=moment)
+            response = Row(id=identifier, form_id=4, form=form, status='completed', enrolment_id=learner, learner_name='Private name', delivery_id=30, submitted_at=moment)
             return response, Row(response=response, answer=value)
         current, negative = completed(1, '1', 1, datetime(2026, 10, 20, tzinfo=timezone.utc))
         old, positive = completed(2, '2', 5, datetime(2026, 9, 1, tzinfo=timezone.utc))

@@ -39,8 +39,10 @@ def catalogue_rows():
     ]
     components = [
         {"id": "C-1", "free_module_id": "W-1", "type": "reading", "title": "Read", "display_order": 0,
+         "expected_otjh": 1.5,
          "settings_json": {"readingContent": "<p>Read</p>"}},
         {"id": "C-2", "free_module_id": "W-2", "type": "video", "title": "Watch", "display_order": 0,
+         "expected_otjh": 0.5,
          "settings_json": {"videoUrl": "https://example.test/video"}},
     ]
     return courses, weeks, components
@@ -89,7 +91,7 @@ class AssignedFreeCourseReadTests(SimpleTestCase):
     def test_summary_route_returns_only_current_assigned_courses_without_component_settings(self):
         courses, weeks, components = catalogue_rows()
         summary_components = [
-            {key: row[key] for key in ("id", "free_module_id", "type", "display_order")}
+            {key: row[key] for key in ("id", "free_module_id", "type", "display_order", "expected_otjh")}
             for row in components
         ]
         scoped = Mock(return_value=(courses, weeks, summary_components))
@@ -108,6 +110,7 @@ class AssignedFreeCourseReadTests(SimpleTestCase):
         self.assertEqual(payload["freeCourses"][0]["completedActivities"], 1)
         self.assertEqual(payload["freeCourses"][0]["activityCount"], 2)
         self.assertEqual(payload["freeCourses"][0]["progressPercentage"], 50)
+        self.assertEqual(payload["freeCourses"][0]["plannedHours"], 2.0)
         self.assertNotIn("weeks", payload["freeCourses"][0])
         self.assertFalse(scoped.call_args.kwargs["include_component_settings"])
 

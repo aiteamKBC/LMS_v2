@@ -183,11 +183,15 @@ def _require_active_profile(request):
 
 def _detail(request):
     if not hasattr(request, "_mobile_detail"):
+        _require_profile(request)
         _, source, _, _ = request.mobile_context
         # This is the maintained entitlement + content + progress projection.
-        # It can hydrate the saved plan/refresh snapshots, like the LMS workspace.
+        # Mobile GETs are read-only; profile repair and snapshot refresh are
+        # performed by the explicit maintenance/progression paths.
         from quiz_api.policy import visible_learner_attempts
-        request._mobile_detail = visible_learner_attempts(build_learner_detail(source, source.pk, compact=True))
+        request._mobile_detail = visible_learner_attempts(
+            build_learner_detail(source, source.pk, compact=True, read_only=True)
+        )
     return request._mobile_detail
 
 
@@ -523,6 +527,7 @@ def download_android(request):
 @endpoint("GET")
 def session(request):
     from .mobile_rewards import enabled as rewards_enabled
+    _require_profile(request)
     account, source, kind, profile = request.mobile_context
     reward_ids = [] if _learning_blocked(_detail(request)) else [c['moduleId'] for c in _assigned_courses(request) if rewards_enabled(module_id=c['moduleId'])]
     shared_rewards_enabled=bool(reward_ids)

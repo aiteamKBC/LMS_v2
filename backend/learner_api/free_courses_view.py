@@ -8,6 +8,7 @@ provide Free Course entitlement. Staff preview remains read-only.
 
 import json
 import logging
+from decimal import Decimal, InvalidOperation
 
 from django.db import DatabaseError, connections
 from django.http import JsonResponse
@@ -57,10 +58,10 @@ WEEK_COLUMNS = [
     "legacy_copied_from_week_id", "display_order",
 ]
 COMPONENT_SUMMARY_COLUMNS = [
-    "id", "free_module_id", "type", "display_order",
+    "id", "free_module_id", "type", "display_order", "expected_otjh",
 ]
 COMPONENT_DETAIL_COLUMNS = [
-    *COMPONENT_SUMMARY_COLUMNS, "title", "description", "expected_otjh", "settings_json",
+    *COMPONENT_SUMMARY_COLUMNS, "title", "description", "settings_json",
 ]
 
 
@@ -355,12 +356,19 @@ def free_courses(request, kind, pk):
     activity_totals = {}
     completed_totals = {}
     accepted_totals = {}
+    planned_totals = {}
     for row in component_rows:
         component_id = clean_str(row.get("id"))
         course_id = course_by_week.get(clean_str(row.get("free_module_id")))
         if not component_id or not course_id or component_id in reused:
             continue
         activity_totals[course_id] = activity_totals.get(course_id, 0) + 1
+        try:
+            planned = Decimal(str(row.get("expected_otjh")))
+            if planned.is_finite() and planned >= 0:
+                planned_totals[course_id] = planned_totals.get(course_id, Decimal("0")) + planned
+        except (InvalidOperation, TypeError, ValueError):
+            pass
         if (course_id, component_id) in completed_refs:
             completed_totals[course_id] = completed_totals.get(course_id, 0) + 1
         if (course_id, component_id) in accepted_seconds:
@@ -395,6 +403,7 @@ def free_courses(request, kind, pk):
             "activityCount": activity_count,
             "completedActivities": completed_count,
             "progressPercentage": round((completed_count / activity_count) * 100) if activity_count else 0,
+            "plannedHours": float(planned_totals.get(course_id, Decimal("0")).quantize(Decimal("0.0001"))),
             "ksbAchievement": ksb_achievements.get(course_id, empty_achievement()),
             **({"lastActivityAt": course_times[course_id]} if course_id in course_times else {}),
             **({"acceptedActualSeconds": accepted_totals[course_id]} if course_id in accepted_totals else {}),

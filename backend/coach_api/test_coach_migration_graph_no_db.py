@@ -30,9 +30,13 @@ class CoachMigrationGraphTests(SimpleTestCase):
 
     def test_one_merge_leaf_preserves_both_original_lineages(self):
         loader = self.loader()
-        leaf = ('coach_api', '0042_activity_plan_database_events')
+        leaf = ('coach_api', '0045_normalize_remaining_coach_state')
         self.assertEqual(loader.graph.leaf_nodes('coach_api'), [leaf])
         self.assertIn(HEAD, loader.graph.forwards_plan(leaf))
+        self.assertIn(
+            ('coach_api', '0042_activity_plan_database_events'),
+            loader.graph.forwards_plan(leaf),
+        )
         self.assertNotIn('coach_api', loader.detect_conflicts())
         self.assertEqual(set(loader.disk_migrations[HEAD].dependencies), {PROFILE_LINKS, OWNER})
         self.assertEqual(loader.disk_migrations[HEAD].operations, [])

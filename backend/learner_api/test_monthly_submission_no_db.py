@@ -382,6 +382,7 @@ class ViewTests(SimpleTestCase):
         with patch('login.permissions.authenticate_request', return_value=account), \
              patch('login.permissions._auth_gate_enabled', return_value=True), \
              patch.dict(monthly.SOURCE_MODELS, {'commercial': model(result), 'apprenticeship': model(result)}), \
+             patch.object(monthly.canonical_learning, 'require_profile', return_value={'id': 17, 'enrolment_id': pk}), \
              patch.object(monthly, 'assignment_list', return_value={'learner': {'id': str(pk)}, 'components': []}) as rows, \
              patch.object(monthly, 'assignment_detail', return_value={'componentId': 'A1'}) as detail:
             response = view(request, kind='commercial', pk=pk, **({'component_id': args[0]} if args else {}))
@@ -414,6 +415,29 @@ class ViewTests(SimpleTestCase):
         self.assertEqual(response.status_code, 401)
         rows.assert_not_called()
 
+    def test_missing_canonical_profile_returns_conflict_before_assignment_reads(self):
+        account = SimpleNamespace(role='learner', subject_id=7)
+        error = monthly.canonical_learning.ServiceError(
+            'The learner is not linked to the consolidated learning record.',
+            'ssot_identity_required', 409,
+        )
+        for view, args in ((monthly.monthly_submission, ()),
+                           (monthly.monthly_submission_assignment, ('A1',))):
+            request = self.factory.get('/')
+            with self.subTest(view=view.__name__), \
+                 patch('login.permissions.authenticate_request', return_value=account), \
+                 patch('login.permissions._auth_gate_enabled', return_value=True), \
+                 patch.dict(monthly.SOURCE_MODELS, {'commercial': model(make_source())}), \
+                 patch.object(monthly.canonical_learning, 'require_profile', side_effect=error), \
+                 patch.object(monthly, 'assignment_list') as rows, \
+                 patch.object(monthly, 'assignment_detail') as detail:
+                response = view(request, kind='commercial', pk=7,
+                                **({'component_id': args[0]} if args else {}))
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(json.loads(response.content)['error'], str(error))
+            rows.assert_not_called()
+            detail.assert_not_called()
+
     def test_writes_unknown_learners_and_unknown_assignments(self):
         owner = SimpleNamespace(role='learner', subject_id=7)
         response, rows, _ = self.call(monthly.monthly_submission, owner, method='post')
@@ -424,7 +448,8 @@ class ViewTests(SimpleTestCase):
         response, _, detail = self.call(monthly.monthly_submission_assignment, owner, 'x' * 201)
         self.assertEqual(response.status_code, 404)
         detail.assert_not_called()
-        with patch.object(monthly, 'assignment_detail', return_value=None):
+        with patch.object(monthly, 'assignment_detail', return_value=None), \
+                patch.object(monthly.canonical_learning, 'require_profile', return_value={'id': 17}):
             request = self.factory.get('/')
             with patch.dict(monthly.SOURCE_MODELS, {'commercial': model(make_source())}):
                 response = monthly.monthly_submission_assignment.__wrapped__(request, 'commercial', 7, 'R1')
@@ -443,6 +468,7 @@ class ViewTests(SimpleTestCase):
         )
         for view, args, models, builder, operation, message in cases:
             with self.subTest(operation=operation), patch.dict(monthly.SOURCE_MODELS, models), \
+                 patch.object(monthly.canonical_learning, 'require_profile', return_value={'id': 17}), \
                  (patch.object(monthly, builder, side_effect=DatabaseError(LEAKY)) if builder else ExitStack()), \
                  self.assertLogs('learner_api.monthly_submission', level='ERROR') as logs:
                 response = view.__wrapped__(request, 'commercial', 7, *args)

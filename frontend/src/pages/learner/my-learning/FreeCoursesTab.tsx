@@ -66,6 +66,11 @@ function CourseProgressBar({ done, total, label }: { done: number; total: number
   );
 }
 
+function formatFreeCourseHours(hours: number): string {
+  if (!Number.isFinite(hours) || hours <= 0) return '0h';
+  return `${Number.isInteger(hours) ? hours : hours.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')}h`;
+}
+
 function FreeCourseKsbSummary({ achievement }: { achievement?: FreeCourseKsbAchievement }) {
   if (!achievement?.evidenceCount) return null;
   const definitionCount = achievement.definitions.length;
@@ -143,6 +148,9 @@ function FreeCourseCard({ course, tone, onOpen, isDone, certificate, kind, learn
           <h3 className={styles.cardTitle}>{course.courseName || 'Free course'}</h3>
           <p className={styles.cardDescription}>{course.description || 'Explore this free course and its activities.'}</p>
           <div className={styles.cardProgress}><CourseProgressBar done={done} total={completable} label={`${course.courseName || 'Free course'} progress`} /></div>
+          <p className="mt-2 text-xs text-foreground-500">
+            Actual: {formatFreeCourseHours((course.acceptedActualSeconds ?? 0) / 3600)} of {formatFreeCourseHours(course.plannedHours ?? 0)}
+          </p>
           <span className={styles.nextActivity}>
             {isComplete ? <CheckCircle2 size={20} /> : <BookOpen size={20} />}
             <span>
