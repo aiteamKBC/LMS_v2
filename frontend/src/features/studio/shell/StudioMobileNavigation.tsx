@@ -29,7 +29,7 @@ export function StudioMobileNavigation({ open, onClose, onSwitchToTab }: StudioM
       <button type="button" className={styles.mobileBackdrop} aria-label="Close Studio navigation" onClick={onClose} />
       <aside className={styles.mobileDrawer} role="dialog" aria-modal="true" aria-label="Studio navigation menu">
         <div className={styles.mobileDrawerHeader}>
-          <img src="/assets/kbc-logo.png" alt="Kent Business College" />
+          <img src="/assets/kbc-logo-teal.png" alt="Kent Business College" width={1439} height={450} />
           <button ref={closeButton} type="button" onClick={onClose} aria-label="Close Studio navigation">
             <X aria-hidden="true" />
           </button>

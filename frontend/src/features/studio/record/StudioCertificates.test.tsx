@@ -85,3 +85,18 @@ it('does not expose a verification token or download when the ownership read is 
   expect(calls.some(call => call.path.includes('/verify/'))).toBe(false);
   expect(screen.queryByRole('button', { name: 'Preview certificate' })).not.toBeInTheDocument();
 });
+
+it('requests only the selected weekly certificate and resets it when the week changes', async () => {
+  issued = false; eligible = true;
+  const renderWeek = (ref: string) => <MemoryRouter><StudioCertificates identity={{ kind: 'commercial', id: '125' }} subjects={[]} preview={false} weekRef={ref} /></MemoryRouter>;
+  const rendered = render(renderWeek('week:M1:W1'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Request certificate' }));
+  await screen.findByText('Issued certificate');
+  expect(calls.filter(call => call.method === 'POST')).toEqual([{ path: '/learner_api/certificates/commercial/125/modules/week%3AM1%3AW1/issue/', method: 'POST' }]);
+  issued = false; eligible = false;
+  rendered.rerender(renderWeek('week:M1:W2'));
+  expect(screen.queryByText('Issued certificate')).not.toBeInTheDocument();
+  await screen.findByText('Not yet eligible for this certificate.');
+  expect(screen.queryByRole('button', { name: 'Request certificate' })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Course or module')).not.toBeInTheDocument();
+});

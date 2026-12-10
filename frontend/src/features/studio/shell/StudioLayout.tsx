@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { rememberLearningViewSelection } from '@/features/learning-view/session';
 import { studioPageForPath } from '../shared/navigation';
@@ -11,6 +11,8 @@ import tokens from '../shared/studioTokens.module.css';
 import styles from './studioShell.module.css';
 import { studioHomeHref } from '../learning/model';
 import { StudioCoachingProvider } from '../coaching/StudioCoachingProvider';
+import { StudioRouteContent } from './StudioRouteContent';
+import { StudioCommunityProvider } from '../community/StudioCommunityProvider';
 
 export default function StudioLayout() {
   const { auth, logout } = useAuth();
@@ -36,8 +38,8 @@ export default function StudioLayout() {
   }, [account, kind, learnerId, navigate]);
 
   return (
-    <StudioCoachingProvider><StudioRemindersProvider>
-    <div className={[tokens.theme, styles.shell].join(' ')}>
+    <StudioCommunityProvider><StudioCoachingProvider><StudioRemindersProvider>
+    <div data-studio-shell data-studio-page={page.id} className={[tokens.theme, styles.shell].join(' ')}>
       <a className={styles.skipLink} href="#studio-main-content">Skip to Studio content</a>
       <aside className={styles.sidebar}>
         <LinkLogo />
@@ -52,7 +54,7 @@ export default function StudioLayout() {
           onLogout={logout}
         />
         <main id="studio-main-content" className={[styles.main, isCalendar ? '!w-full !p-0' : ''].filter(Boolean).join(' ')} tabIndex={-1}>
-          <Outlet />
+          <StudioRouteContent />
         </main>
       </div>
       <StudioMobileNavigation
@@ -61,15 +63,14 @@ export default function StudioLayout() {
         onSwitchToTab={switchToTab}
       />
     </div>
-    </StudioRemindersProvider></StudioCoachingProvider>
+    </StudioRemindersProvider></StudioCoachingProvider></StudioCommunityProvider>
   );
 }
 
 function LinkLogo() {
   return (
     <Link className={styles.logo} to={studioHomeHref()} aria-label="Transformation Studio home">
-      <img src="/assets/kbc-logo.png" alt="Kent Business College" />
-      <span>Transformation Studio</span>
+      <img src="/assets/kbc-logo-teal.png" alt="Kent Business College" width={1439} height={450} />
     </Link>
   );
 }

@@ -74,8 +74,9 @@ describe('Studio shell', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open Studio navigation' }));
     const mobileNavigation = screen.getByRole('dialog', { name: 'Studio navigation menu' });
     expect(mobileNavigation).toBeVisible();
-    expect(within(mobileNavigation).getByRole('link', { name: 'Learning Assistant' }))
-      .toHaveAttribute('href', '/studio/learning-assistant');
+    expect(within(mobileNavigation).getByRole('link', { name: 'Community' }))
+      .toHaveAttribute('href', '/studio/community');
+    expect(within(mobileNavigation).queryByRole('link', { name: 'Learning Assistant' })).toBeNull();
     expect(within(mobileNavigation).queryByRole('link', { name: 'My Learning' })).toBeNull();
     for (const name of ['Home', 'Calendar', 'Reminders', 'Learning Record', 'Assignments']) {
       expect(within(mobileNavigation).getByRole('link', { name })).toBeVisible();
@@ -89,7 +90,7 @@ describe('Studio shell', () => {
     const navigation = screen.getByRole('navigation', { name: 'Studio navigation' });
     expect(within(navigation).queryByRole('link', { name: 'My Learning' })).toBeNull();
     expect(within(navigation).getAllByRole('link').map(link => link.textContent)).toEqual([
-      'Home', 'Calendar', 'Reminders', 'Learning Assistant', 'Learning Record', 'Assignments',
+      'Home', 'Calendar', 'Reminders', 'Learning Record', 'Assignments', 'Community',
     ]);
   });
 

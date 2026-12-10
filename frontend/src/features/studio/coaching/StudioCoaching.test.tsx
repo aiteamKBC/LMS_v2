@@ -5,6 +5,7 @@ import { fetchLearnerCalendarEvents, fetchReviewSlots, bookLearnerCalendarSessio
 import { fetchLearnerReviewSessions } from '@/api/reviewSessions';
 import { StudioCoachingProvider } from './StudioCoachingProvider';
 import { StudioCoachingSection } from './StudioCoachingSection';
+import { StudioCoachingDropdown } from './StudioCoachingDropdown';
 import { useStudioCoaching } from './context';
 import { calendar, meeting } from '../reminders/fixtures';
 
@@ -20,7 +21,7 @@ const rules = { division: 'england-and-wales' as const, today: '2026-12-08', cov
 beforeAll(async () => { await import('@/pages/learner/reviews/MeetingBookingDialog'); });
 function data() { return { ...calendar(), bookingCalendar: rules, events: [meeting({ status: 'not-scheduled', scheduledDate: null, scheduledTime: null, coachEmail: 'coach@example.test' })] }; }
 function Load() { const coaching = useStudioCoaching(); return <button onClick={coaching?.requestLoad}>Primary content settled</button>; }
-function view(path = '/studio') { return render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/studio/*" element={<StudioCoachingProvider><Load /><StudioCoachingSection /></StudioCoachingProvider>} /><Route path="/studio/:kind/:learnerId/*" element={<StudioCoachingProvider><Load /><StudioCoachingSection /></StudioCoachingProvider>} /></Routes></MemoryRouter>); }
+function view(path = '/studio', dropdown = false) { return render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/studio/*" element={<StudioCoachingProvider><Load />{dropdown ? <StudioCoachingDropdown /> : <StudioCoachingSection />}</StudioCoachingProvider>} /><Route path="/studio/:kind/:learnerId/*" element={<StudioCoachingProvider><Load /><StudioCoachingSection /></StudioCoachingProvider>} /></Routes></MemoryRouter>); }
 beforeEach(() => {
   vi.clearAllMocks(); vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-08T10:00:00Z'));
   auth.account = { id: 1, role: 'learner', subjectId: 125, learnerType: 'commercial' };
@@ -36,6 +37,62 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal'); Reflect.deleteProperty(HTMLDialogElement.prototype, 'close'); });
 
 describe('Studio coaching integration', () => {
+  it.each(['mcr', 'progress-review'] as const)('opens the canonical %s schedule and reschedule forms from the navbar without booking', async source => {
+    for (const missed of [false, true]) {
+      const response = { ...data(), events: [meeting({ source, id: source, eventKey: source, coachEmail: 'coach@example.test',
+        status: missed ? 'scheduled' : 'not-scheduled', scheduledDate: missed ? '2026-12-07' : null,
+        scheduledTime: missed ? '11:00' : null, reviewAttendance: missed ? 'missed' : null })] };
+      vi.mocked(fetchLearnerCalendarEvents).mockResolvedValue(response);
+      vi.mocked(fetchLearnerReviewSessions).mockResolvedValue(source === 'progress-review' ? response : { ...data(), events: [] });
+      view('/studio', true);
+      const trigger = screen.getByRole('button', { name: 'Coaching & Reviews' });
+      fireEvent.click(trigger);
+      const panel = screen.getByRole('dialog', { name: 'Coaching & Reviews' });
+      fireEvent.click(await within(panel).findByRole('button', { name: missed ? 'Reschedule' : 'Schedule' }));
+      const dialog = await screen.findByRole('dialog', { name: /^(Book|Reschedule) / });
+      expect(screen.queryByRole('dialog', { name: 'Coaching & Reviews' })).toBeNull();
+      await waitFor(() => expect(within(dialog).getByLabelText('Date')).toBeEnabled());
+      fireEvent.change(within(dialog).getByLabelText('Date'), { target: { value: '2026-12-09' } });
+      await within(dialog).findByRole('option', { name: '11:00' });
+      expect(within(dialog).getByRole('link', { name: /Connect your personal calendar/ })).toHaveAttribute('href', '/studio/calendar?connect=calendar');
+      expect(bookLearnerCalendarSession).not.toHaveBeenCalled(); expect(rescheduleLearnerCalendarSession).not.toHaveBeenCalled();
+      cleanup();
+    }
+  });
+
+  it('shares loaded meeting state across repeated dropdown openings', async () => {
+    view('/studio', true);
+    const trigger = screen.getByRole('button', { name: 'Coaching & Reviews' });
+    expect(fetchLearnerCalendarEvents).not.toHaveBeenCalled();
+    fireEvent.click(trigger); await screen.findByRole('button', { name: 'Schedule' });
+    fireEvent.click(trigger); fireEvent.click(trigger); await screen.findByRole('button', { name: 'Schedule' });
+    expect(fetchLearnerCalendarEvents).toHaveBeenCalledOnce(); expect(fetchLearnerReviewSessions).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['mcr', false], ['mcr', true], ['progress-review', false], ['progress-review', true],
+  ] as const)('submits the existing %s booking workflow (reschedule: %s) through mocked APIs', async (source, missed) => {
+    const response = { ...data(), events: [meeting({ source, id: source, eventKey: source, coachEmail: 'coach@example.test',
+      status: missed ? 'scheduled' : 'not-scheduled', scheduledDate: missed ? '2026-12-07' : null,
+      scheduledTime: missed ? '11:00' : null, reviewAttendance: missed ? 'missed' : null })] };
+    vi.mocked(fetchLearnerCalendarEvents).mockResolvedValue(response);
+    vi.mocked(fetchLearnerReviewSessions).mockResolvedValue(source === 'progress-review' ? response : { ...data(), events: [] });
+    vi.mocked(bookLearnerCalendarSession).mockResolvedValue({ event: meeting({ source }) });
+    vi.mocked(rescheduleLearnerCalendarSession).mockResolvedValue({ event: meeting({ source }) });
+    view('/studio', true); fireEvent.click(screen.getByRole('button', { name: 'Coaching & Reviews' }));
+    fireEvent.click(await screen.findByRole('button', { name: missed ? 'Reschedule' : 'Schedule' }));
+    const dialog = await screen.findByRole('dialog', { name: /^(Book|Reschedule) / });
+    await waitFor(() => expect(within(dialog).getByLabelText('Day')).toBeEnabled());
+    fireEvent.change(within(dialog).getByLabelText('Day'), { target: { value: '2026-12-09' } });
+    await within(dialog).findByRole('option', { name: '11:00' });
+    fireEvent.change(within(dialog).getByLabelText('Time'), { target: { value: '11:00' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: missed ? 'Save new time' : 'Book session' }));
+    const called = missed ? rescheduleLearnerCalendarSession : bookLearnerCalendarSession;
+    await waitFor(() => expect(called).toHaveBeenCalledOnce());
+    expect(called).toHaveBeenCalledWith('commercial', '125', expect.objectContaining({ eventKey: source, scheduledDate: '2026-12-09', scheduledTime: '11:00' }));
+    expect(missed ? bookLearnerCalendarSession : rescheduleLearnerCalendarSession).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
   it.each(['/studio', '/studio/week/module/week', '/studio/assignments', '/studio/assignments/CURRENT', '/studio/commercial/125/assignments'])('defers optional reads until requested on %s', async path => {
     if (path.includes('/commercial/')) auth.account.role = 'staff';
     view(path); expect(fetchLearnerCalendarEvents).not.toHaveBeenCalled(); expect(fetchLearnerReviewSessions).not.toHaveBeenCalled();

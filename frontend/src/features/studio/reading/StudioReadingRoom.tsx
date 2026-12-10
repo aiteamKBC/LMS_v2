@@ -44,7 +44,7 @@ function StudioReadingRoomContent({ kind, learnerId, componentId, title, navigat
   kind: LearnerKind; learnerId: string; componentId: string; title: string; navigation: StudioReadingNavigation;
   resourceNavigation?: ReactNode;
   relatedResources?: ReactNode;
-  companions?: { id: string; title: string }[];
+  companions?: { id: string; title: string; expectedHours?: number | null }[];
 }) {
   const ids = useId();
   const Heading = navigation.embedded ? 'h2' : 'h1';
@@ -83,7 +83,7 @@ function StudioReadingRoomContent({ kind, learnerId, componentId, title, navigat
     : activity.phase !== 'consume' ? 'Timing paused while completing' : 'Counts while loaded and visible';
 
   return (
-    <div className={styles.room}>
+    <div data-studio-tone="reading" className={styles.room}>
       <StudioActivityNavigation navigation={navigation} />
       {resourceNavigation}
 

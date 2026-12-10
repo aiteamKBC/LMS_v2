@@ -25,19 +25,19 @@ export function RecordingWaveform({ source, duration, current, onSeek }: {
   const failed = waveform.source === source && waveform.failed;
   const progress = duration ? Math.min(1, Math.max(0, current / duration)) : 0;
   return <div>
-    <div className="group relative h-24 overflow-hidden rounded-xl border border-[var(--studio-brand-border)] bg-gradient-to-b from-[var(--studio-surface)] to-[var(--studio-accent-surface)] focus-within:ring-2 focus-within:ring-[var(--studio-focus)] focus-within:ring-offset-2">
+    <div className="group relative h-24 overflow-hidden rounded-xl border border-[var(--studio-teal-border)] bg-[var(--studio-teal-surface)] focus-within:ring-2 focus-within:ring-[var(--studio-focus)] focus-within:ring-offset-2">
       <svg aria-hidden="true" viewBox="0 0 1000 96" preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
-        {[24, 48, 72].map(y => <line key={y} x1="0" x2="1000" y1={y} y2={y} stroke="var(--studio-brand-border)" strokeWidth=".7" />)}
+        {[24, 48, 72].map(y => <line key={y} x1="0" x2="1000" y1={y} y2={y} stroke="var(--studio-teal-border)" strokeWidth=".7" />)}
         {peaks?.map((peak, index) => {
           const x = (index + 0.5) * 1000 / peaks.length;
           const height = Math.max(1, peak * 66);
           return <line key={index} x1={x} x2={x} y1={48 - height / 2} y2={48 + height / 2}
-            stroke={index / peaks.length < progress ? 'var(--studio-accent-ink)' : 'var(--studio-wave-muted)'} strokeWidth="2" />;
+            stroke={index / peaks.length < progress ? 'var(--studio-teal-ink)' : 'var(--studio-wave-muted)'} strokeWidth="2" />;
         })}
       </svg>
       {!peaks && <span className="pointer-events-none absolute inset-0 flex items-center justify-center px-6 text-center text-xs text-[var(--studio-text-muted)]">{failed ? 'Waveform unavailable · seeking still available' : 'Loading waveform…'}</span>}
-      <span aria-hidden="true" className="pointer-events-none absolute bottom-0 top-0 w-0.5 bg-[var(--studio-accent-strong)]" style={{ left: `${progress * 100}%`, transform: 'translateX(-50%)' }}>
-        <span className="absolute -left-[3px] top-1 h-2 w-2 rounded-full bg-[var(--studio-accent-strong)]" />
+      <span aria-hidden="true" className="pointer-events-none absolute bottom-0 top-0 w-0.5 bg-[var(--studio-teal-ink)]" style={{ left: `${progress * 100}%`, transform: 'translateX(-50%)' }}>
+        <span className="absolute -left-[3px] top-1 h-2 w-2 rounded-full bg-[var(--studio-teal-ink)]" />
       </span>
       <input type="range" aria-label="Recording position" aria-valuetext={`${time(current)} of ${time(duration)}`} min={0} max={duration || 0} step={0.1}
         value={current} disabled={!duration} onChange={event => onSeek(Number(event.target.value))}

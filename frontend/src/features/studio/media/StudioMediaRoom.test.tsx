@@ -44,13 +44,19 @@ beforeEach(() => {
   fixture.component.mockReset().mockResolvedValue({ record: { timeTaken: '00:05', countedSeconds: 5 } });
   vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('Unapproved request'))));
   vi.stubGlobal('AppIcon', AppIcon); // Supplied by the production auto-import plugin.
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: true }); this.dispatchEvent(new Event('pause'));
+  });
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: false }); this.dispatchEvent(new Event('playing'));
+  });
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it('plays the linked reading companion without a second timer, progress write or completion action', async () => {
   fixture.type = 'podcast'; fixture.source = '/synthetic.wav';
   const stop = vi.fn(); const read = vi.fn();
-  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+  const pause = vi.mocked(HTMLMediaElement.prototype.pause);
   const page = render(<MemoryRouter><StudioReadingListening kind="commercial" learnerId="42" companions={[{ id: 'MEDIA', title: 'Assigned narration' }]} controls={{ ...listenControls(), onRead: read, stop }} /></MemoryRouter>);
   fireEvent.click(screen.getByRole('button', { name: 'Read aloud' })); expect(read).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole('tab', { name: 'Tutor conversation' })); expect(stop).toHaveBeenCalled();
@@ -63,7 +69,7 @@ it('plays the linked reading companion without a second timer, progress write or
   expect(fixture.component).not.toHaveBeenCalled(); expect(fixture.video).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: /Finish listening/ })).toBeNull();
   fireEvent.click(screen.getByRole('tab', { name: 'Device read-aloud' })); expect(pause).toHaveBeenCalled();
-  expect(page.container.querySelector('audio')).toBeNull(); pause.mockRestore();
+  expect(page.container.querySelector('audio')).toBeNull();
 });
 
 it.each(['unassigned', 'closed', 'another learner'])('refuses an unavailable reading recording: %s', async reason => {
@@ -114,7 +120,13 @@ it.each(['video', 'podcast', 'audio'])('reuses the native %s player and canonica
   fixture.type = type; fixture.source = type === 'video' ? '/synthetic.webm' : '/synthetic.wav';
   const page = await ready();
   const media = page.container.querySelector(type === 'video' ? 'video' : 'audio')!;
-  expect(media).toHaveAttribute('controls'); expect(media).toHaveAttribute('src', fixture.source);
+  if (type === 'video') expect(media).toHaveAttribute('controls');
+  else {
+    expect(media).not.toHaveAttribute('controls');
+    expect(media).toHaveAttribute('hidden');
+    expect(screen.getByRole('button', { name: 'Play recording' })).toBeVisible();
+  }
+  expect(media).toHaveAttribute('src', fixture.source);
   expect(fixture.start).toHaveBeenCalledWith(type === 'video' ? 'video' : 'component', 'MEDIA', 'commercial', '42', 'active_playback');
   vi.useFakeTimers();
   act(() => vi.advanceTimersByTime(2000));
@@ -148,20 +160,22 @@ it('restores the exact Tab View session/draft on refresh without a second start'
   expect(fixture.checkpoint.mock.calls[0][0]).toMatchObject({ sessionId: 'tab-session' });
 });
 
-it.each(['staff', 'admin'])('keeps %s preview playback read-only, including existing learner storage', async role => {
+it.each(['staff', 'admin'].flatMap(role => ['video', 'podcast'].map(type => ({ role, type }))))('keeps $role $type preview playback read-only, including existing learner storage', async ({ role, type }) => {
+  fixture.type = type; fixture.source = type === 'video' ? '/synthetic.webm' : '/synthetic.wav';
   fixture.account = { id: 9, role, subjectType: 'staff', subjectId: 9 };
   localStorage.setItem(key, JSON.stringify({ elapsedSeconds: 125, session: null }));
   const before = localStorage.getItem(key), page = view();
   await screen.findByText(/Preview only/);
-  fireEvent.playing(page.container.querySelector('video')!);
+  fireEvent.playing(page.container.querySelector('video,audio')!);
   vi.useFakeTimers();act(() => vi.advanceTimersByTime(5000));
   expect(fixture.start).not.toHaveBeenCalled(); expect(fixture.checkpoint).not.toHaveBeenCalled();
   expect(fixture.video).not.toHaveBeenCalled(); expect(fixture.component).not.toHaveBeenCalled();
   expect(localStorage.getItem(key)).toBe(before);
-  expect(screen.queryByRole('button', { name: /Finish video/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Finish (video|listening)/ })).toBeNull();
 });
 
-it.each(['unassigned', 'closed', 'other-learner'])('does not expose media for %s access', async refusal => {
+it.each(['unassigned', 'closed', 'other-learner'].flatMap(refusal => ['video', 'podcast'].map(type => ({ refusal, type }))))('does not expose $type media for $refusal access', async ({ refusal, type }) => {
+  fixture.type = type; fixture.source = type === 'video' ? '/synthetic.webm' : '/synthetic.wav';
   if (refusal === 'unassigned') fixture.assigned = false;
   if (refusal === 'closed') fixture.open = false;
   if (refusal === 'other-learner') fixture.account.subjectId = 99;
@@ -169,6 +183,7 @@ it.each(['unassigned', 'closed', 'other-learner'])('does not expose media for %s
   await waitFor(() => expect(screen.queryByText('Loading your media…')).toBeNull());
   expect(page.container.querySelector('video,audio,iframe')).toBeNull();
   expect(fixture.start).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Play recording' })).toBeNull();
 });
 
 it('offers the existing reflection choice and form without a Tab View handoff', async () => {
@@ -209,4 +224,48 @@ it('retains the canonical external audio provider fallback without fabricating p
   expect(page.container.querySelector('iframe')).toHaveAttribute('src', fixture.source);
   expect(screen.getByRole('link', { name: 'Open in a new tab' })).toHaveAttribute('href', fixture.source);
   expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:00');
+  expect(screen.queryByRole('button', { name: 'Play recording' })).toBeNull();
+});
+
+it.each(['audio', 'podcast'])('uses the Reading Room controls on one %s player while retaining its activity timer', async type => {
+  fixture.type = type; fixture.source = '/synthetic.wav';
+  const page = await ready();
+  const media = page.container.querySelector('audio')!;
+  expect(page.container.querySelectorAll('audio')).toHaveLength(1);
+  expect(fixture.start).toHaveBeenCalledOnce();
+  Object.defineProperty(media, 'duration', { configurable: true, value: 120 }); fireEvent.loadedMetadata(media);
+  vi.useFakeTimers();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Play recording' })); });
+  act(() => vi.advanceTimersByTime(3000));
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:03');
+  fireEvent.waiting(media); act(() => vi.advanceTimersByTime(2000));
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:03');
+  fireEvent.playing(media);
+  fireEvent.click(screen.getByRole('button', { name: 'Pause recording' }));
+  act(() => vi.advanceTimersByTime(2000));
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:03');
+  fireEvent.change(screen.getByRole('slider', { name: 'Recording position' }), { target: { value: '35' } });
+  expect(media.currentTime).toBe(35);
+  fireEvent.change(screen.getByLabelText('Conversation speed'), { target: { value: '1.5' } }); expect(media.playbackRate).toBe(1.5);
+  fireEvent.change(screen.getByRole('slider', { name: 'Volume' }), { target: { value: '0.5' } }); expect(media.volume).toBe(0.5);
+  fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+  expect(media.currentTime).toBe(0);
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:03');
+  expect(page.container.querySelector('audio')).toBe(media);
+  expect(fixture.start).toHaveBeenCalledOnce();
+  expect(fixture.component).not.toHaveBeenCalled();
+  expect(fixture.video).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'Finish listening' })).toBeVisible();
+  vi.useRealTimers();
+});
+
+it('does not count rejected audio playback and shows the transport error', async () => {
+  fixture.type = 'podcast'; fixture.source = '/synthetic.wav';
+  await ready();
+  vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new Error('Playback blocked'));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Play recording' })); });
+  expect(screen.getByRole('alert')).toHaveTextContent('Playback could not start');
+  vi.useFakeTimers(); act(() => vi.advanceTimersByTime(3000));
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:00');
+  expect(fixture.component).not.toHaveBeenCalled();
 });

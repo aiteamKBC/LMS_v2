@@ -1,3 +1,4 @@
+import { StudioRequiredBadge } from '../shared/StudioRequiredBadge';
 import {
   ArrowRight,
   BookOpen,
@@ -147,7 +148,7 @@ export function StudioActivityRow({
       <span className={styles.activityIcon}><Icon aria-hidden="true" /></span>
       <span className={styles.activityCopy}>
         <small>{studioActivityType(activity.type, activity.isQuiz)}</small>
-        <strong>{activity.title}</strong>
+        <strong>{activity.title}</strong><StudioRequiredBadge hours={activity.expectedHours} />
       </span>
       <span className={styles.activityStatus} data-status={activity.status}><StatusIcon status={activity.status} />{studioStatusLabel(activity.status)}</span>
       <span className={styles.activityAction}>{href ? <>Open in Tab View (new tab)<ArrowRight aria-hidden="true" /></> : 'Not available'}</span>

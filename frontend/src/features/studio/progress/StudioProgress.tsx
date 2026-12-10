@@ -1,3 +1,4 @@
+import { StudioRequiredBadge } from '../shared/StudioRequiredBadge';
 import { StudioRecordLink } from '../record/StudioRecordLink';
 import type { ReactNode } from 'react';
 import type { ProgressMetric } from '@/api/learnerMetrics';
@@ -84,7 +85,7 @@ export function StudioHoursProgress({ identity }: { identity: StudioLearnerIdent
 
 export function StudioActivityFacts({ activity }: { activity: CanonicalSelectedWeek['activities'][number] }) {
   return <section className={`${studioCard} mb-4`} aria-label="Assigned activity progress">
-    <div className="mb-3"><StudioRecordLink /></div>
+    <div className="mb-3 flex flex-wrap items-center gap-3"><StudioRecordLink /><StudioRequiredBadge hours={activity.expectedHours} /></div>
     <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm"><p>Status: <strong>{studioStatusLabel(activity.status)}</strong></p><p>Expected learning: <strong>{studioHours(activity.expectedHours)}</strong></p><p>Actual learning: <strong>{studioHours(activity.actualHours)}</strong></p></div>
     {!!activity.ksbCodes.length && <p className="mt-3 text-sm">Curriculum KSB mappings: {activity.ksbCodes.join(', ')}. Achievement is recorded separately from these mappings.</p>}
   </section>;
