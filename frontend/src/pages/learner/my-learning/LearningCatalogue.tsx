@@ -124,9 +124,10 @@ export function LearningCatalogue({ summary, search, onSearch, current, renderCa
   const activeCurrent = activeSubjects.filter(subject => subject.source === 'current');
   const learningSubjects = activeCurrent.length ? activeCurrent : activeSubjects;
   const hasRemainingActivity = (subject: Subject) => subject.card ? subject.card.completedActivityCount < subject.card.activityCount : subject.activities.some(activity => !activity.completed);
+  const hasNoActivities = (subject: Subject) => (subject.card?.activityCount ?? subject.activities.length) === 0;
   const continueSubject = current && learningSubjects.includes(current) && hasRemainingActivity(current)
     ? current
-    : learningSubjects.find(hasRemainingActivity);
+    : learningSubjects.find(hasRemainingActivity) ?? (learningSubjects.every(hasNoActivities) ? learningSubjects[0] : undefined);
 
   return <div className={styles.catalogueLayout}>
     <div className={styles.catalogueMain}>
