@@ -35,6 +35,14 @@ export default function MeetingDetailsDrawer({ meeting, reference, timeZone, now
   const [evidenceTab, setEvidenceTab] = useState<EvidenceTab>(activeTab ?? 'recordings');
   const requestedTab = activeTab ?? localTab;
   const selectedTab = requestedTab === 'analysis' ? 'transcript' : requestedTab === 'quality' && !qualityEnabled ? 'overview' : requestedTab;
+  const activePanel = selectedTab === 'overview' ? null : selectedTab === 'quality' ? 'quality' : 'evidence';
+  const [visitedPanels, setVisitedPanels] = useState<Set<'quality' | 'evidence'>>(() => new Set());
+  useEffect(() => {
+    if (activePanel) setVisitedPanels(current => current.has(activePanel) ? current : new Set(current).add(activePanel));
+  }, [activePanel]);
+  // Defer each panel's first read, then retain its data and player across tabs.
+  const evidenceOpened = activePanel === 'evidence' || visitedPanels.has('evidence');
+  const qualityOpened = activePanel === 'quality' || visitedPanels.has('quality');
   const visibleTabs = tabs.filter(tab => tab.id !== 'quality' || qualityEnabled);
   useEffect(() => { setEvidenceTab(activeTab ?? 'recordings'); }, [activeTab]);
   const selectTab = (tab: EvidenceTab) => {
@@ -111,18 +119,18 @@ export default function MeetingDetailsDrawer({ meeting, reference, timeZone, now
         {meeting.match !== 'matched' && <details className="mt-5 rounded-lg border border-background-200 bg-background-50 p-3 text-xs text-foreground-600"><summary className="cursor-pointer font-semibold">LMS booking link: {meeting.match === 'external' ? 'not linked' : 'needs review'}</summary><p className="mt-2 leading-5">This Microsoft calendar meeting is not linked to one confirmed LMS booking. This is a booking comparison notice; recordings, attendance and transcripts are checked separately using the verified meeting identity.</p></details>}
         {Boolean(meeting.cancellationSources?.length) && <p className="mt-3 rounded-lg bg-rose-50 p-3 text-xs text-rose-900">Cancellation source: {meeting.cancellationSources!.map(source => source === 'lms' ? 'LMS' : 'Microsoft').join(' + ')}{phase !== 'cancelled' ? ' · Microsoft still shows an active meeting; needs review.' : ''}</p>}
         </div>
-        {qualityEnabled && <div hidden={selectedTab !== 'quality'}>
+        {qualityEnabled && qualityOpened && <div hidden={selectedTab !== 'quality'}>
           <RecordingButton variant="surface" type="button" onClick={() => { setReviewId(undefined); setQualityOpen(true); }}
             className={`${detailsStyles.quality} w-full text-left text-sm font-semibold`}>Quality Check<span className="mt-1 block text-xs font-normal">Choose a feedback form and complete a review for one learner</span></RecordingButton>
           <MeetingQualityChecks meetingId={meeting.meetingId} refresh={qualityRefresh} onOpen={id => { setReviewId(id); setQualityOpen(true); }} onPreviewChange={setReportOpen} />
         </div>}
-        <div hidden={selectedTab === 'overview' || selectedTab === 'quality'}>
+        {evidenceOpened && <div hidden={selectedTab === 'overview' || selectedTab === 'quality'}>
         {canReview && phase !== 'upcoming' ? <SessionDetails eventKey={reference ? '' : meeting.eventKey!} reference={reference} category={meetingCategory(meeting)} timeZone={timeZone}
           occurrence={meeting.meetingId ? { id: meeting.meetingId, startsAt: meeting.startsAt, endsAt: meeting.endsAt, timeZone } : undefined}
           section={selectedTab} activeTab={evidenceTab} onTabChange={selectEvidence}
           analysisEventKey={meeting.eventKey || undefined} analysisContext={phase === 'ended' ? meeting.analysisContext : undefined} onPreviewChange={setReportOpen} />
           : <p className="mt-6 rounded-lg bg-primary-50 p-4 text-sm text-primary-800">{phase === 'upcoming' ? 'Recording and attendance checks start once the scheduled meeting begins. Published evidence can then be viewed before its scheduled end.' : 'A verified recording or attendance source is not available for this meeting yet.'}</p>}
-        </div>
+        </div>}
       </div>
     </aside>
     {qualityOpen && <Suspense fallback={<div  className="fixed inset-0 z-[90] flex items-center justify-center bg-white/95 text-sm"><LoadingSkeleton label="Loading the quality form…" variant="rows" /></div>}>
