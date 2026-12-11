@@ -58,14 +58,20 @@ class WeeklyCertificateTests(SimpleTestCase):
             self.selected['activities'][1]['expectedHours'] = hours
             self.assertTrue(self.eligibility()['eligible'])
 
-    def test_selected_week_is_loaded_using_its_owned_slot_not_other_week_completion(self):
-        other = deepcopy(self.payload)
-        other['selectedWeek'] = dict(weekId='M1:1', summary={'otjhHours': 99}, activities=[dict(id='B', status='completed', expectedHours=1)])
-        self.read.side_effect = [other, self.payload]
+    def test_selected_week_is_loaded_once_by_physical_identity_not_default_week(self):
         result = self.eligibility()
         self.assertFalse(result['eligible'])
         self.assertEqual(result['otjHours'], .25)
-        self.assertEqual(self.read.call_args.kwargs['week_id'], 'slot:M1:2')
+        self.read.assert_called_once_with(self.source, 7, module_id='M1', physical_week_id='W2',
+            include_actions=False, module_navigation=True, prefer_current=False, home_projection=True)
+
+    def test_other_week_completion_is_rejected_without_loading_a_second_week(self):
+        other = deepcopy(self.payload)
+        other['selectedWeek'] = dict(weekId='M1:1', summary={'otjhHours': 99}, activities=[dict(id='B', status='completed', expectedHours=1)])
+        self.read.return_value = other
+        with self.assertRaises(ValueError):
+            self.eligibility()
+        self.read.assert_called_once()
 
     def test_missing_or_foreign_week_and_mismatched_detail_fail_closed(self):
         self.payload['weeks'] = [{**self.week, 'moduleId': 'M2'}]

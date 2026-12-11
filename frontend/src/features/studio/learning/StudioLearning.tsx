@@ -1,4 +1,5 @@
 import { StudioRequiredBadge } from '../shared/StudioRequiredBadge';
+import { StudioLoading } from '../shared/StudioLoading';
 import {
   ArrowRight,
   BookOpen,
@@ -23,12 +24,7 @@ import {
 import styles from './studioLearning.module.css';
 
 export function StudioLearningLoading() {
-  return (
-    <div className={styles.loading} role="status" aria-label="Loading your Studio learning">
-      <span /><span /><span />
-      <p>Loading your assigned learning…</p>
-    </div>
-  );
+  return <StudioLoading label="Loading your assigned learning…" ariaLabel="Loading your Studio learning" />;
 }
 
 export function StudioLearningError({ message, onRetry }: { message: string; onRetry: () => void }) {

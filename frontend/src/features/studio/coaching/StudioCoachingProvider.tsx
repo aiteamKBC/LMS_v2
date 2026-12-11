@@ -38,7 +38,7 @@ function AccountCoaching({ identity, preview, children }: { identity: StudioLear
   const [requested, setRequested] = useState(false);
   const requestLoad = useCallback(() => setRequested(true), []);
   const relativePath = pathname.slice(basePath.length).replace(/\/$/, '');
-  const isHome = ['', '/my-learning'].includes(relativePath) || /^\/week\/[^/]+\/[^/]+$/.test(relativePath);
+  const isHome = ['', '/my-learning'].includes(relativePath) || /^\/week\/[^/]+\/[^/]+(?:\/|$)/.test(relativePath);
   const isAssignment = /^\/assignments(?:\/|$)/.test(relativePath);
   const active = requested || (!isHome && !isAssignment);
   // Once a Studio page needs these shared sources, keep their subscriptions

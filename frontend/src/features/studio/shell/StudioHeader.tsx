@@ -58,7 +58,7 @@ export function StudioHeader({
         <img src="/assets/kbc-logo.png" alt="Kent Business College" />
       </div>
       <nav className={styles.breadcrumbs} aria-label="Breadcrumb">
-        <Link to={studioHomeHref()}>Transformation Studio</Link>
+        <Link to={studioHomeHref()}>LMS Studio</Link>
         {pageLabel !== 'Home' && <><span aria-hidden="true">/</span><span aria-current="page">{pageLabel}</span></>}
       </nav>
       <div className={`${styles.account} flex items-center gap-1`} ref={container}>

@@ -259,6 +259,55 @@ it.each(['audio', 'podcast'])('uses the Reading Room controls on one %s player w
   vi.useRealTimers();
 });
 
+it('keeps the reading deck mounted while using its visible controls and preserves its canonical timer', async () => {
+  fixture.type = 'podcast'; fixture.source = '/synthetic.wav';
+  const page = render(<MemoryRouter><StudioMediaRoom kind="commercial" learnerId="42" componentId="MEDIA" title="Synthetic media" navigation={navigation} presentation="reading" /></MemoryRouter>);
+  await screen.findByRole('button', { name: 'Finish listening' });
+  await screen.findByRole('button', { name: 'Play recording' });
+  const audio = page.container.querySelector('audio')!;
+  Object.defineProperty(audio, 'duration', { configurable: true, value: 120 }); fireEvent.loadedMetadata(audio);
+  expect(screen.getByRole('combobox', { name: 'Conversation speed' })).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Conversation speed'), { target: { value: '1.5' } });
+  fireEvent.change(screen.getByRole('slider', { name: 'Volume' }), { target: { value: '0.5' } });
+  expect(audio.playbackRate).toBe(1.5); expect(audio.volume).toBe(.5);
+  vi.useFakeTimers(); fireEvent.playing(audio); act(() => vi.advanceTimersByTime(3000)); fireEvent.pause(audio); vi.useRealTimers();
+  expect(screen.getByRole('button', { name: 'Stop' })).toBeVisible();
+  expect(page.container.querySelectorAll('audio')).toHaveLength(1);
+  expect(page.container.querySelector('audio')).toBe(audio);
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:03');
+  expect(fixture.start).toHaveBeenCalledOnce();
+  expect(fixture.component).not.toHaveBeenCalled();
+});
+
+it('restores a conversation bookmark without autoplay or merging it into activity time', async () => {
+  fixture.type = 'podcast'; fixture.source = '/synthetic.wav';
+  const bookmark = {};
+  const room = () => <MemoryRouter><StudioMediaRoom kind="commercial" learnerId="42" componentId="MEDIA" title="Synthetic media" navigation={navigation} presentation="reading" playbackBookmark={bookmark} /></MemoryRouter>;
+  const first = render(room());
+  await screen.findByRole('button', { name: 'Finish listening' });
+  const audio = first.container.querySelector('audio')!;
+  Object.defineProperty(audio, 'readyState', { configurable: true, value: 1 });
+  Object.defineProperty(audio, 'duration', { configurable: true, value: 120 }); fireEvent.loadedMetadata(audio);
+  await waitFor(() => expect(screen.getByLabelText('Playback progress')).toHaveTextContent('2:00'));
+  audio.currentTime = 32; audio.playbackRate = 1.5; audio.volume = .5; fireEvent.timeUpdate(audio);
+  expect(bookmark).toMatchObject({ position: 32 });
+  // Native media can reset its playhead during DOM detachment, before passive cleanup.
+  Object.defineProperty(audio, 'isConnected', { configurable: true, value: false });
+  audio.currentTime = 0; fireEvent.timeUpdate(audio);
+  first.unmount();
+  expect(bookmark).toMatchObject({ position: 32, rate: 1.5, volume: .5 });
+  const second = render(room());
+  await screen.findByRole('button', { name: 'Finish listening' });
+  const restored = second.container.querySelector('audio')!;
+  Object.defineProperty(restored, 'readyState', { configurable: true, value: 1 });
+  Object.defineProperty(restored, 'duration', { configurable: true, value: 120 }); fireEvent.loadedMetadata(restored);
+  await waitFor(() => expect(restored.currentTime).toBe(32));
+  expect(restored.playbackRate).toBe(1.5); expect(restored.volume).toBe(.5);
+  expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:00');
+  expect(fixture.component).not.toHaveBeenCalled();
+});
+
 it('does not count rejected audio playback and shows the transport error', async () => {
   fixture.type = 'podcast'; fixture.source = '/synthetic.wav';
   await ready();

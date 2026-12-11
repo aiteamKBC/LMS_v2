@@ -1,3 +1,4 @@
+import { useExplicitDialogDismissal } from './DialogDismissalPolicy';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { LearnerKind } from '@/api/learnerDetail';
@@ -10,12 +11,13 @@ export interface EvidencePreview {
 }
 
 export function EvidencePreviewModal({ preview, onClose }: { preview: EvidencePreview; onClose: () => void }) {
+  const explicitDismissal = useExplicitDialogDismissal();
   const fileName = preview.file.filename.toLowerCase();
   const isImage = /\.(png|jpe?g|gif|webp|bmp|svg)(\?|$)/i.test(fileName);
   const isVideo = /\.(mp4|webm|ogg|mov|m4v)(\?|$)/i.test(fileName);
 
   return createPortal(
-    <div className="fixed inset-0 z-[140] flex items-center justify-center bg-foreground-950/70 p-4 backdrop-blur-sm" onClick={onClose}>
+    <div className="fixed inset-0 z-[140] flex items-center justify-center bg-foreground-950/70 p-4 backdrop-blur-sm" onClick={explicitDismissal ? undefined : onClose}>
       <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-background-300 bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
         <div className="flex items-center gap-3 border-b border-background-200 px-4 py-3">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-primary-50 text-primary-700">

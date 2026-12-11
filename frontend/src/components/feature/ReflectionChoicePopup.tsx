@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { AppIcon } from './AppIcon';
+import { useExplicitDialogDismissal } from './DialogDismissalPolicy';
 
 export function ReflectionModal({ children }: { children: ReactNode }) {
   return (
@@ -35,6 +36,7 @@ export function ReflectionChoicePopup({
   onRecoverTiming?: () => void;
   recoveringTiming?: boolean;
 }) {
+  const explicitDismissal = useExplicitDialogDismissal();
   return (
     <div className="fixed inset-0 z-[100] grid place-items-center px-4 py-6">
       <div className="absolute inset-0 bg-black/40 backdrop-blur-[3px]" aria-hidden="true" />
@@ -81,10 +83,11 @@ export function ReflectionChoicePopup({
           <button
             type="button"
             onClick={onCancel}
+            aria-label={explicitDismissal ? 'Close reflection choice' : undefined}
             disabled={submitting}
             className="text-sm font-semibold text-foreground-500 underline-offset-4 hover:text-foreground-700 hover:underline"
           >
-            Cancel
+            {explicitDismissal ? <AppIcon className="ri-close-line text-lg" /> : 'Cancel'}
           </button>
         </div>
       </div>

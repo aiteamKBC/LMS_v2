@@ -1,0 +1,153 @@
+import { StudioLoading } from '../shared/StudioLoading';
+import { useAuth } from '@/hooks/useAuth';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { ArrowUp, Briefcase, CalendarDays, CheckCircle2, Clock } from 'lucide-react';
+import { studioSelectedWeek, studioWeekHref, formatStudioWeekRange } from '../learning/model';
+import { partitionHomeResources } from '../home/weeklyResources';
+import { assignedWeeklyPoster } from '../home/weeklyPoster';
+import { StudioWeekLiveSession } from '../home/StudioWeekLiveSession';
+import { useReferenceStudio } from './context';
+import { isReadingRoomAudio, referenceActivity, referencePoint, weekMatches, type Activity, type Point } from './model';
+import { Topo } from './Art';
+import { ProgressBar } from './common';
+import { ReferencePoster } from './ReferencePoster';
+import { StudioPageTimer } from './StudioPageTimer';
+import { StudioWeekCompletion } from './StudioWeekCompletion';
+import { canPreviewCompletedWeek, completedWeekPresentation, localCompletionPreview } from './completionPreview';
+import { EssentialTile, type Resource } from './EssentialTile';
+import { PointSection, type ActivityHandlers } from './PointSection';
+import { StudioActivityHost } from './StudioActivityHost';
+import { isStudioNavigationOnly, studioActionableCounts } from '../week/presentation';
+import { StudioGuidance, StudioGuidanceProvider } from './StudioGuidance';
+
+/** All learning activity selection lives in the URL; the selected week stays mounted. */
+export default function StudioWeeklyPage() {
+  const { auth } = useAuth();
+  const { identity, weekly, points, moduleId, weekId, scrollPositions: scroll, pageTimes } = useReferenceStudio();
+  const params = useParams<{ pointId?: string; activityId?: string }>();
+  const [query] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const developmentPreview = localCompletionPreview(location.search, window.location.hostname);
+  const snapshot = useRef<{ route: string; plan: typeof weekly.real } | null>(null);
+  const route = `${moduleId ?? ''}:${weekId ?? ''}`;
+  if (weekly.real) snapshot.current = { route, plan: weekly.real };
+  // A save invalidates the overview cache. Keep the active engine and its result
+  // mounted during that background refresh, within this account and route only.
+  const plan = weekly.real ?? (!weekly.loadError && snapshot.current?.route === route ? snapshot.current.plan : null);
+  const week = plan && studioSelectedWeek(plan);
+  const selected = plan?.selectedWeek;
+  const presented = selected && developmentPreview ? completedWeekPresentation(selected) : selected;
+  const requestedActivity = query.get('activity') || params.activityId || query.get('resource');
+  const [showTop, setShowTop] = useState(false);
+  const routeReady = weekMatches(week, moduleId, weekId);
+  const partition = week && presented ? partitionHomeResources(week, presented, points.data) : null;
+  const legacyPoint = partition?.groups.find(g => g.point?.id === params.pointId);
+  const legacyReading = params.pointId && query.get('tab') === 'reading' && !requestedActivity
+    ? legacyPoint?.activities.find(a => a.type === 'reading' && a.contentAvailable) : null;
+  const activeId = requestedActivity || legacyReading?.id;
+  const active = !developmentPreview && routeReady && selected?.activities.find(a => a.id === activeId && !isStudioNavigationOnly(a));
+  const navigationRequested = selected?.activities.some(a => a.id === activeId && isStudioNavigationOnly(a));
+  const reading = active && (referenceActivity(active).type === 'reading' || isReadingRoomAudio(referenceActivity(active)));
+
+  useEffect(() => {
+    const listener = () => setShowTop(window.scrollY > 900);
+    window.addEventListener('scroll', listener, { passive: true });
+    return () => window.removeEventListener('scroll', listener);
+  }, []);
+  useEffect(() => {
+    if (!week || !routeReady) return;
+    if (params.pointId && points.loading && !points.data) return;
+    if (params.pointId || params.activityId || query.has('tab') || query.has('resource')) {
+      const next = `${studioWeekHref(week)}${developmentPreview ? '?previewCompletedWeek=1' : activeId ? `?activity=${encodeURIComponent(activeId)}` : params.pointId ? `#${encodeURIComponent(params.pointId)}` : ''}`;
+      navigate(next, { replace: true });
+    }
+  }, [week, routeReady, params.pointId, params.activityId, activeId, query, navigate, points.loading, points.data, developmentPreview]);
+  useEffect(() => {
+    if (!routeReady || !week || reading) return;
+    const saved = scroll.current[week.id];
+    const frame = requestAnimationFrame(() => {
+      if (saved != null) window.scrollTo({ top: saved });
+      else if (location.hash) {
+        let pointId = location.hash.slice(1);
+        try { pointId = decodeURIComponent(pointId); } catch { /* Keep malformed historical fragments literal. */ }
+        document.getElementById(pointId)?.scrollIntoView();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [reading, routeReady, week, location.hash, scroll]);
+
+  const retry = () => { weekly.refresh(); points.refresh(); };
+  if (!identity) return <section className="p-8" role="alert">This learner identity could not be verified.</section>;
+  if (weekly.loadError) return <section className="p-8" role="alert"><p>{weekly.loadError}</p><button className="mt-4 border px-4 py-2" onClick={retry}>Try again</button></section>;
+  if (weekly.loading && (!plan || !routeReady)) return <StudioLoading label="Loading your assigned week…" />;
+  if (!routeReady) return <section role="alert" className="p-8">This assigned week could not be loaded. <button onClick={retry}>Retry week</button></section>;
+  if (!plan || !week || !selected || !partition) return <section className="p-8"><h1 className="font-display text-3xl">No assigned learning week is available</h1></section>;
+  const groups = partition.groups.map(referencePoint);
+  const caseStudies = partition.caseStudies.map(referencePoint);
+  const poster = assignedWeeklyPoster(selected);
+  const timerScope = `${identity.kind}:${identity.id}:${week.moduleId}:${week.id}`;
+  const pageTimer = <StudioPageTimer key={timerScope} accountId={auth.account?.id} memory={pageTimes} scope={timerScope} paused={!!activeId} />;
+  // Only ungrouped weekly slide decks move here; authored Point membership wins.
+  const weeklySlides = partition.other.filter(a => a.type.toLowerCase() === 'powerpoint'
+    && !(a.pointNumber && a.pointNumber > 0) && !a.sourceContentType?.startsWith('point_'));
+  const slideIds = new Set(weeklySlides.map(a => a.id));
+  const extras = partition.other.filter(a => a.id !== poster?.componentId && !slideIds.has(a.id));
+  const other: Point | null = extras.length ? { id: 'studio-other-assigned', number: null, title: 'Other assigned activities', activities: extras.map(referenceActivity), group: { point: null, activities: [] } } : null;
+  const resourceTypes = { song: 'song', podcast: 'podcast', chapter_reading: 'book' } as const;
+  const resources: Resource[] = (['song', 'podcast', 'chapter_reading'] as const).flatMap(role => partition.resources[role].map(a => ({ ...referenceActivity(a), kind: resourceTypes[role], subtitle: '' })));
+  resources.push(...weeklySlides.map(a => ({ ...referenceActivity(a), kind: 'slides' as const, subtitle: '' })));
+  const moduleTitle = plan.modules.find(m => m.id === week.moduleId)?.title ?? '';
+  const open = (a: Activity) => { if (developmentPreview || isStudioNavigationOnly(a.canonical)) return; if (!reading) scroll.current[week.id] = window.scrollY; navigate(`${studioWeekHref(week)}?activity=${encodeURIComponent(a.id)}`); if (a.type === 'reading' || isReadingRoomAudio(a)) window.scrollTo({ top: 0 }); };
+  const close = () => navigate(studioWeekHref(week), { replace: true });
+  const inlineAudio = !!active && !isReadingRoomAudio(referenceActivity(active)) && ['podcast', 'narrated'].includes(referenceActivity(active).type)
+    && [...groups, ...caseStudies, ...(other ? [other] : [])].some(p => p.activities.some(a => a.id === active.id));
+  const handlers: ActivityHandlers = { onVideo: open, onAudio: open, onReading: open, onQuiz: open, onReflection: open, onOther: open,
+    renderAudio: a => inlineAudio && a.id === active?.id ? <StudioActivityHost activity={a} week={week} onClose={close} readings={[]} onOpen={open} inline /> : null };
+  const roomActivities = [...groups, ...caseStudies, ...(other ? [other] : [])].find(p => p.activities.some(a => a.id === activeId))?.activities;
+  const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
+  const outcomes = selected.learningOutcomes?.filter(Boolean) ?? [];
+  const actionable = selected.activities.filter(a => !isStudioNavigationOnly(a));
+  const counts = studioActionableCounts((presented ?? selected).activities);
+  const moduleWeeks = plan.weeks.filter(item => item.moduleId === week.moduleId);
+  const nextWeek = moduleWeeks[moduleWeeks.findIndex(item => item.id === week.id) + 1];
+  const exitPreview = () => { const next = new URLSearchParams(query); next.delete('previewCompletedWeek'); navigate({ pathname: location.pathname, search: next.toString() }, { replace: true }); };
+
+  return <StudioGuidanceProvider week={week} selected={selected}>
+    {!active && !developmentPreview && canPreviewCompletedWeek(window.location.hostname) && <aside className="border-b border-primary/15 bg-sage px-5 py-3 text-sm"><div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3"><p>Local development: preview the completed week and sample certificate without changing learner progress.</p><button type="button" className="shrink-0 font-semibold underline" onClick={() => navigate(`${studioWeekHref(week)}?previewCompletedWeek=1`)}>Preview completed week</button></div></aside>}
+    {developmentPreview && <aside role="status" className="border-b border-amber-700/30 bg-quiz px-5 py-4 text-sm"><div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3"><p><strong>Development preview: completed week.</strong> Visual sample only. Activity actions are disabled; progress, KSB and OTJH are unchanged.</p><button className="shrink-0 font-semibold underline" onClick={exitPreview}>Exit preview</button></div></aside>}
+    <main hidden={!!reading} className="pb-24" data-reference-week={week.id}>
+      <section className="relative overflow-hidden border-b">
+        <div className="pattern-grid absolute inset-0 [mask-image:linear-gradient(to_bottom,black,transparent_92%)]" aria-hidden="true" /><Topo className="absolute -left-40 -top-32 h-[560px] w-[560px]" />
+        <div className={`relative mx-auto grid max-w-7xl items-center gap-10 px-4 py-10 sm:px-6 lg:gap-16 lg:py-14 ${poster ? 'lg:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)]' : ''}`}>
+          <div className="min-w-0 animate-rise"><p className="flex items-center gap-3 text-sm font-semibold text-primary"><span className="h-px w-10 bg-primary" />{moduleTitle}<span className="text-muted-foreground">· Week {String(week.weekNumber).padStart(2, '0')}</span></p>
+            <h1 id="studio-home-week-title" className="mt-5 max-w-3xl font-display text-4xl font-medium leading-[1.02] tracking-tight sm:text-5xl lg:text-[4.25rem]">{week.title}</h1>
+            {selected.introduction && <p className="mt-5 max-w-2xl text-lg leading-relaxed text-foreground/75">{selected.introduction}</p>}
+            {!poster && <div className="mt-5 max-w-sm">{pageTimer}</div>}
+            {!!partition.guidance.length && <div className="mt-5 max-w-2xl"><StudioGuidance ids={partition.guidance.map(guide => guide.id)} title={week.title} /></div>}
+            <dl className="mt-8 grid max-w-2xl grid-cols-3 divide-x divide-border border-y py-4">
+              <div className="pr-4"><dt className="flex items-center gap-1.5 text-xs text-muted-foreground"><CalendarDays size={14} />Dates</dt><dd className="mt-1 text-sm font-semibold">{formatStudioWeekRange(week.startDate, week.endDate)}</dd></div>
+              <div className="px-4"><dt className="flex items-center gap-1.5 text-xs text-muted-foreground"><Clock size={14} />Learning hours</dt><dd className="mt-1 text-sm font-semibold">{selected.summary.otjhHours == null ? 'Unavailable' : selected.summary.otjhHours.toLocaleString('en-GB', { maximumFractionDigits: 2 })} / {selected.summary.plannedOtjhHours} h</dd></div>
+              <div className="pl-4"><dt className="text-xs text-muted-foreground">Weekly progress</dt><dd className="mt-1 flex items-center gap-2"><span className="font-display text-xl leading-none">{developmentPreview ? 100 : week.progress}%</span><ProgressBar value={developmentPreview ? 100 : week.progress} className="h-1" /></dd></div>
+            </dl><p className="mt-2 text-xs text-muted-foreground">{counts.completed} of {counts.total} learning activities · {groups.length} Learning Points</p>
+            {!!outcomes.length && <div className="mt-7"><h2 className="font-display text-lg italic text-primary">This week you will</h2><ol className="mt-3 grid gap-x-8 gap-y-2 sm:grid-cols-2">{outcomes.map((o, i) => <li key={`${i}:${o}`} className="flex gap-3 text-sm leading-relaxed"><span className="font-display text-base text-primary/70">{String(i + 1).padStart(2, '0')}</span><span>{o}</span></li>)}</ol></div>}
+          </div>
+          {poster && <div className="min-w-0"><div className="relative z-10 mx-auto mb-10 max-w-sm lg:max-w-none">{pageTimer}</div><ReferencePoster key={`${identity.id}:${poster.componentId}:${poster.version}`} poster={poster} /></div>}
+        </div>
+      </section>
+      <div className="mx-auto max-w-7xl space-y-14 px-4 pt-12 sm:px-6">
+        {selected.liveSession && <StudioWeekLiveSession week={week} session={selected.liveSession} identity={identity} />}
+        {!!resources.length && <section aria-labelledby="essentials"><div className="flex items-end justify-between gap-4"><h2 id="essentials" className="font-display text-3xl font-medium">Week <span className="italic text-primary">Essentials</span></h2><p className="hidden text-sm text-muted-foreground sm:block">Companions for the week</p></div><div className="mt-6 grid auto-rows-[minmax(190px,auto)] gap-4 md:grid-cols-6">{resources.map(r => <EssentialTile key={r.id} r={r} done={r.canonical.status === 'completed'} onOpen={() => open(r)} />)}</div></section>}
+        {points.error && <p role="alert">Point grouping could not be loaded. All assigned resources remain available below. <button onClick={points.refresh}>Retry grouping</button></p>}
+        {points.loading && !points.data && <StudioLoading compact label="Loading assigned Points…" />}
+        <nav aria-label="Points this week" className="-mx-4 overflow-x-auto px-4"><ol className="flex min-w-max items-center border-y py-3">{groups.map(p => <li key={p.id} className="flex items-center"><a href={`#${encodeURIComponent(p.id)}`} onClick={event => { event.preventDefault(); jump(p.id); }} className="group inline-flex items-center gap-2 px-3 py-1 text-sm transition hover:text-primary"><span className="font-display text-lg text-primary/60">{p.number == null ? '•' : String(p.number).padStart(2, '0')}</span><span className="max-w-[12rem] truncate">{p.title}</span>{!!p.activities.length && p.activities.every(a => a.canonical.status === 'completed') && <CheckCircle2 size={16} />}</a><span className="h-px w-4 bg-border" /></li>)}{!!caseStudies.length && <li><button className="inline-flex items-center gap-1.5 px-3 py-1 text-sm font-semibold text-primary" onClick={() => jump(caseStudies[0].id)}><Briefcase size={16} />Case study</button></li>}</ol></nav>
+        <div className="relative">{groups.map((p, index) => <PointSection key={p.id} point={p} index={index} handlers={handlers} />)}{caseStudies.map((p, index) => <PointSection key={p.id} point={p} index={groups.length + index} handlers={handlers} label="Week's case study" feature />)}{other && <PointSection point={other} index={groups.length + caseStudies.length} handlers={handlers} label="Assigned resources" />}</div>
+        <StudioWeekCompletion key={`${identity.kind}:${identity.id}:${week.moduleId}:${week.weekId}:${developmentPreview}`} week={week} nextWeek={nextWeek} developmentPreview={developmentPreview} />
+      </div>
+    </main>
+    {!developmentPreview && activeId && !active && <section className="p-6" role="alert">{navigationRequested ? 'This is navigation guidance. Read it in the weekly introduction or Point summary.' : 'This resource is not assigned to the selected week.'} <button onClick={close}>Back to Week</button></section>}
+    {active && !inlineAudio && <StudioActivityHost key={reading ? `reading:${identity.kind}:${identity.id}:${week.id}` : active.id} activity={referenceActivity(active)} week={week} onClose={close} readings={actionable.map(referenceActivity).filter(a => a.type === 'reading')} roomActivities={roomActivities ?? actionable.filter(a => a.id === active.id || a.sourceReadingComponentIds?.includes(active.id) || active.sourceReadingComponentIds?.includes(a.id)).map(referenceActivity)} onOpen={open} />}
+    {showTop && !active && <button className="fixed bottom-5 right-5 z-30 grid h-12 w-12 place-items-center rounded-full bg-primary text-primary-foreground shadow-soft" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} aria-label="Back to top"><ArrowUp size={20} /></button>}
+  </StudioGuidanceProvider>;
+}

@@ -1,0 +1,42 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { PointSection, type ActivityHandlers } from './PointSection';
+import { referenceActivity, type Point } from './model';
+
+vi.mock('./PointGuidance', () => ({ PointGuidance: () => <p>Authored guidance</p> }));
+const handlers: ActivityHandlers = { onVideo: vi.fn(), onAudio: vi.fn(), onOther: vi.fn(), onReading: vi.fn(), onQuiz: vi.fn(), onReflection: vi.fn() };
+function point(statuses: ('completed' | 'not-started' | 'in-progress')[]): Point {
+  return { id: 'P1', number: 1, title: 'Decision-focused reviews', group: { point: { id: 'P1', title: 'Point 1', componentIds: [] }, activities: [] },
+    activities: statuses.map((status, index) => referenceActivity({ id: `R${index}`, title: `Reading ${index}`, type: 'reading', isQuiz: false, status,
+      expectedHours: null, actualHours: null, durationMinutes: null, quizDuration: null, quizTimeUnit: null, ksbCodes: [], contentAvailable: true })) };
+}
+afterEach(cleanup);
+
+it('starts a fully completed Point collapsed and permits manually reopening it', () => {
+  const page = render(<PointSection point={point(['completed', 'completed'])} handlers={handlers} />);
+  expect(screen.getByRole('button', { name: 'Expand Decision-focused reviews' })).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.getByText('100%')).toBeVisible();
+  expect(screen.getByText('2/2')).toBeVisible();
+  expect(screen.queryByText('Authored guidance')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Expand Decision-focused reviews' }));
+  expect(screen.getByText('Authored guidance')).toBeVisible();
+  // A background progress refresh must not undo the learner's manual choice.
+  page.rerender(<PointSection point={point(['completed', 'completed'])} handlers={handlers} />);
+  expect(screen.getByRole('button', { name: 'Collapse Decision-focused reviews' })).toHaveAttribute('aria-expanded', 'true');
+});
+
+it.each([[], ['not-started'], ['completed', 'in-progress'], ['completed', 'not-started', 'not-started', 'not-started']] as ('completed' | 'not-started' | 'in-progress')[][])('keeps incomplete or empty Points expanded: %j', (...statuses) => {
+    render(<PointSection point={point(statuses)} handlers={handlers} />);
+    expect(screen.getByRole('button', { name: 'Collapse Decision-focused reviews' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+it('does not collapse work mid-session when its completion refresh arrives', () => {
+  const page = render(<PointSection point={point(['in-progress'])} handlers={handlers} />);
+  page.rerender(<PointSection point={point(['completed'])} handlers={handlers} />);
+  expect(screen.getByRole('button', { name: 'Collapse Decision-focused reviews' })).toHaveAttribute('aria-expanded', 'true');
+});
+
+it('preserves the default for other assigned sections using the shared component', () => {
+  render(<PointSection point={point(['completed'])} handlers={handlers} label="Assigned resources" />);
+  expect(screen.getByRole('button', { name: 'Collapse Decision-focused reviews' })).toHaveAttribute('aria-expanded', 'true');
+});

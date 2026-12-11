@@ -1,3 +1,4 @@
+import { StudioLoading } from '../shared/StudioLoading';
 import { useAuth } from '@/hooks/useAuth';
 import type { LearnerKind } from '@/api/learnerDetail';
 import { useComponentActivityLifecycle } from '@/pages/learner/video-watch/useComponentActivityLifecycle';
@@ -22,7 +23,7 @@ function ReflectionActivity({ kind, learnerId, componentId, title, navigation }:
   const { component, completed } = activity;
   const allowed = ((owner && activity.canProgress) || preview) && activity.componentAccess.open && activity.openable;
   return <StudioAssessmentFrame title={title} type="Reflection" navigation={navigation}>
-    {activity.loading ? <p role="status">Loading your reflection…</p>
+    {activity.loading ? <StudioLoading label="Loading your reflection…" />
       : activity.loadError ? <div role="alert"><p>{activity.loadError}</p><button className={assessmentAction} onClick={() => activity.setLoadRevision(value => value + 1)}>Try again</button></div>
       : !component || activity.contentKind !== 'reflection' || !allowed ? <p role="alert">This assigned reflection is not available.</p>
       : <div className="space-y-5">

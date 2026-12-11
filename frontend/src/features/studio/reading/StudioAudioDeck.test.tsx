@@ -23,13 +23,53 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const controls = () => ({ speaking: false, paused: false, onRead: vi.fn(), stop: vi.fn(), pause: vi.fn(), resume: vi.fn() });
-const recording = (custom = true, onPlayingChange = vi.fn()) => <ComponentBody
+const recording = (custom = true, onPlayingChange = vi.fn(), presentation?: 'reading') => <ComponentBody
   component={{ componentId: 'AUDIO-1', type: 'podcast', audioUrl: 'https://media.example.test/lesson.mp3' } as JourneyComponent}
   title="Assigned lesson" contentKind="audio" parsed={null} preview readingCompanion
   onDuration={vi.fn()} onProgress={vi.fn()} onEnded={vi.fn()} onUnsupported={vi.fn()} onPlayingChange={onPlayingChange}
-  renderAudio={custom ? (player, ref) => <StudioRecordingTransport title="Assigned lesson" audioRef={ref}>{player}</StudioRecordingTransport> : undefined} />;
+  renderAudio={custom ? (player, ref) => <StudioRecordingTransport title="Assigned lesson" audioRef={ref} presentation={presentation}>{player}</StudioRecordingTransport> : undefined} />;
 
 describe('Studio recorder presentation', () => {
+  it('starts the collapsible player closed and stops narration without losing voice or speed when closed', () => {
+    const value = controls();
+    render(<StudioReadingListening collapsible kind="commercial" learnerId="1" controls={value} companions={[]} />);
+    const toggle = screen.getByRole('button', { name: 'Listen as you read' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('tab', { name: 'Device read-aloud' })).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.change(screen.getByLabelText('Voice'), { target: { value: 'test' } });
+    fireEvent.change(screen.getByLabelText('Speed'), { target: { value: '1.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Read aloud' }));
+    value.stop.mockClear();
+    fireEvent.click(toggle);
+    expect(value.stop).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: 'Read aloud' })).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByLabelText('Voice')).toHaveValue('test');
+    expect(screen.getByLabelText('Speed')).toHaveValue('1.5');
+  });
+
+  it('does not activate a collapsed tutor conversation and releases its timer when collapsed again', () => {
+    const active = vi.fn();
+    const renderConversation = vi.fn(() => <div>Conversation player</div>);
+    render(<StudioReadingListening collapsible kind="commercial" learnerId="1" controls={controls()}
+      companions={[{ id: 'A1', title: 'Assigned conversation' }]}
+      conversation={{ initialOpen: true, render: renderConversation, onActiveChange: active }} />);
+    const toggle = screen.getByRole('button', { name: 'Listen as you read' });
+    expect(active).toHaveBeenLastCalledWith(false);
+    expect(renderConversation).not.toHaveBeenCalled();
+    fireEvent.click(toggle);
+    expect(active).toHaveBeenLastCalledWith(true);
+    expect(screen.getByText('Conversation player')).toBeVisible();
+    fireEvent.click(toggle);
+    expect(active).toHaveBeenLastCalledWith(false);
+    expect(screen.queryByText('Conversation player')).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByRole('tab', { name: 'Tutor conversation' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Conversation player')).toBeVisible();
+  });
+
   it('uses the chosen device voice and speed and preserves pause, resume and stop', () => {
     const value = controls();
     const view = render(<StudioReadingListening kind="commercial" learnerId="1" controls={value} companions={[]} />);
@@ -55,8 +95,8 @@ describe('Studio recorder presentation', () => {
     render(<StudioReadingListening kind="commercial" learnerId="1" controls={{ ...controls(), error: 'Voice unavailable' }} companions={[]} />);
     expect(screen.getByRole('alert')).toHaveTextContent('Voice unavailable');
   });
-  it('controls one canonical audio element, its position, speed, volume and stop', async () => {
-    const playing = vi.fn(); const view = render(recording(true, playing));
+  it.each([undefined, 'reading'] as const)('controls one canonical audio element, its position, speed, volume and stop (%s)', async presentation => {
+    const playing = vi.fn(); const view = render(recording(true, playing, presentation));
     const audio = view.container.querySelector('audio')!;
     expect(view.container.querySelectorAll('audio')).toHaveLength(1);
     expect(audio.controls).toBe(false);
@@ -79,8 +119,8 @@ describe('Studio recorder presentation', () => {
     expect(screen.getByRole('link', { name: 'Open in a new tab' })).toBeInTheDocument();
     expect(fetch).not.toHaveBeenCalled();
   });
-  it('shows playback rejection and media failures, without claiming playback succeeded', async () => {
-    const view = render(recording());
+  it.each([undefined, 'reading'] as const)('shows playback rejection and media failures, without claiming playback succeeded (%s)', async presentation => {
+    const view = render(recording(true, vi.fn(), presentation));
     vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new Error('blocked'));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Play recording' })); });
     expect(screen.getByRole('alert')).toHaveTextContent('Playback could not start');

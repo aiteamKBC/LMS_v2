@@ -142,7 +142,7 @@ def week_rows(modules, today):
 
 
 def read_weekly_learning(context, selection=None, *, module_id=None, include_weeks=True, include_actions=False,
-                         module_navigation=False, prefer_current=True, home_projection=False):
+                         module_navigation=False, prefer_current=True, home_projection=False, physical_week_id=None):
     from learner_api.weekly_hours import module_activity_hours, selected_activity_hours, activity_hours_index
     from learner_api.learning_plan import install_canonical_training_plan_module_ids
     from learner_api import canonical_learning
@@ -260,6 +260,15 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
         if canonical_only:
             owned_week_ids = {str(row['id']) for row in authored_rows}
             weeks = [week for week in weeks if str(week.get('weekId') or '') in owned_week_ids]
+        if physical_week_id is not None:
+            # Certificates retain physical week identity across schedule moves.
+            # Resolve it from this learner's owned calendar before loading any
+            # selected-week facts, rather than first reading a default week.
+            target = next((week for week in weeks if str(week.get('weekId')) == str(physical_week_id)
+                           and str(week['moduleId']) == str(module_id)), None)
+            if target is None or selection is not None and selection != target['id']:
+                raise LookupError('Week not found in this learner plan.')
+            selection = target['id']
         default_weeks = [week for week in weeks if week['moduleId'] == default_module]
         selected = next((week for week in weeks if week['id'] == selection), None) if selection else (
             next((week for week in default_weeks if week['status'] == 'current'), None) or

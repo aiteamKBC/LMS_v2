@@ -1,7 +1,7 @@
 import { lazy, Suspense, type ReactElement } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { RequireAuth } from '@/components/feature/RequireAuth';
 import { OldOtjhProvider } from '@/features/old-otjh/hooks';
 import { clearAllCachedResources } from '@/api/cachedRequest';
@@ -29,6 +29,8 @@ beforeEach(() => {
     } else if (path.endsWith('/lectures/')) data = lectures();
     else if (path.endsWith('/monthly/plan/')) data = monthly();
     else if (path.includes('/overview-week/')) data = week();
+    else if (path.includes('/studio/') && path.endsWith('/home/')) data = { modules: [], weeks: [], selectedWeek: null };
+    else if (path.includes('/web-points/')) data = { weeks: {} };
     else if (path.includes('/metrics/')) data = { programme: {}, ksb: {}, otjh: {} };
     else throw new Error(`Unexpected request ${path}`);
     return new Response(JSON.stringify(data));
@@ -42,7 +44,10 @@ function Page({ title }: { title: string }) {
 }
 function mount(delayed?: ReturnType<typeof lazy>, path = '/studio/assignments') {
   const Delayed = delayed;
-  return render(<MemoryRouter initialEntries={[path]}><OldOtjhProvider key={session.auth.account.id}>
+  return render(<MemoryRouter initialEntries={[path]}>
+    {/* Routing controls belong to this harness now that the drawer lists only module weeks. */}
+    <nav aria-label="Test route navigation"><Link to="/studio">Current week</Link><Link to="/studio/assignments">Assignments</Link><Link to="/studio/reminders">Reminders</Link><Link to="/studio/calendar">Calendar</Link></nav>
+    <OldOtjhProvider key={session.auth.account.id}>
     <Suspense fallback={<p>Global application skeleton</p>}><Routes><Route element={<RequireAuth />}>
       <Route path="/studio" element={<StudioLayout />}>
         <Route index element={<Page title="Home content" />} />
@@ -61,9 +66,9 @@ describe('persistent authorized Studio navigation', () => {
     mount(Delayed);
     await screen.findByRole('heading', { name: 'Assignment content' });
     const header = screen.getByRole('banner');
-    const sidebar = screen.getByRole('link', { name: 'Home' });
+    const menu = screen.getByRole('button', { name: 'Open Studio navigation' });
     fireEvent.click(screen.getByRole('link', { name: 'Calendar' }));
-    expect(header).toBeVisible(); expect(sidebar).toBeVisible();
+    expect(header).toBeVisible(); expect(menu).toBeVisible();
     // React Router's transition retains already revealed content while the
     // new chunk loads; the shell and previous page remain usable.
     expect(screen.getByRole('heading', { name: 'Assignment content' })).toBeVisible();
@@ -106,7 +111,7 @@ describe('persistent authorized Studio navigation', () => {
     await screen.findByRole('heading', { name: 'Calendar content' });
     await waitFor(() => expect(attempts).toHaveLength(8));
     const header = screen.getByRole('banner');
-    for (const [link, title] of [['Home', 'Home content'], ['Assignments', 'Assignment content'], ['Reminders', 'Reminder content'], ['Calendar', 'Calendar content']]) {
+    for (const [link, title] of [['Current week', 'Home content'], ['Assignments', 'Assignment content'], ['Reminders', 'Reminder content'], ['Calendar', 'Calendar content']]) {
       fireEvent.click(screen.getByRole('link', { name: link }));
       await screen.findByRole('heading', { name: title });
       expect(screen.getByRole('banner')).toBe(header);
@@ -115,8 +120,8 @@ describe('persistent authorized Studio navigation', () => {
     await screen.findByRole('heading', { name: 'Reminder content' });
     fireEvent.click(screen.getByRole('button', { name: 'History forward' }));
     await screen.findByRole('heading', { name: 'Calendar content' });
-    expect(attempts).toHaveLength(8);
-    expect(new Set(attempts).size).toBe(8);
+    await waitFor(() => expect(attempts).toHaveLength(10));
+    expect(new Set(attempts).size).toBe(10);
   });
 
   it('revalidates a saved record and fails closed without treating an event as authorization', async () => {

@@ -1,3 +1,4 @@
+import { useExplicitDialogDismissal } from '@/components/feature/DialogDismissalPolicy';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AppIcon } from './AppIcon';
@@ -52,6 +53,7 @@ export function CompletionTimeDialog({
   onSubmit,
   onClose,
 }: CompletionTimeDialogProps) {
+  const explicitDismissal = useExplicitDialogDismissal();
   const titleId = useId();
   const dateId = useId();
   const timeId = useId();
@@ -83,7 +85,7 @@ export function CompletionTimeDialog({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!dialog.contains(document.activeElement)) return;
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !explicitDismissal) {
         event.preventDefault();
         event.stopPropagation();
         closeRef.current();
@@ -111,7 +113,7 @@ export function CompletionTimeDialog({
       document.body.style.overflow = previousOverflow;
       if (trigger?.isConnected) trigger.focus();
     };
-  }, []);
+  }, [explicitDismissal]);
 
   const submit = () => {
     setTouched(true);
@@ -122,7 +124,7 @@ export function CompletionTimeDialog({
   return createPortal(
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center bg-foreground-950/40 p-3 backdrop-blur-sm sm:p-6"
-      onClick={event => { if (event.target === event.currentTarget) onClose(); }}
+      onClick={event => { if (!explicitDismissal && event.target === event.currentTarget) onClose(); }}
     >
       <div
         ref={dialogRef}
@@ -233,6 +235,7 @@ export function CompletionTimeDialog({
           <button
             type="button"
             onClick={onClose}
+            hidden={explicitDismissal}
             className="rounded-xl px-4 py-2.5 text-sm font-bold text-foreground-600 transition hover:bg-background-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"
           >
             Cancel

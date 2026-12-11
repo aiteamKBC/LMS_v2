@@ -1,3 +1,4 @@
+import { StudioLoading } from '../shared/StudioLoading';
 import { Bell, CalendarDays, Clock3, FileText, Video, ArrowRight, Check } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { StudioPageHeader } from '../shared/StudioPageHeader';
@@ -38,7 +39,7 @@ export default function StudioRemindersPage() {
         </div>
         {!data.preview && <button type="button" disabled={!data.unread || data.loading} className="min-h-11 text-sm font-semibold underline underline-offset-4 disabled:opacity-50" onClick={data.markRead}>Mark reminders as read</button>}
       </div>
-      {data.loading && <p role="status" className="py-6 text-sm">Loading your reminders…</p>}
+      {data.loading && <StudioLoading label="Loading your reminders…" />}
       {filtered.length ? <ul className="divide-y divide-[var(--studio-border)]">{filtered.map(item => <ReminderRow key={item.id} item={item} preview={data.preview} basePath={data.basePath} />)}</ul> : !data.loading && <div className="py-12 text-center"><Bell className="mx-auto text-[var(--studio-accent-ink)]" size={30} aria-hidden="true" /><h2 className="mt-4 text-lg font-semibold">{data.errors.length ? 'No reminders could be shown for this selection' : data.items.length ? 'No reminders match these filters' : 'No reminders to show'}</h2><p className="mt-2 text-sm text-[var(--studio-text-muted)]">{data.items.length ? 'Try another category or status.' : 'Your supported learning reminders will appear here when available.'}</p>{(category !== 'all' || status !== 'all') && <button type="button" className={`${actionClass} mt-4`} onClick={() => setParams({})}>Clear filters</button>}</div>}
     </section>
     {data.metrics && <section className={`${studioCard} flex flex-wrap items-center justify-between gap-4`} aria-label="Programme OTJH summary"><div><h2 className="font-semibold">Programme OTJH</h2><p className="mt-2 text-sm">Accepted: {hours(data.metrics.otjh.actual)} · Target to date: {hours(data.metrics.otjh.targetToDate)} · Programme planned: {hours(data.metrics.otjh.planned)}</p></div><Link className={actionClass} to={`${data.basePath}/learning-record?view=hours`}>View hours<ArrowRight size={16} aria-hidden="true" /></Link></section>}

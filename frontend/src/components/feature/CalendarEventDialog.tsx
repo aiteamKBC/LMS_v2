@@ -1,3 +1,4 @@
+import { useExplicitDialogDismissal } from '@/components/feature/DialogDismissalPolicy';
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AppIcon } from './AppIcon';
@@ -13,6 +14,7 @@ interface CalendarEventDialogProps {
 
 /** Shared event preview for calendar cards in every calendar view. */
 export function CalendarEventDialog({ title, onClose, children, badges, headerAction, actions }: CalendarEventDialogProps) {
+  const explicitDismissal = useExplicitDialogDismissal();
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -28,7 +30,7 @@ export function CalendarEventDialog({ title, onClose, children, badges, headerAc
     const handleKeyDown = (event: KeyboardEvent) => {
       // Other workflows (for example a confirmation) can open above this preview.
       if (!dialog.contains(document.activeElement)) return;
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !explicitDismissal) {
         event.preventDefault();
         event.stopPropagation();
         closeRef.current();
@@ -56,12 +58,12 @@ export function CalendarEventDialog({ title, onClose, children, badges, headerAc
       document.body.style.overflow = previousOverflow;
       if (trigger?.isConnected) trigger.focus();
     };
-  }, []);
+  }, [explicitDismissal]);
 
   return createPortal(
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center bg-foreground-950/40 p-3 backdrop-blur-sm sm:p-6"
-      onClick={event => { if (event.target === event.currentTarget) onClose(); }}
+      onClick={event => { if (!explicitDismissal && event.target === event.currentTarget) onClose(); }}
     >
       <div
         ref={dialogRef}

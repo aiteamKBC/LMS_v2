@@ -171,11 +171,11 @@ const StudioCommunityPage = lazyRoute(() => import('../features/studio/community
 const StudioLayout = lazyRoute(() => import("../features/studio/shell/StudioLayout"));
 const StudioCalendarPage = lazyRoute(() => import("../features/studio/calendar/StudioCalendarPage"));
 const StudioLearningRecordPage = lazyRoute(() => import('../features/studio/record/StudioLearningRecordPage'));
-const StudioHomePage = lazyRoute(() => import("../features/studio/home/StudioHomePage"));
+const StudioHomePage = lazyRoute(() => import("../features/studio/lovable/StudioWeeklyPage"));
 const StudioAssignmentsPage = lazyRoute(() => import("../features/studio/assignments/StudioAssignmentsPage"));
-const StudioWeekPage = lazyRoute(() => import("../features/studio/week/StudioWeekPage"));
-const StudioPointPage = lazyRoute(() => import("../features/studio/point/StudioPointPage"));
-const StudioActivityPage = lazyRoute(() => import("../features/studio/activity/StudioActivityPage"));
+const StudioWeekPage = StudioHomePage;
+const StudioPointPage = StudioHomePage;
+const StudioActivityPage = StudioHomePage;
 const StudioUnavailablePage = lazyRoute(() => import("../features/studio/shared/StudioUnavailablePage"));
 const OldOtjhPage = lazyRoute(() => import("../features/old-otjh/page"));
 const AccessRequiredPage = lazyRoute(() => import("../pages/access-required/page"));

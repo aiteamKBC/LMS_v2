@@ -1,5 +1,5 @@
 import { Component, Suspense, useEffect, useState, type ErrorInfo, type ReactNode } from 'react';
-import { LoaderCircle } from 'lucide-react';
+import { StudioLoading } from '../shared/StudioLoading';
 import { Outlet, useLocation } from 'react-router-dom';
 
 /** Route chunks and rendering errors belong to main, below the persistent shell. */
@@ -18,10 +18,7 @@ function StudioRouteLoading() {
     return () => window.clearTimeout(timer);
   }, []);
   return <section className="rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-surface)] p-6">
-    <p role="status" className="flex items-center gap-3 text-sm text-[var(--studio-text-muted)]">
-      <LoaderCircle size={18} className="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-      {slow ? 'This page is taking longer than usual.' : 'Loading Studio content…'}
-    </p>
+    <StudioLoading label={slow ? 'This page is taking longer than usual.' : 'Loading Studio content…'} />
     {slow && <><p className="mt-3 text-sm text-[var(--studio-text-muted)]">You can open another Studio page or reload to try again.</p><ReloadButton /></>}
   </section>;
 }

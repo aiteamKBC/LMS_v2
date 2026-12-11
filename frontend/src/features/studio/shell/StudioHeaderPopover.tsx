@@ -10,7 +10,6 @@ export function StudioHeaderPopover({ title, description, icon, label, triggerCo
   children: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -20,22 +19,11 @@ export function StudioHeaderPopover({ title, description, icon, label, triggerCo
   useEffect(() => {
     if (!open) return;
     panel.current?.focus();
-    const outside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !container.current?.contains(event.target)) setOpen(false);
-    };
-    // Disabling "Mark as read" can release focus to the body in Chromium.
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setOpen(false); trigger.current?.focus(); }
-    };
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('keydown', escape);
-    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
   }, [open]);
 
-  return <div data-studio-tone={tone} ref={container} className={compact ? 'shrink-0' : 'min-w-0'}
-    onBlur={event => { if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}>
+  return <div data-studio-tone={tone} className={compact ? 'shrink-0' : 'min-w-0'}>
     <button ref={trigger} type="button" aria-label={label} aria-expanded={open} aria-controls={id} aria-haspopup="dialog" aria-busy={busy || undefined}
-      onClick={() => { if (open) setOpen(false); else { onOpen(); setOpen(true); } }}
+      onClick={() => { if (!open) { onOpen(); setOpen(true); } }}
       className={`relative flex min-h-11 max-w-full items-center rounded-xl border text-sm font-semibold text-[var(--studio-content-ink)] transition-colors hover:bg-[var(--studio-content-surface)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--studio-focus)] ${compact ? 'h-11 w-11 justify-center' : 'gap-2 px-3 py-2 text-left'} ${open ? 'border-[var(--studio-content-border)] bg-[var(--studio-content-surface)]' : 'border-transparent bg-white'}`}>
       {triggerContent(open)}
     </button>
