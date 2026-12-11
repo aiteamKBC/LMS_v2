@@ -25,7 +25,7 @@
 .status[data-status="awaiting-signature"] { background: #eee4ff; color: #5e348e; }
 .status[data-status="attended"] { background: #dff4e9; color: #14684b; }
 .status[data-status="missed"] { background: #ffe6e6; color: #982d2d; }
-.dateGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; width: 100%; }
+.dateGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: .75rem; width: 100%; }
 .dateField { display: flex; flex-direction: column; gap: .2rem; min-width: 0; padding: .65rem .75rem; border: 1px solid #e6dff4; border-radius: 10px; background: #fff; }
 .dateField span { color: #655778; font-size: .75rem; }
 .dateField strong { overflow-wrap: anywhere; }
