@@ -26,6 +26,8 @@ import { ReviewAge } from '../shared/ReviewAge';
 import { ReviewCompletedDate, ReviewScheduledDate } from '../shared/ReviewDates';
 import { plannedMonthLabel } from '../shared/plannedMonth';
 import { LearnerReviewTimelineDialog } from '../shared/LearnerReviewTimelineDialog';
+import { isSuppressedCoachMcmBooking } from '../shared/coachMcmVisibility';
+import { revealNativeMcmCaseForm } from '@/pages/shared/mcmCasePresentation';
 import {
   type CoachCalendarEvent,
   eventDisplayDate,
@@ -282,7 +284,9 @@ export default function CoachMonthlyCoaching() {
         includeSchedulerQueues: false,
       })
       .then((data) => {
-        const nextEvents = sortEvents(normalizeResolvedReviews((data.events || []).filter(event => event.source === 'mcr')));
+        const nextEvents = sortEvents(normalizeResolvedReviews((data.events || [])
+          .filter(event => event.source === 'mcr' && !isSuppressedCoachMcmBooking(event))
+          .map(event => revealNativeMcmCaseForm(event))));
         const nextOwnerName = data.owner?.name || coach.name;
         const nextIssues = data.reviewGenerationIssues || [];
         writeCoachSessionCache(cacheKey, { events: nextEvents, ownerName: nextOwnerName, issues: nextIssues });
@@ -679,8 +683,9 @@ export default function CoachMonthlyCoaching() {
         onEventUpdated={(updated, notice) => {
           if (updated.source === 'mcr') {
             const present = events.some(event => eventIdentity(event) === eventIdentity(updated));
-            const nextEvents = sortEvents(present ? events.map(event => eventIdentity(event) === eventIdentity(updated) ? updated : event)
-              : [...events, updated]);
+            const visibleUpdate = revealNativeMcmCaseForm(updated);
+            const nextEvents = sortEvents(present ? events.map(event => eventIdentity(event) === eventIdentity(updated) ? visibleUpdate : event)
+              : [...events, visibleUpdate]);
             setEvents(nextEvents);
             writeCoachSessionCache(cacheKey, { events: nextEvents, ownerName, issues });
           }
