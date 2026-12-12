@@ -116,7 +116,7 @@ class MonthlySnapshotConsumerTests(SimpleTestCase):
         self.saved['months'] = {'2026-10': {**self.saved['months']['2026-10'], 'training_plan_target':50}}
         for version in ('', '&version=2'):
             with self.subTest(version=version):
-                result, *_ = fixture('?month=2026-10'+version, records=[
+                result, *_ = fixture('?month=2026-10'+version, saved_snapshot=self.saved, records=[
                     {'accepted':True,'reporting_month':'2026-10','actual_seconds':9000}],
                     attendance_hours=[{'accepted':True,'reporting_month':'2026-10','actual_hours':7.5}])
                 self.assertEqual(result['summary']['achievedHours'], '2.5 hrs' if version else 2.5)

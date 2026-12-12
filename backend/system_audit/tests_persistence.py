@@ -54,6 +54,30 @@ class AuditWriteRegressionTests(AuditHarness):
         self.assertEqual(self.snapshot(row)['status'], 'draft')
         self.assertNotIn('status', self.changed_fields(row))
 
+    def test_save_audits_registered_fields_when_an_unregistered_column_is_retired(self):
+        class CompatibilityRecord(models.Model):
+            id = models.IntegerField(primary_key=True)
+            title = models.TextField()
+            status = models.TextField()
+            retired_payload = models.JSONField()
+
+            class Meta:
+                app_label = 'curriculum_api'
+                db_table = 'audit_test_records'
+                managed = False
+
+        writes.register_model(CompatibilityRecord, workspace='admin',
+            entity_type='audit_compatibility_record', key='id', title='title',
+            columns=('id', 'title', 'status'))
+        obj = CompatibilityRecord.objects.only('id', 'title', 'status').get(pk=1)
+        obj.title, obj.status = 'Updated date', 'not persisted'
+        self.committed(lambda: obj.save(update_fields=['title']))
+        revision = self.revisions('audit_compatibility_record', '1')[-1]
+        self.assertEqual(self.changed_fields(revision), {'title': ('Before', 'Updated date')})
+        self.assertEqual(self.snapshot(revision)['status'], 'draft')
+        self.assertNotIn('retired_payload', self.snapshot(revision))
+        self.assertEqual(self.Record.objects.get(pk=2).title, 'Untouched')
+
     def test_bulk_update_records_persisted_fields_only_and_leaves_other_row_alone(self):
         obj = self.Record.objects.get(pk=1)
         obj.title, obj.status = 'After', 'not persisted'

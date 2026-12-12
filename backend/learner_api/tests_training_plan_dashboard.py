@@ -47,6 +47,9 @@ def contract_pdf(total=30, review_on_same_page=False, joined_provider=False, spl
 class TrainingPlanDashboardTests(SimpleTestCase):
     def setUp(self):
         self.plan_ids = ['M1']
+        # These fixtures already supply the module calendar projection.
+        self.enterContext(patch('learner_api.weekly_calendar.prepare_weekly_calendars',
+                                side_effect=lambda rows: list(rows)))
         self.enterContext(patch(
             'learner_api.training_plan_dashboard.canonical_learning.require_profile',
             side_effect=lambda learner_id: {'id': 70, 'enrolment_id': learner_id},
@@ -304,7 +307,7 @@ class TrainingPlanDashboardTests(SimpleTestCase):
         self.assertEqual(result['coach'], {'name': '', 'bookingUrl': None})
         week_sql = next(str(call.args[0]) for call in connection.cursor.return_value.__enter__.return_value.execute.call_args_list
                         if 'SELECT w.id,w.module_catalogue_id,w.week_number' in str(call.args[0]))
-        self.assertIn("lower(replace(coalesce(c.type, ''), '-', '_'))='live_session'", week_sql)
+        self.assertIn("lower(replace(coalesce(c.type,''),'-','_'))='live_session'", "".join(week_sql.split()))
 
     def test_overview_exposes_review_form_links_from_learner_calendar(self):
         source = SimpleNamespace(pk=125, aptem_id=None, email='learner@example.com',

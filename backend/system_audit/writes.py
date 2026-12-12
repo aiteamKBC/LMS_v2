@@ -410,12 +410,23 @@ def register_model(
 
     uid = f'system_audit:{entity_type}'
 
+    # Read the registered snapshot rather than every model column. Compatibility
+    # models may still declare retired fields that are absent from the database.
+    # Properties remain resolved by row_from_instance; only concrete attributes
+    # belong in Django's projection (including FK attnames and timestamp evidence).
+    concrete = {name for field in model._meta.concrete_fields
+                for name in (field.name, field.attname)}
+    projection = tuple(name for name in (*fields, *stamps) if name in concrete)
+
+    def snapshot_query(sender, using):
+        return sender._base_manager.using(using or alias).only(sender._meta.pk.name, *projection)
+
     def before_save(sender, instance, raw=False, using=None, **kwargs):
         instance._audit_before_row = None
         if raw or instance.pk is None:
             return
         try:
-            old = sender._base_manager.using(using or alias).filter(pk=instance.pk).first()
+            old = snapshot_query(sender, using).filter(pk=instance.pk).first()
             if old is not None:
                 instance._audit_before_row = row_from_instance(old, fields)
         except Exception:
@@ -429,7 +440,7 @@ def register_model(
         try:
             # update_fields and F() expressions make the in-memory object an
             # unreliable account of what was actually persisted.
-            saved = sender._base_manager.using(using or alias).get(pk=instance.pk)
+            saved = snapshot_query(sender, using).get(pk=instance.pk)
             before = getattr(instance, '_audit_before_row', None)
             # The stamps are offered only for an INSERT. They are evidence that
             # has to agree with the insert, not a substitute for it: an UPDATE

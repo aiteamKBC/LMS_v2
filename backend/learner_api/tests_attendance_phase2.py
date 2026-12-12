@@ -25,10 +25,10 @@ class AttendanceReadContractTests(SimpleTestCase):
                 self.register = mock
             elif 'Manual' in target:
                 self.manual = mock
-                mock.filter.return_value = []
+                mock.filter.return_value.only.return_value = []
             elif 'Absence' in target:
                 self.reports = mock
-                mock.filter.return_value.order_by.return_value = []
+                mock.filter.return_value.only.return_value.order_by.return_value = []
 
     def read(self):
         return attendance_read_contract(self.source, learner_profile_id=self.profile_id)
@@ -37,14 +37,14 @@ class AttendanceReadContractTests(SimpleTestCase):
         payload = self.read()
         self.assertEqual((payload['learner_profile_id'], payload['enrolment_id']), (42, 901))
         self.register.assert_called_once_with(self.source, learner_profile_id=42)
-        self.manual.filter.assert_called_once_with(learner_id=42)
-        self.reports.filter.assert_called_once_with(learner_id=901)
+        self.manual.filter.assert_called_once_with(learner_profile_id=42)
+        self.reports.filter.assert_called_once_with(learner_profile_id=42)
 
     def test_recovered_absence_and_report_keep_raw_meaning(self):
         row = register_row(learner_id=901, effective_attendance=1, effective_attendance_status='made_up')
         self.rows.append(row)
         from .attendance_lectures import report_id
-        self.reports.filter.return_value.order_by.return_value = [SimpleNamespace(
+        self.reports.filter.return_value.only.return_value.order_by.return_value = [SimpleNamespace(
             id=71, attendance_id=report_id(row), status='approved')]
         payload = self.read()
         self.assertEqual(payload['summary']['present'], 1)
@@ -55,7 +55,7 @@ class AttendanceReadContractTests(SimpleTestCase):
 
     def test_future_source_and_manual_do_not_count(self):
         self.rows.append(register_row(session_date=date(2026, 9, 21), attendance_status='present'))
-        self.manual.filter.return_value = [SimpleNamespace(id=8, module_name='Module',
+        self.manual.filter.return_value.only.return_value = [SimpleNamespace(id=8, module_name='Module',
             session_title='Manual', session_date=date(2026, 9, 21), status='present')]
         payload = self.read()
         self.assertEqual(len(payload['history']), 2)
@@ -81,10 +81,11 @@ class RegisterIdentityTests(SimpleTestCase):
     @patch('learner_api.attendance_lectures._apply_coach_source_adjustments')
     @patch('learner_api.attendance_confirmation.read_confirmations', return_value={})
     @patch('learner_api.attendance_lectures._apply_completed_catchups', side_effect=lambda rows, _: rows)
+    @patch('learner_api.attendance_lectures.read_cancelled_native_occurrences', return_value=[])
     @patch('learner_api.attendance_lectures.read_native_occurrences', return_value=[])
-    def test_profile_is_resolved_from_enrolment_not_numeric_coincidence(self, schedule, catchups, confirmations, adjustments, profiles):
+    def test_profile_is_resolved_from_enrolment_not_numeric_coincidence(self, schedule, cancelled, catchups, confirmations, adjustments, profiles):
         profiles.filter.return_value.values_list.return_value = [42]
-        lecture_register(SimpleNamespace(id=901), records=[register_row()])
+        lecture_register(SimpleNamespace(id=901), records=[register_row()], recorded_mode='live')
         profiles.filter.assert_called_once_with(enrolment_id=901)
         self.assertEqual(adjustments.call_args.args[1], 42)
 
@@ -97,11 +98,11 @@ class RegisterIdentityTests(SimpleTestCase):
     @patch('coach_api.models.CoachAttendanceSourceAdjustment.objects')
     def test_corrected_source_retains_raw_status_and_session_type(self, objects):
         from .attendance_lectures import _apply_coach_source_adjustments
-        objects.filter.return_value = [SimpleNamespace(source='kbc-attendance',
+        objects.filter.return_value.only.return_value = [SimpleNamespace(source='kbc-attendance',
             source_id='record', is_deleted=False, session_date=None, module_name='Correct module',
             session_title='Correct title', status='present', updated_at=None)]
         row = _apply_coach_source_adjustments([register_row(session_id='record', session_type='KBC attendance')], 42)[0]
         self.assertEqual(row['raw_attendance_status'], 'absent')
         self.assertEqual(row['effective_attendance_status'], 'present')
         self.assertEqual(row['session_type'], 'KBC attendance')
-        objects.filter.assert_called_once_with(learner_id=42)
+        objects.filter.assert_called_once_with(learner_profile_id=42)

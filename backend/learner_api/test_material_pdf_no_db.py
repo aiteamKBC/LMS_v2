@@ -36,12 +36,15 @@ class MaterialPdfTests(unittest.TestCase):
         node.decorator_list = []
         owned = Mock(return_value=(8, {'_source': {'_material_blob_ready': True}}))
         scope = {'__package__': 'learner_api', '_owned_material': owned,
+            'canonical_learning': SimpleNamespace(require_profile=Mock(return_value={'id': 8}),
+                                                  ServiceError=type('ServiceError', (Exception,), {})),
                  '_error': lambda message, status: status, 'DatabaseError': RuntimeError,
                  'HttpResponseRedirect': lambda url: {'Location': url}}
         exec(compile(ast.Module(body=[node], type_ignores=[]), 'source-file', 'exec'), scope)
         with patch.object(material_storage, 'curriculum_archive_url', return_value='/curriculum_api/curriculum/uploads/_legacy_files/9/lesson.pptx'), \
                 patch.object(material_storage, 'read_url') as signed:
             response = scope['source_material_file'](SimpleNamespace(GET={'preview': '1'}), 'commercial', 3, 5, 1)
+            scope['canonical_learning'].require_profile.assert_called_once_with(3)
             owned.assert_called_once_with('commercial', 3, 5, 1, demo_preview=True)
             self.assertTrue(response['Location'].endswith('lesson.pptx?preview=1'))
             self.assertEqual(response['Cache-Control'], 'private, no-store')
@@ -102,10 +105,13 @@ class MaterialPdfTests(unittest.TestCase):
         owned = Mock(return_value=(8, {'_source': {'_material_blob_ready': True,
             'material_blob_content_type': 'application/pdf'}}))
         scope = {'__package__': 'learner_api', '_owned_material': owned,
+            'canonical_learning': SimpleNamespace(require_profile=Mock(return_value={'id': 8}),
+                                                  ServiceError=type('ServiceError', (Exception,), {})),
             '_error': lambda message, status: status, 'DatabaseError': RuntimeError}
         exec(compile(ast.Module(body=[node], type_ignores=[]), 'source-file', 'exec'), scope)
         with patch.object(material_storage, 'pdf_response', return_value={}) as stream:
             result = scope['source_material_file'](None, 'learner', 3, 5, 1)
+            scope['canonical_learning'].require_profile.assert_called_once_with(3)
             owned.assert_called_once_with('learner', 3, 5, 1, demo_preview=True)
             self.assertEqual(result['Cache-Control'], 'private, no-store')
             self.assertEqual(result['Referrer-Policy'], 'no-referrer')

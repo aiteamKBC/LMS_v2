@@ -35,6 +35,7 @@ MODULE_ROWS = [
 def _learner(plan=None):
     return SimpleNamespace(
         id=19, pk=19, username="Learner", programme="MBA", cohort="C1", group="G1",
+        programme_id="PROG-MBA", cohort_id="COH-C1", group_id="GROUP-G1",
         programme_status="Delivery", learning_plan=plan, training_plan=None, free_courses=[], save=Mock(),
     )
 
@@ -61,7 +62,8 @@ class GroupSyncTests(SimpleTestCase):
                       side_effect=lambda ids, catalogue=catalogue, **kwargs: {m["moduleId"]: m for m in catalogue if m["moduleId"] in set(ids)}), \
                 patch("learner_api.learning_plan.learner_group_module_ids", return_value=preset), \
                 patch("learner_api.learning_plan._canonical_free_course_assignment_ids", return_value=[]):
-            model.all_learners.using.return_value.get.return_value = learner
+            model.all_learners.defer.return_value.get.return_value = learner
+            model.all_learners.using.return_value.defer.return_value.get.return_value = learner
             response = learning_plan(request, 19)
         return json.loads(response.content)
 
@@ -142,7 +144,8 @@ class GroupSyncTests(SimpleTestCase):
                 patch("learner_api.learning_plan._canonical_free_course_assignment_ids", return_value=[]), \
                 patch("learner_api.learning_plan._editor_authorization", return_value=SimpleNamespace()), \
                 patch("learner_api.learning_plan.reconcile_canonical_module_selection", side_effect=reconcile):
-            model.all_learners.using.return_value.get.return_value = learner
+            model.all_learners.defer.return_value.get.return_value = learner
+            model.all_learners.using.return_value.defer.return_value.get.return_value = learner
             response = learning_plan(request, 19)
         return json.loads(response.content), learner.learning_plan
 

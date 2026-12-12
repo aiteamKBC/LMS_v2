@@ -202,6 +202,7 @@ def summarise_home(activities, native, progress, submissions, assigned, start, e
 def read_home_progress(
     source, kind, activities, native, progress, assigned, end, *,
     attendance_module_ids=None, canonical_metrics=None, reuse_attendance_register=False, canonical_records=None,
+    attendance_required=False,
 ):
     owner = getattr(source, '_canonical_profile', None) or canonical_learning.require_profile(source.pk)
     with projection_stage('programme_dates'):
@@ -225,9 +226,16 @@ def read_home_progress(
     try:
         # A verified SSOT owner is the enrolment's single learner profile.
         with projection_stage('attendance_register'):
-            lectures = lecture_register(source, module_ids=attendance_module_ids,
+            read_register = lecture_register
+            if attendance_required:
+                from .required_attendance import read_required_attendance
+                read_register = lambda *args, **kwargs: read_required_attendance(lecture_register, *args, **kwargs)
+            # Without a programme start, summarise_home returns lectures=None.
+            # KBC cannot affect that result or canonical LMS/Teams credits.
+            credit_only = canonical_records is not None or (attendance_required and not start)
+            lectures = read_register(source, module_ids=attendance_module_ids,
                                         **({'learner_profile_id': owner['id']} if owner else {}),
-                                        **({'credit_projection': True} if canonical_records is not None else {}))
+                                        **({'credit_projection': True} if credit_only else {}))
     except (DatabaseError, psycopg.Error):
         log.warning('Home attendance unavailable for enrolment %s', source.pk, exc_info=True)
         lectures = None

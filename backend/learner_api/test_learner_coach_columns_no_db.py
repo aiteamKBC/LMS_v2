@@ -7,6 +7,7 @@ The schema probe is patched to choose the legacy or canonical SQL.
 """
 import sqlite3
 import inspect
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -192,7 +193,9 @@ class _ScopingBase:
         for schema in SCHEMAS:
             raw.execute(f"ATTACH DATABASE ':memory:' AS \"{schema}\"")
         raw.executescript(f'''
-                CREATE TABLE curriculum.coaches (id INTEGER PRIMARY KEY, name TEXT, email TEXT);
+                CREATE TABLE curriculum.coaches (id INTEGER PRIMARY KEY, name TEXT, email TEXT,
+                    staff_user_id INTEGER, staff_uuid TEXT, staff_status TEXT,
+                    coach_access_enabled BOOLEAN, directory_visible BOOLEAN);
                 CREATE TABLE curriculum.programmes (programme_id TEXT PRIMARY KEY, name TEXT);
                 CREATE TABLE enrolment."Created_users" (id INTEGER PRIMARY KEY, "Email" TEXT);
                 CREATE TABLE enrolment."Staff_users" (id INTEGER PRIMARY KEY, "Email" TEXT,
@@ -200,7 +203,9 @@ class _ScopingBase:
                 CREATE TABLE "Learner".learners (id INTEGER PRIMARY KEY, enrolment_id INTEGER,
                     email TEXT, full_name TEXT, learner_type TEXT, programme_id TEXT,
                     lifecycle_status TEXT, {self.learner_columns()});
-                INSERT INTO curriculum.coaches VALUES (1,'Coach A',' A@Example.test '),(2,'Coach B','{COACH_B}');
+                INSERT INTO curriculum.coaches VALUES
+                    (1,'Coach A',' A@Example.test ',1,NULL,'active',1,1),
+                    (2,'Coach B','{COACH_B}',2,NULL,'active',1,1);
                 INSERT INTO curriculum.programmes VALUES ('P1','Programme One');
                 INSERT INTO enrolment."Created_users" VALUES
                     (10,'l10@example.test'),(11,'l11@example.test'),(12,'l12@example.test'),(13,'l13@example.test');
@@ -222,7 +227,21 @@ class _ScopingBase:
             names = [column[0] for column in cursor.description]
             return [dict(zip(names, row)) for row in cursor.fetchall()]
 
+        @contextmanager
+        def identity_cursor():
+            cursor = raw.cursor()
+            try:
+                yield SimpleNamespace(
+                    execute=lambda sql, params: cursor.execute(sql.replace('%s', '?'), params),
+                    fetchall=cursor.fetchall,
+                )
+            finally:
+                cursor.close()
+
+        from coach_api import identities
         for patcher in (patch.object(coach, 'learner_coach_keyed', return_value=self.keyed),
+                        patch.object(identities, 'connections', {
+                            'enrolment': SimpleNamespace(cursor=identity_cursor)}),
                         patch.object(SQLCompiler, 'execute_sql', execute_sql),
                         patch.object(repository, '_query_rows', side_effect=query_rows)):
             patcher.start()

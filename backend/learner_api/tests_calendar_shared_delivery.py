@@ -92,6 +92,11 @@ class LearnerSharedCalendarIntegrationTests(SimpleTestCase):
             return {views.AUTHORING_WEEKS_TABLE: self.weeks, views.AUTHORING_COMPONENTS_TABLE: self.components,
                     views.LIVE_SESSIONS_TABLE: self.series, views.LIVE_SESSION_OCCURRENCES_TABLE: self.occurrences}[table]
         patches = [
+            patch('curriculum_api.delivery_calendar.read_module_calendar_context',
+                  side_effect=lambda rows: [{**row, 'weeks_number': 4,
+                      'holidayCalendar': {'effectivePolicy': {'observePublicHolidays': False},
+                                          'effectiveHolidays': []}}
+                      for row in rows]),
             patch('coach_api.views.authoring_fetch_all', side_effect=fetch),
             patch('coach_api.views.authoring_modules_as_training_rows', return_value=[self.row]),
             patch('coach_api.views.get_program_config_rows', return_value=[]),

@@ -47,11 +47,19 @@ class CanonicalHoursTests(SimpleTestCase):
         sql = sql.replace("to_char(submitted_at AT TIME ZONE 'Europe/London','YYYY-MM')", 'uk_month(submitted_at)')
         sql = sql.replace("to_char(coalesce(declared_completed_at,submitted_at)\n                 AT TIME ZONE 'Europe/London','YYYY-MM')",
                           'uk_month(coalesce(declared_completed_at,submitted_at))')
-        if '=ANY(%s)' in sql:
-            sql = sql.replace('=ANY(%s)', ' IN (' + ','.join('?' for _ in params[0]) + ')')
-            params = params[0]
-        else:
-            sql = sql.replace('%s', '?')
+        # Expand each bound array independently, preserving scalar parameters.
+        import re
+        values = iter(params)
+        flattened = []
+        def parameter(match):
+            value = next(values)
+            if match.group() == '=ANY(%s)':
+                flattened.extend(value)
+                return ' IN (' + ','.join('?' for _ in value) + ')'
+            flattened.append(value)
+            return '?'
+        sql = re.sub(r'=ANY\(%s\)|%s', parameter, sql)
+        params = flattened
         rows = [dict(row) for row in self.db.execute(sql, params).fetchall()]
         for row in rows:
             for field in ('accepted', 'passed'):

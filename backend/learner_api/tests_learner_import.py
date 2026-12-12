@@ -48,16 +48,20 @@ def student(**overrides):
     # session is booked with, and the date is the learner's programme start. The
     # time is optional, so it is not supplied by default.
     return {"firstName": "Test", "surname": "Learner", "email": "student@example.test",
-            "caseOwner": "Test Coach", "firstSessionDate": bookable_day(), **overrides}
+            "programmeId": "p1", "caseOwner": "Test Coach", "firstSessionDate": bookable_day(), **overrides}
 
 
 def upload(rows=None, headers=None, sheet_name="Students"):
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = sheet_name
-    sheet.append(headers or ["First name", "Surname", "Email"])
+    headers = list(headers or ["First name", "Surname", "Email"])
+    required_fixture = {"Programme ID": "p1", "Case owner": "Test Coach", "First session date": bookable_day()}
+    extra = [name for name in required_fixture if name not in headers]
+    sheet.append(headers + extra)
     for row in rows if rows is not None else [["Test", "Learner", "student@example.test"]]:
-        sheet.append(row)
+        sheet.append(list(row) + [required_fixture[name] if any(value is not None for value in row) else None
+                                 for name in extra])
     output = BytesIO()
     workbook.save(output)
     workbook.close()
@@ -268,28 +272,31 @@ class StudentValidationTests(SimpleTestCase):
         self.assertEqual({error["field"] for error in errors}, {"First name", "Email", "Date of birth"})
 
     def test_canonical_names_employer_organisation_and_owner_are_resolved(self):
-        prepared, _, errors = self.validate([(2, student(programme="business", cohort="SEPTEMBER", group="a",
+        prepared, preview, errors = self.validate([(2, student(programmeId="p1", cohortId="c1", groupId="g1",
                                                        employerId="42", caseOwner="test coach"))])
         self.assertFalse(errors)
         fields = prepared[0][1]
-        self.assertEqual((fields["programme"], fields["cohort"], fields["group"]), ("Business", "September", "A"))
+        self.assertEqual((fields["programme_id"], fields["cohort_id"], fields["group_id"]), ("p1", "c1", "g1"))
+        self.assertEqual(tuple(preview[0][key] for key in ('programme', 'cohort', 'group')),
+                         ("Business", "September", "A"))
         self.assertEqual(fields["employer_id"], 42)
         self.assertEqual(fields["employer"], "Test Employer")
         self.assertEqual(fields["organization"], "Company")
         self.assertEqual(fields["case_owner"], "Test Coach")
 
     def test_placement_rejects_unknown_wrong_parent_and_missing_parent(self):
-        for payload in (student(programme="Unknown"), student(cohort="September"),
-                        student(group="A"), student(programme="Computing", cohort="September"),
-                        student(programme="Computing", cohort="October", group="A")):
+        for payload in (student(programmeId="Unknown"), student(programmeId="", cohortId="c1"),
+                        student(groupId="g1"), student(programmeId="p2", cohortId="c1"),
+                        student(programmeId="p2", cohortId="c2", groupId="g1")):
             with self.subTest(payload=payload):
                 _, _, errors = self.validate([(2, payload)])
                 self.assertTrue(errors)
 
     def test_ambiguous_name_is_rejected(self):
         refs = references()
-        refs["programmes"].append({"programme_id": "p3", "name": "Business"})
-        _, _, errors = self.validate([(2, student(programme="Business"))], refs=refs)
+        # Placement names are display-only; ambiguity is now checked by ID.
+        refs["programmes"].append({"programme_id": "p1", "name": "Other Business"})
+        _, _, errors = self.validate([(2, student(programmeId="p1"))], refs=refs)
         self.assertIn("ambiguous", errors[0]["message"])
 
     def test_unknown_employer_and_case_owner_are_rejected(self):
@@ -389,6 +396,19 @@ class ImportEndpointTests(SimpleTestCase):
 
 
 class SharedCreationTests(SimpleTestCase):
+    def setUp(self):
+        for model in ('PlacementProgramme', 'PlacementCohort'):
+            directory = self.enterContext(patch('learner_api.models.' + model + '.objects'))
+            directory.using.return_value.filter.return_value.exists.return_value = True
+        self.enterContext(patch.object(views.transaction, 'atomic'))
+        def sync_profile(learner):
+            learner._educational_placement = SimpleNamespace(
+                pk=101, programme_id='p1', cohort_id='c1', group_id=None,
+                programme_record=SimpleNamespace(name='Business'),
+                cohort_record=SimpleNamespace(cohort_name='September'), group_record=None)
+            learner._directory_has_learning_plan = False
+        self.sync_profile = self.enterContext(patch.object(views, 'sync_active_user', side_effect=sync_profile))
+
     def test_shared_create_preserves_cohort_dates_coach_progression_and_account_provisioning(self):
         learner = EnrolmentUser(id=1, username="Test Learner", email="a@example.test", learner_type="commercial")
         request = RequestFactory().post("/")
@@ -397,7 +417,7 @@ class SharedCreationTests(SimpleTestCase):
              patch.object(EnrolmentUser.all_learners, "create", return_value=learner) as create, \
              patch.object(views, "advance_learner") as advance, \
              patch.object(views, "_send_platform_invitation", return_value={"awaitingInvitation": True}) as invite:
-            result = views._create_enrolment_user(request, {"programme": "Business", "cohort": "September", "case_owner": "Test Coach"}, require_account=True)
+            result = views._create_enrolment_user(request, {"programme_id": "p1", "cohort_id": "c1", "case_owner": "Test Coach"}, require_account=True)
         fields = create.call_args.kwargs
         self.assertEqual(fields["start_date"], date(2026, 9, 1))
         self.assertEqual(fields["practical_period_end_date"], "2027-09-01")
@@ -405,6 +425,8 @@ class SharedCreationTests(SimpleTestCase):
         self.assertEqual(fields["coach_email"], "coach@example.test")
         self.assertTrue(fields["invite_to_platform"])
         advance.assert_called_once_with(learner)
+        self.sync_profile.assert_called_once_with(learner)
+        self.assertEqual((fields['programme_id'], fields['cohort_id']), ('p1', 'c1'))
         invite.assert_called_once_with(request, "learner", 1, subject=learner)
         self.assertEqual(result["invitation"], {"awaitingInvitation": True})
 
@@ -415,4 +437,4 @@ class SharedCreationTests(SimpleTestCase):
              patch.object(views, "advance_learner"), \
              patch.object(views, "_send_platform_invitation", return_value={"error": "Unavailable"}), \
              self.assertRaisesMessage(ValidationError, "No students were imported"):
-            views._create_enrolment_user(RequestFactory().post("/"), {}, require_account=True)
+            views._create_enrolment_user(RequestFactory().post("/"), {'programme_id': 'p1'}, require_account=True)

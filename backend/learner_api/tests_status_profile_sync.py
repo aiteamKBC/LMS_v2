@@ -43,8 +43,8 @@ class LearnerRefreshCounterTests(SimpleTestCase):
         from curriculum_api.views import curriculum_cache_epoch
         request = RequestFactory().get("/curriculum_api/curriculum/cache-epoch/")
         request.login_account = SimpleNamespace(role="learner")
-        with patch("curriculum_api.views.shared_curriculum_epoch", return_value=123), \
-                patch("curriculum_api.views.recent_curriculum_changes") as changes:
+        with patch("curriculum_api.catalogue.api.adapters.shared_curriculum_epoch", return_value=123), \
+                patch("curriculum_api.catalogue.api.adapters.recent_curriculum_changes") as changes:
             response = curriculum_cache_epoch(request)
         self.assertEqual(json.loads(response.content), {"epoch": 123, "changes": []})
         changes.assert_not_called()

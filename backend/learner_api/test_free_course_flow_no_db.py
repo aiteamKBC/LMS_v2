@@ -50,6 +50,8 @@ def catalogue_rows():
 
 class AssignedFreeCourseReadTests(SimpleTestCase):
     def setUp(self):
+        # These fixtures contain native course activities, with no imported history rows.
+        self.enterContext(patch('learner_api.free_course_history.activities', return_value=[]))
         self.enterContext(patch.object(view, "_activity_states", return_value={}))
         self.enterContext(patch.object(view.free_course_attempts, "activity_times", return_value={}))
         self.enterContext(patch.object(view, "accepted_activity_seconds", return_value={}))
@@ -580,8 +582,8 @@ class CanonicalAssignmentWriteProtectionTests(SimpleTestCase):
         endpoint = learning_plan_module.learning_plan
         while hasattr(endpoint, "__wrapped__"):
             endpoint = endpoint.__wrapped__
-        with patch.object(learning_plan_module.EnrolmentUser.all_learners, "get",
-                          return_value=self.learner), \
+        with patch.object(learning_plan_module.EnrolmentUser.all_learners, "defer",
+                          return_value=SimpleNamespace(get=lambda **kwargs: self.learner)), \
                 patch.object(learning_plan_module, "canonical_learning_plan",
                           return_value=learning_plan_module._error(
                               "Free Course assignments changed. Reload the learner and try again.", 409)) as canonical, \
@@ -604,8 +606,8 @@ class CanonicalAssignmentWriteProtectionTests(SimpleTestCase):
         endpoint = learning_plan_module.learning_plan
         while hasattr(endpoint, "__wrapped__"):
             endpoint = endpoint.__wrapped__
-        with patch.object(learning_plan_module.EnrolmentUser.all_learners, "get",
-                          return_value=self.learner), \
+        with patch.object(learning_plan_module.EnrolmentUser.all_learners, "defer",
+                          return_value=SimpleNamespace(get=lambda **kwargs: self.learner)), \
              patch.object(learning_plan_module, "canonical_learning_plan",
                           return_value=learning_plan_module.JsonResponse({"plan": []})) as canonical, \
              patch.object(learning_plan_module, "sync_learning_plan_mirror") as sync:

@@ -101,6 +101,9 @@ class ImportedLearnerBookingTests(TestCase):
                 [PROFILE_ID, uuid.uuid4(), "Test Learner", "learner@example.invalid", "",
                  "active", "Active", "active", 0, 0, 0, 0, timezone.now(), timezone.now()],
             )
+        PlacementCoach.objects.using('default').create(
+            id='assignment-booking-other-coach', name='Other Coach',
+            email='other.coach@example.invalid', status='active')
         self.coach = PlacementCoach(
             id=self.coach_id, name="Coach", email=OWNER, status="active",
         )
@@ -122,7 +125,7 @@ class ImportedLearnerBookingTests(TestCase):
             coach_email=OWNER, coach_name="Coach", full_name="Test Learner",
             email="learner@example.invalid", lifecycle_status="active",
         )
-        learner = SimpleNamespace(username="Test Learner", email="learner@example.invalid")
+        learner = SimpleNamespace(pk=ENROLMENT_ID, username="Test Learner", email="learner@example.invalid")
         model = MagicMock()
         model.all_learners.filter.return_value.first.return_value = learner
         self.graph_calls = []
@@ -190,12 +193,15 @@ class ImportedLearnerBookingTests(TestCase):
         return row
 
     def overlay(self, **overrides):
-        fields = dict(event_key=KEY, coach=self.coach, learner_profile_id=PROFILE_ID,
+        fields = dict(event_key=KEY, owner_coach=self.coach, learner_profile_id=PROFILE_ID,
                       source_review_id=SOURCE_REVIEW_ID, migrated_template_id=self.template.pk,
                       status=ImportedReviewInstance.STATUS_NOT_SCHEDULED,
                       template_snapshot={"sections": [{"id": "s"}],
                                          "templateSource": {"id": self.template.pk, "family": "MCM",
                                                             "scope": "GLOBAL"}})
+        owner_email = overrides.pop('owner_email', None)
+        if owner_email is not None:
+            fields['owner_coach'] = PlacementCoach.objects.using('default').get(email=owner_email)
         fields.update(overrides)
         return ImportedReviewInstance.objects.create(**fields)
 
@@ -227,16 +233,20 @@ class ImportedLearnerBookingTests(TestCase):
 
     # --- the request the Assignment screen actually sends ----------------
     def book(self, *, review_id=SOURCE_REVIEW_ID, month="2026-11", day="2026-11-02",
-             clock="10:00", kind="commercial"):
+             clock="10:00", kind="commercial", account=...):
         payload = {
             "sessionType": "mcr", "bookingContext": "monthly-assignment",
             "reviewId": str(review_id), "assignmentMonth": month,
             "scheduledDate": day, "scheduledTime": clock, "durationMinutes": 60,
             "timezoneOffsetMinutes": 0, "notes": "Monthly assignment: Topic",
         }
-        request = RequestFactory().post(f"/learner_api/calendar/{kind}/{PROFILE_ID}/book/",
+        request = RequestFactory().post(f"/learner_api/calendar/{kind}/{ENROLMENT_ID}/book/",
                                         data=json.dumps(payload), content_type="application/json")
-        return unwrap(calendar_module.learner_calendar_book)(request, kind, PROFILE_ID)
+        if account is ...:
+            return unwrap(calendar_module.learner_calendar_book)(request, kind, ENROLMENT_ID)
+        with patch.dict('os.environ', {'LEARNER_API_REQUIRE_AUTH': '1'}), \
+             patch('login.permissions.authenticate_request', return_value=account):
+            return calendar_module.learner_calendar_book(request, kind=kind, pk=ENROLMENT_ID)
 
     # --- replay of an already synchronized booking -----------------------
     def test_replaying_an_already_synced_booking_schedules_the_overlay(self):
@@ -468,6 +478,9 @@ class ImportedLearnerBookingTests(TestCase):
         self.assertEqual(response.status_code, 201, response.content)
         row = CoachCalendarEvent.objects.get(event_key=KEY)
         self.assertEqual((row.status, row.sync_state), ("scheduled", "synced"))
+        self.assertEqual(row.owner_coach_id, self.coach_id)
+        self.assertEqual(row.learner_profile_id, PROFILE_ID)
+        self.assertNotEqual(row.learner_profile_id, ENROLMENT_ID)
         overlay.refresh_from_db()
         self.assertEqual(overlay.status, ImportedReviewInstance.STATUS_SCHEDULED)
         self.assertEqual(len(self.graph_calls), 1)
@@ -483,3 +496,43 @@ class ImportedLearnerBookingTests(TestCase):
         self.assertEqual(CoachCalendarEvent.objects.filter(event_key=KEY).count(), 1)
         overlay.refresh_from_db()
         self.assertEqual(overlay.status, ImportedReviewInstance.STATUS_SCHEDULED)
+
+    def test_authenticated_booking_uses_the_enrolment_gate_and_canonical_profile(self):
+        self.overlay()
+        for role, subject_id, expected in (
+                ('learner', ENROLMENT_ID, 201), ('staff', 2, 200), ('admin', 3, 200)):
+            with self.subTest(role=role):
+                account = SimpleNamespace(role=role, subject_id=subject_id)
+                response = self.book(account=account)
+                self.assertEqual(response.status_code, expected, response.content)
+                record = CoachCalendarEvent.objects.get(event_key=KEY)
+                self.assertEqual((record.owner_coach_id, record.learner_profile_id),
+                                 (self.coach_id, PROFILE_ID))
+        self.assertEqual(CoachCalendarEvent.objects.count(), 1)
+        self.assertEqual(len(self.graph_calls), 1)
+
+    def test_anonymous_other_learner_and_employer_cannot_create_a_booking(self):
+        for account, expected in (
+                (None, 401), (SimpleNamespace(role='learner', subject_id=PROFILE_ID), 404),
+                (SimpleNamespace(role='employer', subject_id=ENROLMENT_ID), 403)):
+            with self.subTest(account=account):
+                response = self.book(account=account)
+                self.assertEqual(response.status_code, expected, response.content)
+                self.assertFalse(CoachCalendarEvent.objects.exists())
+                self.assertFalse(ImportedReviewInstance.objects.exists())
+                self.assertEqual(self.graph_calls, [])
+
+    def test_a_source_conflict_rolls_back_the_first_reservation_and_preserves_history(self):
+        overlay = self.overlay(answers={'saved': 'historical answer'})
+        before = dict(self.aptem_row)
+        with patch('coach_api.review_reconciliation.read_source', return_value={
+                'id': SOURCE_REVIEW_ID, 'learner_id': PROFILE_ID,
+                'aptem_review_id': APTEM_REVIEW_ID, 'review_type': 'Monthly Coaching Meeting',
+                'status': 'Completed', 'completed_date': '2026-10-01'}):
+            response = self.book()
+        self.assertEqual(response.status_code, 409, response.content)
+        self.assertFalse(CoachCalendarEvent.objects.exists())
+        overlay.refresh_from_db()
+        self.assertEqual((overlay.status, overlay.answers), ('not-scheduled', {'saved': 'historical answer'}))
+        self.assertEqual(self.aptem_row, before)
+        self.assertEqual(self.graph_calls, [])

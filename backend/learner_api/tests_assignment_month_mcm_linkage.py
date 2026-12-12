@@ -11,7 +11,7 @@ already guarded against (see tests_review_direct_request_linkage.py). This
 suite pins the equivalent guarantee for the assignment_month path.
 """
 import json
-from datetime import date, time
+from datetime import date, time, timedelta
 from unittest.mock import patch
 
 from coach_api import views as coach_views
@@ -35,17 +35,23 @@ ASSIGNMENT_MONTH = "2026-09"
 def _booking_day():
     """A scheduled_date inside coaching_booking_bounds(ASSIGNMENT_MONTH)."""
     start, end = coaching_booking_bounds(ASSIGNMENT_MONTH)
-    return start + (end - start) // 2
+    day = start + (end - start) // 2
+    while day.weekday() >= 5:
+        day += timedelta(days=1)
+    assert start <= day <= end
+    return day
 
 
 class AssignmentMonthMcmTestCase(ReviewSchedulingSyncTestCase):
     """Shared fixtures. No tests of its own."""
 
-    def learner_books_assignment_month(self, *, review_id="9", event_key="", day=None, clock="09:00", expect_status=(200, 201)):
+    def learner_books_assignment_month(self, *, review_id="", event_key="", day=None, clock="09:00", expect_status=(200, 201)):
         request = self.factory.post(
             f'/learner_api/calendar/commercial/{self.learner.pk}/book/',
             data=json.dumps({
-                'sessionType': 'mcr', 'assignmentMonth': ASSIGNMENT_MONTH, 'reviewId': review_id,
+                'sessionType': 'mcr', 'assignmentMonth': ASSIGNMENT_MONTH,
+                'bookingContext': 'monthly-assignment',
+                **({'reviewId': review_id} if review_id else {}),
                 **({'eventKey': event_key} if event_key else {}),
                 'scheduledDate': (day or _booking_day()).isoformat(), 'scheduledTime': clock, 'durationMinutes': 60,
             }),
@@ -82,8 +88,9 @@ class CanonicalLinkageTests(AssignmentMonthMcmTestCase):
         instance = review_infrastructure_instance_rows.get_review_instance(record.review_instance_id)
         self.assertEqual(str(instance['calendar_event_id']), str(record.id))
         # The imported "Learner".reviews sync still runs, unchanged.
+        # Native Curriculum occurrences never mutate imported review history.
         self.last_mark_review_call.assert_called_once()
-        self.assertEqual(self.last_mark_review_call.call_args.args[0], '9')
+        self.assertIsNone(self.last_mark_review_call.call_args.args[0])
 
     def test_6_7_target_date_is_canonical_scheduled_date_is_the_actual_booking(self):
         self.template(name='Monthly Learner Catch-up', type_code=review_domain_classification.REVIEW_TYPE_CODE_MCM)

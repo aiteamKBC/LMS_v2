@@ -1384,8 +1384,8 @@ def _serialize(learner, *, canonical_plan, plan_version):
         (module_id for module_id in canonical_ids if module_id not in by_id), owner=_hours_owner(learner)
     )
     plan = [
-        by_id.get(module_id) or off_programme[module_id]
-        for module_id in canonical_ids
+        by_id.get(module_id) or off_programme.get(module_id) or _orphan_module(module)
+        for module_id, module in zip(canonical_ids, canonical_plan)
     ]
 
     chosen = {module["moduleId"] for module in plan}

@@ -21,12 +21,12 @@ class CancelledReviewTests(SimpleTestCase):
         queryset.exclude.return_value.order_by.return_value = []
         with patch.object(EnrolmentReview.objects, "filter", return_value=queryset) as filt, \
                 patch.object(employer_portal, "SOURCE_MODELS", {}), \
-                patch.object(employer_portal.review_instances, "list_review_instances_for_learners", return_value={}), \
+                patch.object(employer_portal.review_infrastructure_instance_rows, "list_review_instances_for_learners", return_value={}), \
                 patch.object(employer_portal.ImportedReviewInstance.objects, "select_related") as migrated:
             migrated.return_value.prefetch_related.return_value.filter.return_value = []
             employer_portal._review_signing_rows("apprenticeship", 670)
 
-        filt.assert_called_once_with(learner_id__in=[670])
+        filt.assert_called_once_with(enrolment_id__in=[670])
         queryset.exclude.assert_called_once_with(status=EnrolmentReview.STATUS_CANCELLED)
         queryset.exclude.return_value.order_by.assert_called_once_with("scheduled_date", "id")
 
@@ -47,7 +47,7 @@ class CancelledReviewTests(SimpleTestCase):
         }
         with patch.object(EnrolmentReview.objects, "filter", return_value=queryset), \
                 patch.object(employer_portal, "SOURCE_MODELS", {}), \
-                patch.object(employer_portal.review_instances, "list_review_instances_for_learners", return_value={}), \
+                patch.object(employer_portal.review_infrastructure_instance_rows, "list_review_instances_for_learners", return_value={}), \
                 patch.object(employer_portal.ImportedReviewInstance.objects, "select_related") as migrated, \
                 patch.object(employer_portal, "imported_document_dates", return_value={(670, 407): "2026-10-21"}), \
                 patch.object(employer_portal, "signature_states", return_value=states):

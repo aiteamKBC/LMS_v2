@@ -62,6 +62,8 @@ class IsolatedProgressWriteTests(TestCase):
     table_name = "isolated_free_course_progress"
 
     def setUp(self):
+        # These fixtures contain native course activities, with no imported history rows.
+        self.enterContext(patch('learner_api.free_course_history.activities', return_value=[]))
         from . import free_courses_view as view
         self.enterContext(patch.object(view, 'accepted_activity_seconds', return_value={}))
         self.enterContext(patch.object(view.free_course_attempts, 'activity_times', return_value={}))

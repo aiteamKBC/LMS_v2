@@ -28,6 +28,8 @@ class LocalSubjectContentTests(unittest.TestCase):
         self.cursor = Mock()
         self.connection = SimpleNamespace(cursor=lambda: nullcontext(self.cursor))
         self.scope = dict(__package__='learner_api', build_material=build_material, as_list=as_list,
+            canonical_learning=SimpleNamespace(require_profile=Mock(return_value={'id': 8}),
+                                               ServiceError=type('ServiceError', (Exception,), {})),
             ContentUnavailable=ContentUnavailable, DatabaseError=RuntimeError,
             _connection=lambda: self.connection,
             material_schema=Mock(side_effect=AssertionError('External schema called')),

@@ -3,11 +3,12 @@
 All database readers are mocked; no schema setup or external calls are needed.
 """
 import json
-from datetime import date
+from datetime import date, datetime, timezone
 from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import psycopg
 from django.db import DatabaseError
 from django.test import RequestFactory, SimpleTestCase
 
@@ -47,6 +48,17 @@ class EmployerDashboardMetricsTests(SimpleTestCase):
             patch.object(employer_portal, "_employer_or_404", return_value=(SimpleNamespace(pk=7), None)),
             patch.object(employer_portal, "SOURCE_MODELS", {"apprenticeship": self.model}),
             patch.object(employer_portal.timezone, "localdate", return_value=date(2026, 10, 21)),
+            patch.object(employer_portal.timezone, "now",
+                         return_value=datetime(2026, 10, 21, 12, tzinfo=timezone.utc)),
+            # Keep _prepare_source's canonical identity checks active, replacing
+            # only its profile/plan readers rather than returning a fake summary.
+            patch('learner_api.employer_learning.learner_profile_for_source',
+                  side_effect=lambda source, pk, **kwargs: SimpleNamespace(
+                      pk=self.profiles[pk]['id'], enrolment_id=source.pk)),
+            patch('learner_api.learning_plan.install_canonical_training_plan_module_ids'),
+            patch('learner_api.attendance.kbc_attendance_rows', return_value=[]),
+            patch('learner_api.attendance_assignments.assigned_module_ids', return_value=[]),
+            patch('learner_api.dashboard_overview.delivery_timeline', return_value=('live', [])),
         ]
         for item in patches:
             item.start()
@@ -87,8 +99,22 @@ class EmployerDashboardMetricsTests(SimpleTestCase):
         )
         self.plan_fallback_reader = fallback_patch.start()
         self.addCleanup(fallback_patch.stop)
-        attendance_patch = patch('learner_api.attendance_lectures.lecture_register',
-                                 side_effect=lambda source: self.attendance_rows[source.pk])
+        def saved_register(profiles, *, include_shared_deliveries):
+            self.assertTrue(include_shared_deliveries)
+            result = {}
+            for profile in profiles:
+                source = profile._caseload_source
+                self.assertEqual(profile.id, self.profiles[source.pk]['id'])
+                result[str(profile.id)] = [
+                    {**row, 'session_id': f'{source.pk}:{index}', 'learner_id': source.pk,
+                     'source': 'live-register'}
+                    for index, row in enumerate(self.attendance_rows[source.pk])
+                ]
+            return result
+
+        # Attendance now consumes saved outcomes, retaining the real filtering,
+        # delivery-mode projection and final attendance/late calculations.
+        attendance_patch = patch('coach_api.bulk_register.register_rows', side_effect=saved_register)
         self.attendance_reader = attendance_patch.start()
         self.addCleanup(attendance_patch.stop)
 
@@ -134,7 +160,8 @@ class EmployerDashboardMetricsTests(SimpleTestCase):
         self.assertEqual(self.home_reader.call_count, 3)
         for learner in self.learners:
             self.home_reader.assert_any_call(learner, home_kind=learner.learner_type, home_summary=True)
-        self.assertEqual([call.args[0] for call in self.attendance_reader.call_args_list], self.learners)
+        self.assertEqual([call.args[0][0]._caseload_source for call in self.attendance_reader.call_args_list], self.learners)
+        self.assertEqual([call.args[0][0].id for call in self.attendance_reader.call_args_list], [1101, 1102, 1103])
         self.assertEqual(body["asOf"], "2026-10-21")
         self.assertEqual(response["Cache-Control"], "private, no-store")
 
@@ -172,13 +199,19 @@ class EmployerDashboardMetricsTests(SimpleTestCase):
         self.assertEqual(rows['102']['otjh'], {'actual': 70, 'planned': 400, 'percent': 17.5})
 
     def test_new_metric_read_failures_are_visible_and_never_report_zero(self):
-        for reader in (self.attendance_reader,):
-            with self.subTest(reader=reader):
-                original = reader.side_effect
-                reader.side_effect = DatabaseError('synthetic metric source unavailable')
+        reader = self.attendance_reader
+        original = reader.side_effect
+        self.addCleanup(setattr, reader, 'side_effect', original)
+        for error in (DatabaseError('synthetic metric source unavailable'),
+                      psycopg.OperationalError('synthetic unavailable KBC'),
+                      TimeoutError('synthetic attendance timeout')):
+            with self.subTest(error=type(error).__name__):
+                reader.side_effect = error
                 response, _, _ = self.call()
                 self.assertEqual(response.status_code, 503)
-                self.assertIn('error', json.loads(response.content))
+                self.assertEqual(json.loads(response.content), {
+                    'error': 'Attendance is temporarily unavailable. Please try again.',
+                })
                 reader.side_effect = original
 
     def test_saved_status_does_not_depend_on_monthly_targets_or_hours(self):
@@ -230,8 +263,7 @@ class EmployerDashboardMetricsTests(SimpleTestCase):
             'otjh': {'actual': 12.5, 'planned': 25, 'percent': 50},
         })
         self.model.all_learners.filter.return_value.only.assert_called_once_with(
-            'id', 'email', 'aptem_id', 'programme', 'cohort', 'group', 'group_name',
-            'programme_id', 'cohort_id', 'group_id', 'training_plan', 'learning_plan',
+            'id', 'email', 'aptem_id', 'programme_id', 'cohort_id', 'group_id',
         )
         modules.assert_not_called()
         hours.assert_not_called()
@@ -412,11 +444,18 @@ class EmployerDashboardMetricsTests(SimpleTestCase):
             {'moduleId': 'm2', 'componentId': 'retained', 'isQuiz': True, 'quizMeta': {'quizId': 5}},
         ], 'quizAttempts': [{'quizId': 5, 'componentId': 'retained', 'passed': True}]}
         progress = [{'kind': 'video', 'component_ref': 'video', 'passed': None}]
+        course_connection = MagicMock()
+        course_cursor = course_connection.cursor.return_value.__enter__.return_value
+        course_cursor.fetchall.return_value = [
+            ('m1', 'Module one', False, None, None),
+            ('m2', 'Module two', False, None, None),
+        ]
         # Exercise the exact Student Home calculator; only its data readers are mocked.
         with patch('learner_api.canonical_learning.profile', return_value=self.profiles[101]), \
                 patch('learner_api.canonical_learning.require_profile', return_value=self.profiles[101]), \
                 patch('learner_api.canonical_learning.otjh_summary_bulk', return_value=self.hours), \
                 patch.object(module_progress, 'read_native_progress', return_value=(detail, [], progress, {})), \
+                patch('learner_api.employer_learning.connections', {'enrolment': course_connection}), \
                 patch('learner_api.live_session_progress.read_live_credits', return_value=[]):
             response = employer_portal.employer_dashboard_metrics(RequestFactory().get('/dashboard-metrics/'), employer_id=7)
             expected_modules = module_progress.canonical_module_progress(source, SimpleNamespace(pk=1101, enrolment_id=101))
@@ -424,6 +463,7 @@ class EmployerDashboardMetricsTests(SimpleTestCase):
         self.assertEqual(programme, {'completed': 2, 'total': 4, 'percent': 50, 'status': 'ready'})
         self.assertEqual(programme['total'], sum(row['total'] for row in expected_modules))
         self.assertEqual(programme['completed'], sum(row['completed'] for row in expected_modules))
+        self.assertEqual(course_cursor.execute.call_args.args[1], [['m1', 'm2'], ['m1', 'm2']])
 
     def test_ownership_role_and_read_only_boundaries(self):
         for role, subject_id, employer_id, method, expected in (
@@ -456,7 +496,8 @@ class EmployerDashboardMetricsTests(SimpleTestCase):
 
 class EmployerLearnerListProgressTests(SimpleTestCase):
     def test_list_progress_uses_one_canonical_batch_and_learner_plan_semantics(self):
-        learners = [SimpleNamespace(pk=1526), SimpleNamespace(pk=1527), SimpleNamespace(pk=1528)]
+        learners = [SimpleNamespace(pk=key, email=f'learner{key}@example.test', aptem_id=None,
+                                    learner_type='apprenticeship') for key in (1526, 1527, 1528)]
         cards = [{'id': str(learner.pk)} for learner in learners]
         metrics = {
             1526: {'otjh': {'actual': 5, 'completed_actual': 5, 'planned': 568.73}},
@@ -465,11 +506,15 @@ class EmployerLearnerListProgressTests(SimpleTestCase):
         }
         profile_query = patch.object(employer_portal.LearnerProfile.objects, 'filter')
         profile_filter = profile_query.start()
-        profile_filter.return_value.values.return_value = [
-            {'id': 1117, 'enrolment_id': 1526},
-            {'id': 1118, 'enrolment_id': 1527},
-            {'id': 1119, 'enrolment_id': 1528},
+        profiles = [
+            {'id': profile_id, 'enrolment_id': learner.pk, 'email': learner.email,
+             'aptem_id': None, 'start_date': None, 'end_date': None,
+             'programme_id': 'P1', 'programme_record__name': 'Synthetic programme',
+             'otjh_status': status}
+            for learner, profile_id, status in zip(learners, (1117, 1118, 1119),
+                                                   ('On track', 'At risk', 'Need attention'))
         ]
+        profile_filter.return_value.values.return_value = profiles
         self.addCleanup(profile_query.stop)
         bulk = patch('learner_api.canonical_learning.metrics_bulk', return_value=metrics)
         bulk_reader = bulk.start()
@@ -477,15 +522,33 @@ class EmployerLearnerListProgressTests(SimpleTestCase):
         plan = patch('learner_api.training_plan_dashboard.plan_planned_hours', return_value=250)
         plan_reader = plan.start()
         self.addCleanup(plan.stop)
+        home = patch('learner_api.overview_week.read_week', return_value={
+            'homeProgress': {'otjh': {'actual': 0, 'planned': None}},
+        })
+        home_reader = home.start()
+        self.addCleanup(home.stop)
 
         employer_portal._attach_learner_otjh_progress(cards, learners)
 
         bulk_reader.assert_called_once_with([1526, 1527, 1528], learner_workspace=True)
-        plan_reader.assert_called_once_with(learners[2], {'id': 1119, 'enrolment_id': 1528})
+        profile_filter.assert_called_once_with(enrolment_id__in=[1526, 1527, 1528])
+        profile_filter.return_value.values.assert_called_once_with(
+            'id', 'enrolment_id', 'start_date', 'end_date', 'email', 'aptem_id', 'otjh_status',
+            'programme_id', 'programme_record__name',
+        )
+        home_reader.assert_called_once_with(learners[2], home_kind='apprenticeship', home_summary=True)
+        plan_reader.assert_called_once_with(learners[2], {
+            'id': 1119, 'enrolment_id': 1528, 'email': learners[2].email, 'aptem_id': None,
+            'start_date': None, 'end_date': None, 'programme_id': 'P1',
+            'programme': 'Synthetic programme', 'otjh_status': 'Need attention',
+        })
         self.assertEqual(cards, [
-            {'id': '1526', 'otjhProgress': {'actual': 5, 'planned': 568.73, 'percent': 0.88}},
-            {'id': '1527', 'otjhProgress': {'actual': 3, 'planned': 0, 'percent': None}},
-            {'id': '1528', 'otjhProgress': {'actual': 0, 'planned': 250, 'percent': 0}},
+            {'id': '1526', 'otjhProgress': {'actual': 5, 'planned': 568.73, 'percent': 0.88,
+                                          'targetToDate': None}, 'otjhRisk': 'on-track'},
+            {'id': '1527', 'otjhProgress': {'actual': 3, 'planned': 0, 'percent': None,
+                                          'targetToDate': None}, 'otjhRisk': 'at-risk'},
+            {'id': '1528', 'otjhProgress': {'actual': 0, 'planned': 250, 'percent': 0,
+                                          'targetToDate': None}, 'otjhRisk': 'need-attention'},
         ])
 
     def test_unresolved_canonical_metric_stays_unavailable_in_initial_list(self):
@@ -501,7 +564,7 @@ class EmployerLearnerListProgressTests(SimpleTestCase):
 
         employer_portal._attach_learner_otjh_progress(cards, learners)
 
-        self.assertEqual(cards, [{'id': '1526', 'otjhProgress': None}])
+        self.assertEqual(cards, [{'id': '1526', 'otjhProgress': None, 'otjhRisk': 'unavailable'}])
         bulk_reader.assert_called_once_with([1526], learner_workspace=True)
 
     def test_initial_portal_response_keeps_progress_and_rejects_other_employer(self):

@@ -279,6 +279,7 @@ class CompletedDeliverySnapshotTests(SimpleTestCase):
                 'ksb': {'status': 'empty', 'completed': 0, 'total': 0},
                 'nativeComponents': detail['components'],
                 'historicalComponents': 0, 'retainedComponents': 0,
+                'requiredActivities': [{'completed': False, 'dueDate': None}],
                 'mainActivities': {'nativeComponents': detail['components'],
                                    'historicalComponents': 0, 'retainedComponents': 0},
                 'modules': [{'id': 'current:' + LEGACY, 'completed': 0, 'total': 1}]}

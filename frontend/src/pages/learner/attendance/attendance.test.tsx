@@ -111,7 +111,7 @@ describe('Attendance lecture workspace', () => {
     expect(within(manual).queryByText('Made up')).not.toBeInTheDocument();
     expect(within(manual).queryByRole('button', { name: 'Book Catchup Session' })).not.toBeInTheDocument();
     expect(screen.getByText('Total Lectures').parentElement).toHaveTextContent('3');
-    expect(screen.getByText('100% lecture progress')).toBeInTheDocument();
+    expect(screen.getByText('100% attendance')).toBeInTheDocument();
     const verified = await screen.findByRole('article', { name: 'Verified lecture' });
     expect(within(verified).getByText('Attended')).toBeInTheDocument();
     expect(within(verified).queryByText('Attendance confirmed manually')).not.toBeInTheDocument();
@@ -142,7 +142,7 @@ describe('Attendance lecture workspace', () => {
       .toEqual([...weeks].reverse().map(week => `Week ${week}`));
     expect(screen.queryByRole('article', { name: 'Cancelled lecture' })).not.toBeInTheDocument();
     expect(screen.getByText('Total Lectures').parentElement).toHaveTextContent('7');
-    expect(screen.getByText('71.4% lecture progress')).toBeInTheDocument();
+    expect(screen.getByText('71.4% attendance')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Group by month' }));
     fireEvent.click(screen.getByRole('button', { name: 'Expand all months' }));
@@ -181,7 +181,7 @@ describe('Attendance lecture workspace', () => {
     expect(within(select).getAllByRole('option').map(option => option.textContent)).toEqual(['All modules', 'Business', 'New module']);
     fireEvent.change(select, { target: { value: 'all' } });
     expect(screen.getByText('Total Lectures').parentElement).toHaveTextContent('3');
-    expect(screen.getByText('33.3% lecture progress')).toBeInTheDocument();
+    expect(screen.getByText('33.3% attendance')).toBeInTheDocument();
     expect(screen.getAllByRole('article')).toHaveLength(3);
     expect(screen.queryByText('Historical KSB record')).not.toBeInTheDocument();
     expect(screen.queryByText('Learning-only record')).not.toBeInTheDocument();
@@ -232,7 +232,7 @@ describe('Attendance lecture workspace', () => {
     expect(within(select).getAllByRole('option')).toHaveLength(3);
     expect(within(select).getByRole('option', { name: title })).toBeInTheDocument();
     expect(within(select).getByRole('option', { name: oldTitle })).toHaveValue('legacy:msp');
-    expect(screen.getByText('14.3% lecture progress')).toBeInTheDocument();
+    expect(screen.getByText('14.3% attendance')).toBeInTheDocument();
     expect(screen.getByText('Total Lectures').parentElement).toHaveTextContent('14');
     expect(screen.getByText('Attended', { selector: 'p' }).parentElement).toHaveTextContent('2');
     expect(screen.getByText('Absent', { selector: 'p' }).parentElement).toHaveTextContent('2');
@@ -241,7 +241,7 @@ describe('Attendance lecture workspace', () => {
 
     fireEvent.change(select, { target: { value: 'legacy:msp' } });
     expect(screen.getByRole('option', { name: oldTitle })).toHaveProperty('selected', true);
-    expect(screen.getByText('100% lecture progress')).toBeInTheDocument();
+    expect(screen.getByText('100% attendance')).toBeInTheDocument();
     expect(screen.getByText('Total Lectures').parentElement).toHaveTextContent('2');
     expect(screen.getByText('Attended', { selector: 'p' }).parentElement).toHaveTextContent('2');
     expect(screen.getByText('Absent', { selector: 'p' }).parentElement).toHaveTextContent('0');
@@ -253,7 +253,7 @@ describe('Attendance lecture workspace', () => {
     expect(screen.queryByRole('article', { name: 'MSP first lecture' })).not.toBeInTheDocument();
     fireEvent.change(select, { target: { value: 'all' } });
     expect(screen.getAllByRole('article')).toHaveLength(16);
-    expect(screen.getByText('25% lecture progress')).toBeInTheDocument();
+    expect(screen.getByText('25% attendance')).toBeInTheDocument();
     expect(payload).toEqual(original);
     expect(posts).toEqual([]);
   });
@@ -281,7 +281,7 @@ describe('Attendance lecture workspace', () => {
     await waitFor(() => expect(select).toHaveValue('native:g1'));
     expect(within(select).getAllByRole('option')).toHaveLength(3); // All, G1, G2.
     expect(within(select).getAllByRole('option', { name: title })).toHaveLength(1);
-    expect(screen.getByText('66.7% lecture progress')).toBeInTheDocument();
+    expect(screen.getByText('66.7% attendance')).toBeInTheDocument();
     expect(screen.getAllByRole('article')).toHaveLength(3);
     expect(screen.queryByRole('article', { name: 'Separate G2 lecture' })).not.toBeInTheDocument();
     expect(screen.getByText('Total Lectures').parentElement).toHaveTextContent('3');
@@ -310,7 +310,7 @@ describe('Attendance lecture workspace', () => {
     const select = await screen.findByRole('combobox', { name: 'Module' });
     await waitFor(() => expect(select).toHaveValue('native:alex'));
     expect(within(select).getAllByRole('option')).toHaveLength(2);
-    expect(screen.getByText('50% lecture progress')).toBeInTheDocument();
+    expect(screen.getByText('50% attendance')).toBeInTheDocument();
     expect(screen.getAllByRole('article')).toHaveLength(2);
     expect(within(screen.getByRole('article', { name: 'Historical lecture' })).getByRole('button', { name: 'Open Activities' })).toBeDisabled();
     expect(payload).toEqual(original);
@@ -327,7 +327,7 @@ describe('Attendance lecture workspace', () => {
     await waitFor(() => expect(select).toHaveValue('native:g1'));
     expect(within(select).getAllByRole('option')).toHaveLength(2);
     expect(screen.getByRole('article', { name: 'First lecture' })).toBeInTheDocument();
-    expect(screen.getByText('100% lecture progress')).toBeInTheDocument();
+    expect(screen.getByText('100% attendance')).toBeInTheDocument();
   });
 
   it('shows ended unmarked attendance without changing the percentage denominator', async () => {
@@ -663,11 +663,11 @@ describe('Attendance lecture workspace', () => {
     expect(lectureCounts(payload.lectures)).toEqual({ all: 3, attended: 1, absent: 1, covered: 1, upcoming: 1, rate: 50 });
     mount();
     // Lecture progress includes the upcoming lecture: one attended out of three.
-    expect(await screen.findByText('33.3% lecture progress')).toBeVisible();
+    expect(await screen.findByText('33.3% attendance')).toBeVisible();
     fireEvent.change(screen.getByLabelText('Module'), { target: { value: 'native:new' } });
     expect(screen.queryByText('First lecture')).not.toBeInTheDocument();
     expect(screen.getByText('Future lecture')).toBeInTheDocument();
-    expect(screen.getByText('0% lecture progress')).toBeInTheDocument();
+    expect(screen.getByText('0% attendance')).toBeInTheDocument();
   });
 
   it('opens on the current teaching module and lets the learner choose all modules', async () => {

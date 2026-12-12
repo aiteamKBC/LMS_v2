@@ -50,7 +50,9 @@ class DirectoryRowTests(SimpleTestCase):
                 query = learner_directory_queryset(kind)
                 sql, _ = query.query.get_compiler(using='enrolment').as_sql()
                 self.assertIn('FROM "enrolment"."Created_users"', sql)
-                self.assertNotIn('"Learner"', sql)
+                self.assertIn('EXISTS(SELECT', sql)
+                self.assertIn('U1."enrolment_id" = ("enrolment"."Created_users"."id")', sql)
+                self.assertIn('"Learner"."learner_training_plan_modules"', sql)
                 self.assertNotIn('Aptem_users', sql)
                 for key in ('programme_id', 'cohort_id', 'group_id'):
                     self.assertIn(f'"enrolment"."Created_users"."{key}"', sql)
@@ -129,7 +131,10 @@ class DirectoryRowTests(SimpleTestCase):
                 # Login/Learner property behaviour, outside directory ownership.
                 learner._placement_names = ('Marketing', 'September', 'Group A')
                 learner._aptem_programme_status = None
-                self.assertEqual(to_list_row(learner)["hasLearningPlan"], expected)
+                with patch('learner_api.models.LearnerTrainingPlanModule.objects.using') as plans:
+                    plans.return_value.filter.return_value.exists.return_value = expected
+                    self.assertEqual(to_list_row(learner)["hasLearningPlan"], expected)
+                    plans.return_value.filter.assert_called_once_with(learner__enrolment_id=learner.pk)
 
     def test_the_case_owner_reaches_the_row_without_a_deferred_fetch(self):
         """The Case owner filter builds its options from these values, so the

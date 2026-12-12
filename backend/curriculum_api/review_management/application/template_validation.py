@@ -84,7 +84,7 @@ def validate_applicability(value, programme_id, errors):
 
 def validate_review_payload(
     payload, *, partial=False, programme_id=None, current_review_type_id=None,
-    current_signature_referrer=False,
+    current_signature_referrer=False, current=None,
 ):
     """Returns (cleaned, errors). ``partial`` allows PATCH to omit unset fields.
 
@@ -143,6 +143,12 @@ def validate_review_payload(
     if not partial or 'visibleTo' in payload:
         for role in PARTICIPANT_ROLES:
             cleaned[f'visible_{role}'] = bool(visible_to.get(role, True))
+
+    if not partial or 'signatures' in payload or 'visibleTo' in payload:
+        effective = {**(current or {}), **cleaned}
+        for role in ('advisor', 'employer', 'participant'):
+            if effective.get(f'signature_{role}') and not effective.get(f'visible_{role}', True):
+                errors['signatures'] = 'Required signers must be able to view the review.'
 
     if not partial or 'recordTimeSpent' in payload:
         cleaned['record_time_spent'] = bool(payload.get('recordTimeSpent'))

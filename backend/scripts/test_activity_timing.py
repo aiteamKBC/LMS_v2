@@ -17,6 +17,14 @@ class LearnerTestsConfig(AppConfig):
     name = 'learner_api'
 
 
+class CurriculumTestsConfig(AppConfig):
+    name = 'curriculum_api'
+
+
+class CoachTestsConfig(AppConfig):
+    name = 'coach_api'
+
+
 class LoginTestsConfig(AppConfig):
     name = 'login'
 
@@ -25,7 +33,7 @@ settings.configure(
     SECRET_KEY='synthetic-offline-timing-tests-only', USE_TZ=True, TIME_ZONE='Europe/London',
     DEFAULT_AUTO_FIELD='django.db.models.BigAutoField',
     INSTALLED_APPS=['django.contrib.auth', 'django.contrib.contenttypes',
-                    '__main__.LearnerTestsConfig', '__main__.LoginTestsConfig',
+                    '__main__.LearnerTestsConfig', '__main__.LoginTestsConfig', '__main__.CoachTestsConfig', '__main__.CurriculumTestsConfig',
                     'enrolment_api', 'quiz_api', 'engagement_api', 'system_audit'],
     DATABASES={name: {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'}
                for name in ('default', 'enrolment')},

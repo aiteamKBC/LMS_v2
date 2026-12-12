@@ -9,7 +9,7 @@ from . import dashboard_monthly as monthly
 
 
 class MonthlyProjectionTests(SimpleTestCase):
-    def fixture(self, query='', *, records=None, targets=None, subjects=None, bounds=None, sessions=None, reviews=None, fallback=None, lectures=None, attendance_hours=None):
+    def fixture(self, query='', *, records=None, targets=None, subjects=None, bounds=None, sessions=None, reviews=None, fallback=None, lectures=None, attendance_hours=None, saved_snapshot=None):
         from . import dashboard_tabs, attendance_lectures, overview_week, monthly_log_attendance
         source = SimpleNamespace(pk=265, id=265, email='synthetic@example.invalid')
         owner = {'id': 17, 'start_date': date(2026, 1, 1), 'end_date': date(2027, 1, 1)}
@@ -21,7 +21,7 @@ class MonthlyProjectionTests(SimpleTestCase):
              patch.object(monthly.canonical, 'entries_for', return_value=records or []) as entries, \
              patch.object(monthly.canonical, 'targets_for', return_value={'2026-10': 50} if targets is None else targets), \
              patch.object(monthly.canonical, 'query', return_value=[]), \
-             patch('learner_api.monthly_actuals.monthly_snapshot', return_value=None), \
+             patch('learner_api.monthly_actuals.monthly_snapshot', return_value=saved_snapshot), \
              patch.object(dashboard_tabs, 'learning_projection', return_value={}), \
              patch.object(monthly, 'display_subjects', return_value=subjects), \
              patch.object(monthly.schedule, 'read_dashboard', return_value=spine) as schedule, \

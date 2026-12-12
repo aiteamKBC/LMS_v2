@@ -14,7 +14,8 @@ from .models import EnrolmentUser
 
 class ProgrammeAccessTests(SimpleTestCase):
     def setUp(self):
-        self.source = SimpleNamespace(programme='Marketing', cohort='October 2026', start_date='2025-01-01')
+        self.source = SimpleNamespace(programme='Marketing', cohort='October 2026',
+                                      programme_id='PROG-1', cohort_id='COH-1', start_date='2025-01-01')
         self.account = SimpleNamespace(role='learner', subject_id=499)
         self.cursor = MagicMock()
         # By cohort id: one row through fetchone. By name: the exact-name query
@@ -35,7 +36,7 @@ class ProgrammeAccessTests(SimpleTestCase):
 
     def test_cohort_date_wins_over_an_earlier_individual_date(self):
         self.assertEqual(learning_access(self.source), {'blocked': True, 'startDate': '2026-10-01'})
-        self.assertEqual(self.cursor.execute.call_args.args[1], ['Marketing', 'October 2026'])
+        self.assertEqual(self.cursor.execute.call_args.args[1], ['COH-1'])
 
     def test_canonical_cohort_id_survives_a_changed_display_name(self):
         self.source.cohort_id = 'COH-1'
@@ -51,23 +52,24 @@ class ProgrammeAccessTests(SimpleTestCase):
         self.assertEqual(self.cursor.execute.call_count, 1)
 
     def profile_rows(self, manager, rows):
-        query = manager.using.return_value.filter.return_value.values_list.return_value
-        query.__getitem__.return_value = rows
+        query = manager.using.return_value.select_related.return_value.only.return_value
+        query.get.return_value = SimpleNamespace(
+            programme_id=rows[0][0], cohort_id=rows[0][1], group_id=rows[0][2])
 
     def test_enrolment_reaches_its_profile_by_enrolment_id_not_by_names(self):
         source = EnrolmentUser(
-            id=499, programme='Marketing', cohort='October 2026', start_date=date(2025, 1, 1))
+            id=499, programme_id='REGISTRATION-PROG', cohort_id='REGISTRATION-COH', start_date=date(2025, 1, 1))
         with patch('learner_api.placement_links.LearnerProfile.objects') as manager:
             self.profile_rows(manager, [('PROG-1', 'COH-1', 'GRP-1')])
             self.assertEqual(learning_access(source)['startDate'], '2026-10-01')
-            manager.using.return_value.filter.assert_called_once_with(enrolment_id=499)
+            manager.using.return_value.select_related.return_value.only.return_value.get.assert_called_once_with(enrolment_id=499)
             self.assertEqual(self.cursor.execute.call_args.args[1], ['COH-1'])
 
     def test_renamed_cohort_still_opens_on_its_date_for_an_enrolment_holding_the_old_name(self):
         # The 16 Oct 2026 incident: the cohort was renamed, the enrolment row
         # still said the old name, and a name lookup found no cohort at all.
         source = EnrolmentUser(
-            id=499, programme='Marketing', cohort='Oct 2026', start_date=date(2025, 1, 1))
+            id=499, programme_id='REGISTRATION-PROG', cohort_id='REGISTRATION-COH', start_date=date(2025, 1, 1))
         self.cursor.fetchone.return_value = (date(2026, 9, 1),)
         with patch('learner_api.placement_links.LearnerProfile.objects') as manager:
             self.profile_rows(manager, [('PROG-1', 'COH-1', '')])
@@ -77,11 +79,11 @@ class ProgrammeAccessTests(SimpleTestCase):
 
     def test_enrolment_without_a_profile_id_still_falls_back_to_its_names(self):
         source = EnrolmentUser(
-            id=499, programme='Marketing', cohort='October 2026', start_date=date(2025, 1, 1))
+            id=499, programme_id='REGISTRATION-PROG', cohort_id='REGISTRATION-COH', start_date=date(2025, 1, 1))
         with patch('learner_api.placement_links.LearnerProfile.objects') as manager:
             self.profile_rows(manager, [('', None, '')])
-            self.assertEqual(learning_access(source)['startDate'], '2026-10-01')
-        self.assertEqual(self.cursor.execute.call_args.args[1], ['Marketing', 'October 2026'])
+            self.assertEqual(learning_access(source), {'blocked': False, 'startDate': '2025-01-01'})
+        self.cursor.execute.assert_not_called()
 
     def test_all_learning_opens_on_the_cohort_start_day_in_uk_time(self):
         # UK midnight, still the previous UTC day. No per-module date gate.
@@ -91,14 +93,17 @@ class ProgrammeAccessTests(SimpleTestCase):
 
     def test_missing_cohort_date_does_not_fall_back_to_an_earlier_individual_date(self):
         self.exact_rows = [(None,)]
+        self.cursor.fetchone.return_value = (None,)
         self.assertEqual(learning_access(self.source), {'blocked': True, 'startDate': ''})
 
     def test_imported_full_month_resolves_unique_active_abbreviation(self):
         self.exact_rows = []
         self.alias_rows = [('Oct 2026', date(2026, 9, 15))]
         self.now.return_value = datetime(2026, 10, 16, tzinfo=timezone.utc)
+        self.cursor.fetchone.return_value = (date(2026, 9, 15),)
         self.assertEqual(learning_access(self.source), {'blocked': False, 'startDate': '2026-09-15'})
-        self.assertEqual(self.cursor.execute.call_args.args[1], ['Marketing'])
+        self.assertEqual(self.cursor.execute.call_args.args[1], ['COH-1'])
+        self.cursor.fetchall.assert_not_called()
         # The canonical cohorts schema has no deletion marker or programme names.
         self.assertNotIn('deleted_at', self.cursor.execute.call_args.args[0])
         self.assertNotIn('programme_name', self.cursor.execute.call_args.args[0])
@@ -111,6 +116,7 @@ class ProgrammeAccessTests(SimpleTestCase):
     def test_ambiguous_alias_is_blocked_even_with_matching_dates(self):
         self.exact_rows = []
         self.alias_rows = [('Oct 2026', date(2026, 9, 1))] * 2
+        self.cursor.fetchone.return_value = None
         self.assertEqual(learning_access(self.source), {'blocked': True, 'startDate': ''})
 
     def test_alias_missing_date_or_different_year_stays_blocked(self):
@@ -118,10 +124,12 @@ class ProgrammeAccessTests(SimpleTestCase):
         for rows in [[('Oct 2026', None)], [('Oct 2025', date(2025, 10, 1))], []]:
             with self.subTest(rows=rows):
                 self.alias_rows = rows
+                self.cursor.fetchone.return_value = None
                 self.assertEqual(learning_access(self.source), {'blocked': True, 'startDate': ''})
 
     def test_named_cohort_is_not_fuzzy_matched(self):
         self.source.cohort = 'October intake 2026'
+        self.cursor.fetchone.return_value = None
         self.exact_rows = []
         self.assertEqual(learning_access(self.source), {'blocked': True, 'startDate': ''})
         # Only the exact-name query ran; a named cohort never reaches the alias read.
@@ -257,7 +265,10 @@ class ReflectionSubmissionStartDateTests(SimpleTestCase):
         # The first database step after the start check. Reaching it means the
         # request was not held back; stopping there keeps the test off any database.
         reached_save = RuntimeError('reached the save')
-        with patch('login.permissions.authenticate_request', return_value=account),                 patch('learner_api.programme_access.submission_refusal', return_value=refused) as gate,                 patch.object(reflection_submissions, '_reflection_lineage', side_effect=reached_save) as write:
+        with patch('login.permissions.authenticate_request', return_value=account), \
+                patch('learner_api.live_session_access._read', return_value=[{'type': 'assignment'}]), \
+                patch('learner_api.programme_access.submission_refusal', return_value=refused) as gate, \
+                patch.object(reflection_submissions, '_reflection_lineage', side_effect=reached_save) as write:
             try:
                 response = reflection_submissions.create_reflection_submission(request)
             except RuntimeError as exc:

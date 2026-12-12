@@ -37,6 +37,9 @@ class Round6ReleaseBlockersPostgreSQLTests(TransactionTestCase):
             cursor.execute('''CREATE TABLE IF NOT EXISTS curriculum.programmes (
                 programme_id varchar(255) PRIMARY KEY, name text NOT NULL, status text
             )''')
+            # PlacementProgramme's minimal unmanaged fixture omits this current
+            # authoring column when the table was provisioned by another suite.
+            cursor.execute('ALTER TABLE curriculum.programmes ADD COLUMN IF NOT EXISTS status text')
             cursor.execute('''CREATE TABLE IF NOT EXISTS curriculum.modules (
                 module_catalogue_id varchar(255) PRIMARY KEY,
                 programme_id varchar(255), status text
@@ -63,8 +66,8 @@ class Round6ReleaseBlockersPostgreSQLTests(TransactionTestCase):
                  ('round6-inactive-programme', 'Inactive programme', 'inactive')],
             )
             cursor.executemany(
-                '''INSERT INTO curriculum.modules(module_catalogue_id,programme_id,status)
-                   VALUES (%s,%s,%s) ON CONFLICT (module_catalogue_id) DO UPDATE
+                '''INSERT INTO curriculum.modules(module_catalogue_id,programme_id,status,title)
+                   VALUES (%s,%s,%s,'Synthetic module') ON CONFLICT (module_catalogue_id) DO UPDATE
                    SET programme_id=excluded.programme_id,status=excluded.status''',
                 [(self.module_ids[0], self.programme_id, 'active'),
                  (self.module_ids[1], self.programme_id, 'active'),
@@ -72,8 +75,8 @@ class Round6ReleaseBlockersPostgreSQLTests(TransactionTestCase):
                  (self.module_ids[3], 'round6-inactive-programme', 'active')],
             )
             cursor.executemany(
-                '''INSERT INTO curriculum.weeks(id,module_catalogue_id,status)
-                   VALUES (%s,%s,%s) ON CONFLICT (id) DO UPDATE
+                '''INSERT INTO curriculum.weeks(id,module_catalogue_id,status,title)
+                   VALUES (%s,%s,%s,'Synthetic week') ON CONFLICT (id) DO UPDATE
                    SET module_catalogue_id=excluded.module_catalogue_id,status=excluded.status''',
                 [('round6-active-week', self.module_ids[0], 'active'),
                  ('round6-component-week', self.module_ids[1], 'active'),
@@ -82,8 +85,8 @@ class Round6ReleaseBlockersPostgreSQLTests(TransactionTestCase):
             )
             cursor.executemany(
                 '''INSERT INTO curriculum.components
-                   (id,module_catalogue_id,week_id,type,settings_json,status,display_order)
-                   VALUES (%s,%s,%s,'live_session',%s::jsonb,%s,1)
+                   (id,module_catalogue_id,week_id,type,settings_json,status,display_order,title)
+                   VALUES (%s,%s,%s,'live_session',%s::jsonb,%s,1,'Synthetic session')
                    ON CONFLICT (id) DO UPDATE SET module_catalogue_id=excluded.module_catalogue_id,
                    week_id=excluded.week_id,settings_json=excluded.settings_json,status=excluded.status''',
                 [('round6-active-component', self.module_ids[0], 'round6-active-week', '{}', 'active'),

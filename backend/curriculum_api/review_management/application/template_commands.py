@@ -85,6 +85,7 @@ def update_review(review_id, payload, *, actor='system', invalidate_curriculum_c
         programme_id=row['programme_id'],
         current_review_type_id=row.get('review_type_id'),
         current_signature_referrer=bool(row.get('signature_referrer')),
+        current=row,
     )
     if not errors:
         errors.update(_meeting_summary_activation_errors(cleaned, row))

@@ -155,7 +155,7 @@ class LearnerDetailPrefetchTests(SimpleTestCase):
         resolve_profile.assert_called_once_with(source, 19)
         prefetch.assert_called_once_with(
             [profile],
-            "ksb_assignment__profile_version__definitions",
+            "ksb_standard__definitions",
             "progress_entries__ksb_links",
             "progress_entries__quiz_answers__chosen_answers",
             "progress_entries__quiz_answers__correct_answers",
@@ -172,9 +172,10 @@ class LearnerReflectionStatusTests(SimpleTestCase):
     def test_loads_all_statuses_in_one_read_without_running_schema_ddl(self):
         cursor = MagicMock()
         cursor.__enter__.return_value = cursor
-        cursor.fetchall.return_value = [
-            ("quiz", "quiz-68", "accepted"),
-            ("reading", "COMP-1", "submitted_for_tutor_review"),
+        cursor.fetchall.side_effect = [
+            [(219,)],
+            [("quiz", "quiz-68", "accepted"),
+             ("reading", "COMP-1", "submitted_for_tutor_review")],
         ]
         connection = MagicMock()
         connection.cursor.return_value = cursor
@@ -203,9 +204,13 @@ class LearnerReflectionStatusTests(SimpleTestCase):
         self.assertNotIn("create ", sql)
         self.assertNotIn("alter ", sql)
         self.assertNotIn("drop ", sql)
+        self.assertEqual(cursor.execute.call_args.args[1], ["commercial", 219])
 
 
 class AssignmentFormReadinessTests(SimpleTestCase):
+    def setUp(self):
+        self.enterContext(patch('learner_api.monthly_assignment.resubmission_booking_satisfied', return_value=True))
+
     def _connection_with_payload(self, payload):
         cursor = MagicMock()
         cursor.__enter__.return_value = cursor
@@ -244,7 +249,14 @@ class AssignmentFormReadinessTests(SimpleTestCase):
 
 
 class LearnerProgressionTests(SimpleTestCase):
+    def setUp(self):
+        profiles = self.enterContext(patch('learner_api.models.LearnerProfile.objects.using'))
+        profiles.return_value.filter.return_value.values_list.return_value = [55]
+        modules = self.enterContext(patch('learner_api.models.LearnerTrainingPlanModule.objects.using'))
+        self.assigned = modules.return_value.filter.return_value.exists
+
     def _learner(self, status, start_date="2026-09-01", learner_type="apprenticeship", plan=None):
+        self.assigned.return_value = bool(plan)
         return SimpleNamespace(
             pk=19,
             learner_type=learner_type,
@@ -1061,7 +1073,7 @@ class LearnerSoftDeletedCurriculumVisibilityTests(SimpleTestCase):
     def test_live_resolution_hides_stamped_rows_and_excludes_missing_rows(self):
         # The canonical curriculum.modules table has no deletion marker: every
         # assigned module row resolves, an assigned module with no row stays out
-        # of the live tree, and weeks/components with deleted_at are hidden.
+        # of the live tree, and inactive weeks/components are hidden.
         cursor = ScriptedCursor([[], [], []])
         weeks = [{
             "module": "Deleted module", "week": "Deleted week",
@@ -1079,8 +1091,8 @@ class LearnerSoftDeletedCurriculumVisibilityTests(SimpleTestCase):
         module_query, week_query, component_query = [" ".join(query.lower().split()) for query in cursor.queries[:3]]
         self.assertNotIn("deleted_at", module_query)
         self.assertNotIn("deleted_via_parent", module_query)
-        self.assertIn("(weeks.deleted_at is null)", week_query)
-        self.assertIn("(components.deleted_at is null)", component_query)
+        self.assertIn("lower(btrim(coalesce(weeks.status, ''))) <> 'inactive'", week_query)
+        self.assertIn("lower(btrim(coalesce(components.status, ''))) <> 'inactive'", component_query)
         for query in (week_query, component_query):
             self.assertNotIn("deleted_via_parent", query)
             self.assertNotIn("archived_module", query)
@@ -1387,14 +1399,15 @@ class LearnerKsbSnapshotTests(SimpleTestCase):
     @patch("learner_api.active_users.replace_learner_ksbs")
     @patch("learner_api.active_users._fetch_ksb_items", return_value=[])
     def test_refresh_learner_ksb_snapshot_preserves_existing_rows_when_lookup_is_empty(self, fetch_ksbs, replace_ksbs):
-        learner = SimpleNamespace(id=42)
+        learner = SimpleNamespace(id=42, ksbs=[{"code": "K1", "description": "Pinned standard"}])
         source = SimpleNamespace(programme="Programme A", training_plan=[])
 
         result = refresh_learner_ksb_snapshot(learner, source, training_plan=[])
 
-        self.assertEqual(result, [])
-        fetch_ksbs.assert_called_once_with("Programme A", training_plan=[])
-        replace_ksbs.assert_not_called()
+        self.assertEqual(result, learner.ksbs)
+        fetch_ksbs.assert_not_called()
+        # Empty item input cannot replace a pinned official standard.
+        replace_ksbs.assert_called_once_with(learner, [])
 
     @patch("learner_api.active_users._fetch_ksb_items_from_profile_source")
     @patch("learner_api.active_users._resolve_ksb_profile_source_id")
@@ -1416,15 +1429,11 @@ class LearnerKsbSnapshotTests(SimpleTestCase):
 
         result = _fetch_ksb_items("Programme A", training_plan=[{"moduleId": "MOD-1"}])
 
-        self.assertEqual(result, fetch_from_profile_source.return_value)
-        resolve_programme_id.assert_called_once_with("Programme A", training_plan=[{"moduleId": "MOD-1"}])
-        fetch_for_programme.assert_not_called()
-        resolve_profile_source.assert_called_once_with(
-            programme_id="PROG-1",
-            programme="Programme A",
-            training_plan=[{"moduleId": "MOD-1"}],
-        )
-        fetch_from_profile_source.assert_called_once_with("KSBP-1")
+        self.assertEqual(result, fetch_for_programme.return_value)
+        resolve_programme_id.assert_called_once_with("Programme A", [{"moduleId": "MOD-1"}])
+        fetch_for_programme.assert_called_once_with("PROG-1")
+        resolve_profile_source.assert_not_called()
+        fetch_from_profile_source.assert_not_called()
         fetch_from_plan_mappings.assert_not_called()
 
     @patch("learner_api.active_users._fetch_ksb_items_from_profile_source", return_value=[
@@ -1446,15 +1455,11 @@ class LearnerKsbSnapshotTests(SimpleTestCase):
     ):
         result = _fetch_ksb_items("Programme A", training_plan=[{"moduleId": "MOD-1"}])
 
-        self.assertEqual(result, fetch_from_profile_source.return_value)
-        resolve_programme_id.assert_called_once_with("Programme A", training_plan=[{"moduleId": "MOD-1"}])
-        fetch_for_programme.assert_not_called()
-        resolve_profile_source.assert_called_once_with(
-            programme_id="PROG-1",
-            programme="Programme A",
-            training_plan=[{"moduleId": "MOD-1"}],
-        )
-        fetch_from_profile_source.assert_called_once_with("KSBP-1")
+        self.assertEqual(result, fetch_for_programme.return_value)
+        resolve_programme_id.assert_called_once_with("Programme A", [{"moduleId": "MOD-1"}])
+        fetch_for_programme.assert_called_once_with("PROG-1")
+        resolve_profile_source.assert_not_called()
+        fetch_from_profile_source.assert_not_called()
         fetch_from_plan_mappings.assert_not_called()
 
     @patch("learner_api.active_users._fetch_ksb_items_from_profile_source", return_value=[])
@@ -1474,20 +1479,12 @@ class LearnerKsbSnapshotTests(SimpleTestCase):
     ):
         result = _fetch_ksb_items("Programme A", training_plan=[{"moduleId": "MOD-1"}])
 
-        self.assertEqual(result, fetch_from_plan_mappings.return_value)
-        resolve_programme_id.assert_called_once_with("Programme A", training_plan=[{"moduleId": "MOD-1"}])
-        fetch_for_programme.assert_called_once_with("PROG-1", "Programme A")
-        resolve_profile_source.assert_called_once_with(
-            programme_id="PROG-1",
-            programme="Programme A",
-            training_plan=[{"moduleId": "MOD-1"}],
-        )
-        fetch_from_profile_source.assert_called_once_with("KSBP-1")
-        fetch_from_plan_mappings.assert_called_once_with(
-            programme_id="PROG-1",
-            programme="Programme A",
-            training_plan=[{"moduleId": "MOD-1"}],
-        )
+        self.assertEqual(result, fetch_for_programme.return_value)
+        resolve_programme_id.assert_called_once_with("Programme A", [{"moduleId": "MOD-1"}])
+        fetch_for_programme.assert_called_once_with("PROG-1")
+        resolve_profile_source.assert_not_called()
+        fetch_from_profile_source.assert_not_called()
+        fetch_from_plan_mappings.assert_not_called()
 
 
 class ResolveProgrammeIdTests(SimpleTestCase):
@@ -1502,19 +1499,19 @@ class ResolveProgrammeIdTests(SimpleTestCase):
         # The shared module's owner sorts first; the learner's own programme
         # must still be chosen, or they are offered another standard's KSBs.
         cursor = ScriptedCursor([[
-            ("PROG-MM-L6", "Marketing Manager Level 6"),
-            ("PROG-PCP-L6", "Project Controls Professional Level 6"),
+            ("PROG-PCP-L6",),
         ]])
 
         result = self._resolve(cursor, "Project Controls Professional Level 6")
 
         self.assertEqual(result, "PROG-PCP-L6")
         self.assertEqual(len(cursor.queries), 1)
+        self.assertIn("WHERE lower(btrim(COALESCE(name", cursor.queries[0])
+        self.assertIn("ORDER BY CASE", cursor.queries[0])
 
     def test_programme_name_with_cohort_suffix_matches_its_module_owner(self):
         cursor = ScriptedCursor([[
-            ("PROG-MM-L6", "Marketing Manager Level 6"),
-            ("PROG-PCP-L6", "Project Controls Professional Level 6"),
+            ("PROG-PCP-L6",),
         ]])
 
         result = self._resolve(cursor, "Project Controls Professional Level 6 - Feb 2026")
@@ -1531,7 +1528,6 @@ class ResolveProgrammeIdTests(SimpleTestCase):
 
     def test_unmatched_owners_fall_back_to_the_programme_name(self):
         cursor = ScriptedCursor([
-            [("PROG-A", "Programme A"), ("PROG-B", "Programme B")],
             [("PROG-C",)],
         ])
 

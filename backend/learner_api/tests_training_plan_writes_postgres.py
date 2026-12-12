@@ -13,6 +13,7 @@ import threading
 import unittest
 import uuid
 from collections import defaultdict
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -47,6 +48,53 @@ from learner_api import learning_plan as learning_plan_editor
 
 
 DB = "enrolment"
+
+
+def _require_guarded_postgres():
+    database = connections[DB]
+    if database.vendor != "postgresql":
+        raise AssertionError("Training-plan integration tests require PostgreSQL.")
+    if settings.USE_SECURITY_TEST_BRANCH:
+        return
+    expected_directory = getattr(settings, 'DISPOSABLE_POSTGRES_DATA_DIRECTORY', None)
+    config = database.settings_dict
+    if not (settings.USE_DISPOSABLE_POSTGRES_TEST and expected_directory
+            and config.get('HOST') in {'127.0.0.1', 'localhost'}
+            and str(config.get('NAME', '')).startswith('test_')):
+        raise AssertionError("Refusing writes outside a verified disposable PostgreSQL test database.")
+    with database.cursor() as cursor:
+        cursor.execute("SELECT host(inet_server_addr()), current_database(), "
+                       "current_setting('data_directory'), current_setting('neon.branch_id', true)")
+        host, name, directory, branch = cursor.fetchone()
+    if (host != '127.0.0.1' or name != config['NAME'] or branch
+            or Path(directory).resolve() != Path(expected_directory).resolve()):
+        raise AssertionError("The PostgreSQL server does not match the verified disposable cluster.")
+
+
+def _seed_local_curriculum():
+    """Two programmes and a complete two-week hierarchy in the disposable DB."""
+    suffix = uuid.uuid4().hex
+    modules = [f"PLAN-MODULE-{suffix}-{part}" for part in ('A', 'B')]
+    programmes = [f"PLAN-PROGRAMME-{suffix}-{part}" for part in ('A', 'B')]
+    weeks = [f"PLAN-WEEK-{suffix}-{part}" for part in (1, 2)]
+    components = [f"PLAN-COMPONENT-{suffix}-{part}" for part in range(3)]
+    with connections[DB].cursor() as cursor:
+        for module, programme in zip(modules, programmes):
+            cursor.execute("INSERT INTO curriculum.programmes (programme_id, name) VALUES (%s, %s)",
+                           [programme, programme])
+            cursor.execute("INSERT INTO curriculum.modules (module_catalogue_id, programme_id, title, status) "
+                           "VALUES (%s, %s, %s, 'active')", [module, programme, module])
+        for position, week in enumerate(weeks):
+            cursor.execute("INSERT INTO curriculum.weeks "
+                           "(id, module_catalogue_id, week_number, display_order, title, status) "
+                           "VALUES (%s, %s, %s, %s, %s, 'active')",
+                           [week, modules[0], position + 1, position, week])
+        for position, component in enumerate(components):
+            cursor.execute("INSERT INTO curriculum.components "
+                           "(id, module_catalogue_id, week_id, type, title, display_order, status) "
+                           "VALUES (%s, %s, %s, 'reading', %s, %s, 'active')",
+                           [component, modules[0], weeks[0 if position < 2 else 1], component, position])
+    return modules, programmes, weeks, components
 
 
 def _payload_for(learner_id: int):
@@ -94,41 +142,13 @@ class CanonicalTrainingPlanWriterPostgresTests(TestCase):
 
     @classmethod
     def setUpClass(cls):
-        if not (settings.USE_SECURITY_TEST_BRANCH or settings.USE_DISPOSABLE_POSTGRES_TEST):
-            raise AssertionError("Refusing writer tests outside a guarded PostgreSQL test database.")
-        if connections[DB].vendor != "postgresql":
-            raise AssertionError("Phase-1 writer integration tests require PostgreSQL.")
+        _require_guarded_postgres()
         super().setUpClass()
 
     @classmethod
     def setUpTestData(cls):
         if settings.USE_DISPOSABLE_POSTGRES_TEST:
-            suffix = uuid.uuid4().hex
-            module_ids = [f"PLAN-MODULE-{suffix}-A", f"PLAN-MODULE-{suffix}-B"]
-            programme_ids = [f"PLAN-PROGRAMME-{suffix}-A", f"PLAN-PROGRAMME-{suffix}-B"]
-            with connections[DB].cursor() as cursor:
-                for module_id, programme_id in zip(module_ids, programme_ids):
-                    cursor.execute(
-                        "INSERT INTO curriculum.modules (module_catalogue_id, programme_id, title, status) "
-                        "VALUES (%s, %s, %s, 'active')",
-                        [module_id, programme_id, module_id],
-                    )
-                week_ids = [f"PLAN-WEEK-{suffix}-1", f"PLAN-WEEK-{suffix}-2"]
-                for position, week_id in enumerate(week_ids):
-                    cursor.execute(
-                        "INSERT INTO curriculum.weeks "
-                        "(id, module_catalogue_id, week_number, display_order, title, status) "
-                        "VALUES (%s, %s, %s, %s, %s, 'active')",
-                        [week_id, module_ids[0], position + 1, position, week_id],
-                    )
-                for position in range(2):
-                    cursor.execute(
-                        "INSERT INTO curriculum.components "
-                        "(id, module_catalogue_id, week_id, type, title, display_order, status) "
-                        "VALUES (%s, %s, %s, 'reading', %s, %s, 'active')",
-                        [f"PLAN-COMPONENT-{suffix}-{position}", module_ids[0], week_ids[0],
-                         f"Component {position}", position],
-                    )
+            _seed_local_curriculum()
         components = list(
             ModuleAuthoringComponent.objects.using(DB)
             .order_by("module_catalogue_id", "week_id", "display_order", "id")
@@ -198,13 +218,23 @@ class CanonicalTrainingPlanWriterPostgresTests(TestCase):
             programme_status="",
             programme_id=cls.module_programme_id,
         )
-        cls.editor_source = EnrolmentUser.all_learners.using(DB).create(
-            username="Phase Two Editor Test",
-            email=f"phase2-editor-{suffix}@example.invalid",
-            learner_type="commercial",
-            programme_status="Active",
-            programme_id=cls.module_programme_id,
-        )
+        # The canonical editor deliberately defers the retired JSON plan and
+        # summary columns. Its source fixture must not recreate those columns.
+        source_values = dict(username="Phase Two Editor Test",
+            email=f"phase2-editor-{suffix}@example.invalid", learner_type="commercial",
+            programme_status="Active", programme_id=cls.module_programme_id)
+        if settings.USE_DISPOSABLE_POSTGRES_TEST:
+            source_values['uuid'] = uuid.uuid4()
+            source_values['free_courses'] = '[]'
+            with connections[DB].cursor() as cursor:
+                columns = ','.join(connections[DB].ops.quote_name(
+                    EnrolmentUser._meta.get_field(name).column) for name in source_values)
+                cursor.execute(f'INSERT INTO enrolment."Created_users" ({columns}) '
+                               f'VALUES ({",".join(["%s"] * len(source_values))}) RETURNING id',
+                               list(source_values.values()))
+                cls.editor_source = EnrolmentUser(pk=cursor.fetchone()[0], **source_values)
+        else:
+            cls.editor_source = EnrolmentUser.all_learners.using(DB).create(**source_values)
         cls.editor_learner = LearnerProfile._base_manager.using(DB).create(
             enrolment_id=cls.editor_source.pk,
             full_name="Phase Two Editor Test",
@@ -508,10 +538,11 @@ class CanonicalTrainingPlanWriterPostgresTests(TestCase):
         )
         first_invalidate.assert_called_once()
 
-        self.editor_source.refresh_from_db(using=DB)
-        self.assertEqual(self.editor_source.training_plan[0]["moduleId"], self.module_id)
-        self.assertNotIn("assignmentMode", self.editor_source.training_plan[0])
-        self.assertTrue(self.editor_source.modules)
+        response_plan = json.loads(first_response.content)['plan']
+        self.assertEqual(response_plan[0]["moduleId"], self.module_id)
+        self.assertNotIn("assignmentMode", response_plan[0])
+        self.assertTrue(_payload_for(self.editor_learner.pk))
+        self.assertEqual(response_plan, list(first.plan))
 
         repeated_response, _ = patch_plan([self.module_id], first.plan_version)
         self.assertEqual(repeated_response.status_code, 200)
@@ -564,11 +595,27 @@ class CanonicalTrainingPlanHistoryProtectionPostgresTests(TestCase):
 
     @classmethod
     def setUpClass(cls):
-        if not settings.USE_SECURITY_TEST_BRANCH:
-            raise AssertionError("Refusing history tests outside guarded security-branch mode.")
-        if connections[DB].vendor != "postgresql":
-            raise AssertionError("History-protection integration tests require PostgreSQL.")
+        _require_guarded_postgres()
         super().setUpClass()
+
+    @classmethod
+    def setUpTestData(cls):
+        if not settings.USE_DISPOSABLE_POSTGRES_TEST:
+            return
+        modules, _programmes, weeks, components = _seed_local_curriculum()
+        learner = LearnerProfile._base_manager.using(DB).create(
+            full_name='Historical Plan Test', email=f'history-{uuid.uuid4().hex}@example.invalid',
+            phone_number='', lifecycle_status='active', learner_type='commercial', programme_status='')
+        module = LearnerTrainingPlanModule._base_manager.using(DB).create(
+            learner=learner, curriculum_module_id=modules[0], position=1)
+        week = LearnerTrainingPlanWeek._base_manager.using(DB).create(
+            plan_module=module, curriculum_week_id=weeks[0], position=1)
+        # Saved historical placement predates the component's move to week two.
+        component = LearnerTrainingPlanComponent._base_manager.using(DB).create(
+            plan_week=week, curriculum_component_id=components[2], position=1)
+        LearnerProgressEntry._base_manager.using(DB).create(
+            learner=learner, plan_component=component, entry_order=0, kind='reading',
+            module_ref=modules[0], week_ref=weeks[0], component_ref=components[2])
 
     def test_progress_dependency_blocks_cascade_and_keeps_link(self):
         # Choose the smallest linked plan so this safety proof remains focused
@@ -706,10 +753,9 @@ class CanonicalTrainingPlanHistoryProtectionPostgresTests(TestCase):
 
 class CanonicalTrainingPlanConcurrencyPostgresTests(unittest.TestCase):
     def test_two_writers_with_one_version_yield_one_success_and_one_stale_conflict(self):
-        if not settings.USE_SECURITY_TEST_BRANCH:
-            self.fail("Refusing concurrency writes outside guarded security-branch mode.")
-        if connections[DB].vendor != "postgresql":
-            self.fail("Concurrency integration tests require PostgreSQL.")
+        _require_guarded_postgres()
+        if settings.USE_DISPOSABLE_POSTGRES_TEST:
+            _seed_local_curriculum()
 
         module_ids = list(
             ModuleAuthoringModule.objects.using(DB)

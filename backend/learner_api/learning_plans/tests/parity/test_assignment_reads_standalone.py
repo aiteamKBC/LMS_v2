@@ -50,7 +50,7 @@ def outcome(function, *args, **kwargs):
 
 class AssignmentReadParity(unittest.TestCase):
     def test_frozen_evidence_and_exact_function_constant_parity(self):
-        self.assertEqual(hashlib.sha256(SNAPSHOT_PATH.read_bytes()).hexdigest(),
+        self.assertEqual(hashlib.sha256(SNAPSHOT_PATH.read_bytes().replace(b'\r\n', b'\n')).hexdigest(),
                          '5e15bcdd1620dcf736de935feb646a9ac41883a0febd59a3d1d7d7237ec73113')
         old = {node.name if isinstance(node, ast.FunctionDef) else node.targets[0].id: ast.dump(node)
                for node in declarations(False)}

@@ -96,13 +96,14 @@ class MeetingAttendanceTests(SimpleTestCase):
             'sessionTitle': self.meeting['title'], 'sessionDate': '2026-09-14', 'reasonCategory': 'illness', 'recoveryMethod': ''})
         with patch.object(absence, '_source_learner', return_value=self.source), \
             patch.object(absence, '_resolve_absent_attendance', return_value=(8000000000000000012, '')), \
-            patch.object(absence, 'learner_profile_for_source', return_value=SimpleNamespace(coach_name='Coach', coach_email='coach@example.test')), \
+            patch.object(absence, 'learner_profile_for_source', return_value=SimpleNamespace(id=212, coach_name='Coach', coach_email='coach@example.test')), \
             patch.object(absence, 'CoachAbsenceReport') as model, patch.object(absence.transaction, 'atomic', return_value=nullcontext()), \
             patch.object(absence, '_send_after_commit'), patch.object(absence, '_serialize', return_value={'id': 1}):
             model.objects.filter.return_value.exists.return_value = False
             model.objects.filter.return_value.count.return_value = 0
             response = unwrap(absence.learner_absence_reports)(request, 'apprenticeship', 12)
         self.assertEqual(response.status_code, 201)
+        self.assertEqual(model.objects.create.call_args.kwargs['learner_profile_id'], 212)
         self.assertEqual(model.objects.create.call_args.kwargs['recovery_method'], '')
         self.assertIsNone(model.objects.create.call_args.kwargs['catchup_event_key'])
 

@@ -45,7 +45,7 @@ class CanonicalKsbConsumerTests(SimpleTestCase):
             call.args for call in query.call_args_list
             if call.args[0].lstrip().startswith('WITH canonical AS')
         )
-        self.assertEqual(params, [407])
+        self.assertEqual(params, [[407]])
         self.assertIn('FROM canonical entry', sql)
         self.assertNotIn('JOIN canonical p ON p.id=k.progress_id', sql)
         self.assertNotIn('FROM "Learner".learner_progress_entries entry', sql)

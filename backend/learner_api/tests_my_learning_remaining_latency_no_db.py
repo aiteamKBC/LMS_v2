@@ -120,7 +120,7 @@ class RemainingLatencyTests(SimpleTestCase):
         with patch.object(canonical,'query',return_value=[]) as query, \
              patch.object(canonical,'current_records',return_value=[]):
             canonical.entries_for({'id':9},catalogue_summary=True)
-            catalogue = next(call.args[0] for call in query.call_args_list
+            catalogue, catalogue_params = next(call.args for call in query.call_args_list
                              if 'reporting_segments AS' in call.args[0])
             query.reset_mock()
             canonical.entries_for({'id':9},training_summary=True)
@@ -129,7 +129,8 @@ class RemainingLatencyTests(SimpleTestCase):
         self.assertIn("'[{}]'::jsonb AS payload", catalogue)
         self.assertNotIn('jsonb_agg(jsonb_build_object(\'id\',s.id)',catalogue)
         self.assertIn('p.learner_id=s.learner_id',catalogue)
-        self.assertIn('progress.learner_id=%s',catalogue)
+        self.assertIn('progress.learner_id=ANY(%s)',catalogue)
+        self.assertEqual(catalogue_params, [[9]])
         self.assertIn("jsonb_agg(jsonb_build_object('id',s.id)",other)
 
     def test_shared_result_read_is_scoped_to_relevant_occurrences(self):

@@ -208,6 +208,7 @@ class HistoricalFormContractTests(SimpleTestCase):
         cursor.description = [(key,) for key in row]
         cursor.fetchall.return_value = [tuple(row.values())]
         with patch.object(views, "fetch_caseload_dashboard_profiles", return_value=[person]), \
+             patch.object(views, "fetch_caseload_timetable_profiles", return_value=[person]), \
              patch.object(views, "resolve_effective_aptem_ids", return_value=({21: 6301}, set())), \
              patch.object(views, "get_learner_db_alias", return_value="default"), \
              patch.object(views, "connections") as connections, \

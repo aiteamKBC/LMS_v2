@@ -7,7 +7,7 @@ same conditions advance_learner checks, so the page can say what is true.
 """
 from datetime import date, timedelta
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 
 from django.test import SimpleTestCase
 from django.utils import timezone
@@ -22,8 +22,7 @@ def _learner(**kwargs):
         'pk': 124,
         'learner_type': 'commercial',
         'programme_status': 'Delivery',
-        'learning_plan': None,
-        'training_plan': None,
+        'assigned_modules': [],
         'start_date': PAST.isoformat(),
     }
     fields.update(kwargs)
@@ -32,7 +31,12 @@ def _learner(**kwargs):
 
 class AccessGateTests(SimpleTestCase):
     def _gate(self, learner, start=PAST, documents=None):
-        with patch('learner_api.learner_progression._programme_start_date', return_value=start), \
+        profiles, modules = MagicMock(), MagicMock()
+        profiles.using.return_value.filter.return_value.values_list.return_value = [901]
+        modules.using.return_value.filter.return_value.exists.return_value = bool(learner.assigned_modules)
+        with patch('learner_api.models.LearnerProfile.objects', profiles), \
+                patch('learner_api.models.LearnerTrainingPlanModule.objects', modules), \
+                patch('learner_api.learner_progression._programme_start_date', return_value=start), \
                 patch('learner_api.learner_progression._has_platform_invitation', return_value=True), \
                 patch('learner_api.learner_progression.compliance_document_state',
                       return_value=documents or {}):
@@ -49,13 +53,13 @@ class AccessGateTests(SimpleTestCase):
     def test_a_start_date_still_ahead_is_reported_as_such(self):
         ahead = timezone.localdate() + timedelta(days=30)
 
-        gate = self._gate(_learner(learning_plan=[{'moduleId': 'MOD-1'}]), start=ahead)
+        gate = self._gate(_learner(assigned_modules=[{'moduleId': 'MOD-1'}]), start=ahead)
 
         self.assertEqual(gate['reasons'], ['start-date-future'])
         self.assertEqual(gate['startDate'], ahead.isoformat())
 
     def test_a_missing_start_date_is_its_own_reason(self):
-        gate = self._gate(_learner(learning_plan=[{'moduleId': 'MOD-1'}]), start=None)
+        gate = self._gate(_learner(assigned_modules=[{'moduleId': 'MOD-1'}]), start=None)
 
         self.assertEqual(gate['reasons'], ['start-date-missing'])
         self.assertEqual(gate['startDate'], '')
@@ -68,7 +72,7 @@ class AccessGateTests(SimpleTestCase):
         self.assertEqual(gate['reasons'], ['plan', 'start-date-future'])
 
     def test_a_learner_with_everything_in_place_is_not_blocked(self):
-        gate = self._gate(_learner(learning_plan=[{'moduleId': 'MOD-1'}]))
+        gate = self._gate(_learner(assigned_modules=[{'moduleId': 'MOD-1'}]))
 
         self.assertFalse(gate['blocked'])
         self.assertEqual(gate['reasons'], [])

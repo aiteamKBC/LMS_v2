@@ -18,6 +18,7 @@ from unittest.mock import Mock, patch
 
 from django.test import RequestFactory, SimpleTestCase
 
+from .tests_learning_plan_editor_fixture import canonical_editor_fixture
 from .learning_plan import _module_payload, _programmes, learning_plan
 
 OWN_PROGRAMME = "PROG-MBA"
@@ -48,6 +49,7 @@ OWN_ONLY = [m for m in CATALOGUE if m["programmeId"] == OWN_PROGRAMME]
 def _learner(plan=None):
     return SimpleNamespace(
         id=19, pk=19, username="test learner", programme="MBA", cohort="C1",
+        programme_id=OWN_PROGRAMME, cohort_id="C1", group_id="G1",
         group="G1", programme_status="Delivery", learning_plan=plan, free_courses=[], save=Mock(),
     )
 
@@ -58,22 +60,17 @@ class LearningPlanProgrammeTests(SimpleTestCase):
         self.enterContext(patch('learner_api.learning_plan._meetings', return_value=([], '')))
 
     def _call(self, learner, method="GET", body=None):
+        if body is not None:
+            body = {**body, "expectedPlanVersion": "fixture-v1"}
         factory = RequestFactory()
         url = "/learner_api/learning-plan/19/"
         request = (
             factory.get(url) if method == "GET"
             else factory.patch(url, data=json.dumps(body), content_type="application/json")
         )
-        # The reporting projection is outside these catalogue assertions.
+        assigned = learner.learning_plan if learner.learning_plan is not None else [OWN_ONLY[0]]
         with patch("login.permissions.authenticate_request", return_value=SimpleNamespace(role="admin")), \
-                patch("learner_api.learning_plan.sync_learning_plan_mirror"), \
-                patch("learner_api.learning_plan.EnrolmentUser") as model, \
-                patch("learner_api.learning_plan._programme_modules", return_value=OWN_ONLY), \
-                patch("learner_api.learning_plan._all_modules", return_value=CATALOGUE), \
-                patch("learner_api.learning_plan._modules_by_id",
-                      side_effect=lambda ids: {m["moduleId"]: m for m in CATALOGUE if m["moduleId"] in set(ids)}), \
-                patch("learner_api.learning_plan._group_module_ids", return_value=["MOD-OWN-1"]):
-            model.all_learners.get.return_value = learner
+                canonical_editor_fixture(learner, CATALOGUE, assigned, preset=['MOD-OWN-1'], own=OWN_ONLY):
             response = learning_plan(request, 19)
         return response, json.loads(response.content)
 
@@ -117,7 +114,7 @@ class LearningPlanProgrammeTests(SimpleTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual([m["moduleId"] for m in body["plan"]], ["MOD-OWN-1", "MOD-OTHER-1"])
-        self.assertEqual(learner.learning_plan[1]["programmeName"], "Project Controls Professional")
+        self.assertEqual(body["plan"][1]["programmeName"], "Project Controls Professional")
 
     def test_the_saved_hours_come_from_the_catalogue_not_the_client(self):
         learner = _learner()
@@ -133,7 +130,7 @@ class LearningPlanProgrammeTests(SimpleTestCase):
         response, body = self._call(_learner(), "PATCH", {"modules": ["MOD-NOPE"]})
 
         self.assertEqual(response.status_code, 400)
-        self.assertIn("catalogue", body["error"].lower())
+        self.assertEqual(body["error"]["code"], "unknown_curriculum_assignment")
 
     def test_the_total_covers_modules_from_both_programmes(self):
         _response, body = self._call(

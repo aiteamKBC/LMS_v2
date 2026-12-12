@@ -1,15 +1,17 @@
-"""Phase 4 counting and persisted write/read regressions on isolated SQLite."""
+"""Phase 4 counting and persisted canonical-model write/read regressions."""
 import json
 from datetime import date, datetime, timedelta, timezone as utc
 from inspect import unwrap
 from types import SimpleNamespace
 from unittest.mock import patch
 from contextlib import nullcontext
+from django.db import connections
 from django.test import SimpleTestCase, TestCase, RequestFactory
 from .attendance_rules import attendance_outcome, canonical_status
 from .attendance_lectures import attendance_read_contract, _merge_register_duplicates
 from .tests_attendance_lectures import register_row
 from coach_api import bulk_attendance as bulk
+from .models import LearnerProfile, PlacementCoach
 
 NOW = datetime(2026, 9, 20, 12, tzinfo=utc.utc)
 
@@ -65,9 +67,21 @@ class AttendanceRulesTests(SimpleTestCase):
         self.assertEqual(result[0]['legacy_ambiguity'], ['teams:occ'])
 
 class AttendanceWriteReadTests(TestCase):
+    databases = {'default', 'enrolment'}
+
     def setUp(self):
+        # Both aliases target the isolated test database. Canonical ownership
+        # reads must see the same uncommitted fixtures as the attendance writes.
+        self.enterContext(patch.object(connections._connections, 'enrolment', connections['default']))
+        coach = PlacementCoach.objects.using('default').create(
+            id='phase4-coach', name='Synthetic Coach', email='coach@example.test', status='active')
+        for profile_id, source_id in ((42, 901), (43, 902)):
+            LearnerProfile._base_manager.using('default').create(
+                id=profile_id, enrolment_id=source_id, full_name='Synthetic Learner',
+                email=f'phase4-{profile_id}@example.test', lifecycle_status='active',
+                learner_type='commercial', coach_id=coach.pk)
         self.source = SimpleNamespace(id=901, email='synthetic@example.test')
-        self.profile = SimpleNamespace(id=42, _caseload_source=self.source)
+        self.profile = SimpleNamespace(id=42, coach_id=coach.pk, _caseload_source=self.source)
         self.schedule = [register_row(source='microsoft-teams', session_id='occ', attendance_status='pending',
             scheduled_start=NOW-timedelta(days=1, hours=2), scheduled_end=NOW-timedelta(days=1),
             session_date=date(2026, 9, 19))]
@@ -81,8 +95,23 @@ class AttendanceWriteReadTests(TestCase):
         ):
             mock = patch(target, **kwargs).start()
             if 'AbsenceReport' in target:
+                mock.filter.return_value.only.return_value = mock.filter.return_value
                 mock.filter.return_value.order_by.return_value = []
         self.addCleanup(patch.stopall)
+        # Bulk attendance now obtains its raw rows from the persisted-register
+        # reader. Supply the same synthetic evidence at that boundary; keep the
+        # real attendance projection, correction storage and version checks.
+        self.enterContext(patch('coach_api.bulk_register.register_rows', side_effect=self.register_rows))
+
+    def register_rows(self, profiles, *, occurrence_id=None, **kwargs):
+        from .attendance_lectures import lecture_register
+        result = {}
+        for profile in profiles:
+            rows = lecture_register(profile._caseload_source, learner_profile_id=profile.id,
+                                    apply_adjustments=False)
+            result[str(profile.id)] = [row for row in rows if occurrence_id is None
+                                      or str(row['session_id']) == occurrence_id]
+        return result
 
     def read(self):
         return attendance_read_contract(self.source, learner_profile_id=42)
@@ -306,7 +335,8 @@ class AttendanceWriteReadTests(TestCase):
     def test_manual_only_learner_still_uses_canonical_summary(self):
         self.schedule.clear()
         from coach_api.models import CoachManualAttendance
-        CoachManualAttendance.objects.create(learner_profile_id=42, session_date=date(2026, 9, 18),
+        CoachManualAttendance.objects.create(learner_profile_id=42, owner_coach_id=self.profile.coach_id,
+            session_date=date(2026, 9, 18),
             module_name='Module', session_title='Manual only', status='present')
         self.assertEqual(self.read()['summary']['present'], 1)
 

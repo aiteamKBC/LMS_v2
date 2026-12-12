@@ -72,6 +72,8 @@ class FirstSessionAccessTests(SimpleTestCase):
         with patch.dict(learner_calendar.SOURCE_MODELS, {kind: model}, clear=True), \
              patch.object(learner_calendar, "_first_session_profile_ids",
                           return_value=tuple(profile_ids)), \
+             patch.object(learner_calendar, "_profile_id_for_enrolment",
+                          return_value=profile_ids[0] if profile_ids else None), \
              patch.object(learner_calendar.CoachCalendarEvent, "objects",
                           SimpleNamespace(filter=filter_events)), \
              patch.object(learner_calendar, "_case_owner_contact", lambda l: owner), \
@@ -361,6 +363,7 @@ class CancelledFirstSessionTests(SimpleTestCase):
         request = RequestFactory().get("/learner_api/calendar/commercial/7/first-session/")
         with patch.dict(learner_calendar.SOURCE_MODELS, {"commercial": model}, clear=True), \
              patch.object(learner_calendar, "_first_session_profile_ids", return_value=(70,)), \
+             patch.object(learner_calendar, "_profile_id_for_enrolment", return_value=70), \
              patch.object(learner_calendar.CoachCalendarEvent, "objects",
                           SimpleNamespace(filter=filter_)), \
              patch.object(learner_calendar, "_case_owner_contact", lambda l: ("a@b.test", "A")), \
@@ -399,9 +402,10 @@ class BookingBeforeActiveTests(SimpleTestCase):
         )
         with patch.dict(learner_calendar.SOURCE_MODELS, {kind: model}, clear=True), \
              patch.object(learner_calendar, "learner_profile_for_source", lambda *a, **k: mirror), \
+             patch.object(learner_calendar, "_profile_id_for_enrolment", return_value=70), \
              patch.object(learner_calendar, "_case_owner_record", lambda l: owner), \
              patch.object(learner_calendar.CoachCalendarEvent, "objects",
-                          SimpleNamespace(filter=lambda **kw: chain)), \
+                          SimpleNamespace(filter=lambda *args, **kw: chain)), \
              patch.dict("os.environ", {"LEARNER_API_REQUIRE_AUTH": "0"}):
             return learner_calendar.learner_calendar_book(request, kind, 7)
 
@@ -444,9 +448,10 @@ class BookingBeforeActiveTests(SimpleTestCase):
         )
         with patch.dict(learner_calendar.SOURCE_MODELS, {"commercial": model}, clear=True), \
              patch.object(learner_calendar, "learner_profile_for_source", lambda *a, **k: None), \
+             patch.object(learner_calendar, "_profile_id_for_enrolment", return_value=70), \
              patch.object(learner_calendar, "_case_owner_record", owner), \
              patch.object(learner_calendar.CoachCalendarEvent, "objects",
-                          SimpleNamespace(filter=lambda **kw: chain)), \
+                          SimpleNamespace(filter=lambda *args, **kw: chain)), \
              patch.dict("os.environ", {"LEARNER_API_REQUIRE_AUTH": "0"}):
             learner_calendar.learner_calendar_book(request, "commercial", 7)
 
@@ -513,7 +518,7 @@ class BookingStampsTheStartDateTests(SimpleTestCase):
         saved = {}
 
         def record_save(learner, fields):
-            saved["fields"] = list(fields)
+            saved["fields"] = dict(fields)
             saved["start"] = learner.learner_start_date
 
         subject = SimpleNamespace(pk=7, learner_start_date=None)
@@ -529,13 +534,13 @@ class BookingStampsTheStartDateTests(SimpleTestCase):
             )
 
         self.assertEqual(saved["start"], "2026-09-22")
-        self.assertEqual(saved["fields"], ["learner_start_date"])
+        self.assertEqual(saved["fields"], {"learner_start_date": "2026-09-22"})
 
     def test_the_booking_endpoint_stamps_it(self):
         """Guards the wiring, not the helper: the call was missing from the
         booking path even though the helper existed for reschedule."""
         import inspect
 
-        source = inspect.getsource(learner_calendar.learner_calendar_book)
+        source = inspect.getsource(learner_calendar.book_calendar_session)
 
         self.assertIn("_follow_first_session_start_date", source)

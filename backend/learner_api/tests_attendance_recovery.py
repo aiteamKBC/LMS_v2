@@ -100,7 +100,7 @@ class RecoveryBookingTests(SimpleTestCase):
             )
         saved = manager.create.call_args.kwargs
         self.assertEqual(saved['event_key'], 'absence-recording:7')
-        self.assertEqual(saved['learner_id'], MIRROR.id)
+        self.assertEqual(saved['learner_profile_id'], MIRROR.id)
         self.assertEqual(saved['event_type'], 'recorded-recovery')
         self.assertEqual(saved['status'], 'scheduled')
         self.assertEqual(saved['sync_state'], 'synced')
@@ -116,6 +116,7 @@ class RecoverySubmissionTests(SimpleTestCase):
         for choice in ({}, {'recoveryMethod': 'unknown'}, {'recoveryMethod': 'catch-up'},
                        {'recoveryMethod': 'recorded', 'catchupEventKey': 'catch-up:99:1'}):
             with self.subTest(choice=choice), patch('learner_api.absence_reports._source_learner', return_value=SOURCE), \
+                    patch('learner_api.absence_reports.learner_profile_for_source', return_value=MIRROR), \
                     patch('learner_api.absence_reports.CoachAbsenceReport.objects') as manager:
                 response = inspect.unwrap(learner_absence_reports)(self.request(**choice), 'apprenticeship', 12)
                 self.assertEqual(response.status_code, 400)
@@ -217,13 +218,14 @@ class LiveLecturePayloadTests(SimpleTestCase):
             id=9, catchup_event_key='alternative:target', session_title='Lecture',
             owner_email='coach@example.test',
         )
-        with patch('coach_api.models.CoachAbsenceReport.objects.filter', return_value=[report]), \
+        with patch('coach_api.models.CoachAbsenceReport.objects.filter') as reports, \
              patch('learner_api.alternative_recovery.alternative_target_details', return_value={
                  'title': 'Equivalent Lecture', 'dateIso': '2026-10-07',
                  'startTime': '09:00', 'endTime': '11:00', 'group': 'Wednesday Group',
                  'cohort': 'Final Cohort', 'joinUrl': 'https://teams.microsoft.com/l/meetup-join/target',
              }):
-            events = calendar_module.alternative_recovery_events_for_learner(12)
+            reports.return_value.only.return_value.order_by.return_value = [report]
+            events = calendar_module.alternative_recovery_events_for_learner(MIRROR.id)
 
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0]['eventKey'], 'absence-alternative:9')
@@ -393,7 +395,7 @@ class LinkedCatchupCalendarTests(SimpleTestCase):
         events = [{'source': 'catch-up', 'eventKey': 'catch-up:1'}, {'source': 'catch-up', 'eventKey': 'catch-up:2'},
                   {'source': 'mcr', 'eventKey': 'mcr:1'}]
         with patch('coach_api.models.CoachAbsenceReport.objects') as reports:
-            reports.filter.return_value.exclude.return_value.values_list.return_value = [('catch-up:1', 40)]
+            reports.filter.return_value.exclude.return_value.order_by.return_value.values_list.return_value = [('catch-up:1', 40)]
             _annotate_linked_catchups(events)
         self.assertEqual([event.get('linkedReportId') for event in events], [40, None, None])
         self.assertNotIn('linkedReportId', events[2])
@@ -492,7 +494,7 @@ class ReplacedCatchupCancelTests(SimpleTestCase):
                 patch('coach_api.models.CoachCalendarEvent.objects', events), \
                 patch('coach_api.models.CoachAbsenceReport.objects', reports), \
                 patch('learner_api.calendar.cancel_booking', return_value='') as cancel:
-            session_recovery.link_report_to_catchup(None, None, 101, 34, new_key)
+            session_recovery.link_report_to_catchup(SOURCE, MIRROR, SOURCE.id, 34, new_key)
         return report, cancel, booking, events
 
     def test_the_old_booking_is_cancelled_after_the_new_one_is_linked(self):

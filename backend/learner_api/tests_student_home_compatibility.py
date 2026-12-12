@@ -43,22 +43,33 @@ class StudentHomeCompatibilityTests(SimpleTestCase):
                     conn = MagicMock()
                     conn.cursor.return_value.__enter__.return_value = cursor
                     with patch.object(EnrolmentUser.all_learners, 'only') as only, \
-                         patch('learner_api.models.connections', {'enrolment': conn}), \
+                         patch.object(LearnerProfile.objects, 'using') as profiles, \
                          patch.object(detail, 'access_gate', return_value={}), \
                          patch.object(detail, 'learning_access', return_value={}), \
                          patch.object(detail, 'student_activity_available', return_value=False):
                         only.return_value.get.return_value = source
+                        query = profiles.return_value.select_related.return_value.only.return_value
+                        if names is None:
+                            query.get.side_effect = LearnerProfile.DoesNotExist
+                        else:
+                            query.get.return_value = SimpleNamespace(
+                                programme_id='P1' if names[0] else None,
+                                cohort_id='C1' if names[1] else None,
+                                group_id='G1' if names[2] else None,
+                                programme_record=SimpleNamespace(name=names[0]) if names[0] else None,
+                                cohort_record=SimpleNamespace(cohort_name=names[1]) if names[1] else None,
+                                group_record=SimpleNamespace(group_name=names[2]) if names[2] else None)
                         response = detail.learner_summary.__wrapped__(RequestFactory().get('/'), kind, 265)
                     self.assertEqual(response.status_code, 200)
                     payload = json.loads(response.content)
                     self.assertEqual(payload['id'], '265')
                     self.assertEqual([payload[k] for k in ('programme', 'cohort', 'group')], [v or '' for v in (names or (None, None, None))])
                     only.return_value.get.assert_called_once_with(pk=265)
-                    cursor.execute.assert_called_once()
-                    sql, params = cursor.execute.call_args.args
-                    self.assertIn('l.enrolment_id = %s', sql)
-                    self.assertEqual(params, [265])
-                    self.assertNotIn('UPDATE', sql)
+                    profiles.assert_called_once_with('default')
+                    query.get.assert_called_once_with(enrolment_id=265)
+                    profiles.return_value.select_related.assert_called_once_with(
+                        'programme_record', 'cohort_record', 'group_record')
+                    query.update.assert_not_called()
 
     def test_summary_database_error_is_generic_json_including_placement_failure(self):
         for placement in (False, True):
@@ -134,7 +145,7 @@ class StudentHomeCompatibilityTests(SimpleTestCase):
                  patch('learner_api.case_file_sources.source_for_case_file', return_value=source), \
                  patch.object(canonical, 'require_profile', return_value=owner), \
                  patch.object(training, 'install_canonical_training_plan_module_ids') as compact, \
-                 patch.object(training, 'install_canonical_training_plan') as complete, \
+                 patch.object(training, 'install_canonical_training_plan_modules') as complete, \
                  patch.object(training, 'read_dashboard', return_value={'events': []}):
                 response = view(RequestFactory().get(f'/?section={section}'), 'commercial', 285)
             self.assertEqual(response.status_code, 200)
@@ -143,7 +154,7 @@ class StudentHomeCompatibilityTests(SimpleTestCase):
                 complete.assert_not_called()
             else:
                 compact.assert_not_called()
-                complete.assert_called_once_with(source, profile_id=407)
+                complete.assert_called_once_with(source, owner)
 
     def test_learner_metrics_never_add_review_planned_hours(self):
         from . import journal_sources

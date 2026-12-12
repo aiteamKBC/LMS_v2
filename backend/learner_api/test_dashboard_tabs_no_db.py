@@ -275,7 +275,7 @@ class DashboardSourceMetadataTests(SimpleTestCase):
             canonical.entries_for({'id': 15}, lineage_only=True, dashboard_metadata=True, monthly_summary=True)
         sql, params = next(call.args for call in query.call_args_list
             if 'WITH canonical AS' in call.args[0])
-        self.assertEqual(params, [15])
+        self.assertEqual(params, [[15]])
         self.assertNotIn('SELECT progress.*', sql)
         for field in ('feedback', 'feed_detail', 'feed_action', 'feed_title', 'time_tracking_calculation'):
             self.assertNotIn('progress.' + field, sql)
@@ -285,7 +285,7 @@ class DashboardSourceMetadataTests(SimpleTestCase):
             self.assertIn('progress.' + field, sql)
         self.assertIn('to_jsonb(s) ORDER BY s.segment_order', sql)
         self.assertIn('to_jsonb(h) ORDER BY h.id', sql)
-        self.assertIn('progress.learner_id=%s', sql)
+        self.assertIn('progress.learner_id=ANY(%s)', sql)
         self.assertIn('progress.deleted_at IS NULL', sql)
         self.assertNotIn('progress.reporting_month=', sql)
 
@@ -296,7 +296,7 @@ class DashboardSourceMetadataTests(SimpleTestCase):
             canonical.entries_for({'id': 15}, lineage_only=True, dashboard_metadata=True)
         sql, params = next(call.args for call in query.call_args_list
             if 'WITH canonical AS' in call.args[0])
-        self.assertEqual(params, [15])
+        self.assertEqual(params, [[15]])
         self.assertIn("CASE WHEN jsonb_typeof(p.source_payload)='object'", sql)
         self.assertIn("THEN to_jsonb(p)-'source_payload'||jsonb_build_object", sql)
         self.assertIn('ELSE to_jsonb(p) END', sql)
@@ -306,7 +306,7 @@ class DashboardSourceMetadataTests(SimpleTestCase):
         self.assertIn("'estimated',p.source_payload->'reconciliation'->'reporting_allocation'->'estimated'", sql)
         self.assertNotIn("'course_display_placement',p.source_payload->'course_display_placement'", sql)
         self.assertNotIn("'reconciliation',p.source_payload->'reconciliation'", sql)
-        self.assertIn('progress.learner_id=%s', sql)
+        self.assertIn('progress.learner_id=ANY(%s)', sql)
 
     def test_legacy_lineage_default_keeps_its_existing_projection(self):
         canonical = dashboard_tabs.canonical

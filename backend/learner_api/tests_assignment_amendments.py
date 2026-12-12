@@ -164,6 +164,7 @@ class AssignmentAmendmentApiTests(SimpleTestCase):
         from . import reflection_submissions
         connection = MagicMock()
         cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value = [(301,)]  # Canonical profile, distinct from route 101.
         cursor.fetchone.return_value = (SUBMISSION_ID, self.row[0], self.stored, '', '', None, self.start)
         query = {'learnerKind': 'apprenticeship', 'learnerId': '101', 'activityType': 'assignment', 'activityId': 'assignment-1'}
         with patch.object(reflection_submissions, 'connections', {'enrolment': connection}):

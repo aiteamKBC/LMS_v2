@@ -598,6 +598,8 @@ class MobileProgrammeQuizScopeTests(SimpleTestCase):
 
 class WithdrawnFreeCourseAccessTests(SimpleTestCase):
     def setUp(self):
+        # These fixtures contain native course activities, with no imported history rows.
+        self.enterContext(patch('learner_api.free_course_history.activities', return_value=[]))
         self.factory = RequestFactory()
         self.enterContext(patch.dict('os.environ', {'LEARNER_API_REQUIRE_AUTH': '1'}))
 

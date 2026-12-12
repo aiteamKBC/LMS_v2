@@ -15,6 +15,7 @@ from inspect import unwrap
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
+from django.db import connections
 from django.test import RequestFactory, SimpleTestCase, TestCase
 
 from coach_api import views
@@ -22,6 +23,7 @@ from coach_api.models import CoachCalendarEvent, ImportedReviewInstance
 from coach_api.tests_support.persisted_fixtures import review_source
 
 from . import calendar, imported_booking
+from .models import LearnerProfile, PlacementCoach
 
 
 OWNER = "coach@example.invalid"
@@ -130,10 +132,18 @@ class ScheduleOverlayForBookingTests(SimpleTestCase):
 class LearnerBookingEndpointOverlayTests(TestCase):
     """The booking endpoint wires the promotion in, and rolls back failures."""
 
+    databases = {'default', 'enrolment'}
+
     def setUp(self):
+        self.enterContext(patch.object(connections._connections, 'enrolment', connections['default']))
+        owner = PlacementCoach.objects.using('default').create(
+            id='booking-overlay-owner', name='Coach', email=OWNER, status='active')
+        LearnerProfile._base_manager.using('default').create(
+            id=101, full_name='Test Learner', email='learner@example.invalid',
+            lifecycle_status='active', learner_type='commercial', coach_id=owner.pk)
         review_source(401, learner_id=101, aptem_review_id=KEY.removeprefix("imported-review:"))
         self.overlay = ImportedReviewInstance.objects.create(
-            event_key=KEY, owner_email=OWNER, learner_profile_id=101, source_review_id=401,
+            event_key=KEY, owner_coach=owner, learner_profile_id=101, source_review_id=401,
             status=ImportedReviewInstance.STATUS_NOT_SCHEDULED,
             template_snapshot={"sections": [{"id": "s"}]},
         )

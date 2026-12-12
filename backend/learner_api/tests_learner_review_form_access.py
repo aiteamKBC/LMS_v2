@@ -34,6 +34,7 @@ import curriculum_api.review_management.infrastructure.template_rows as review_i
 import curriculum_api.review_management.infrastructure.type_rows as review_infrastructure_type_rows
 
 from .calendar import _generated_cycle_events, _serialize_event, learner_calendar_event_review, learner_progress_review_sign
+from .models import LearnerProfile
 from .tests_learner_review_pages import (
     LearnerReviewPageTestCase,
     PROGRAMME_ID,
@@ -65,6 +66,11 @@ class LearnerReviewFormAccessTestCase(LearnerReviewPageTestCase):
 
     def setUp(self):
         super().setUp()
+        LearnerProfile.objects.using('default').create(
+            id=LEARNER_MIRROR_ID, full_name='Learner One', email='learner@example.com',
+            learner_type='commercial', lifecycle_status='active', coach_id=self.review_coach.pk,
+            programme_id=PROGRAMME_ID,
+        )
         self.enterContext(patch('coach_api.review_sources.require_native_review_creation'))
 
     def _authored_template(self, *, name, review_type_id, interval=4, unit='weeks'):
@@ -349,7 +355,8 @@ class ScheduledOccurrenceTests(LearnerReviewFormAccessTestCase):
         status, payload = self._view(record)
         self.assertEqual(status, 200)
         self.assertEqual(payload['instance']['id'], record.review_instance_id)
-        self.assertEqual([section['title'] for section in payload['sections']], ['Curriculum-authored section'])
+        self.assertEqual([section['title'] for section in payload['sections']],
+                         [section['title'] for section in with_canonical_review_summary(CURRICULUM_SECTIONS)])
 
     def test_scheduled_progress_review_view_opens_the_same_generic_form(self):
         template = self._authored_template(
@@ -364,7 +371,8 @@ class ScheduledOccurrenceTests(LearnerReviewFormAccessTestCase):
         self.assertEqual(status, 200)
         # Same endpoint, same payload, same Curriculum sections: there is no
         # separate hard-coded Progress Review form.
-        self.assertEqual([section['title'] for section in payload['sections']], ['Curriculum-authored section'])
+        self.assertEqual([section['title'] for section in payload['sections']],
+                         [section['title'] for section in with_canonical_review_summary(CURRICULUM_SECTIONS)])
         self.assertEqual(payload['template']['name'], 'Quarterly Progress Conversation')
 
     def test_a_custom_review_type_uses_the_same_generic_form(self):
@@ -435,4 +443,5 @@ class ScheduledOccurrenceTests(LearnerReviewFormAccessTestCase):
         self.assertEqual(record.event_type, 'mcr')
         # And it is still the same instance, with the same frozen questions.
         self.assertEqual(payload['instance']['id'], record.review_instance_id)
-        self.assertEqual([section['title'] for section in payload['sections']], ['Curriculum-authored section'])
+        self.assertEqual([section['title'] for section in payload['sections']],
+                         [section['title'] for section in with_canonical_review_summary(CURRICULUM_SECTIONS)])

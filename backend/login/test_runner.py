@@ -56,7 +56,12 @@ def _ensure_syncdb_schemas(sender, connection, **kwargs):
                 id varchar(255) PRIMARY KEY,
                 name text NOT NULL DEFAULT '',
                 email varchar(320) NOT NULL DEFAULT '',
-                status varchar(32) NOT NULL DEFAULT 'active'
+                status varchar(32) NOT NULL DEFAULT 'active',
+                staff_user_id bigint,
+                staff_uuid uuid,
+                staff_status text,
+                coach_access_enabled boolean NOT NULL DEFAULT false,
+                directory_visible boolean NOT NULL DEFAULT false
             )''')
             if connection.alias == 'default':
                 # Managed Coach tables on the default alias retain protected

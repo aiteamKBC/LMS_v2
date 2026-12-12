@@ -296,7 +296,7 @@ class CanonicalLearningTests(unittest.TestCase):
         self.assertIn('j.learner_id=p.learner_id', sql)
         self.assertNotIn('canonical_learner_id', sql)
         self.assertIn('s.learner_id=p.learner_id AND s.canonical_progress_id=p.id', sql)
-        self.assertEqual(params, [self.owner['id']])
+        self.assertEqual(params, [[self.owner['id']]])
 
     def test_journal_date_does_not_guess_from_ambiguous_or_wrong_month_sources(self):
         route = {'source_system': 'journal', 'month': '2025-11', 'activity_date': '2025-11-06'}
@@ -551,7 +551,7 @@ class CanonicalLearningTests(unittest.TestCase):
                                     'historical_components': []}]
         compact = self.scope['entries_for'](self.owner, training_summary=True)
         compact_sql, params = self.query.call_args.args
-        self.assertEqual(params, [self.owner['id']])
+        self.assertEqual(params, [[self.owner['id']]])
         self.assertEqual(compact[0]['actual_seconds'], 1800)
         self.assertEqual(compact[0]['actual_basis'], 'staff:module-progress')
         self.assertTrue(self.scope['counts_as_completed'](compact[0]))
@@ -660,7 +660,7 @@ class CanonicalLearningTests(unittest.TestCase):
         self.assertEqual([r['id'] for r in result], [1, 2])
         self.assertEqual(self.scope['metrics_from_records'](result, {})['otjh']['actual'], 1.5)
         sql, params = self.query.call_args.args
-        self.assertEqual(params, [510])
+        self.assertEqual(params, [[510]])
         self.assertIn('progress.deleted_at IS NULL', sql)
         self.assertNotIn('row_number()', sql)
 
@@ -713,7 +713,7 @@ class CanonicalLearningTests(unittest.TestCase):
             [{'id': 8, 'progress_id': 99, 'display_name': 'Evidence.pdf', 'content_type': 'application/pdf'}]]
         rows = self.scope['activity_rows'](234)
         self.assertEqual(self.query.call_args_list[0].args[1], [234])
-        self.assertEqual(self.query.call_args_list[1].args[1], [536])
+        self.assertEqual(self.query.call_args_list[1].args[1], [[536]])
         self.assertEqual(self.query.call_args_list[2].args[1], [536])
         self.assertEqual(rows[0]['documents'][0]['url'], '/learner_api/monthly-logs/234/canonical-documents/8/')
 
@@ -995,7 +995,7 @@ class CanonicalLearningTests(unittest.TestCase):
         self.assertIn('activity_sources AS', sql)
         self.assertIn('journal_routes AS', sql)
         self.assertNotIn('coalesce((SELECT', sql)
-        self.assertEqual(params, [510])
+        self.assertEqual(params, [[510]])
         self.assertIn('s.canonical_progress_id=p.id', sql)
 
     def test_otjh_activity_log_uses_accepted_progress_seconds_and_keeps_ksbs(self):
@@ -1086,7 +1086,8 @@ class CanonicalLearningTests(unittest.TestCase):
             return []
 
         query = Mock(side_effect=query_rows)
-        scope = dict(canonical=SimpleNamespace(enabled=lambda _: True, profile=lambda _: self.owner,
+        from learner_api.monthly_programme_scope import signature_scope_sql, signature_programme_key
+        scope = dict(signature_scope_sql=signature_scope_sql, signature_programme_key=signature_programme_key, canonical=SimpleNamespace(enabled=lambda _: True, profile=lambda _: self.owner,
                                                require_profile=lambda _: self.owner),
             scope=lambda *_: ({'id': 271, 'aptem_id': 3582}, 'learner'),
             connections={'enrolment': SimpleNamespace(vendor='postgresql')},

@@ -11,11 +11,14 @@ from coach_api.models import CoachCalendarEvent
 from coach_api.test_review_source_separation import profile, source, base_event, imported_row
 from . import calendar
 from . import tests_booking_calendar
+from .tests_learner_review_pages import ReviewFixtureClock
 
 
 class AptemBookingAvailabilityTests(SimpleTestCase):
     def setUp(self):
         self.factory = RequestFactory()
+        self.enterContext(patch('learner_api.coach_availability.datetime', ReviewFixtureClock))
+        self.enterContext(patch('django.utils.timezone.localdate', return_value=date(2026, 8, 1)))
         # Exercise the current slot preflight; only transport/storage
         # responses are synthetic, not the availability validator.
         self.graph = self.enterContext(patch.object(views, "microsoft_graph_request", side_effect=self.free_schedule))
@@ -24,7 +27,8 @@ class AptemBookingAvailabilityTests(SimpleTestCase):
         self.records.__iter__.return_value = iter(())
         self.records.first.return_value = None
         self.enterContext(patch.object(CoachCalendarEvent.objects, "filter", return_value=self.records))
-        self.personal = self.enterContext(patch("learner_api.calendar_connections.booking_conflicts", return_value=False))
+        from .coach_availability import free_slots
+        self.availability = self.enterContext(patch('learner_api.coach_availability.free_slots', wraps=free_slots))
         self.sync = self.enterContext(patch.object(views, "synchronize_reserved_calendar_event"))
         self.persist = self.enterContext(patch.object(views, "persist_calendar_sync_reservation"))
         self.reserve_imported = self.enterContext(patch(
@@ -75,7 +79,8 @@ class AptemBookingAvailabilityTests(SimpleTestCase):
                             self.assertEqual(response.status_code, status, response.content)
                             create.assert_not_called()
                             self.persist.assert_not_called(); self.sync.assert_not_called()
-                            self.assertEqual(self.personal.call_args.kwargs["business_time_zone"], "Europe/London")
+                            self.assertTrue(self.availability.call_args.kwargs['review_hours'])
+                            self.assertEqual(self.availability.call_args.args[1:3], (date(2026, 11, 20), 0))
 
     def test_reschedule_rejects_busy_or_unavailable_before_mutating_the_record(self):
         for kind in ("commercial", "apprenticeship"):
@@ -102,8 +107,9 @@ class AptemBookingAvailabilityTests(SimpleTestCase):
             request = self.factory.patch("/reschedule/", data=json.dumps({**self.payload(), "eventKey": record.event_key}), content_type="application/json")
             response = unwrap(calendar.learner_calendar_reschedule)(request, "commercial", 121)
         self.assertEqual(response.status_code, 200, response.content)
-        self.assertEqual(self.personal.call_args.kwargs["business_time_zone"], "Europe/London")
-        self.assertEqual(self.personal.call_args.kwargs["exclude_scheduled_date"], date(2026, 9, 8))
+        self.assertTrue(self.availability.call_args.kwargs['review_hours'])
+        self.assertIs(self.availability.call_args.kwargs['review_self_record'], record)
+        self.assertEqual(self.availability.call_args.args[1:3], (date(2026, 11, 20), 0))
         self.records.exclude.assert_any_call(pk=record.pk)
         self.persist.assert_called_once_with(record, review_event=record._imported_review_event)
         self.assertEqual(record.graph_event_id, "graph-event-1")

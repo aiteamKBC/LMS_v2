@@ -81,10 +81,19 @@ class ManualTimeCorrectionTests(SimpleTestCase):
         sql = sql.replace("to_char(submitted_at AT TIME ZONE 'Europe/London','YYYY-MM')", 'uk_month(submitted_at)')
         sql = sql.replace("to_char(coalesce(declared_completed_at,submitted_at)\n                 AT TIME ZONE 'Europe/London','YYYY-MM')",
                           'uk_month(coalesce(declared_completed_at,submitted_at))')
-        if '=ANY(%s)' in sql:
-            sql = sql.replace('=ANY(%s)', ' IN (' + ','.join('?' for _ in params[-1]) + ')')
-            params = [*params[:-1], *params[-1]]
-        cursor = self.db.execute(sql.replace('%s', '?'), params)
+        # Batched readers may bind several owner/record arrays in one query.
+        # Preserve their position and scope when adapting ANY to SQLite IN.
+        arguments = iter(params)
+        bound = []
+        def placeholder(match):
+            value = next(arguments)
+            if match.group(0).startswith('=ANY'):
+                bound.extend(value)
+                return ' IN (' + ','.join('?' for _ in value) + ')'
+            bound.append(value)
+            return '?'
+        sql = re.sub(r'=ANY\(%s\)|%s', placeholder, sql)
+        cursor = self.db.execute(sql, bound)
         rows = [dict(row) for row in cursor.fetchall()] if cursor.description else []
         for row in rows:
             if isinstance(row.get('unallocated_activities'), str):

@@ -40,13 +40,19 @@ class AssignmentMonthProgressReviewTestCase(ReviewSchedulingSyncTestCase):
     """Shared fixtures. No tests of its own."""
 
     def learner_books_assignment_month(
-        self, *, review_id="9", event_key="", day=None, clock="09:00",
+        self, *, review_id="", event_key="", day=None, clock="09:00",
         duration=60, expect_status=(200, 201),
     ):
+        # The retired imported month payload is no longer a native PR route.
+        # Select an official occurrence, then submit its stable calendar key.
+        if not event_key:
+            event_key, error = self.run_patched(lambda:
+                learner_calendar._resolve_assignment_month_progress_review_occurrence(self.learner, self.mirror))
+            self.assertIsNone(error, error)
         request = self.factory.post(
             f'/learner_api/calendar/commercial/{self.learner.pk}/book/',
             data=json.dumps({
-                'sessionType': 'progress-review', 'assignmentMonth': ASSIGNMENT_MONTH, 'reviewId': review_id,
+                'sessionType': 'progress-review',
                 **({'eventKey': event_key} if event_key else {}),
                 'scheduledDate': (day or bookable_day(30)).isoformat(), 'scheduledTime': clock,
                 'durationMinutes': duration,
@@ -85,8 +91,9 @@ class CanonicalLinkageTests(AssignmentMonthProgressReviewTestCase):
         instance = review_infrastructure_instance_rows.get_review_instance(record.review_instance_id)
         self.assertEqual(str(instance['calendar_event_id']), str(record.id))
         # The imported "Learner".reviews sync still runs, unchanged.
+        # Native Curriculum occurrences never mutate imported review history.
         self.last_mark_review_call.assert_called_once()
-        self.assertEqual(self.last_mark_review_call.call_args.args[0], '9')
+        self.assertIsNone(self.last_mark_review_call.call_args.args[0])
 
     def test_target_date_is_canonical_scheduled_date_is_the_actual_booking(self):
         self.template(name='Progress Review', type_code=review_domain_classification.REVIEW_TYPE_CODE_PROGRESS_REVIEW)
@@ -182,7 +189,7 @@ class IdempotencyTests(AssignmentMonthProgressReviewTestCase):
         first = self.learner_books_assignment_month(day=bookable_day(30))
         first_key = json.loads(first.content.decode())['event']['eventKey']
 
-        second = self.learner_books_assignment_month(day=bookable_day(31))
+        second = self.learner_books_assignment_month(day=bookable_day(31), clock="11:00")
         second_key = json.loads(second.content.decode())['event']['eventKey']
 
         self.assertNotEqual(first_key, second_key)
@@ -194,22 +201,28 @@ class IdempotencyTests(AssignmentMonthProgressReviewTestCase):
 
 class RejectionTests(AssignmentMonthProgressReviewTestCase):
     def test_no_progress_review_template_is_rejected_clearly(self):
-        response = self.learner_books_assignment_month(expect_status=422)
-        self.assertIn('No Progress Review is configured', json.loads(response.content.decode())['error'])
+        key, error = self.run_patched(lambda: learner_calendar._resolve_assignment_month_progress_review_occurrence(self.learner, self.mirror))
+        self.assertIsNone(key)
+        self.assertEqual(error[1], 422)
+        self.assertIn('No Progress Review is configured', error[0])
         self.assertEqual(CoachCalendarEvent.objects.count(), 0)
 
     def test_multiple_enabled_progress_review_templates_is_rejected_clearly(self):
         self.template(name='Progress Review (stream A)', type_code=review_domain_classification.REVIEW_TYPE_CODE_PROGRESS_REVIEW)
         self.template(name='Progress Review (stream B)', type_code=review_domain_classification.REVIEW_TYPE_CODE_PROGRESS_REVIEW)
-        response = self.learner_books_assignment_month(expect_status=409)
-        self.assertIn('More than one Progress Review', json.loads(response.content.decode())['error'])
+        key, error = self.run_patched(lambda: learner_calendar._resolve_assignment_month_progress_review_occurrence(self.learner, self.mirror))
+        self.assertIsNone(key)
+        self.assertEqual(error[1], 409)
+        self.assertIn('More than one Progress Review', error[0])
         self.assertEqual(CoachCalendarEvent.objects.count(), 0)
 
     def test_missing_learner_start_date_is_rejected_clearly(self):
         self.template(name='Progress Review', type_code=review_domain_classification.REVIEW_TYPE_CODE_PROGRESS_REVIEW)
         self.learner.learner_start_date = ''
-        response = self.learner_books_assignment_month(expect_status=422)
-        self.assertIn('learner start date is missing', json.loads(response.content.decode())['error'])
+        key, error = self.run_patched(lambda: learner_calendar._resolve_assignment_month_progress_review_occurrence(self.learner, self.mirror))
+        self.assertIsNone(key)
+        self.assertEqual(error[1], 422)
+        self.assertIn('learner start date is missing', error[0])
         self.assertEqual(CoachCalendarEvent.objects.count(), 0)
 
 
@@ -222,13 +235,13 @@ class McmPathUnaffectedTests(AssignmentMonthProgressReviewTestCase):
         from .monthly_assignment import coaching_booking_bounds
         mcm_template = self.template(name='Monthly Coaching Meeting', type_code=review_domain_classification.REVIEW_TYPE_CODE_MCM)
         self.template(name='Progress Review', type_code=review_domain_classification.REVIEW_TYPE_CODE_PROGRESS_REVIEW)
-        start, end = coaching_booking_bounds('2026-09')
-        mcm_day = start + (end - start) // 2
+        from .tests_assignment_month_mcm_linkage import _booking_day
+        mcm_day = _booking_day()
 
         request = self.factory.post(
             f'/learner_api/calendar/commercial/{self.learner.pk}/book/',
             data=json.dumps({
-                'sessionType': 'mcr', 'assignmentMonth': '2026-09', 'reviewId': '9',
+                'sessionType': 'mcr', 'assignmentMonth': '2026-09', 'bookingContext': 'monthly-assignment',
                 'scheduledDate': mcm_day.isoformat(), 'scheduledTime': '09:00', 'durationMinutes': 60,
             }),
             content_type='application/json',
@@ -257,7 +270,7 @@ class LearnerReviewAdditionsUnaffectedTests(AssignmentMonthProgressReviewTestCas
         from curriculum_api.review_management.application.instance_creation import create_learner_review_addition
         template = self.template(name='Progress Review', type_code=review_domain_classification.REVIEW_TYPE_CODE_PROGRESS_REVIEW)
         result = create_learner_review_addition(
-            review_template_id=template['id'], programme_id=PROGRAMME_ID, learner_profile_id=MIRROR_ID,
+            review_template_id=template['id'], programme_id=PROGRAMME_ID, learner_id=MIRROR_ID,
             target_date=bookable_day(30), reason_code='learner-request', reason='', actor='coach@example.com',
         )
         self.assertTrue(result.get('id'))

@@ -46,23 +46,23 @@ class EffectiveAttendanceAssignmentsTests(SimpleTestCase):
         install.assert_not_called()
 
     def test_roster_uses_effective_membership_and_enrolment_identity_in_bulk(self):
-        members = [learner(1, learning_plan=[{'moduleId': 'OLD'}]),
-                   learner(2, group='OTHER', group_id='OTHER'), learner(3, training_plan=[]),
-                   learner(4, training_plan=[{'moduleId': 'OLD', 'assignmentMode': 'explicit'}])]
-        with patch('learner_api.attendance_assignments.roster_sources', return_value=members), \
+        with patch('learner_api.attendance_assignments.EnrolmentUser.all_learners') as sources, \
              patch('learner_api.attendance_assignments.LearnerProfile.objects') as profiles, \
-             patch('curriculum_api.learner_assignment_counts_sql.seed_preset_cache',
-                   return_value={('group_id', 'G'): ['NEW'], ('group_id', 'OTHER'): []}) as presets:
-            profiles.filter.return_value.values.return_value = [
+             patch('curriculum_api.learner_assignment_counts_sql.seed_preset_cache') as presets:
+            profiles.using.return_value.filter.return_value.values.return_value.distinct.return_value = [
                 {'id': 90, 'enrolment_id': 1, 'email': 'old@example.test', 'full_name': 'Old Name'}]
+            sources.using.return_value.filter.return_value.values.return_value = [
+                {'id': 1, 'email': 'learner@example.test', 'username': 'Example Learner'}]
             self.assertEqual(module_roster('NEW'), [{'learner_profile_id': 90,
                 'learner_email': 'learner@example.test', 'learner_name': 'Example Learner'}])
-            self.assertEqual(set(profiles.filter.call_args.kwargs['enrolment_id__in']), {1})
-            presets.assert_called_once()
+            self.assertEqual(set(sources.using.return_value.filter.call_args.kwargs['pk__in']), {1})
+            profiles.using.return_value.filter.assert_called_once_with(
+                plan_modules__curriculum_module_id='NEW', enrolment_id__isnull=False)
+            presets.assert_not_called()
 
     def test_projection_is_not_presence_and_preserves_verified_history(self):
         member = {'learner_profile_id': 90, 'learner_email': 'learner@example.test', 'learner_name': 'Example Learner'}
-        with patch('curriculum_api.attendance_membership.module_roster', return_value=[member]):
+        with patch('curriculum_api.attendance.infrastructure.membership_reads.module_roster', return_value=[member]):
             rows = effective_module_register_rows('M', [
                 {'id': 'PAST', 'attendance_report_id': 'R', 'actual_end': '2026-10-01'},
                 {'id': 'FUTURE'},
