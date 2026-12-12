@@ -98,9 +98,13 @@ class CoachIdentityGuardTests(SimpleTestCase):
         with patch('login.permissions.authenticate_request',side_effect=authenticated), \
                 patch('coach_api.identities.coach_for_staff',return_value=None if missing else self.coach), \
                 patch('coach_api.auth._find_coach_staff',return_value=None if missing else self.coach), \
+                patch('coach_api.auth._find_canonical_coach',return_value=None if missing else
+                      SimpleNamespace(pk=self.coach.coach_id,email=self.coach.email)) as canonical, \
                 patch('learner_api.models.StaffUser.objects') as rows:
             rows.filter.return_value.only.return_value.first.return_value=SimpleNamespace(id=99,email='admin@example.invalid',username='Admin')
             response=view(getattr(self.factory,method)('/coach_api/coach/dashboard',query or {}))
+        if canonical.called:
+            canonical.assert_called_once_with(self.coach.email)
         return response
 
     def test_own_coach_uses_canonical_profile(self):
