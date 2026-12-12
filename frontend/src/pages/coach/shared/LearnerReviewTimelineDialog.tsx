@@ -41,6 +41,17 @@ function monthLabel(value: string | null) {
     : new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(date);
 }
 
+function completedDateLabel(value?: string | null) {
+  if (!value) return 'Date not recorded';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return dateLabel(value);
+  if (!/(Z|[+-]\d{2}:\d{2})$/i.test(value)) return 'Date not recorded';
+  const instant = new Date(value);
+  return Number.isNaN(instant.getTime()) ? 'Date not recorded'
+    : new Intl.DateTimeFormat('en-GB', {
+      day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/London',
+    }).format(instant);
+}
+
 export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCategory, initialEventId, viewingAsCoach, onEventUpdated, onClose }: {
   learnerId: string;
   learnerName: string;
@@ -159,6 +170,12 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
   const currentCategory = categories.find(item => item.id === category)!;
   const plannedMonth = monthLabel(selected?.plannedDate || null);
   const bookedMonth = monthLabel(selected?.scheduledDate || null);
+  const imported = selectedEvent?.reviewSource === 'aptem' || Boolean(selectedEvent?.aptemReviewId);
+  const appointmentLabel = selected?.scheduledDate && selectedEvent?.syncState && selectedEvent.syncState !== 'synced'
+    ? 'Saved meeting time' : imported ? 'LMS booked meeting' : 'Booked appointment · UK time';
+  const meetingCoach = (imported ? selectedEvent?.reviewerName?.trim() : null)
+    || (selectedEvent as (CoachCalendarEvent & { coachName?: string }) | null)?.coachName?.trim()
+    || selectedEvent?.ownerName?.trim() || selectedEvent?.reviewerName?.trim() || 'To be confirmed';
   const bookedInAnotherMonth = Boolean(selected?.plannedDate && selected?.scheduledDate
     && selected.plannedDate.slice(0, 7) !== selected.scheduledDate.slice(0, 7));
 
@@ -223,13 +240,14 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
                 {selected.topic && <p className={styles.extraDetail}>{selected.topic}</p>}
                 <div className={styles.dateGrid}>
                   <div className={styles.dateField}><span>Planned month</span><strong>{plannedMonth}</strong></div>
-                  <div className={styles.dateField}><span>Target date</span><strong>{selected.plannedDate ? dateLabel(selected.plannedDate) : 'Date to confirm'}</strong></div>
-                  <div className={styles.dateField}><span>Booked appointment · UK time</span><strong>{selected.scheduledDate
+                  <div className={styles.dateField}><span>{imported ? 'Original target date' : 'Planned date'}</span><strong>{selected.plannedDate ? dateLabel(selected.plannedDate) : 'Date to confirm'}</strong><span>From {imported ? 'Aptem' : 'LMS'}</span></div>
+                  <div className={styles.dateField}><span>{appointmentLabel}</span><strong>{selected.scheduledDate
                     ? `${dateLabel(selected.scheduledDate)}${selected.scheduledTime ? ` · ${selected.scheduledTime.slice(0, 5)}` : ''}${selectedEvent?.durationMinutes ? ` · ${selectedEvent.durationMinutes} min` : ''}`
-                    : 'Not booked'}</strong></div>
+                    : imported ? 'No LMS booking recorded' : 'Not booked'}</strong></div>
+                  {selectedEvent?.status === 'completed' && <div className={styles.dateField}><span>Review completed</span><strong>{completedDateLabel(selectedEvent.reviewCompletedAt)}</strong></div>}
                 </div>
                 {bookedInAnotherMonth && <p className={styles.contextNote}>Booked in {bookedMonth}; this review still belongs to the {plannedMonth} plan.</p>}
-                {selectedEvent?.reviewerName && <p className={styles.extraDetail}>Reviewer: {selectedEvent.reviewerName}</p>}
+                {selectedEvent && <p className={styles.extraDetail}>Meeting coach: {meetingCoach}</p>}
                 {supportPlanWithoutTeams && <p role="status" className={styles.contextNote}>Imported from Aptem. No confirmed Teams meeting link is available for this Personal Support Plan.</p>}
                 {(selectedEvent?.syncWarning || selectedEvent?.syncState === 'failed' || selectedEvent?.syncState === 'reconciliation')
                   && <p role="status" className={styles.syncWarning}>Meeting sync needs attention{selectedEvent.syncWarning ? `: ${selectedEvent.syncWarning}` : '.'}</p>}

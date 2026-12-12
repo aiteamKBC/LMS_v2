@@ -105,6 +105,8 @@ export interface LearnerComponentEntry {
   reflectionPrompt?: string | null;     // authored reflection prompt / learner guidance
   /** Completion derived from verified Teams attendance; adds no recorded hours. */
   attendanceCompleted?: boolean;
+  /** My Learning display credit from an owned, explicitly mapped source activity. */
+  sourceCompleted?: boolean;
   attendanceCompletedAt?: string | null;
   reflectionRequired?: boolean;         // false completes the activity without the reflection flow
   /** Authored on the component: this activity must be validated by a tutor or

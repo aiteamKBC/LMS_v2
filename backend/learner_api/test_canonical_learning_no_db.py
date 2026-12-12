@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT.parent))
 from learner_api.hour_review_status import review_hour_totals
 from learner_api.ksb_domain import official_progress_relation
 from learner_api.activity_document_projection import active_relation as active_document_relation
+from learner_api.monthly_programme_scope import signature_programme_key, signature_scope_sql
 
 
 class ServiceError(Exception):
@@ -147,7 +148,9 @@ class CanonicalLearningTests(unittest.TestCase):
                      'review_hour_totals': review_hour_totals,
                      'number': self.scope['number']}
         functions('dashboard_tabs.py', dashboard, {'monthly_hours'})
-        chart = dashboard['monthly_hours'](self.owner, [entry], {}, current_month='2026-10')
+        with patch('learner_api.monthly_actuals.monthly_snapshot', return_value=None) as snapshot:
+            chart = dashboard['monthly_hours'](self.owner, [entry], {}, current_month='2026-10')
+        snapshot.assert_called_once_with(self.owner, targets={})
         self.assertEqual(chart['months'], [{'month': '2026-09', 'actual_hours': 0.5,
                                           'not_accepted_hours': 0, 'submitted_hours': 0, 'verification_hours': 0,
                                           'training_plan_target': None}])
@@ -296,7 +299,8 @@ class CanonicalLearningTests(unittest.TestCase):
         self.assertIn('j.learner_id=p.learner_id', sql)
         self.assertNotIn('canonical_learner_id', sql)
         self.assertIn('s.learner_id=p.learner_id AND s.canonical_progress_id=p.id', sql)
-        self.assertEqual(params, [self.owner['id']])
+        self.assertIn('progress.learner_id=ANY(%s)', sql)
+        self.assertEqual(params, [[self.owner['id']]])
 
     def test_journal_date_does_not_guess_from_ambiguous_or_wrong_month_sources(self):
         route = {'source_system': 'journal', 'month': '2025-11', 'activity_date': '2025-11-06'}
@@ -551,7 +555,8 @@ class CanonicalLearningTests(unittest.TestCase):
                                     'historical_components': []}]
         compact = self.scope['entries_for'](self.owner, training_summary=True)
         compact_sql, params = self.query.call_args.args
-        self.assertEqual(params, [self.owner['id']])
+        self.assertIn('progress.learner_id=ANY(%s)', compact_sql)
+        self.assertEqual(params, [[self.owner['id']]])
         self.assertEqual(compact[0]['actual_seconds'], 1800)
         self.assertEqual(compact[0]['actual_basis'], 'staff:module-progress')
         self.assertTrue(self.scope['counts_as_completed'](compact[0]))
@@ -660,7 +665,8 @@ class CanonicalLearningTests(unittest.TestCase):
         self.assertEqual([r['id'] for r in result], [1, 2])
         self.assertEqual(self.scope['metrics_from_records'](result, {})['otjh']['actual'], 1.5)
         sql, params = self.query.call_args.args
-        self.assertEqual(params, [510])
+        self.assertIn('progress.learner_id=ANY(%s)', sql)
+        self.assertEqual(params, [[510]])
         self.assertIn('progress.deleted_at IS NULL', sql)
         self.assertNotIn('row_number()', sql)
 
@@ -713,7 +719,8 @@ class CanonicalLearningTests(unittest.TestCase):
             [{'id': 8, 'progress_id': 99, 'display_name': 'Evidence.pdf', 'content_type': 'application/pdf'}]]
         rows = self.scope['activity_rows'](234)
         self.assertEqual(self.query.call_args_list[0].args[1], [234])
-        self.assertEqual(self.query.call_args_list[1].args[1], [536])
+        self.assertIn('progress.learner_id=ANY(%s)', self.query.call_args_list[1].args[0])
+        self.assertEqual(self.query.call_args_list[1].args[1], [[536]])
         self.assertEqual(self.query.call_args_list[2].args[1], [536])
         self.assertEqual(rows[0]['documents'][0]['url'], '/learner_api/monthly-logs/234/canonical-documents/8/')
 
@@ -995,7 +1002,8 @@ class CanonicalLearningTests(unittest.TestCase):
         self.assertIn('activity_sources AS', sql)
         self.assertIn('journal_routes AS', sql)
         self.assertNotIn('coalesce((SELECT', sql)
-        self.assertEqual(params, [510])
+        self.assertIn('progress.learner_id=ANY(%s)', sql)
+        self.assertEqual(params, [[510]])
         self.assertIn('s.canonical_progress_id=p.id', sql)
 
     def test_otjh_activity_log_uses_accepted_progress_seconds_and_keeps_ksbs(self):
@@ -1094,7 +1102,8 @@ class CanonicalLearningTests(unittest.TestCase):
             require_closed_month=lambda _: None, transaction=SimpleNamespace(atomic=lambda **_: nullcontext()),
             old_repo=SimpleNamespace(query=query), old=SimpleNamespace(ServiceError=ServiceError),
             detail_data=lambda *a, **kw: report, lock_state=lambda *_: {'locked': False},
-            lock_if_fully_signed=Mock(), JsonResponse=lambda value: value, json=json, base64=base64)
+            lock_if_fully_signed=Mock(), JsonResponse=lambda value: value, json=json, base64=base64,
+            signature_programme_key=signature_programme_key, signature_scope_sql=signature_scope_sql)
         functions('monthly_logs.py', scope, {'_canonical_signature_scope', '_confirmed_monthly_signature',
                                             '_same_monthly_signature', '_signature_conflict', 'sign'})
         request = SimpleNamespace(POST={'snapshot_digest': 'digest', 'confirmed': 'true', 'capture_method': 'draw'},

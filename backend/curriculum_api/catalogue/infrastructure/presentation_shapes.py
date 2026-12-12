@@ -8,6 +8,7 @@ from pptx.oxml.ns import qn
 from pptx.shapes.autoshape import Shape as _AutoShape
 import copy
 import hashlib
+import logging
 import os
 import tempfile
 from pathlib import Path
@@ -31,6 +32,7 @@ from .presentation_style import (
 )
 from .presentation_values import (
     BULLETED_PLACEHOLDERS,
+    EMU_PER_PX,
     DIAGRAM_DRAWING_RT_SUFFIX,
     DIAGRAM_URI,
     DSP,
@@ -40,6 +42,9 @@ from .presentation_values import (
     P_NS,
     UNSUPPORTED_LABELS,
 )
+
+
+logger = logging.getLogger('curriculum_api.pptx_slides')
 
 
 def _blip_fill_source(shape, context):
@@ -65,6 +70,56 @@ def _blip_fill_source(shape, context):
     except Exception:
         return None
     return _image_source(part, context)
+
+
+#: Office 2016+ stores an SVG picture in this extension of ``a:blip``.
+SVG_BLIP = '{http://schemas.microsoft.com/office/drawing/2016/SVG/main}svgBlip'
+#: Upper bound for the raster made from an SVG-only picture, in pixels a side.
+SVG_RASTER_MAX_PX = 2048
+
+
+def _picture_image(shape):
+    """The picture's image, or a PNG made from its SVG, or None.
+
+    Office normally stores an SVG picture twice: a PNG in ``a:blip`` and the
+    SVG in an extension. Some add-ins (Slido's placeholder icons, for one)
+    store only the SVG, and python-pptx then raises "no embedded image" —
+    which used to fail the render of the whole deck. The SVG is rasterised to
+    PNG rather than served as-is, because an SVG served from the LMS origin
+    could carry script.
+    """
+    try:
+        return shape.image
+    except Exception:
+        pass
+    from .presentation_rendering import _RenderedPage
+
+    png = _svg_only_picture_png(shape)
+    return _RenderedPage(png) if png else None
+
+
+def _svg_only_picture_png(shape):
+    try:
+        svg = shape._element.find('.//' + qn('a:blip') + '/' + qn('a:extLst') + '//' + SVG_BLIP)
+        rel_id = svg.get(qn('r:embed')) if svg is not None else None
+        if not rel_id:
+            return None
+        import fitz  # PyMuPDF, already in requirements.txt
+
+        document = fitz.open(stream=shape.part.related_part(rel_id).blob, filetype='svg')
+        try:
+            page = document[0]
+            # Rendered at twice the size it is shown on the slide, for sharpness.
+            target_px = max((shape.width or 0) / EMU_PER_PX, 1) * 2
+            zoom = target_px / max(page.rect.width, 1)
+            zoom = min(zoom, SVG_RASTER_MAX_PX / max(page.rect.width, page.rect.height, 1))
+            pixmap = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=True)
+            return pixmap.tobytes('png')
+        finally:
+            document.close()
+    except Exception:
+        logger.warning('Skipping an SVG picture that could not be rasterised: %s', getattr(shape, 'name', ''))
+        return None
 
 
 def _image_source(image, context):
@@ -225,7 +280,8 @@ def _shape_models(shape, frame, context):
         return models
 
     if shape_type in (MSO_SHAPE_TYPE.PICTURE, MSO_SHAPE_TYPE.LINKED_PICTURE):
-        source = _image_source(shape.image, context)
+        image = _picture_image(shape)
+        source = _image_source(image, context) if image is not None else None
         if not source:
             return []
         return [{

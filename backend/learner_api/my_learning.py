@@ -567,7 +567,7 @@ def course_facts(owner, records, courses):
 
 def native_done(component, native):
     previous = component.get('previousLearning') or {}
-    if previous.get('completed') is True or (str(component.get('type') or '').replace('-', '_') == 'live_session' and component.get('attendanceCompleted') is True):
+    if component.get('sourceCompleted') is True or previous.get('completed') is True or (str(component.get('type') or '').replace('-', '_') == 'live_session' and component.get('attendanceCompleted') is True):
         return True
     facts = native.get('_completion')
     if facts is None:
@@ -774,7 +774,7 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
             completedRequiredActivityCount=sum(item['completed'] for item in required_items),
             status='Completed' if count and complete == count else 'In progress' if any(i['completed'] or i.get('started') for i in items) else 'Upcoming',
             nextTitle=next_title(items, today),
-            finalTestPassed=any(i.get('component', {}).get('isQuiz') and 'final' in i['title'].lower() and native_done({k:v for k,v in i['component'].items() if k not in ('previousLearning','attendanceCompleted')}, native) for i in items),
+            finalTestPassed=any(i.get('component', {}).get('isQuiz') and 'final' in i['title'].lower() and native_done({k:v for k,v in i['component'].items() if k not in ('previousLearning','attendanceCompleted','sourceCompleted')}, native) for i in items),
             planModule={k: module.get(k) for k in ('start_date','end_date','tutor_name','total_otjh','educational_session_count','programme_name','cohort_name','group_name')} if module else None,
             actualHours=subject.pop('_hours',None) if subject['source'] == 'legacy' or subject.get('replacementCourseRef') else progress.get(subject.get('moduleId'), {}).get('hours', {}).get('actual'))
         actual_learning_hours = subject['actualHours']
@@ -997,6 +997,12 @@ def load_context(source, owner, subject_id=None, *, purpose='catalogue', records
         replacement_settings=settings, record_ids=record_ids, modules=modules,
         free_course_module_ids=resolved.get('free_course_module_ids', []) if resolved is not None else [])
     metadata['progress_transfers'] = transfers
+    if getattr(source, '_learner_plan_only', False) and purpose == 'catalogue':
+        from .training_plan_completion import annotate_source_completion
+        # Transfers retain their existing approval/frozen-lineage policy. An
+        # import crosswalk must not add credit around a reviewed transfer.
+        native['components'] = annotate_source_completion(owner, native['components'], records,
+            excluded_modules={item['moduleId'] for item in transfers})
     return assigned, ids, records, native, courses, definitions, done, started, hours, metadata, credits
 
 
@@ -1259,7 +1265,7 @@ def read_module(source, kind, owner, subject_id):
         **({'week_ids':continuation_weeks} if continuation_weeks else {}))
     global_by_id = {c.get('componentId'):c for c in [*native['components'],*native.get('retiredQuizComponents',[])] if c.get('componentId')}
     detail['components'] = [{**{k:v for k,v in c.items() if k != 'previousLearning'},
-                            **{k:global_by_id.get(c.get('componentId'),{}).get(k) for k in ('attendanceCompleted',) if k in global_by_id.get(c.get('componentId'),{})}}
+                            **{k:global_by_id.get(c.get('componentId'),{}).get(k) for k in ('attendanceCompleted', 'sourceCompleted') if k in global_by_id.get(c.get('componentId'),{})}}
                             for c in detail['components'] if (c.get('moduleId') in native_scope_ids if mid else c.get('module')==subject_id[9:])]
     detail['retiredQuizComponents'] = [{k:v for k,v in c.items() if k != 'previousLearning'} for c in native.get('retiredQuizComponents',[]) if c.get('moduleId') in native_scope_ids]
     from .replacement_learning import project_approved_learning, approved_retained_components
