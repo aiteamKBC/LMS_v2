@@ -67,6 +67,10 @@ from .catalogue.infrastructure.presentation_geometry import (
     _preset_radius,
 )
 from .catalogue.infrastructure.presentation_shapes import (
+    SVG_BLIP,
+    SVG_RASTER_MAX_PX,
+    _picture_image,
+    _svg_only_picture_png,
     _blip_fill_source,
     _image_source,
     _table_model,

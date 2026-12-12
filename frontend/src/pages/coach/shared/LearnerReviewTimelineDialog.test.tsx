@@ -90,7 +90,7 @@ describe('coach review timeline dialog', () => {
     expect(screen.getByText('28 Dec 2026')).toBeInTheDocument();
     expect(screen.getByText('7 Jan 2027 · 11:00 · 60 min')).toBeInTheDocument();
     expect(screen.getByText('Booked in January 2027; this review still belongs to the December 2026 plan.')).toBeInTheDocument();
-    expect(screen.getByText('Reviewer: Example Reviewer')).toBeInTheDocument();
+    expect(screen.getByText('Meeting coach: Example Reviewer')).toBeInTheDocument();
     expect(screen.getByText('Meeting sync needs attention: Connection needs retry')).toBeInTheDocument();
     expect(fetchCoachCalendarEvents).toHaveBeenCalledTimes(1);
 
@@ -98,6 +98,43 @@ describe('coach review timeline dialog', () => {
     await waitFor(() => expect(fetchCoachCalendarEvents).toHaveBeenCalledTimes(2));
     expect(await screen.findByRole('button', { name: /Monthly Coaching Meeting, 7 Jan 2027, Attended/ })).toBeInTheDocument();
     expect(screen.getByText('Some planned reviews could not be loaded for this learner. Available meetings are shown.')).toBeInTheDocument();
+  });
+
+  it('shows source, booking and completion details for each review category', async () => {
+    const importedMcm = { ...event('completed'), id: 'imported-mcm', eventKey: 'imported-mcm',
+      reviewSource: 'aptem', aptemReviewId: 'source-mcm', targetDate: '2026-10-29',
+      scheduledDate: null, scheduledTime: null, reviewCompletedAt: '2026-11-11',
+      reviewerName: 'Original Coach', ownerName: 'Current Coach', syncState: 'pending' };
+    const nativeProgress = { ...event('completed'), id: 'native-progress', eventKey: 'native-progress',
+      source: 'progress-review', targetDate: '2026-07-01',
+      reviewCompletedAt: '2026-07-10T23:30:00Z', ownerName: 'Progress Coach' };
+    const otherReview = { ...event('not-scheduled'), id: 'other-review', eventKey: 'other-review',
+      source: 'review', title: 'Other Review', targetDate: '2026-12-01',
+      scheduledDate: null, scheduledTime: null };
+    fetchCoachCalendarEvents.mockResolvedValue({ events: [importedMcm, nativeProgress, otherReview] });
+    render(<LearnerReviewTimelineDialog learnerId="learner-1" learnerName="Example Learner"
+      initialCategory="mcr" initialEventId="imported-mcm" viewingAsCoach={false}
+      onEventUpdated={() => undefined} onClose={() => undefined} />);
+
+    const details = await screen.findByRole('region', { name: 'Selected review details' });
+    expect(details).toHaveTextContent('Original target date');
+    expect(details).toHaveTextContent('From Aptem');
+    expect(details).toHaveTextContent('LMS booked meeting');
+    expect(details).toHaveTextContent('No LMS booking recorded');
+    expect(details).toHaveTextContent('Review completed');
+    expect(details).toHaveTextContent('11 Nov 2026');
+    expect(details).toHaveTextContent('Meeting coach: Original Coach');
+
+    await userEvent.click(screen.getByRole('button', { name: /Progress reviews 1/ }));
+    expect(details).toHaveTextContent('Planned date');
+    expect(details).toHaveTextContent('From LMS');
+    expect(details).toHaveTextContent('Review completed');
+    expect(details).toHaveTextContent('11 Jul 2026');
+    expect(details).toHaveTextContent('Meeting coach: Progress Coach');
+
+    await userEvent.click(screen.getByRole('button', { name: /Other reviews 1/ }));
+    expect(details).toHaveTextContent('From LMS');
+    expect(details).not.toHaveTextContent('Review completed');
   });
 
   it('opens as a pop-up from the visible row button and returns focus when closed', async () => {
@@ -228,7 +265,7 @@ describe('coach review timeline dialog', () => {
       initialCategory="review" initialEventId="support-plan" viewingAsCoach={false}
       onEventUpdated={() => undefined} onClose={() => undefined} />);
 
-    await screen.findByText('Not booked');
+    await screen.findByText('No LMS booking recorded');
     await userEvent.click(screen.getByRole('button', { name: 'Book review' }));
     expect(screen.getByRole('dialog', { name: 'Imported review booking' })).toHaveTextContent('support-plan');
     await userEvent.click(screen.getByRole('button', { name: /Internal Review/ }));
@@ -251,7 +288,7 @@ describe('coach review timeline dialog', () => {
       onEventUpdated={() => undefined} onClose={() => undefined} />);
 
     expect(await screen.findByText('Imported from Aptem. No confirmed Teams meeting link is available for this Personal Support Plan.')).toBeInTheDocument();
-    expect(screen.getByText('Not booked')).toBeInTheDocument();
+    expect(screen.getByText('No LMS booking recorded')).toBeInTheDocument();
     expect(screen.getAllByText('In Progress').length).toBeGreaterThan(0);
     await userEvent.click(screen.getByRole('button', { name: 'Book review' }));
     expect(screen.getByRole('dialog', { name: 'Imported review booking' })).toHaveTextContent(supportPlan.id);
