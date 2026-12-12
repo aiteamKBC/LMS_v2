@@ -167,6 +167,7 @@ const ForgotPasswordPage = lazyRoute(() => import("../pages/forgot-password/page
 const LoginPage = lazyRoute(() => import("../pages/login/page"));
 const LearningViewPage = lazyRoute(() => import("../features/learning-view/LearningViewPage"));
 const StudioRemindersPage = lazyRoute(() => import('../features/studio/reminders/StudioRemindersPage'));
+const StudioCommunityPage = lazyRoute(() => import('../features/studio/community/StudioCommunityPage'));
 const StudioLayout = lazyRoute(() => import("../features/studio/shell/StudioLayout"));
 const StudioCalendarPage = lazyRoute(() => import("../features/studio/calendar/StudioCalendarPage"));
 const StudioLearningRecordPage = lazyRoute(() => import('../features/studio/record/StudioLearningRecordPage'));
@@ -418,6 +419,7 @@ const routes: RouteObject[] = [
     path: "/studio",
     element: <StudioLayout />,
     children: [
+      { path: "community", element: <StudioCommunityPage /> },
       { path: "assignments", element: <StudioAssignmentsPage /> },
       { path: "assignments/:componentId", element: <StudioAssignmentsPage /> },
       {
@@ -472,6 +474,7 @@ const routes: RouteObject[] = [
     path: "/studio/:kind/:learnerId",
     element: <StudioLayout />,
     children: [
+      { path: "community", element: <StudioCommunityPage /> },
       { path: "assignments", element: <StudioAssignmentsPage /> },
       { path: "assignments/:componentId", element: <StudioAssignmentsPage /> },
       { index: true, element: <StudioHomePage /> },

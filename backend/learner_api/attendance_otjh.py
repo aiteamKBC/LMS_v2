@@ -14,6 +14,19 @@ from .monthly_log_attendance import SOURCE, UK, instant, metadata, represented
 from .monthly_log_sources import number, row
 
 
+# Signatures can contain images and every activity in the signed month. This
+# reader needs only the captured attendance rows; the month remains protected
+# even when its signature is an old image string or has no attendance capture.
+SIGNED_ATTENDANCE_CAPTURE_SQL = """CASE WHEN pg_input_is_valid(s.signature_data,'jsonb') THEN
+    CASE WHEN jsonb_typeof(s.signature_data::jsonb->'rows')='array' THEN
+        jsonb_build_object('rows',(SELECT coalesce(jsonb_agg(captured),'[]'::jsonb)
+            FROM jsonb_array_elements(s.signature_data::jsonb->'rows') captured
+            WHERE captured->>'source_system'='live_session_learner_attendance'
+              AND captured->>'reporting_month'=s.report_month))::text
+    ELSE s.signature_data END
+    ELSE NULL END"""
+
+
 def attendance_capture_projection():
     """Fetch frozen attendance, not signature images or unrelated evidence.
 
@@ -88,7 +101,7 @@ def read_bulk(owners, read, *, now=None):
     # same owner scope. Read them in one round trip; the row discriminator below
     # preserves the previous protected-month and lecture projections exactly.
     base_rows = read(f'''SELECT 'protected' AS row_kind,
-        s.learner_id AS learner_profile_id,s.report_month,s.signature_data,
+        s.learner_id AS learner_profile_id,s.report_month,{SIGNED_ATTENDANCE_CAPTURE_SQL} AS signature_data,
         CAST(NULL AS text) AS occurrence_id,CAST(NULL AS text) AS module_catalogue_id,
         CAST(NULL AS date) AS session_date,CAST(NULL AS text) AS live_session_id,
         CAST(NULL AS integer) AS session_number,CAST(NULL AS timestamptz) AS scheduled_start,
@@ -178,19 +191,27 @@ def read_bulk(owners, read, *, now=None):
         ORDER BY p.id''', ids)
     records_by_owner = defaultdict(list)
     for record in records:
+        record = dict(record)
+        # Each allocation is compared with several occurrences. Decode its
+        # immutable identity metadata once, not again for every comparison.
+        record['source_payload'] = metadata(record.get('source_payload'))
+        record['settings_json'] = metadata(record.get('settings_json'))
         records_by_owner[int(record['learner_id'])].append(record)
     modules = sorted({str(item['module_catalogue_id']) for items in candidates.values() for item in items})
     slots = ','.join(['%s'] * len(modules))
     components = read(f'''SELECT id,module_catalogue_id,settings_json,status FROM curriculum.components
         WHERE module_catalogue_id IN ({slots})
           AND replace(lower(type),'-','_') IN ('live_session','attendance','lecture')''', modules)
+    for component in components:
+        component['settings_json'] = metadata(component.get('settings_json'))
+    linked_components = {}
     # Shared/imported live cards can have an authored date without a Teams ID.
     # Resolve it only when both the card and the owner's occurrence are unique.
     # Include absent/unmarked occurrences in that check: one present row alone
     # does not establish which of two lectures on the same day a card means.
     cards_by_day = defaultdict(list)
     for component in components:
-        settings = metadata(component.get('settings_json'))
+        settings = component['settings_json']
         legacy = metadata(settings.get('legacySettings'))
         day = str(settings.get('sessionDate') or legacy.get('sessionDate') or '')[:10]
         explicit = any(settings.get(key) or legacy.get(key)
@@ -206,16 +227,27 @@ def read_bulk(owners, read, *, now=None):
         for matches in occurrences.values():
             for item in matches:
                 item['unique_kbc_match'] = len(kbc[item['session_date'], item['module_title']]) == 1
+            # The same occurrence appears once for each learner in its group.
+            # Curriculum component linkage is independent of learner evidence;
+            # reuse only that linkage, keeping saved allocations owner-scoped.
+            linkage = frozenset(tuple(str(item[field]) for field in (
+                'occurrence_id', 'module_catalogue_id', 'live_session_id', 'session_number', 'session_date'))
+                for item in matches)
+            if linkage not in linked_components:
+                linked_components[linkage] = [component for component in components if any(represented(item, [{
+                    'settings_json': component['settings_json'], 'module_ref': component['module_catalogue_id']}]) for item in matches)]
+            linked = linked_components[linkage]
             dated_ids = set()
             for item in matches:
                 key = (str(item['module_catalogue_id']), item['session_date'])
                 cards = cards_by_day[key]
                 if len(cards) == 1 and len(occurrences_by_day[ident, *key]) == 1:
                     dated_ids.add(cards[0])
-            linked = [component for component in components if str(component['id']) in dated_ids
-                      or any(represented(item, [{
-                          'settings_json': component['settings_json'],
-                          'module_ref': component['module_catalogue_id']}]) for item in matches)]
+            # Date uniqueness belongs to this learner, so only explicit linkage
+            # is cached across learners sharing an occurrence.
+            explicit_ids = {str(component['id']) for component in linked}
+            linked = linked + [component for component in components
+                               if str(component['id']) in dated_ids - explicit_ids]
             linked_modules = {str(component['id']): str(component['module_catalogue_id']) for component in linked}
             def belongs(record):
                 if any(represented(item, [record]) for item in matches):

@@ -445,14 +445,15 @@ export interface AllCoachesCalendarResponse {
   missingCoaches?: string[];
 }
 
-/** One snapshot-backed request for the super-admin all-coaches week view. */
+/** Load a week for the selected directory page; omitted coaches retains the legacy scope. */
 export async function fetchAllCoachesCalendarEvents(
   signal: AbortSignal | undefined,
-  options: Pick<CoachCalendarFetchOptions, 'start' | 'end'>,
+  options: Pick<CoachCalendarFetchOptions, 'start' | 'end'> & { coachEmails?: string[] },
 ) {
   const params = new URLSearchParams();
   if (options.start) params.set('start', options.start);
   if (options.end) params.set('end', options.end);
+  options.coachEmails?.forEach(email => params.append('coach', email));
   return fetchSharedJsonGet<AllCoachesCalendarResponse>(
     `/coach_api/coaches/calendar?${params.toString()}`,
     { signal, credentials: 'include' },

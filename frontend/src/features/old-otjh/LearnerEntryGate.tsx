@@ -20,10 +20,15 @@ function StudentEntry({ children }: { children: ReactNode }) {
   const exempt = available(pathname);
   const client = useQueryClient();
   const wasBlocked = useRef(false);
-  const query = useQuery({ queryKey: ['learner-entry', auth.account?.id, pathname],
+  // Studio's nested pages share one account-level access decision. A pathname
+  // key discarded its authorized shell on every navigation. Other workspaces
+  // retain their existing per-route checks; saved-record invalidation still
+  // revalidates this decision and fails closed on a refusal or error.
+  const accessScope = /^\/studio(?:\/|$)/.test(pathname) ? '/studio' : pathname;
+  const query = useQuery({ queryKey: ['learner-entry', auth.account?.id, accessScope],
     // Keep the verification in flight through React StrictMode's immediate
-    // unmount/remount. The account and pathname remain in the query key, so a
-    // response cannot cross identities or routes; saved records still trigger
+    // unmount/remount. The account and access scope remain in the query key, so a
+    // response cannot cross identities; saved records still trigger
     // the explicit invalidation below.
     queryFn: () => fetchLearnerEntry(), retry: false, staleTime: Infinity,
     refetchOnMount: 'always', refetchOnWindowFocus: false });

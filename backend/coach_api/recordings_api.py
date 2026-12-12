@@ -49,26 +49,27 @@ def _response(data, status=200):
 
 
 def _staff(account):
-    return StaffUser.objects.filter(pk=account.subject_id).only(
-        'id', 'email', 'username', 'access', 'access_extra').first()
+    from login.workspace_grants import staff_actor
+    return staff_actor(account)
 
 
 def _coaches(*, active_only=False):
-    # Coach may be a secondary grant. Do not rely on primary Access alone.
+    from .identities import coach_identities
     from curriculum_api.recording_identities import policy
+
     excluded = set(policy().get('excluded_staff_ids', []))
+    rows = [row for row in coach_identities() if row.id not in excluded]
     disabled = set()
-    if active_only:
+    if active_only and rows:
         from login.models import LoginAccount
-        disabled = set(LoginAccount.objects.filter(subject_type='staff', is_active=False)
-                       .values_list('subject_id', flat=True))
-    found = {}
-    for row in StaffUser.objects.only('id', 'email', 'username', 'access', 'access_extra', 'status').order_by('id'):
-        email = _email(row.email)
-        active = row.id not in disabled and _email(row.status) in ('', 'active', 'fulluser')
-        if email and row.id not in excluded and (not active_only or active) and ACCESS_COACH in accesses_for_staff(row):
-            found[email] = {'email': email, 'name': row.username or email}
-    return sorted(found.values(), key=lambda row: (row['name'].casefold(), row['email']))
+        disabled = set(LoginAccount.objects.filter(
+            subject_type='staff', is_active=False, subject_id__in=[row.id for row in rows],
+        ).values_list('subject_id', flat=True))
+    return sorted([
+        {'email': row.email, 'name': row.username or row.email}
+        for row in rows
+        if not active_only or (row.id not in disabled and _email(row.status) in ('', 'active', 'fulluser'))
+    ], key=lambda row: (row['name'].casefold(), row['email']))
 
 
 def _learners(owner=None):
@@ -324,7 +325,8 @@ def coaching_recordings_calendar(request):
             return response
     for coach, (events, failure) in zip(page, calendar_pages):
         email = coach['email']
-        saved_cancellations = cancelled_bookings(bookings[email], learners,
+        calendar_bookings = [{**row, 'learner_id': row['learner_profile_id']} for row in bookings[email]]
+        saved_cancellations = cancelled_bookings(calendar_bookings, learners,
             coach_email=email, start=start, end=end)
         cancellations.extend(row for row in saved_cancellations
                              if not learner_id or learner_id == row['learnerId'])
@@ -335,7 +337,7 @@ def coaching_recordings_calendar(request):
         if events is None:
             continue
         try:
-            result = compare_coach_calendar(events, bookings[email], learners,
+            result = compare_coach_calendar(events, calendar_bookings, learners,
                                             coach_email=email, start=start, end=end, now=now)
         except Exception as failure:
             # Never return provider bodies, tokens, invite contents or private URLs.

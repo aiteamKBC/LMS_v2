@@ -2,6 +2,7 @@ from django.conf import settings
 from django.db import models
 from config.legacy_identity import legacy_field_alias
 from .calendar_identity import CalendarIdentityField, CalendarManager, ALIASES
+from .domain_identity import CoachOwned, IdentityText, EnrolmentIdentity
 import uuid
 
 
@@ -10,71 +11,6 @@ COACH_TEST_MODE = getattr(settings, "COACH_TEST_MODE", False)
 
 def _table_name(test_name, production_name):
     return test_name if COACH_TEST_MODE else production_name
-
-
-class CanonicalCoachOwnedModel(models.Model):
-    """Compatibility surface backed by the canonical Coach relationship.
-
-    ``owner_email`` and ``owner_name`` remain queryable/readable API aliases,
-    but are correlated projections and are never persisted in Coach tables.
-    """
-
-    _canonical_owner_identity_key = "coach_id"
-    _canonical_owner_identity_attribute = "coach"
-
-    coach = models.ForeignKey(
-        "learner_api.PlacementCoach",
-        db_column="coach_id",
-        on_delete=models.PROTECT,
-        related_name="+",
-        db_index=False,
-    )
-    owner_email = CalendarIdentityField()
-    owner_name = CalendarIdentityField()
-
-    objects = CalendarManager()
-
-    @classmethod
-    def from_db(cls, db, field_names, values):
-        instance = super().from_db(db, field_names, values)
-        if "coach_id" in field_names:
-            instance._original_coach_id = instance.coach_id
-        return instance
-
-    def prepare_owner(self, *, using):
-        if self.coach_id:
-            return
-        from learner_api.models import PlacementCoach
-
-        email = str(self.__dict__.get("_pending_owner_email") or "").strip()
-        owners = list(
-            PlacementCoach.objects.using(using).filter(email__iexact=email)[:2]
-        ) if email else []
-        if len(owners) != 1:
-            raise ValueError("A unique canonical coach is required.")
-        self.coach_id = owners[0].pk
-        self._meta.get_field("coach").set_cached_value(self, owners[0])
-
-    def save(self, *args, **kwargs):
-        using = kwargs.get("using") or self._state.db or "default"
-        if self._state.adding:
-            self.prepare_owner(using=using)
-        else:
-            original = getattr(self, "_original_coach_id", None)
-            if original is None:
-                original = type(self).objects.using(using).values_list(
-                    "coach_id", flat=True
-                ).get(pk=self.pk)
-            if self.coach_id != original:
-                raise ValueError("The canonical coach owner cannot be changed.")
-        if kwargs.get("update_fields") is not None:
-            kwargs["update_fields"] = set(kwargs["update_fields"]) - set(ALIASES)
-        result = super().save(*args, **kwargs)
-        self._original_coach_id = self.coach_id
-        return result
-
-    class Meta:
-        abstract = True
 
 
 class CoachCalendarEvent(models.Model):
@@ -251,7 +187,7 @@ class CoachCalendarEvent(models.Model):
         return f"{self.event_type} #{self.sequence} for {self.learner_name or self.learner_profile_id}"
 
 
-class ReviewBookingReschedule(CanonicalCoachOwnedModel):
+class ReviewBookingReschedule(CoachOwned):
     """Immutable context of a coach-rescheduled, unoccupied Review meeting."""
 
     calendar_event_id = models.BigIntegerField(db_index=True)
@@ -323,7 +259,7 @@ class MigratedReviewTemplate(models.Model):
         return f"{self.programme_key or self.scope} / {self.review_family}: {self.name}"
 
 
-class ImportedReviewInstance(CanonicalCoachOwnedModel):
+class ImportedReviewInstance(CoachOwned):
     """Editable coach-owned state layered over an immutable Aptem review."""
 
     STATUS_IN_PROGRESS = "in-progress"
@@ -372,8 +308,12 @@ class ImportedReviewInstance(CanonicalCoachOwnedModel):
         )
         constraints = [
             models.UniqueConstraint(
-                fields=["coach", "event_key"],
+                fields=["owner_coach", "event_key"],
                 name="coach_imported_review_owner_event_unique",
+            ),
+            models.UniqueConstraint(
+                models.F("owner_coach"), models.F("event_key"),
+                name="coach_imported_review_owner_event_ci_unique",
             ),
             models.UniqueConstraint(
                 fields=["source_review_id"], condition=models.Q(source_review_id__isnull=False),
@@ -388,7 +328,7 @@ class ImportedReviewInstance(CanonicalCoachOwnedModel):
         ]
 
 
-class ImportedMeetingOwnership(CanonicalCoachOwnedModel):
+class ImportedMeetingOwnership(CoachOwned):
     """Verified provider meeting reserved for one source-qualified APTEM Review.
 
     The calendar ID points to the physical Learner table in PostgreSQL. It is
@@ -561,7 +501,9 @@ class CoachCalendarSequence(models.Model):
         ]
 
 
-class CoachAbsenceReport(models.Model):
+
+
+class CoachAbsenceReport(CoachOwned):
     STATUS_PENDING = "pending"
     STATUS_APPROVED = "approved"
     STATUS_DECLINED = "declined"
@@ -575,25 +517,13 @@ class CoachAbsenceReport(models.Model):
     # not drift back to the project's legacy implicit AutoField default.
     id = models.BigAutoField(primary_key=True)
 
-    _canonical_owner_identity_key = "coach_id"
-    _canonical_owner_identity_attribute = "coach"
-    _canonical_learner_identity_key = "learner_id"
-    _canonical_learner_identity_attribute = "learner_profile_id"
-
     attendance_id = models.BigIntegerField(unique=True)
-    coach = models.ForeignKey(
-        "learner_api.PlacementCoach",
-        db_column="coach_id",
-        on_delete=models.PROTECT,
-        related_name="+",
-        db_index=False,
-    )
-    owner_email = CalendarIdentityField()
-    owner_name = CalendarIdentityField()
-    learner_profile_id = models.BigIntegerField(db_index=True, db_column='learner_id')
-    learner_id = legacy_field_alias("learner_profile_id")
-    learner_name = CalendarIdentityField()
-    learner_email = CalendarIdentityField()
+    owner_name = IdentityText()
+    learner_profile_id = models.BigIntegerField(db_column='learner_id')
+    enrolment_id = EnrolmentIdentity()
+    learner_id = legacy_field_alias("enrolment_id")
+    learner_name = IdentityText()
+    learner_email = IdentityText()
     session_title = models.CharField(max_length=255)
     session_date = models.DateField(db_index=True)
     session_time = models.TimeField(null=True, blank=True)
@@ -614,52 +544,11 @@ class CoachAbsenceReport(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
-    objects = CalendarManager()
-
-    @classmethod
-    def from_db(cls, db, field_names, values):
-        instance = super().from_db(db, field_names, values)
-        if "coach_id" in field_names:
-            instance._original_coach_id = instance.coach_id
-        return instance
-
-    def prepare_owner(self, *, using):
-        if self.coach_id:
-            return
-        from learner_api.models import PlacementCoach
-
-        email = str(self.__dict__.get("_pending_owner_email") or "").strip()
-        owners = list(
-            PlacementCoach.objects.using(using).filter(email__iexact=email)[:2]
-        ) if email else []
-        if len(owners) != 1:
-            raise ValueError("A unique canonical absence-report coach is required.")
-        self.coach_id = owners[0].pk
-        self._meta.get_field("coach").set_cached_value(self, owners[0])
-
-    def save(self, *args, **kwargs):
-        using = kwargs.get("using") or self._state.db or "default"
-        if self._state.adding:
-            self.prepare_owner(using=using)
-        else:
-            original = getattr(self, "_original_coach_id", None)
-            if original is None:
-                original = type(self).objects.using(using).values_list(
-                    "coach_id", flat=True
-                ).get(pk=self.pk)
-            if self.coach_id != original:
-                raise ValueError("The original absence-report coach cannot be changed.")
-        if kwargs.get("update_fields") is not None:
-            kwargs["update_fields"] = set(kwargs["update_fields"]) - set(ALIASES)
-        result = super().save(*args, **kwargs)
-        self._original_coach_id = self.coach_id
-        return result
-
     class Meta:
         db_table = _table_name('coach_test_absence_reports', 'Coach"."coach_absence_report')
         ordering = ["-session_date", "learner_name"]
         indexes = [
-            models.Index(fields=["coach", "status", "-session_date"], name="coach_abs_owner_status_idx"),
+            models.Index(fields=["owner_coach", "status", "-session_date"], name="coach_abs_owner_status_idx"),
             models.Index(fields=["learner_profile_id", "-session_date"], name="coach_abs_learner_date_idx"),
         ]
         constraints = [
@@ -680,15 +569,28 @@ class CoachAbsenceReport(models.Model):
         return f"{self.learner_name}: {self.session_title} ({self.status})"
 
 
-class CoachManualAttendance(CanonicalCoachOwnedModel):
+class CoachManualAttendance(CoachOwned):
     STATUS_PRESENT = "present"
     STATUS_ABSENT = "absent"
     STATUS_CHOICES = [(STATUS_PRESENT, "Present"), (STATUS_ABSENT, "Absent")]
 
     learner_profile_id = models.IntegerField(db_index=True, db_column='learner_id')
     learner_id = legacy_field_alias("learner_profile_id")
-    learner_name = CalendarIdentityField()
-    learner_email = CalendarIdentityField()
+    # Compatibility relation names join through the canonical learner_id column.
+    # The enrolment namespace is derived from that profile's explicit bridge.
+    learner_profile_link = models.ForeignObject(
+        'learner_api.LearnerProfile', from_fields=('learner_profile_id',), to_fields=('id',),
+        on_delete=models.PROTECT, related_name='+', null=True,
+    )
+    learner_profile_link_id = legacy_field_alias('learner_profile_id')
+    enrolment_id = EnrolmentIdentity(null=True, blank=True)
+    enrolment_link = models.ForeignObject(
+        'learner_api.EnrolmentUser', from_fields=('enrolment_id',), to_fields=('id',),
+        on_delete=models.PROTECT, related_name='+', null=True,
+    )
+    enrolment_link_id = legacy_field_alias('enrolment_id')
+    learner_name = IdentityText()
+    learner_email = IdentityText()
     session_date = models.DateField(db_index=True)
     module_name = models.CharField(max_length=255)
     session_title = models.CharField(max_length=255)
@@ -701,7 +603,7 @@ class CoachManualAttendance(CanonicalCoachOwnedModel):
         db_table = _table_name("coach_test_manual_attendance", 'Coach"."coach_manual_attendance')
         ordering = ["-session_date", "-id"]
         indexes = [
-            models.Index(fields=["coach", "learner_profile_id", "-session_date"], name="coach_manual_att_owner_idx"),
+            models.Index(fields=["owner_coach", "learner_profile_id", "-session_date"], name="coach_manual_att_owner_idx"),
         ]
         constraints = [
             models.CheckConstraint(
@@ -711,7 +613,7 @@ class CoachManualAttendance(CanonicalCoachOwnedModel):
         ]
 
 
-class CoachAttendanceSourceAdjustment(CanonicalCoachOwnedModel):
+class CoachAttendanceSourceAdjustment(CoachOwned):
     """Coach correction for one learner's source attendance row.
 
     The scheduled occurrence and its Teams evidence remain intact for every
@@ -721,8 +623,12 @@ class CoachAttendanceSourceAdjustment(CanonicalCoachOwnedModel):
 
     learner_profile_id = models.IntegerField(db_index=True, db_column='learner_id')
     learner_id = legacy_field_alias("learner_profile_id")
-    learner_name = CalendarIdentityField()
-    learner_email = CalendarIdentityField()
+    # Compatibility relation name for the canonical learner_id column.
+    learner_profile_link = models.ForeignObject(
+        'learner_api.LearnerProfile', from_fields=('learner_profile_id',), to_fields=('id',),
+        on_delete=models.PROTECT, related_name='+', null=True,
+    )
+    learner_profile_link_id = legacy_field_alias('learner_profile_id')
     source = models.CharField(max_length=40)
     source_id = models.CharField(max_length=255)
     session_date = models.DateField(null=True, blank=True)
@@ -777,7 +683,7 @@ class ReviewAttendanceLink(models.Model):
         ]
 
 
-class CoachCalendarColorPreference(CanonicalCoachOwnedModel):
+class CoachCalendarColorPreference(CoachOwned):
     """Per-coach timetable colours: one row per category default or per
     single-event override. Never read by the timetable event builders in
     views.py -- the frontend merges these into eventConfig() output itself,
@@ -799,11 +705,11 @@ class CoachCalendarColorPreference(CanonicalCoachOwnedModel):
             'Coach"."coach_calendar_color_preference',
         )
         indexes = [
-            models.Index(fields=["coach", "scope"], name="coach_color_owner_scope_idx"),
+            models.Index(fields=["owner_coach", "scope"], name="coach_color_owner_scope_idx"),
         ]
         constraints = [
             models.UniqueConstraint(
-                fields=["coach", "scope", "scope_key"],
+                fields=["owner_coach", "scope", "scope_key"],
                 name="coach_color_pref_owner_scope_key_uniq",
             ),
             models.CheckConstraint(

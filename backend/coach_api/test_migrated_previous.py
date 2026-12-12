@@ -39,9 +39,9 @@ class MigratedPreviousTests(TestCase):
         )
         self.profiles = [SimpleNamespace(id=42, programme_id="p1", programme="Sample programme", aptem_id=902)]
         self.definition_reader = self.patch(views, "_imported_review_definition", side_effect=self.definition)
-        self.patch(views, "fetch_caseload_dashboard_profiles", return_value=self.profiles)
+        self.patch(views, "fetch_caseload_timetable_profiles", return_value=self.profiles)
         self.patch(views, "resolve_effective_aptem_ids", return_value=({42: 902}, set()))
-        self.sources = self.patch(previous, "_sources", side_effect=lambda *args: self.rows)
+        self.sources = self.patch(previous, "_sources", side_effect=lambda *args, **kwargs: self.rows)
         self.booking = self.patch(previous, "booking_for_overlay", return_value=None)
         self.transcript = self.patch(views, "stored_coach_meeting_transcript_for_summary", return_value=None)
         self.patch(views, "openai_meeting_summary", side_effect=AssertionError("Read-only endpoint must not call AI"))
@@ -79,13 +79,35 @@ class MigratedPreviousTests(TestCase):
         self.sources.assert_called_once_with(42, "MCM")
         self.assertTrue(all(call.kwargs["pdf_only"] for call in self.definition_reader.call_args_list))
 
-    def test_pr_and_skills_radar_keep_their_exact_family(self):
+    def test_saved_targets_are_returned_without_changing_the_completed_review(self):
+        target = {'id': 'one', 'focus': 'Saved action', 'evidence': 'Portfolio', 'dueAt': '2026-10-01T09:00:00Z'}
+        self.overlay.meeting_intelligence['reviewPlanning'] = {'targets': [target]}
+        self.overlay.save()
+        before = ImportedReviewInstance.objects.values().get(pk=self.overlay.pk)
+        response, data = self.load()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(data['planningTargets'], [target])
+        self.assertEqual(before, ImportedReviewInstance.objects.values().get(pk=self.overlay.pk))
+
+    def test_historical_target_notes_keep_their_text_without_an_invented_deadline(self):
+        self.prior[1].update(status='completed', sections=[{'fields': [
+            {'label': 'Next Month Focus:', 'value': 'Original action'},
+            {'label': 'Expected Evidence Next Month:', 'value': 'Original evidence'},
+        ]}])
+        _, data = self.load()
+        self.assertEqual(data['planningTargets'], [{
+            'id': 'legacy-next-target', 'focus': 'Original action',
+            'evidence': 'Original evidence', 'dueAt': None,
+        }])
+
+    def test_pr_and_skills_radar_follow_up_the_previous_progress_review(self):
         for source_type, family in (("Progress Review", "PR"), ("Progress Review (+ Skills Radar)", "PR_SKILLS_RADAR")):
             with self.subTest(family=family):
                 self.current[1]["type"] = source_type
+                self.prior[1]["type"] = "Progress Review"
                 _, data = self.load()
                 self.assertTrue(data["available"])
-                self.sources.assert_called_with(42, family)
+                self.sources.assert_called_with(42, family, include_progress_family=True)
                 self.assertEqual(data["review"]["reviewTypeCode"], "aptem_progress_review")
 
     def test_cleared_answer_does_not_restore_old_ai_suggestion(self):

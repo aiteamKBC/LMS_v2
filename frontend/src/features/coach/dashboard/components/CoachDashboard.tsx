@@ -818,7 +818,7 @@ export default function CoachDashboard() {
   const [scheduleExpanded, setScheduleExpanded] = useState(true);
   const [scheduleNotice, setScheduleNotice] = useState('');
   const [activeDashboardTab, setActiveDashboardTab] = useState<CoachDashboardTab>('learners');
-  const [directoryCoaches, setDirectoryCoaches] = useState<DirectoryCoach[]>([]);
+  const [visibleDirectoryCoaches, setVisibleDirectoryCoaches] = useState<DirectoryCoach[]>([]);
   const activeDashboardTabIndex = COACH_DASHBOARD_TABS.findIndex(tab => tab.id === activeDashboardTab);
   const handleDashboardTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -834,8 +834,8 @@ export default function CoachDashboard() {
     setCalendarEvents(replace);
     setCalendarPreviewEvents(events => replace(events).filter(isWithinNextWorkWeek));
   };
-  const handleDirectoryLoaded = useCallback((nextCoaches: DirectoryCoach[]) => {
-    setDirectoryCoaches(nextCoaches);
+  const handleDirectoryPageChange = useCallback((nextCoaches: DirectoryCoach[]) => {
+    setVisibleDirectoryCoaches(nextCoaches);
   }, []);
 
   /**
@@ -1153,9 +1153,9 @@ export default function CoachDashboard() {
         <div className="space-y-6 p-3 md:p-6">
           <CoachDirectoryPicker
             onSelect={openCoachWorkspace}
-            onDirectoryLoaded={handleDirectoryLoaded}
+            onVisibleCoachesChange={handleDirectoryPageChange}
           />
-          <AllCoachesCalendar coaches={directoryCoaches} onOpenCoach={openCoachCalendar} />
+          <AllCoachesCalendar coaches={visibleDirectoryCoaches} onOpenCoach={openCoachCalendar} />
         </div>
       </WorkspaceShell>
     );

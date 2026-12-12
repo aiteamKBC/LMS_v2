@@ -15,11 +15,10 @@ def normal(value):
 
 
 def coach_candidates():
-    from login.identity import accesses_for_staff
-    from .models import StaffUser
+    from coach_api.identities import coach_identities
     return [{'id': row.id, 'uuid': str(row.uuid), 'name': row.username or '', 'email': row.email or ''}
-            for row in StaffUser.objects.only('id', 'uuid', 'username', 'email', 'status', 'access', 'access_extra')
-            if normal(row.status) not in {'archived', 'inactive', 'disabled'} and 'coach' in accesses_for_staff(row)]
+            for row in coach_identities()
+            if normal(row.status) not in {'archived', 'inactive', 'disabled'}]
 
 
 def resolve_coach(assignment, candidates):

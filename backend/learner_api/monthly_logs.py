@@ -29,6 +29,7 @@ from . import canonical_learning as canonical
 from .journal_sources import learner_journal_view
 from . import journal_sources
 from .subject_content import ContentUnavailable
+from .monthly_programme_scope import signature_programme_key, signature_scope_sql
 
 logger = logging.getLogger(__name__)
 VERSION = 'lms-monthly-log-v1'
@@ -57,7 +58,7 @@ def _canonical_status_rows(owner, months):
     month_keys = sorted(set(months or []))
     if not month_keys:
         return []
-    return old_repo.query('''WITH requested AS (
+    return old_repo.query(f'''WITH requested AS (
             SELECT unnest(%s::text[]) AS report_month
         ), selected_targets AS (
             SELECT DISTINCT ON (report_month) report_month,month_status
@@ -70,10 +71,11 @@ def _canonical_status_rows(owner, months):
             SELECT report_month,
                    bool_or(signer_role='learner') AS learner_signed,
                    bool_or(signer_role='coach') AS coach_signed
-            FROM "Learner".learner_monthly_signatures
+            FROM "Learner".learner_monthly_signatures s
             WHERE learner_id=%s AND report_month=ANY(%s) AND review_confirmed IS TRUE
               AND source_system='lms' AND source_ref LIKE 'lms-monthly:%%'
               AND signer_role IN ('learner','coach')
+              AND {signature_scope_sql()}
             GROUP BY report_month
         )
         SELECT r.report_month,t.month_status,
@@ -514,16 +516,17 @@ def _canonical_signature_scope(learner, owner):
     """
     enrolment_id = owner.get('enrolment_id') or learner.get('id')
     source_learner_id = str(owner.get('aptem_id') or enrolment_id or learner.get('id') or '')
-    programme_key = f'lms:{enrolment_id or learner.get("id")}'
+    programme_key = signature_programme_key(owner, enrolment_id or learner.get('id'))
     return source_learner_id, programme_key
 
 
 def _confirmed_monthly_signature(owner_id, month, role):
-    rows = old_repo.query('''SELECT id,signature_url,snapshot_digest,capture_method
-        FROM "Learner".learner_monthly_signatures
+    rows = old_repo.query(f'''SELECT id,signature_url,snapshot_digest,capture_method
+        FROM "Learner".learner_monthly_signatures s
         WHERE learner_id=%s AND report_month=%s AND signer_role=%s
           AND review_confirmed IS TRUE AND source_system='lms'
           AND source_ref LIKE 'lms-monthly:%%'
+          AND {signature_scope_sql()}
         ORDER BY signed_at DESC NULLS LAST,id DESC LIMIT 1''', [owner_id, month, role])
     return rows[0] if rows else None
 
@@ -604,9 +607,9 @@ def _mirror_mcm_signature_locked(learner, month, signature, name, role):
         if canonical.enabled(learner['id']):
             owner = canonical.profile(learner['id'])
             source_learner_id, programme_key = _canonical_signature_scope(learner, owner)
-            existing = old_repo.query('''SELECT id FROM "Learner".learner_monthly_signatures
+            existing = old_repo.query(f'''SELECT id FROM "Learner".learner_monthly_signatures s
                 WHERE learner_id=%s AND report_month=%s AND signer_role=%s
-                  AND review_confirmed IS TRUE LIMIT 1''', [owner['id'], month, role])
+                  AND review_confirmed IS TRUE AND {signature_scope_sql()} LIMIT 1''', [owner['id'], month, role])
             if existing:
                 return {'status': 'already-synced', 'month': month}
             from .monthly_actual_cache import require_actuals_for_signing

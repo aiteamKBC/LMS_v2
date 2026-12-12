@@ -17,10 +17,10 @@ class AndroidDownloadAccessTests(SimpleTestCase):
 
     def test_coach_primary_and_additional_grants_use_canonical_access_rules(self):
         for primary, extra in (("coach", ""), ("tutor", "coach"), ("tutor", " coach, employer-admin ")):
-            with self.subTest(primary=primary, extra=extra), patch.object(StaffUser.objects, "filter") as lookup:
-                lookup.return_value.first.return_value = SimpleNamespace(access=primary, access_extra=extra)
+            with self.subTest(primary=primary, extra=extra), patch('coach_api.identities.coach_for_staff') as lookup:
+                lookup.return_value = SimpleNamespace(access=primary, access_extra=extra)
                 self.assertTrue(staff_download_allowed(self.account()))
-                lookup.assert_called_once_with(pk=42)
+                lookup.assert_called_once_with(42)
 
     def test_inactive_anonymous_wrong_role_and_wrong_subject_are_denied_without_lookup(self):
         for account in (None, self.account(active=False), self.account(role="admin", active=False),
@@ -33,6 +33,6 @@ class AndroidDownloadAccessTests(SimpleTestCase):
     def test_missing_removed_or_unrelated_coach_grant_is_denied(self):
         for staff in (None, SimpleNamespace(access="tutor", access_extra=""),
                       SimpleNamespace(access="", access_extra=""), SimpleNamespace(access="caseowner", access_extra="tutor")):
-            with self.subTest(staff=staff), patch.object(StaffUser.objects, "filter") as lookup:
-                lookup.return_value.first.return_value = staff
+            with self.subTest(staff=staff), patch('coach_api.identities.coach_for_staff') as lookup:
+                lookup.return_value = None
                 self.assertFalse(staff_download_allowed(self.account()))

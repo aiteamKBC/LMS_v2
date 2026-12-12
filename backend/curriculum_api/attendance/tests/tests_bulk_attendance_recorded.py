@@ -106,6 +106,30 @@ class BulkRecordedOutcomeTests(SimpleTestCase):
 
 
 class RecordedSourceIdentityTests(SimpleTestCase):
+    def test_live_correction_uses_the_canonical_profile_without_changing_another_learner(self):
+        from coach_api.models import CoachAttendanceSourceAdjustment
+
+        original_filter = CoachAttendanceSourceAdjustment.objects.filter
+        correction = {'learner_profile_id': 2, 'source_id': 'OCC-1',
+                      'status': 'present', 'is_deleted': False}
+
+        def scoped_query(**filters):
+            # Resolve real ORM fields before substituting the database result.
+            original_filter(**filters).values('learner_profile_id', 'source_id', 'status', 'is_deleted')
+            self.assertEqual(filters, {'learner_profile_id__in': {2, 3},
+                                      'source': 'microsoft-teams', 'source_id__in': {'OCC-1'}})
+            result = MagicMock()
+            result.values.return_value = [correction]
+            return result
+
+        rows = [record('live:2', '302'), record('live:3', '303')]
+        contexts = {f'live:{ident}': {'learner_profile_id': ident, 'source_id': 'OCC-1'} for ident in (2, 3)}
+        with patch.object(CoachAttendanceSourceAdjustment.objects, 'filter', side_effect=scoped_query):
+            updated, corrected = recorded.apply_live_corrections(rows, contexts)
+        self.assertEqual([row['attendance'] for row in updated], ['present', 'absent'])
+        self.assertEqual(corrected, {'live:2'})
+        self.assertEqual([row['attendance'] for row in rows], ['absent', 'absent'])
+
     def setUp(self):
         # Created_users deliberately does not exist. Run the real mode join
         # against a disposable fixture; ORM identity reads return profile rows.
