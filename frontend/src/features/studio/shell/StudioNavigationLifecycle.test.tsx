@@ -30,7 +30,7 @@ beforeEach(() => {
     else if (path.endsWith('/monthly/plan/')) data = monthly();
     else if (path.includes('/overview-week/')) data = week();
     else if (path.includes('/studio/') && path.endsWith('/home/')) data = { modules: [], weeks: [], selectedWeek: null };
-    else if (path.includes('/web-points/')) data = { weeks: {} };
+    else if (path.includes('/web-points/') || path.endsWith('/points/')) data = { weeks: {} };
     else if (path.includes('/metrics/')) data = { programme: {}, ksb: {}, otjh: {} };
     else throw new Error(`Unexpected request ${path}`);
     return new Response(JSON.stringify(data));

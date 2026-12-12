@@ -3,6 +3,7 @@ import { Cover, Rings, Topo, Waveform } from "./Art";
 import { ActivityVideoArtwork } from './ActivityVideoArtwork';
 import type { Activity, Point } from "./model";
 import { isReadingRoomAudio } from './model';
+import { tutorConversationMapping } from './tutorConversationMapping';
 import { QuizCard } from "./QuizCard";
 import { PointGuidance } from "./PointGuidance";
 import { useState, type ReactNode } from "react";
@@ -27,6 +28,7 @@ const groups: { key: string; title: string; types: Activity["type"][] }[] = [
   { key: "video", title: "Videos", types: ["video"] },
   { key: "audio", title: "Audio", types: ["podcast", "narrated"] },
   { key: "reading", title: "Readings", types: ["reading"] },
+  { key: "slides", title: "PowerPoint presentations", types: ["slides"] },
   { key: "quiz", title: "Quizzes", types: ["quiz"] },
   { key: "reflection", title: "Reflections", types: ["reflection"] },
   { key: "other", title: "Other assigned activities", types: ["other"] },
@@ -42,6 +44,18 @@ export function PointSection({ point, label, handlers, index = 0, feature = fals
   const [collapsed, setCollapsed] = useState(() => label == null && total > 0 && doneCount === total);
   const num = feature ? "CS" : point.number == null ? "—" : String(point.number).padStart(2, "0");
   const Deco = index % 2 ? Rings : Topo;
+  // Keep the canonical activity sequence, including interleaved formats.
+  // Reuse the approved category layouts for each contiguous run.
+  const sections: { group: typeof groups[number]; items: Activity[] }[] = [];
+  for (const activity of point.activities) {
+    if (isReadingRoomAudio(activity)) continue;
+    const group = groups.find(item => item.types.includes(activity.type));
+    if (!group) continue;
+    const last = sections.at(-1);
+    if (last?.group === group) last.items.push(activity);
+    else sections.push({ group, items: [activity] });
+  }
+  const { unresolved } = tutorConversationMapping(point.activities, '');
 
   return (
     <section id={point.id} data-point-id={point.id} className="relative scroll-mt-24 pb-14 pl-0 md:pl-20">
@@ -84,11 +98,9 @@ export function PointSection({ point, label, handlers, index = 0, feature = fals
         <div className="space-y-9 px-4 py-7 sm:px-8 sm:py-8">
           <PointGuidance point={point} />
 
-          {groups.map((g) => {
-            const items = point.activities.filter((a) => g.types.includes(a.type) && !isReadingRoomAudio(a));
-            if (!items.length) return null;
+          {sections.map(({ group: g, items }) => {
             return (
-              <div key={g.key}>
+              <div key={items[0].id}>
                 <h3 className="mb-4 flex items-center gap-3 text-sm font-semibold text-muted-foreground">{g.title}<span className="font-display text-base text-primary/60">{items.length}</span><span className="h-px flex-1 bg-border" /></h3>
                 <div className={cn("grid gap-4", g.key === "video" ? "sm:grid-cols-2 xl:grid-cols-3" : g.key === "audio" || g.key === "reading" ? "md:grid-cols-2 xl:grid-cols-3" : "")}>
                   {items.map((a) => <ActivityCard key={a.id} a={a} pointId={point.id} handlers={handlers} />)}
@@ -96,6 +108,13 @@ export function PointSection({ point, label, handlers, index = 0, feature = fals
               </div>
             );
           })}
+          {!!unresolved.length && <details className="text-sm"><summary>Unmatched assigned conversations ({unresolved.length})</summary>
+            <p className="mt-2">These recordings have no verified reading link in this section. You can still open the assigned recording.</p>
+            <ul className="mt-2 space-y-2">{unresolved.map(a => <li key={a.id} data-component-id={a.id}>
+              <button className="underline" disabled={!a.canonical.contentAvailable} onClick={() => handlers.onAudio(a)}>{a.title}</button>
+              {!a.canonical.contentAvailable && <span> — Content unavailable</span>}
+            </li>)}</ul>
+          </details>}
         </div>
       )}
       </div>
@@ -148,7 +167,7 @@ function ActivityCard({ a, pointId, handlers }: { a: Activity; pointId: string; 
     );
   }
 
-  // reading
+  // Reuse the existing document card for readings, slides and other resources.
   return (
     <article data-component-id={a.id} className="lift group relative flex gap-4 overflow-hidden bg-reading p-4">
       <div className="pattern-paper absolute inset-0" aria-hidden />
@@ -157,8 +176,8 @@ function ActivityCard({ a, pointId, handlers }: { a: Activity; pointId: string; 
         <p className="text-xs font-semibold text-reading-ink">{a.readingKind}</p>
         <h4 className="font-display leading-snug">{a.title}</h4><StudioRequiredBadge hours={a.canonical.expectedHours} />
         <div className="mt-auto flex items-center justify-between gap-2 pt-3">
-          <span className="flex flex-wrap items-center gap-2"><Duration minutes={a.minutes} />{done && <StatusPill done label="Read" />}</span>
-          <button disabled={!a.canonical.contentAvailable} onClick={() => a.type === "reading" ? handlers.onReading(a, pointId) : handlers.onOther(a)} className="shrink-0 border-b-2 border-reading-ink pb-0.5 text-sm font-semibold text-reading-ink">{!a.canonical.contentAvailable ? "Unavailable" : a.type === "reading" ? "Read" : "Open"}</button>
+          <span className="flex flex-wrap items-center gap-2"><Duration minutes={a.minutes} />{done && <StatusPill done label={a.type === 'reading' ? 'Read' : 'Completed'} />}</span>
+          <button disabled={!a.canonical.contentAvailable} onClick={() => a.type === "reading" ? handlers.onReading(a, pointId) : handlers.onOther(a)} className="shrink-0 border-b-2 border-reading-ink pb-0.5 text-sm font-semibold text-reading-ink">{!a.canonical.contentAvailable ? "Unavailable" : a.type === "reading" ? "Read" : a.type === 'slides' ? 'View slides' : "Open"}</button>
         </div>
       </div>
     </article>

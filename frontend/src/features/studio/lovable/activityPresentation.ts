@@ -8,6 +8,7 @@ export const activityMeta: Record<ActivityType, { label: string; icon: typeof Bo
   podcast: { label: "Podcast", icon: Headphones, tone: "bg-audio", ink: "text-audio-ink" },
   narrated: { label: "Narrated lesson", icon: Mic, tone: "bg-audio", ink: "text-audio-ink" },
   reading: { label: "Reading", icon: BookOpen, tone: "bg-reading", ink: "text-reading-ink" },
+  slides: { label: "PowerPoint presentation", icon: FileText, tone: "bg-reading", ink: "text-reading-ink" },
   quiz: { label: "Quiz", icon: ClipboardCheck, tone: "bg-quiz", ink: "text-quiz-ink" },
   reflection: { label: "Reflection", icon: PenLine, tone: "bg-reflect", ink: "text-reflect-ink" },
 };

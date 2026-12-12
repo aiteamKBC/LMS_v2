@@ -4,6 +4,7 @@ import { PointSection, type ActivityHandlers } from './PointSection';
 import { referenceActivity, type Point } from './model';
 
 vi.mock('./PointGuidance', () => ({ PointGuidance: () => <p>Authored guidance</p> }));
+vi.mock('./QuizCard', () => ({ QuizCard: ({ activity }: { activity: { id: string; title: string } }) => <article data-component-id={activity.id}>{activity.title}</article> }));
 const handlers: ActivityHandlers = { onVideo: vi.fn(), onAudio: vi.fn(), onOther: vi.fn(), onReading: vi.fn(), onQuiz: vi.fn(), onReflection: vi.fn() };
 function point(statuses: ('completed' | 'not-started' | 'in-progress')[]): Point {
   return { id: 'P1', number: 1, title: 'Decision-focused reviews', group: { point: { id: 'P1', title: 'Point 1', componentIds: [] }, activities: [] },
@@ -39,4 +40,29 @@ it('does not collapse work mid-session when its completion refresh arrives', () 
 it('preserves the default for other assigned sections using the shared component', () => {
   render(<PointSection point={point(['completed'])} handlers={handlers} label="Assigned resources" />);
   expect(screen.getByRole('button', { name: 'Collapse Decision-focused reviews' })).toHaveAttribute('aria-expanded', 'true');
+});
+
+it('retains the assigned sequence across presentation, reading, quiz, audio and video formats', () => {
+  const p = point(['not-started']);
+  const types = ['powerpoint', 'reading', 'quiz', 'podcast', 'video', 'powerpoint', 'reading'];
+  p.activities = types.map((type, index) => referenceActivity({ ...p.activities[0].canonical, id: `C${index}`, title: `Material ${index}`, type }));
+  const page = render(<PointSection point={p} handlers={handlers} />);
+  expect([...page.container.querySelectorAll('[data-component-id]')].map(node => node.getAttribute('data-component-id'))).toEqual(types.map((_, index) => `C${index}`));
+  expect(screen.getAllByText('PowerPoint presentation')).toHaveLength(2);
+  fireEvent.click(screen.getAllByRole('button', { name: 'View slides' })[0]);
+  expect(handlers.onOther).toHaveBeenCalledWith(p.activities[0]);
+});
+
+it('keeps unmatched narration reachable without creating a standalone audio card or hiding it', () => {
+  const p = point(['not-started']);
+  const linked = referenceActivity({ ...p.activities[0].canonical, id: 'LINKED', title: 'Linked recording', type: 'podcast', sourceReadingComponentIds: ['R0'] });
+  const unmatched = referenceActivity({ ...linked.canonical, id: 'UNMATCHED', title: 'Unmatched recording', sourceReadingComponentIds: ['OTHER-WEEK'] });
+  p.activities.push(linked, unmatched);
+  const page = render(<PointSection point={p} handlers={handlers} />);
+  expect(screen.queryByRole('button', { name: 'Listen to Linked recording' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Listen to Unmatched recording' })).toBeNull();
+  fireEvent.click(screen.getByText('Unmatched assigned conversations (1)'));
+  fireEvent.click(screen.getByRole('button', { name: 'Unmatched recording' }));
+  expect(handlers.onAudio).toHaveBeenCalledWith(unmatched);
+  expect(page.container.querySelectorAll('[data-component-id="UNMATCHED"]')).toHaveLength(1);
 });

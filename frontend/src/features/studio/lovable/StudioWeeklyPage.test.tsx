@@ -91,7 +91,7 @@ it('preserves every assigned identity once across Points, case study and ungroup
   expect([...page.container.querySelectorAll('[data-component-id]')].map(el => el.getAttribute('data-component-id')).sort()).toEqual(['CS','Q1','R1','U1']);
   expect(mocks.mounted).not.toHaveBeenCalled();
 });
-it.each([true, false])('places the assigned weekly slide deck in Essentials and retains its availability (%s)', async contentAvailable => {
+it.each([true, false])('keeps decks without a verified weekly role in assigned activities and retains availability (%s)', async contentAvailable => {
   const current = state();
   const deck = { ...activity, id: 'SLIDES', title: 'Weekly teaching slides', type: 'powerpoint', expectedHours: 0, status: 'not-started' as const, contentAvailable };
   const pointDeck = { ...deck, id: 'POINT-SLIDES', title: 'Point-specific slides', contentAvailable: true };
@@ -99,15 +99,13 @@ it.each([true, false])('places the assigned weekly slide deck in Essentials and 
   current.points.data.weeks.W2.points[0].componentIds.push(pointDeck.id);
   mocks.state = { ...current, weekly: { ...current.weekly, real: { ...plan, selectedWeek: { ...plan.selectedWeek!, activities: [...plan.selectedWeek!.activities, deck, pointDeck, numberedDeck] } } } };
   const page = view();
-  const essentials = screen.getByRole('region', { name: 'Week Essentials' });
-  const tile = within(essentials).getByRole('article', { name: 'PowerPoint of the Week' });
+  expect(screen.queryByRole('region', { name: 'Week Essentials' })).toBeNull();
+  const tile = screen.getByText(deck.title).closest('article')!;
   expect(within(tile).getByText(deck.title)).toBeVisible();
   expect(page.container.querySelectorAll('[data-component-id="SLIDES"]')).toHaveLength(1);
-  expect(within(essentials).queryByText(pointDeck.title)).toBeNull();
-  expect(within(essentials).queryByText(numberedDeck.title)).toBeNull();
   expect(screen.getByText(pointDeck.title)).toBeVisible();
   expect(screen.getByText(numberedDeck.title)).toBeVisible();
-  const open = within(tile).getByRole('button', { name: 'View slides' });
+  const open = within(tile).getByRole('button', { name: contentAvailable ? 'View slides' : 'Unavailable' });
   expect(mocks.mounted).not.toHaveBeenCalled();
   if (contentAvailable) {
     fireEvent.click(open);
@@ -115,7 +113,7 @@ it.each([true, false])('places the assigned weekly slide deck in Essentials and 
     expect(mocks.mounted).toHaveBeenCalledExactlyOnceWith(deck.id);
   } else {
     expect(open).toBeDisabled();
-    expect(within(tile).getByText('Content unavailable')).toBeVisible();
+    expect(within(tile).getByText('PowerPoint presentation')).toBeVisible();
   }
 });
 it('opens one selected activity without replacing the week and retains its edit buffer during invalidation', async () => {

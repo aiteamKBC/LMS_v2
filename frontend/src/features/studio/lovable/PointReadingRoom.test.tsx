@@ -60,9 +60,15 @@ it('opens a direct audio link only alongside its explicitly linked reading', asy
   expect(await screen.findByRole('region', { name: 'Audio engine' })).toHaveTextContent('A1');
 });
 it('reports an unlinked audio without choosing a reading by its matching title', async () => {
-  render(room(unlinked));
+  const page = render(room(unlinked));
   expect(await screen.findByText(/no verified reading link in this Point/)).toBeVisible();
   expect(screen.queryByRole('region', { name: 'Audio engine' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Open assigned recording' }));
+  expect(await screen.findByRole('region', { name: 'Audio engine' })).toHaveTextContent('A2');
+  expect(screen.queryByRole('region', { name: 'Reading engine' })).toBeNull();
+  page.rerender(room({ ...unlinked, canonical: { ...unlinked.canonical, contentAvailable: false } }));
+  expect(screen.queryByRole('region', { name: 'Audio engine' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Content unavailable' })).toBeDisabled();
 });
 it('does not pick the first reading for a direct recording shared by multiple readings', async () => {
   render(room({ ...audio, canonical: { ...audio.canonical, sourceReadingComponentIds: ['R1','R2'] } }));

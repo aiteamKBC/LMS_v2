@@ -89,15 +89,12 @@ export default function StudioWeeklyPage() {
   const poster = assignedWeeklyPoster(selected);
   const timerScope = `${identity.kind}:${identity.id}:${week.moduleId}:${week.id}`;
   const pageTimer = <StudioPageTimer key={timerScope} accountId={auth.account?.id} memory={pageTimes} scope={timerScope} paused={!!activeId} />;
-  // Only ungrouped weekly slide decks move here; authored Point membership wins.
-  const weeklySlides = partition.other.filter(a => a.type.toLowerCase() === 'powerpoint'
-    && !(a.pointNumber && a.pointNumber > 0) && !a.sourceContentType?.startsWith('point_'));
-  const slideIds = new Set(weeklySlides.map(a => a.id));
-  const extras = partition.other.filter(a => a.id !== poster?.componentId && !slideIds.has(a.id));
+  // A deck's media type does not establish a weekly role. Keep unmapped
+  // presentations in their assigned sequence until Point membership is saved.
+  const extras = partition.other.filter(a => a.id !== poster?.componentId);
   const other: Point | null = extras.length ? { id: 'studio-other-assigned', number: null, title: 'Other assigned activities', activities: extras.map(referenceActivity), group: { point: null, activities: [] } } : null;
   const resourceTypes = { song: 'song', podcast: 'podcast', chapter_reading: 'book' } as const;
   const resources: Resource[] = (['song', 'podcast', 'chapter_reading'] as const).flatMap(role => partition.resources[role].map(a => ({ ...referenceActivity(a), kind: resourceTypes[role], subtitle: '' })));
-  resources.push(...weeklySlides.map(a => ({ ...referenceActivity(a), kind: 'slides' as const, subtitle: '' })));
   const moduleTitle = plan.modules.find(m => m.id === week.moduleId)?.title ?? '';
   const open = (a: Activity) => { if (developmentPreview || isStudioNavigationOnly(a.canonical)) return; if (!reading) scroll.current[week.id] = window.scrollY; navigate(`${studioWeekHref(week)}?activity=${encodeURIComponent(a.id)}`); if (a.type === 'reading' || isReadingRoomAudio(a)) window.scrollTo({ top: 0 }); };
   const close = () => navigate(studioWeekHref(week), { replace: true });
