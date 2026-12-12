@@ -546,6 +546,14 @@ class MyLearningAggregateTests(SimpleTestCase):
         self.assertEqual(cards[0]['completedActivityCount'],0)
         self.assertFalse(cards[0]['finalTestPassed'])
 
+    def test_source_display_completion_does_not_fabricate_a_native_final_test_pass(self):
+        content = native([component('Q1', isQuiz=True, quizMeta={'quizId': 1}, sourceCompleted=True)])
+        content['components'][0]['component'] = 'Final test'
+        cards, _ = self.cards(content)
+        self.assertEqual(cards[0]['completedActivityCount'], 1)
+        self.assertFalse(cards[0]['finalTestPassed'])
+        self.assertEqual(content['quizAttempts'], [])
+
     def test_global_dedupe_and_empty_subjects(self):
         meta=metadata();meta['current_subjects'].append({'id':'M2','title':'Two'})
         content=native([component(),component(module='M2')])

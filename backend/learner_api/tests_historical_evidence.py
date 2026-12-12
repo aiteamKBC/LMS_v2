@@ -21,6 +21,45 @@ class HistoricalEvidenceTests(SimpleTestCase):
         self.factory = RequestFactory()
         self.account = SimpleNamespace(role='learner', subject_id=7)
 
+    def test_retained_metadata_is_available_in_both_journal_perspectives(self):
+        cursor = MagicMock()
+        cursor.fetchone.return_value = [True] * 7
+        for enabled in (False, True):
+            with patch.object(history.journal_sources, 'enabled', return_value=enabled):
+                tables = history.available_tables(cursor)
+                self.assertTrue({history.CLASSIFICATIONS, history.EVIDENCE_OVERRIDES,
+                                 history.EVIDENCE_REPLACEMENTS}.issubset(tables))
+                history.source_rows(cursor, 42, tables, 123)
+            sql, params = cursor.execute.call_args.args
+            self.assertIn('structured_manual_activities.evidence_content_classification', sql)
+            self.assertIn('c.aptem_id=e.learner_id', sql)
+            self.assertIn('o.aptem_id=e.learner_id', sql)
+            self.assertIn('rp.aptem_id=e.learner_id', sql)
+            self.assertIn('rp.archived_at IS NULL', sql)
+            self.assertIn('ORDER BY rp.uploaded_at DESC,rp.id DESC LIMIT 1', sql)
+            self.assertIn('coalesce(o.evidence_date,a.evidence_date,e.completed_date', sql)
+            self.assertNotIn('"Learner".evidence_content_classification', sql)
+            self.assertEqual(params, [42, 123])
+
+    def test_retained_categories_obey_review_and_override_precedence(self):
+        rows = [source(content_category='review', review_status='confirmed'),
+                source(content_category='review', review_status='rejected'),
+                source(content_category='review', review_status='rejected',
+                       override_category='attendance_reflection', override_name='Reviewed reflection',
+                       evidence_date=date(2026, 7, 31))]
+        items = history.project_source(rows, 42)
+        self.assertEqual([item['category'] for item in items],
+                         ['review', 'assignment', 'attendance_reflection'])
+        self.assertEqual(items[2]['name'], 'Reviewed reflection')
+        self.assertEqual(items[2]['date'], '2026-07-31')
+
+    def test_metadata_adapter_cannot_route_unrelated_journal_tables(self):
+        with self.assertRaises(KeyError):
+            history.historical_evidence_metadata.table('manual_learner_activities')
+        with history.journal_sources.learner_journal_reads():
+            self.assertEqual(history.journal_sources.table('evidence_overrides'),
+                             '"Learner".evidence_overrides')
+
     def call(self, view, *, pk=7, query=None, **kwargs):
         request = self.factory.get('/', data=query or {})
         with patch('login.permissions.authenticate_request', return_value=self.account), \
