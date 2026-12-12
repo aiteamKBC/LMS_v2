@@ -7,7 +7,7 @@ import { CalendarFilterScrollRow } from '@/components/feature/CalendarFilterScro
 import { roleNavMap } from '@/mocks/navigation';
 import { LEARNER_PROFILE } from '@/mocks/learner-profile';
 import { type CalendarEvent as SharedCalendarEvent } from '@/pages/learner/clubs/data';
-import { downloadICS, downloadAllICS, createPublicFeedBlob, type ICSEvent } from '@/utils/ics-generator';
+import { downloadAllICS, createPublicFeedBlob, type ICSEvent } from '@/utils/ics-generator';
 import { useLinkedLearner } from '@/hooks/useMyLearner';
 import { invalidateLearnerReads } from '@/api/learnerRead';
 import { useLiveRefresh } from '@/hooks/useRefreshOnReturn';
@@ -1350,16 +1350,6 @@ function LearnerCalendarBody() {
     }
   };
 
-  const handleExportICS = (ev: CalendarEvent) => {
-    try {
-      downloadICS(calendarICSEvent(ev));
-      setAddToCalendarToast(`"${ev.title}" exported!`);
-    } catch (error) {
-      setAddToCalendarToast(`Could not export event: ${error instanceof Error ? error.message : 'Please try again.'}`);
-    }
-    setTimeout(() => setAddToCalendarToast(null), 2500);
-  };
-
   const handleExportAllICS = () => {
     const confirmedEvents = myEvents.filter((ev) => ev.status === 'confirmed' && hasCalendarExportTime(ev));
     if (confirmedEvents.length === 0) { setAddToCalendarToast('No confirmed events to export'); setTimeout(() => setAddToCalendarToast(null), 2500); return; }
@@ -1685,8 +1675,6 @@ function LearnerCalendarBody() {
               {showEventDetails.bookingStatus === 'scheduled' && showEventDetails.source === 'catch-up' && (
                 <button type="button" disabled={showEventDetails.changeClosed || cancelBusy} title={showEventDetails.changeClosed ? 'Catch-ups can be cancelled up to 12 hours before they start.' : undefined} onClick={() => void cancelCatchup(showEventDetails)} className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-red-200 px-4 py-2.5 text-sm font-semibold text-red-600 transition-smooth hover:bg-red-50 cursor-pointer whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-60"><AppIcon className="ri-calendar-close-line h-4 w-4 shrink-0" /><span>{cancelBusy ? 'Cancelling…' : 'Cancel catch-up'}</span></button>
               )}
-              {hasCalendarExportTime(showEventDetails) && <button onClick={() => handleExportICS(showEventDetails)} className="inline-flex flex-1 items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-background-300 text-sm font-semibold text-foreground-600 hover:bg-background-100 transition-smooth cursor-pointer whitespace-nowrap"><AppIcon className="ri-download-line h-4 w-4 shrink-0"></AppIcon><span>Export .ics</span></button>}
-
           </>}
         >
           {addToCalendarToast && <p role="status" className="mb-4 rounded-xl border border-primary-200 bg-primary-50 px-3 py-2.5 text-sm text-primary-800">{addToCalendarToast}</p>}
