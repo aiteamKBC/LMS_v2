@@ -29,6 +29,18 @@ const material = { title: 'First reading', reading_html: '', media: [{ kind: 'em
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe('shared subject and week selection', () => {
+  it('shows owned source completion without creating native progress or completing a same-number quiz', () => {
+    const real = { modules: ['Imported'], components: [
+      { componentId: 'C1', moduleId: 'M1', weekId: 'W1', module: 'Imported', week: 'Induction', component: 'Reading', type: 'reading', sourceCompleted: true },
+      { componentId: 'C2', moduleId: 'M1', weekId: 'W1', module: 'Imported', week: 'Induction', component: 'Quiz', type: 'quiz', isQuiz: true, quizMeta: { quizId: 10 } },
+    ], quizAttempts: [], videoProgress: [], componentProgress: [] } as unknown as LearnerDetail;
+    const before = JSON.stringify(real);
+    const [subject] = subjectsFrom(null, real);
+    expect(subject.activities.map(activity => activity.completed)).toEqual([true, false]);
+    expect(subjectWeeks(subject)[0].activities.filter(activity => activity.completed)).toHaveLength(1);
+    expect(JSON.stringify(real)).toBe(before);
+  });
+
   it.each(['undated', '', '2026-00', '2026-13'])('keeps an authored week without a valid calendar month (%s)', month => {
     const activity: SubjectEntry = { ...entry('reading', ''), week: 'Week 3',
       native: { componentId: 'C1', moduleId: 'M1', weekId: 'W3', title: 'Reading', expectedOtjh: 2 },

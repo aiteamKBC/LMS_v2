@@ -14,16 +14,16 @@ from audit_api.evidence_explorer_views import (
 )
 from audit_api.manual_ledger_views import _report_display_name
 from old_otjh.repository import ksb_codes
-from . import evidence_storage, journal_sources, journal_documents
+from . import evidence_storage, journal_sources, journal_documents, historical_evidence_metadata
 from .canonical_learning import profile_by_aptem
 from old_otjh.service import ServiceError
 
 # Document-bearing journals use the same canonical ownership for both roles.
 MANUAL_ROWS = journal_documents.JOURNAL
 MANUAL_DOCS = journal_documents.DOCUMENTS
-CLASSIFICATIONS = 'structured_manual_activities.evidence_content_classification'
-EVIDENCE_OVERRIDES = 'structured_manual_activities.evidence_overrides'
-EVIDENCE_REPLACEMENTS = 'structured_manual_activities.evidence_replacements'
+CLASSIFICATIONS = historical_evidence_metadata.table('evidence_content_classification')
+EVIDENCE_OVERRIDES = historical_evidence_metadata.table('evidence_overrides')
+EVIDENCE_REPLACEMENTS = historical_evidence_metadata.table('evidence_replacements')
 
 logger = logging.getLogger(__name__)
 ARCHIVES = '"Audit".learner_evidence_overrides'
@@ -81,7 +81,7 @@ def resolve_aptem(cursor, kind, pk):
 
 
 def available_tables(cursor):
-    tables = [EVIDENCE_ITEMS, journal_sources.table('evidence_content_classification'), journal_sources.table('evidence_overrides'), journal_sources.table('evidence_replacements'), MANUAL_ROWS, MANUAL_DOCS, ARCHIVES]
+    tables = [EVIDENCE_ITEMS, CLASSIFICATIONS, EVIDENCE_OVERRIDES, EVIDENCE_REPLACEMENTS, MANUAL_ROWS, MANUAL_DOCS, ARCHIVES]
     cursor.execute('SELECT ' + ', '.join('to_regclass(%s)' for _ in tables), tables)
     return {table for table, found in zip(tables, cursor.fetchone()) if found}
 
@@ -97,12 +97,12 @@ def source_rows(cursor, aptem_id, tables, source_id=None):
         fields += ['e.note_content', 'e.feedbacks']
     joins = []
     optional = [
-        (journal_sources.table('evidence_content_classification'), 'c', [('category', 'content_category'), ('confidence', 'content_confidence'), ('mismatch', 'content_mismatch'), ('reason', 'content_reason'), ('review_status', 'review_status')]),
-        (journal_sources.table('evidence_overrides'), 'o', [('display_name', 'override_name'), ('category', 'override_category'), ('evidence_date', 'override_date')]),
+        (CLASSIFICATIONS, 'c', [('category', 'content_category'), ('confidence', 'content_confidence'), ('mismatch', 'content_mismatch'), ('reason', 'content_reason'), ('review_status', 'review_status')]),
+        (EVIDENCE_OVERRIDES, 'o', [('display_name', 'override_name'), ('category', 'override_category'), ('evidence_date', 'override_date')]),
     ]
     for table, alias, columns in optional:
         if table in tables:
-            owner = ' AND o.aptem_id=e.learner_id' if alias == 'o' else ''
+            owner = f' AND {alias}.aptem_id=e.learner_id'
             joins.append(f'LEFT JOIN {table} {alias} ON {alias}.evidence_id=e.evidence_id{owner}')
         fields += [f'{alias}.{column} AS {name}' if table in tables else f'NULL AS {name}' for column, name in columns]
     date_fields = ['e.completed_date', 'e.submission_date', 'e.created_date']
@@ -110,16 +110,16 @@ def source_rows(cursor, aptem_id, tables, source_id=None):
         joins.append(f'''LEFT JOIN {ARCHIVES} a ON a.learner_id=e.learner_id AND NOT a.is_uploaded
             AND a.source_evidence_id=e.evidence_id''')
         date_fields.insert(0, 'a.evidence_date')
-    if journal_sources.table('evidence_overrides') in tables:
+    if EVIDENCE_OVERRIDES in tables:
         date_fields.insert(0, 'o.evidence_date')
     date = f"coalesce({','.join(date_fields)})"
     fields.append(f'{date} AS evidence_date')
     replacement = [('display_name', 'replacement_name'), ('uploaded_at', 'replacement_uploaded_at'), ('container', 'replacement_container'), ('blob_name', 'replacement_blob')]
-    if journal_sources.table('evidence_replacements') in tables:
-        joins.append(f'''LEFT JOIN LATERAL (SELECT rp.* FROM {journal_sources.table('evidence_replacements')} rp
+    if EVIDENCE_REPLACEMENTS in tables:
+        joins.append(f'''LEFT JOIN LATERAL (SELECT rp.* FROM {EVIDENCE_REPLACEMENTS} rp
             WHERE rp.evidence_id=e.evidence_id AND rp.aptem_id=e.learner_id AND rp.archived_at IS NULL
             ORDER BY rp.uploaded_at DESC,rp.id DESC LIMIT 1) r ON true''')
-    fields += [f'r.{column} AS {name}' if journal_sources.table('evidence_replacements') in tables else f'NULL AS {name}' for column, name in replacement]
+    fields += [f'r.{column} AS {name}' if EVIDENCE_REPLACEMENTS in tables else f'NULL AS {name}' for column, name in replacement]
     where, params = ['e.learner_id=%s'], [aptem_id]
     if source_id is not None:
         where.append('e.evidence_id=%s')
