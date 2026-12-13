@@ -14,6 +14,8 @@ from django.db.migrations.state import ProjectState
 PREVIOUS_ENGAGEMENT = ('engagement_api', '0019_merge_feedback_branches')
 ENGAGEMENT = ('engagement_api', '0020_merge_feedback_yes_no_link')
 LEARNER = ('learner_api', '0040_merge_learner_branches')
+LEARNER_JOIN = ('learner_api', '0046_component_chart_owner_lookup')
+LEARNER_HEAD = ('learner_api', '0047_chart_index_recovery_boundary')
 QUIZ = ('quiz_api', '0008_free_component_placements')
 
 
@@ -44,7 +46,7 @@ class ReleaseMigrationGraphTests(unittest.TestCase):
         self.assertEqual(previous.operations, [])
 
     def test_learner_merge_preserves_all_three_leaves(self):
-        self.assertEqual(self.loader.graph.leaf_nodes('learner_api'), [LEARNER])
+        self.assertIn(LEARNER, self.loader.graph.forwards_plan(LEARNER_HEAD))
         merge = self.loader.disk_migrations[LEARNER]
         self.assertEqual(set(merge.dependencies), {
             ('learner_api', '0028_attendance_mode_history'),
@@ -52,6 +54,29 @@ class ReleaseMigrationGraphTests(unittest.TestCase):
             ('learner_api', '0039_progress_update_revisions'),
         })
         self.assertEqual(merge.operations, [])
+
+    def test_current_learner_head_preserves_both_branches_and_recovery_boundary(self):
+        self.assertEqual(self.loader.graph.leaf_nodes('learner_api'), [LEARNER_HEAD])
+        join = self.loader.disk_migrations[LEARNER_JOIN]
+        self.assertEqual(set(join.dependencies), {
+            ('learner_api', '0041_coach_chart_input_cache'),
+            ('learner_api', '0045_free_course_credit_reporting'),
+        })
+        boundary = self.loader.disk_migrations[LEARNER_HEAD]
+        self.assertEqual(boundary.dependencies, [LEARNER_JOIN])
+        self.assertEqual(len(boundary.operations), 1)
+        self.assertFalse(boundary.operations[0].reversible)
+        self.assert_parent_orders_commute(LEARNER_JOIN)
+
+    def test_coach_and_audit_migration_state_matches_current_models(self):
+        from django.apps import apps
+        from django.db.migrations.autodetector import MigrationAutodetector
+        from django.db.migrations.questioner import NonInteractiveMigrationQuestioner
+        delta = MigrationAutodetector(
+            self.loader.project_state(), ProjectState.from_apps(apps),
+            NonInteractiveMigrationQuestioner(specified_apps={'coach_api', 'audit_api'}),
+        ).changes(graph=self.loader.graph, trim_to_apps={'coach_api', 'audit_api'})
+        self.assertEqual(delta, {})
 
     def assert_parent_orders_commute(self, target):
         parents = self.loader.disk_migrations[target].dependencies
@@ -97,7 +122,7 @@ class ReleaseMigrationGraphTests(unittest.TestCase):
         self.assertEqual(quiz.options['db_table'], '"curriculum"."quizzes"')
 
     def test_shared_ancestors_are_scheduled_once(self):
-        for target in (ENGAGEMENT, LEARNER):
+        for target in (ENGAGEMENT, LEARNER, LEARNER_JOIN, LEARNER_HEAD):
             plan = self.loader.graph.forwards_plan(target)
             self.assertEqual(len(plan), len(set(plan)))
             for parent in self.loader.disk_migrations[target].dependencies:
