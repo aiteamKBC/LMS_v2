@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CoachCalendarEvent } from './calendarEvents';
 import { coachLearnerTimeline } from './coachLearnerTimeline';
+import { isSuppressedCoachMcmBooking } from './coachMcmVisibility';
 
 function review(id: string, fields: Partial<CoachCalendarEvent> = {}): CoachCalendarEvent {
   return {
@@ -10,6 +11,39 @@ function review(id: string, fields: Partial<CoachCalendarEvent> = {}): CoachCale
 }
 
 describe('coach learner review timeline', () => {
+  it('hides only the confirmed duplicate booking for one learner', () => {
+    const timeline = coachLearnerTimeline([
+      review('review:677:REV-20260915110046361849EDCDC2D1F4F9:1', { learnerId: '677',
+        bookingOnly: true, reviewSource: 'unlinked-booking',
+        status: 'scheduled', targetDate: '2026-10-16', scheduledDate: '2026-10-27',
+        scheduledTime: '12:00', occurrenceNumber: 1 }),
+      review('imported-mcm', { learnerId: '677', reviewSource: 'aptem', aptemReviewId: 'source-1',
+        status: 'completed', targetDate: '2026-10-29', occurrenceNumber: 1 }),
+      review('next-mcm', { learnerId: '677', reviewSource: 'aptem', aptemReviewId: 'source-2',
+        status: 'awaiting-signature', targetDate: '2026-11-29', occurrenceNumber: 2 }),
+      review('other-booking', { learnerId: '677', bookingOnly: true,
+        reviewSource: 'unlinked-booking', status: 'scheduled', occurrenceNumber: 3 }),
+    ], '677');
+
+    expect(timeline.mcr.map(item => item.id)).toEqual(['imported-mcm', 'next-mcm', 'other-booking']);
+  });
+
+  it('keeps similar booking-only MCMs for other learners', () => {
+    const otherBooking = review('review:729:REV-20260911222203147494:1', {
+      learnerId: '729', bookingOnly: true, reviewSource: 'unlinked-booking',
+      status: 'awaiting-signature', occurrenceNumber: 1,
+    });
+
+    expect(isSuppressedCoachMcmBooking(otherBooking)).toBe(false);
+    expect(coachLearnerTimeline([otherBooking], '729').mcr.map(item => item.id)).toEqual([otherBooking.eventKey]);
+    expect(isSuppressedCoachMcmBooking({ ...otherBooking,
+      learnerId: '677', eventKey: 'review:677:REV-20260915110046361849EDCDC2D1F4F9:1',
+    })).toBe(true);
+    expect(isSuppressedCoachMcmBooking({ ...otherBooking,
+      learnerId: '677', eventKey: 'review:677:REV-20260915110046361849EDCDC2D1F4F9:1', bookingOnly: false,
+    })).toBe(false);
+  });
+
   it('keeps a December MCM ahead of January when its booked date moves into January', () => {
     const timeline = coachLearnerTimeline([
       review('january', { targetDate: '2027-01-27', occurrenceNumber: 11 }),

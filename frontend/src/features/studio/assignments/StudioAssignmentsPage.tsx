@@ -1,3 +1,4 @@
+import { StudioLoading } from '../shared/StudioLoading';
 import { lazy, Suspense } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
@@ -7,6 +8,7 @@ import { useMonthlySubmission } from '@/pages/learner/monthly-submission/useMont
 import { useStudioIdentity, type StudioLearnerIdentity } from '../learning/useStudioLearning';
 import { studioBasePath } from '../learning/model';
 import { useStudioAssignmentPlan } from './useStudioAssignmentPlan';
+import styles from './studioAssignments.module.css';
 
 const AssignmentExperience = lazy(() => import('@/pages/learner/video-watch/page'));
 
@@ -15,7 +17,9 @@ export default function StudioAssignmentsPage() {
   const identity = useStudioIdentity();
   const { auth } = useAuth();
   if (!identity) return <p role="alert">We could not verify the learner linked to this account.</p>;
-  return <MonthlyAssignment key={`${auth.account?.id}:${auth.account?.role}:${identity.kind}:${identity.id}`} identity={identity} />;
+  return <div className={styles.assignments} data-studio-assignment>
+    <MonthlyAssignment key={`${auth.account?.id}:${auth.account?.role}:${identity.kind}:${identity.id}`} identity={identity} />
+  </div>;
 }
 
 function MonthlyAssignment({ identity }: { identity: StudioLearnerIdentity }) {
@@ -33,7 +37,7 @@ function MonthlyAssignment({ identity }: { identity: StudioLearnerIdentity }) {
   if (source.loadError || plan.errors.length) return <div role="alert">
     <p>{source.loadError || plan.errors.join(' ')}</p><button type="button" onClick={retry}>Retry assignment</button>
   </div>;
-  if (source.loading || plan.loading) return <p role="status">Loading your monthly assignment…</p>;
+  if (source.loading || plan.loading) return <StudioLoading label="Loading your monthly assignment…" />;
   const group = source.real ? groupMonthlyAssignments(source.real, plan.metadata, null, plan.statuses, plan.submissionCounts)
     .find(item => item.month === month) : undefined;
   const requested = componentId || params.get('assignment');
@@ -56,7 +60,7 @@ function MonthlyAssignment({ identity }: { identity: StudioLearnerIdentity }) {
           </select>
         </label>}
     </header>
-    {componentId ? <Suspense fallback={<p role="status">Loading assignment workspace…</p>}>
+    {componentId ? <Suspense fallback={<StudioLoading label="Loading assignment workspace…" />}>
       <AssignmentExperience key={`${identity.kind}:${identity.id}:${assignment.id}`} studio={{ ...identity, componentId: assignment.id, readOnly: !isOwner, backHref: base }} />
     </Suspense> : <AssignmentDetailsCard key={`${identity.kind}:${identity.id}:${assignment.id}`} assignment={assignment} group={group}
       kind={identity.kind} learnerId={identity.id} loadDetails={!source.includesDetails} readOnly={!isOwner}

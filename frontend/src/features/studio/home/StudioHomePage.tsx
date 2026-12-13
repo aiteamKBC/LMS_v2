@@ -1,4 +1,5 @@
-﻿import { ArrowLeft, ArrowRight, BookOpen, CalendarDays, Check, Clock3, Headphones, Music2 } from 'lucide-react';
+﻿import { StudioRequiredBadge } from '../shared/StudioRequiredBadge';
+import { ArrowLeft, ArrowRight, BookOpen, CalendarDays, Check, Clock3, Headphones, Music2 } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { CanonicalSelectedWeek, CanonicalWeek, WeeklyLearningResponse } from '@/api/weeklyLearning';
@@ -14,7 +15,6 @@ import { partitionHomeResources } from './weeklyResources';
 import { pointTopicTitle } from '../week/presentation';
 import { StudioWeekLiveSession } from './StudioWeekLiveSession';
 import { assignedWeeklyPoster } from './weeklyPoster';
-import { StudioCoachingSection } from '../coaching/StudioCoachingSection';
 
 const StudioWeeklyPoster = lazy(() => import('./StudioWeeklyPoster'));
 
@@ -152,7 +152,6 @@ function HomeWeek({ identity, plan, points }: {
 
       <WeeklyResources week={week} selected={selected} points={points.data} pending={points.loading && !points.data} error={points.error} />
       <HomePoints week={week} selected={selected} points={points.data} pointsError={points.error} pointsLoading={points.loading} retry={points.refresh} />
-      <div className="mt-8"><StudioCoachingSection /></div>
       <nav className="mt-8 grid grid-cols-1 gap-3 border-t border-[var(--studio-border)] pt-5 sm:grid-cols-2 sm:gap-4" aria-label="Learning week navigation">
         {adjacent.previous ? <Link className={weekNavigationCard} to={studioWeekHref(adjacent.previous)} aria-label={`Previous week: ${adjacent.previous.title}`}>
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--studio-accent-surface)] text-[var(--studio-accent-ink)] group-hover:bg-[var(--studio-surface)]"><ArrowLeft size={20} aria-hidden="true" /></span>
@@ -180,12 +179,12 @@ function WeeklyResources({ week, selected, points, pending, error }: {
           { role: 'podcast' as const, title: 'Podcast of the Week', Icon: Headphones, action: 'Listen' },
           { role: 'chapter_reading' as const, title: 'Book Chapter', Icon: BookOpen, action: 'Read' },
         ].map(({ role, title, Icon, action }) => (
-          <section key={title} className={`${styles.resourceCard} flex h-full min-w-0 flex-col gap-4 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-surface)] p-4`} aria-label={title}>
+          <section key={title} data-studio-tone={role === 'chapter_reading' ? 'reading' : 'audio'} className={`${styles.resourceCard} flex h-full min-w-0 flex-col gap-4 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-surface)] p-4`} aria-label={title}>
             <div className="flex items-start gap-3"><span className={styles.resourceIcon}><Icon aria-hidden="true" /></span><h3>{title}</h3></div>
             <div className="flex min-w-0 flex-1 flex-col">{pending ? <p role="status">Loading weekly resources…</p>
               : error ? <p>Weekly resource grouping could not be verified. Please retry Learning Points below.</p>
               : resources[role].length ? resources[role].map(resource => <div key={resource.id} className={`${styles.resourceItem} flex flex-1 flex-col gap-4`}>
-                <p>{resource.title}</p>
+                <p>{resource.title}</p><StudioRequiredBadge hours={resource.expectedHours} />
                 {resource.contentAvailable ? <Link className="mt-auto !flex w-full items-center !justify-between gap-3 rounded-lg px-3 py-2 text-xs font-semibold" to={studioActivityStudioHref(week, resource.id)} aria-label={`${action}: ${resource.title}`}>{action}<ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" /></Link>
                   : <span>Content unavailable</span>}
               </div>) : <p>No resource is mapped to this weekly section yet.</p>}</div>
@@ -226,14 +225,14 @@ function HomePoints({ week, selected, points, pointsError, pointsLoading, retry 
       <p className="mt-2 text-sm text-[var(--studio-text-muted)]">Apply this week's learning to the assigned case.</p>
       <ul className="mt-4 grid list-none gap-3 p-0">{partition.caseStudies.flatMap(group => group.activities).map(activity => <li key={activity.id}>
         {activity.contentAvailable ? <Link className="flex items-center justify-between gap-3 text-sm underline" to={studioActivityStudioHref(week, activity.id)}>{activity.title}<ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" /></Link>
-          : <span className="text-sm">{activity.title} — content unavailable</span>}
+          : <span className="text-sm">{activity.title} — content unavailable</span>}<StudioRequiredBadge hours={activity.expectedHours} />
       </li>)}</ul>
     </section>}
     {!(pointsLoading && !points) && !!ungrouped.length && <details className={styles.otherActivities}><summary>{ungrouped.length} other assigned {ungrouped.length === 1 ? 'activity' : 'activities'}</summary>
           <p>{pointsError ? 'Point grouping is temporarily unavailable. Your assigned activities remain accessible.' : 'These activities are not currently grouped into a Learning Point.'}</p>
           <ul>{ungrouped.map(activity => <li key={activity.id}>{activity.contentAvailable
             ? <Link to={studioActivityStudioHref(week, activity.id)}>{activity.title}<ArrowRight aria-hidden="true" /></Link>
-            : <span>{activity.title} — content unavailable</span>}</li>)}</ul>
+            : <span>{activity.title} — content unavailable</span>}<StudioRequiredBadge hours={activity.expectedHours} /></li>)}</ul>
         </details>}
     </>
   );

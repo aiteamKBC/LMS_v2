@@ -68,3 +68,48 @@ class StudioWeekTests(SimpleTestCase):
         with patch.object(presentation.canonical_learning,'query',return_value=[{'id':'OTHER','title':'Other','presentation':{}}]) as query:
             self.assertEqual(presentation.weekly_presentation('M1','W1',['C1'],studio=True),{})
         self.assertEqual(query.call_args.args[1],['M1','W1',['C1']])
+
+    def test_stakeholder_weekly_roles_across_all_copies_and_teaching_weeks(self):
+        for module in presentation.STAKEHOLDER_MODULES:
+            for number in range(1, 15):
+                for role in presentation.WEEKLY_ROLES:
+                    legacy = {'source_content_type': role, 'parent_activity_id': f'M01-W{number:02d}', 'teachingWeek': number}
+                    for encoded in (legacy, json.dumps(legacy), json.dumps(json.dumps(legacy))):
+                        with self.subTest(module=module, week=number, role=role, encoded=type(encoded).__name__):
+                            settings = {'legacySettings': encoded}
+                            self.assertEqual(presentation.studio_fields(settings, 'Assigned resource', module_id=module), {'studio': {'weeklyRole': role}})
+                            self.assertEqual(presentation.presentation_fields(settings), {'sourceContentType': role})
+
+    def test_weekly_role_requires_verified_scope_parent_and_absent_point_number(self):
+        legacy = {'source_content_type': 'podcast', 'parent_activity_id': 'M01-W05', 'teachingWeek': 5}
+        module = 'MOD-KBC-PMP-M01-SMR'
+        for change in ({'pointNumber': 1}, {'pointNumber': 0}, {'pointNumber': '1'},
+                       {'parent_activity_id': 'M01-W05-P01'}, {'parent_activity_id': 'M01-W06'},
+                       {'parent_activity_id': None}, {'teachingWeek': '5'}, {'teachingWeek': True},
+                       {'source_content_type': 'point_narrated'}, {'source_content_type': []}):
+            with self.subTest(change=change):
+                self.assertEqual(presentation.studio_fields({'legacySettings': {**legacy, **change}}, 'Podcast of the Week', module_id=module), {})
+        self.assertEqual(presentation.studio_fields({'legacySettings': legacy}, 'Podcast of the Week', module_id='OTHER'), {})
+        self.assertEqual(presentation.studio_fields({'legacySettings': '{broken'}, 'Podcast of the Week', module_id=module), {})
+        self.assertEqual(presentation.studio_fields({'source_content_type': 'point_narrated', 'legacySettings': legacy}, 'Podcast of the Week', module_id=module), {})
+
+    def test_weekly_role_is_studio_only_and_keeps_tab_contract(self):
+        settings = {'legacySettings': json.dumps({'source_content_type': 'song', 'parent_activity_id': 'M01-W05', 'teachingWeek': 5})}
+        row = {'id': 'ASSIGNED-SONG', 'title': 'Assigned song video', 'presentation': settings}
+        with patch.object(presentation.canonical_learning, 'query', return_value=[row]) as query:
+            tab = presentation.weekly_presentation('MOD-KBC-PMP-M01-SMR', 'PHYSICAL-W5', ['ASSIGNED-SONG'])
+            self.assertNotIn("'teachingWeek'", query.call_args.args[0])
+            studio = presentation.weekly_presentation('MOD-KBC-PMP-M01-SMR', 'PHYSICAL-W5', ['ASSIGNED-SONG'], studio=True)
+        self.assertEqual(tab, {'ASSIGNED-SONG': {'sourceContentType': 'song'}})
+        self.assertEqual(studio['ASSIGNED-SONG'], {**tab['ASSIGNED-SONG'], 'studio': {'weeklyRole': 'song'}})
+
+    def test_point_parent_cannot_be_promoted_to_weekly_hero(self):
+        for parent, expected in [('M01-W05', True), ('M01-W05-P01', False)]:
+            row = {'id': 'POSTER', 'title': 'Assigned poster', 'presentation': {'legacySettings': {
+                'source_content_type': 'poster', 'parent_activity_id': parent, 'teachingWeek': 5,
+            }}}
+            with patch.object(presentation.canonical_learning, 'query', return_value=[row]), \
+                 patch.object(presentation, 'poster_fields', return_value={'url': '/curriculum_api/curriculum/uploads/poster.pdf'}) as poster:
+                result = presentation.weekly_presentation('MOD-KBC-PMP-M01-SMR', 'W5', ['POSTER'], studio=True)
+            self.assertEqual('poster' in result['POSTER'].get('studio', {}), expected)
+            self.assertEqual(poster.call_count, int(expected))

@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 
 from django.test import RequestFactory, SimpleTestCase
 
+from .tests_learning_plan_editor_fixture import canonical_editor_fixture
 from .learning_plan import _module_payload, learning_plan
 
 MODULE_ROWS = [
@@ -43,7 +44,7 @@ def _learner(plan=None):
         id=19,
         pk=19,
         username="test Lesrer mba",
-        programme="MBA",
+        programme="MBA", programme_id="PROG-MBA", cohort_id="C1", group_id="G1",
         cohort="C1",
         group="G1",
         programme_status="Delivery",
@@ -62,6 +63,8 @@ class ModuleWindowTests(SimpleTestCase):
         self.enterContext(patch('login.permissions.authenticate_request', return_value=SimpleNamespace(role='admin')))
 
     def _call(self, learner, method="GET", body=None, off_programme=None):
+        if body is not None:
+            body = {**body, "expectedPlanVersion": "fixture-v1"}
         factory = RequestFactory()
         url = "/learner_api/learning-plan/19/"
         if method == "GET":
@@ -70,12 +73,9 @@ class ModuleWindowTests(SimpleTestCase):
             request = factory.patch(url, data=json.dumps(body), content_type="application/json")
 
         catalogue = [_module_payload(row) for row in MODULE_ROWS]
-        with patch("learner_api.learning_plan.sync_learning_plan_mirror"), \
-                patch("learner_api.learning_plan.EnrolmentUser") as model, \
-                patch("learner_api.learning_plan._programme_modules", return_value=catalogue), \
-                patch("learner_api.learning_plan._all_modules", return_value=catalogue), \
-                patch("learner_api.learning_plan._group_module_ids", return_value=["MOD-1", "MOD-2"]),                 patch("learner_api.learning_plan._modules_by_id", return_value=off_programme or {}):
-            model.all_learners.get.return_value = learner
+        assigned = learner.learning_plan if learner.learning_plan is not None else catalogue
+        with canonical_editor_fixture(learner, catalogue, assigned,
+                                      preset=['MOD-1', 'MOD-2'], extra=off_programme or {}):
             response = learning_plan(request, 19)
         return response, json.loads(response.content)
 
@@ -155,7 +155,9 @@ class ModuleWindowTests(SimpleTestCase):
             _response, body = self._call(learner)
 
         titles = [(m["moduleTitle"], m.get("fromAptem", False)) for m in body["plan"]]
-        self.assertIn(("Safeguarding For Learners", True), titles)
+        # Historical imports cannot add unassigned modules to the canonical plan.
+        self.assertNotIn(("Safeguarding For Learners", True), titles)
+        self.assertEqual(len(titles), 1)
         # The module already on the plan is untouched and not re-flagged.
         self.assertIn(("Customer Journey Optimisation", False), titles)
 
@@ -172,8 +174,9 @@ class ModuleWindowTests(SimpleTestCase):
         with patch("learner_api.learning_plan._aptem_subject_modules", return_value=aptem):
             _response, body = self._call(learner)
 
-        self.assertEqual([m["moduleTitle"] for m in body["plan"]], ["Safeguarding For Learners"])
-        self.assertTrue(body["plan"][0]["fromAptem"])
+        # An explicit empty canonical assignment stays empty despite Aptem history.
+        self.assertEqual(body["plan"], [])
+        self.assertEqual(body["inheritedCount"], 0)
 
     def test_a_subject_already_on_the_plan_is_not_duplicated(self):
         aptem = {"MOD-1": _module_payload(MODULE_ROWS[0])}
@@ -193,8 +196,8 @@ class ModuleWindowTests(SimpleTestCase):
 
     def test_saving_stores_the_catalogue_window(self):
         learner = _learner()
-        response, _body = self._call(learner, "PATCH", {"modules": [{"moduleId": "MOD-1"}]})
+        response, body = self._call(learner, "PATCH", {"modules": [{"moduleId": "MOD-1"}]})
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(learner.learning_plan[0]["startDate"], "2026-09-01")
-        self.assertEqual(learner.learning_plan[0]["endDate"], "2026-10-15")
+        self.assertEqual(body["plan"][0]["startDate"], "2026-09-01")
+        self.assertEqual(body["plan"][0]["endDate"], "2026-10-15")

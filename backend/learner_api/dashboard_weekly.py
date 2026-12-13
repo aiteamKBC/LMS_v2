@@ -102,7 +102,7 @@ def _selection(week_id, module_id):
 @weekly_read_scope()
 @request_read_scope()
 def read_dashboard_weekly(source, pk, *, week_id=None, module_id=None, module_navigation=False, prefer_current=True,
-                          home_projection=False):
+                          home_projection=False, physical_week_id=None, include_actions=True):
     owner = canonical_learning.require_profile(pk)
     profile = learner_profile_for_source(source, pk, heal=False, fields=('id', 'enrolment_id'))
     if profile is None or profile.pk != owner['id'] or profile.enrolment_id != pk:
@@ -119,7 +119,8 @@ def read_dashboard_weekly(source, pk, *, week_id=None, module_id=None, module_na
     selection = _selection(week_id, module_id)
     try:
         payload = read_weekly_learning(SimpleNamespace(source=source, profile=profile), selection,
-                                      module_id=module_id, include_weeks=home_projection or week_id is None, include_actions=True,
+                                      module_id=module_id, include_weeks=home_projection or week_id is None, include_actions=include_actions,
+                                      **({'physical_week_id': physical_week_id} if physical_week_id is not None else {}),
                                       **({'home_projection': True} if home_projection else {}),
                                       **({'module_navigation': True, 'prefer_current': prefer_current}
                                          if module_navigation and (home_projection or week_id is None) else {}))
@@ -131,7 +132,11 @@ def read_dashboard_weekly(source, pk, *, week_id=None, module_id=None, module_na
             'type': navigation['kind'], 'slotNumber': navigation['slotNumber']}) != week_id
             and navigation['id'] != week_id):
         raise ServiceError('Week not found.', 'not_found', 404)
-    if selected and selected['activities']:
+    if physical_week_id is not None and (navigation is None
+            or str(navigation.get('weekId')) != str(physical_week_id)
+            or str(navigation['moduleId']) != str(module_id)):
+        raise ServiceError('Week not found.', 'not_found', 404)
+    if include_actions and selected and selected['activities']:
         # Eligibility and routing remain the Student resolver's responsibility.
         # Only the selected authored week and its saved KSB links are read;
         # no attempt bodies or separate progress/schedule payload cross the wire.

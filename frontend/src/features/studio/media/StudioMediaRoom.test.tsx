@@ -5,6 +5,8 @@ import { activityTimerStorageKey } from '@/lib/activityTimer';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { StudioMediaRoom } from './StudioMediaRoom';
 import { StudioReadingListening } from '../reading/StudioReadingListening';
+import { ActivityDialogPresentation } from '@/components/feature/ActivityDialogPresentation';
+import { CompletionValidationError } from '@/lib/completionValidation';
 
 const fixture = vi.hoisted(() => ({
   account: { id: 501, role: 'learner', subjectType: 'learner', subjectId: 42 },
@@ -33,6 +35,29 @@ const navigation = { weekHref: '/studio/week/M1/W1', pointHref: '/studio/week/M1
   previous: { href: '/previous', title: 'Earlier reading' }, next: { href: '/next', title: 'Next activity' } };
 const key = activityTimerStorageKey('commercial', '42', 'MEDIA');
 function listenControls() { return { speaking: false, paused: false, onRead: vi.fn(), stop: vi.fn(), pause: vi.fn(), resume: vi.fn() }; }
+
+it.each(['video', 'podcast', 'audio'])('recovers a rejected Studio %s completion through the same shared date form', async type => {
+  fixture.type = type; fixture.source = type === 'video' ? '/synthetic.webm' : '/synthetic.wav';
+  const submit = type === 'video' ? fixture.video : fixture.component;
+  submit.mockRejectedValueOnce(new CompletionValidationError('Outside official working hours.', 'outside_working_hours'));
+  const page = render(<MemoryRouter><ActivityDialogPresentation.Provider value="studio"><StudioMediaRoom kind="commercial" learnerId="42" componentId="MEDIA" title="Synthetic media" navigation={navigation} /></ActivityDialogPresentation.Provider></MemoryRouter>);
+  await screen.findByRole('button', { name: /Finish (video|listening)/ });
+  vi.useFakeTimers(); fireEvent.playing(page.container.querySelector('video,audio')!); act(() => vi.advanceTimersByTime(5000)); vi.useRealTimers();
+  fireEvent.click(screen.getByRole('button', { name: /Finish (video|listening)/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Please review your completion date and time' });
+  expect(dialog.parentElement).toHaveStyle({ zIndex: 140 });
+  expect(screen.queryByText('Completed', { exact: true })).toBeNull();
+  fireEvent.change(screen.getByLabelText('Completion date'), { target: { value: '2026-01-15' } });
+  fireEvent.change(screen.getByLabelText('Completion time'), { target: { value: '14' } });
+  fireEvent.change(screen.getByLabelText('Completion minutes'), { target: { value: '30' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Final Submit' }));
+  await screen.findByText('Completed', { exact: true });
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(submit.mock.calls[1][3]).toEqual({ ...submit.mock.calls[0][3], declaredCompletedAt: '2026-01-15T14:30:00' });
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:05');
+  expect(type === 'video' ? fixture.component : fixture.video).not.toHaveBeenCalled();
+});
 function view() { return render(<MemoryRouter><StudioMediaRoom kind="commercial" learnerId="42" componentId="MEDIA" title="Synthetic media" navigation={navigation} /></MemoryRouter>); }
 async function ready() { const result = view(); await screen.findByRole('button', { name: /Finish (video|listening)/ }); return result; }
 beforeEach(() => {
@@ -44,13 +69,19 @@ beforeEach(() => {
   fixture.component.mockReset().mockResolvedValue({ record: { timeTaken: '00:05', countedSeconds: 5 } });
   vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('Unapproved request'))));
   vi.stubGlobal('AppIcon', AppIcon); // Supplied by the production auto-import plugin.
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: true }); this.dispatchEvent(new Event('pause'));
+  });
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: false }); this.dispatchEvent(new Event('playing'));
+  });
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it('plays the linked reading companion without a second timer, progress write or completion action', async () => {
   fixture.type = 'podcast'; fixture.source = '/synthetic.wav';
   const stop = vi.fn(); const read = vi.fn();
-  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+  const pause = vi.mocked(HTMLMediaElement.prototype.pause);
   const page = render(<MemoryRouter><StudioReadingListening kind="commercial" learnerId="42" companions={[{ id: 'MEDIA', title: 'Assigned narration' }]} controls={{ ...listenControls(), onRead: read, stop }} /></MemoryRouter>);
   fireEvent.click(screen.getByRole('button', { name: 'Read aloud' })); expect(read).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole('tab', { name: 'Tutor conversation' })); expect(stop).toHaveBeenCalled();
@@ -63,7 +94,7 @@ it('plays the linked reading companion without a second timer, progress write or
   expect(fixture.component).not.toHaveBeenCalled(); expect(fixture.video).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: /Finish listening/ })).toBeNull();
   fireEvent.click(screen.getByRole('tab', { name: 'Device read-aloud' })); expect(pause).toHaveBeenCalled();
-  expect(page.container.querySelector('audio')).toBeNull(); pause.mockRestore();
+  expect(page.container.querySelector('audio')).toBeNull();
 });
 
 it.each(['unassigned', 'closed', 'another learner'])('refuses an unavailable reading recording: %s', async reason => {
@@ -114,7 +145,13 @@ it.each(['video', 'podcast', 'audio'])('reuses the native %s player and canonica
   fixture.type = type; fixture.source = type === 'video' ? '/synthetic.webm' : '/synthetic.wav';
   const page = await ready();
   const media = page.container.querySelector(type === 'video' ? 'video' : 'audio')!;
-  expect(media).toHaveAttribute('controls'); expect(media).toHaveAttribute('src', fixture.source);
+  if (type === 'video') expect(media).toHaveAttribute('controls');
+  else {
+    expect(media).not.toHaveAttribute('controls');
+    expect(media).toHaveAttribute('hidden');
+    expect(screen.getByRole('button', { name: 'Play recording' })).toBeVisible();
+  }
+  expect(media).toHaveAttribute('src', fixture.source);
   expect(fixture.start).toHaveBeenCalledWith(type === 'video' ? 'video' : 'component', 'MEDIA', 'commercial', '42', 'active_playback');
   vi.useFakeTimers();
   act(() => vi.advanceTimersByTime(2000));
@@ -148,20 +185,22 @@ it('restores the exact Tab View session/draft on refresh without a second start'
   expect(fixture.checkpoint.mock.calls[0][0]).toMatchObject({ sessionId: 'tab-session' });
 });
 
-it.each(['staff', 'admin'])('keeps %s preview playback read-only, including existing learner storage', async role => {
+it.each(['staff', 'admin'].flatMap(role => ['video', 'podcast'].map(type => ({ role, type }))))('keeps $role $type preview playback read-only, including existing learner storage', async ({ role, type }) => {
+  fixture.type = type; fixture.source = type === 'video' ? '/synthetic.webm' : '/synthetic.wav';
   fixture.account = { id: 9, role, subjectType: 'staff', subjectId: 9 };
   localStorage.setItem(key, JSON.stringify({ elapsedSeconds: 125, session: null }));
   const before = localStorage.getItem(key), page = view();
   await screen.findByText(/Preview only/);
-  fireEvent.playing(page.container.querySelector('video')!);
+  fireEvent.playing(page.container.querySelector('video,audio')!);
   vi.useFakeTimers();act(() => vi.advanceTimersByTime(5000));
   expect(fixture.start).not.toHaveBeenCalled(); expect(fixture.checkpoint).not.toHaveBeenCalled();
   expect(fixture.video).not.toHaveBeenCalled(); expect(fixture.component).not.toHaveBeenCalled();
   expect(localStorage.getItem(key)).toBe(before);
-  expect(screen.queryByRole('button', { name: /Finish video/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Finish (video|listening)/ })).toBeNull();
 });
 
-it.each(['unassigned', 'closed', 'other-learner'])('does not expose media for %s access', async refusal => {
+it.each(['unassigned', 'closed', 'other-learner'].flatMap(refusal => ['video', 'podcast'].map(type => ({ refusal, type }))))('does not expose $type media for $refusal access', async ({ refusal, type }) => {
+  fixture.type = type; fixture.source = type === 'video' ? '/synthetic.webm' : '/synthetic.wav';
   if (refusal === 'unassigned') fixture.assigned = false;
   if (refusal === 'closed') fixture.open = false;
   if (refusal === 'other-learner') fixture.account.subjectId = 99;
@@ -169,6 +208,7 @@ it.each(['unassigned', 'closed', 'other-learner'])('does not expose media for %s
   await waitFor(() => expect(screen.queryByText('Loading your media…')).toBeNull());
   expect(page.container.querySelector('video,audio,iframe')).toBeNull();
   expect(fixture.start).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Play recording' })).toBeNull();
 });
 
 it('offers the existing reflection choice and form without a Tab View handoff', async () => {
@@ -209,4 +249,97 @@ it('retains the canonical external audio provider fallback without fabricating p
   expect(page.container.querySelector('iframe')).toHaveAttribute('src', fixture.source);
   expect(screen.getByRole('link', { name: 'Open in a new tab' })).toHaveAttribute('href', fixture.source);
   expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:00');
+  expect(screen.queryByRole('button', { name: 'Play recording' })).toBeNull();
+});
+
+it.each(['audio', 'podcast'])('uses the Reading Room controls on one %s player while retaining its activity timer', async type => {
+  fixture.type = type; fixture.source = '/synthetic.wav';
+  const page = await ready();
+  const media = page.container.querySelector('audio')!;
+  expect(page.container.querySelectorAll('audio')).toHaveLength(1);
+  expect(fixture.start).toHaveBeenCalledOnce();
+  Object.defineProperty(media, 'duration', { configurable: true, value: 120 }); fireEvent.loadedMetadata(media);
+  vi.useFakeTimers();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Play recording' })); });
+  act(() => vi.advanceTimersByTime(3000));
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:03');
+  fireEvent.waiting(media); act(() => vi.advanceTimersByTime(2000));
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:03');
+  fireEvent.playing(media);
+  fireEvent.click(screen.getByRole('button', { name: 'Pause recording' }));
+  act(() => vi.advanceTimersByTime(2000));
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:03');
+  fireEvent.change(screen.getByRole('slider', { name: 'Recording position' }), { target: { value: '35' } });
+  expect(media.currentTime).toBe(35);
+  fireEvent.change(screen.getByLabelText('Conversation speed'), { target: { value: '1.5' } }); expect(media.playbackRate).toBe(1.5);
+  fireEvent.change(screen.getByRole('slider', { name: 'Volume' }), { target: { value: '0.5' } }); expect(media.volume).toBe(0.5);
+  fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+  expect(media.currentTime).toBe(0);
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:03');
+  expect(page.container.querySelector('audio')).toBe(media);
+  expect(fixture.start).toHaveBeenCalledOnce();
+  expect(fixture.component).not.toHaveBeenCalled();
+  expect(fixture.video).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'Finish listening' })).toBeVisible();
+  vi.useRealTimers();
+});
+
+it('keeps the reading deck mounted while using its visible controls and preserves its canonical timer', async () => {
+  fixture.type = 'podcast'; fixture.source = '/synthetic.wav';
+  const page = render(<MemoryRouter><StudioMediaRoom kind="commercial" learnerId="42" componentId="MEDIA" title="Synthetic media" navigation={navigation} presentation="reading" /></MemoryRouter>);
+  await screen.findByRole('button', { name: 'Finish listening' });
+  await screen.findByRole('button', { name: 'Play recording' });
+  const audio = page.container.querySelector('audio')!;
+  Object.defineProperty(audio, 'duration', { configurable: true, value: 120 }); fireEvent.loadedMetadata(audio);
+  expect(screen.getByRole('combobox', { name: 'Conversation speed' })).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Conversation speed'), { target: { value: '1.5' } });
+  fireEvent.change(screen.getByRole('slider', { name: 'Volume' }), { target: { value: '0.5' } });
+  expect(audio.playbackRate).toBe(1.5); expect(audio.volume).toBe(.5);
+  vi.useFakeTimers(); fireEvent.playing(audio); act(() => vi.advanceTimersByTime(3000)); fireEvent.pause(audio); vi.useRealTimers();
+  expect(screen.getByRole('button', { name: 'Stop' })).toBeVisible();
+  expect(page.container.querySelectorAll('audio')).toHaveLength(1);
+  expect(page.container.querySelector('audio')).toBe(audio);
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:03');
+  expect(fixture.start).toHaveBeenCalledOnce();
+  expect(fixture.component).not.toHaveBeenCalled();
+});
+
+it('restores a conversation bookmark without autoplay or merging it into activity time', async () => {
+  fixture.type = 'podcast'; fixture.source = '/synthetic.wav';
+  const bookmark = {};
+  const room = () => <MemoryRouter><StudioMediaRoom kind="commercial" learnerId="42" componentId="MEDIA" title="Synthetic media" navigation={navigation} presentation="reading" playbackBookmark={bookmark} /></MemoryRouter>;
+  const first = render(room());
+  await screen.findByRole('button', { name: 'Finish listening' });
+  const audio = first.container.querySelector('audio')!;
+  Object.defineProperty(audio, 'readyState', { configurable: true, value: 1 });
+  Object.defineProperty(audio, 'duration', { configurable: true, value: 120 }); fireEvent.loadedMetadata(audio);
+  await waitFor(() => expect(screen.getByLabelText('Playback progress')).toHaveTextContent('2:00'));
+  audio.currentTime = 32; audio.playbackRate = 1.5; audio.volume = .5; fireEvent.timeUpdate(audio);
+  expect(bookmark).toMatchObject({ position: 32 });
+  // Native media can reset its playhead during DOM detachment, before passive cleanup.
+  Object.defineProperty(audio, 'isConnected', { configurable: true, value: false });
+  audio.currentTime = 0; fireEvent.timeUpdate(audio);
+  first.unmount();
+  expect(bookmark).toMatchObject({ position: 32, rate: 1.5, volume: .5 });
+  const second = render(room());
+  await screen.findByRole('button', { name: 'Finish listening' });
+  const restored = second.container.querySelector('audio')!;
+  Object.defineProperty(restored, 'readyState', { configurable: true, value: 1 });
+  Object.defineProperty(restored, 'duration', { configurable: true, value: 120 }); fireEvent.loadedMetadata(restored);
+  await waitFor(() => expect(restored.currentTime).toBe(32));
+  expect(restored.playbackRate).toBe(1.5); expect(restored.volume).toBe(.5);
+  expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:00');
+  expect(fixture.component).not.toHaveBeenCalled();
+});
+
+it('does not count rejected audio playback and shows the transport error', async () => {
+  fixture.type = 'podcast'; fixture.source = '/synthetic.wav';
+  await ready();
+  vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new Error('Playback blocked'));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Play recording' })); });
+  expect(screen.getByRole('alert')).toHaveTextContent('Playback could not start');
+  vi.useFakeTimers(); act(() => vi.advanceTimersByTime(3000));
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:00');
+  expect(fixture.component).not.toHaveBeenCalled();
 });

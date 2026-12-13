@@ -3,15 +3,15 @@
 .home h2 { font-size: 1.13rem; font-weight: 700; letter-spacing: -0.025em; }
 .home a { color: inherit; text-decoration: none; }
 .home a:focus-visible, .home button:focus-visible, .home select:focus-visible, .home summary:focus-visible { outline: 2px solid var(--studio-accent-ink); outline-offset: 4px; }
-.weekHero { border: 1px solid var(--studio-border); border-radius: 1.2rem; padding: 1.7rem 1.8rem 1.15rem; background: linear-gradient(115deg, var(--studio-accent-surface), var(--studio-surface)); }
+.weekHero { border: 1px solid var(--studio-border); border-radius: 1.2rem; padding: 1.7rem 1.8rem 1.15rem; background: var(--studio-sage-surface); }
 .weekHeading { display: flex; align-items: start; justify-content: space-between; gap: 1.5rem; }
 .weekHeading > div { min-width: 0; }
 .eyebrow { color: var(--studio-accent-ink); font-size: .67rem; font-weight: 750; text-transform: uppercase; letter-spacing: .12em; }
 .eyebrow span { letter-spacing: .06em; }
 .weekHero h1 { margin: .55rem 0 .45rem; max-width: 45rem; color: var(--studio-heading); font-size: clamp(1.45rem, 2.1vw, 2rem); line-height: 1.22; letter-spacing: -.035em; font-weight: 700; overflow-wrap: anywhere; }
 .moduleTitle { color: var(--studio-text-muted); font-size: .88rem; line-height: 1.5; }
-.date { display: flex; align-items: center; gap: .6rem; flex-shrink: 0; border-radius: .7rem; padding: .8rem; background: rgb(255 255 255 / 70%); font-size: .74rem; }
-.date svg { width: 1rem; height: 1rem; color: var(--studio-accent-ink); }
+.date { display: flex; align-items: center; gap: .6rem; flex-shrink: 0; border-radius: .7rem; padding: .8rem; background: var(--studio-blue-surface); font-size: .74rem; }
+.date svg { width: 1rem; height: 1rem; color: var(--studio-blue-ink); }
 .progress { display: flex; align-items: center; gap: 1rem; margin-top: 1.35rem; border-top: 1px solid rgb(255 255 255 / 90%); padding-top: 1rem; font-size: .77rem; }
 .progress > span { font-weight: 650; }
 .progress progress { flex: 1; min-width: 3rem; max-width: 32rem; height: .5rem; overflow: hidden; border: 0; border-radius: 1rem; background: var(--studio-progress-track); accent-color: var(--studio-accent-strong); }
@@ -48,20 +48,20 @@
 .resources, .points { margin-top: 1.8rem; }
 .sectionHeading { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; margin-bottom: .9rem; }
 .sectionHeading p { color: var(--studio-text-muted); font-size: .75rem; }
-.resourceIcon { flex: none; display: grid; place-items: center; height: 2.5rem; width: 2.5rem; background: var(--studio-accent-surface); color: var(--studio-accent-ink); border-radius: .8rem; }
+.resourceIcon { flex: none; display: grid; place-items: center; height: 2.5rem; width: 2.5rem; background: var(--studio-content-surface); color: var(--studio-content-ink); border-radius: .8rem; }
 .resourceIcon svg { width: 1.25rem; height: 1.25rem; }
 .resourceCard h3 { font-size: .84rem; line-height: 1.4; font-weight: 700; }
 .resourceCard p { margin-top: .35rem; font-size: .74rem; line-height: 1.6; color: var(--studio-text-muted); }
 .resourceCard > div { min-width: 0; }
 .resourceItem { overflow-wrap: anywhere; }
 .resourceItem + .resourceItem { margin-top: .8rem; padding-top: .8rem; border-top: 1px solid var(--studio-border); }
-.home .resourceItem a { background: var(--studio-accent-strong); color: var(--studio-on-accent); }
-.home .resourceItem a:hover { background: var(--studio-accent-ink); }
+.home .resourceItem a { background: var(--studio-content-ink); color: var(--studio-on-accent); }
+.home .resourceItem a:hover { background: color-mix(in srgb, var(--studio-content-ink) 90%, black); }
 .resourceItem > span { display: block; margin-top: .65rem; font-size: .74rem; color: var(--studio-text-muted); }
 .pointList { display: grid; gap: .65rem; margin: 0; padding: 0; list-style: none; }
 .home .pointList a { display: flex; width: 100%; align-items: center; gap: 1rem; min-height: 4.6rem; padding: .8rem 1.1rem; background: var(--studio-surface); border: 1px solid var(--studio-border); border-radius: .8rem; transition: border-color .15s, background .15s; }
 .home .pointList a:hover { background: var(--studio-surface); border-color: var(--studio-border-strong); }
-.pointNumber { flex: none; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: .6rem; background: var(--studio-accent-surface); color: var(--studio-accent-ink); font-size: .85rem; font-weight: 750; }
+.pointNumber { flex: none; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: .6rem; background: var(--studio-blue-surface); color: var(--studio-blue-ink); font-size: .85rem; font-weight: 750; }
 .pointCopy { display: grid; gap: .3rem; min-width: 0; }
 .pointCopy strong { font-size: .86rem; font-weight: 650; overflow-wrap: anywhere; }
 .pointCopy small, .pointStatus { font-size: .72rem; color: var(--studio-text-muted); }

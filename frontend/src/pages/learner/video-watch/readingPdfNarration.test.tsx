@@ -46,6 +46,29 @@ it('shares the PDF GET across StrictMode mounts', async () => {
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
+it('uses the optional Studio document toolbar without changing PDF page, zoom, marker or text-view state', async () => {
+  render(<AccessibleReadingMaterial compactDocument showToolbar={false} title="A clear reading title" component={{ componentId: 'COMPACT-PDF', type: 'reading', title: 'A clear reading title', expectedOtjh: 0, resourceUrl: '/compact.pdf', fileName: 'TECHNICAL_1234.pdf' }} />);
+  await screen.findByText('Page 1 of 3');
+  expect(screen.queryByText('TECHNICAL_1234.pdf')).toBeNull();
+  expect(screen.getByRole('group', { name: 'A clear reading title document controls' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+  expect(screen.getByText('Page 2 of 3')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+  expect(screen.getByLabelText('PDF zoom level')).toHaveTextContent('120%');
+  fireEvent.click(screen.getByRole('button', { name: 'Fit width' }));
+  expect(screen.getByLabelText('PDF zoom level')).toHaveTextContent('100%');
+  expect(screen.getByRole('button', { name: 'Marker' })).not.toBeVisible();
+  fireEvent.click(screen.getByText('Document tools', { exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Marker' }));
+  expect(screen.getByRole('button', { name: 'Marker' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.change(screen.getByLabelText('Reading view'), { target: { value: 'text' } });
+  expect(await screen.findByText('Document 1 page 2.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Zoom in' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Reading view'), { target: { value: 'pdf' } });
+  expect(screen.getByText('Page 2 of 3')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Marker' })).toHaveAttribute('aria-pressed', 'true');
+});
+
 it('explains a 204 PDF response without passing empty bytes to the viewer', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
   render(<InlineAttachmentPreview url="/empty.pdf" title="Empty PDF" />);

@@ -1,7 +1,7 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
-import { useMyLearningCatalogue, useMyLearningModule } from '@/api/myLearning';
+import { useMyLearningModule } from '@/api/myLearning';
 import { loadLearningReflectionStatuses, learningReflectionStatusKey } from '@/api/reflectionSubmission';
 import { useLiveLearnerRead } from '@/hooks/useLiveLearnerRead';
 import { buildUnifiedLearningSummary } from '@/pages/learner/my-learning/learningSummary';
@@ -12,9 +12,15 @@ import { useStudioIdentity, type StudioLearnerIdentity } from '../learning/useSt
 import { studioBasePath } from '../learning/model';
 import { StudioLearningEmpty } from '../learning/StudioLearning';
 import { StudioPageHeader } from '../shared/StudioPageHeader';
-import { ReadState, studioCard, StudioProgressSummary, StudioKsbProgress, StudioHoursProgress } from '../progress/StudioProgress';
+import { ReadState, studioCard } from '../progress/StudioProgress';
 import { StudioCertificates } from './StudioCertificates';
 import { ReviewRecordedActivity } from './ReviewRecordedActivity';
+
+import { useWeeklyLearning } from '@/hooks/useWeeklyLearning';
+import { studentWeekId, type CanonicalWeek } from '@/api/weeklyLearning';
+import { selectedNavigation } from '@/api/weeklyLearningContract';
+import { studioHomeResource, studioWeekResource } from '../home/studioHomeRead';
+import { WeeklyRecordSummary, WeeklyRecordKsbs, WeeklyRecordHours } from './WeeklyRecordProgress';
 
 const noCachedStatuses = () => undefined;
 function reflectionIdentity(entry: SubjectEntry) {
@@ -32,36 +38,61 @@ export default function StudioLearningRecordPage() {
 }
 
 function LearningRecord({ identity, preview }: { identity: StudioLearnerIdentity; preview: boolean }) {
-  const catalogue = useMyLearningCatalogue(identity.kind, identity.id);
   const [params, setParams] = useSearchParams();
   const view = params.get('view') ?? 'activities';
-  const [selected, setSelected] = useState('');
-  const modules = catalogue.data?.modules ?? [];
-  const moduleRef = modules.some(module => module.id === selected) ? selected : modules[0]?.id;
+  const requestedWeek = params.get('week');
+  const requestedModule = params.get('module');
+  const resource = useMemo(() => requestedWeek ? studioWeekResource(requestedWeek) : studioHomeResource, [requestedWeek]);
+  const weekly = useWeeklyLearning(identity.kind, identity.id, true, requestedModule, true, true, !requestedWeek, resource);
+  const plan = weekly.real;
+  const selected = plan?.selectedWeek;
+  const week = plan ? selectedNavigation(plan) : undefined;
+  const changeSelection = (values: Record<string, string | null>) => {
+    const next = new URLSearchParams(params);
+    // Pin the resolved week before switching tabs, even on an initial URL.
+    if (week) { next.set('module', week.moduleId); next.set('week', studentWeekId(week)); }
+    for (const [key, value] of Object.entries(values)) {
+      if (value == null) next.delete(key); else next.set(key, value);
+    }
+    setParams(next);
+  };
   return <div className="space-y-5">
-    <StudioPageHeader eyebrow="Your learning journey" title="Learning Record" description={catalogue.data?.learner.programme || 'Your learning, evidence and certificates.'} compact />
+    <StudioPageHeader eyebrow="Your learning journey" title="Learning Record" description="Your learning, evidence and certificates by week." compact />
     {preview && <p className="rounded-xl bg-[var(--studio-accent-surface)] p-4 text-sm">Read-only learner preview</p>}
-    <StudioProgressSummary identity={identity} />
-    <nav className="flex flex-wrap gap-2" aria-label="Learning Record sections">
-      {[['activities', 'Learning achievements'], ['ksb', 'KSB evidence'], ['hours', 'Accepted hours'], ['certificates', 'Certificates']].map(([key, label]) => <button type="button" key={key} aria-current={view === key ? 'page' : undefined} className={`rounded-xl border border-[var(--studio-border)] px-4 py-3 text-sm font-semibold ${view === key ? 'bg-[var(--studio-accent-surface)]' : 'bg-[var(--studio-surface)]'}`} onClick={() => setParams({ view: key })}>{label}</button>)}
-    </nav>
-    {view === 'ksb' ? <StudioKsbProgress identity={identity} /> : view === 'hours' ? <StudioHoursProgress identity={identity} /> : <ReadState loading={catalogue.loading} error={catalogue.error} retry={catalogue.refresh}>
-      {view === 'certificates' ? <StudioCertificates identity={identity} preview={preview} subjects={modules.map(module => ({ ...module, activities: [] }))} /> : <section className={studioCard} aria-label="Recorded learning">
-        <h2 className="text-xl font-semibold">Learning achievements</h2>
-        <p className="mt-2 text-sm text-[var(--studio-text-muted)]">Completed activities and recorded quiz results. Accepted evidence and issued certificates are shown separately.</p>
-        {modules.length ? <>
-          <label className="mt-5 block text-sm font-semibold" htmlFor="record-module">Course or module</label>
-          <select id="record-module" className="mt-2 w-full rounded-xl border border-[var(--studio-border)] bg-[var(--studio-surface)] p-3" value={moduleRef} onChange={event => setSelected(event.target.value)}>{modules.map(module => <option key={module.id} value={module.id}>{module.title}</option>)}</select>
-          <p className="mt-3 text-sm">{modules.find(module => module.id === moduleRef)?.completedActivityCount} of {modules.find(module => module.id === moduleRef)?.activityCount} activities complete</p>
-          <ModuleRecord key={moduleRef} identity={identity} moduleRef={moduleRef} preview={preview} />
-        </> : <p className="mt-5">No learning records are available yet.</p>}
-      </section>}
-    </ReadState>}
+    <ReadState loading={weekly.loading} error={weekly.loadError ?? ''} retry={weekly.refresh}>
+      {plan?.modules.length ? <section className={`${studioCard} grid gap-4 sm:grid-cols-2`} aria-label="Learning Record selection">
+        <div><label className="block text-sm font-semibold" htmlFor="record-module">Course or module</label>
+          <select id="record-module" className="mt-2 w-full rounded-xl border border-[var(--studio-border)] bg-[var(--studio-surface)] p-3" value={week?.moduleId ?? requestedModule ?? ''} onChange={event => changeSelection({ module: event.target.value, week: null })}>
+            {!week && !requestedModule && <option value="">Select a module</option>}
+            {plan.modules.map(module => <option key={module.id} value={module.id}>{module.title}</option>)}
+          </select></div>
+        <div><label className="block text-sm font-semibold" htmlFor="record-week">Week</label>
+          <select id="record-week" className="mt-2 w-full rounded-xl border border-[var(--studio-border)] bg-[var(--studio-surface)] p-3" value={week ? studentWeekId(week) : ''} onChange={event => changeSelection({ week: event.target.value })} disabled={!week}>
+            {!week && <option value="">No weeks available</option>}
+            {plan.weeks.filter(item => item.moduleId === (week?.moduleId ?? requestedModule)).map(item => <option key={item.id} value={studentWeekId(item)}>Week {item.weekNumber} &middot; {item.title}</option>)}
+          </select></div>
+      </section> : <p className={studioCard}>No learning records are available yet.</p>}
+      {selected && week && <>
+        <WeeklyRecordSummary week={selected} />
+        <nav className="flex flex-wrap gap-2" aria-label="Learning Record sections">
+          {[['activities', 'Learning achievements'], ['ksb', 'KSB evidence'], ['hours', 'Accepted hours'], ['certificates', 'Certificates']].map(([key, label]) => <button type="button" key={key} aria-current={view === key ? 'page' : undefined} className={`rounded-xl border border-[var(--studio-border)] px-4 py-3 text-sm font-semibold ${view === key ? 'bg-[var(--studio-accent-surface)]' : 'bg-[var(--studio-surface)]'}`} onClick={() => changeSelection({ view: key })}>{label}</button>)}
+        </nav>
+        {view === 'ksb' ? <WeeklyRecordKsbs week={selected} /> : view === 'hours' ? <WeeklyRecordHours week={selected} /> : view === 'certificates' ?
+          week.weekId ? <StudioCertificates key={`${week.moduleId}:${week.weekId}`} identity={identity} preview={preview} subjects={[]} weekRef={`week:${week.moduleId}:${week.weekId}`} /> : <p className={studioCard}>No lesson Points are assigned to this week.</p>
+          : <section className={studioCard} aria-label="Recorded learning">
+            <h2 className="text-xl font-semibold">Learning achievements</h2>
+            <p className="mt-2 text-sm text-[var(--studio-text-muted)]">Completed activities and recorded quiz results for the selected week.</p>
+            <p className="mt-3 text-sm">{selected.activities.filter(activity => activity.status === 'completed').length} of {selected.activities.length} activities complete</p>
+            <ModuleRecord key={`${week.moduleId}:${week.weekId}`} identity={identity} week={week} preview={preview} />
+          </section>}
+      </>}
+    </ReadState>
     <Link className="inline-block text-sm font-semibold underline underline-offset-4" to={studioBasePath()}>Explore modules and week completion</Link>
   </div>;
 }
 
-function ModuleRecord({ identity, moduleRef, preview }: { identity: StudioLearnerIdentity; moduleRef?: string; preview: boolean }) {
+function ModuleRecord({ identity, week, preview }: { identity: StudioLearnerIdentity; week: CanonicalWeek; preview: boolean }) {
+  const moduleRef = `current:${week.moduleId}`;
   const module = useMyLearningModule(identity.kind, identity.id, moduleRef);
   const readStatuses = useCallback((_kind: string, _id: string, signal?: AbortSignal, revalidate?: boolean) => loadLearningReflectionStatuses({ learnerKind: identity.kind, learnerId: identity.id }, { signal, revalidate }), [identity.kind, identity.id]);
   const reflections = useLiveLearnerRead(identity.kind, identity.id, true, readStatuses, noCachedStatuses);
@@ -71,7 +102,8 @@ function ModuleRecord({ identity, moduleRef, preview }: { identity: StudioLearne
     const target = reflectionIdentity(entry);
     return !reflections.error && target ? reflections.data?.[learningReflectionStatusKey(target.type, target.id)] : undefined;
   };
-  const recorded = entries.filter(entry => entry.completed || entry.bestScorePercent != null || entry.native?.quizAttempts?.length || reflectionStatus(entry));
+  const recorded = entries.filter(entry => !!week.weekId && entry.native?.weekId === week.weekId
+    && (entry.completed || entry.bestScorePercent != null || entry.native?.quizAttempts?.length || reflectionStatus(entry)));
   return <div className="mt-5"><ReadState loading={module.loading} error={module.error} retry={module.refresh}>
     {reflections.error && <p role="alert">Reflection statuses could not load. <button type="button" className="underline" onClick={reflections.refresh}>Retry reflections</button></p>}
     {recorded.length ? <ul className="divide-y divide-[var(--studio-border)]">{recorded.map(entry => {
@@ -86,6 +118,6 @@ function ModuleRecord({ identity, moduleRef, preview }: { identity: StudioLearne
         </div>
         <ReviewRecordedActivity entry={entry} identity={identity} preview={preview} />
       </li>;
-    })}</ul> : <p className="py-5 text-sm">No completed activities or results have been recorded for this module.</p>}
+    })}</ul> : <p className="py-5 text-sm">No completed activities or results have been recorded for this week.</p>}
   </ReadState></div>;
 }

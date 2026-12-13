@@ -42,6 +42,21 @@ function Surface() { return <StudioRemindersProvider><StudioReminderBell /><Stud
 function view(path = '/studio/reminders') { return render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/studio/reminders" element={<Surface />} /><Route path="/studio/:kind/:learnerId/reminders" element={<Surface />} /></Routes></MemoryRouter>); }
 
 describe('Smart Reminders in-app integration', () => {
+  it('loads deferred notifications and coaching together from Assignments without duplicate reads', async () => {
+    render(<MemoryRouter initialEntries={['/studio/assignments']}><StudioCoachingProvider><StudioRemindersProvider><StudioReminderBell /></StudioRemindersProvider></StudioCoachingProvider></MemoryRouter>);
+    expect(requests).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: /Notifications/ }));
+    const panel = screen.getByRole('dialog', { name: 'Notifications' });
+    await within(panel).findByRole('heading', { name: 'Monthly OTJH below target' });
+    await waitFor(() => expect(within(panel).queryByText('Loading your notifications…')).toBeNull());
+    expect(requests).toHaveLength(6); expect(new Set(requests).size).toBe(6);
+    expect(within(panel).getAllByRole('heading', { name: 'Progress Review' })).toHaveLength(2);
+    fireEvent.click(within(panel).getByRole('button', { name: 'Mark reminders as read' }));
+    expect(screen.getByRole('button', { name: 'Notifications' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Notifications' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications' }));
+    expect(requests).toHaveLength(6);
+  });
   it('shares coaching reads and canonical modal actions with Home, including BR', async () => {
     render(<MemoryRouter initialEntries={['/studio/reminders']}><StudioCoachingProvider><StudioCoachingSection /><Surface /></StudioCoachingProvider></MemoryRouter>);
     await screen.findByRole('heading', { name: 'Monthly OTJH below target' });
@@ -56,9 +71,9 @@ describe('Smart Reminders in-app integration', () => {
   it.each(['/studio', '/studio/', '/studio/my-learning', '/studio/my-learning/', '/studio/assignments', '/studio/assignments/', '/studio/assignments/CURRENT'])('defers optional sources and starts them when the bell opens: %s', path => {
     render(<MemoryRouter initialEntries={[path]}><StudioRemindersProvider><StudioReminderBell /><StudioReminderSummary /></StudioRemindersProvider></MemoryRouter>);
     expect(requests).toHaveLength(0);
-    expect(screen.getByRole('link', { name: 'Smart Reminders' })).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('button', { name: 'Notifications' })).toHaveAttribute('aria-busy', 'true');
     expect(screen.queryByText('No action required in your supported reminders')).toBeNull();
-    fireEvent.click(screen.getByRole('link', { name: 'Smart Reminders' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications' }));
     expect(requests).toHaveLength(5);
   });
   it('releases Home sources once, including when primary data settles with an error', async () => {
@@ -84,19 +99,19 @@ describe('Smart Reminders in-app integration', () => {
     auth.account = { id: 2, role: 'staff' };
     rendered.rerender(<MemoryRouter initialEntries={['/studio/commercial/125']}><Routes><Route path="/studio/:kind/:learnerId" element={<StudioRemindersProvider><Settled /><StudioReminderBell /></StudioRemindersProvider>} /></Routes></MemoryRouter>);
     expect(requests).toHaveLength(0);
-    expect(screen.getByRole('link', { name: /Smart Reminders/ })).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('button', { name: /Notifications/ })).toHaveAttribute('aria-busy', 'true');
     expect(localStorage.length).toBe(0);
   });
   it('loads the notification bell when entering another Studio page directly', async () => {
     render(<MemoryRouter initialEntries={['/studio/learning-record']}><StudioRemindersProvider><StudioReminderBell /></StudioRemindersProvider></MemoryRouter>);
-    expect(await screen.findByRole('link', { name: 'Smart Reminders, 6 unread' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Notifications, 6 unread' })).toBeVisible();
     expect(requests).toHaveLength(5);
   });
   it('shares one request per canonical source across bell, page and compact Home summary', async () => {
     view(); await screen.findByRole('heading', { name: 'Monthly OTJH below target' });
     await waitFor(() => expect(screen.queryByText('Loading your reminders…')).not.toBeInTheDocument());
     expect(requests).toHaveLength(5); expect(new Set(requests).size).toBe(5);
-    expect(screen.getByRole('link', { name: 'Smart Reminders, 6 unread' })).toHaveAttribute('href', '/studio/reminders');
+    expect(reminderDestination()).toBe('/studio/reminders');
     const summary = screen.getByRole('region', { name: 'Smart Reminders summary' });
     expect(within(summary).getByText('3 items need your attention')).toBeVisible();
     expect(within(summary).queryByText('November coaching')).not.toBeInTheDocument();
@@ -122,12 +137,12 @@ describe('Smart Reminders in-app integration', () => {
     expect(screen.queryByRole('link', { name: 'Reschedule meeting in Calendar' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Mark reminders as read' })).not.toBeInTheDocument();
     expect(localStorage.length).toBe(0);
-    expect(screen.getByRole('link', { name: /Smart Reminders/ })).toHaveAttribute('href', '/studio/apprenticeship/126/reminders');
+    expect(reminderDestination()).toBe('/studio/apprenticeship/126/reminders');
   });
   it('ignores another learner identity supplied in the route', async () => {
     view('/studio/apprenticeship/126/reminders'); await screen.findByRole('heading', { name: 'Campaign assignment' });
     expect(requests.every(path => path.includes('/commercial/125/'))).toBe(true);
-    expect(screen.getByRole('link', { name: /Smart Reminders/ })).toHaveAttribute('href', '/studio/reminders');
+    expect(reminderDestination()).toBe('/studio/reminders');
   });
   it('hides calendar rows when the response belongs to another learner', async () => {
     wrongOwner = true; view(); await screen.findByText('Coaching meetings could not be loaded.');
@@ -142,14 +157,14 @@ describe('Smart Reminders in-app integration', () => {
     expect(screen.queryByRole('heading', { name: 'November coaching' })).not.toBeInTheDocument();
   });
   it('keeps read state on the existing account/learner device key and isolates a new account', async () => {
-    const node = view(); await screen.findByRole('link', { name: 'Smart Reminders, 6 unread' });
+    const node = view(); await screen.findByRole('button', { name: 'Notifications, 6 unread' });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Mark reminders as read' })).not.toBeDisabled());
     fireEvent.click(screen.getByRole('button', { name: 'Mark reminders as read' }));
-    expect(screen.getByRole('link', { name: 'Smart Reminders' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Notifications' })).toBeVisible();
     expect(JSON.parse(localStorage.getItem('student-home-notifications:1:commercial:125') || '[]')).toHaveLength(6);
     auth.account = { id: 3, role: 'learner', subjectId: 126, learnerType: 'apprenticeship' };
     node.rerender(<MemoryRouter initialEntries={['/studio/reminders']}><Surface /></MemoryRouter>);
-    expect(await screen.findByRole('link', { name: 'Smart Reminders, 6 unread' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Notifications, 6 unread' })).toBeVisible();
     expect(localStorage.getItem('student-home-notifications:3:apprenticeship:126')).toBeNull();
   });
   it('does not make requests for an unauthorized role', () => {
@@ -161,3 +176,10 @@ describe('Smart Reminders in-app integration', () => {
     expect(screen.queryByRole('heading', { name: 'Monthly OTJH below target' })).not.toBeInTheDocument();
   });
 });
+
+function reminderDestination() {
+  fireEvent.click(screen.getByRole('button', { name: /Notifications/ }));
+  const href = screen.getByRole('link', { name: 'View all reminders' }).getAttribute('href');
+  fireEvent.click(screen.getByRole('button', { name: 'Close Notifications' }));
+  return href;
+}

@@ -206,6 +206,8 @@ class CoachResolutionTests(SimpleTestCase):
         for name, email in [('Test curriculum', 'curriculum@example.com'), ('', '')]:
             with self.subTest(name=name):
                 source = learner(case_owner=name, coach_name=name, coach_email=email)
+                source._canonical_training_plan = []
+                source._canonical_profile = {'id': 901, 'enrolment_id': 501}
                 with patch('learner_api.apprenticeship_agreement._group_dates', return_value=(None, None, None)), \
                         patch('learner_api.active_users.transaction.atomic'), \
                         patch('learner_api.placement_links.placement_profile', return_value=None), \
@@ -224,6 +226,8 @@ class CoachResolutionTests(SimpleTestCase):
         for name, email in [('Test curriculum', 'curriculum@example.com'), ('', '')]:
             with self.subTest(name=name):
                 source = learner(case_owner=name, coach_name=name, coach_email=email)
+                source._canonical_training_plan = []
+                source._canonical_profile = {'id': 901, 'enrolment_id': 501}
                 connection = MagicMock()
                 connection.cursor.return_value.__enter__.return_value.fetchall.return_value = []
                 with patch('learner_api.training_plan_dashboard.connections', {'enrolment': connection}), \
@@ -236,7 +240,7 @@ class CoachResolutionTests(SimpleTestCase):
                     assigned = profile()
                     assigned.coach_name, assigned.coach_email = name, email
                     profiles.objects.filter.return_value.only.return_value.first.return_value = assigned
-                    result = read_dashboard(source, section='overview')
+                    result = read_dashboard(source, section='overview', records=[], targets={})
                 self.assertEqual(result['coach'], {
                     'name': name,
                     'bookingUrl': email or None,

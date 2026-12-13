@@ -37,7 +37,7 @@ from .first_session import (
     imported_from_aptem as first_session_imported_from_aptem,
     uk_today as first_session_uk_today,
 )
-from login.permissions import learner_self_or_staff
+from login.permissions import learner_self_or_staff, learner_self_only
 from .session_recovery import learner_change
 from login.sessions import authenticate_request
 
@@ -1055,7 +1055,12 @@ def _learner_calendar_record(kind, pk, event_key):
                 return None
             existing._imported_review_event = imported
             return existing
-    if (existing and review_source.kind == "curriculum"
+    # This exact legacy MCM remains the learner's unsigned LMS form while the
+    # Aptem-sourced programme plan is shown beside it. Keep the normal Aptem
+    # gate for every other Native Review and verify both durable links below.
+    from .mcm_display_case import matches_native_mcm_case
+    presented_native_mcm = matches_native_mcm_case(existing, mirror, review_source.kind, event_key)
+    if (existing and (review_source.kind == "curriculum" or presented_native_mcm)
             and existing.event_type in {"mcr", "progress-review", "review"}
             and _s(getattr(existing, "review_instance_id", ""))):
         from curriculum_api.review_management.infrastructure.instance_rows import get_review_instance
@@ -1122,7 +1127,7 @@ def _follow_first_session_start_date(kind, pk, record, scheduled_date):
         if learner is None:
             return
         learner.learner_start_date = scheduled_date.isoformat()
-        save_enrolment_fields(learner, ["learner_start_date"])
+        save_enrolment_fields(learner, {"learner_start_date": learner.learner_start_date})
     except DatabaseError:
         logger.exception(
             "learner_calendar_reschedule: could not move the start date for learner %s", pk,
@@ -1432,7 +1437,7 @@ def learner_calendar_event_artifact_content(request, kind, pk, event_key, artifa
 
 
 @csrf_exempt
-@learner_self_or_staff(kwarg="pk")
+@learner_self_only(kwarg="pk")
 def learner_progress_review_sign(request, kind, pk, event_key):
     if request.method != "POST":
         return _error("Method not allowed.", 405)
@@ -1690,6 +1695,8 @@ def learner_calendar(request, kind, pk):
         return JsonResponse({
             "learner": {"kind": kind, "id": pk},
             "events": [],
+            "currentCoach": {"name": _s(getattr(mirror, "coach_name", "")),
+                             "email": _s(getattr(mirror, "coach_email", ""))},
             "bookingCalendar": booking_calendar_payload(),
         })
 
@@ -1766,6 +1773,8 @@ def learner_calendar(request, kind, pk):
         {
             "learner": {"kind": kind, "id": pk, "email": email},
             "events": events,
+            "currentCoach": {"name": _s(getattr(mirror, "coach_name", "")),
+                             "email": _s(getattr(mirror, "coach_email", ""))},
             "bookingCalendar": booking_calendar_payload(),
         }
     )
@@ -2216,7 +2225,11 @@ def book_calendar_session(request, kind, pk, *, payload=None):
                 from .imported_booking import (booking_slot, reserve_imported_booking,
                                                schedule_overlay_for_booking)
                 created = existing_booking is None
-                record = existing_booking or CoachCalendarEvent(event_key=event_key)
+                record = existing_booking or CoachCalendarEvent(
+                    event_key=event_key,
+                    owner_email=owner_email,
+                    owner_name=owner_name or _s(mirror.coach_name) or "Coach",
+                )
                 imported_expected_slot = booking_slot(record)
             else:
                 record, created = CoachCalendarEvent.objects.get_or_create(

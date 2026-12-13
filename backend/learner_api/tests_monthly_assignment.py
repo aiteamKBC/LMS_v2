@@ -402,7 +402,7 @@ class MonthlyDraftPersistenceTests(SimpleTestCase):
     def post(self, payload, existing=None):
         from .reflection_submissions import _submit_reflection
         cursor = MagicMock()
-        cursor.fetchall.return_value = [(901,)]
+        cursor.fetchall.return_value = [(301,)]  # Canonical owner of enrolment route 1.
         cursor.fetchone.side_effect = [existing, ("submission-1",)]
         with patch("learner_api.reflection_submissions.connections") as connections_mock, \
              patch("learner_api.reflection_submissions.transaction.atomic"), \
@@ -419,7 +419,7 @@ class MonthlyDraftPersistenceTests(SimpleTestCase):
         self.assertEqual(response.status_code, 201)
         from .test_reflection_writers_no_db import insert_values
         _, values = insert_values(cursor)
-        self.assertEqual(values["learner_id"], 901)
+        self.assertEqual(values["learner_id"], 301)
         self.assertEqual(values["legacy_enrolment_id"], "1")
         self.assertEqual(values["status"], "draft")
         stored = json.loads(values["full_submission"])

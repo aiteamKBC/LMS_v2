@@ -29,6 +29,7 @@ import { loadImportedReviewForBooking } from '../shared/importedReviewBooking';
 import { useImportedMeetingJoin } from '../shared/useImportedMeetingJoin';
 import { reviewInstancePath, reviewInstanceRouteState } from '../shared/reviewInstanceNavigation';
 import { reviewAttendanceLinks } from '../shared/reviewAttendanceLinks';
+import { presentMcmCaseTimeline, revealNativeMcmCaseForm } from '@/pages/shared/mcmCasePresentation';
 import styles from './meetingDetail.module.css';
 import {
   type CoachCalendarEvent,
@@ -213,17 +214,22 @@ export default function CoachMeetingDetail() {
       includeSchedulerQueues: false,
     })
       .then((data) => {
-        const selected = (data.events || []).find(item => {
+        const rawSelected = (data.events || []).find(item => {
           const identityMatches = item.reviewInstanceId === eventKey || eventIdentity(item) === eventKey;
           if (!identityMatches) return false;
           return isProgressReview
             ? (item.type === 'review' || item.source === 'progress-review' || item.source === 'review' || Boolean(item.reviewTemplateId))
             : isMeetingDetailEvent(item);
         });
-        if (!selected) throw new Error(`This ${isProgressReview ? 'review' : 'coaching meeting'} could not be found.`);
-        setEvent(selected);
-        setScheduleForm(scheduleDefaults(selected));
-        setActionNotice(selected.syncWarning || null);
+        if (!rawSelected) throw new Error(`This ${isProgressReview ? 'review' : 'coaching meeting'} could not be found.`);
+        const selected = rawSelected.source === 'mcr' && rawSelected.learnerId
+          ? presentMcmCaseTimeline((data.events || []).filter(item => item.learnerId === rawSelected.learnerId))
+            .find(item => eventIdentity(item) === eventIdentity(rawSelected)) || rawSelected
+          : rawSelected;
+        const displayed = revealNativeMcmCaseForm(selected);
+        setEvent(displayed);
+        setScheduleForm(scheduleDefaults(displayed));
+        setActionNotice(displayed.syncWarning || null);
         setOwnerName(data.owner?.name || coach.name);
       })
       .catch((err) => {

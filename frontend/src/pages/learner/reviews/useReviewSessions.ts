@@ -6,13 +6,14 @@ import { LearnerReadError } from '@/api/learnerRead';
 import { useLinkedLearner } from '@/hooks/useMyLearner';
 import { useLiveRefresh } from '@/hooks/useRefreshOnReturn';
 import { reviewCategory } from '@/lib/reviewCategory';
+import { isNativeMcmCaseBooking, presentMcmCaseTimeline } from '@/pages/shared/mcmCasePresentation';
 
 export type ReviewSessionSource = 'mcr' | 'progress-review' | 'review';
 
 export function isReviewSession(event: LearnerCalendarEvent, source: ReviewSessionSource) {
   // Standalone legacy bookings stay in the calendar; they do not add a
   // programme MCM occurrence alongside the learner's imported review.
-  if (source === 'mcr' && event.bookingOnly) return false;
+  if (source === 'mcr' && event.bookingOnly && !isNativeMcmCaseBooking(event)) return false;
   // Imported ordinary reviews share the legacy Progress Review booking source.
   // Classify their display by the stored type without changing booking identity.
   const importedReviewType = event.importedReviewType ?? event.importedReview?.type;
@@ -85,7 +86,7 @@ export function useReviewSessions(source: ReviewSessionSource, summary = false) 
         loaded.current = true;
         setBookingCalendar(calendar.bookingCalendar || null);
         setCurrentCoach(calendar.currentCoach || null);
-        setEvents(calendar.events);
+        setEvents(source === 'mcr' ? presentMcmCaseTimeline(calendar.events) : calendar.events);
         setLoading(false);
       })
       .catch(error => {

@@ -17,7 +17,7 @@ const points = { weeks: { [physicalWeek]: { moduleId, points: [{ id: rows[0].ove
 
 vi.mock('@/api/learnerRead', async original => ({ ...await original<typeof import('@/api/learnerRead')>(), readLearnerJson: vi.fn() }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account: { role: 'learner', learnerType: 'commercial', subjectId: 125 } } }) }));
-vi.mock('@/hooks/useWebPointPlan', () => ({ useWebPointPlan: () => ({ data: points, loading: false, error: null, refresh: vi.fn() }) }));
+vi.mock('../learning/useStudioPointPlan', () => ({ useStudioPointPlan: () => ({ data: points, loading: false, error: null, refresh: vi.fn() }) }));
 vi.mock('../reading/StudioReadingRoom', () => ({ StudioReadingRoom: ({ title, relatedResources }: { title: string; relatedResources?: ReactNode }) => <main><h1>{title}</h1>{relatedResources}</main> }));
 vi.mock('../media/StudioMediaRoom', () => ({ StudioMediaRoom: ({ title, relatedResources }: { title: string; relatedResources?: ReactNode }) => <main><h1>{title}</h1>{relatedResources}</main> }));
 

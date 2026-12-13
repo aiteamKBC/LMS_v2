@@ -194,7 +194,7 @@ class MonthlyLogsTests(SimpleTestCase):
             logs.canonical.entries_for({'id': 70}, monthly_summary=True)
 
         sql, params = next(call.args for call in query.call_args_list if 'WITH canonical AS' in call.args[0])
-        self.assertEqual(params, [70])
+        self.assertEqual(params, [[70]])
         self.assertNotIn('SELECT progress.*', sql)
         for field in ('feedback', 'group_title', 'reporting_timestamp_label'):
             self.assertIn('progress.' + field, sql)

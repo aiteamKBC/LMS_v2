@@ -110,4 +110,30 @@ describe('mandatory student entry', () => {
     expect(screen.getByText('Personalised student home')).toBeInTheDocument();
     expect(fetchLearnerEntry).not.toHaveBeenCalled();
   });
+  it('does not reuse a Studio access decision for another signed-in account', async () => {
+    vi.mocked(fetchLearnerEntry).mockResolvedValueOnce(allowed).mockResolvedValue(pending);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = () => <QueryClientProvider client={client}><MemoryRouter initialEntries={['/studio']}>
+      <LearnerEntryGate><p>Authorized Studio</p></LearnerEntryGate>
+    </MemoryRouter></QueryClientProvider>;
+    const view = render(tree());
+    await screen.findByText('Authorized Studio');
+    session.auth.account.id = 8;
+    view.rerender(tree());
+    expect(screen.queryByText('Authorized Studio')).toBeNull();
+    await screen.findByRole('dialog', { name: 'Review and sign your previous learning record' });
+    expect(fetchLearnerEntry).toHaveBeenCalledTimes(2);
+    session.auth.account.id = 7;
+    client.clear();
+  });
+  it('retains Tab View per-route entry verification', async () => {
+    vi.mocked(fetchLearnerEntry).mockResolvedValue(allowed);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/learner/home']}>
+      <LearnerEntryGate><Link to="/learner/my-learning">Open Tab learning</Link></LearnerEntryGate>
+    </MemoryRouter></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole('link', { name: 'Open Tab learning' }));
+    await waitFor(() => expect(fetchLearnerEntry).toHaveBeenCalledTimes(2));
+    client.clear();
+  });
 });

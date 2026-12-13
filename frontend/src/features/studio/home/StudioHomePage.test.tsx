@@ -6,6 +6,7 @@ import type { WeeklyLearningDetail } from '@/api/weeklyLearning';
 
 const mocks = vi.hoisted(() => ({ state: {} as Record<string, unknown> }));
 vi.mock('./useStudioHome', () => ({ useStudioHome: () => mocks.state }));
+vi.mock('../coaching/StudioCoachingSection', () => ({ StudioCoachingSection: () => <section aria-label="Coaching & Reviews">Meeting cards</section> }));
 vi.mock('./StudioWeeklyPoster', () => ({ default: ({ poster }: { poster: { title: string; url: string } }) => <a href={poster.url}>View full poster: {poster.title}</a> }));
 vi.mock('@/hooks/useLearnerMetrics', () => ({ useLearnerMetrics: () => ({ data: null, loading: false, error: '', refresh: vi.fn() }) }));
 
@@ -43,6 +44,11 @@ function view() {
 afterEach(cleanup);
 
 describe('Studio Home week-first presentation', () => {
+  it('keeps the large coaching cards out of the week content', () => {
+    mocks.state = state(); view();
+    expect(screen.getByRole('heading', { name: 'Week introduction' })).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Coaching & Reviews' })).toBeNull();
+  });
   it('adds the verified cover without removing progress or the original activity workflow', async () => {
     const base = state();
     mocks.state = { ...base, weekly: { ...base.weekly, real: { ...base.weekly.real, selectedWeek: {

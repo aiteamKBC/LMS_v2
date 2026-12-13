@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { CertificateDocument } from '@/components/feature/CertificateDocument';
+import { CertificateDocument, type CertificateDocumentProps } from '@/components/feature/CertificateDocument';
 import type { CertificateTemplate } from '@/api/platformAdmin';
 
 interface VerificationCertificate {
@@ -73,10 +73,18 @@ export interface CertificatePresentation {
   retry: () => void;
 }
 
-export default function CertificateVerificationPage({ personal = false, certificateToken, frame }: {
+export interface CertificateDocumentDesign {
+  render: (props: CertificateDocumentProps) => ReactNode;
+  pageSizeMm: [number, number];
+  requiresQr: boolean;
+  formatDate: (value?: string | null) => string;
+}
+
+export default function CertificateVerificationPage({ personal = false, certificateToken, frame, documentDesign }: {
   personal?: boolean;
   certificateToken?: string;
   frame?: (presentation: CertificatePresentation) => ReactNode;
+  documentDesign?: CertificateDocumentDesign;
 }) {
   const { token: routeToken = '' } = useParams();
   const token = certificateToken ?? routeToken;
@@ -140,6 +148,8 @@ export default function CertificateVerificationPage({ personal = false, certific
   const programme = learner?.programme || certificate?.snapshot?.programme || '';
   const awardTarget = moduleTitle || programme || 'Programme not recorded';
   const awardTargetLabel = moduleTitle ? 'Module' : 'Programme';
+  const awardDate = (documentDesign?.formatDate ?? formatDate)(certificate?.issuedAt);
+  const renderDocument = (props: CertificateDocumentProps) => documentDesign ? documentDesign.render(props) : <CertificateDocument {...props} />;
   const verificationUrl = useMemo(() => {
     const path = `/${personal ? 'verify-personal-certificate' : 'verify-certificate'}/${token}`;
     return typeof window === 'undefined' ? path : `${window.location.origin}${path}`;
@@ -151,20 +161,22 @@ export default function CertificateVerificationPage({ personal = false, certific
     setPdfError('');
     try {
       const source = pdfSourceRef.current;
-      if (layoutConfig.showQr !== false && !source.querySelector('svg[data-certificate-qr="ready"]')) {
+      if ((documentDesign?.requiresQr ?? layoutConfig.showQr !== false) && !source.querySelector('svg[data-certificate-qr="ready"]')) {
         throw new Error('The verification QR code is unavailable. Please reload the certificate and try again.');
       }
       const [{ toPng }, { jsPDF }] = await Promise.all([
         import('html-to-image'),
         import('jspdf'),
       ]);
+      if (documentDesign) await document.fonts?.ready;
       const image = await toPng(source, {
         backgroundColor: '#ffffff',
         cacheBust: true,
-        pixelRatio: 2,
+        pixelRatio: documentDesign ? 3 : 2,
       });
-      const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-      pdf.addImage(image, 'PNG', 0, 0, 297, 210);
+      const [width, height] = documentDesign?.pageSizeMm ?? [297, 210];
+      const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: documentDesign?.pageSizeMm ?? 'a4', ...(documentDesign ? { compress: true } : {}) });
+      pdf.addImage(image, 'PNG', 0, 0, width, height);
       pdf.save(`${filenameSafe(certificate.certificateNumber)}.pdf`);
     } catch (err) {
       setPdfError(err instanceof Error ? err.message : 'Could not generate the certificate PDF.');
@@ -178,19 +190,11 @@ export default function CertificateVerificationPage({ personal = false, certific
         <div id="certificate-print-area" aria-hidden="true">
           {/* Export at a fixed width so small mobile previews cannot reduce QR resolution. */}
           <div ref={pdfSourceRef} className="w-full">
-            <CertificateDocument
-              className="certificate-print-document"
-              title={title}
-              bodyText={bodyText}
-              learnerName={learner?.name || 'Learner'}
-              programmeName={awardTarget}
-              progressLabel={`${certificate.progressPercent}%`}
-              otjHours={certificate.otjHours}
-              certificateNumber={certificate.certificateNumber}
-              awardedOn={formatDate(certificate.issuedAt)}
-              verificationUrl={verificationUrl}
-              layoutConfig={layoutConfig}
-            />
+            {renderDocument({ className: 'certificate-print-document', title, bodyText,
+              learnerName: learner?.name || 'Learner', programmeName: awardTarget,
+              progressLabel: `${certificate.progressPercent}%`, otjHours: certificate.otjHours,
+              certificateNumber: certificate.certificateNumber, awardedOn: awardDate,
+              verificationUrl, layoutConfig })}
           </div>
         </div>
       ) : null;
@@ -301,12 +305,12 @@ export default function CertificateVerificationPage({ personal = false, certific
         `}
       </style>;
   if (frame) return frame({ loading, error, certificate, title, awardTarget,
-    awardedOn: formatDate(certificate?.issuedAt), revisionLabel,
-    preview: certificate ? <CertificateDocument title={title} bodyText={bodyText}
-      learnerName={learner?.name || 'Learner'} programmeName={awardTarget}
-      progressLabel={`${certificate.progressPercent}%`} otjHours={certificate.otjHours}
-      certificateNumber={certificate.certificateNumber} awardedOn={formatDate(certificate.issuedAt)}
-      verificationUrl={verificationUrl} layoutConfig={layoutConfig} /> : null,
+    awardedOn: awardDate, revisionLabel,
+    preview: certificate ? renderDocument({ title, bodyText,
+      learnerName: learner?.name || 'Learner', programmeName: awardTarget,
+      progressLabel: `${certificate.progressPercent}%`, otjHours: certificate.otjHours,
+      certificateNumber: certificate.certificateNumber, awardedOn: awardDate,
+      verificationUrl, layoutConfig }) : null,
     printDocument, documentStyles, pdfBusy, pdfError, downloadPdf: downloadCertificatePdf,
     retry: () => setRetryCount(count => count + 1),
   });
@@ -392,18 +396,10 @@ export default function CertificateVerificationPage({ personal = false, certific
                   </div>
                   {pdfError ? <p role="alert" className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm font-bold text-red-700">{pdfError}</p> : null}
                   <div className="certificate-preview-shell">
-                    <CertificateDocument
-                      title={title}
-                      bodyText={bodyText}
-                      learnerName={learner?.name || 'Learner'}
-                      programmeName={awardTarget}
-                      progressLabel={`${certificate.progressPercent}%`}
-                      otjHours={certificate.otjHours}
-                      certificateNumber={certificate.certificateNumber}
-                      awardedOn={formatDate(certificate.issuedAt)}
-                      verificationUrl={verificationUrl}
-                      layoutConfig={layoutConfig}
-                    />
+                    {renderDocument({ title, bodyText, learnerName: learner?.name || 'Learner',
+                      programmeName: awardTarget, progressLabel: `${certificate.progressPercent}%`,
+                      otjHours: certificate.otjHours, certificateNumber: certificate.certificateNumber,
+                      awardedOn: awardDate, verificationUrl, layoutConfig })}
                   </div>
                 </div>
 

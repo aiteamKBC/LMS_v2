@@ -1,6 +1,6 @@
 import {
   Bell,
-  Bot,
+  Users,
   CalendarDays,
   ClipboardList,
   FileText,
@@ -19,9 +19,9 @@ export const STUDIO_NAVIGATION: readonly StudioNavigationItem[] = [
   { id: 'home', label: 'Home', to: '/studio', icon: Home },
   { id: 'calendar', label: 'Calendar', to: '/studio/calendar', icon: CalendarDays },
   { id: 'reminders', label: 'Reminders', to: '/studio/reminders', icon: Bell },
-  { id: 'learning-assistant', label: 'Learning Assistant', to: '/studio/learning-assistant', icon: Bot },
   { id: 'learning-record', label: 'Learning Record', to: '/studio/learning-record', icon: FileText },
   { id: 'assignments', label: 'Assignments', to: '/studio/assignments', icon: ClipboardList },
+  { id: 'community', label: 'Community', to: '/studio/community', icon: Users },
 ] as const;
 
 export function studioPageForPath(pathname: string): StudioNavigationItem {

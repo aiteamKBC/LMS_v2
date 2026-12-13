@@ -37,7 +37,7 @@ MEETING = {
 
 def _learner(programme='Final Test', start='2026-08-03', end='2027-08-02', status='Active'):
     return SimpleNamespace(
-        pk=99, programme=programme, programme_status=status,
+        pk=99, programme=programme, programme_id='PROG-FINAL' if programme else '', programme_status=status,
         start_date=start, end_date=end,
     )
 
@@ -47,12 +47,12 @@ class LearningPlanMeetingsTestCase(SimpleTestCase):
 
     def test_programme_is_resolved_from_the_learner_not_the_plan(self):
         learner = _learner(programme='Final Test')
-        with patch('coach_api.views.resolve_curriculum_programme_id', return_value='PROG-FINAL') as resolve, \
+        with patch('learner_api.learning_plan.placement_ids', return_value={'programme_id': 'PROG-FINAL'}) as resolve, \
              patch('curriculum_api.review_management.application.otjh_queries.planned_meetings', return_value=[MEETING]) as planned:
             meetings, reason = _meetings(learner)
 
-        # Resolved from the learner's own programme NAME...
-        resolve.assert_called_once_with('Final Test')
+        # Resolved from the learner's canonical placement, never a display name...
+        resolve.assert_called_once_with(learner)
         # ...and that id is what the Review Engine is asked about.
         self.assertEqual(planned.call_args.args[0], 'PROG-FINAL')
         self.assertEqual(meetings, [MEETING])
@@ -60,7 +60,7 @@ class LearningPlanMeetingsTestCase(SimpleTestCase):
 
     def test_learner_start_and_status_drive_the_projection(self):
         learner = _learner(start='2026-08-03', end='2027-08-02', status='Active')
-        with patch('coach_api.views.resolve_curriculum_programme_id', return_value='PROG-FINAL'), \
+        with patch('learner_api.learning_plan.placement_ids', return_value={'programme_id': 'PROG-FINAL'}), \
              patch('curriculum_api.review_management.application.otjh_queries.planned_meetings', return_value=[]) as planned:
             _meetings(learner)
 
@@ -76,23 +76,23 @@ class LearningPlanMeetingsTestCase(SimpleTestCase):
     # ------------------------------------------------------- empty, not loud
 
     def test_programme_not_configured_in_curriculum_shows_no_meetings(self):
-        with patch('coach_api.views.resolve_curriculum_programme_id', return_value=None), \
+        with patch('learner_api.learning_plan.placement_ids', return_value={'programme_id': ''}), \
              patch('curriculum_api.review_management.application.otjh_queries.planned_meetings') as planned:
             self.assertEqual(_meetings(_learner())[0], [])
         planned.assert_not_called()
 
     def test_unreachable_curriculum_shows_no_meetings_rather_than_failing(self):
         """The modules table must still render when Curriculum is down."""
-        with patch('coach_api.views.resolve_curriculum_programme_id', side_effect=RuntimeError('boom')):
+        with patch('learner_api.learning_plan.placement_ids', side_effect=RuntimeError('boom')):
             self.assertEqual(_meetings(_learner())[0], [])
 
     def test_review_engine_failure_shows_no_meetings_rather_than_failing(self):
-        with patch('coach_api.views.resolve_curriculum_programme_id', return_value='PROG-FINAL'), \
+        with patch('learner_api.learning_plan.placement_ids', return_value={'programme_id': 'PROG-FINAL'}), \
              patch('curriculum_api.review_management.application.otjh_queries.planned_meetings', side_effect=RuntimeError('boom')):
             self.assertEqual(_meetings(_learner())[0], [])
 
     def test_missing_dates_show_no_meetings(self):
-        with patch('coach_api.views.resolve_curriculum_programme_id', return_value='PROG-FINAL'), \
+        with patch('learner_api.learning_plan.placement_ids', return_value={'programme_id': 'PROG-FINAL'}), \
              patch('curriculum_api.review_management.application.otjh_queries.planned_meetings') as planned:
             self.assertEqual(_meetings(_learner(start=''))[0], [])
             self.assertEqual(_meetings(_learner(end=''))[0], [])
@@ -111,13 +111,13 @@ class LearningPlanMeetingsTestCase(SimpleTestCase):
         """The reason drives the empty state's wording, so each distinct cause
         has to survive as its own code -- a single generic "empty" would have
         left a half-configured programme looking like a broken feature."""
-        with patch('coach_api.views.resolve_curriculum_programme_id', return_value=None):
+        with patch('learner_api.learning_plan.placement_ids', return_value={'programme_id': ''}):
             self.assertEqual(_meetings(_learner())[1], 'no-programme')
 
-        with patch('coach_api.views.resolve_curriculum_programme_id', side_effect=RuntimeError('boom')):
+        with patch('learner_api.learning_plan.placement_ids', side_effect=RuntimeError('boom')):
             self.assertEqual(_meetings(_learner())[1], 'unavailable')
 
-        with patch('coach_api.views.resolve_curriculum_programme_id', return_value='PROG-FINAL'):
+        with patch('learner_api.learning_plan.placement_ids', return_value={'programme_id': 'PROG-FINAL'}):
             self.assertEqual(_meetings(_learner(start=''))[1], 'no-dates')
 
             with patch('curriculum_api.review_management.application.otjh_queries.planned_meetings', side_effect=RuntimeError('boom')):

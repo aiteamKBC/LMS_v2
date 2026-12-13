@@ -1,3 +1,5 @@
+import { StudioRequiredBadge } from '../shared/StudioRequiredBadge';
+import { StudioLoading } from '../shared/StudioLoading';
 import {
   ArrowRight,
   BookOpen,
@@ -22,12 +24,7 @@ import {
 import styles from './studioLearning.module.css';
 
 export function StudioLearningLoading() {
-  return (
-    <div className={styles.loading} role="status" aria-label="Loading your Studio learning">
-      <span /><span /><span />
-      <p>Loading your assigned learning…</p>
-    </div>
-  );
+  return <StudioLoading label="Loading your assigned learning…" ariaLabel="Loading your Studio learning" />;
 }
 
 export function StudioLearningError({ message, onRetry }: { message: string; onRetry: () => void }) {
@@ -147,7 +144,7 @@ export function StudioActivityRow({
       <span className={styles.activityIcon}><Icon aria-hidden="true" /></span>
       <span className={styles.activityCopy}>
         <small>{studioActivityType(activity.type, activity.isQuiz)}</small>
-        <strong>{activity.title}</strong>
+        <strong>{activity.title}</strong><StudioRequiredBadge hours={activity.expectedHours} />
       </span>
       <span className={styles.activityStatus} data-status={activity.status}><StatusIcon status={activity.status} />{studioStatusLabel(activity.status)}</span>
       <span className={styles.activityAction}>{href ? <>Open in Tab View (new tab)<ArrowRight aria-hidden="true" /></> : 'Not available'}</span>

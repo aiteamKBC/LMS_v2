@@ -7,6 +7,9 @@ Run this after importing new Aptem evidence to reconcile the Last_audit mirror.
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connections, transaction
+from django.conf import settings
+
+from audit_api.evidence_restoration import guarded_sql, load_manifest, validate_target
 
 
 ACCEPTED_FILES = """
@@ -61,10 +64,17 @@ class Command(BaseCommand):
         if options['apply'] and (options['expect_matching'] is None or options['expect_updates'] is None):
             raise CommandError('--apply requires --expect-matching and --expect-updates from a fresh dry run.')
 
+        manifest = load_manifest(
+            getattr(settings, 'EVIDENCE_RESTORATION_MANIFEST', None),
+            getattr(settings, 'EVIDENCE_RESTORATION_SHA256', None))
+        preview_sql, params = guarded_sql(PREVIEW_SQL, manifest)
+        update_sql, _ = guarded_sql(UPDATE_SQL, manifest)
+
         self.stdout.write(f"Target: enrolment / {database.settings_dict['NAME']}")
         if not options['apply']:
             with database.cursor() as cursor:
-                cursor.execute(PREVIEW_SQL)
+                validate_target(cursor, manifest)
+                cursor.execute(preview_sql, params)
                 matching, learners, incomplete, missing_hours, changes = cursor.fetchone()
             self.stdout.write(
                 f'Matching components: {matching}; learners: {learners}; '
@@ -74,14 +84,18 @@ class Command(BaseCommand):
 
         with transaction.atomic(using='enrolment'):
             with database.cursor() as cursor:
-                cursor.execute(PREVIEW_SQL)
+                validate_target(cursor, manifest)
+                if manifest is not None:
+                    cursor.execute('LOCK TABLE fetching_evidence.evidence_items IN SHARE MODE')
+                    cursor.execute('LOCK TABLE "Last_audit".learner_assignments IN SHARE ROW EXCLUSIVE MODE')
+                cursor.execute(preview_sql, params)
                 matching, learners, incomplete, missing_hours, changes = cursor.fetchone()
                 if (matching, changes) != (options['expect_matching'], options['expect_updates']):
                     raise CommandError('Assignment source changed since the dry run; no changes made.')
-                cursor.execute(UPDATE_SQL)
+                cursor.execute(update_sql, params)
                 if cursor.rowcount != changes:
                     raise CommandError('Assignment update count differed from the preview; no changes made.')
-                cursor.execute(PREVIEW_SQL)
+                cursor.execute(preview_sql, params)
                 remaining = cursor.fetchone()[-1]
                 if remaining:
                     raise CommandError('Assignment reconciliation did not verify; no changes made.')

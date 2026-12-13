@@ -14,10 +14,11 @@ template's own recurrence, counted from the learner's own start date -- not
 from the retired 30-day / 12-week constants.
 """
 from copy import deepcopy
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone as utc_timezone
 from types import SimpleNamespace
+from unittest.mock import patch
 
-from django.db import connection
+from django.db import connection, connections
 from django.test import TestCase
 
 import curriculum_api.review_management.api.commands as review_api_commands
@@ -51,8 +52,25 @@ def canonical_review_sections():
     return with_canonical_review_summary([])
 
 
+class ReviewFixtureClock(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        instant = cls(2026, 8, 1, 12, tzinfo=utc_timezone.utc)
+        return instant.astimezone(tz) if tz is not None else instant.replace(tzinfo=None)
+
+
 class LearnerReviewPageTestCase(TestCase):
+    # Canonical placement and identity readers use the enrolment alias.
+    databases = {'default', 'enrolment'}
+
     def setUp(self):
+        # Both aliases target the same test database. Canonical FK reads must
+        # see this TestCase's uncommitted default-alias fixtures as one unit.
+        self.enterContext(patch.object(connections._connections, 'enrolment', connections['default']))
+        # Keep the authored 2026 recurrence fixtures ahead of the booking clock.
+        self.enterContext(patch('django.utils.timezone.localdate', return_value=date(2026, 8, 1)))
+        self.enterContext(patch('django.utils.timezone.now', return_value=ReviewFixtureClock.now(utc_timezone.utc)))
+        self.enterContext(patch('learner_api.coach_availability.datetime', ReviewFixtureClock))
         curriculum_views.reset_schema_ready_flags()
         curriculum_views.invalidate_curriculum_cache()
         self._ensure_programmes_table()

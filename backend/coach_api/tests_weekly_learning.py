@@ -239,6 +239,21 @@ class WeeklyLearningTests(SimpleTestCase):
             self.assertEqual(scoped.evidence_call.args[2], ['M1'])
             self.assertEqual(after['selectedWeek']['summary'], before['selectedWeek']['summary'])
 
+    def test_physical_week_selects_same_completion_and_hours_as_explicit_calendar_slot(self):
+        for kind in ('commercial', 'apprenticeship'):
+            for week in (1, 2):
+                options = {'module_id': 'M1', 'module_navigation': True, 'prefer_current': False}
+                expected, _, _ = self.projection(selection=f'M1:{week}', kind=kind, reader_options=options)
+                actual, _, _ = self.projection(selection=None, detail_week=week, kind=kind,
+                    reader_options={**options, 'physical_week_id': f'W{week}'})
+                self.assertEqual(actual, expected)
+
+    def test_physical_week_rejects_missing_foreign_or_conflicting_selection(self):
+        for physical, module, selection in [('MISSING', 'M1', None), ('W9', 'M1', None), ('W2', 'M1', 'M1:1')]:
+            with self.subTest(physical=physical, selection=selection), self.assertRaises(LookupError):
+                self.projection(selection=selection, second_module=True,
+                    reader_options={'module_id': module, 'physical_week_id': physical, 'prefer_current': False})
+
     def test_module_navigation_prefers_current_teaching_over_a_header_hint(self):
         with patch('coach_api.weekly_learning.datetime', wraps=datetime) as clock:
             clock.now.return_value = datetime(2026, 10, 7, 12, tzinfo=timezone.utc)

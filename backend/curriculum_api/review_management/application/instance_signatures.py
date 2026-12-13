@@ -41,6 +41,19 @@ def record_review_instance_signature(instance_row, role, *, signed_by, signed_na
         raise ValueError('This review must be finished before it can be signed.')
 
     with transaction.atomic():
+        # Serialize against completion and reopen, using the persisted state
+        # rather than a caller's potentially stale pre-transaction snapshot.
+        instance_row = get_review_instance(instance_row.get('id'), for_update=True)
+        if not instance_row:
+            raise ValueError('Review instance not found.')
+        if instance_row.get('status') not in (STATUS_AWAITING_SIGNATURE, STATUS_COMPLETED):
+            raise ValueError('This review must be finished before it can be signed.')
+        snapshot = as_json_value(instance_row.get('definition_snapshot'), {})
+        if role not in required_signature_roles(snapshot.get('signatures', {})):
+            raise ValueError(f'This review does not require a "{role}" signature.')
+        if instance_row.get('status') == STATUS_COMPLETED:
+            # Only an audited reopen can make completed evidence editable.
+            raise ValueError('Completed review signatures cannot be changed. Reopen the review first.')
         existing_rows = find_review_instance_signature_rows(instance_row.get('id'), role)
         signed_at = datetime.utcnow() if signature else None
         payload = {

@@ -76,7 +76,7 @@ export default function LearnerOverview() {
     if (isRealMode && reviewingLearner && learnerKindForNav(kind) && id) {
       items.push({
         id: 'learner-studio',
-        label: 'Transformation Studio',
+        label: 'LMS Studio',
         icon: 'ri-sparkling-line',
         href: `/studio/${learnerKindForNav(kind)}/${id}`,
       });

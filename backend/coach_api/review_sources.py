@@ -284,6 +284,10 @@ def load_imported_links(events, *, records=None, compact=False, bounded=False):
     # record.  The normalized overlay table no longer carries owner_email, so
     # learner projections must not make Django select that retired alias.
     overlay_query = overlay_query.defer('owner_email')
+    overlay_query = overlay_query.annotate(_corrected_planned=Case(
+        When(meeting_intelligence__administrativeCorrection__displayStatus="not-scheduled",
+             then=Value(True)),
+        default=Value(False), output_field=BooleanField()))
     if compact:
         overlay_query = overlay_query.only(
             'id', 'learner_profile_id', 'source_review_id', 'event_key',
@@ -431,6 +435,18 @@ def enrich_imported_events(events, *, bounded=False):
 
 REVIEW_CYCLE_EVENT_TYPES = {"mcr", "progress-review", "review"}
 
+def _corrected_empty_mcm(event, overlay, record):
+    """Honor an archived, record-scoped correction after Aptem refreshes."""
+    return bool(
+        record is None and overlay is not None
+        and getattr(overlay, "_corrected_planned", False)
+        and str(event.get("learnerId")) == str(overlay.learner_id)
+        and str(event.get("reviewId")) == str(overlay.source_review_id)
+        and event.get("eventKey") == overlay.event_key
+        and overlay.status == "not-scheduled"
+        and overlay.completed_at is None
+    )
+
 
 def _deleted_profile_ids(learner_ids):
     """Which of these generated-slot learner IDs no longer have a profile row.
@@ -501,6 +517,8 @@ def apply_imported_state(event, record=None, overlay=None, *, compact=False):
         else not compact and has_completed_lms_form(overlay)))
     historical = (source_status == "completed" or bool(event.get("sourceCompletedDate"))) and not lms_history
     effective = "completed" if historical else source_status
+    if source_status == "scheduled" and not historical and _corrected_empty_mcm(event, overlay, record):
+        effective = "not-scheduled"
     has_form = bool(overlay and overlay.source_review_id and (
         overlay._has_lms_form if hasattr(overlay, "_has_lms_form") else (not compact
         and isinstance(overlay.template_snapshot, dict)

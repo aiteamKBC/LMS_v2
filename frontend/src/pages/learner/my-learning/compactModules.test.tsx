@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import { MemoryRouter, Routes, Route, useLocation, useNavigate } from 'react-router-dom';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import MyLearningPage from './page';
+import LearnerLearningPlanModulesPage from '../learning-plan/modules/page';
 import { useMyLearningSearch, useMyLearningCatalogue, useMyLearningModule, myLearningCatalogue, type MyLearningCatalogue } from '@/api/myLearning';
 import { clearAllCachedResources } from '@/api/cachedRequest';
 import { invalidateLearnerReads } from '@/api/learnerRead';
@@ -68,6 +69,47 @@ it('uses normalized plan reads on the learner Training Plan route and carries Al
   fireEvent.click(screen.getByRole('button', { name: /New LMS.*One.*Open subject/ }));
   await waitFor(() => expect(urls().some(url => url.endsWith('/modules/current%3AM1/?plan=1&planStatus=all'))).toBe(true));
   await screen.findByRole('button', { name: 'All subjects' });
+});
+
+it.each(['commercial', 'apprenticeship'] as const)('keeps the My Learning catalogue and original section order on the map (%s)', async kind => {
+  const catalogue = makeCatalogue(kind);
+  const orders = [3, 1, 2, 1];
+  const titles = ['First section', 'Second section', 'Third section'];
+  const legacy = {
+    ...contractFixture.legacyModule,
+    activity: {
+      ...contractFixture.legacyModule.activity,
+      subjects: contractFixture.legacyModule.activity.subjects.map(subject => ({ ...subject, name: 'Old' })),
+      activities: contractFixture.legacyModule.activity.activities.map((activity, index) => ({
+        ...activity, group_name: 'Old', completed: false, historical_completed: false,
+        source_section: { id: String(orders[index]), title: titles[orders[index] - 1],
+          order: orders[index], component_order: index },
+      })),
+    },
+  };
+  vi.mocked(fetch).mockImplementation(async input => {
+    const url = String(input);
+    if (url.includes('/certificates/')) return reply({ template: null, csrfToken: '' });
+    if (url.endsWith(`/my-learning/${kind}/7/`)) return reply(catalogue);
+    if (url.endsWith('/modules/legacy%3A50/')) return reply(legacy);
+    if (url.endsWith('/modules/current%3AM1/')) return reply(makeModule());
+    throw new Error(`Unexpected map request: ${url}`);
+  });
+  render(<MemoryRouter initialEntries={[`/learner/learning-plan/modules/${kind}/7?subject=legacy%3A50`]}><Routes>
+    <Route path="/learner/learning-plan/modules/:kind/:id" element={<LearnerLearningPlanModulesPage />} />
+  </Routes></MemoryRouter>);
+  const selector = await screen.findByRole('combobox', { name: 'Filter by module' });
+  await waitFor(() => expect(within(selector).getAllByRole('option').map(option => option.getAttribute('value')))
+    .toEqual(['', 'legacy:50', 'current:M1']));
+  expect(selector).toHaveValue('legacy:50');
+  expect(screen.getByText('0 of 3 sections complete')).toBeVisible();
+  expect(screen.getAllByRole('button', { name: /^Open .* section:/ }).map(button => button.getAttribute('aria-label')))
+    .toEqual(titles.map(title => `Open ${title}: ${title}`));
+  fireEvent.change(selector, { target: { value: 'current:M1' } });
+  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Filter by module' })).toHaveValue('current:M1'));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Filter by module' }), { target: { value: 'legacy:50' } });
+  expect(await screen.findByText('0 of 3 sections complete')).toBeVisible();
+  expect(urls().some(url => url.includes('plan=1'))).toBe(false);
 });
 function route(path = '/learner/my-learning/commercial/7') {
   return render(<StrictMode><MemoryRouter initialEntries={[path]}><Routes>

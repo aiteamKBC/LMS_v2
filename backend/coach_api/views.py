@@ -54,6 +54,11 @@ from coach_api.cache.learners import (
 )
 from coach_api.models import CoachAbsenceReport, CoachAttendanceSourceAdjustment, CoachCalendarEvent, CoachCalendarSequence, CoachManualAttendance, ImportedReviewInstance
 from coach_api.review_attendance_policy import is_review_event
+from coach_api.withdrawn_visibility import (
+    is_withdrawn_programme_status,
+    visible_coach_events,
+    visible_coach_profiles,
+)
 from coach_api import imported_booking_state
 from coach_api.migrated_reviews import (
     EDITABLE_STATUSES as MIGRATED_EDITABLE_STATUSES,
@@ -2258,7 +2263,7 @@ def fetch_case_file_shell(owner_email: str, learner_id: int):
         )
         .first()
     )
-    if profile is None:
+    if profile is None or is_withdrawn_programme_status(profile.programme_status):
         return None, None
     source = None
     if profile.enrolment_id:
@@ -11189,7 +11194,12 @@ def collect_generated_timetable(
     from curriculum_api.delivery_calendar import CalendarUnavailable
 
     active_rows = fetch_owner_active_learner_profiles(owner_email)
-    review_rows = fetch_caseload_timetable_profiles(owner_email)
+    all_review_rows = fetch_caseload_timetable_profiles(owner_email)
+    withdrawn_learner_ids = {
+        str(row.id) for row in all_review_rows
+        if is_withdrawn_programme_status(row.programme_status)
+    }
+    review_rows = visible_coach_profiles(all_review_rows)
     learner_profile_map = build_learner_profile_map(review_rows)
     staff_owner_name = coach_staff_display_name(owner_email)
     owner_name = staff_owner_name or next(
@@ -11253,7 +11263,21 @@ def collect_generated_timetable(
     aptem_events = [event for event in generated_events if event.get("reviewSource") == "aptem"]
     aptem_record_map, aptem_overlay_map = load_imported_links(aptem_events)
     generated_keys.update(record.event_key for record in aptem_record_map.values() if record)
-    saved_records = fetch_standalone_event_records(owner_email)
+    all_saved_records = fetch_standalone_event_records(owner_email)
+    # An older booking can still belong to this coach after the learner was
+    # reassigned. Check those profiles too before projecting any saved row.
+    uncached_learner_ids = {record.learner_id for record in all_saved_records} - {
+        row.id for row in all_review_rows
+    }
+    if uncached_learner_ids:
+        withdrawn_learner_ids.update(
+            str(profile_id) for profile_id, status in LearnerProfile.objects.filter(
+                pk__in=uncached_learner_ids,
+            ).values_list("id", "programme_status")
+            if is_withdrawn_programme_status(status)
+        )
+    saved_records = [record for record in all_saved_records
+                     if str(record.learner_id) not in withdrawn_learner_ids]
     persisted_standalone_records = standalone_review_records(
         saved_records, review_rows, aptem_profile_ids, linked_keys=generated_keys)
     curriculum_events = [event for event in generated_events if event.get("reviewSource") == "curriculum"]
@@ -11332,6 +11356,10 @@ def collect_generated_timetable(
             events.append(booking_only_projection(build_catchup_calendar_event(
                 record, owner_name=owner_name, learner=profile,
                 review_type_fields=booking_review_types, review_titles=booking_review_titles), record))
+
+    events = visible_coach_events(events, withdrawn_learner_ids)
+    scheduler_catchups = visible_coach_events(scheduler_catchups, withdrawn_learner_ids)
+    source_counts["liveSessionRows"] = len(visible_coach_events(live_session_events, withdrawn_learner_ids))
 
     if start_date or end_date:
         filtered_events = []
@@ -13305,7 +13333,7 @@ def coach_imported_review_history(request):
     """Imported Aptem reviews and their sections for this coach's caseload."""
     owner_email = authenticated_coach_email(request)
     try:
-        rows = fetch_caseload_dashboard_profiles(owner_email)
+        rows = visible_coach_profiles(fetch_caseload_dashboard_profiles(owner_email))
         history = dashboard_review_history(rows, absent_only=request.GET.get("visibility") == "absent")
     except Exception:
         logger.exception("coach_imported_review_history_failed coach_account_id=%s", owner_email)
@@ -14441,7 +14469,9 @@ def coach_caseload(request):
             requested_owner = normalize_email(owner_email)
             queryset = LearnerProfile.objects.annotate(coach_email_key=Lower(Trim("coach_email"))).filter(
                 coach_email_key=requested_owner,
-            ).exclude(full_name__regex=r"^\s*$")
+            ).exclude(full_name__regex=r"^\s*$").exclude(
+                programme_status__iregex=r"^[^a-zA-Z0-9]*withdrawn[^a-zA-Z0-9]*$",
+            )
             option_queryset = queryset
             # Programme/cohort/group names are LearnerProfile properties, not
             # columns: read them once from the profiles' own placement ids and
@@ -14478,13 +14508,13 @@ def coach_caseload(request):
                 "employer": [],
             }
         elif summary_only:
-            rows = fetch_caseload_dashboard_profiles(owner_email)
+            rows = visible_coach_profiles(fetch_caseload_dashboard_profiles(owner_email))
             learners = [
                 apply_otjh_to_date_metrics(serialize_caseload_dashboard_learner(row))
                 for row in rows
             ]
         else:
-            rows = fetch_caseload_learner_profiles(owner_email)
+            rows = visible_coach_profiles(fetch_caseload_learner_profiles(owner_email))
             learners = [
                 serialize_caseload_learner(row, refresh_live_snapshots=refresh_live_snapshots)
                 for row in rows

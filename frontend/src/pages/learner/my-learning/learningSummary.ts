@@ -117,7 +117,7 @@ export function subjectsFrom(data: LearningSummaryActivity | null, real: Learnin
       previousLearning: approved[key] === item.previousLearning?.courseRef ? item.previousLearning : undefined, title: item.component,
       quizAttempts: item.isQuiz && item.quizMeta ? quizAttemptsFor(item, real?.quizAttempts) : undefined };
     const id = item.componentId || `quiz:${item.quizMeta?.quizId ?? `${item.week}:${index}`}`;
-    const isComplete = isComponentComplete(component, completed);
+    const isComplete = item.sourceCompleted === true || isComponentComplete(component, completed);
     const scores = (component.quizAttempts || []).map((attempt) => attempt.grade * 100).filter(Number.isFinite);
     const bestScorePercent = scores.length ? Math.max(...scores) : null;
     if (!subject.activities.some((entry) => entry.id === id)) subject.activities.push({

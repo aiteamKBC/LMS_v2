@@ -408,6 +408,7 @@ INSTALLED_APPS = [
     'progress_reviews_api',
     'knowledge_base',
     'mobile_comms',
+    'studio_community',
     'integrations',
     # One shared projection table, one transactional outbox and one short-lived
     # performance-sample table for aggregate screens across every workspace.

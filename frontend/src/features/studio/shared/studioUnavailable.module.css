@@ -17,8 +17,8 @@
   display: grid;
   place-items: center;
   border-radius: 1.2rem;
-  color: var(--studio-accent-ink);
-  background: var(--studio-accent-surface);
+  color: var(--studio-blue-ink);
+  background: var(--studio-blue-surface);
 }
 
 .icon svg { width: 2rem; }

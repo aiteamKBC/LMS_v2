@@ -36,6 +36,26 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+it('uses reference presentation with the canonical answers, confirmation and server result', async () => {
+  mocks.quiz.mockResolvedValue({ ...quiz, passingGrade: 70, quizPolicy: { attemptsUsed: 0, attemptLimit: 3, bestGrade: null } });
+  mocks.submit.mockResolvedValue({ ...result, grade: .2, achievedScore: 2, totalScore: 10,
+    attempt: { ...result.attempt, grade: .2, passed: false, achievedScore: 2, totalScore: 10 } });
+  const phase = vi.fn();
+  render(<MemoryRouter><StudioQuizRoom kind="commercial" learnerId="42" componentId="QUIZ" quizId={17} title="Canonical quiz" navigation={navigation} presentation="reference" onPhaseChange={phase} /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Start Quiz' }));
+  expect(screen.getByText('Choose a channel')).toBeVisible();
+  fireEvent.click(screen.getByText('Organic'));
+  fireEvent.click(screen.getByRole('button', { name: 'Finish Quiz' }));
+  expect(mocks.submit).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole('button', { name: /Finish without reflection/i }));
+  expect(await screen.findByText('Not Passed', { exact: true })).toBeVisible();
+  expect(screen.getByRole('img', { name: '20%' })).toBeVisible();
+  expect(mocks.submit).toHaveBeenCalledOnce();
+  expect(mocks.submit).toHaveBeenCalledWith(17, 'commercial', '42', expect.objectContaining({ componentId: 'QUIZ', answers: { '1': 10 } }));
+  expect(phase).toHaveBeenLastCalledWith('results');
+  expect(screen.queryByText('View saved reflection')).toBeNull();
+});
+
 it.each(['commercial', 'apprenticeship'] as const)('keeps %s canonical quiz identity, timing, confirmation and one submission', async kind => {
   view(kind);
   const start = await screen.findByRole('button', { name: 'Start Quiz' });

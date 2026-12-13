@@ -49,8 +49,9 @@
 }
 
 .logo img {
-  width: 9rem;
-  height: 3.6rem;
+  width: 100%;
+  max-width: 13rem;
+  height: auto;
   object-fit: contain;
   object-position: left center;
 }
@@ -101,14 +102,14 @@
 }
 
 .navigationFrame .navigationLinkActive {
-  color: var(--studio-accent-ink);
-  border-color: var(--studio-border-strong);
-  background: var(--studio-accent-surface);
-  box-shadow: inset 3px 0 var(--studio-accent-strong);
+  color: var(--studio-blue-ink);
+  border-color: var(--studio-blue-border);
+  background: var(--studio-blue-surface);
+  box-shadow: inset 3px 0 var(--studio-blue-ink);
 }
 
-.navigationFrame .navigationLinkActive:hover { border-color: var(--studio-border-strong); background: var(--studio-accent-surface); }
-.shell .navigationFrame :is(a, button):focus-visible { outline-color: var(--studio-accent-strong); }
+.navigationFrame .navigationLinkActive:hover { border-color: var(--studio-blue-border); background: var(--studio-blue-surface); }
+.shell .navigationFrame :is(a, button):focus-visible { outline-color: var(--studio-focus); }
 
 .switchButton {
   margin-top: auto;
@@ -154,8 +155,8 @@
 .account { position: relative; flex: none; }
 
 /* White tiles distinguish the reminder and learning-record shortcuts. */
-.account > a { background-color: #ffffff; }
-.account > a:hover { background-color: var(--studio-accent-surface); }
+.account > a { background-color: var(--studio-input-surface); }
+.account > a:hover { background-color: var(--studio-blue-surface); }
 
 .accountButton {
   min-height: 2.85rem;
@@ -180,9 +181,9 @@
   display: grid;
   place-items: center;
   border-radius: 50%;
-  color: var(--studio-accent-ink);
+  color: var(--studio-terracotta-ink);
   font-size: 0.72rem;
-  background: var(--studio-accent-surface);
+  background: var(--studio-terracotta-surface);
 }
 
 .accountMenu {
@@ -233,7 +234,7 @@
 }
 
 .accountMenu a:hover,
-.accountMenu button:hover { background: var(--studio-accent-surface); }
+.accountMenu button:hover { background: var(--studio-blue-surface); }
 .accountMenu svg { width: 1.1rem; }
 
 .main {
@@ -253,7 +254,6 @@
 
 @media (max-width: 1050px) {
   .shell { --studio-sidebar-width: 13.5rem; }
-  .logo img { width: 8rem; }
   .navigationLink,
   .switchButton { font-size: 0.84rem; }
 }
@@ -320,8 +320,8 @@
     border-bottom: 1px solid var(--studio-border);
   }
   .mobileDrawerHeader img {
-    width: 8rem;
-    height: 3rem;
+    width: min(13rem, calc(100% - 3.5rem));
+    height: auto;
     object-fit: contain;
   }
 }
@@ -330,4 +330,12 @@
   .mobileBrand img { width: 5.9rem; }
   .header { gap: 0.5rem; }
   .accountButton { padding-right: 0.4rem; }
+}
+
+/* Keep the labelled coaching action and existing shortcuts usable on phones. */
+@media (max-width: 600px) {
+  .header { flex-wrap: wrap; }
+  .account { width: 100%; justify-content: space-between; }
+  .accountButton { flex-shrink: 0; padding: 0.35rem; }
+  .accountButton > svg { display: none; }
 }

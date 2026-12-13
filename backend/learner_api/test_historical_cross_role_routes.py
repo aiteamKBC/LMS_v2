@@ -24,6 +24,7 @@ class HistoricalCrossRoleRouteTests(SimpleTestCase):
         self.person, self.enrolment = profile(), source()
         self.person.full_name = "Alex Example"
         self.records = []
+        self.overlays = []
 
         def replace(target, **kwargs):
             return self.stack.enter_context(patch(target, **kwargs))
@@ -46,6 +47,10 @@ class HistoricalCrossRoleRouteTests(SimpleTestCase):
         replace("learner_api.calendar.assigned_curriculum_module_ids", return_value=[])
         replace("learner_api.calendar.booking_calendar_payload", return_value={"timezone": "Europe/London"})
         replace("learner_api.calendar._annotate_linked_catchups")
+        # The synthetic historical email belongs to no other canonical or
+        # source identity; keep the collision guard executing its lookups.
+        replace("learner_api.calendar.LearnerProfile.objects.filter").return_value.exists.return_value = False
+        model.all_learners.filter.return_value.exists.return_value = False
         replace("coach_api.meeting_outcomes.annotate_meeting_outcomes")
         replace("coach_api.live_session_outcomes.annotate_live_session_outcomes")
 
@@ -57,13 +62,23 @@ class HistoricalCrossRoleRouteTests(SimpleTestCase):
         replace("coach_api.views.fetch_aptem_review_events",
                 side_effect=lambda *a, **k: ([base_event(self.row)], None))
         replace("coach_api.views.fetch_caseload_dashboard_profiles", return_value=[self.person])
+        replace("coach_api.views.fetch_caseload_timetable_profiles", return_value=[self.person])
         replace("coach_api.views.resolve_effective_aptem_ids", return_value=({21: 6301}, set()))
         replace("coach_api.views.get_learner_db_alias", return_value="default")
         db = replace("coach_api.views.connections")
         self.cursor = db["default"].cursor.return_value.__enter__.return_value
         self.overlay_query = replace("coach_api.models.ImportedReviewInstance.objects.filter")
         self.overlay_query.return_value.first.return_value = None
-        self.overlay_query.return_value.filter.return_value = []
+        projected = self.overlay_query.return_value.filter.return_value
+        projected.annotate.return_value = projected
+        projected.defer.return_value = projected
+        projected.only.return_value = projected
+        projected.__iter__.side_effect = lambda: iter(self.overlays)
+        replace("coach_api.models.MigratedReviewRevision.objects.filter").return_value.filter.return_value.values_list.return_value.distinct.return_value = []
+        mappings = replace("coach_api.reconciliation_schema.CompatibleReconciliationQuerySet.filter").return_value
+        mappings.first.return_value = None
+        mappings.select_related.return_value.first.return_value = None
+        mappings.select_related.return_value.__iter__.return_value = iter(())
 
         # Reads must not reach any workflow, current metric or Native fallback.
         for target in (
@@ -96,6 +111,10 @@ class HistoricalCrossRoleRouteTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         history = json.loads(response.content)["reviews"]
         self.assertEqual(len(history), 1)
+        # History exposes navigation metadata in addition to the shared
+        # historical DTO. A source-only review has no LMS event key.
+        self.assertIsNone(history[0]['lmsEventKey'])
+        history[0] = {key: value for key, value in history[0].items() if key != 'lmsEventKey'}
         request = self.factory.get("/coach_api/coach/reviews/" + event["eventKey"])
         request.coach_email = self.person.coach_email
         # Owner context replaces only the auth wrapper; the actual endpoint,
@@ -200,7 +219,8 @@ class HistoricalCrossRoleRouteTests(SimpleTestCase):
                                 answers={"local-note": "Local saved answer"})
                 record = booking(key, event_type="mcr" if family == "Monthly Coaching Meeting" else "progress-review")
                 self.records = [record]
-                self.overlay_query.return_value.filter.return_value = [local]
+                local._has_lms_form = bool(local.template_snapshot.get('sections'))
+                self.overlays = [local]
                 before = deepcopy((self.row, self.sections, local.answers, local.template_snapshot))
                 response = self.main_response()
                 self.assertEqual(response.status_code, 200)

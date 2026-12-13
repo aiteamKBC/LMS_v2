@@ -1,3 +1,4 @@
+import { StudioRequiredBadge } from '../shared/StudioRequiredBadge';
 import { StudioActivityNavigation, StudioAdjacentActivities } from '../shared/StudioActivityNavigation';
 import { partitionHomeResources, weeklyCompanionResources } from '../home/weeklyResources';
 import { StudioWeeklyResources } from '../shared/StudioWeeklyResources';
@@ -85,8 +86,8 @@ export default function StudioActivityPage() {
   const pointHref = teachingGroup?.point ? studioPointHref(week, teachingGroup.point.id) : studioWeekHref(week);
   const navigation = {
     weekHref: studioWeekHref(week), pointHref, pointLabel: pointTitle ?? 'Ungrouped activities', eyebrow: '', completionHref: activityHref,
-    previous: previous ? { href: studioActivityStudioHref(week, previous.id, teachingGroup?.point?.id), title: previous.title } : undefined,
-    next: next ? { href: studioActivityStudioHref(week, next.id, teachingGroup?.point?.id), title: next.title } : undefined,
+    previous: previous ? { href: studioActivityStudioHref(week, previous.id, teachingGroup?.point?.id), title: previous.title, expectedHours: previous.expectedHours } : undefined,
+    next: next ? { href: studioActivityStudioHref(week, next.id, teachingGroup?.point?.id), title: next.title, expectedHours: next.expectedHours } : undefined,
   };
 
   const contentKind = componentContentKind(activity.type);
@@ -121,6 +122,7 @@ export default function StudioActivityPage() {
         <div>
           <p>{studioActivityType(activity.type, activity.isQuiz)}</p>
           <h1 id="studio-activity-title">{activity.title}</h1>
+          <StudioRequiredBadge hours={activity.expectedHours} />
           <span>{week.title}{pointTitle ? ` · ${pointTitle}` : ''}</span>
         </div>
         <span className={styles.status} data-status={activity.status}>

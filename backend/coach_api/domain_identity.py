@@ -100,6 +100,12 @@ class IdentityQuerySet(AuditedQuerySet):
             kwargs['owner_coach_id'] = resolved
         if set(kwargs) & set(ATTRIBUTES):
             raise ValueError('Display identity is derived from the canonical profile.')
+        if not self.model.owner_handover_supported and {'owner_coach', 'owner_coach_id'} & kwargs.keys():
+            owner = kwargs.get('owner_coach_id', getattr(kwargs.get('owner_coach'), 'pk', None))
+            if owner is None or hasattr(owner, 'resolve_expression') or self.exclude(owner_coach_id=owner).exists():
+                raise ValueError('The canonical coach owner cannot be changed.')
+            # Keep the owner predicate in the write as well as the precheck.
+            return super(IdentityQuerySet, self.filter(owner_coach_id=owner)).update(**kwargs)
         return super().update(**kwargs)
 
     def bulk_create(self, objs, **kwargs):
@@ -116,6 +122,7 @@ class IdentityManager(models.Manager.from_queryset(IdentityQuerySet)):
 
 
 class CoachOwned(models.Model):
+    owner_handover_supported = False
     owner_coach = models.ForeignKey('learner_api.PlacementCoach', db_column='coach_id',
         on_delete=models.PROTECT, related_name='+', db_index=False)
     owner_email = IdentityText()
@@ -123,6 +130,13 @@ class CoachOwned(models.Model):
 
     class Meta:
         abstract = True
+
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        instance = super().from_db(db, field_names, values)
+        if 'owner_coach_id' in field_names:
+            instance._original_owner_coach_id = instance.owner_coach_id
+        return instance
 
     def prepare_identity(self, using):
         pending_email = self.__dict__.get('_pending_owner_email')
@@ -146,6 +160,12 @@ class CoachOwned(models.Model):
         from django.db import router
         using = kwargs.get('using') or self._state.db or router.db_for_write(type(self), instance=self)
         self.prepare_identity(using)
+        if not self._state.adding and not self.owner_handover_supported:
+            original = getattr(self, '_original_owner_coach_id', None)
+            if original is None:
+                original = type(self).objects.using(using).values_list('owner_coach_id', flat=True).get(pk=self.pk)
+            if str(self.owner_coach_id) != str(original):
+                raise ValueError('The canonical coach owner cannot be changed.')
         if kwargs.get('update_fields') is not None:
             fields = set(kwargs['update_fields'])
             if 'owner_email' in fields:
@@ -153,4 +173,6 @@ class CoachOwned(models.Model):
             if 'enrolment_id' in fields:
                 fields.add('learner_profile_id')
             kwargs['update_fields'] = fields - set(ATTRIBUTES)
-        return super().save(*args, **kwargs)
+        result = super().save(*args, **kwargs)
+        self._original_owner_coach_id = self.owner_coach_id
+        return result
