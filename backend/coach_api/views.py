@@ -61,8 +61,9 @@ from coach_api import imported_booking_state
 from coach_api.migrated_reviews import (
     EDITABLE_STATUSES as MIGRATED_EDITABLE_STATUSES,
     booking_event_type as migrated_booking_event_type,
+    bookable_source_status,
     has_lms_completion_history,
-    initial_local_status, programme_key as migrated_programme_key,
+    programme_key as migrated_programme_key,
     render_sections as render_migrated_sections,
     review_family as migrated_review_family,
     source_is_completed as migrated_source_is_completed,
@@ -16398,15 +16399,13 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
             "historicalReview": review,
         }
     family = migrated_review_family(review.get("type"))
-    psp_initial_status = (clean_text(review.get("status")) if family == "PSP"
-                          and review.get("status") in MIGRATED_EDITABLE_STATUSES else None)
     local_programme_key = migrated_programme_key(
         getattr(learner, "programme_id", None), getattr(learner, "programme", None),
     )
     eligible_for_template = bool(
         review.get("modernVisibility") != ABSENT
         and not saved_instance and not historical_completed and (not form_available or family == "PSP")
-        and family and (initial_local_status(review.get("status")) or psp_initial_status)
+        and family and bookable_source_status(review.get("status")) and not source_completed
     )
     approved_template = None
     if eligible_for_template:
@@ -16682,24 +16681,30 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
             "conflict": booking_conflict or bool(calendar and not association_valid),
             "canReschedule": bool(
                 review.get("modernVisibility") != ABSENT
+                and bookable_source_status(review.get("status"))
                 and association_valid and not booking_conflict and not preview_only
                 and migrated_form and booking_template
                 and snapshot_assignment_valid(saved_instance, family, local_programme_key)
-                and can_reschedule(saved_instance, calendar, family=family)
+                and can_reschedule(saved_instance, calendar, family=family,
+                                   source_status=review.get("status"))
             ),
             "canAttach": bool(
-                booked and migrated_form and saved_instance and booking_template
+                booked and bookable_source_status(review.get("status"))
+                and migrated_form and saved_instance and booking_template
                 and snapshot_assignment_valid(saved_instance, family, local_programme_key)
-                and saved_instance.status == ImportedReviewInstance.STATUS_NOT_SCHEDULED
+                and (saved_instance.status == ImportedReviewInstance.STATUS_NOT_SCHEDULED
+                     or (saved_instance.status == ImportedReviewInstance.STATUS_IN_PROGRESS
+                         and calendar.event_key != canonical_event_key))
                 and not preview_only
             ),
             "canBook": bool(
-                review.get("modernVisibility") != ABSENT
+                review.get("modernVisibility") != ABSENT and bookable_source_status(review.get("status"))
                 and migrated_form and saved_instance and booking_template
                 and snapshot_assignment_valid(saved_instance, family, local_programme_key)
                 and saved_instance.status in {
                     ImportedReviewInstance.STATUS_NOT_SCHEDULED,
                     ImportedReviewInstance.STATUS_SCHEDULED,
+                    ImportedReviewInstance.STATUS_IN_PROGRESS,
                 } and not booked and not preview_only and not booking_conflict and (not calendar or association_valid)
             ),
             "eventKey": calendar.event_key if association_valid else None,
@@ -16872,10 +16877,10 @@ def coach_review_instance_adopt_booking(request, instance_id):
 
     def source_allows_adoption(review):
         source_status = str(review.get("sourceStatus") or "").strip().casefold().replace(" ", "-")
-        # An initialized MCM can have saved work and a confirmed LMS meeting
-        # after Aptem advances to In Progress. Reuse that meeting; the stricter
-        # source gates for initialization and new bookings remain unchanged.
-        return bool(initial_local_status(source_status) or (family == "MCM" and source_status == "in-progress"))
+        # Keep a verified existing meeting when an active imported review has
+        # progressed in Aptem; adoption never creates another appointment.
+        return bool(bookable_source_status(source_status)
+                    and not migrated_source_is_completed(review.get("historicalReview") or {}))
 
     if (family not in {"MCM", "PR", "PR_SKILLS_RADAR"}
             or not definition.get("migratedForm") or definition.get("readOnly")
@@ -16956,7 +16961,8 @@ def coach_review_instance_book(request, instance_id):
     if request.method == "PATCH":
         from .migrated_rescheduling import reschedule
         return reschedule(request, instance_id)
-    if not initial_local_status(definition.get("sourceStatus")):
+    if (not bookable_source_status(definition.get("sourceStatus"))
+            or migrated_source_is_completed(definition.get("historicalReview") or {})):
         return coach_error(request, code="BOOKING_CONFLICT", message="Historical or unsupported Aptem reviews cannot be booked.", status=409)
     if not definition.get("migratedForm") or definition.get("readOnly"):
         return coach_error(request, code="NO_APPROVED_TEMPLATE", message="An approved migrated form is required before booking.", status=409)
@@ -16964,11 +16970,11 @@ def coach_review_instance_book(request, instance_id):
     family = migrated_review_family((definition.get("historicalReview") or {}).get("type"))
     # A Global snapshot has no programme assignment. Programme snapshots still
     # require their exact key through snapshot_assignment_valid below.
-    if (not overlay or not family or not initial_local_status(definition.get("sourceStatus"))
+    if (not overlay or not family or not bookable_source_status(definition.get("sourceStatus"))
         or not snapshot_assignment_valid(overlay, family, definition.get("migratedProgrammeKey"))):
         return coach_error(request, code="NO_APPROVED_TEMPLATE", message="An approved migrated form is required before booking.", status=409)
-    if overlay.status not in {ImportedReviewInstance.STATUS_NOT_SCHEDULED, ImportedReviewInstance.STATUS_SCHEDULED}:
-        return coach_error(request, code="BOOKING_CONFLICT", message="Only an unstarted migrated review can be booked.", status=409)
+    if overlay.status not in MIGRATED_EDITABLE_STATUSES:
+        return coach_error(request, code="BOOKING_CONFLICT", message="Only an active migrated review can be booked.", status=409)
     if definition.get("booking", {}).get("conflict"):
         return coach_error(request, code="BOOKING_CONFLICT", message="This imported review has an inconsistent calendar link.", status=409)
     try:
@@ -17095,9 +17101,9 @@ def coach_review_instance_book(request, instance_id):
         return coach_error(request, code="GRAPH_CREATE_FAILED", message="The Teams meeting could not be confirmed. The booking is safe to retry with the same details.", status=502)
     with transaction.atomic():
         saved = _owned_migrated_overlay(owner_email, definition, lock=True)
-        if not saved or saved.status not in {ImportedReviewInstance.STATUS_NOT_SCHEDULED, ImportedReviewInstance.STATUS_SCHEDULED}:
+        if not saved or saved.status not in MIGRATED_EDITABLE_STATUSES:
             return coach_error(request, code="BOOKING_CONFLICT", message="The review changed during booking. Reload it.", status=409)
-        if saved.status != ImportedReviewInstance.STATUS_SCHEDULED:
+        if saved.status == ImportedReviewInstance.STATUS_NOT_SCHEDULED:
             saved.status = ImportedReviewInstance.STATUS_SCHEDULED
             saved.save(update_fields=["status", "updated_at"])
     return JsonResponse(_imported_review_definition(owner_email, instance_id))
