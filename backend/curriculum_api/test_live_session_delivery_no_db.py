@@ -106,6 +106,14 @@ class CalendarIdentityTests(unittest.TestCase):
         self.assertEqual(by_id['O1']['week']['title'], 'Scope Definition and WBS')
         self.assertEqual(by_id['O2']['week']['title'], 'Next topic')
 
+    def test_moving_one_component_keeps_its_own_lesson_title(self):
+        self.cards[1]['title'] = 'Live Teams Session Scope Definition and WBS'
+        self.cards[1]['week_id'] = self.weeks[2]['id']
+        booked = next(s for s in self.slots() if s['occurrence'].get('id') == 'O1')
+        self.assertEqual(booked['title'], 'Scope Definition and WBS')
+        self.assertEqual(booked['session']['date'], '2026-12-09')
+        self.assertEqual(booked['week']['title'], 'Next topic')
+
     def test_multiple_sessions_in_one_week_keep_distinct_occurrences(self):
         self.cards[2]['week_id'] = self.cards[1]['week_id']
         slots = [s for s in self.slots() if s['occurrence']]

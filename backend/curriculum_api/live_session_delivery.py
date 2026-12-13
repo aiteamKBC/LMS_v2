@@ -4,6 +4,7 @@ An authored position is not a Teams occurrence number. These helpers never
 move a booking, rewrite content, or infer a different meeting from a stale date.
 """
 import json
+import re
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -31,6 +32,14 @@ def settings_dict(value):
 def has_identity(settings):
     return any(settings.get(key) for key in (
         'teamsOccurrenceId', 'teamsLiveSessionId', 'extraTeamsLiveSessionId'))
+
+
+def lesson_title(card, week):
+    title = str((card or {}).get('title') or '').strip()
+    label = re.sub(r'^(?:Live\s+)?Teams\s+Session\b\s*[:\-\u2013\u2014]?\s*', '', title, flags=re.I).strip()
+    if label and not label.isdigit():
+        return label
+    return str((week or {}).get('title') or '').strip()
 
 
 def resolve_occurrence(settings, occurrences, module_id=None):
@@ -120,6 +129,7 @@ def authored_calendar_slots(module_id, weeks, components, series, occurrences, p
         slots.append({'session': {'sessionNumber': occurrence['session_number'], 'date': clock['sessionDate']},
                       'week': week, 'component': card, 'occurrence': occurrence,
                       'series': series_by_id[str(occurrence['live_session_id'])], 'clock': clock,
+                      'title': lesson_title(card, week),
                       'primary': str(occurrence['live_session_id']) == primary_id,
                       'warning': ('This Teams session is linked to multiple course weeks. Its lesson needs review.'
                                   if len(owner_weeks) > 1 else '')})
@@ -149,6 +159,7 @@ def authored_calendar_slots(module_id, weeks, components, series, occurrences, p
         slots.append({'session': {'sessionNumber': planned.get('sessionNumber') or 1, 'date': day},
                       'week': week_by_id.get(wid), 'component': card, 'occurrence': {}, 'series': {},
                       'clock': value, 'primary': False,
+                      'title': lesson_title(card, week_by_id.get(wid)),
                       'warning': ('This lesson\'s Teams link needs review. Its meeting has not been reassigned.'
                                   if has_identity(value) else '')})
     return slots

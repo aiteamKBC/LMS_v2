@@ -10583,7 +10583,7 @@ def collect_live_session_events(
         "type ilike %s AND module_catalogue_id = ANY(%s)", ["%live_session%", module_ids],
         ensure_tables=False,
         columns=[
-            "id", "type", "module_catalogue_id", "week_id", "live_sessions_link",
+            "id", "type", "title", "module_catalogue_id", "week_id", "live_sessions_link",
             "status", "deleted_at", "is_programme_deleted", "library_state", "live_session_settings",
         ],
     )):
@@ -10680,7 +10680,7 @@ def collect_live_session_events(
                 event = build_live_session_calendar_event(
                     row, slot['session'], programme=programme, cohort=cohort['name'], group=group['name'],
                     owner_email=owner_email or clean_text(slot['series'].get('organizer_email')),
-                    owner_name=owner_name, week_title=clean_text(week.get('title')) if week else None,
+                    owner_name=owner_name, week_title=slot['title'] or None,
                     tracked_series=slot['series'], tracked_occurrence=slot['occurrence'],
                     component_meeting_link=clean_text(card.get('live_sessions_link')),
                 )
