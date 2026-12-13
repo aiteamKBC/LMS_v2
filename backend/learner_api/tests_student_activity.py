@@ -101,7 +101,8 @@ class StudentActivityTests(SimpleTestCase):
                        'correct_answer': 'Secret', 'options': [{'option_body': 'A', 'is_correct': True}]}])
         with patch('learner_api.student_activity_data._dict_rows', return_value=[row]):
             result = read_student_material(cursor, 4176, 1, 10)
-        self.assertEqual(cursor.execute.call_args.args[1], [4176, 1, 10])
+        self.assertEqual(cursor.execute.call_args.args[1], [10, 4176, 1, 'material:10'])
+        self.assertIn('membership.learner_id=l.id', cursor.execute.call_args.args[0])
         self.assertEqual(result['questions'], [{'text': 'Question', 'options': ['A']}])
         with patch('learner_api.student_activity_data._dict_rows', return_value=[]):
             self.assertIsNone(read_student_material(cursor, 4176, 2, 10))
@@ -171,7 +172,7 @@ class StudentActivityTests(SimpleTestCase):
 
     def test_audit_hours_match_the_learner_search_sources(self):
         cursor = MagicMock()
-        cursor.fetchone.return_value = (867, 1171.3406)
+        cursor.fetchall.return_value = [(92, 867, 1171.3406)]
 
         totals = read_audit_hour_totals(cursor, 92)
 
@@ -179,7 +180,7 @@ class StudentActivityTests(SimpleTestCase):
             'audit_tp_planned': 867.0,
             'audit_lms_actual': 1171.34,
         })
-        self.assertEqual(cursor.execute.call_args.args[1], [92])
+        self.assertEqual(cursor.execute.call_args.args[1], [[92]])
 
     def test_shared_activity_uses_available_hours_even_if_first_placement_is_unmapped(self):
         missing = {"source_activity_id": 10, "group_id": 1, "completed": False,
@@ -258,19 +259,29 @@ class StudentActivityTests(SimpleTestCase):
     @patch("login.permissions._auth_gate_enabled", return_value=True)
     @patch("login.permissions.authenticate_request")
     def test_identity_resolved_from_enrolment_ignores_query_filters(self, authenticate, _gate):
+        from . import canonical_learning
+
         authenticate.return_value = SimpleNamespace(role="learner", subject_id=132)
         model = MagicMock()
         model.all_learners.only.return_value.get.return_value = SimpleNamespace(aptem_id="4176")
-        expected = {"learner_name": "Anna Rundell", **summarize_activities([])}
+        owner = {'id': 623, 'enrolment_id': 132, 'aptem_id': 4176,
+                 'name': 'Anna Rundell', 'programme_planned_hours': 867}
         with patch("learner_api.student_activity.SOURCE_MODELS", {"commercial": model}), \
-             patch("learner_api.student_activity._connection") as connection, \
-             patch("learner_api.student_activity.read_student_activity", return_value=expected) as reader:
+             patch.object(canonical_learning, 'profile', return_value=owner) as reader, \
+             patch.object(canonical_learning, 'owned_source_courses', return_value=[]) as memberships, \
+             patch.object(canonical_learning, 'entries_for', return_value=[]), \
+             patch.object(canonical_learning, 'targets_for', return_value={}), \
+             patch('learner_api.course_catalogue_display.read_export_placements', return_value={}), \
+             patch('coach_api.migrated_otjh.planned_hours_bulk', return_value={}), \
+             patch('learner_api.replacement_hours.read_replacement_hours', return_value={}), \
+             patch('learner_api.student_activity._mapped_subject_covers', return_value={}):
             request = self.factory.get("/?aptem_id=92&offset=999&category=attendance")
             response = student_activity(request, kind="commercial", pk=132)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(json.loads(response.content)["learner_name"], "Anna Rundell")
         model.all_learners.only.return_value.get.assert_called_once_with(pk=132)
-        reader.assert_called_once_with(connection.return_value.cursor.return_value.__enter__.return_value, 4176)
+        reader.assert_called_once_with(132)
+        memberships.assert_called_once_with(owner, course_ids=None, module_ids=None)
         self.assertEqual(request.GET["aptem_id"], "92")
 
     @patch("login.permissions._auth_gate_enabled", return_value=True)
@@ -279,25 +290,40 @@ class StudentActivityTests(SimpleTestCase):
         authenticate.return_value = SimpleNamespace(role='learner', subject_id=132)
         model = MagicMock()
         model.all_learners.only.return_value.get.return_value = SimpleNamespace(aptem_id='4176', email='')
-        item = dict(activity_id='la:1:10', source_activity_id=10, group_id=1, activity='Workshop',
-                    completed=False, hours_mapped=False, planned_hours_mapped=False, actual=0, planned=0,
-                    quiz_score=None, quiz_maximum_score=None, **activity_schedule('Workshop', '2026-05-14'))
-        payload = {'learner_name': 'Anna', **summarize_activities([item])}
-        saved = {'ready': True, 'covers': {}, 'history': [], 'progress': [{'group_id': 1, 'activity_id': 10, 'completed': True, 'best_percent': 90, 'attempt_count': 1}]}
+        from . import canonical_learning as canonical
+        owner = {'id': 623, 'enrolment_id': 132, 'aptem_id': 4176,
+                 'name': 'Synthetic learner', 'programme_planned_hours': 867}
+        courses = [{'id': 3, 'source_course_ref': '1', 'source_course_title': 'Workshop'}]
+        catalogue = [{'id': 5, 'source_course_id': 3, 'source_course_ref': '1',
+            'source_activity_id': 'material:10', 'source_activity_kind': 'material',
+            'source_activity_title': 'Workshop', 'source_activity_type': 'reading',
+            'source_course_title': 'Workshop', 'source_payload': {}}]
+        records = [{'id': 20, 'accepted': True, 'completed': True,
+            'actual_seconds': 3600, 'ksbs': [], 'achieved_score': 90, 'total_score': 100,
+            'reporting_started_at': '2026-05-14T09:00:00Z',
+            'sources': [{'source_system': 'old_lms', 'source_course_ref': '1',
+                         'source_activity_id': 'material:10'}]}]
         with patch('learner_api.student_activity.SOURCE_MODELS', {'commercial': model}), \
-             patch('learner_api.student_activity._connection'), \
-             patch('learner_api.student_activity.read_student_activity', return_value=payload), \
-             patch('learner_api.student_activity.subject_store.state', return_value=saved):
+             patch.object(canonical, 'profile', return_value=owner), \
+             patch.object(canonical, 'owned_source_courses', return_value=courses), \
+             patch.object(canonical, 'query', return_value=catalogue), \
+             patch.object(canonical, 'entries_for', return_value=records), \
+             patch.object(canonical, 'targets_for', return_value={'2026-05': 867}), \
+             patch('learner_api.course_catalogue_display.read_export_placements', return_value={}), \
+             patch('coach_api.migrated_otjh.planned_hours_bulk', return_value={}), \
+             patch('learner_api.replacement_hours.read_replacement_hours', return_value={}), \
+             patch('learner_api.student_activity._mapped_subject_covers', return_value={}):
             response = student_activity(self.factory.get('/'), kind='commercial', pk=132)
         self.assertEqual(response.status_code, 200)
         result = json.loads(response.content)
         self.assertEqual(result['activities'][0]['date'], '2026-05-14')
-        self.assertEqual(result['activities'][0]['best_score_percent'], 90)
+        self.assertEqual(result['activities'][0]['quiz_score'], 90)
+        self.assertEqual(result['activities'][0]['quiz_maximum_score'], 100)
         self.assertEqual(result['count'], 1)
         self.assertEqual(result['completed_count'], 1)
         self.assertEqual(result['audit_tp_planned'], 867.0)
-        self.assertEqual(result['audit_lms_actual'], 1171.34)
-        self.assertIsNone(result['recorded_otjh_total'])
+        self.assertEqual(result['audit_lms_actual'], 1)
+        self.assertEqual(result['recorded_otjh_total'], 1)
         self.assertEqual(result['direct_otjh_activities'], [])
 
     @patch("login.permissions._auth_gate_enabled", return_value=True)
@@ -307,11 +333,12 @@ class StudentActivityTests(SimpleTestCase):
         model = MagicMock()
         model.all_learners.only.return_value.get.return_value = SimpleNamespace(aptem_id="999999")
         with patch("learner_api.student_activity.SOURCE_MODELS", {"commercial": model}), \
-             patch("learner_api.student_activity._connection") as connection, \
-             patch("learner_api.student_activity.read_student_activity", return_value=None) as reader:
+             patch("learner_api.canonical_learning.profile", return_value=None), \
+             patch("learner_api.student_activity.read_student_activity") as legacy_reader:
             response = student_activity(self.factory.get("/"), kind="commercial", pk=900)
-        self.assertEqual(response.status_code, 404)
-        reader.assert_called_once_with(connection.return_value.cursor.return_value.__enter__.return_value, 999999)
+        self.assertEqual(response.status_code, 409)
+        self.assertIn('identity needs review', json.loads(response.content)['error'])
+        legacy_reader.assert_not_called()
 
     @patch("login.permissions._auth_gate_enabled", return_value=True)
     @patch("login.permissions.authenticate_request")
@@ -320,7 +347,7 @@ class StudentActivityTests(SimpleTestCase):
         model = MagicMock()
         model.all_learners.only.return_value.get.return_value = SimpleNamespace(aptem_id="4176")
         with patch("learner_api.student_activity.SOURCE_MODELS", {"commercial": model}), \
-             patch("learner_api.student_activity._connection", side_effect=DatabaseError("private connection details")):
+             patch("learner_api.canonical_learning.profile", side_effect=DatabaseError("private connection details")):
             response = student_activity(self.factory.get("/"), kind="commercial", pk=132)
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("private connection details", response.content.decode())
@@ -419,10 +446,14 @@ class SubjectBuilderCoverTests(SimpleTestCase):
     def test_builder_image_save_only_updates_artwork(self, authenticate):
         from curriculum_api.views import curriculum_module_detail
         authenticate.return_value = SimpleNamespace(role='staff')
-        image = 'data:image/png;base64,aGVsbG8='
-        with patch('curriculum_api.views.connection') as connection, \
-             patch('curriculum_api.views.invalidate_curriculum_cache') as invalidate, \
-             patch('curriculum_api.views.save_module_authoring_structure') as save_structure:
+        image = ('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwC'
+                 'AAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=')
+        stored_url = '/curriculum_api/curriculum/uploads/module-covers/MOD-1.png'
+        with patch('curriculum_api.catalogue.api.module_command_composition.connection') as connection, \
+             patch('curriculum_api.catalogue.api.module_command_composition.invalidate_curriculum_cache') as invalidate, \
+             patch('curriculum_api.catalogue.api.module_command_composition.stored_module_cover_image',
+                   side_effect=lambda _identifier, value: stored_url if value else '') as store, \
+             patch('curriculum_api.catalogue.api.module_command_composition.save_module_authoring_structure') as save_structure:
             cursor = connection.cursor.return_value.__enter__.return_value
             cursor.fetchone.return_value = ('MOD-1',)
             for cover in (image, ''):
@@ -430,10 +461,11 @@ class SubjectBuilderCoverTests(SimpleTestCase):
                 response = curriculum_module_detail(request, identifier='MOD-1')
                 self.assertEqual(response.status_code, 200)
                 sql, params = cursor.execute.call_args.args
-                self.assertEqual(params, [cover, 'MOD-1'])
+                self.assertEqual(params, [stored_url if cover else '', 'MOD-1'])
                 self.assertIn('cover_image_url=%s,updated_at=CURRENT_TIMESTAMP', sql)
                 self.assertNotIn('weeks', sql)
-                self.assertEqual(json.loads(response.content)['coverImage'], cover)
+                self.assertEqual(json.loads(response.content)['coverImage'], stored_url if cover else '')
+                store.assert_called_with('MOD-1', cover)
             self.assertEqual(cursor.execute.call_count, 2)
             self.assertEqual(invalidate.call_count, 2)
             save_structure.assert_not_called()
@@ -509,6 +541,8 @@ class SubjectBuilderCoverTests(SimpleTestCase):
             [],  # No verified historical replacement for this learner.
         ]
         with patch('learner_api.progress_transfer.cover_transfer_metadata', return_value={}), \
+             patch('learner_api.weekly_calendar.prepare_weekly_calendars',
+                   side_effect=lambda rows: list(rows)), \
              patch('learner_api.student_activity.connections') as connections, \
              patch('learner_api.student_activity._effective_current_subjects', return_value=[
                  {'id': 'MOD-1', 'title': 'Renamed subject'},

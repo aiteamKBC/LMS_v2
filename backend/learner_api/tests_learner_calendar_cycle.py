@@ -53,7 +53,8 @@ def _learner(**kwargs):
 def _record(event_type='mcr', learner_id=248, event_key='mcr:248:1:2026-09-02', idempotency_key=''):
     return SimpleNamespace(
         event_type=event_type,
-        learner_id=learner_id,
+        learner_profile_id=learner_id,
+        learner_id=learner_id,  # Compatibility property on the actual model.
         event_key=event_key,
         idempotency_key=idempotency_key,
         status='scheduled',
@@ -164,14 +165,18 @@ class GeneratedCycleTests(CurriculumCycleFixture, SimpleTestCase):
         for programme_id in ('PROG-1', None):
             with self.subTest(programme_id=programme_id):
                 self.programme.return_value = programme_id
-                events = _generated_cycle_events(learner, _mirror(), set())
+                events = _generated_cycle_events(learner, _mirror(coach_name='Test curriculum', coach_email='curriculum@example.com'), set())
+                if programme_id is None:
+                    self.assertEqual(events, [])
+                    continue
                 self.assertTrue(events)
                 self.assertTrue(all(event['coachName'] == 'Test curriculum' for event in events))
                 self.assertTrue(all(event['coachEmail'] == 'curriculum@example.com' for event in events))
 
     def test_explicitly_cleared_assignment_does_not_reuse_profile_coach(self):
         events = _generated_cycle_events(
-            _learner(case_owner='', coach_name='', coach_email=''), _mirror(), set(),
+            _learner(case_owner='Old assignment', coach_name='Old Coach', coach_email='old@example.invalid'),
+            _mirror(coach_name='', coach_email=''), set(),
         )
         self.assertTrue(events)
         self.assertTrue(all(event['coachName'] == event['coachEmail'] == '' for event in events))
@@ -333,7 +338,13 @@ class CalendarResponseTests(CurriculumCycleFixture, SimpleTestCase):
         queryset = Mock()
         queryset.order_by.return_value = records
         with patch.object(module, 'SOURCE_MODELS', {kind: Mock()}) as models, \
+                patch.object(module, 'alternative_recovery_events_for_learner', return_value=[]), \
+                patch.object(module, 'assigned_curriculum_module_ids',
+                             return_value=module_ids if module_ids is not None else ['MOD-1']), \
                 patch.object(module.CoachCalendarEvent.objects, 'filter', return_value=queryset), \
+                patch('coach_api.review_attendance_display.read_evidence',
+                      return_value=({record.event_key: record for record in records}, {}, {})), \
+                patch('coach_api.meeting_outcomes.learner_attended_event_keys', return_value=set()), \
                 patch('coach_api.views.collect_live_session_events', return_value=live_events or []) as collect_live, \
                 patch.object(module, 'learner_profile_for_source', return_value=mirror), \
                 patch.object(module.connections['enrolment'], 'cursor') as cursor, \
@@ -350,7 +361,11 @@ class CalendarResponseTests(CurriculumCycleFixture, SimpleTestCase):
 
         self.programme.return_value = None
         learner, mirror = _learner(), _mirror()
-        generated = _generated_cycle_events(learner, mirror, set())
+        self.assertEqual(_generated_cycle_events(learner, mirror, set()), [])
+        # Stored bookings survive even when there is no current curriculum cycle.
+        generated = [{'source': kind, 'eventKey': f'{kind}:248:1:2026-09-02',
+                      'sequence': 1, 'targetDate': '2026-09-02'}
+                     for kind in ('mcr', 'progress-review')]
         for kind in ('commercial', 'apprenticeship'):
             for event_type in ('mcr', 'progress-review'):
                 slot = next(event for event in generated if event['source'] == event_type)
@@ -361,6 +376,7 @@ class CalendarResponseTests(CurriculumCycleFixture, SimpleTestCase):
                         record.event_type = event_type
                         record.sequence = slot['sequence']
                         record.target_date = date.fromisoformat(slot['targetDate'])
+                        record.learner_profile_id = mirror.id
                         record.learner_id = mirror.id
                         record.learner_email = learner.email
                         record.status = status
@@ -389,7 +405,7 @@ class CalendarResponseTests(CurriculumCycleFixture, SimpleTestCase):
                                 self.assertEqual(event['syncState'], 'synced')
                                 self.assertIsNone(event['reviewTemplateId'])
                                 self.assertEqual(event['occurrenceNumber'], record.sequence)
-                                self.assertEqual(len(body['events']), len(generated))
+                                self.assertEqual(len(body['events']), 1)
                             graph.assert_not_called()
                         record.save.assert_not_called()
                         self.assertEqual(vars(record), original)
@@ -398,7 +414,7 @@ class CalendarResponseTests(CurriculumCycleFixture, SimpleTestCase):
         from .tests_booking_calendar import RescheduleEndpointTests
         record = RescheduleEndpointTests.scheduled_record()
         record.event_type = 'mcr'
-        record.learner_id = 248
+        record.learner_profile_id = 248
         record.learner_email = 'aya.khater@example.com'
         record.owner_name = 'Rewan Yasser'
         record.owner_email = 'rewan@example.com'
@@ -408,7 +424,7 @@ class CalendarResponseTests(CurriculumCycleFixture, SimpleTestCase):
                 record.status = status
                 staff.return_value.only.return_value.__getitem__.return_value = [
                     SimpleNamespace(email='curriculum@example.com')]
-                body, _ = self._call([record], _mirror(), module_ids=[], learner=learner)
+                body, _ = self._call([record], _mirror(coach_name='Test curriculum', coach_email='curriculum@example.com'), module_ids=[], learner=learner)
                 self.assertEqual(body['currentCoach'], {
                     'name': 'Test curriculum', 'email': 'curriculum@example.com',
                 })
@@ -419,9 +435,10 @@ class CalendarResponseTests(CurriculumCycleFixture, SimpleTestCase):
                 self.assertEqual(record.owner_name, 'Rewan Yasser')
 
     def test_empty_calendar_still_returns_current_assignment(self):
+        self.occurrences.return_value = []
         learner = _learner(email='', case_owner='Test curriculum', coach_name='Test curriculum',
                            coach_email='curriculum@example.com')
-        body, _ = self._call([], None, learner=learner)
+        body, _ = self._call([], _mirror(email='', coach_name='Test curriculum', coach_email='curriculum@example.com'), learner=learner)
         self.assertEqual(body['events'], [])
         self.assertEqual(body['currentCoach'], {
             'name': 'Test curriculum', 'email': 'curriculum@example.com',
@@ -435,6 +452,12 @@ class CalendarResponseTests(CurriculumCycleFixture, SimpleTestCase):
 
         self.assertTrue(dates)
         self.assertEqual(dates, sorted(dates))
+
+    def test_missing_profile_does_not_infer_current_coach_from_registration(self):
+        learner = _learner(email='', coach_name='Former coach', coach_email='former@example.invalid')
+        body, _ = self._call([], None, learner=learner)
+        self.assertEqual(body['events'], [])
+        self.assertEqual(body['currentCoach'], {'name': '', 'email': ''})
 
     def test_the_cycle_appears_even_with_nothing_booked(self):
         # The reported bug: an empty learner calendar beside a coach calendar
@@ -495,6 +518,14 @@ class CalendarResponseTests(CurriculumCycleFixture, SimpleTestCase):
 
 
 class AssignedModuleLiveSessionTests(SimpleTestCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch('curriculum_api.delivery_calendar.read_module_calendar_context',
+            side_effect=lambda rows: [{**row, 'weeks_number': 4,
+                'holidayCalendar': {'effectivePolicy': {'observePublicHolidays': False},
+                                    'effectiveHolidays': []}}
+                for row in rows]))
+
     def test_explicit_assignment_includes_other_group_and_excludes_unassigned_module(self):
         from coach_api import views
         rows = [
@@ -532,7 +563,7 @@ class AssignedModuleLiveSessionTests(SimpleTestCase):
             # Archived/library copies of an earlier week must not shift the
             # current week-to-occurrence mapping.
             {'id': 'W1-ARCHIVED', 'module_catalogue_id': 'MOD-1', 'week_number': 1,
-             'title': 'Old Week 1', 'deleted_at': '2026-09-01T00:00:00Z'},
+             'title': 'Old Week 1', 'status': 'Inactive'},
             *[
                 {'id': f'W{i}', 'module_catalogue_id': 'MOD-1', 'week_number': i,
                  'title': f'Week {i}'}
@@ -547,7 +578,7 @@ class AssignedModuleLiveSessionTests(SimpleTestCase):
         components.append({
             'type': 'live_session', 'module_catalogue_id': 'MOD-1', 'week_id': 'W3',
             'live_sessions_link': 'https://teams.microsoft.com/meet/old',
-            'deleted_at': '2026-09-01T00:00:00Z',
+            'status': 'Inactive',
         })
         series = [{'id': 'LIVE-1', 'module_catalogue_id': 'MOD-1', 'status': 'active'}]
         occurrences = [
@@ -583,7 +614,7 @@ class AssignedModuleLiveSessionTests(SimpleTestCase):
              patch.object(views, 'actual_group_identity', return_value={'name': 'Group', 'id': 'GROUP-1'}), \
              patch.object(views, 'fetch_cohort_selected_holidays', return_value=[]), \
              patch.object(views, 'delivery_days_per_week', return_value=1), \
-             patch.object(views, 'build_module_session_plan', return_value=plan), \
+             patch('curriculum_api.delivery_calendar.module_session_plan_for_count', return_value=plan), \
              patch.object(views, 'build_live_session_calendar_event', side_effect=lambda _row, session, **kwargs: {
                  'date': session['date'],
                  'sessionNumber': session['sessionNumber'],

@@ -121,7 +121,7 @@ class CataloguePerformanceTests(SimpleTestCase):
             self.assertEqual(calls[0].args[1],[9, 9, 9, 9, 9])
         self.assertEqual(query.call_count,2)
         sql,params=ledger_calls[0].args
-        self.assertEqual(params,[9])
+        self.assertEqual(params,[[9]])
         self.assertNotIn('learner_progress_ksbs',sql)
         self.assertNotIn('to_jsonb(s)',sql);self.assertNotIn('to_jsonb(h)',sql)
         self.assertNotIn("jsonb_build_object('id',s.id)",sql)

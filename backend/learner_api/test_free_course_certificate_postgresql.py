@@ -37,12 +37,28 @@ CREATE TABLE curriculum.free_programme_components (
  id text PRIMARY KEY,free_module_id text REFERENCES curriculum.free_course_weeks(id),
  type text,title text,description text,expected_otjh numeric,display_order integer,
  settings_json jsonb,deleted_at timestamptz);
+CREATE TABLE curriculum.quizzes (id bigint PRIMARY KEY);
+CREATE TABLE curriculum.quiz_free_component_links (
+ quiz_id bigint NOT NULL REFERENCES curriculum.quizzes(id),
+ component_id varchar(128) NOT NULL REFERENCES curriculum.free_programme_components(id),
+ created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,unlinked_at timestamptz,
+ PRIMARY KEY(quiz_id,component_id));
+CREATE UNIQUE INDEX quiz_free_component_active_uniq
+ ON curriculum.quiz_free_component_links(component_id) WHERE unlinked_at IS NULL;
+CREATE TABLE curriculum.historical_components (
+ id text PRIMARY KEY,title text,source_section_ref text,source_section_title text,
+ historical_only boolean,deleted_at timestamptz);
 CREATE TABLE "Learner".learners (
  id bigint PRIMARY KEY,enrolment_id bigint UNIQUE,learner_type text,
  lifecycle_status text,programme_status text,coach_name text,coach_email text);
 CREATE TABLE "Learner".learner_free_courses (
  id bigserial PRIMARY KEY,learner_id bigint REFERENCES "Learner".learners(id),
  free_course_ref text REFERENCES curriculum.free_courses(id),position integer);
+CREATE TABLE "Learner".learner_free_course_historical_activities (
+ assignment_id bigint REFERENCES "Learner".learner_free_courses(id),
+ historical_component_ref text REFERENCES curriculum.historical_components(id),
+ source_position integer,display_ordinal integer,
+ existing_free_component_ref text REFERENCES curriculum.free_programme_components(id));
 CREATE TABLE "Learner".learner_free_course_progress (
  id bigserial PRIMARY KEY,learner_id bigint REFERENCES "Learner".learners(id),
  free_course_ref text REFERENCES curriculum.free_courses(id),
@@ -55,7 +71,7 @@ CREATE TABLE "Learner".learner_progress_entries (
 CREATE TABLE "Learner".subject_activity_attempts (
  id uuid PRIMARY KEY,learner_id bigint REFERENCES "Learner".learners(id),
  free_component_ref text REFERENCES curriculum.free_programme_components(id),
- source_activity_snapshot jsonb,kind text,definition jsonb,answers jsonb,
+ source_activity_snapshot jsonb,historical_component_ref text,kind text,definition jsonb,answers jsonb,
  score_percent numeric,passed boolean,completed boolean,submitted_at timestamptz);
 CREATE TABLE "Learner".certificate_templates (id bigint PRIMARY KEY,certificate_type text);
 CREATE TABLE "Learner".learner_certificates (
@@ -91,7 +107,9 @@ class FreeCourseCertificatePostgreSQLTests(unittest.TestCase):
         self.sql('''TRUNCATE "Learner".learner_certificates,"Learner".certificate_templates,
           "Learner".subject_activity_attempts,
           "Learner".learner_progress_entries,"Learner".learner_free_course_progress,
+          "Learner".learner_free_course_historical_activities,curriculum.historical_components,
           "Learner".learner_free_courses,"Learner".learners,
+          curriculum.quiz_free_component_links,curriculum.quizzes,
           curriculum.free_programme_components,curriculum.free_course_weeks,curriculum.free_courses RESTART IDENTITY''')
         self.sql("INSERT INTO curriculum.free_courses VALUES ('A','Synthetic course','','',0,1,6,4,'active'),('B','Other course','','',1,1,159,0,'active')")
         self.sql("INSERT INTO curriculum.free_course_weeks(id,course_id,week_number,title,status,display_order) VALUES ('WA','A',1,'Week','active',0),('WB','B',1,'Other','active',0)")

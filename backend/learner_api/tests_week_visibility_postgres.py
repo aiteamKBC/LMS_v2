@@ -79,6 +79,8 @@ class IncidentFixture:
 
     def setUp(self):
         with connections[self.ALIAS].cursor() as cur:
+            cur.execute('''CREATE TABLE IF NOT EXISTS curriculum.quiz_component_links
+                (id bigserial PRIMARY KEY, component_id text, quiz_id bigint)''')
             # Running module: a stale set from an earlier archive shares week
             # numbers with the live set and sorts first by id.
             self._module(cur, self.LIVE_MOD)
@@ -182,7 +184,7 @@ class VisibleWeekPostgresTests(IncidentFixture, TestCase):
             self.assertEqual(modules[module_id]['educational_session_count'], 1)
 
     def test_my_learning_counts_visible_lectures_and_retains_programme_history(self):
-        from learner_api.my_learning import catalogue_module_rows
+        from learner_api.my_learning import catalogue_module_rows, apply_catalogue_session_counts
 
         self._teaching_lectures()
         metadata = {}
@@ -191,6 +193,15 @@ class VisibleWeekPostgresTests(IncidentFixture, TestCase):
             cur.execute("SELECT count(*) FROM curriculum.components WHERE status='inactive'")
             historical_count = cur.fetchone()[0]
             modules = catalogue_module_rows(cur, [self.LIVE_MOD, self.PROGRAMME_MOD], identity_metadata=metadata)
+            # Counts are attached after the native projection, using the visible
+            # component identities; catalogue_module_rows supplies metadata only.
+            cur.execute(f'''SELECT c.id,c.module_catalogue_id,c.week_id,c.type
+                FROM curriculum.components c WHERE c.module_catalogue_id=ANY(%s)
+                  AND {visible_child_sql('c')}''', [[self.LIVE_MOD, self.PROGRAMME_MOD]])
+            apply_catalogue_session_counts(modules, [
+                {'componentId': ident, 'moduleId': module_id, 'weekId': week_id, 'type': kind}
+                for ident, module_id, week_id, kind in cur.fetchall()
+            ], metadata['weeks'])
             cur.execute("SELECT count(*) FROM curriculum.components WHERE status='inactive'")
             self.assertEqual(cur.fetchone()[0], historical_count)
         self.assertEqual({row[0] for row in metadata['weeks']}, {

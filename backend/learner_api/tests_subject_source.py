@@ -179,8 +179,8 @@ class SubjectSourceTests(SimpleTestCase):
         group['activities'].append(duplicate)
         material = source.material({'groups': [group]}, 500, 20, None, 'Learner')
         self.assertTrue(material['_source']['quiz_definition_ambiguous'])
-        with patch.object(views, 'material_schema', return_value={'quiz': quiz()}):
-            definition = views._definition_for(material)
+        material['_source']['_material_schema'] = {'quiz': quiz()}
+        definition = views._definition_for(material)
         self.assertFalse(definition['quiz']['ready'])
         self.assertIn('confirm which quiz', definition['quiz']['message'])
 
@@ -381,18 +381,20 @@ class SubjectSourceTests(SimpleTestCase):
 
     def test_combined_material_loads_linked_quiz_without_splitting_reading(self):
         material = source.material(self.live, 500, 20, None, 'Learner')
-        with patch.object(views, 'material_schema', side_effect=[{'component_type': 'lesson'}, {'quiz': quiz()}]) as schemas, \
+        material['_source']['_material_schema'] = {'quiz': quiz()}
+        with patch('learner_api.subject_source._page', side_effect=AssertionError('Definitions must be local')) as fetch, \
                 patch('learner_api.media_proxy._legacy_attachment_upload_path', return_value=''):
             result = views._definition_for(material)
-        self.assertEqual([call.args[0] for call in schemas.call_args_list], [20, 21])
+        fetch.assert_not_called()
+        self.assertEqual(material['_source']['quiz_id'], 21)
         self.assertTrue(result['has_reading'])
         self.assertTrue(result['quiz']['ready'])
         self.assertNotIn('solution_ids', json.dumps(public_quiz(result['quiz'])))
 
     def test_missing_linked_quiz_cannot_be_completed_as_reading_only(self):
         material = source.material(self.live, 500, 20, None, 'Learner')
-        with patch.object(views, 'material_schema', side_effect=[{}, ContentUnavailable('Unavailable')]), \
-                patch('learner_api.media_proxy._legacy_attachment_upload_path', return_value=''):
+        material['_source']['_material_schema'] = None
+        with patch('learner_api.media_proxy._legacy_attachment_upload_path', return_value=''):
             result = views._definition_for(material)
         self.assertIsNotNone(result['quiz'])
         self.assertFalse(result['quiz']['ready'])
@@ -402,7 +404,10 @@ class SubjectSourceTests(SimpleTestCase):
         model.all_learners.only.return_value.get.return_value = SimpleNamespace(aptem_id='77', email='learner@example.org')
         self.stack.enter_context(patch.object(views, 'SOURCE_MODELS', {'apprenticeship': model}))
         self.stack.enter_context(patch.object(views, '_connection'))
-        self.stack.enter_context(patch.object(views, 'read_student_material', return_value=None))
+        self.live['groups'][0]['_learner_email'] = 'learner@example.org'
+        self.stack.enter_context(patch.object(views, 'read_student_material',
+            side_effect=lambda cursor, aptem, group, activity, **kw:
+                source.material(self.live, group, activity, None, 'Learner')))
         self.stack.enter_context(patch.object(views, '_live_subjects', return_value=self.live))
         self.stack.enter_context(patch('login.permissions._auth_gate_enabled', return_value=True))
         self.stack.enter_context(patch('login.permissions.authenticate_request', return_value=SimpleNamespace(role='learner', subject_id=123)))
@@ -418,26 +423,46 @@ class SubjectSourceTests(SimpleTestCase):
         self._view_setup()
         with patch.object(views, '_definition_for', return_value={'quiz': None, 'available': True}), \
                 patch.object(views.subject_store, 'start', return_value='attempt') as start:
-            response = views.start_subject_attempt(RequestFactory().post('/'), kind='apprenticeship', pk=123, group_id=500, activity_id=10)
+            response = views.start_subject_attempt(RequestFactory().post('/', data='{}', content_type='application/json'), kind='apprenticeship', pk=123, group_id=500, activity_id=10)
             self.assertEqual(response.status_code, 201)
             self.assertEqual(start.call_args.args[:4], (123, 77, 500, 10))
-            response = views.start_subject_attempt(RequestFactory().post('/'), kind='apprenticeship', pk=123, group_id=999, activity_id=10)
+            response = views.start_subject_attempt(RequestFactory().post('/', data='{}', content_type='application/json'), kind='apprenticeship', pk=123, group_id=999, activity_id=10)
             self.assertEqual(response.status_code, 404)
             start.assert_called_once()
 
     def test_live_listing_merges_local_progress_before_totalling(self):
+        from . import canonical_learning
+
         self.stack.enter_context(patch.object(views, '_direct_progress_records', return_value=[]))
         self._view_setup()
         self.live['groups'][0]['results'] = []
-        saved = {'ready': True, 'history': [], 'covers': {}, 'progress': [
-            {'group_id': 500, 'activity_id': 10, 'completed': True, 'best_percent': None, 'attempt_count': 1}]}
-        with patch.object(views, 'read_student_activity', return_value=deepcopy(self.empty)), \
-                patch.object(views.subject_store, 'state', return_value=saved):
+        owner = {'id': 900, 'enrolment_id': 123, 'aptem_id': 77,
+                 'name': 'Learner', 'email': 'learner@example.org', 'programme_planned_hours': 100}
+        courses = [{'id': 3, 'source_course_ref': '500', 'source_course_title': 'Course'}]
+        catalogue = [{'id': ident, 'source_course_id': 3, 'source_course_ref': '500',
+                      'source_course_title': 'Course', 'source_activity_id': f'material:{ident}',
+                      'source_activity_kind': 'material', 'source_activity_title': f'Reading {ident}'}
+                     for ident in (10, 20)]
+        records = [{'id': 1, 'accepted': True, 'actual_seconds': 3600, 'ksbs': [],
+                    'sources': [{'source_system': 'old_lms', 'source_course_ref': '500',
+                                 'source_activity_id': 'material:10'}]}]
+        with patch.object(canonical_learning, 'profile', return_value=owner) as profile, \
+                patch.object(canonical_learning, 'owned_source_courses', return_value=courses) as memberships, \
+                patch.object(canonical_learning, 'query', return_value=catalogue), \
+                patch('learner_api.course_catalogue_display.read_export_placements', return_value={}), \
+                patch.object(canonical_learning, 'entries_for', return_value=records) as entries, \
+                patch.object(canonical_learning, 'targets_for', return_value={}), \
+                patch('coach_api.migrated_otjh.planned_hours_bulk', return_value={}), \
+                patch('learner_api.replacement_hours.read_replacement_hours', return_value={}), \
+                patch.object(views, '_mapped_subject_covers', return_value={}):
             response = views.student_activity(RequestFactory().get('/'), kind='apprenticeship', pk=123)
         self.assertEqual(response.status_code, 200)
         result = json.loads(response.content)
         self.assertEqual((result['count'], result['completed_count']), (2, 1))
         self.assertEqual(result['module_count'], 1)
+        profile.assert_called_once_with(123)
+        memberships.assert_called_once_with(owner, course_ids=None, module_ids=None)
+        entries.assert_called_once_with(owner)
 
     def test_new_activity_submission_uses_existing_scoped_completion_store(self):
         self._view_setup()
@@ -448,7 +473,9 @@ class SubjectSourceTests(SimpleTestCase):
             response = views.submit_subject_attempt(request, kind='apprenticeship', pk=123, group_id=500, activity_id=20, attempt_id=attempt_id)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(json.loads(response.content), expected)
-        finish.assert_called_once_with(123, 77, 500, 20, attempt_id, {'1': ['1']}, True)
+        finish.assert_called_once_with(123, 77, 500, 20, attempt_id, {'1': ['1']}, True,
+            catalogue_kind='material', learner_kind='apprenticeship',
+            timing_payload={'answers': {'1': ['1']}, 'reading_confirmed': True})
 
     def test_mismatched_historical_email_does_not_enable_live_activity_access(self):
         self._view_setup()

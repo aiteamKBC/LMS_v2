@@ -38,7 +38,7 @@ from unittest.mock import patch
 from django.conf import settings
 from django.db import connection, connections
 from django.db.utils import ConnectionHandler
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, TestCase, override_settings
 
 from coach_api import views as coach_views
 from coach_api.models import CoachCalendarEvent
@@ -61,7 +61,8 @@ from curriculum_api.review_management.domain.pdf_policy import pdf_availability
 
 from . import calendar as learner_calendar
 from . import employer_portal
-from .models import Employer, EnrolmentUser, LearnerProfile
+from .models import (Employer, EnrolmentUser, LearnerProfile,
+                     PlacementProgramme, PlacementCohort, PlacementGroup, PlacementCoach)
 
 PROGRAMME_ID = 'PROG-PHASE0'
 PROGRAMME_NAME = 'Phase Zero Programme'
@@ -84,6 +85,7 @@ class Phase0ReviewTestCase(TestCase):
     def setUp(self):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
+        self.stack.enter_context(override_settings(ALLOWED_HOSTS=['testserver']))
         self._isolate_enrolment_database()
         self.stack.enter_context(patch.dict('os.environ', {'LEARNER_API_REQUIRE_AUTH': '1'}))
 
@@ -122,15 +124,35 @@ class Phase0ReviewTestCase(TestCase):
         # very object Django's test guard wrapped, not a fresh one.
         connections['enrolment']
         self.stack.enter_context(patch.object(connections._connections, 'enrolment', database))
+        # Calendar identity aliases now join canonical owners and learners on
+        # the calendar connection. Both aliases must see the same private data.
+        self.stack.enter_context(patch.object(connections._connections, 'default', database))
         self.stack.enter_context(patch.object(connections._connections, 'p0_enrolment', database, create=True))
+        self.stack.enter_context(patch('learner_api.learner_coach_columns.learner_coach_keyed', return_value=True))
+        with database.cursor() as cursor:
+            cursor.execute("ATTACH DATABASE ':memory:' AS curriculum")
+            cursor.execute('CREATE TABLE curriculum.coaches (id TEXT PRIMARY KEY, name TEXT, email TEXT)')
         for model, table in ((EnrolmentUser, 'p0_created_users'),
                              (LearnerProfile, 'p0_learner_profiles'),
-                             (Employer, 'p0_employers')):
+                             (Employer, 'p0_employers'),
+                             (PlacementProgramme, 'p0_programmes'),
+                             (PlacementCohort, 'p0_cohorts'),
+                             (PlacementGroup, 'p0_groups'),
+                             (PlacementCoach, 'p0_coaches')):
             self.stack.enter_context(patch.object(model._meta, 'db_table', table))
         with database.schema_editor() as editor:
+            for model in (PlacementProgramme, PlacementCohort, PlacementGroup, PlacementCoach):
+                editor.create_model(model)
             editor.create_model(EnrolmentUser)
             editor.create_model(LearnerProfile)
             editor.create_model(Employer)
+            editor.create_model(CoachCalendarEvent)
+        PlacementProgramme.objects.create(programme_id=PROGRAMME_ID, name=PROGRAMME_NAME)
+        for owner in (COACH_EMAIL, OTHER_COACH_EMAIL):
+            PlacementCoach.objects.create(id=owner, name='Coach', email=owner, status='active')
+            with database.cursor() as cursor:
+                cursor.execute('INSERT INTO curriculum.coaches (id, name, email) VALUES (%s, %s, %s)',
+                               [owner, 'Coach', owner])
 
     def _ensure_programmes_table(self):
         with connection.cursor() as cursor:
@@ -152,10 +174,11 @@ class Phase0ReviewTestCase(TestCase):
         active Learner profile, linked by profile.enrolment_id."""
         source = EnrolmentUser.all_learners.create(
             id=created_users_id, email=email, learner_type='apprenticeship', employer_id=employer_id,
+            programme_id=PROGRAMME_ID,
         )
         profile = LearnerProfile.objects.create(
             id=profile_id, email=email, enrolment_id=created_users_id, lifecycle_status='active',
-            programme=PROGRAMME_NAME, programme_id=PROGRAMME_ID, coach_email=COACH_EMAIL,
+            programme_id=PROGRAMME_ID, coach_id=COACH_EMAIL,
         )
         return source, profile
 
@@ -578,10 +601,11 @@ class F3IdentityCollisionTests(Phase0ReviewTestCase):
 
     # -- Phase 1A regression: the rule is per id space, not per number -------
 
-    def _row(self, event_key, *, learner_id, email, event_type, idempotency_key=None):
+    def _row(self, event_key, *, learner_id, email, event_type, idempotency_key=None, sequence=1):
         return CoachCalendarEvent.objects.create(
             event_key=event_key, event_type=event_type, owner_email=COACH_EMAIL, owner_name='Coach',
             learner_profile_id=learner_id, learner_name='Synthetic Learner', learner_email=email,
+            sequence=sequence,
             target_date=date(2026, 10, 1), status=CoachCalendarEvent.STATUS_SCHEDULED,
             idempotency_key=idempotency_key or f'p0:{event_key}',
         )
@@ -589,27 +613,28 @@ class F3IdentityCollisionTests(Phase0ReviewTestCase):
     def test_f3_review_row_resolves_for_owner_by_profile_id_alone(self):
         """The profile id really is the ownership key: with the email on the
         row out of date, the owner still resolves their Review row."""
-        CoachCalendarEvent.objects.filter(pk=self.review_a.pk).update(learner_email='old-address@example.test')
+        # Calendar identity aliases are now read-only projections. A historical
+        # event follows its canonical profile when that profile changes email.
+        LearnerProfile.objects.filter(pk=self.review_a.learner_profile_id).update(email='old-address@example.test')
         record = learner_calendar._learner_calendar_record('apprenticeship', self.learner_a.id, self.review_a.event_key)
         self.assertEqual(record, self.review_a)
 
     def test_f3_onboarding_row_is_matched_on_created_users_id_only(self):
-        """The reverse collision. Onboarding rows store Created_users.id:
-        Learner A's onboarding row carries 5201. Learner C's PROFILE id is
-        5201, so C must not match it -- and A still does."""
+        """The route uses Created_users.id; the row uses its canonical profile.
+        Another profile equal to the route ID must not acquire the booking."""
         self._learner(created_users_id=5601, profile_id=self.A_CREATED_USERS_ID, email='learner-f3-c@example.test')
-        row = self._row('eligibility-review:p0-a', learner_id=self.A_CREATED_USERS_ID,
+        row = self._row('eligibility-review:p0-a', learner_id=self.A_PROFILE_ID,
                         email=self.learner_a.email, event_type='eligibility-review')
         self.assertIsNone(learner_calendar._learner_calendar_record('apprenticeship', 5601, row.event_key))
         self.assertEqual(learner_calendar._learner_calendar_record('apprenticeship', self.learner_a.id, row.event_key), row)
 
     def test_valid_path_legacy_learner_bookings_resolve_in_either_id_space(self):
-        """Learner bookings stored Created_users.id before 2026-09-08 and the
-        profile id since; both still belong to their owner (by id, email aside)."""
-        before = self._row('catch-up:p0-legacy', learner_id=self.A_CREATED_USERS_ID, email='old-address@example.test',
+        """Historical and current event keys retain the same canonical owner.
+        The normalized FK cannot be populated with a retired source ID."""
+        before = self._row('catch-up:p0-legacy', learner_id=self.A_PROFILE_ID, email='old-address@example.test',
                            event_type='catch-up', idempotency_key='learner-book:p0-legacy')
         since = self._row('catch-up:p0-current', learner_id=self.A_PROFILE_ID, email='old-address@example.test',
-                          event_type='catch-up', idempotency_key='learner-book:p0-current')
+                          event_type='catch-up', idempotency_key='learner-book:p0-current', sequence=2)
         for row in (before, since):
             with self.subTest(event_key=row.event_key):
                 self.assertEqual(learner_calendar._learner_calendar_record('apprenticeship', self.learner_a.id, row.event_key), row)
@@ -834,14 +859,20 @@ class F12SignatureConfigurationTests(Phase0ReviewTestCase):
             'reviewTypeId': review_infrastructure_type_rows.get_review_type_by_code('progress_review')['id'],
             'recurrence': {'interval': 12, 'unit': 'weeks'}, 'scheduleAnchorDate': '2026-01-01',
             'applicableStatuses': [], 'signatures': signatures, 'visibleTo': visible_to,
-            'sections': [{'title': 'General', 'fields': [{'title': 'Notes', 'fieldType': 'text', 'required': False}]}],
+            'sections': with_canonical_review_summary([
+                {'title': 'General', 'fields': [{'title': 'Notes', 'fieldType': 'text', 'required': False}]},
+            ]),
         }
 
     def _post(self, payload):
-        response = self.client.post(
-            f'/curriculum_api/curriculum/programmes/{PROGRAMME_ID}/reviews/',
-            data=json.dumps(payload), content_type='application/json',
-        )
+        with patch('login.permissions.authenticate_request',
+                   return_value=self._account('admin', 9001, STAFF_EMAIL)), \
+             patch('login.api_gate.authenticate_request',
+                   return_value=self._account('admin', 9001, STAFF_EMAIL)):
+            response = self.client.post(
+                f'/curriculum_api/curriculum/programmes/{PROGRAMME_ID}/reviews/',
+                data=json.dumps(payload), content_type='application/json',
+            )
         return response.status_code, response.json()
 
     def _assert_rejected(self, role):
@@ -902,6 +933,31 @@ class F12SignatureConfigurationTests(Phase0ReviewTestCase):
             with self.subTest(role=role):
                 status, body = self._post(self._payload(role, signature=False, visible=False))
                 self.assertEqual(status, 200, body)
+
+    def test_partial_visibility_edit_cannot_hide_an_existing_required_signer(self):
+        template_id = self._template()
+        result, errors = review_api_commands.update_review(
+            template_id, {'visibleTo': dict(ALL_VISIBLE, participant=False)}, actor=STAFF_EMAIL,
+        )
+        self.assertIsNone(result)
+        self.assertIn('signatures', errors)
+        stored = review_infrastructure_template_rows.get_review_template_row(template_id)
+        self.assertTrue(stored['visible_participant'])
+        self.assertTrue(stored['signature_participant'])
+
+    def test_partial_signature_edit_cannot_require_an_existing_hidden_role(self):
+        template_id = self._template(
+            signatures=dict(ALL_SIGNERS, employer=False),
+            visible_to=dict(ALL_VISIBLE, employer=False),
+        )
+        result, errors = review_api_commands.update_review(
+            template_id, {'signatures': ALL_SIGNERS}, actor=STAFF_EMAIL,
+        )
+        self.assertIsNone(result)
+        self.assertIn('signatures', errors)
+        stored = review_infrastructure_template_rows.get_review_template_row(template_id)
+        self.assertFalse(stored['visible_employer'])
+        self.assertFalse(stored['signature_employer'])
 
 
 # =============================================================================

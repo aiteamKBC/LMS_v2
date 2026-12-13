@@ -68,6 +68,11 @@ class MonthlyLogAttendanceTests(SimpleTestCase):
             self.assertNotIn('r.session_date', sql)
             # SQLite has no AT TIME ZONE; exercise the equivalent Python fallback.
             sql = sql.replace(projection, 'NULL AS session_date')
+        if "SELECT 'protected' AS row_kind" in sql:
+            # The bulk reader projects the same stored capture as the single-
+            # learner reader. SQLite retains its JSON text without JSONB casts.
+            self.assertIn(attendance_otjh.SIGNED_ATTENDANCE_CAPTURE_SQL, sql)
+            sql = sql.replace(attendance_otjh.SIGNED_ATTENDANCE_CAPTURE_SQL, 's.signature_data')
         if 'FROM "Learner".learner_progress_entries p' in sql and 'jsonb_build_object' in sql:
             # Production deliberately transfers only the identity fields used
             # by represented(). SQLite fixtures retain the raw JSON columns so

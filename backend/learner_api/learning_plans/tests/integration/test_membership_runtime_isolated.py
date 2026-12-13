@@ -60,6 +60,7 @@ def audit(event, args):
 sys.addaudithook(audit)
 PROJECT_ROOTS = {p.name for p in BACKEND.iterdir() if p.is_dir() and (p / '__init__.py').exists()}
 ALLOWED = {'learner_api.learning_plans.tests',
+           'curriculum_api._moved_modules',  # stdlib-only canonical import aliases
            'curriculum_api.directory.domain.membership_values',
            'curriculum_api.directory.infrastructure.membership_runtime',
            'curriculum_api.catalogue', 'curriculum_api.catalogue.domain',
@@ -128,6 +129,8 @@ stub('learner_api.active_users', hydrate_training_plan=deny)
 stub('learner_api.mappers', get_training_plan=deny, stored_training_plan=deny, training_plan_field=deny)
 models = stub('learner_api.models', EnrolmentUser=SimpleNamespace(), LearnerProfile=SimpleNamespace())
 stub('learner_api.training_plan_writes', TrainingPlanAuthorization=SimpleNamespace(for_staff=deny),
+     TrainingPlanConflict=type('TrainingPlanConflict', (Exception,), {}),
+     TrainingPlanWriteError=type('TrainingPlanWriteError', (Exception,), {}),
      training_plan_snapshot=deny)
 plan_rows = stub('curriculum_api.module_plan_rows', profile_for=deny)
 stub('curriculum_api.curriculum_names', NAME_FIELDS={})

@@ -295,7 +295,7 @@ def _stamp(learner, scheduled_date, *, booked):
     """
     learner.learner_start_date = scheduled_date.isoformat()
     try:
-        save_enrolment_fields(learner, ["learner_start_date"])
+        save_enrolment_fields(learner, {"learner_start_date": learner.learner_start_date})
     except DatabaseError:
         # The meeting is real either way; losing the stamp must not lose it.
         logger.exception("first_session: could not record start date on learner %s", learner.pk)

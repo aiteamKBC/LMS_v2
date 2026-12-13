@@ -166,7 +166,8 @@ class CanonicalLearnerFreeCourseListTests(SimpleTestCase):
 
         component = {"id": "C-1", "free_module_id": "W-1", "type": "reading"}
 
-        with patch.object(view, "assigned_course_ids", return_value=["FREE-1"]), \
+        with patch('learner_api.free_course_history.activities', return_value=[]), \
+             patch.object(view, "assigned_course_ids", return_value=["FREE-1"]), \
              patch.object(view, "_scoped_rows", return_value=({"FREE-1": course}, [week], [component])), \
              patch.object(view, "_completed_refs", return_value=set()), \
              patch.object(view, "achievements_by_course", return_value={}):

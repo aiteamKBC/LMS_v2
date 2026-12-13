@@ -1,6 +1,7 @@
 """APTEM portal reads use saved evidence, never an implicit Teams refresh."""
 import copy
 import json
+from datetime import date, time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -17,7 +18,9 @@ class ImportedMeetingResourceTests(SimpleTestCase):
     def setUp(self):
         self.account = SimpleNamespace(role="learner", subject_id=71)
         self.record = SimpleNamespace(event_key="calendar:71", status="scheduled", event_type="mcr",
-                                      learner_profile_id=71,
+                                      pk=17, owner_coach_id='coach-1', owner_email='coach@example.test',
+                                      learner_profile_id=71, learner_id=71,
+                                      scheduled_date=date(2026, 10, 28), scheduled_time=time(10), duration_minutes=30,
                                       _imported_review_event={"reviewSource": "aptem", "reviewId": "901"})
         self.snapshot = {
             "artifacts": [{"artifact_type": "recording", "graph_artifact_id": "rec-1"},
@@ -33,6 +36,7 @@ class ImportedMeetingResourceTests(SimpleTestCase):
                       "calendarEventKey": self.record.event_key}]
         self.start(patch.dict("os.environ", {"LEARNER_API_REQUIRE_AUTH": "1"}))
         self.start(patch('coach_api.review_attendance_links.saved_links', return_value=[]))
+        self.start(patch('coach_api.review_rescheduling.previous_bookings', return_value=[]))
         self.start(patch("login.permissions.authenticate_request", side_effect=lambda request: self.account))
         self.reader = self.start(patch.object(calendar, "_learner_calendar_record", return_value=self.record))
         self.start(patch.object(employer_portal, "SOURCE_MODELS", {"commercial": self.model, "apprenticeship": self.model}))
@@ -146,6 +150,7 @@ class ImportedMeetingResourceTests(SimpleTestCase):
     def test_verified_unarchived_recording_can_play_for_owned_learner_and_employer(self):
         from io import BytesIO
         from coach_api.actual_session_resolution import VerifiedMeetingTarget
+        from coach_api.migrated_session_scope import booking_fingerprint
 
         self.record.pk = 17
         self.record.graph_event_id = 'graph-71'
@@ -158,7 +163,7 @@ class ImportedMeetingResourceTests(SimpleTestCase):
         target = VerifiedMeetingTarget('users/synthetic/onlineMeetings/meeting-1',
             'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
             'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'meeting-1', 17,
-            'graph-71', 'synthetic-fingerprint')
+            'graph-71', booking_fingerprint(self.record))
         def resolve(_record, *, identity_out):
             identity_out['target'] = target
             return target.base_path, None

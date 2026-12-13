@@ -1304,7 +1304,10 @@ def read_workspace(source, kind, *, monthly=None, monthly_occurrences=None,
     if monthly is not None:
         register_options['teams_only'] = True
     if profile is not None:
-        register_options['credit_projection'] = True
+        # A verified owner scopes the read; it does not make the full attendance
+        # workspace a completion-credit projection. That projection intentionally
+        # omits KBC history (N4). Monthly cards opt into Teams-only above, while
+        # the full register must retain historical/source-only lectures.
         register_options['learner_profile_id'] = profile.pk
         if mode is not None:
             register_options['recorded_mode'] = mode['mode']

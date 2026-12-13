@@ -17,7 +17,7 @@ class ReviewApplicabilityTests(ReviewSchedulingSyncTestCase):
         return [p for p in super().patches(**kwargs) if p.attribute != 'fetch_standalone_event_records']
 
     def restrict(self, template, scope, identifiers):
-        with patch.object(curriculum_views, 'authoring_fetch_all', return_value=[
+        with patch('curriculum_api.review_management.application.template_validation.authoring_fetch_all', return_value=[
             {f'{scope}_id': identifier} for identifier in identifiers
         ]):
             _, errors = review_api_commands.update_review(template['id'], {
@@ -52,7 +52,7 @@ class ReviewApplicabilityTests(ReviewSchedulingSyncTestCase):
             {'group_id': 'G-A', 'group_name': 'Group 1', 'cohort_name': 'Cohort A'},
             {'group_id': 'G-B', 'group_name': 'Group 1', 'cohort_name': 'Cohort B'},
         ]
-        with patch.object(curriculum_views, 'authoring_fetch_all', return_value=rows):
+        with patch.object(review_application_learner_occurrences, 'authoring_fetch_all', return_value=rows):
             self.assertTrue(review_application_learner_occurrences.review_applies_to_placement(template, {'cohort': 'Cohort A', 'group': 'Group 1'}))
             self.assertFalse(review_application_learner_occurrences.review_applies_to_placement(template, {'cohort': 'Cohort B', 'group': 'Group 1'}))
             self.assertFalse(review_application_learner_occurrences.review_applies_to_placement(template, {'group': 'Group 1'}))
@@ -60,7 +60,7 @@ class ReviewApplicabilityTests(ReviewSchedulingSyncTestCase):
 
     def test_foreign_placement_and_empty_selection_are_rejected(self):
         template = self.template(name='Coaching', type_code='mcm')
-        with patch.object(curriculum_views, 'authoring_fetch_all', return_value=[{'group_id': 'G-OWN'}]) as fetch:
+        with patch('curriculum_api.review_management.application.template_validation.authoring_fetch_all', return_value=[{'group_id': 'G-OWN'}]) as fetch:
             _, errors = review_api_commands.update_review(template['id'], {'applicability': {'scope': 'group', 'ids': ['G-FOREIGN']}})
             self.assertIn('applicability', errors)
             self.assertEqual(fetch.call_args.args[2], [template['programme_id']])

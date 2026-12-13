@@ -12,8 +12,8 @@ from .views import enrolment_user_detail
 
 class HeaderDateTests(SimpleTestCase):
     def test_exact_database_columns(self):
-        for attr, column in (("learner_start_date", "Learner_start_date"),
-                             ("learner_end_date", "Learner_end_date")):
+        for attr, column in (("learner_start_date", "learner_start_date"),
+                             ("learner_end_date", "learner_end_date")):
             self.assertEqual(EnrolmentUser._meta.get_field(attr).column, column)
 
     def test_valid_dates_and_clearing(self):

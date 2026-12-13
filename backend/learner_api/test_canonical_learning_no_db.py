@@ -1094,7 +1094,8 @@ class CanonicalLearningTests(unittest.TestCase):
             return []
 
         query = Mock(side_effect=query_rows)
-        scope = dict(canonical=SimpleNamespace(enabled=lambda _: True, profile=lambda _: self.owner,
+        from learner_api.monthly_programme_scope import signature_scope_sql, signature_programme_key
+        scope = dict(signature_scope_sql=signature_scope_sql, signature_programme_key=signature_programme_key, canonical=SimpleNamespace(enabled=lambda _: True, profile=lambda _: self.owner,
                                                require_profile=lambda _: self.owner),
             scope=lambda *_: ({'id': 271, 'aptem_id': 3582}, 'learner'),
             connections={'enrolment': SimpleNamespace(vendor='postgresql')},
