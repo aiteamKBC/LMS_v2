@@ -71,12 +71,13 @@ export default function SessionDetails({ eventKey, analysisContext, analysisEven
 
   const attendancePending = data?.attendance.state === 'pending';
   const evidencePending = attendancePending || data?.media.check?.state === 'pending';
+  const evidenceVisible = section !== 'overview' && section !== 'quality';
   const clock = new Intl.DateTimeFormat('en-GB', { timeZone, day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
   const stamp = (value: string) => clock.format(new Date(value));
   const starts = (data?.media.recordings ?? []).flatMap(file => file.startsAt && Number.isFinite(Date.parse(file.startsAt)) ? [Date.parse(file.startsAt)] : []);
   const firstRecording = starts.length ? Math.min(...starts) : null;
   useEffect(() => {
-    if (!evidencePending) return;
+    if (!evidencePending || !evidenceVisible) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let attempts = 0;
@@ -95,7 +96,7 @@ export default function SessionDetails({ eventKey, analysisContext, analysisEven
     };
     timer = setTimeout(check, 20000);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [evidencePending, eventKey, reference, revision]);
+  }, [evidencePending, evidenceVisible, eventKey, reference, revision]);
 
   return <section aria-label="Recordings and attendance" className={section ? '' : 'mt-4 border-t border-background-200 pt-4'}>
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-bold">{section === 'attendance' ? 'Attendance' : section === 'transcript' || section === 'analysis' ? 'Transcript & AI analysis' : 'Recordings'}</h3>
