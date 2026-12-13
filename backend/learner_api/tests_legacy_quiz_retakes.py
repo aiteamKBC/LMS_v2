@@ -6,14 +6,14 @@ from uuid import uuid4
 
 from django.core.management import call_command
 from django.db import connections
-from django.test import SimpleTestCase
+from django.test import TestCase
 from old_otjh.service import ServiceError
 
 from . import legacy_quiz_retakes as retakes, subject_store, progress_transfer_store
 from .subject_content import quiz_definition
 
 
-class LegacyQuizRetakeStorageTests(SimpleTestCase):
+class LegacyQuizRetakeStorageTests(TestCase):
     databases = {'enrolment'}
 
     def setUp(self):
@@ -35,10 +35,30 @@ class LegacyQuizRetakeStorageTests(SimpleTestCase):
                 'solutions': [{'question_id': 1, 'correct_answer': ['Yes']}]})}
         self.addCleanup(self.drop_tables)
         with self.db.cursor() as cur:
+            # The attempt writer now resolves ownership through normalized
+            # catalogue memberships before checking the additional-attempt grant.
+            cur.execute('''CREATE TABLE IF NOT EXISTS curriculum.source_courses (
+                id bigint PRIMARY KEY,source_course_ref text,source_system text,deleted_at timestamptz);
+                CREATE TABLE IF NOT EXISTS curriculum.source_activities (
+                id bigint PRIMARY KEY,source_course_id bigint REFERENCES curriculum.source_courses(id),
+                source_activity_id text,source_activity_kind text,source_system text,deleted_at timestamptz);
+                CREATE TABLE IF NOT EXISTS "Learner".learner_source_course_memberships (
+                learner_id bigint REFERENCES "Learner".learners(id),
+                source_course_id bigint REFERENCES curriculum.source_courses(id),deleted_at timestamptz)''')
+            cur.execute("INSERT INTO curriculum.programmes(programme_id,name) VALUES ('RETAKE-P','Synthetic programme')")
+            cur.execute('''INSERT INTO enrolment."Created_users" (id,uuid,"Username","Email",programme_id,"Free_courses")
+                VALUES (9,%s,'Synthetic retake learner','retake@example.invalid','RETAKE-P','[]')''', [uuid4()])
+            from .models import LearnerProfile
+            LearnerProfile.objects.using('enrolment').create(id=9009, enrolment_id=9,
+                aptem_id=11, programme_id='RETAKE-P', full_name='Synthetic retake learner', email='retake@example.invalid')
+            cur.execute("INSERT INTO curriculum.source_courses VALUES (9050,'50','old_lms',NULL)")
+            cur.execute("INSERT INTO curriculum.source_activities VALUES (9060,9050,'quiz:60','quiz','old_lms',NULL)")
+            cur.execute('INSERT INTO "Learner".learner_source_course_memberships VALUES (9009,9050,NULL)')
             cur.execute('CREATE TEMP TABLE retake_users (id integer PRIMARY KEY)')
             cur.execute('INSERT INTO retake_users VALUES (9),(10)')
             cur.execute('''CREATE TEMP TABLE retake_attempts (
                 id uuid PRIMARY KEY,enrolment_id bigint,aptem_id bigint,group_id bigint,activity_id bigint,
+                learner_id bigint,source_activity_fk bigint,
                 kind text,definition jsonb,answers jsonb,score_percent numeric,passed boolean,
                 completed boolean DEFAULT false,reading_confirmed boolean DEFAULT false,
                 started_at timestamptz DEFAULT now(),submitted_at timestamptz)''')
@@ -65,8 +85,11 @@ class LegacyQuizRetakeStorageTests(SimpleTestCase):
         self.assertTrue(retakes.allowed(9, 11, 50, 60))
         for args in ((10, 11, 50, 60), (9, 12, 50, 60), (9, 11, 51, 60), (9, 11, 50, 61)):
             self.assertFalse(retakes.allowed(*args))
-            with self.assertRaises(ServiceError):
+            with self.assertRaises(LookupError):
                 subject_store.start(*args, self.definition)
+        with self.db.cursor() as cur:
+            cur.execute('SELECT count(*) FROM retake_attempts')
+            self.assertEqual(cur.fetchone()[0], 1)
 
     def test_failed_retake_consumes_one_grant_and_keeps_previous_pass_and_best_score(self):
         attempt = subject_store.start(9, 11, 50, 60, self.definition)

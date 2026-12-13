@@ -81,7 +81,8 @@ class StaffPatchAccessExtraTests(TestCase):
         request.login_account = SimpleNamespace(role="staff", is_active=True,
                                                 subject_type="staff", subject_id=1)
         detail = inspect.unwrap(views.staff_user_detail)
-        with mock.patch.object(views.StaffUser.objects, "get", return_value=target):
+        with mock.patch("login.workspace_grants.with_coach_grants",
+                        return_value=SimpleNamespace(get=lambda **kwargs: target)):
             response = detail(request, 5)
         self.assertEqual(response.status_code, 403)
         self.assertEqual(target.access_extra, "tutor")

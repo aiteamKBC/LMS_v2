@@ -46,13 +46,13 @@ class ManualAttendanceCompletionTests(SimpleTestCase):
         profile = SimpleNamespace(pk=9, enrolment_id=7, email='learner@example.test')
         with patch('coach_api.models.CoachAttendanceSourceAdjustment.objects') as adjustments, \
              patch('coach_api.models.CoachManualAttendance.objects') as manual:
-            adjustments.filter.return_value = []
-            manual.filter.return_value = []
+            adjustments.filter.return_value.only.return_value = []
+            manual.filter.return_value.only.return_value = []
             with weekly_read_scope():
                 self.assertEqual(read_manual_completion(first, profile), {})
                 self.assertEqual(read_manual_credit_evidence(second, profile), ({}, []))
-                adjustments.filter.assert_called_once_with(learner_id=9)
-                manual.filter.assert_called_once_with(learner_id=9)
+                adjustments.filter.assert_called_once_with(learner_profile_id=9)
+                manual.filter.assert_called_once_with(learner_profile_id=9)
                 read_manual_completion(first[:1], profile)
                 self.assertEqual(adjustments.filter.call_count, 2)
             with weekly_read_scope():
@@ -151,8 +151,8 @@ class ManualAttendanceCompletionTests(SimpleTestCase):
     def test_reader_scopes_both_ledgers_by_profile_not_enrolment(self):
         with patch('coach_api.models.CoachAttendanceSourceAdjustment.objects') as corrections, \
              patch('coach_api.models.CoachManualAttendance.objects') as records:
-            corrections.filter.return_value = []
-            records.filter.return_value = []
+            corrections.filter.return_value.only.return_value = []
+            records.filter.return_value.only.return_value = []
             self.assertEqual(read_manual_completion([{'moduleId': 'M1'}], SimpleNamespace(pk=7, enrolment_id=70)), {})
         corrections.filter.assert_called_once_with(learner_profile_id=7)
         records.filter.assert_called_once_with(learner_profile_id=7)
@@ -179,8 +179,8 @@ class ManualAttendanceCompletionTests(SimpleTestCase):
              patch('curriculum_api.models.ModuleAuthoringModule.objects') as modules, \
              patch('learner_api.attendance_lectures.read_native_occurrences', return_value=[occurrence()]), \
              patch('learner_api.manual_attendance_completion.timezone.now', return_value=NOW):
-            corrections.filter.return_value = [adjustment()]
-            records.filter.return_value = []
+            corrections.filter.return_value.only.return_value = [adjustment()]
+            records.filter.return_value.only.return_value = []
             modules.using.return_value.filter.return_value.values_list.return_value = [('M1', 'Module one')]
             cards.using.return_value.filter.return_value.values.return_value = [component(), component(id='C2')]
             result = read_manual_completion([{'componentId': 'C1', 'moduleId': 'M1'}],

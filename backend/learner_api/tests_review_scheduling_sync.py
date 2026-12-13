@@ -117,7 +117,7 @@ class ReviewSchedulingSyncTestCase(LearnerReviewPageTestCase):
                 '''INSERT INTO curriculum.coaches (id, name, email, status)
                    VALUES (%s, %s, %s, %s) ON CONFLICT (id) DO NOTHING''',
                 [
-                    ('review-sync-coach', 'Coach One', COACH_EMAIL, 'active'),
+                    ('learner-review-test-coach', 'Coach One', COACH_EMAIL, 'active'),
                     ('review-sync-other-coach', 'Other Coach', OTHER_COACH_EMAIL, 'active'),
                 ],
             )
@@ -204,6 +204,7 @@ class ReviewSchedulingSyncTestCase(LearnerReviewPageTestCase):
         build_graph_event_payload / graph_organizer_mailbox still run, so the
         payload each side sends is a genuine observation."""
         return [
+            patch.object(coach_views, 'personal_calendar_booking_conflicts', return_value=False),
             patch.object(coach_views, 'fetch_owner_active_learner_profiles',
                          side_effect=lambda email: [self.mirror] if email == COACH_EMAIL else []),
             patch.object(coach_views, 'fetch_caseload_timetable_profiles',

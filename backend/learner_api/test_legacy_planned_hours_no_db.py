@@ -153,9 +153,14 @@ class LegacyPlannedHoursTests(SimpleTestCase):
         with patch.object(learning_plan, '_rows', return_value=[row]), \
              patch.object(learning_plan, 'placement_ids', return_value={'programme_id': 'LEAD'}):
             self.assertEqual(learning_plan.learner_programme_modules(learner)[0]['hours'], 42)
-            for document in (apprenticeship_agreement, training_plan_document):
-                with patch.object(document, '_saved_modules', return_value=[{'moduleId': 'M1'}]):
+            with patch.object(learning_plan.LearnerProfile, 'objects') as profiles, \
+                    patch.object(learning_plan, 'install_canonical_training_plan_module_ids',
+                                 return_value=[{'moduleId': 'M1'}]) as install:
+                profiles.using.return_value.filter.return_value.values_list.return_value.__getitem__.return_value = [217]
+                for document in (apprenticeship_agreement, training_plan_document):
                     self.assertEqual(document._plan_modules(learner)[0]['hours'], 42)
+                self.assertEqual(install.call_count, 2)
+                install.assert_called_with(learner, {'id': 217, 'enrolment_id': 17})
         self.assertIn('sessions_number', learning_plan._LIVE_MODULE_SQL)
 
     def test_programme_total_uses_session_fallback_without_changing_free_course_rules(self):
@@ -292,7 +297,9 @@ class LegacyPlannedHoursTests(SimpleTestCase):
                   'source_type': 'mba-legacy'}
         with patch('learner_api.training_plan_dashboard.rows', side_effect=[[module], []]):
             modules = my_learning.catalogue_module_rows(cursor, ['M1'], identity_metadata={})
-        self.assertIn('m.total_otjh AS authored_total_otjh', cursor.execute.call_args_list[0].args[0])
+        from curriculum_api.canonical_read_sql import module_expected_otjh_sql
+        self.assertIn(module_expected_otjh_sql('m') + ' AS authored_total_otjh', cursor.execute.call_args_list[0].args[0])
+        self.assertNotIn('m.total_otjh', cursor.execute.call_args_list[0].args[0])
         self.assertEqual(planned_hours('current:M1', modules['M1'], {}), 42)
 
     def test_imported_current_module_and_legacy_subject_have_the_same_target(self):

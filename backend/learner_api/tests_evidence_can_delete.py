@@ -164,8 +164,8 @@ class EvidenceUploadDeleteTests(SimpleTestCase):
             with self.subTest(failure=type(failure).__name__):
                 with patch.object(evidence, "_conn") as connection, \
                      patch.object(evidence, "azure_configured", return_value=True), \
-                     patch.object(evidence, "ensure_evidence_tables"), \
-                     patch.object(evidence, "_evidence_lineage", return_value={"component_ref": None, "progress_entry_id": None}), \
+                     patch.object(evidence, "ensure_evidence_write_tables"), \
+                     patch.object(evidence, "_evidence_lineage", return_value={"learner_profile_id": 248, "component_ref": None, "progress_entry_id": None}), \
                      patch.object(evidence, "upload_to_quarantine", side_effect=failure):
                     uploaded = SimpleUploadedFile("report.pdf", b"evidence", content_type="application/pdf")
                     request = self.factory.post("/upload/", {"section_ref": "COMP-1", "file": uploaded})

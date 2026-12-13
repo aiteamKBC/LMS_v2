@@ -314,7 +314,7 @@ def learner_review_history(request, kind, pk):
         from coach_api.models import ImportedReviewInstance
         try:
             saved_links = dict(ImportedReviewInstance.objects.filter(
-                learner_id=learner_id,
+                learner_profile_id=learner_id,
                 source_review_id__in=[int(review["id"]) for review in serialized],
             ).values_list("source_review_id", "event_key"))
         except DatabaseError:

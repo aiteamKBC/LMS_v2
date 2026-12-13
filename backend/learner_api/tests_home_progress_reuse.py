@@ -68,8 +68,9 @@ class HomeProgressReuseTests(SimpleTestCase):
                  patch('learner_api.monthly_log_attendance.read_rows', return_value=[]), \
                  patch.object(canonical, 'entries_for', side_effect=AssertionError('Duplicate ledger read')), \
                  patch('learner_api.student_activity_access.student_activity_available', return_value=True), \
-                 patch.object(module_progress, 'read_native_progress', return_value=(
+                 patch.object(module_progress, 'progress_projection_from_rows', return_value=(
                      detail, [{'id': 'M1', 'title': 'Current'}], native_progress, {})) as native, \
+                 patch.object(module_progress, 'canonical_module_progress', wraps=module_progress.canonical_module_progress) as count_modules, \
                  patch('learner_api.live_session_progress.read_live_credits', return_value=credits) as live:
                 result = home_progress.read_home_progress(source, kind, [], [], [], [('M1', 'Current')],
                     date(2026, 10, 18), attendance_module_ids=['M1'], canonical_metrics=metrics,
@@ -85,8 +86,9 @@ class HomeProgressReuseTests(SimpleTestCase):
         self.assertFalse(subjects.call_args.kwargs['include_ledger'])
         register.assert_called_once_with(source, module_ids=['M1'], learner_profile_id=owner['id'],
                                          credit_projection=True)
-        self.assertEqual(native.call_args.args[1].enrolment_id, enrolment)
-        self.assertTrue(native.call_args.kwargs['compact_content'])
+        native.assert_called_once_with([], [], [('M1', 'Current')])
+        self.assertEqual(count_modules.call_args.args[1].enrolment_id, enrolment)
+        self.assertEqual(count_modules.call_args.args[1].id, owner['id'])
         self.assertEqual(live.call_count, 1)  # Module completion only; no programme top-up.
         self.assertTrue(all(call.kwargs['register'] is lectures for call in live.call_args_list))
         self.assertEqual((records, lectures, detail, native_progress, metrics), before)

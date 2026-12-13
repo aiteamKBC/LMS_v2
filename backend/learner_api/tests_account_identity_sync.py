@@ -88,7 +88,7 @@ class StaffEditSyncsAccountTests(SimpleTestCase):
         with patch.dict('os.environ', {'LEARNER_API_REQUIRE_AUTH': '0'}),                 patch('learner_api.views.StaffUser') as model, \
                 patch('learner_api.views.sync_account') as sync, \
                 patch('learner_api.views.to_staff_row', return_value={}):
-            model.objects.get.return_value = staff
+            model.objects.all.return_value.annotate.return_value.get.return_value = staff
             response = views.staff_user_detail(request, 7)
         return response, sync, staff
 

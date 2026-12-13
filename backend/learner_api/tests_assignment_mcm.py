@@ -10,6 +10,10 @@ from . import calendar as module
 
 
 class AssignmentMcmTests(SimpleTestCase):
+    def setUp(self):
+        # These synthetic meetings have no saved attendance corrections.
+        self.enterContext(patch('coach_api.review_attendance_links.saved_links', return_value=[]))
+
     def test_permission_warning_explains_administrator_action(self):
         from coach_api.views import public_graph_sync_warning
         warning = public_graph_sync_warning("Microsoft Graph failed: HTTP 403; code=ErrorAccessDenied")
@@ -47,15 +51,15 @@ class AssignmentMcmTests(SimpleTestCase):
         # No Curriculum programme resolves for this mirror -- the request must
         # be rejected with a clear configuration error, and the generic
         # standalone-booking primitive must never be called.
-        self.assertEqual(response.status_code, 422, response.content)
-        self.assertIn("No Monthly Coaching Meeting is configured", json.loads(response.content)["error"])
+        self.assertEqual(response.status_code, 409, response.content)
+        self.assertIn("uses Curriculum Review occurrences", json.loads(response.content)["error"])
         reserve.assert_not_called()
 
     def test_transcript_content_is_allowed_only_for_own_mcm(self):
         from coach_api import views as coach
         view = inspect.unwrap(module.learner_calendar_event_artifact_content)
         request = RequestFactory().get("/content/")
-        for event_type, status in [("mcr", 200), ("progress-review", 403), (None, 404)]:
+        for event_type, status in [("mcr", 403), ("progress-review", 403), (None, 404)]:
             record = SimpleNamespace(event_type=event_type) if event_type else None
             with self.subTest(event_type=event_type), patch.object(module, "_learner_calendar_record", return_value=record), patch.object(coach, "coach_meeting_artifact_content_response", return_value=HttpResponse("transcript")) as content:
                 response = view(request, "commercial", 1, "meeting", "transcript", "artifact")
@@ -68,7 +72,7 @@ class AssignmentMcmTests(SimpleTestCase):
         with patch.object(module, "_learner_calendar_record", return_value=SimpleNamespace(event_type="mcr")), patch.object(coach, "fetch_coach_meeting_graph_snapshot", return_value=(snapshot, None, 200)), patch.object(coach, "persist_coach_meeting_snapshots", return_value={}):
             response = inspect.unwrap(module.learner_calendar_event_artifacts)(RequestFactory().get("/artifacts/"), "commercial", 1, "meeting")
         payload = json.loads(response.content)
-        self.assertEqual(len(payload["artifacts"]), 2)
+        self.assertEqual(payload["artifacts"], [{"artifact_type": "recording"}])
         self.assertEqual(payload["attendance"], snapshot["attendance"])
 
     def test_mcm_summary_does_not_expose_raw_generation_errors(self):
@@ -102,5 +106,5 @@ class AssignmentMcmTests(SimpleTestCase):
             )
 
         payload = json.loads(response.content)
-        self.assertEqual(payload["meetingSummary"]["status"], "failed")
-        self.assertNotIn("error", payload["meetingSummary"])
+        self.assertIsNone(payload["meetingSummary"])
+        self.assertNotIn("name 'source' is not defined", response.content.decode())

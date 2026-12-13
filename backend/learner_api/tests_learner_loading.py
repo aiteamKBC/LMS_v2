@@ -1,7 +1,7 @@
 """Database-free regressions for compact learner reads."""
 from contextlib import ExitStack
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 import json
 
 from django.test import SimpleTestCase, RequestFactory
@@ -36,13 +36,14 @@ class CompactLearnerLoadingTests(SimpleTestCase):
         component = {"module": "Module", "week": None, "component": "Reading",
                      "expectedOtjh": None, "contentHtml": None, "hasReadingContent": True,
                      "reflectionRequired": False, "ksbMappingCount": 0}
-        profile = SimpleNamespace(ksbs=[], enrolment_id=125)
+        profile = SimpleNamespace(pk=248, ksbs=[], enrolment_id=125)
         with ExitStack() as stack:
             work = {}
             for name in ("advance_learner", "_apply_cohort_schedule",
                          "persist_live_otjh_snapshot", "_apply_live_otjh_snapshot"):
                 work[name] = stack.enter_context(patch.object(detail, name))
             install = stack.enter_context(patch.object(detail, "install_canonical_training_plan", return_value=[]))
+            install_progress = stack.enter_context(patch.object(detail, "install_canonical_training_plan_progress", return_value=[]))
             resolve = stack.enter_context(patch.object(detail, "_active_profile_for_source", return_value=profile))
             stack.enter_context(patch.object(detail, "_linked_profile_ids", return_value=()))
             stack.enter_context(patch("learner_api.active_users.refresh_learner_ksb_snapshot", return_value=refreshed_ksbs))
@@ -70,8 +71,11 @@ class CompactLearnerLoadingTests(SimpleTestCase):
                 for task in work.values():
                     if task is not work["_apply_cohort_schedule"]:
                         task.assert_not_called()
-            replacement_read.assert_called_once_with(125)
-            install.assert_called_once_with(source, profile)
+            # Annotation and retained-history projection each read the scoped
+            # state on this non-optimized detail path.
+            self.assertEqual(replacement_read.call_args_list, [call(125), call(125)])
+            (install_progress if compact else install).assert_called_once_with(source, profile)
+            (install if compact else install_progress).assert_not_called()
             self.resolved_plan = master.call_args.kwargs["assigned_modules"]
             self.quiz_plan = quizzes.call_args.kwargs["assigned_modules"]
         return result, resolve.call_count
@@ -111,7 +115,7 @@ class CompactLearnerLoadingTests(SimpleTestCase):
         sql, params = execute.call_args.args
         self.assertNotIn(selected, sql)
         self.assertIn("c.module_catalogue_id=ANY(%s)", sql)
-        self.assertIn("m.deleted_at IS NULL OR COALESCE(m.deleted_via_parent, '') <> ''", sql)
+        self.assertIn("lower(btrim(coalesce(m.status, ''))) <> 'inactive'", sql)
         # A deleted week or component shows only as an archived module's own history.
         self.assertIn(visible_child_sql("c"), sql)
         self.assertIn(visible_week_sql("w"), sql)

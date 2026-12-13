@@ -3,6 +3,7 @@ import json
 import sqlite3
 from datetime import datetime
 from inspect import unwrap
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from django.test import RequestFactory, SimpleTestCase
@@ -18,6 +19,9 @@ class SubmissionVisibilityTests(SimpleTestCase):
         self.addCleanup(self.database.close)
         self.database.execute("ATTACH DATABASE ':memory:' AS Learner")
         self.database.execute("ATTACH DATABASE ':memory:' AS curriculum")
+        self.database.execute('CREATE TABLE Learner.learners (id INTEGER, enrolment_id INTEGER, learner_type TEXT)')
+        self.database.executemany('INSERT INTO Learner.learners VALUES (?, ?, ?)',
+                                 [(42, 901, 'commercial'), (43, 902, 'apprenticeship')])
         self.database.execute('''CREATE TABLE Learner.learning_reflection_submissions (
             id TEXT, learner_kind TEXT, learner_id TEXT, activity_type TEXT,
             activity_id TEXT, assignment_topic_id TEXT, status TEXT,
@@ -34,6 +38,7 @@ class SubmissionVisibilityTests(SimpleTestCase):
         cursor = self.database.cursor()
 
         class Cursor:
+            db = SimpleNamespace(vendor='sqlite')
             def __enter__(self):
                 return self
 
@@ -63,20 +68,24 @@ class SubmissionVisibilityTests(SimpleTestCase):
                         "evidenceFiles": [{"id": "synthetic-evidence"}]}
 
     def insert(self, identity, *, topic="", content=None, **changes):
-        row = dict(id=identity, learner_kind="commercial", learner_id="learner-1", activity_type="assignment",
+        row = dict(id=identity, learner_kind="commercial", learner_id="42", activity_type="assignment",
                    activity_id="ASSIGNMENT-1", assignment_topic_id=topic, status="submitted_for_tutor_review",
                    full_submission=json.dumps(content or {}), learning_reflection=ACTIVITY_MARKING_REFLECTION,
                    coach_feedback=None, reviewed_by=None, reviewed_at=None,
                    submitted_at="2026-10-22T10:00:00+00:00")
         row.update(changes)
+        if row['learner_kind'] == 'apprenticeship' and 'learner_id' not in changes:
+            row['learner_id'] = '43'
         self.database.execute(f"INSERT INTO Learner.learning_reflection_submissions ({','.join(row)}) "
                               f"VALUES ({','.join('?' for _ in row)})", list(row.values()))
 
     def read(self, *, summary=False, **changes):
-        params = {"learnerKind": "commercial", "learnerId": "learner-1"}
+        params = {"learnerKind": "commercial", "learnerId": "901"}
         if not summary:
             params.update(activityType="assignment", activityId="ASSIGNMENT-1")
         params.update(changes)
+        if params['learnerKind'] == 'apprenticeship':
+            params['learnerId'] = '902'
         with patch("learner_api.reflection_submissions.connections", self.connections):
             response = unwrap(get_reflection_submission)(RequestFactory().get("/", params))
         self.assertEqual(response.status_code, 200, response.content)
@@ -123,9 +132,9 @@ class SubmissionVisibilityTests(SimpleTestCase):
     def test_placeholder_does_not_block_resuming_or_selecting_another_topic(self):
         self.originals()
         for topic in ("1", "2"):
-            payload = {"learnerKind": "commercial", "learnerId": "learner-1",
+            payload = {"learnerKind": "commercial", "learnerId": "901",
                        "activityType": "assignment", "activityId": "ASSIGNMENT-1", "assignmentTopicId": topic}
-            self.assertEqual(prepare_topic_save(self.cursor, payload), topic)
+            self.assertEqual(prepare_topic_save(self.cursor, payload, owner_id=42), topic)
 
     def test_evidence_only_activity_without_saved_topics_remains_visible(self):
         self.insert("evidence-only")
@@ -143,13 +152,13 @@ class SubmissionVisibilityTests(SimpleTestCase):
                 self.insert(f"legacy-{index}", **changes)
                 self.assertIsNotNone(self.read(assignmentTopicId="")["submission"])
                 with self.assertRaisesMessage(ValueError, "existing legacy submission"):
-                    prepare_topic_save(self.cursor, {"learnerKind": "commercial", "learnerId": "learner-1",
-                        "activityType": "assignment", "activityId": "ASSIGNMENT-1", "assignmentTopicId": "2"})
+                    prepare_topic_save(self.cursor, {"learnerKind": "commercial", "learnerId": "901",
+                        "activityType": "assignment", "activityId": "ASSIGNMENT-1", "assignmentTopicId": "2"}, owner_id=42)
                 self.database.execute("DELETE FROM Learner.learning_reflection_submissions WHERE id=?", (f"legacy-{index}",))
 
     def test_topic_from_another_learner_kind_component_or_activity_does_not_hide_a_row(self):
         self.insert("evidence-only")
-        for index, changes in enumerate(({"learner_id": "learner-2"}, {"learner_kind": "apprenticeship"},
+        for index, changes in enumerate(({"learner_id": "99"}, {"learner_kind": "apprenticeship"},
                                          {"activity_id": "ASSIGNMENT-2"}, {"activity_type": "reading"})):
             self.insert(f"other-{index}", topic="1", content=self.content, **changes)
         self.assertEqual(self.read()["submission"]["id"], "evidence-only")

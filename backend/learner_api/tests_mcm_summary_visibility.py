@@ -56,7 +56,7 @@ class LearnerMcmSummaryVisibilityTests(SimpleTestCase):
         }
         with patch("learner_api.calendar._learner_calendar_record", return_value=record), patch(
             "coach_api.views.fetch_coach_meeting_graph_snapshot", return_value=(snapshot, None, 200),
-        ), patch("coach_api.views.apply_teams_attendance_status_transition"), patch(
+        ), patch("coach_api.review_attendance_links.saved_links", return_value=[]), patch("coach_api.views.apply_teams_attendance_status_transition"), patch(
             "coach_api.views.persist_coach_meeting_snapshots", return_value={"stored": True},
         ):
             response = unwrap(learner_calendar_event_artifacts)(request, "commercial", 1, "event")

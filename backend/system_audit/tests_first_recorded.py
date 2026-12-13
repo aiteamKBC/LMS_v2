@@ -420,6 +420,7 @@ class QuizCaptureTests(AuditHarness):
         from quiz_api.models import QuizPackage
 
         manager = mock.Mock()
+        manager.only.return_value = manager
         manager.get.return_value = quiz
         with mock.patch.object(QuizPackage._base_manager, 'using', return_value=manager):
             self.committed(lambda: post_save.send(

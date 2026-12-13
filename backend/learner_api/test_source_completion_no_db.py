@@ -56,7 +56,7 @@ class SourceCompletionTests(unittest.TestCase):
         self.assertEqual(len(ledger_calls), 1)
         self.assertEqual(self.query.call_count, 2)  # Ledger plus one bounded attendance/protection read.
         sql, args = ledger_calls[0].args
-        self.assertEqual(args, [7])
+        self.assertEqual(args, [[7]])
         self.assertIn('s.learner_id=p.learner_id', sql)
         self.assertIn('s.canonical_progress_id=p.id', sql)
         self.assertIn('s.deleted_at IS NULL', sql)
