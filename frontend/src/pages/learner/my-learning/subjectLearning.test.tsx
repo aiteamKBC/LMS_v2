@@ -458,12 +458,21 @@ describe('map and My Learning navigation', () => {
     expect(screen.getAllByRole('heading', { name: 'Another subject' })[0]).toBeVisible();
   });
 
-  it('hides the whole Continue learning panel when every activity is complete', async () => {
+  it('disables Continue learning when every activity is complete', async () => {
     vi.spyOn(api, 'subjectRequest').mockResolvedValue(metadata);
     const completed = { ...data, activities: data.activities.map(activity => ({ ...activity, completed: true })) };
     render(<MemoryRouter><StudentActivityPanel view="catalogue" data={completed} kind="commercial" learnerId="132" loading={false} error={null} onRetry={() => {}} /></MemoryRouter>);
     await screen.findByRole('button', { name: /Open subject/ });
-    expect(screen.queryByRole('heading', { name: 'Continue learning' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Continue learning' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Continue learning' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Open' })).toBeDisabled();
+  });
+
+  it('disables Continue learning when there are no activities', async () => {
+    vi.spyOn(api, 'subjectRequest').mockResolvedValue(metadata);
+    render(<MemoryRouter><StudentActivityPanel view="catalogue" data={{ ...data, activities: [] }} kind="commercial" learnerId="132" loading={false} error={null} onRetry={() => {}} /></MemoryRouter>);
+    expect(await screen.findByRole('button', { name: 'Continue learning' })).toBeDisabled();
+    expect(screen.getByText('No activities available to continue.')).toBeVisible();
   });
 
   it.each(['commercial', 'apprenticeship'] as const)('continues after saved later work despite an unfinished masterclass (%s)', async kind => {

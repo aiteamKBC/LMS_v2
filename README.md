@@ -242,10 +242,10 @@ Obtain an approved `backend/.env`, verify its database and provider targets,
 then start Django:
 
 ```bash
-CURRICULUM_WARM=1 python manage.py runserver --noasgi
+CURRICULUM_WARM=1 python manage.py runserver 127.0.0.1:8001 --noasgi
 ```
 
-The backend listens on `http://127.0.0.1:8000` by default.
+This starts the backend on `http://127.0.0.1:8001` to match the frontend proxy.
 
 > [!TIP]
 > `CURRICULUM_WARM=1` is worth setting when you work far from the database's
@@ -291,7 +291,7 @@ npm run dev
 ```
 
 The frontend is available at `http://localhost:3000`. During development, Vite
-proxies API, media, and WebSocket traffic to `http://127.0.0.1:8000`. Set
+proxies API, media, and WebSocket traffic to `http://127.0.0.1:8001`. Set
 `VITE_API_TARGET` in a local environment file to use another approved backend.
 
 ## Configuration
