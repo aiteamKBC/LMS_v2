@@ -252,6 +252,8 @@ export interface ReviewInstanceFormDefinition {
   booking?: {
     /** Aptem PSP appointments do not require an editable review form. */
     formRequired?: boolean;
+    /** Continue the review while retaining the former coach's past meeting. */
+    followupOnly?: boolean;
     status?: string;
     reserved?: boolean;
     booked: boolean;

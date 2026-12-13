@@ -33,8 +33,8 @@ export function CoachMonthlyActivities({ month, data }: { month: string; data: M
         ))}
       </section>
 
-      <section aria-label="Full-month reflection">
-        <h5>Full-month reflection — {month}</h5>
+      <section aria-label="Full-month activities & reflections">
+        <h5>Full-month activities &amp; reflections — {month}</h5>
         <div className={styles.tableWrap}>
           <table className={styles.table}>
             <thead><tr><th scope="col">Activity</th><th scope="col">Date</th><th scope="col">Result</th><th scope="col">KSBs</th><th scope="col">Time / source</th><th scope="col">Learning and impact</th></tr></thead>

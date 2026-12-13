@@ -287,7 +287,7 @@ def load_imported_links(events, *, records=None, compact=False, bounded=False):
     if compact:
         overlay_query = overlay_query.only(
             'id', 'learner_profile_id', 'source_review_id', 'event_key',
-            'status', 'completed_at',
+            'status', 'completed_at', 'followup', 'owner_coach',
         )
     overlays = list(overlay_query)
     corrections = {row.pk: row for row in overlays if row._has_lms_form
@@ -396,7 +396,8 @@ def booking_for_overlay(overlay, *, lock=False):
         raise ReviewIdentityConflict("More than one booking matches the imported Review.")
     if current:
         record = current[0]
-        if (record.owner_email.casefold() != overlay.owner_email.casefold()
+        from .review_followup import follows_booking
+        if ((record.owner_email.casefold() != overlay.owner_email.casefold() and not follows_booking(overlay, record))
                 or record.learner_profile_id != overlay.learner_profile_id
                 or record.review_instance_id or record.review_template_id
                 or record.event_type not in {"mcr", "progress-review"}):
@@ -554,6 +555,11 @@ def apply_imported_state(event, record=None, overlay=None, *, compact=False):
         # otherwise it follows the learner's current canonical assignment.
         current_owner = str(event.get('ownerEmail') or '').strip().casefold()
         responsible = str(record.owner_email if record else current_owner).strip().casefold()
+        from .review_followup import follows_booking
+        if overlay and follows_booking(overlay, record):
+            responsible = current_owner
+            event['reviewFollowup'] = True
+            event['meetingCoachName'] = record.owner_name or ''
         if responsible and responsible == current_owner:
             event['coachName'] = event.get('ownerName') or ''
             event['coachEmail'] = responsible

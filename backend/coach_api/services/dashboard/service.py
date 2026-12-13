@@ -91,8 +91,7 @@ class CoachDashboardService:
             payload["learners"] = learners
         if refresh_otjh:
             from .otjh import refresh_otjh_rows
-            # Read path: a learner's OTJH facts may be up to a minute old
-            # (otjh.cached_otjh_summary_bulk); snapshot builds read fresh.
+            # Reuse the directory's write-invalidated, profile-scoped facts.
             refresh_otjh_rows(payload, rows, today=self.context.today, use_cache=True)
         return payload
 

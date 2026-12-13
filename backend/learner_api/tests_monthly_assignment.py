@@ -402,6 +402,7 @@ class MonthlyDraftPersistenceTests(SimpleTestCase):
     def post(self, payload, existing=None):
         from .reflection_submissions import _submit_reflection
         cursor = MagicMock()
+        cursor.fetchall.return_value = [(901,)]
         cursor.fetchone.side_effect = [existing, ("submission-1",)]
         with patch("learner_api.reflection_submissions.connections") as connections_mock, \
              patch("learner_api.reflection_submissions.transaction.atomic"), \
@@ -416,26 +417,33 @@ class MonthlyDraftPersistenceTests(SimpleTestCase):
                    "submissionMode": "draft", "monthlyAssignment": {"version": 2, "actionPlan": "Unfinished"}}
         response, cursor = self.post(payload)
         self.assertEqual(response.status_code, 201)
-        parameters = cursor.execute.call_args.args[1]
-        self.assertEqual(parameters[11], "draft")
-        stored = json.loads(parameters[30])
+        from .test_reflection_writers_no_db import insert_values
+        _, values = insert_values(cursor)
+        self.assertEqual(values["learner_id"], 901)
+        self.assertEqual(values["legacy_enrolment_id"], "1")
+        self.assertEqual(values["status"], "draft")
+        stored = json.loads(values["full_submission"])
         self.assertEqual(stored["monthlyAssignment"]["actionPlan"], "Unfinished")
         self.assertEqual(stored["submissionOrigin"], "learner")
 
     def test_client_cannot_set_import_provenance_even_on_a_draft(self):
         response, cursor = self.post({"learnerKind": "commercial", "learnerId": "1", "activityId": "C1", "activityType": "assignment", "submissionMode": "draft", "submissionOrigin": "imported_legacy"})
         self.assertEqual(response.status_code, 201)
-        self.assertEqual(json.loads(cursor.execute.call_args.args[1][30])["submissionOrigin"], "learner")
+        from .test_reflection_writers_no_db import insert_values
+        _, values = insert_values(cursor)
+        self.assertEqual(json.loads(values["full_submission"])["submissionOrigin"], "learner")
 
     def test_late_draft_cannot_overwrite_a_submitted_assignment(self):
         response, cursor = self.post({"learnerKind": "commercial", "learnerId": "1", "activityId": "C1", "activityType": "assignment", "submissionMode": "draft"}, ("submitted_for_tutor_review", {}))
         self.assertEqual(response.status_code, 409)
-        self.assertEqual(cursor.execute.call_count, 2)
+        self.assertEqual(cursor.execute.call_count, 3)
+        self.assertFalse(any("insert into" in call.args[0].lower() for call in cursor.execute.call_args_list))
 
     def test_imported_history_is_not_overwritten_by_learner_form(self):
         response, cursor = self.post({"learnerKind": "commercial", "learnerId": "1", "activityId": "C1", "activityType": "assignment", "submissionMode": "draft"}, ("draft", {"submissionOrigin": "imported_legacy"}))
         self.assertEqual(response.status_code, 409)
-        self.assertEqual(cursor.execute.call_count, 2)
+        self.assertEqual(cursor.execute.call_count, 3)
+        self.assertFalse(any("insert into" in call.args[0].lower() for call in cursor.execute.call_args_list))
 
     @patch("learner_api.monthly_assignment.assignment_checks", return_value=[{"passed": True}])
     @patch("learner_api.reflection_submissions._reflection_lineage", return_value={"progress_entry_id": "progress-1"})

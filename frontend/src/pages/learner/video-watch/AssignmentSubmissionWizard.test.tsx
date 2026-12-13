@@ -15,8 +15,10 @@ vi.mock('@/api/reflectionSubmission', () => ({
   loadLearningReflectionSubmission: vi.fn(), saveLearningReflectionSubmission: vi.fn(),
 }));
 vi.mock('@/components/feature/AssignmentEvidence', () => ({ AssignmentEvidence: ({ onRemoved }: { onRemoved?: (id: string) => void }) => <div>Evidence uploader<button onClick={() => onRemoved?.('new-file')}>Delete mistaken upload</button></div> }));
-vi.mock('./AssignmentAnswerUpload', () => ({ AssignmentAnswerUpload: ({ onSelected, selected }: { onSelected: (file: { id: string; name: string }) => void; selected?: { name: string } }) => <div>
+vi.mock('./AssignmentAnswerUpload', () => ({ AssignmentAnswerUpload: ({ onSelected, selected, onTextRead }: { onSelected: (file: { id: string; name: string }) => void; selected?: { name: string }; onTextRead: (text: string) => boolean }) => <div>
   <button type="button" onClick={() => onSelected({ id: 'answer-1', name: 'Work.pdf' })}>Upload answer file</button>
+  <button type="button" onClick={() => onTextRead('Imported answer point. '.repeat(40))}>Read answer text</button>
+  <button type="button" onClick={() => onTextRead('TEST ONLY imported answer.')}>Read short answer</button>
   {selected && <span>Selected answer: {selected.name}</span>}
 </div> }));
 vi.mock('@/api/learnerDetail', () => ({ fetchLearnerDetail: vi.fn().mockResolvedValue({ ksbs: [], activityFeed: [] }) }));
@@ -55,6 +57,40 @@ async function enterTopicTime() {
   fireEvent.click(screen.getByRole('button', { name: 'Date 1' }));
   fireEvent.click(screen.getByRole('button', { name: `${month}-15` }));
 }
+
+it.each(['commercial', 'apprenticeship'] as const)('saves the imported %s answer without an evidence file or AI success', async kind => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, json: async () => ({ error: 'AI unavailable' }) }));
+  render(<AssignmentSubmissionWizard {...props} kind={kind} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Read answer text' }));
+  await waitFor(() => expect(screen.getByRole('textbox', { name: /Your answer/ })).toHaveValue('Imported answer point. '.repeat(40)));
+  await screen.findByText('AI unavailable');
+  fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+  await waitFor(() => expect(saveLearningReflectionSubmission).toHaveBeenCalledWith(expect.objectContaining({
+    assignmentAnswer: 'Imported answer point. '.repeat(40), submissionMode: 'draft',
+  })));
+  const saved = vi.mocked(saveLearningReflectionSubmission).mock.calls.at(-1)![0];
+  expect(saved.monthlyAssignment?.answerFile).toBeUndefined();
+});
+
+it('imports short text without requiring learning statement generation', async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  render(<AssignmentSubmissionWizard {...props} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Read short answer' }));
+  expect(screen.getByRole('textbox', { name: /Your answer/ })).toHaveValue('TEST ONLY imported answer.');
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('preserves typed work when importing a replacement is cancelled', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  render(<AssignmentSubmissionWizard {...props} />);
+  const answer = await screen.findByRole('textbox', { name: /Your answer/ });
+  fireEvent.change(answer, { target: { value: 'My existing answer.' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Read short answer' }));
+  expect(answer).toHaveValue('My existing answer.');
+  expect(confirm).toHaveBeenCalled();
+  confirm.mockRestore();
+});
 
 const learningDeclarations = [
   /I have reviewed the planned hours/,

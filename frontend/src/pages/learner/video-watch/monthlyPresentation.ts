@@ -9,7 +9,7 @@ export function monthlyPresentation(title: string, answer: string, learned: stri
     { title: 'MCM Meeting', body: `Assignment: ${title}\nSubmission month: ${monthly.month}\n\nAssignment question\n${question}\n\nAssignment answer\n${answer}` },
     { title: 'Learning and understanding', body: `I learned\n${learned}\n\nI understood\n${monthly.understood}\n\nSkills gained\n${monthly.gainedSkills}` },
     { title: 'Evidence and KSBs', body: [...monthly.evidence.map(e => `${e.name}${e.url ? `\n${e.url}` : ''}${e.points ? `\nAnswer points: ${e.points}` : ''}`), ...monthly.claims.map(c => `${c.code}: ${c.explanation}\nSupporting evidence: ${c.evidenceIds.map(id => monthly.evidence.find(e => e.id === id)?.name || id).join(', ')}`)].join('\n\n') || 'No evidence or KSB claims recorded.' },
-    { title: 'Full-month reflection', body: `LMS reflection\n${monthly.lmsReflection}\n\nAdditional activities\n${monthly.extraActivities || 'None recorded'}\n\nHow the learning fits together\n${monthly.integratedReflection}` },
+    { title: 'Full-month activities & reflections', body: `LMS reflection\n${monthly.lmsReflection}\n\nAdditional activities\n${monthly.extraActivities || 'None recorded'}\n\nHow the learning fits together\n${monthly.integratedReflection}` },
     { title: 'Impact and employer benefit', body: `Career\n${monthly.careerImpact}\n\nJob performance\n${monthly.jobImpact}\n\nEmployer performance\n${monthly.employerImpact}\n\nBusiness outcomes\n${businessImpact}` },
     { title: 'Action plan and EPA', body: `Next-month action plan\n${monthly.actionPlan}\n\nEPA preparation\n${monthly.epaPreparedness}` },
   ];
@@ -47,7 +47,7 @@ export function fillEmptyPresentationSlides(monthly: MonthlyAssignment, learned:
   const join = (parts: [string, string][]) => parts.filter(([, value]) => value?.trim()).map(([label, value]) => `${label}\n${value.trim()}`).join('\n\n');
   const sources: Record<string, string> = {
     'Learning and understanding': join([['I learned', learned], ['I understood', monthly.understood], ['Skills gained', monthly.gainedSkills]]),
-    'Full-month reflection': join([['LMS reflection', monthly.lmsReflection], ['Additional activities', monthly.extraActivities], ['How the learning fits together', monthly.integratedReflection]]),
+    'Full-month activities & reflections': join([['LMS reflection', monthly.lmsReflection], ['Additional activities', monthly.extraActivities], ['How the learning fits together', monthly.integratedReflection]]),
     'Impact and employer benefit': join([['Career', monthly.careerImpact], ['Job performance', monthly.jobImpact], ['Employer performance', monthly.employerImpact], ['Business outcomes', businessImpact]]),
     'Action plan and EPA': join([['Next-month action plan', monthly.actionPlan], ['EPA preparation', monthly.epaPreparedness]]),
   };
@@ -55,7 +55,9 @@ export function fillEmptyPresentationSlides(monthly: MonthlyAssignment, learned:
   let remaining = 200 - monthly.slides.length;
   const slides = monthly.slides.flatMap(slide => {
     const key = slide.title.trim();
-    const body = Object.hasOwn(sources, key) ? sources[key] : '';
+    // Saved presentations may still use the original title; preserve their edits.
+    const sourceKey = key === 'Full-month reflection' ? 'Full-month activities & reflections' : key;
+    const body = Object.hasOwn(sources, sourceKey) ? sources[sourceKey] : '';
     if (slide.body?.trim() || !body) return [slide];
     const chunks = body.match(/[\s\S]{1,11000}/g)!;
     if (chunks.length - 1 > remaining) return [slide];

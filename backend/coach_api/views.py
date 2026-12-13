@@ -16544,8 +16544,10 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
             calendar = None
             booking_conflict = True
         booking_template = getattr(saved_instance, "migrated_template", None) if saved_instance else None
+        from .review_followup import follows_booking
+        followup = bool(saved_instance and follows_booking(saved_instance, calendar))
         association_valid = bool(
-            calendar and calendar.owner_email.casefold() == canonical_owner
+            calendar and (calendar.owner_email.casefold() == canonical_owner or followup)
             and (calendar.event_key != canonical_event_key or (not calendar.review_instance_id and not calendar.review_template_id))
             and calendar.event_type == migrated_booking_event_type(family)
         )
@@ -16559,24 +16561,25 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
         definition["bookingCalendar"] = booking_calendar_payload()
         from .booking_reservations import review_occupies_slot
         definition["booking"] = {
+            **({"followupOnly": True} if followup else {}),
             "reserved": bool(association_valid and review_occupies_slot(calendar)),
             "booked": booked,
             "conflict": booking_conflict or bool(calendar and not association_valid),
             "canReschedule": bool(
-                review.get("modernVisibility") != ABSENT
+                not followup and review.get("modernVisibility") != ABSENT
                 and association_valid and not booking_conflict and not preview_only
                 and migrated_form and booking_template
                 and snapshot_assignment_valid(saved_instance, family, local_programme_key)
                 and can_reschedule(saved_instance, calendar, family=family)
             ),
             "canAttach": bool(
-                booked and migrated_form and saved_instance and booking_template
+                not followup and booked and migrated_form and saved_instance and booking_template
                 and snapshot_assignment_valid(saved_instance, family, local_programme_key)
                 and saved_instance.status == ImportedReviewInstance.STATUS_NOT_SCHEDULED
                 and not preview_only
             ),
             "canBook": bool(
-                review.get("modernVisibility") != ABSENT
+                not followup and review.get("modernVisibility") != ABSENT
                 and migrated_form and saved_instance and booking_template
                 and snapshot_assignment_valid(saved_instance, family, local_programme_key)
                 and saved_instance.status in {
@@ -16626,6 +16629,16 @@ def _owned_migrated_overlay(owner_email, definition, *, lock=False, lock_calenda
         return None
     if overlay.learner_profile_id != definition["instance"]["learnerId"] or overlay.source_review_id != int(source["id"]):
         return None
+    if getattr(overlay, 'followup', None):
+        from .review_followup import follows_booking
+        from .review_sources import booking_for_overlay, ReviewIdentityConflict
+        if not LearnerProfile.objects.filter(pk=overlay.learner_profile_id, coach_id=overlay.owner_coach_id).exists():
+            return None
+        try:
+            if not follows_booking(overlay, booking_for_overlay(overlay)):
+                return None
+        except ReviewIdentityConflict:
+            return None
     return overlay
 
 

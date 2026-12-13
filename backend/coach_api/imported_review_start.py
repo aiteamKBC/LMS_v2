@@ -11,12 +11,14 @@ def start_locked(overlay, calendar, family, *, source_completed=False):
     Never initialize, synchronize a template, sign, submit, or bind an answer.
     An archived revision is not the current Review's lifecycle state.
     """
+    from .review_followup import follows_booking
+    followup = follows_booking(overlay, calendar)
     if (not overlay or family not in {'MCM', 'PR', 'PR_SKILLS_RADAR', 'PSP'}
             or not (overlay.template_snapshot or {}).get('sections')
             or overlay.status not in {'scheduled', 'in-progress'}
             or overlay.completed_at
             or source_completed
-            or overlay.owner_email.casefold() != calendar.owner_email.casefold()
+            or (overlay.owner_email.casefold() != calendar.owner_email.casefold() and not followup)
             or calendar.event_type != ('mcr' if family == 'MCM' else 'progress-review')
             or calendar.status not in {'scheduled', 'in-progress'}
             or calendar.sync_state != 'synced' or not calendar.graph_event_id
@@ -28,7 +30,10 @@ def start_locked(overlay, calendar, family, *, source_completed=False):
         return True  # Retry must not write or repair a different lifecycle.
     overlay.status = 'in-progress'
     overlay.save(update_fields=['status', 'updated_at'])
-    if calendar.status == 'scheduled':
+    if followup:
+        from .review_followup import refresh_followup
+        refresh_followup(overlay)
+    if calendar.status == 'scheduled' and not followup:
         calendar.status = 'in-progress'
         calendar.save(update_fields=['status', 'updated_at'])
     return True
