@@ -14,7 +14,8 @@ export type Point = { id: string; number: number | null; title: string; activiti
 export function isReadingRoomAudio(activity: Activity) {
   return !isStudioNavigationOnly(activity.canonical) && componentContentKind(activity.canonical.type) === 'audio' && !activity.canonical.isQuiz
     && (activity.canonical.sourceContentType === 'point_narrated'
-      || Boolean(activity.canonical.sourceReadingComponentIds?.length));
+      || Boolean(activity.canonical.sourceReadingComponentIds?.length)
+      || Boolean(activity.canonical.additionalPointReadingRoomIds?.length));
 }
 
 /** Presentation projection only: no invented progress, duration, or educational text. */

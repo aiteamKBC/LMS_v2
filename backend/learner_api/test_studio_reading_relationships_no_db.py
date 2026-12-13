@@ -19,6 +19,46 @@ def row(cid, role, *, module=MODULE, week=WEEK, parent=PARENT, key=None, **metad
 
 
 class StudioReadingRelationshipsTests(SimpleTestCase):
+    def test_additional_point_destination_is_separate_from_direct_reading_links_in_each_copy(self):
+        for module in presentation.STAKEHOLDER_MODULES:
+            audio = row('A', None, module=module, pointNumber=1,
+                        bookNarrationAssetId='PMP/M1W02P01/detail',
+                        sourceReadingComponentIds=['COMP-'+PARENT+'-EXTENDED-READING'])
+            reading = row('R', 'point_reading', module=module)
+            relation = self.resolve([audio, reading], module)['A']
+            self.assertEqual(relation['readingIds'], [])
+            self.assertEqual(relation['status'], 'unmatched')
+            self.assertEqual(relation['additionalPointReadingRoomIds'], ['R'])
+            with patch.object(presentation.canonical_learning, 'query', return_value=[audio, reading]):
+                tab = presentation.weekly_presentation(module, WEEK, ['A', 'R'])
+                studio = presentation.weekly_presentation(module, WEEK, ['A', 'R'], studio=True)
+                unassigned = presentation.weekly_presentation(module, WEEK, ['A'], studio=True)
+            self.assertNotIn('additionalPointReadingRoomIds', tab['A'])
+            self.assertEqual(studio['A']['sourceReadingComponentIds'], [])
+            self.assertEqual(studio['A']['additionalPointReadingRoomIds'], ['R'])
+            self.assertNotIn('additionalPointReadingRoomIds', unassigned['A'])
+
+    def test_point_destination_requires_corroborating_source_ownership_and_unique_assigned_reading(self):
+        meta = dict(pointNumber=1, bookNarrationAssetId='PMP/M1W02P01/detail',
+                    sourceReadingComponentIds=['COMP-'+PARENT+'-EXTENDED-READING'])
+        for changes in ({'pointNumber': 2}, {'pointNumber': True}, {'bookNarrationAssetId': 'PMP/M1W03P01/detail'},
+                        {'sourceReadingComponentIds': ['COMP-M01-W02-SHARED-READING']},
+                        {'sourceReadingComponentIds': []}, {'sourceReadingComponentIds': ['OTHER']},
+                        {'sourceReadingComponentIds': ['COMP-'+PARENT+'-EXTENDED-READING', 'COMP-M01-W02-P02-EXTENDED-READING']}):
+            audio = row('A', None, **{**meta, **changes})
+            self.assertNotIn('additionalPointReadingRoomIds', self.resolve([audio, row('R', 'point_reading')])['A'])
+        audio = row('A', None, **meta)
+        for readings in ([], [row('R', 'point_reading', module='OTHER')], [row('R', 'point_reading', week='OTHER')],
+                         [row('R', 'point_reading', navigationOnly=True)],
+                         [row('R', 'point_reading'), row('R2', 'point_reading')]):
+            self.assertNotIn('additionalPointReadingRoomIds', self.resolve([audio, *readings])['A'])
+        extended = row('EXT', 'extended_reading', key=PARENT+'-EXTENDED-READING')
+        result = self.resolve([audio, row('R', 'point_reading'), extended])['A']
+        self.assertEqual(result['readingIds'], ['EXT'])
+        self.assertNotIn('additionalPointReadingRoomIds', result)
+        weekly = row('A', 'podcast', **meta)
+        self.assertNotIn('additionalPointReadingRoomIds', self.resolve([weekly, row('R', 'point_reading')])['A'])
+
     def resolve(self, rows, module=MODULE):
         return presentation.studio_reading_relationships(rows, module, WEEK)
 

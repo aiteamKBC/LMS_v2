@@ -38,6 +38,32 @@ it('opens the resolved Stakeholder audiobook with its separate canonical listeni
 });
 afterEach(cleanup);
 
+it('groups additional Point recordings separately in the existing dropdown with one canonical player', async () => {
+  const extra = { ...unlinked, canonical: { ...unlinked.canonical, sourceReadingComponentIds: [], additionalPointReadingRoomIds: [reading.id] } };
+  const extra2 = { ...extra, id: 'A4', title: 'Second Point recording', canonical: { ...extra.canonical, id: 'A4' } };
+  const assigned = [reading, audio, extra, extra2]; const before = JSON.stringify(assigned);
+  render(room(reading, assigned));
+  fireEvent.click(await screen.findByRole('tab', { name: 'Tutor conversation' }));
+  const selector = screen.getByRole('combobox', { name: 'Tutor recording' });
+  expect(within(selector).getByRole('group', { name: 'Linked to this reading' })).toHaveTextContent(audio.title);
+  expect(within(selector).getByRole('group', { name: 'Additional Point Recordings' })).toHaveTextContent(extra2.title);
+  expect(screen.getByText(/they are not linked to the selected reading/)).toBeVisible();
+  for (const id of [extra.id, extra2.id, audio.id]) {
+    fireEvent.change(selector, { target: { value: id } });
+    expect(await screen.findByRole('region', { name: 'Audio engine' })).toHaveTextContent(id);
+    expect(screen.getAllByRole('region', { name: 'Audio engine' })).toHaveLength(1);
+  }
+  expect(JSON.stringify(assigned)).toBe(before);
+});
+
+it('opens an additional recording deep link through its authorized Point destination', async () => {
+  const extra = { ...unlinked, canonical: { ...unlinked.canonical, additionalPointReadingRoomIds: [reading.id] } };
+  render(room(extra, [reading, extra]));
+  expect(await screen.findByRole('region', { name: 'Reading engine' })).toHaveTextContent(reading.id);
+  expect(await screen.findByRole('region', { name: 'Audio engine' })).toHaveTextContent(extra.id);
+  expect(screen.getByText('Additional Point Recording', { exact: true })).toBeVisible();
+});
+
 it('shows only reading activities in navigation and one explicitly mapped conversation in its existing tab', async () => {
   const page = render(room());
   const nav = await screen.findByRole('navigation', { name: 'Learning Point readings' });

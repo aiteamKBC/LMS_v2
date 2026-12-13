@@ -7,6 +7,20 @@ const activity = (id: string, type = 'reading', links?: string[]) => referenceAc
   ...(links ? { sourceReadingComponentIds: links } : {}) });
 
 describe('verified Stakeholder conversations across assigned groups', () => {
+  it('uses authorized Point destinations without inventing direct links and retains inaccessible exceptions', () => {
+    const reading = activity('READ');
+    const audio = activity('ADDITIONAL', 'podcast', []);
+    audio.canonical.additionalPointReadingRoomIds = ['READ'];
+    const assigned = [reading, audio]; const before = JSON.stringify(assigned);
+    const room = tutorConversationActivities(assigned, 'READ', [reading]);
+    expect(tutorConversationMapping(room, 'READ')).toMatchObject({ linked: [], additional: [audio], unresolved: [] });
+    expect(tutorConversationActivities(assigned, audio.id, [audio])).toEqual(assigned);
+    expect(tutorConversationMapping([audio], 'READ').unresolved).toEqual([audio]);
+    expect(tutorConversationMapping(assigned, 'OTHER').additional).toEqual([]);
+    expect(tutorConversationMapping([audio, { ...reading, canonical: { ...reading.canonical, contentAvailable: false } }], 'READ').unresolved).toEqual([audio]);
+    expect(tutorConversationMapping([reading, { ...audio, canonical: { ...audio.canonical, contentAvailable: false } }], 'READ').additional).toEqual([]);
+    expect(JSON.stringify(assigned)).toBe(before);
+  });
   it('adds only the selected reading’s explicit recordings, keeping Point navigation', () => {
     const r = activity('READ'); const sibling = activity('OTHER');
     const a = activity('AUDIO', 'podcast', ['READ']); const second = activity('SECOND', 'audio', ['READ']);

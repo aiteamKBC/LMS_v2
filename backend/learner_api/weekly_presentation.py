@@ -95,6 +95,24 @@ def studio_reading_relationships(rows, module_id, week_id):
         result[cid] = {'readingIds': list(dict.fromkeys(linked)),
                        'status': 'ambiguous' if ambiguous else 'partial' if linked and missing else 'mapped' if linked else 'unmatched',
                        'unresolvedReferences': missing}
+        # A Point destination is presentation navigation, never a reading link.
+        # Require corroborating source references and narration asset ownership;
+        # a Point number/title alone cannot move a recording into Reading Room.
+        if not linked and not ambiguous and missing:
+            parents = [re.fullmatch(r'(?:COMP-)?(M01-W(0[1-9]|1[0-4])-P([0-9]{2}))-EXTENDED-READING', ref)
+                       for ref in missing]
+            if all(parents) and len({match[1] for match in parents}) == 1:
+                parent, source_week, point = parents[0].group(1, 2, 3)
+                asset = authored.get('bookNarrationAssetId')
+                if (type(authored.get('pointNumber')) is int and authored['pointNumber'] == int(point)
+                        and isinstance(asset, str) and asset.startswith(f'PMP/M1W{source_week}P{point}/')
+                        and authored.get('parent_activity_id') in (None, parent)):
+                    destinations = [rid for rid in readings
+                                    if metadata[rid].get('source_content_type') == 'point_reading'
+                                    and metadata[rid].get('parent_activity_id') == parent
+                                    and source_key(metadata[rid]) == f'{parent}-READING']
+                    if len(destinations) == 1:
+                        result[cid]['additionalPointReadingRoomIds'] = destinations
     return result
 
 
@@ -180,6 +198,8 @@ def weekly_presentation(module_id, week_id, activity_ids, *, studio=False):
             fields.update(studio_fields(row['presentation'], row['title'], module_id=module_id))
             if row['id'] in relationships:
                 fields['sourceReadingComponentIds'] = relationships[row['id']]['readingIds']
+                if relationships[row['id']].get('additionalPointReadingRoomIds'):
+                    fields['additionalPointReadingRoomIds'] = relationships[row['id']]['additionalPointReadingRoomIds']
             resources = presentation_object(row.get('poster_resources'))
             resources['legacySettings'] = presentation_object(row['presentation']).get('legacySettings')
             poster = (poster_fields(module_id, week_id, row['id'], fields, resources)
