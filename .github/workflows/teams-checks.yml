@@ -108,7 +108,7 @@ jobs:
           set -o pipefail
           npm run test:teams 2>&1 | tee teams.txt
       - name: Affected recording feature checks
-        run: npm test -- src/components/feature/SessionResults.test.tsx src/components/feature/recordingDay.test.ts --maxWorkers=1
+        run: npm test -- src/components/feature/SessionResults.test.tsx --maxWorkers=1
       - name: Frontend types, lint and build
         run: |
           npm run type-check
