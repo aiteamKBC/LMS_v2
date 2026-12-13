@@ -11,6 +11,7 @@ import type { CoachCalendarEvent } from './calendarEvents';
 import { CoachNextReviewBookingDialog } from './CoachNextReviewBookingDialog';
 import ImportedReviewBookingDialog from './ImportedReviewBookingDialog';
 import { isImportedPersonalSupportPlan, normalizeResolvedReview, reviewActionMatrix } from './resolvedReviewRows';
+import { revealNativeMcmCaseForm } from '@/pages/shared/mcmCasePresentation';
 import { reviewInstancePath, reviewInstanceRouteState } from './reviewInstanceNavigation';
 import { useImportedMeetingJoin } from './useImportedMeetingJoin';
 import styles from './learnerReviewTimelineDialog.module.css';
@@ -103,7 +104,7 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
     fetchCoachCalendarEvents(controller.signal, { includeLiveSessions: false, includeSchedulerQueues: false })
       .then(data => {
         if (!controller.signal.aborted) {
-          setEvents(data.events || []);
+          setEvents((data.events || []).map(event => revealNativeMcmCaseForm(event)));
           setIssues((data.reviewGenerationIssues || []).filter(issue => String(issue.learnerId) === learnerId));
         }
       })
@@ -117,8 +118,11 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
   const timelines = useMemo(() => coachLearnerTimeline(events, learnerId), [events, learnerId]);
   const items = timelines[category];
   const selected = items.find(item => item.id === selectedId) || items[0];
-  const selectedEvent = selected ? events.find(event => String(event.learnerId || '') === learnerId
+  const selectedRawEvent = selected ? events.find(event => String(event.learnerId || '') === learnerId
     && eventIdentity(event) === selected.id) : null;
+  // The calendar projection strips the form id from this legacy booking.
+  // Resolve the exact saved form again when selecting it, including View as.
+  const selectedEvent = selectedRawEvent ? revealNativeMcmCaseForm(selectedRawEvent) : null;
   const selectedActions = selectedEvent ? reviewActionMatrix(selectedEvent) : null;
   const bookingAction = selectedActions?.schedule;
   const supportPlanWithoutTeams = Boolean(selectedEvent && isImportedPersonalSupportPlan(selectedEvent)
@@ -172,7 +176,7 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
   const bookedMonth = monthLabel(selected?.scheduledDate || null);
   const imported = selectedEvent?.reviewSource === 'aptem' || Boolean(selectedEvent?.aptemReviewId);
   const appointmentLabel = selected?.scheduledDate && selectedEvent?.syncState && selectedEvent.syncState !== 'synced'
-    ? 'Saved meeting time' : imported ? 'LMS booked meeting' : 'Booked appointment · UK time';
+    ? 'Saved meeting time' : 'LMS booked meeting · UK time';
   const meetingCoach = (imported ? selectedEvent?.reviewerName?.trim() : null)
     || (selectedEvent as (CoachCalendarEvent & { coachName?: string }) | null)?.coachName?.trim()
     || selectedEvent?.ownerName?.trim() || selectedEvent?.reviewerName?.trim() || 'To be confirmed';

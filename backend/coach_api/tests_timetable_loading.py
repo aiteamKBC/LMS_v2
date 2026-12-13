@@ -165,6 +165,24 @@ class TimetableEmployerLoadingTests(SimpleTestCase):
 
 
 class TimetableRequestLoadingTests(SimpleTestCase):
+    def test_withdrawn_learner_is_not_sent_to_review_generation(self):
+        withdrawn = SimpleNamespace(id=1, programme_status="Withdrawn", coach_name="")
+        active = SimpleNamespace(id=2, programme_status="Active", coach_name="")
+        review_result = {
+            "events": [], "sourceCounts": {}, "reviewGenerationIssues": [], "aptemProfileIds": set(),
+        }
+        with patch.object(views, "fetch_owner_active_learner_profiles", return_value=[]), \
+                patch.object(views, "fetch_caseload_timetable_profiles", return_value=[withdrawn, active]), \
+                patch.object(views, "fetch_standalone_event_records", return_value=[]), \
+                patch.object(views, "build_learner_profile_map", return_value={}), \
+                patch.object(views, "coach_staff_display_name", return_value="Coach"), \
+                patch.object(views, "resolve_coach_review_events", return_value=review_result) as resolve:
+            result = views.collect_generated_timetable(
+                "coach@example.invalid", include_live_sessions=False, include_scheduler_queues=False,
+            )
+        self.assertEqual(resolve.call_args.args[2], [active])
+        self.assertEqual(result["summary"]["sourceCounts"]["caseloadLearners"], 1)
+
     def test_repeated_curriculum_reads_are_reused_only_within_one_load(self):
         reads = []
 

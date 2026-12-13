@@ -3,7 +3,9 @@ import { reviewDisplayLabel, reviewDisplayTitle, reviewDisplayTopic } from '@/li
 import { completedReviewTimelineStatus, reviewTimelineStatus } from '@/pages/learner/reviews/reviewTimelineStatus';
 import type { TimelineReview } from '@/pages/learner/reviews/ProgrammeReviewTimeline';
 import { type CoachCalendarEvent, eventIdentity } from './calendarEvents';
+import { isSuppressedCoachMcmBooking } from './coachMcmVisibility';
 import { normalizeResolvedReviews } from './resolvedReviewRows';
+import { presentMcmCaseTimeline } from '@/pages/shared/mcmCasePresentation';
 
 export type CoachTimelineCategory = 'mcr' | 'progress-review' | 'review';
 
@@ -16,11 +18,14 @@ export type CoachTimelineItem = TimelineReview & {
 
 /** Follow the learner timeline's planned order and displayed appointment date. */
 export function coachLearnerTimeline(events: CoachCalendarEvent[], learnerId: string): Record<CoachTimelineCategory, CoachTimelineItem[]> {
-  const rows = normalizeResolvedReviews(events.filter(event => String(event.learnerId || '') === learnerId));
+  const rows = normalizeResolvedReviews(presentMcmCaseTimeline(
+    events.filter(event => String(event.learnerId || '') === learnerId),
+  ));
   const groups: Record<CoachTimelineCategory, CoachTimelineItem[]> = { mcr: [], 'progress-review': [], review: [] };
   for (const event of rows) {
     const category = reviewCategory(event);
     if (category !== 'mcr' && category !== 'progress-review' && category !== 'review') continue;
+    if (isSuppressedCoachMcmBooking(event)) continue;
     // Imported source dates can be a plan without a linked LMS booking.
     const booked = Boolean(event.scheduledDate && event.scheduledTime
       && event.status !== 'not-scheduled'
