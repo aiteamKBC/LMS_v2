@@ -43,8 +43,9 @@ function EligibleCompletion({ identity, week, nextWeek }: {
   const owner = auth.account?.role === 'learner' && String(auth.account.subjectId) === identity.id && auth.account.learnerType === identity.kind;
   const read = useCallback((kind: LearnerKind, id: string, signal?: AbortSignal, fresh?: boolean) => fetchLearnerCertificateStatus(kind, id, weekRef, signal, fresh), [weekRef]);
   const peek = useCallback((kind: LearnerKind, id: string) => peekLearnerCertificateStatus(kind, id, weekRef), [weekRef]);
-  // Preserve staff's read-only inspection; learners explicitly request a fresh check.
-  const status = useLiveLearnerRead(identity.kind, identity.id, !owner, read, peek);
+  // Navigation follows required-activity eligibility, independently of issuance.
+  // Request Certificate still performs its own fresh check before any write.
+  const status = useLiveLearnerRead(identity.kind, identity.id, !owner || !!nextWeek, read, peek);
   const [checked, setChecked] = useState<LearnerCertificateStatus | null>(null);
   const [stage, setStage] = useState<'idle' | 'checking' | 'issuing'>('idle');
   const pending = useRef<AbortController | null>(null);
@@ -84,12 +85,15 @@ function EligibleCompletion({ identity, week, nextWeek }: {
       if (!controller.signal.aborted) setStage('idle');
     }
   };
-  if (owner && !certificate) return <div className="rounded-2xl border border-primary/15 bg-sage p-6 sm:p-8">
+  if (owner && !certificate) return <><div className="rounded-2xl border border-primary/15 bg-sage p-6 sm:p-8">
     <Award className="text-primary" size={32} /><h3 className="mt-4 font-display text-2xl">Your weekly certificate</h3>
     <p className="mt-3 text-sm text-muted-foreground">Request your certificate to check that you have completed this week's required Learning Point activities.</p>
     <button type="button" className={`${action} mt-5`} disabled={stage !== 'idle'} onClick={() => void issue()}>{stage === 'checking' ? 'Checking completion…' : stage === 'issuing' ? 'Requesting certificate…' : 'Request Certificate'}</button>
     {error && <p role="alert" className="mt-3 text-sm">{error}</p>}
-  </div>;
+  </div>
+    {nextWeek && !status.isFetching && !status.error && status.data?.configured && status.data.eligibility?.eligible === true && <ContinueWeekLink week={nextWeek} />}
+    {nextWeek && status.error && !error && <p role="alert" className="mt-3 text-sm">Could not check next-week availability. <button className="underline" onClick={status.refresh}>Retry next-week check</button></p>}
+  </>;
   if (status.loading) return <StudioLoading compact label="Checking weekly certificate eligibility…" />;
   if (status.error || status.data?.configured === false) return <p role="alert" className="rounded-lg border p-4 text-sm">{status.error || 'Weekly certificate eligibility is unavailable.'} <button className="underline" onClick={status.refresh}>Retry certificate check</button></p>;
   if (!eligible) return null;
@@ -113,10 +117,14 @@ export function CompletionLayout({ week, nextWeek, children, sample = false }: {
         <p className="mt-5 font-display text-xl">{week.title}</p>
         <p className="mt-4 max-w-md text-sm leading-relaxed text-muted-foreground">You have completed the required activities in this week’s Learning Points. Take a moment to recognise what you have achieved.</p>
         <div className="mt-6 flex items-center gap-3 border-y border-primary/15 py-4"><Award className="text-primary" size={28} /><div><p className="font-semibold">Weekly achievement</p><p className="text-sm text-muted-foreground">Required Point activities completed · 100%</p></div></div>
-        {nextWeek && <Link className="mt-7 inline-flex items-center gap-3 rounded-full bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground" to={studioWeekHref(nextWeek)}>Continue to Next Week<ArrowRight size={17} /></Link>}
       </div><div className="min-w-0">{children}</div>
     </div>
+    {nextWeek && <ContinueWeekLink week={nextWeek} />}
   </section>;
+}
+
+function ContinueWeekLink({ week }: { week: CanonicalWeek }) {
+  return <Link className="relative mt-7 inline-flex items-center gap-3 rounded-full bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary" to={studioWeekHref(week)}>Continue to next week<ArrowRight size={17} aria-hidden="true" /></Link>;
 }
 
 function IssuedWeekCertificate({ presentation: p, readOnly }: { presentation: CertificatePresentation; readOnly: boolean }) {

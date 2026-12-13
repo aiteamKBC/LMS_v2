@@ -32,6 +32,92 @@ function view(path = '/studio/week/M1/slot%3AM1%3A2') { return render(<MemoryRou
 beforeEach(() => { localStorage.clear(); mocks.state = state(); vi.clearAllMocks(); mocks.details.mockResolvedValue({ components: [] }); vi.stubGlobal('scrollTo', vi.fn()); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
+it.each(['commercial', 'apprenticeship'])('filters the whole week without changing progress or assigned data (%s)', kind => {
+  const current = state();
+  const activities = [
+    { ...activity, expectedHours: 1 },
+    { ...activity, id: 'Q1', title: 'Required Point quiz', type: 'quiz', isQuiz: true, expectedHours: 0, status: 'not-started' as const },
+    { ...activity, id: 'OPTIONAL', title: 'Optional Point activity', type: 'video', expectedHours: 0, status: 'not-started' as const },
+    { ...activity, id: 'CS', title: 'Optional case', sourceContentType: 'case_reading', expectedHours: 0 },
+    { ...activity, id: 'EXTRA', title: 'Optional extra', expectedHours: null },
+    { ...activity, id: 'SONG', title: 'Optional song', type: 'podcast', sourceContentType: 'song', expectedHours: 0 },
+    { ...activity, id: 'CHAPTER', title: 'Required chapter', sourceContentType: 'chapter_reading', expectedHours: 1 },
+  ];
+  current.points.data.weeks.W2.points[0].componentIds.push('OPTIONAL');
+  const assigned = { ...plan, selectedWeek: { ...plan.selectedWeek!, activities } };
+  const original = JSON.stringify(assigned);
+  mocks.state = { ...current, identity: { kind, id: '42' }, weekly: { ...current.weekly, real: assigned } };
+  const page = view();
+  const filters = screen.getByRole('group', { name: 'Activity filter' });
+  expect(filters.compareDocumentPosition(screen.getByText('Companions for the week')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'All activities' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByText('1/3')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Required only' }));
+  expect(screen.getByRole('button', { name: 'Required only' })).toHaveAttribute('aria-pressed', 'true');
+  expect([...page.container.querySelectorAll('[data-component-id]')].map(el => el.getAttribute('data-component-id')).sort()).toEqual(['CHAPTER', 'Q1', 'R1']);
+  expect(screen.getByText('1/3')).toBeVisible();
+  expect(screen.getByText('25%')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Case study' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'All activities' }));
+  expect(page.container.querySelectorAll('[data-component-id]')).toHaveLength(activities.length);
+  expect(JSON.stringify(assigned)).toBe(original);
+});
+
+it('keeps an open optional activity mounted with its unsaved response when filtering', async () => {
+  const current = state();
+  mocks.state = { ...current, weekly: { ...current.weekly, real: { ...plan, selectedWeek: { ...plan.selectedWeek!, activities: [
+    ...plan.selectedWeek!.activities,
+    { ...activity, id: 'AUDIO', title: 'Optional audio', type: 'podcast', expectedHours: 0, status: 'not-started' },
+  ] } } } };
+  view();
+  fireEvent.click(screen.getByRole('button', { name: 'Listen to Optional audio' }));
+  await screen.findByRole('region', { name: 'Canonical activity' });
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Keep my draft' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Required only' }));
+  expect(screen.getByRole('textbox')).toHaveValue('Keep my draft');
+  expect(mocks.mounted).toHaveBeenCalledExactlyOnceWith('AUDIO');
+  expect(mocks.unmounted).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Back to Week' }));
+  expect(screen.queryByText('Optional audio')).toBeNull();
+});
+
+it('offers a way back to all activities when no activities have allocated hours', () => {
+  const current = state();
+  mocks.state = { ...current, weekly: { ...current.weekly, real: { ...plan, selectedWeek: { ...plan.selectedWeek!, activities: plan.selectedWeek!.activities.map(a => ({ ...a, expectedHours: null })) } } } };
+  const page = view();
+  fireEvent.click(screen.getByRole('button', { name: 'Required only' }));
+  expect(within(screen.getByRole('region', { name: 'Weekly activity filters' })).getByRole('status')).toHaveTextContent('No required activities in this week.');
+  expect(page.container.querySelectorAll('[data-component-id]')).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button', { name: 'Show all activities' }));
+  expect(page.container.querySelectorAll('[data-component-id]')).toHaveLength(4);
+});
+
+it('resets the filter when the learner changes', () => {
+  const page = view();
+  fireEvent.click(screen.getByRole('button', { name: 'Required only' }));
+  mocks.state = { ...state(), identity: { kind: 'commercial', id: '43' } };
+  page.rerender(<MemoryRouter><Location /><Routes><Route path="/studio/week/:moduleId/:weekId" element={<StudioWeeklyPage />} /></Routes></MemoryRouter>);
+  expect(screen.getByRole('button', { name: 'All activities' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('filters editorial overview and live activities and retains required ones', () => {
+  const current = state();
+  const moduleId = 'MOD-KBC-PMP-M01-SMR';
+  const activities = [
+    { ...activity, id: 'OV', title: 'Optional overview', type: 'video', expectedHours: 0, studio: { weeklyRole: 'chapter_overview' } },
+    { ...activity, id: 'REQ-OV', title: 'Required overview', type: 'video', expectedHours: 1, studio: { weeklyRole: 'chapter_overview' } },
+    { ...activity, id: 'LIVE', title: 'Optional session', type: 'live_session', expectedHours: 0 },
+    { ...activity, id: 'REQ-LIVE', title: 'Required session', type: 'live_session', expectedHours: 1 },
+  ];
+  const assigned = { ...plan, modules: [{ id: moduleId, title: 'Assigned module' }], weeks: [{ ...plan.weeks[0], moduleId }], selectedWeek: { ...plan.selectedWeek!, activities } };
+  mocks.state = { ...current, moduleId, weekly: { ...current.weekly, real: assigned }, points: { ...current.points, data: null } };
+  const page = view(`/studio/week/${moduleId}/slot%3AM1%3A2`);
+  fireEvent.click(screen.getByRole('button', { name: 'Required only' }));
+  expect([...page.container.querySelectorAll('[data-component-id]')].map(el => el.getAttribute('data-component-id')).sort()).toEqual(['REQ-LIVE', 'REQ-OV']);
+  fireEvent.click(screen.getByRole('button', { name: 'All activities' }));
+  expect(page.container.querySelectorAll('[data-component-id]')).toHaveLength(4);
+});
+
 it.each([
   ['Week 11 | Monitoring risk and reliable controls', '11'],
   ['week 03: Monitoring risk', '03'],
