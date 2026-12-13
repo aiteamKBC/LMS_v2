@@ -95,3 +95,36 @@ it('offers the first appointment for an in-progress Personal Support Plan when t
   })));
   expect(onSaved).toHaveBeenCalled();
 });
+
+it('books an in-progress imported Progress Review only when the server allows it', async () => {
+  const event: CoachCalendarEvent = {
+    id: 'imported-review:active-pr', eventKey: 'imported-review:active-pr', learnerId: 'learner-1',
+    learner: 'Example Learner', source: 'progress-review', type: 'review', title: 'Progress Review',
+    status: 'in-progress', reviewSource: 'aptem', importedReviewType: 'Progress Review',
+  };
+  const definition = {
+    source: 'aptem', readOnly: false, migratedForm: true, localStatus: 'in-progress',
+    instance: { id: event.id, learnerId: 42, status: 'in-progress', targetDate: '2027-01-15' },
+    booking: { status: 'in-progress', booked: false, conflict: false,
+      canBook: true, canReschedule: false, eventKey: null, scheduledDate: null,
+      scheduledTime: null, durationMinutes: null, meetingLink: null, syncState: null },
+  } as ReviewInstanceFormDefinition;
+  loadImportedReviewForBooking.mockResolvedValue(definition);
+  fetchCoachReviewSlots.mockResolvedValue(['09:00']);
+  bookMigratedReview.mockResolvedValue({ ...definition, booking: {
+    ...definition.booking, booked: true, canBook: false, eventKey: event.id,
+    scheduledDate: '2027-01-15', scheduledTime: '09:00', durationMinutes: 60,
+    meetingLink: 'https://example.invalid/meeting', syncState: 'synced',
+  } });
+  const onSaved = vi.fn();
+
+  render(<ImportedReviewBookingDialog event={event} viewingAsCoach={false}
+    onClose={() => undefined} onSaved={onSaved} />);
+
+  const confirm = await screen.findByRole('button', { name: 'Confirm booking' });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  await userEvent.click(confirm);
+  await waitFor(() => expect(bookMigratedReview).toHaveBeenCalledTimes(1));
+  expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ status: 'in-progress' }),
+    'Review scheduled.');
+});
