@@ -105,6 +105,9 @@ def authored_calendar_slots(module_id, weeks, components, series, occurrences, p
     primary_id = next((key for key in series_by_id if key in primary_ids), None)
     for occurrence in own:
         owners = bound.get(str(occurrence['id']), [])
+        if not owners and str(occurrence.get('status') or '').lower() in {
+                'cancelled', 'canceled', 'deleted', 'superseded', 'failed'}:
+            continue
         if not owners and str(occurrence['live_session_id']) not in primary_ids:
             continue
         # Multiple references in the same week still name one calendar event.

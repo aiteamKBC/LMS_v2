@@ -136,6 +136,12 @@ class CalendarIdentityTests(unittest.TestCase):
             card['live_session_settings'] = {}
         self.assertIsNone(self.slots())
 
+    def test_retired_unclaimed_occurrences_are_not_restored_as_calendar_slots(self):
+        for status in ('cancelled', 'deleted', 'superseded', 'failed'):
+            self.occurrences.append(occurrence(99, 20, id='OLD', status=status))
+            self.assertNotIn('OLD', {s['occurrence'].get('id') for s in self.slots()})
+            self.occurrences.pop()
+
     def test_missing_binding_stays_visible_without_borrowing_another_meeting(self):
         self.cards[1]['live_session_settings']['teamsOccurrenceId'] = 'MISSING'
         self.cards[1]['live_session_settings']['sessionDate'] = '2026-12-09'

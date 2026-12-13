@@ -51,9 +51,14 @@ def main():
                'dbname': 'lms_gate_teams_' + uuid.uuid4().hex[:8]}
         started = False
         try:
-            subprocess.run([str(pg_ctl), '-D', str(data), '-l', str(folder / 'postgres.log'),
-                            '-o', f'-h 127.0.0.1 -p {port}', '-w', 'start'], check=True,
+            startup = subprocess.run([str(pg_ctl), '-D', str(data), '-l', str(folder / 'postgres.log'),
+                            '-o', f'-h 127.0.0.1 -p {port} -k {folder}', '-w', 'start'],
                            stdout=subprocess.DEVNULL, creationflags=FLAGS)
+            if startup.returncode:
+                log = folder / 'postgres.log'
+                if log.is_file():
+                    print('\n'.join(log.read_text(errors='replace').splitlines()[-40:]), flush=True)
+                startup.check_returncode()
             started = True
             owned_pid = (data / 'postmaster.pid').read_text().splitlines()[0]
             with psycopg.connect(host=cfg['host'], port=port, user=cfg['user'],
