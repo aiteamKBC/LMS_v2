@@ -20,6 +20,7 @@ from coach_api.learner_review_prepare import prepare_learner_review, preview_lea
 from curriculum_api import recording_views
 from . import monthly_logs
 from .dashboard_metrics import learner_metrics
+from .overall_otjh import learner_overall_otjh
 from .overview_week import overview_week
 from .web_week_points import web_points
 from .studio_guidance import studio_guidance
@@ -300,6 +301,7 @@ urlpatterns = [
     path("dashboard/<str:kind>/<int:pk>/training/modules/<str:module_id>/", training_module, name="learner-dashboard-training-module"),
     path("dashboard/<str:kind>/<int:pk>/<str:tab>/", dashboard_tab, name="learner-dashboard-tab"),
     path("metrics/<str:kind>/<int:pk>/", learner_metrics, name="learner-metrics"),
+    path("overall-otjh/<str:kind>/<int:pk>/", learner_overall_otjh, name="learner-overall-otjh"),
     path("overview-week/<str:kind>/<int:pk>/", overview_week, name="learner-overview-week"),
     path("rewards-summary/<str:kind>/<int:pk>/", learner_rewards_summary, name="learner-rewards-summary"),
     path("module-progress/<str:kind>/<int:pk>/", module_progress.learner_module_progress, name="module-progress"),

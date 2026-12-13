@@ -88,6 +88,7 @@ describe('coach review timeline dialog', () => {
 
     expect(await screen.findByText('December 2026')).toBeInTheDocument();
     expect(screen.getByText('28 Dec 2026')).toBeInTheDocument();
+    expect(screen.getByText('LMS booked meeting · UK time')).toBeInTheDocument();
     expect(screen.getByText('7 Jan 2027 · 11:00 · 60 min')).toBeInTheDocument();
     expect(screen.getByText('Booked in January 2027; this review still belongs to the December 2026 plan.')).toBeInTheDocument();
     expect(screen.getByText('Meeting coach: Example Reviewer')).toBeInTheDocument();
@@ -473,6 +474,18 @@ describe('coach review timeline dialog', () => {
 
     expect(await screen.findByRole('button', { name: 'View details' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'View form' })).not.toBeInTheDocument();
+    expect(openReviewInstanceForEvent).not.toHaveBeenCalled();
+  });
+
+  it('opens an existing saved form during admin view-as', async () => {
+    const saved = { ...event('awaiting-signature'), bookingOnly: true, reviewInstanceId: 'saved-instance' };
+    fetchCoachCalendarEvents.mockResolvedValue({ events: [saved] });
+    render(<LearnerReviewTimelineDialog learnerId="learner-1" learnerName="Example Learner"
+      initialCategory="mcr" initialEventId="mcm-10" viewingAsCoach
+      onEventUpdated={() => undefined} onClose={() => undefined} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'View form' }));
+    expect(navigate).toHaveBeenCalledWith('/coach/review-instances/saved-instance', expect.any(Object));
     expect(openReviewInstanceForEvent).not.toHaveBeenCalled();
   });
 });
