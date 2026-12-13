@@ -1,3 +1,4 @@
+import { StudioLoading } from '../shared/StudioLoading';
 import { StudioRequiredBadge } from '../shared/StudioRequiredBadge';
 import { StudioRecordLink } from '../record/StudioRecordLink';
 import type { ReactNode } from 'react';
@@ -25,7 +26,7 @@ export function ProgressCount({ metric, label }: { metric: Pick<ProgressMetric, 
 
 export function ReadState({ loading, error, retry, children }: { loading: boolean; error: string; retry: () => void; children: ReactNode }) {
   if (error) return <div role="alert" className={studioCard}><p>{error}</p><button type="button" className="mt-3 rounded-lg bg-[var(--studio-accent-surface)] px-4 py-2" onClick={retry}>Try again</button></div>;
-  if (loading) return <p role="status" className={studioCard}>Loading progress…</p>;
+  if (loading) return <StudioLoading label="Loading progress…" />;
   return <>{children}</>;
 }
 

@@ -112,7 +112,88 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+it('pauses only the reading clock while a separately tracked listening activity is open and resumes the same draft', async () => {
+  const room = (open: boolean) => <MemoryRouter><StudioReadingRoom kind="apprenticeship" learnerId="42" componentId="READ-1" title="Synthetic reading" navigation={navigation} listeningActivityOpen={open} /></MemoryRouter>;
+  const page = render(room(false));
+  await screen.findByTestId('canonical-reading');
+  await waitFor(() => expect(mocks.startTimeTracking).toHaveBeenCalledOnce());
+  const key = activityTimerStorageKey('apprenticeship', '42', 'READ-1');
+  vi.useFakeTimers();
+  try {
+    // Restart the clock under the deterministic scheduler.
+    page.rerender(room(true)); page.rerender(room(false));
+    act(() => vi.advanceTimersByTime(3000));
+    const before = JSON.parse(localStorage.getItem(key)!).elapsedSeconds;
+    expect(before).toBeGreaterThanOrEqual(3);
+    page.rerender(room(true));
+    act(() => vi.advanceTimersByTime(7000));
+    expect(JSON.parse(localStorage.getItem(key)!).elapsedSeconds).toBe(before);
+    page.rerender(room(false));
+    act(() => vi.advanceTimersByTime(2000));
+    expect(JSON.parse(localStorage.getItem(key)!).elapsedSeconds).toBe(before + 2);
+    expect(JSON.parse(localStorage.getItem(key)!).session.trackingToken).toBe('synthetic-token');
+    expect(mocks.startTimeTracking).toHaveBeenCalledOnce();
+    expect(mocks.submitComponentProgress).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+
 describe('Studio Reading Room', () => {
+  it('restores this reading’s unsaved notebook editor without copying it to a different reading buffer', async () => {
+    const memory = {};
+    const room = (draftMemory: typeof memory) => <MemoryRouter><StudioReadingRoom kind="apprenticeship" learnerId="42" componentId="READ-1" title="Synthetic reading" navigation={{ ...navigation, embedded: true }} presentation="reference" draftMemory={draftMemory} /></MemoryRouter>;
+    const first = render(room(memory));
+    fireEvent.change(await screen.findByPlaceholderText('Key takeaway, question or next step…'), { target: { value: 'Unfinished note for this reading' } });
+    first.unmount();
+    const other = render(room({}));
+    expect(await screen.findByPlaceholderText('Key takeaway, question or next step…')).toHaveValue('');
+    other.unmount();
+    render(room(memory));
+    expect(await screen.findByPlaceholderText('Key takeaway, question or next step…')).toHaveValue('Unfinished note for this reading');
+    expect(fetchMock.mock.calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(true);
+  });
+
+  it('starts reference mode in focus and preserves the notebook draft when leaving and re-entering focus', async () => {
+    render(<MemoryRouter><StudioReadingRoom kind="apprenticeship" learnerId="42" componentId="READ-1" title="Synthetic reading" navigation={{ ...navigation, embedded: true }} presentation="reference" resourceNavigation={<nav><button>Assigned chapter</button></nav>} /></MemoryRouter>);
+    await screen.findByTestId('canonical-reading');
+    const exitFocus = screen.getByRole('button', { name: 'Exit focus mode' });
+    expect(exitFocus).toHaveAttribute('aria-pressed', 'true');
+    expect(exitFocus.closest('[data-reading-focus]')).toHaveAttribute('data-reading-focus', 'true');
+    expect(screen.getByRole('complementary', { name: 'Notebook and reading settings' })).toHaveAttribute('data-drawer', 'true');
+    expect(screen.getByRole('complementary', { name: 'Notebook and reading settings' })).toHaveAttribute('data-open', 'false');
+    fireEvent.click(exitFocus);
+    expect(screen.getByRole('button', { name: 'Enter focus mode' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('complementary', { name: 'Notebook and reading settings' })).toHaveAttribute('data-drawer', 'false');
+    const settings = screen.getByRole('button', { name: 'Reading settings' });
+    expect(settings).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText('Typeface')).toBeVisible();
+    const notebook = screen.getByRole('region', { name: 'My Notebook' });
+    expect(notebook.compareDocumentPosition(screen.getByRole('region', { name: 'Reading settings' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const draft = await screen.findByPlaceholderText('Key takeaway, question or next step…');
+    fireEvent.change(draft, { target: { value: 'Preserve this unsaved note' } });
+    fireEvent.click(settings);
+    expect(screen.getByLabelText('Typeface')).not.toBeVisible();
+    fireEvent.click(settings);
+    expect(screen.getByLabelText('Typeface')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Reading resources' }));
+    expect(screen.getByRole('dialog', { name: 'Reading resources' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Assigned chapter' }));
+    expect(screen.getByRole('dialog', { name: 'Reading resources' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Close reading resources' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(draft).toHaveValue('Preserve this unsaved note');
+    fireEvent.click(screen.getByRole('button', { name: 'Enter focus mode' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reading settings and notebook' }));
+    expect(screen.getByRole('dialog', { name: 'Notebook and reading settings' })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Key takeaway, question or next step…')).toBe(draft);
+    expect(draft).toHaveValue('Preserve this unsaved note');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.getByRole('dialog', { name: 'Notebook and reading settings' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Close reading settings and notebook' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Exit focus mode' }));
+    expect(draft).toHaveValue('Preserve this unsaved note');
+    expect(fetchMock.mock.calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(true);
+  });
   it.each([true, false])('keeps settings expanded while using the notebook (embedded: %s)', async embedded => {
     render(<MemoryRouter><StudioReadingRoom kind="apprenticeship" learnerId="42" componentId="READ-1" title="Synthetic reading" navigation={{ ...navigation, embedded }} /></MemoryRouter>);
     await screen.findByTestId('canonical-reading');

@@ -1,4 +1,5 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { ReadingRoomDraft } from './readingRoomMemory';
 import { Download, PencilLine, Quote, RotateCcw, Save, Trash2 } from 'lucide-react';
 import { READING_NOTE_MAX_LENGTH, type ReadingNote, type ReadingNoteAnchor } from '@/api/readingWorkspaces';
 import { READING_HIGHLIGHT_COLOURS, readingHighlightColourHex, type ReadingHighlightColour } from '@/pages/learner/video-watch/readingAccessibility';
@@ -21,20 +22,24 @@ function downloadNotes(title: string, notes: ReadingNote[]) {
   URL.revokeObjectURL(href);
 }
 
-export function ReadingNotebookPanel({ notebook, title, passage, passageAnchor, onUseSelection, onClearPassage }: {
+export function ReadingNotebookPanel({ notebook, title, passage, passageAnchor, onUseSelection, onClearPassage, memory }: {
   notebook: ReadingNotebook;
   title: string;
   passage: string;
   passageAnchor?: ReadingNoteAnchor;
   onUseSelection: () => void;
   onClearPassage: () => void;
+  memory?: ReadingRoomDraft;
 }) {
   const id = useId();
-  const [draft, setDraft] = useState('');
-  const [colour, setColour] = useState<ReadingHighlightColour>('yellow');
-  const [editing, setEditing] = useState<ReadingNote | null>(null);
+  const [draft, setDraft] = useState(memory?.editor?.draft ?? '');
+  const [colour, setColour] = useState<ReadingHighlightColour>(memory?.editor?.colour ?? 'yellow');
+  const [editing, setEditing] = useState<ReadingNote | null>(memory?.editor?.editing ?? null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-  const pending = useRef<ReadingNote[] | null>(null);
+  const pending = useRef<ReadingNote[] | null>(memory?.editor?.pending ?? null);
+  const editor = useRef({ draft, colour, editing });
+  editor.current = { draft, colour, editing };
+  useEffect(() => () => { if (memory) memory.editor = { ...editor.current, pending: pending.current }; }, [memory]);
   const { status, notes, message } = notebook;
   const busy = status === 'saving';
 

@@ -87,7 +87,7 @@ function PointWorkspace() {
       {!validResource || activityId && !direct ? <StudioLearningEmpty title="This resource is not assigned to the selected Point" />
         : tab === 'overview' ? <div className="grid gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(16rem,1fr)]">
           <article className={card}><div className="mb-4 flex items-center gap-3"><BookOpen className="h-9 w-9 rounded-xl bg-[var(--studio-content-surface)] text-[var(--studio-content-ink)] p-2" aria-hidden="true" /><h2 className="text-lg font-semibold">Introduction and learning guidance</h2></div>
-            {resources.guides.map(guide => <div key={`${key}:${guide.id}`}><StudioRequiredBadge hours={guide.expectedHours} /><PointOrientation identity={identity} guide={guide} moduleId={week.moduleId} weekId={week.weekId} videoUrls={videoUrls} /><Link className="mt-4 !inline-flex min-h-10 items-center gap-2 text-sm font-semibold underline underline-offset-4" to={pointTabHref(base, 'reading', guide.id)}>Read the original Section Guide<ArrowRight size={14} aria-hidden="true" /></Link></div>)}
+            {(group.guidance ?? []).map(guide => <div key={`${key}:${guide.id}`}><PointOrientation identity={identity} guide={guide} moduleId={week.moduleId} weekId={week.weekId} videoUrls={videoUrls} /></div>)}
           </article>
           <div className="space-y-3"><EntryCard href={pointTabHref(base, 'reading')} title="Reading Room" text={`${resources.readings.length} readings · Your notebook and reading tools`} Icon={BookOpen} /><EntryCard href={pointTabHref(base, 'activities')} title="Activities" text={`${group.activities.length - resources.readings.length} activities · Watch, listen and check your understanding`} Icon={Layers3} /></div>
         </div>

@@ -16,6 +16,8 @@ afterEach(() => vi.restoreAllMocks());
 describe('learner navigation through AppRoutes', () => {
   it.each([
     ['/learner/my-learning', 'Loading page'],
+    ['/studio', 'Loading Studio content…'],
+    ['/studio/commercial/42/week/M/W', 'Loading Studio content…'],
     ['/old-otjh/months', 'Loading monthly records'],
     ['/old-otjh/months/7', 'Loading monthly report'],
   ])('preserves the destination shell while initially loading %s', (path, label) => {

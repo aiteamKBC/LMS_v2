@@ -123,8 +123,7 @@ describe('Studio calendar parity with Tab View', () => {
     expect(await screen.findByRole('heading', { name: 'My Calendar' })).toBeVisible();
     expect(await screen.findAllByRole('button', { name: /Calendar parity session/ })).not.toHaveLength(0);
     expect(screen.getAllByRole('main')).toHaveLength(1);
-    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Calendar');
-    expect(screen.getByRole('link', { name: 'Calendar' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('banner', { name: 'Studio workspace' })).toHaveTextContent('Calendar');
     expect(screen.queryByText('Continue to Calendar in Tab View')).not.toBeInTheDocument();
     expect(readLearningViewSelection(42)).toBe('studio');
     for (const mode of ['Week', 'Day', 'Month']) {
@@ -159,7 +158,8 @@ describe('Studio calendar parity with Tab View', () => {
     await screen.findByRole('heading', { name: 'My Calendar' });
     await waitFor(() => expect(fetchLearnerCalendarEvents).toHaveBeenCalled());
     for (const call of vi.mocked(fetchLearnerCalendarEvents).mock.calls) expect(call.slice(0, 2)).toEqual([kind, '456']);
-    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Calendar');
+    expect(screen.getByRole('banner', { name: 'Studio workspace' })).toHaveTextContent('Calendar');
+    fireEvent.click(screen.getByRole('button', { name: 'Open Studio navigation' }));
     expect(screen.getByRole('link', { name: 'Calendar' })).toHaveAttribute('href', `/studio/${kind}/456/calendar`);
   });
 

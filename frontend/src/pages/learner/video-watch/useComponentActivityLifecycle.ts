@@ -87,7 +87,7 @@ function nextActivityRoute(detail: LearnerDetail | null, currentComponentId: str
   };
 }
 
-export function useComponentActivityLifecycle(identity?: { kind: string; id: string; componentId: string; readOnly?: boolean }) {
+export function useComponentActivityLifecycle(identity?: { kind: string; id: string; componentId: string; readOnly?: boolean; timingPaused?: boolean }) {
   const params = useParams<{ kind: string; id: string; componentId: string }>();
   const { kind, id, componentId } = identity ?? params;
   const timerStorageKey = activityTimerStorageKey(kind, id, componentId);
@@ -464,7 +464,7 @@ export function useComponentActivityLifecycle(identity?: { kind: string; id: str
     trackingGeneration,
     syncEnabled: recordingAttempt && canRecordTime,
     completionInFlightRef,
-    clockActive: phase === 'consume' && !retakeOpen && recordingAttempt && canRecordTime && !expiredTiming
+    clockActive: !identity?.timingPaused && phase === 'consume' && !retakeOpen && recordingAttempt && canRecordTime && !expiredTiming
       && !(waitsForPreview && (loading || Boolean(loadError) || !openable || readyContent !== previewInstance))
       && (activeMedia ? playerPlaying : (unsupported || playerPlaying)),
     countInBackground: activeMedia,

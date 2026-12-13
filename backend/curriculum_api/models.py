@@ -10,6 +10,20 @@ from django.utils import timezone
 INACTIVE_STATUSES = ('inactive', 'archived')
 
 
+class StudioWeekPoints(models.Model):
+    """Presentation only. Database FKs/constraints are installed by migration 0104."""
+    week_id = models.TextField(primary_key=True)
+    module_id = models.TextField()
+    points_json = models.JSONField()
+    revision = models.IntegerField()
+    updated_by = models.BigIntegerField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        managed = False
+        db_table = 'curriculum"."studio_week_points'
+
+
 class LegacyLifecycleQuerySet(models.QuerySet):
     """Compatibility bridge for retained callers and historical test fixtures.
 

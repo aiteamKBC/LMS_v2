@@ -62,7 +62,7 @@ function AccountReminders({ identity, accountId, preview, children }: { identity
   const requestLoad = useCallback(() => setRequested(true), []);
   const normalizedPath = pathname.replace(/\/$/, '');
   // The retired page redirects to Home; do not start sources before that redirect.
-  const isHome = normalizedPath === basePath || normalizedPath === `${basePath}/my-learning` || /^\/week\/[^/]+\/[^/]+$/.test(normalizedPath.slice(basePath.length));
+  const isHome = normalizedPath === basePath || normalizedPath === `${basePath}/my-learning` || /^\/week\/[^/]+\/[^/]+(?:\/|$)/.test(normalizedPath.slice(basePath.length));
   // Assignment content has no dependency on dashboard reminders. Load them
   // when requested, without competing with the assignment's own reads.
   const isAssignment = /^\/assignments(?:\/|$)/.test(normalizedPath.slice(basePath.length));

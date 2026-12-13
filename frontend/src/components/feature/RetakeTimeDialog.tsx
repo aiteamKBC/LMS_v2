@@ -1,3 +1,5 @@
+import { useExplicitDialogDismissal } from './DialogDismissalPolicy';
+import { X } from 'lucide-react';
 import { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -7,6 +9,7 @@ export function RetakeTimeDialog({ onChoose, onClose }: {
   onChoose: (choice: RetakeTimeChoice) => void;
   onClose: () => void;
 }) {
+  const explicitDismissal = useExplicitDialogDismissal();
   const title = useId();
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
@@ -22,7 +25,7 @@ export function RetakeTimeDialog({ onChoose, onClose }: {
     <div ref={panel} role="dialog" aria-modal="true" aria-labelledby={title}
       className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-xl"
       onKeyDown={event => {
-        if (event.key === 'Escape') { event.preventDefault(); close.current(); }
+        if (event.key === 'Escape' && !explicitDismissal) { event.preventDefault(); close.current(); }
         if (event.key === 'Tab') {
           const buttons = panel.current!.querySelectorAll('button');
           const first = buttons[0], last = buttons[buttons.length - 1];
@@ -39,7 +42,7 @@ export function RetakeTimeDialog({ onChoose, onClose }: {
         Use new attempt date and duration
       </button>
       <p className="text-xs text-foreground-500">If this attempt is unsuccessful, your currently accepted time stays unchanged. Your attempt history is kept.</p>
-      <button type="button" className="rounded-lg px-4 py-2 font-semibold" onClick={onClose}>Cancel</button>
+      <button type="button" aria-label={explicitDismissal ? "Close re-attempt options" : undefined} className="rounded-lg px-4 py-2 font-semibold" onClick={onClose}>{explicitDismissal ? <X size={20} /> : "Cancel"}</button>
     </div>
   </div>, document.body);
 }

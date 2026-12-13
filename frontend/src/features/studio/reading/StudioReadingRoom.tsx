@@ -1,6 +1,7 @@
+import { StudioLoading } from '../shared/StudioLoading';
 import { StudioActivityNavigation, StudioAdjacentActivities } from '../shared/StudioActivityNavigation';
-import { useId, useRef, useState, type ReactNode } from 'react';
-import { BookOpen, Check, ChevronDown, NotebookPen, Settings2, Timer } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { ArrowLeft, BookOpen, Check, ChevronDown, Maximize2, Minimize2, NotebookPen, Settings2, Timer } from 'lucide-react';
 import { useComponentActivityLifecycle } from '@/pages/learner/video-watch/useComponentActivityLifecycle';
 import { type LearnerKind } from '@/api/learnerDetail';
 import type { ReadingNoteAnchor } from '@/api/readingWorkspaces';
@@ -13,8 +14,10 @@ import { useReadingNotebook } from './useReadingNotebook';
 import { useStudioReadingPreferences } from './useStudioReadingPreferences';
 import styles from './studioReading.module.css';
 import { captureNoteSelection, useNoteHighlights } from './noteHighlights';
-import { StudioReadingListening } from './StudioReadingListening';
+import { StudioReadingListening, type ReadingCompanion, type TutorConversationPanel } from './StudioReadingListening';
+import type { ReadingRoomDraft } from './readingRoomMemory';
 import { ReadingParagraphContext } from '@/pages/learner/video-watch/readingParagraphs';
+import { ReadingTools } from '../lovable/ReadingTools';
 
 import type { StudioActivityNavigationData } from '../shared/StudioActivityNavigation';
 export type StudioReadingNavigation = StudioActivityNavigationData;
@@ -40,23 +43,38 @@ export function StudioReadingRoom(props: Parameters<typeof StudioReadingRoomCont
   return <StudioReadingRoomContent key={`${auth.account?.id ?? 'preview'}:${props.kind}:${props.learnerId}:${props.componentId}`} {...props} />;
 }
 
-function StudioReadingRoomContent({ kind, learnerId, componentId, title, navigation, resourceNavigation, relatedResources, companions = [] }: {
+function StudioReadingRoomContent({ kind, learnerId, componentId, title, navigation, resourceNavigation, relatedResources, companions = [], presentation, onBack, narratedAudio, listeningActivityOpen = false, tutorConversation, draftMemory }: {
   kind: LearnerKind; learnerId: string; componentId: string; title: string; navigation: StudioReadingNavigation;
+  presentation?: 'reference'; onBack?: () => void;
   resourceNavigation?: ReactNode;
+  narratedAudio?: ReactNode;
+  listeningActivityOpen?: boolean;
   relatedResources?: ReactNode;
-  companions?: { id: string; title: string; expectedHours?: number | null }[];
+  companions?: ReadingCompanion[];
+  tutorConversation?: TutorConversationPanel;
+  draftMemory?: ReadingRoomDraft;
 }) {
+  const reference = presentation === 'reference';
   const ids = useId();
   const Heading = navigation.embedded ? 'h2' : 'h1';
   const { auth } = useAuth();
   const account = auth.account;
   const isOwner = Boolean(account && account.role === 'learner' && account.subjectType === 'learner'
     && String(account.subjectId) === learnerId);
-  const activity = useComponentActivityLifecycle({ kind, id: learnerId, componentId, readOnly: !isOwner });
+  const [conversationActive, setConversationActive] = useState(false);
+  const listeningOpen = listeningActivityOpen || conversationActive;
+  const activity = useComponentActivityLifecycle({ kind, id: learnerId, componentId, readOnly: !isOwner, timingPaused: listeningOpen });
   const { component, completed, canProgress, onContentReady: onReady } = activity;
-  const [passage, setPassage] = useState('');
-  const [passageAnchor, setPassageAnchor] = useState<ReadingNoteAnchor>();
+  const [passage, setPassage] = useState(draftMemory?.passage ?? '');
+  const [passageAnchor, setPassageAnchor] = useState<ReadingNoteAnchor | undefined>(draftMemory?.passageAnchor);
+  const selection = useRef({ passage, passageAnchor });
+  selection.current = { passage, passageAnchor };
+  useEffect(() => () => { if (draftMemory) Object.assign(draftMemory, selection.current); }, [draftMemory]);
   const [notebookOpen, setNotebookOpen] = useState(true);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(true);
+  const [resourcesOpen, setResourcesOpen] = useState(false);
+  const [focusMode, setFocusMode] = useState(reference);
   const readingRef = useRef<HTMLDivElement | null>(null);
 
   const preferences = useStudioReadingPreferences(componentId, isOwner);
@@ -69,6 +87,7 @@ function StudioReadingRoomContent({ kind, learnerId, componentId, title, navigat
     setPassage(selected.passage);
     setPassageAnchor(selected.anchor);
     setNotebookOpen(true);
+    if (reference) setToolsOpen(true);
   };
 
   const reveal = (panel: 'notebook' | 'settings') => {
@@ -77,29 +96,52 @@ function StudioReadingRoomContent({ kind, learnerId, componentId, title, navigat
   };
 
   const timingLabel = completed ? 'Reading complete'
+    : listeningOpen ? 'Reading timer paused while the listening activity is open'
     : !canProgress ? 'Preview: reading time is not recorded'
     : !activity.componentAccess.open ? 'Reading time is recorded during working hours'
     : activity.expiredTiming ? 'Timing paused: restore your saved time below'
     : activity.phase !== 'consume' ? 'Timing paused while completing' : 'Counts while loaded and visible';
 
+  const panels = <>
+    <Panel id={`${ids}-notebook`} icon={<NotebookPen aria-hidden="true" />} title="My Notebook" open={notebookOpen} onToggle={() => setNotebookOpen(value => !value)}>
+      <ReadingNotebookPanel notebook={notebook} title={title} passage={passage} passageAnchor={passageAnchor} onUseSelection={captureSelection} onClearPassage={() => { setPassage(''); setPassageAnchor(undefined); }} memory={draftMemory} />
+    </Panel>
+    <Panel id={`${ids}-settings`} icon={<Settings2 aria-hidden="true" />} title="Reading settings" open={settingsOpen} onToggle={() => setSettingsOpen(value => !value)}>
+      <ReadingSettingsPanel preferences={preferences.preferences} onChange={preferences.update} persisted={preferences.persisted} saveError={preferences.saveError} />
+    </Panel>
+    {relatedResources}
+  </>;
+
   return (
-    <div data-studio-tone="reading" className={styles.room}>
+    <div data-studio-tone="reading" data-reference-reading={reference || undefined} data-reading-focus={reference && focusMode || undefined} className={styles.room}>
       <StudioActivityNavigation navigation={navigation} />
-      {resourceNavigation}
+      {reference ? <header className="studio-reading-heading">
+        <button onClick={onBack} aria-label="Back to Week" className="studio-reading-back"><ArrowLeft size={16} /><span>Back to Week</span></button>
+        <div className="studio-reading-heading-title"><h1 id={`${ids}-title`} className="truncate text-sm font-semibold" title={title}>{title}</h1></div>
+        <span className="studio-reading-clock text-xs text-muted-foreground" title={timingLabel}><Timer size={16} />{completed ? 'Recorded' : 'Reading time'} {completed ? formatRecordedClock(activity.completedTime) ?? 'Not recorded' : formatClock(activity.elapsedSeconds)}</span>
+        <div className="studio-reading-actions">
+          {resourceNavigation && <button aria-label="Reading resources" className="studio-reading-resources-toggle" onClick={() => { setToolsOpen(false); setResourcesOpen(true); }}><BookOpen size={17} /><span>Resources</span></button>}
+          <button aria-label="Reading settings and notebook" className="studio-reading-tools-toggle" onClick={() => { setResourcesOpen(false); setNotebookOpen(true); setToolsOpen(true); reveal('notebook'); }}><NotebookPen size={17} /><span>My Notebook</span></button>
+          <button aria-label={focusMode ? 'Exit focus mode' : 'Enter focus mode'} aria-pressed={focusMode} onClick={() => { setResourcesOpen(false); setToolsOpen(false); setFocusMode(value => !value); }}>{focusMode ? <Minimize2 size={17} /> : <Maximize2 size={17} />}<span>{focusMode ? 'Exit focus' : 'Focus'}</span></button>
+        </div>
+      </header> : resourceNavigation}
 
       {!navigation.embedded && <div className={styles.compactControls} aria-label="Reading tools">
         <button type="button" onClick={() => reveal('notebook')}><NotebookPen aria-hidden="true" />Notebook</button>
         <button type="button" onClick={() => reveal('settings')}><Settings2 aria-hidden="true" />Settings</button>
       </div>}
 
-      {navigation.embedded && <div role="group" aria-label="Reading tools" className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-surface)] px-4 py-3">
+      {navigation.embedded && !reference && <div role="group" aria-label="Reading tools" className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-surface)] px-4 py-3">
         <Heading id={`${ids}-title`} className="mr-auto text-sm font-semibold">{title}</Heading>
         <span className="inline-flex items-center gap-2 text-xs text-[var(--studio-text-muted)]" title={timingLabel}><Timer size={15} aria-hidden="true" />{completed ? 'Recorded' : 'Reading time'} <strong className="tabular-nums">{completed ? formatRecordedClock(activity.completedTime) ?? 'Not recorded' : formatClock(activity.elapsedSeconds)}</strong></span>
         <button type="button" aria-expanded={notebookOpen} aria-controls={`${ids}-notebook`} onClick={() => reveal('notebook')} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-[var(--studio-accent-surface)] px-3 text-sm font-semibold"><NotebookPen size={16} aria-hidden="true" />My Notebook</button>
       </div>}
 
-      <div className={navigation.embedded ? 'grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]' : styles.layout}>
-        <article className={`${styles.readingCard} ${navigation.embedded ? '!shadow-none' : ''}`} aria-labelledby={`${ids}-title`}>
+      <div className={reference ? "studio-reading-layout" : navigation.embedded ? 'grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]' : styles.layout}>
+        {reference && resourceNavigation && <ReadingTools resources forceDrawer open={resourcesOpen} onClose={() => setResourcesOpen(false)}>{resourceNavigation}</ReadingTools>}
+        <article className={`${styles.readingCard} ${reference ? "studio-reading-paper" : ""} ${navigation.embedded ? '!shadow-none' : ''}`} aria-labelledby={`${ids}-title`}>
+          {narratedAudio}
+          {listeningOpen && !completed && <p role="status" className="studio-reading-paused">{reference ? 'Reading timer paused while listening is open. Switch to Device read-aloud to resume reading.' : 'Reading timer paused while listening is open. Close the player to resume.'}</p>}
           {!navigation.embedded && <header className={styles.readingHeader}>
             <span className={styles.readingIcon} aria-hidden="true"><BookOpen /></span>
             <div>
@@ -127,8 +169,8 @@ function StudioReadingRoomContent({ kind, learnerId, componentId, title, navigat
           {[activity.timingNotice, activity.rewardNotice].filter(Boolean).map((notice, index) => <p key={index} role="status">{notice}</p>)}
           {activity.phase === 'reflect' && <ActivityReflection activity={activity} />}
 
-          <div ref={readingRef} className={`${styles.readingBody} ${navigation.embedded ? '!max-w-none !p-4 sm:!p-5' : ''}`} hidden={activity.phase === 'reflect'}>
-            {activity.loading && <p role="status" className={styles.panelLead}>Loading the reading…</p>}
+          <div ref={readingRef} className={`${styles.readingBody} ${reference ? 'studio-reading-body' : navigation.embedded ? '!max-w-none !p-4 sm:!p-5' : ''}`} hidden={activity.phase === 'reflect'}>
+            {activity.loading && <StudioLoading label="Loading the reading…" />}
             {activity.loadError && (
               <div className={styles.notice} role="alert">
                 <p>{activity.loadError}</p>
@@ -140,7 +182,10 @@ function StudioReadingRoomContent({ kind, learnerId, componentId, title, navigat
               <ReadingParagraphContext.Provider value>
               <AccessibleReadingMaterial component={component} title={title} onReady={onReady}
                 preferences={preferences.preferences} showToolbar={false} supplementaryText={navigation.embedded}
-                renderListening={controls => activity.phase === 'consume' ? <StudioReadingListening kind={kind} learnerId={learnerId} controls={controls} companions={companions} /> : null} />
+                renderListening={controls => activity.phase === 'consume' ? reference
+                  ? <div className="studio-reading-listen"><StudioReadingListening collapsible kind={kind} learnerId={learnerId} controls={controls} companions={companions}
+                    conversation={tutorConversation && { ...tutorConversation, onActiveChange: setConversationActive }} /></div>
+                  : <StudioReadingListening kind={kind} learnerId={learnerId} controls={controls} companions={companions} /> : null} />
               </ReadingParagraphContext.Provider>
             )}
           </div>
@@ -157,7 +202,7 @@ function StudioReadingRoomContent({ kind, learnerId, componentId, title, navigat
           </footer>
         </article>
 
-        <aside className={styles.sidePanels} aria-label="Notebook and reading settings">
+        {reference ? <ReadingTools forceDrawer={focusMode} open={toolsOpen} onClose={() => setToolsOpen(false)}>{panels}</ReadingTools> : <aside className={styles.sidePanels} aria-label="Notebook and reading settings">
           {relatedResources && <div className="min-w-0 min-[721px]:col-span-2 min-[1181px]:col-span-1">{relatedResources}</div>}
           <Panel id={`${ids}-notebook`} icon={<NotebookPen aria-hidden="true" />} title={navigation.embedded ? 'My Notebook' : 'Reading notebook'}
             toolbarControlled={navigation.embedded} open={notebookOpen} onToggle={() => setNotebookOpen(open => !open)}>
@@ -169,7 +214,7 @@ function StudioReadingRoomContent({ kind, learnerId, componentId, title, navigat
             <ReadingSettingsPanel preferences={preferences.preferences} onChange={preferences.update}
               persisted={preferences.persisted} saveError={preferences.saveError} />
           </Panel>
-        </aside>
+        </aside>}
       </div>
 
       <div className={styles.completionDialogs}><ActivityCompletionDialogs activity={activity} /></div>

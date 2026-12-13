@@ -21,32 +21,32 @@ function view(changes: Partial<LearnerCalendarEvent> = {}, overrides: Partial<St
   return { value, reminders, trigger: screen.getByRole('button', { name: 'Coaching & Reviews' }) };
 }
 
-it('opens without navigating and supports trigger toggle, close button and outside pointer', () => {
+it('opens without navigation and dismisses only with its close button', () => {
   const { trigger, value } = view();
-  expect(trigger).toHaveAttribute('aria-expanded', 'false');
   fireEvent.click(trigger);
-  expect(screen.getByRole('dialog', { name: 'Coaching & Reviews' })).toBeVisible();
-  expect(trigger).toHaveAttribute('aria-expanded', 'true');
   expect(screen.getByLabelText('Current route')).toHaveTextContent('/studio/assignments');
   expect(value.requestLoad).toHaveBeenCalledOnce();
   fireEvent.click(trigger);
-  expect(screen.queryByRole('dialog')).toBeNull();
-  fireEvent.click(trigger); fireEvent.click(screen.getByRole('button', { name: 'Close Coaching & Reviews' }));
-  expect(trigger).toHaveFocus(); expect(screen.queryByRole('dialog')).toBeNull();
-  fireEvent.click(trigger); fireEvent.pointerDown(screen.getByRole('button', { name: 'Outside control' }));
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'Outside control' }));
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(screen.getByRole('dialog', { name: 'Coaching & Reviews' })).toBeVisible();
+  expect(value.requestLoad).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole('button', { name: 'Close Coaching & Reviews' }));
+  expect(trigger).toHaveFocus();
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
-it('supports Enter, Escape with focus restoration, and tabbing outside', async () => {
+it('keeps keyboard access to X and does not dismiss when focus leaves', async () => {
   const user = userEvent.setup(); const { trigger } = view();
   trigger.focus(); await user.keyboard('{Enter}');
   expect(screen.getByRole('dialog')).toHaveFocus();
-  await user.keyboard('{Escape}'); expect(trigger).toHaveFocus(); expect(screen.queryByRole('dialog')).toBeNull();
-  await user.keyboard(' '); await user.tab();
-  expect(screen.getByRole('button', { name: 'Close Coaching & Reviews' })).toHaveFocus();
-  await user.tab(); await user.tab(); await user.tab();
-  expect(screen.getByRole('button', { name: /Notifications/ })).toHaveFocus();
-  expect(screen.queryByRole('dialog')).toBeNull();
+  await user.keyboard('{Escape}');
+  expect(screen.getByRole('dialog')).toBeVisible();
+  fireEvent.blur(screen.getByRole('dialog'), { relatedTarget: trigger });
+  expect(screen.getByRole('dialog')).toBeVisible();
+  screen.getByRole('button', { name: 'Close Coaching & Reviews' }).focus();
+  await user.keyboard('{Enter}');
+  expect(screen.queryByRole('dialog')).toBeNull(); expect(trigger).toHaveFocus();
 });
 
 it.each(meetingKinds)('uses canonical schedule and reschedule actions for %s', kind => {
@@ -103,6 +103,8 @@ it('preserves preview restrictions and switches independently to notifications',
   const bell = screen.getByRole('button', { name: 'Notifications, 2 unread' });
   fireEvent.click(bell);
   expect(reminders.requestLoad).toHaveBeenCalledOnce();
+  expect(screen.getByRole('dialog', { name: 'Coaching & Reviews' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Close Coaching & Reviews' }));
   expect(screen.queryByRole('dialog', { name: 'Coaching & Reviews' })).toBeNull();
   expect(screen.getByRole('dialog', { name: 'Notifications' })).toBeVisible();
   expect(screen.getByLabelText('Current route')).toHaveTextContent('/studio/assignments');

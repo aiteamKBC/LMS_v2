@@ -1,6 +1,6 @@
 import { useLearnerSummaryParam } from '@/hooks/useLearnerSummaryParam';
 import { useWeeklyLearning, useWeeklyLearningWeek } from '@/hooks/useWeeklyLearning';
-import { useWebPointPlan } from '@/hooks/useWebPointPlan';
+import { useStudioPointPlan } from './useStudioPointPlan';
 import { useAuth } from '@/hooks/useAuth';
 import { useParams } from 'react-router-dom';
 import type { LearnerKind } from '@/api/learnerDetail';
@@ -46,7 +46,7 @@ export function useStudioLearning() {
     true,
     true,
   );
-  const points = useWebPointPlan(
+  const points = useStudioPointPlan(
     identity?.kind,
     identity?.id,
     !!weekly.real?.weeks.some(week => !!week.weekId),

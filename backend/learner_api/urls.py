@@ -23,6 +23,8 @@ from .dashboard_metrics import learner_metrics
 from .overall_otjh import learner_overall_otjh
 from .overview_week import overview_week
 from .web_week_points import web_points
+from .studio_guidance import studio_guidance
+from .studio_points import studio_points
 from .rewards_summary import learner_rewards_summary
 from .profile_photo import learner_profile_photo
 from .attendance_lectures import attendance_lectures
@@ -285,6 +287,8 @@ urlpatterns = [
     path("weekly-learning/<str:kind>/<int:pk>/", dashboard_weekly, name="learner-weekly-learning"),
     path("studio/<str:kind>/<int:pk>/home/", dashboard_weekly,
          {'home_projection': True}, name="learner-studio-home"),
+    path("studio/<str:kind>/<int:pk>/guidance/", studio_guidance, name="learner-studio-guidance"),
+    path("studio/<str:kind>/<int:pk>/points/", studio_points, name="learner-studio-points"),
     path("dashboard/<str:kind>/<int:pk>/header/", dashboard_header, name="learner-dashboard-header"),
     path("dashboard/<str:kind>/<int:pk>/header/minimal/", dashboard_header, {'minimal': True}, name="learner-dashboard-minimal-header"),
     path("dashboard/<str:kind>/<int:pk>/bootstrap/", dashboard_bootstrap, name="learner-dashboard-bootstrap"),

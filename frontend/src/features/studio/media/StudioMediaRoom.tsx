@@ -1,3 +1,4 @@
+import { StudioLoading } from '../shared/StudioLoading';
 import { StudioActivityNavigation, StudioAdjacentActivities } from '../shared/StudioActivityNavigation';
 import { Check, Headphones, Play, Timer } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -10,6 +11,7 @@ import { ActivityKsbMappings } from '@/components/feature/ActivityKsbMappings';
 import { formatClock, formatRecordedClock } from '@/components/feature/ReflectionWindow.helpers';
 import type { StudioReadingNavigation } from '../reading/StudioReadingRoom';
 import { StudioRecordingTransport } from '../reading/StudioRecordingTransport';
+import type { RecordingBookmark } from '../reading/readingRoomMemory';
 
 interface StudioMediaRoomProps {
   kind: LearnerKind;
@@ -18,6 +20,8 @@ interface StudioMediaRoomProps {
   title: string;
   navigation: StudioReadingNavigation;
   relatedResources?: ReactNode;
+  presentation?: 'reference' | 'reading';
+  playbackBookmark?: RecordingBookmark;
 }
 
 const action = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-[var(--studio-border-strong)] bg-[var(--studio-content-surface)] px-4 py-3 text-sm font-bold text-[var(--studio-text)] disabled:cursor-not-allowed disabled:opacity-50';
@@ -32,7 +36,7 @@ export function StudioMediaRoom(props: StudioMediaRoomProps) {
   </div> : media;
 }
 
-function MediaActivity({ kind, learnerId, componentId, title, navigation }: StudioMediaRoomProps) {
+function MediaActivity({ kind, learnerId, componentId, title, navigation, presentation, playbackBookmark }: StudioMediaRoomProps) {
   const { auth } = useAuth();
   const account = auth.account;
   const isOwner = account?.role === 'learner' && account.subjectType === 'learner' && String(account.subjectId) === learnerId;
@@ -46,7 +50,7 @@ function MediaActivity({ kind, learnerId, componentId, title, navigation }: Stud
   const missingVideo = contentKind === 'video' && !activity.parsed && !activity.recordedEvent;
   const Icon = contentKind === 'video' ? Play : Headphones;
 
-  return <div data-studio-tone={contentKind === 'audio' ? 'audio' : 'learning'} className="mx-auto max-w-6xl space-y-5 text-[var(--studio-text)]">
+  return <div data-reference-media={presentation ? contentKind : undefined} data-compact-media={presentation === 'reading' || undefined} data-studio-tone={contentKind === 'audio' ? 'audio' : 'learning'} className="mx-auto max-w-6xl space-y-5 text-[var(--studio-text)]">
     <StudioActivityNavigation navigation={navigation} />
     <section aria-labelledby="studio-media-title" className="overflow-hidden rounded-3xl border border-[var(--studio-border)] bg-[var(--studio-surface)] shadow-sm">
       <header className="flex flex-wrap items-center gap-4 border-b border-[var(--studio-border)] p-5 sm:p-7">
@@ -58,7 +62,8 @@ function MediaActivity({ kind, learnerId, componentId, title, navigation }: Stud
         {completed && <span className="inline-flex items-center gap-1 rounded-full bg-[var(--studio-sage-surface)] px-3 py-2 text-xs font-bold text-[var(--studio-sage-ink)]"><Check size={16} aria-hidden="true" />Completed</span>}
       </header>
       <div className="space-y-5 p-4 sm:p-7">
-        {activity.loading ? <p role="status">Loading your media…</p>
+        {presentation === 'reading' && completed && <p role="status" className="text-sm font-semibold text-[var(--studio-sage-ink)]">Completed</p>}
+        {activity.loading ? <StudioLoading label="Loading your media…" />
           : activity.loadError ? <div role="alert"><p>{activity.loadError}</p><button className={action} onClick={() => activity.setLoadRevision(value => value + 1)}>Try again</button></div>
           : !component || !mediaKind ? <p>This media activity is not available in your plan.</p>
           : !allowed ? <p role="alert">You cannot access this learner's media activity.</p>
@@ -73,7 +78,7 @@ function MediaActivity({ kind, learnerId, componentId, title, navigation }: Stud
                 preview={!isOwner} onRecordingPlayingChange={activity.setPlayerPlaying} />
               : <ComponentBody component={component} contentKind={contentKind} parsed={activity.parsed} title={title}
                 readingCompanion={contentKind === 'audio'}
-                renderAudio={(player, ref) => <StudioRecordingTransport audioRef={ref} title={title}>{player}</StudioRecordingTransport>}
+                renderAudio={(player, ref) => <StudioRecordingTransport audioRef={ref} title={title} presentation={presentation} bookmark={playbackBookmark}>{player}</StudioRecordingTransport>}
                 preview={!isOwner} onDuration={duration => activity.setRealDuration(previous => previous ?? duration)}
                 onProgress={() => undefined} onPlayingChange={activity.setPlayerPlaying}
                 onContentReady={activity.onContentReady} onEnded={() => activity.setPlayerPlaying(false)}
@@ -82,7 +87,7 @@ function MediaActivity({ kind, learnerId, componentId, title, navigation }: Stud
 
         {playable && !missingVideo && <>
           {!isOwner ? <p role="status" className="rounded-xl bg-[var(--studio-canvas)] p-4 text-sm">Preview only. Playback does not record learner progress or learning hours.</p>
-            : <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-canvas)] p-4">
+            : <div className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-canvas)] p-4 ${presentation === 'reading' ? 'studio-listening-time' : ''}`}>
               <div className="flex items-center gap-3"><Timer size={20} aria-hidden="true" /><div>
                 <p className="text-xs text-[var(--studio-text-muted)]">{completed && !recordingAttempt ? 'Recorded time' : 'Activity time'}</p>
                 <strong className="font-mono text-lg tabular-nums" aria-label="Activity time">{completed && !recordingAttempt ? formatRecordedClock(activity.completedTime) ?? 'Not recorded' : formatClock(activity.elapsedSeconds)}</strong>
