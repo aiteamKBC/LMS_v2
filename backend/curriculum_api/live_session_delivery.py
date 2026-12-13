@@ -97,6 +97,8 @@ def authored_calendar_slots(module_id, weeks, components, series, occurrences, p
         return None
     series_by_id = {str(row['id']): row for row in series
                     if str(row.get('module_catalogue_id')) == str(module_id)}
+    if not series_by_id:
+        return None  # Shared-only modules retain their verified source-calendar resolver.
     own = [{**row, 'module_catalogue_id': module_id,
             'timezone': series_by_id[str(row['live_session_id'])].get('timezone')}
            for row in occurrences if str(row.get('live_session_id')) in series_by_id]

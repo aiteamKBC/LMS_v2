@@ -10711,6 +10711,14 @@ def collect_live_session_events(
                         end_minutes = round(event['endHour'] * 60)
                         event['timeLabel'] = f"{start:%H:%M} - {(end_minutes // 60) % 24:02d}:{end_minutes % 60:02d}"
                         event['isTimeEstimated'] = False
+                    shared_slot = shared_calendar_slots.get(card.get('week_id'))
+                    if shared_slot and shared_slot.get('liveSessionUrl'):
+                        from learner_api.calendar_shared_delivery import apply_shared_calendar_slot
+                        # The assigned module's existing resolver has already
+                        # verified this unique shared source, including overrides.
+                        event['meetingLink'] = ''
+                        event = apply_shared_calendar_slot(event, shared_slot)
+                        event['notes'] = f"{event['title']}."
                 if ((not include_past and date.fromisoformat(event['date']) < today)
                         or (start_date and date.fromisoformat(event['date']) < start_date)
                         or (end_date and date.fromisoformat(event['date']) > end_date)):

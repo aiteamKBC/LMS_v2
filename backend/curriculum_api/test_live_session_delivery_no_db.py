@@ -144,6 +144,10 @@ class CalendarIdentityTests(unittest.TestCase):
             card['live_session_settings'] = {}
         self.assertIsNone(self.slots())
 
+    def test_shared_only_module_keeps_the_existing_shared_source_resolution(self):
+        self.series = []
+        self.assertIsNone(self.slots())
+
     def test_retired_unclaimed_occurrences_are_not_restored_as_calendar_slots(self):
         for status in ('cancelled', 'deleted', 'superseded', 'failed'):
             self.occurrences.append(occurrence(99, 20, id='OLD', status=status))
@@ -167,7 +171,7 @@ class CalendarIdentityTests(unittest.TestCase):
         unbooked = next(s for s in slots if not s['occurrence'])
         self.assertEqual(unbooked['session']['date'], '2026-12-11')
 
-    def test_actual_calendar_entry_point_preserves_titles_dates_join_and_keys(self):
+    def collect_events(self):
         path = Path(__file__).parents[1] / 'coach_api' / 'views.py'
         nodes = [n for n in ast.parse(path.read_text(encoding='utf-8-sig')).body
                  if isinstance(n, ast.FunctionDef) and n.name in {'collect_live_session_events', 'build_live_session_calendar_event'}]
@@ -196,11 +200,17 @@ class CalendarIdentityTests(unittest.TestCase):
         calendar.read_module_calendar_context = lambda rows: rows
         calendar.module_session_plan_for_count = lambda *args: self.plan
         shared = ModuleType('learner_api.calendar_shared_delivery')
-        shared.read_shared_calendar_slots = lambda *args: {}
+        shared.read_shared_calendar_slots = lambda *args: getattr(self, 'shared_deliveries', {})
+        shared.apply_shared_calendar_slot = lambda event, delivery: {**event, 'occurrenceId': delivery['teamsOccurrenceId'],
+            'date': delivery['sessionDate'], 'startsAt': delivery['sessionDateTimeUtc'], 'meetingLink': delivery['liveSessionUrl']}
         with patch.dict(sys.modules, {'curriculum_api.delivery_calendar': calendar, 'learner_api.calendar_shared_delivery': shared}):
             exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), ns)
             events = ns['collect_live_session_events']('', '', require_coach_access=False,
                                                        include_past=True, learner_module_ids=['M'])
+        return events
+
+    def test_actual_calendar_entry_point_preserves_titles_dates_join_and_keys(self):
+        events = self.collect_events()
         scope = next(e for e in events if e['occurrenceId'] == 'O1')
         self.assertTrue(scope['title'].endswith('Scope Definition and WBS'))
         self.assertEqual(scope['date'], '2026-12-09')
@@ -213,6 +223,17 @@ class CalendarIdentityTests(unittest.TestCase):
         self.assertEqual((master['startHour'], master['durationMinutes']), (10, 90))
         self.assertEqual(master['timeLabel'], '10:00 - 11:30')
         self.assertEqual(len({e['id'] for e in events}), len(events))
+
+
+    def test_own_additional_series_does_not_displace_a_verified_shared_delivery(self):
+        self.shared_deliveries = {'W0': {'teamsOccurrenceId':'SHARED-O', 'sessionDate':'2026-12-03',
+            'sessionDateTimeUtc':'2026-12-03T10:00:00+00:00', 'liveSessionUrl':'https://example.invalid/shared'}}
+        events=self.collect_events()
+        shared=next(e for e in events if e['occurrenceId']=='SHARED-O')
+        self.assertEqual(shared['date'],'2026-12-03')
+        self.assertEqual(shared['meetingLink'],'https://example.invalid/shared')
+        self.assertEqual(shared['id'],'live-session-M-component-C0')
+        self.assertEqual(next(e for e in events if e['occurrenceId']=='O1')['date'],'2026-12-09')
 
 
 class LearnerDeliveryProjectionTests(unittest.TestCase):
