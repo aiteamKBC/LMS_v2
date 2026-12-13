@@ -2,6 +2,7 @@
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Menu } from 'lucide-react';
 import { ExplicitDialogDismissal } from '@/components/feature/DialogDismissalPolicy';
+import { ActivityDialogPresentation } from '@/components/feature/ActivityDialogPresentation';
 import { useAuth } from '@/hooks/useAuth';
 import { rememberLearningViewSelection } from '@/features/learning-view/session';
 import { studioPageForPath } from '../shared/navigation';
@@ -17,14 +18,16 @@ import { studioSelectedWeek } from '../learning/model';
 import tokens from '../shared/studioTokens.module.css';
 import '../lovable/reference.css';
 import '../lovable/integration.css';
+import { StudioPenCursor } from '../cursor/StudioPenCursor';
+import '../assessment/completionRecovery.css';
 
 export default function StudioLayout() {
   const { auth } = useAuth();
   const { kind, learnerId } = useParams();
   const scope = `${auth.account?.id}:${kind ?? ''}:${learnerId ?? ''}`;
-  return <ExplicitDialogDismissal.Provider value={true}><StudioCommunityProvider key={scope}><StudioCoachingProvider><StudioRemindersProvider>
+  return <ActivityDialogPresentation.Provider value="studio"><ExplicitDialogDismissal.Provider value={true}><StudioCommunityProvider key={scope}><StudioCoachingProvider><StudioRemindersProvider>
     <StudioLearningProvider><StudioWorkspace /></StudioLearningProvider>
-  </StudioRemindersProvider></StudioCoachingProvider></StudioCommunityProvider></ExplicitDialogDismissal.Provider>;
+  </StudioRemindersProvider></StudioCoachingProvider></StudioCommunityProvider></ExplicitDialogDismissal.Provider></ActivityDialogPresentation.Provider>;
 }
 
 function StudioWorkspace() {
@@ -51,6 +54,7 @@ function StudioWorkspace() {
   const initials = (account?.displayName || 'Learner').trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase();
   const Content = learningRoute ? 'div' : 'main';
   return <div data-studio-shell data-studio-page={page.id} className={`${tokens.theme} studio-lovable studio-workspace`}>
+    <StudioPenCursor />
     <a className="studio-skip-link" href="#studio-main-content">Skip to Studio content</a>
     <header aria-label="Studio workspace" className="studio-workspace-heading sticky top-0 z-30 border-b border-border/60 bg-background/80 backdrop-blur-md">
       <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-3 sm:px-6">

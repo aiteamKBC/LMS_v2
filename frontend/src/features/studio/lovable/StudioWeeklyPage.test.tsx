@@ -32,6 +32,31 @@ function view(path = '/studio/week/M1/slot%3AM1%3A2') { return render(<MemoryRou
 beforeEach(() => { localStorage.clear(); mocks.state = state(); vi.clearAllMocks(); mocks.details.mockResolvedValue({ components: [] }); vi.stubGlobal('scrollTo', vi.fn()); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
+it.each([
+  ['Week 11 | Monitoring risk and reliable controls', '11'],
+  ['week 03: Monitoring risk', '03'],
+  ['Week 11 – Monitoring risk', '11'],
+  ['Monitoring risk', '13'],
+  ['Reading week', '13'],
+  ['Week 0 | Monitoring risk', '13'],
+  ['Week 11.5 | Monitoring risk', '13'],
+])('uses the authored week number only for the Studio heading: %s', (title, displayedNumber) => {
+  const current = state();
+  const canonicalId = 'slot:M1:13';
+  const assigned: WeeklyLearningDetail = { ...plan,
+    weeks: [{ ...plan.weeks[0], id: canonicalId, weekNumber: 13, slotNumber: 13, title }],
+    selectedWeek: { ...plan.selectedWeek!, weekId: canonicalId },
+  };
+  const original = JSON.stringify(assigned);
+  mocks.state = { ...current, weekId: canonicalId, weekly: { ...current.weekly, real: assigned } };
+  view('/studio/week/M1/slot%3AM1%3A13');
+  expect(screen.getByText(`· Week ${displayedNumber}`)).toBeVisible();
+  expect(screen.getByRole('heading', { name: title })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Canonical quiz' }));
+  expect(screen.getByTestId('location').textContent).toBe('/studio/week/M1/slot%3AM1%3A13?activity=Q1');
+  expect(JSON.stringify(assigned)).toBe(original);
+});
+
 it('opens and exits a local completed-week preview without changing canonical progress or mounting activity engines', () => {
   vi.stubEnv('DEV', true);
   const original = JSON.stringify(plan);
@@ -91,21 +116,27 @@ it('preserves every assigned identity once across Points, case study and ungroup
   expect([...page.container.querySelectorAll('[data-component-id]')].map(el => el.getAttribute('data-component-id')).sort()).toEqual(['CS','Q1','R1','U1']);
   expect(mocks.mounted).not.toHaveBeenCalled();
 });
-it.each([true, false])('keeps decks without a verified weekly role in assigned activities and retains availability (%s)', async contentAvailable => {
+it.each([true, false])('shows weekly slides in Essentials once while retaining Point decks and availability (%s)', async contentAvailable => {
   const current = state();
   const deck = { ...activity, id: 'SLIDES', title: 'Weekly teaching slides', type: 'powerpoint', expectedHours: 0, status: 'not-started' as const, contentAvailable };
   const pointDeck = { ...deck, id: 'POINT-SLIDES', title: 'Point-specific slides', contentAvailable: true };
   const numberedDeck = { ...deck, id: 'NUMBERED-SLIDES', title: 'Numbered Point slides', pointNumber: 2 };
+  const sourcedDeck = { ...deck, id: 'SOURCED-SLIDES', title: 'Source-linked Point slides', sourceContentType: 'point_powerpoint' };
+  const chapter = { ...activity, id: 'CHAPTER', title: 'Weekly chapter', sourceContentType: 'chapter_reading' };
   current.points.data.weeks.W2.points[0].componentIds.push(pointDeck.id);
-  mocks.state = { ...current, weekly: { ...current.weekly, real: { ...plan, selectedWeek: { ...plan.selectedWeek!, activities: [...plan.selectedWeek!.activities, deck, pointDeck, numberedDeck] } } } };
+  mocks.state = { ...current, weekly: { ...current.weekly, real: { ...plan, selectedWeek: { ...plan.selectedWeek!, activities: [...plan.selectedWeek!.activities, chapter, deck, pointDeck, numberedDeck, sourcedDeck] } } } };
   const page = view();
-  expect(screen.queryByRole('region', { name: 'Week Essentials' })).toBeNull();
-  const tile = screen.getByText(deck.title).closest('article')!;
+  const essentials = screen.getByRole('region', { name: 'Week Essentials' });
+  const tile = within(essentials).getByRole('article', { name: 'PowerPoint of the Week' });
   expect(within(tile).getByText(deck.title)).toBeVisible();
+  expect(within(essentials).getByText(chapter.title)).toBeVisible();
   expect(page.container.querySelectorAll('[data-component-id="SLIDES"]')).toHaveLength(1);
-  expect(screen.getByText(pointDeck.title)).toBeVisible();
-  expect(screen.getByText(numberedDeck.title)).toBeVisible();
-  const open = within(tile).getByRole('button', { name: contentAvailable ? 'View slides' : 'Unavailable' });
+  for (const pointSlide of [pointDeck, numberedDeck, sourcedDeck]) {
+    expect(within(essentials).queryByText(pointSlide.title)).toBeNull();
+    expect(screen.getByText(pointSlide.title)).toBeVisible();
+    expect(page.container.querySelectorAll(`[data-component-id="${pointSlide.id}"]`)).toHaveLength(1);
+  }
+  const open = within(tile).getByRole('button', { name: 'View slides' });
   expect(mocks.mounted).not.toHaveBeenCalled();
   if (contentAvailable) {
     fireEvent.click(open);
@@ -113,7 +144,7 @@ it.each([true, false])('keeps decks without a verified weekly role in assigned a
     expect(mocks.mounted).toHaveBeenCalledExactlyOnceWith(deck.id);
   } else {
     expect(open).toBeDisabled();
-    expect(within(tile).getByText('PowerPoint presentation')).toBeVisible();
+    expect(within(tile).getByText('Content unavailable')).toBeVisible();
   }
 });
 it('opens one selected activity without replacing the week and retains its edit buffer during invalidation', async () => {
@@ -125,6 +156,45 @@ it('opens one selected activity without replacing the week and retains its edit 
   expect(screen.getByRole('textbox')).toHaveValue('Keep my answer');
   expect(mocks.unmounted).not.toHaveBeenCalled();
   expect(mocks.mounted).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])('places Stakeholder Essentials before live/overview/Points and opens canonical resources (%s)', async contentAvailable => {
+  const current = state();
+  const moduleId = 'MOD-KBC-PMP-M01-SMR';
+  const week = { ...plan.weeks[0], moduleId, title: 'Week 05 — Leadership Sustainability and AI' };
+  const roles = ['song', 'podcast', 'chapter_reading', 'teaching_slides', 'chapter_overview'] as const;
+  const resources = roles.map(role => ({ ...activity, id: role, title: `Assigned ${role}`, sourceContentType: role,
+    type: role === 'chapter_reading' ? 'reading' : role === 'teaching_slides' ? 'powerpoint' : 'video',
+    status: 'not-started' as const, contentAvailable, studio: { weeklyRole: role } }));
+  const live = { ...activity, id: 'LIVE', title: 'Assigned live session', type: 'live_session', status: 'not-started' as const };
+  const selectedWeek = { ...plan.selectedWeek!, activities: [...plan.selectedWeek!.activities, ...resources, live] };
+  const assigned = { ...plan, modules: [{ id: moduleId, title: 'Stakeholder Management & Reporting' }], weeks: [week], selectedWeek };
+  const original = JSON.stringify(assigned);
+  mocks.state = { ...current, moduleId, weekly: { ...current.weekly, real: assigned }, points: { ...current.points, data: { weeks: { W2: { moduleId, points: [
+    { id: 'OVERVIEW', title: 'Live & Week Overview', componentIds: [...resources.map(a => a.id), live.id] },
+    { id: 'P1', title: 'First Point', componentIds: ['R1', 'Q1'] },
+  ] } } } } };
+  const page = view(`/studio/week/${moduleId}/slot%3AM1%3A2`);
+  const essentials = screen.getByRole('region', { name: 'Week Essentials' });
+  const overview = screen.getByRole('region', { name: 'Week Overview Video' });
+  const liveSection = screen.getByRole('region', { name: 'Weekly live session' });
+  expect(within(essentials).getAllByRole('article')).toHaveLength(4);
+  expect(screen.queryByText('Live & Week Overview')).toBeNull();
+  expect(essentials.compareDocumentPosition(liveSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(liveSection.compareDocumentPosition(overview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(overview.compareDocumentPosition(screen.getByRole('navigation', { name: 'Points this week' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  for (const resource of resources) {
+    expect(page.container.querySelectorAll(`[data-component-id="${resource.id}"]`)).toHaveLength(1);
+    const tile = page.container.querySelector(`[data-component-id="${resource.id}"]`)! as HTMLElement;
+    const button = within(tile).getAllByRole('button')[0];
+    if (contentAvailable) {
+      fireEvent.click(button);
+      expect(await screen.findByRole('region', { name: 'Canonical activity' })).toHaveTextContent(resource.id);
+      expect(screen.getByTestId('location')).toHaveTextContent(`?activity=${resource.id}`);
+      fireEvent.click(screen.getByRole('button', { name: 'Back to Week' }));
+    } else expect(button).toBeDisabled();
+  }
+  expect(JSON.stringify(assigned)).toBe(original);
 });
 it('waits for authored grouping before redirecting an old reading deep link', async () => {
   const current = state(); mocks.state = { ...current, points: { ...current.points, data: null, loading: true } };

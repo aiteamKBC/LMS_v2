@@ -1,9 +1,10 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { formatClock } from './ReflectionWindow.helpers';
 import type { ActivityTimeChoice } from '@/lib/activityTimeDecision';
 import { useExplicitDialogDismissal } from './DialogDismissalPolicy';
 import { X } from 'lucide-react';
+import { ActivityDialogPresentation } from './ActivityDialogPresentation';
 
 export function ActivityRetakeTimeDialog({ previousSeconds, onChoose, onClose, notice, confirmLabel = 'Continue', timeLabel = 'Previously recorded time' }: {
   previousSeconds: number; onChoose: (choice: ActivityTimeChoice, reason: string) => void; onClose: () => void;
@@ -11,6 +12,7 @@ export function ActivityRetakeTimeDialog({ previousSeconds, onChoose, onClose, n
   timeLabel?: string;
 }) {
   const explicitDismissal = useExplicitDialogDismissal();
+  const studio = useContext(ActivityDialogPresentation) === 'studio';
   const title = useId(), panel = useRef<HTMLDivElement>(null);
   const [choice, setChoice] = useState<ActivityTimeChoice | null>(null), [reason, setReason] = useState('');
   useEffect(() => {
@@ -18,7 +20,7 @@ export function ActivityRetakeTimeDialog({ previousSeconds, onChoose, onClose, n
     document.body.style.overflow = 'hidden'; panel.current?.querySelector('input')?.focus();
     return () => { document.body.style.overflow = overflow; if (previous?.isConnected) previous.focus(); };
   }, []);
-  return createPortal(<div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/40 p-4">
+  return createPortal(<div style={studio ? { zIndex: 150 } : undefined} className="fixed inset-0 z-[110] flex items-center justify-center bg-black/40 p-4">
     <div ref={panel} role="dialog" aria-modal="true" aria-labelledby={title} className="max-h-full w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl bg-white p-6 shadow-xl"
       onKeyDown={event => {
         if (event.key === 'Escape' && !explicitDismissal) { event.preventDefault(); onClose(); }
@@ -52,9 +54,10 @@ export function ActivityRetakeTimeDialog({ previousSeconds, onChoose, onClose, n
 
 export function ActivityTimeLimitNotice({ message, onEdit }: { message: string; onEdit: () => void }) {
   const explicitDismissal = useExplicitDialogDismissal();
+  const studio = useContext(ActivityDialogPresentation) === 'studio';
   const title = useId(), button = useRef<HTMLButtonElement>(null);
   useEffect(() => { button.current?.focus(); }, []);
-  return createPortal(<div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/40 p-4">
+  return createPortal(<div style={studio ? { zIndex: 160 } : undefined} className="fixed inset-0 z-[120] flex items-center justify-center bg-black/40 p-4">
     <div role="alertdialog" aria-modal="true" aria-labelledby={title} className="w-full max-w-lg space-y-4 rounded-2xl bg-white p-6 shadow-xl"
       onKeyDown={event => { if (event.key === 'Escape' && !explicitDismissal) { event.preventDefault(); onEdit(); } if (event.key === 'Tab') { event.preventDefault(); button.current?.focus(); } }}>
       <h2 id={title} className="text-lg font-bold">Please check your time</h2><p className="text-sm">{message}</p>

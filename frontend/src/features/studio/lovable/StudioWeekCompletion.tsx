@@ -14,6 +14,7 @@ import { useReferenceStudio } from './context';
 import { useVisibleResource } from './useVisibleResource';
 import { StudioDialog } from './StudioDialog';
 import { Topo } from './Art';
+import { studioWeeklyCertificateDesign } from '../certificate/studioWeeklyCertificateDesign';
 
 const DevelopmentCertificate = import.meta.env.DEV ? lazy(() => import('./DevelopmentWeekCertificate')) : null;
 const action = 'inline-flex items-center justify-center gap-2 rounded-full border border-primary/20 bg-card px-5 py-3 text-sm font-semibold text-primary transition hover:bg-sage disabled:opacity-50';
@@ -93,7 +94,7 @@ function EligibleCompletion({ identity, week, nextWeek }: {
   if (status.error || status.data?.configured === false) return <p role="alert" className="rounded-lg border p-4 text-sm">{status.error || 'Weekly certificate eligibility is unavailable.'} <button className="underline" onClick={status.refresh}>Retry certificate check</button></p>;
   if (!eligible) return null;
   return <CompletionLayout week={week} nextWeek={nextWeek}>
-    {certificate ? <CertificateVerificationPage certificateToken={certificate.verificationToken} frame={presentation => <IssuedWeekCertificate presentation={presentation} readOnly={!owner} />} />
+    {certificate ? <CertificateVerificationPage certificateToken={certificate.verificationToken} documentDesign={studioWeeklyCertificateDesign} frame={presentation => <IssuedWeekCertificate presentation={presentation} readOnly={!owner} />} />
       : <div className="rounded-2xl border bg-card p-6"><Award className="text-primary" size={32} /><h3 className="mt-4 font-display text-2xl">Your weekly certificate</h3><p className="mt-3 text-sm text-muted-foreground">Your required Point activities are complete. Request your certificate to view and download the official copy.</p>
         <p className="mt-4 text-sm">Only the learner can request this certificate.</p>
         {error && <p role="alert" className="mt-3 text-sm">{error}</p>}
