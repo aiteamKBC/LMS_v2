@@ -16,6 +16,7 @@ import { MockKsbBody } from './components/MockKsbBody';
 import { useUnifiedLearningSummary } from '@/pages/learner/my-learning/useSubjectLearningData';
 import { LearnerLoadError } from '@/components/feature/LearnerLoadError';
 import { useLearnerMetrics } from '@/hooks/useLearnerMetrics';
+import { OverallOtjhSummary } from './components/OverallOtjhSummary';
 
 const learnerNav = roleNavMap.learner;
 
@@ -72,6 +73,7 @@ export default function ProgressPage() {
     >
       <PageContainer>
         {(loadError || combinedLearning.error || metrics.error) && <LearnerLoadError error={loadError || combinedLearning.error || metrics.error || ''} onRetry={() => { refresh(); combinedLearning.retry(); metrics.refresh(); }} />}
+        {isRealMode && <OverallOtjhSummary kind={kind} id={id} />}
         <PageTabs items={tabs} value={activeTab} onChange={(v) => setActiveTab(v as ProgressTabKey)} label="Progress section" />
 
         {activeTab === 'overview' && (

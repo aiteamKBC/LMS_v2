@@ -262,6 +262,10 @@ class MigratedReviewTemplate(models.Model):
 class ImportedReviewInstance(CoachOwned):
     """Editable coach-owned state layered over an immutable Aptem review."""
 
+    # Unfinished, unbooked reviews support the locked, source-qualified
+    # reassignment in review_handover; the other Coach-owned records do not.
+    owner_handover_supported = True
+
     STATUS_IN_PROGRESS = "in-progress"
     STATUS_NOT_SCHEDULED = "not-scheduled"
     STATUS_SCHEDULED = "scheduled"

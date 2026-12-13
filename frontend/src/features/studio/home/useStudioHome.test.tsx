@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('../learning/useStudioLearning', () => ({ useStudioIdentity: () => mocks.identity }));
 vi.mock('@/hooks/useWeeklyLearning', () => ({ useWeeklyLearning: mocks.weekly }));
-vi.mock('@/hooks/useWebPointPlan', () => ({ useWebPointPlan: mocks.points }));
+vi.mock('../learning/useStudioPointPlan', () => ({ useStudioPointPlan: mocks.points }));
 vi.mock('@/hooks/useLearnerSummaryParam', () => ({ useLearnerSummaryParam: () => { throw new Error('Home must not request summary'); } }));
 vi.mock('../reminders/context', () => ({ useStudioReminders: () => ({ requestLoad: mocks.requestLoad }) }));
 

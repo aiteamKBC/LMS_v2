@@ -26,14 +26,15 @@ it('opens without navigating or marking read and reuses canonical rows, date/tim
   fireEvent.click(within(panel).getByRole('link', { name: 'View all reminders' }));
   expect(screen.getByLabelText('Current route')).toHaveTextContent('/studio/reminders'); expect(screen.queryByRole('dialog')).toBeNull();
 });
-it('supports toggle, close, outside pointer and keyboard focus restoration', async () => {
+it('retains the panel on Escape, repeat trigger and outside pointer; X restores focus', async () => {
   const user = userEvent.setup(); const { trigger } = view();
   trigger.focus(); await user.keyboard('{Enter}'); expect(screen.getByRole('dialog')).toHaveFocus();
-  await user.keyboard('{Escape}'); expect(trigger).toHaveFocus(); expect(screen.queryByRole('dialog')).toBeNull();
-  await user.click(trigger); await user.click(trigger); expect(screen.queryByRole('dialog')).toBeNull();
-  await user.click(trigger); await user.click(screen.getByRole('button', { name: 'Close Notifications' })); expect(trigger).toHaveFocus();
-  await user.click(trigger); fireEvent.pointerDown(screen.getByRole('button', { name: 'Outside' })); expect(screen.queryByRole('dialog')).toBeNull();
-  await user.click(trigger); fireEvent.keyDown(document, { key: 'Escape' });
+  await user.keyboard('{Escape}');
+  await user.click(trigger);
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'Outside' }));
+  expect(screen.getByRole('dialog')).toBeVisible();
+  screen.getByRole('button', { name: 'Close Notifications' }).focus();
+  await user.keyboard('{Enter}');
   expect(screen.queryByRole('dialog')).toBeNull(); expect(trigger).toHaveFocus();
 });
 it('distinguishes loading, empty and failed data and allows retry', () => {

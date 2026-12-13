@@ -120,10 +120,12 @@ export default function QuizTakePage() {
 }
 
 /** Optional host presentation; the quiz attempt lifecycle remains shared. */
-export function QuizActivity({ scope, frame, onBack, requirementsLoader }: {
+export function QuizActivity({ scope, frame, onBack, requirementsLoader, presentation, renderResultSummary }: {
   scope?: { kind: LearnerKind; id: string; quizId: string; componentId: string; readOnly: boolean; weekTitle?: string | null };
   frame?: (content: ReactNode, phase: Phase) => ReactNode;
   onBack?: () => void;
+  presentation?: 'studio-reference';
+  renderResultSummary?: (result: QuizAttemptResult) => ReactNode;
   requirementsLoader?: (kind: LearnerKind, id: string, componentId: string, quizId: string) => Promise<LearnerDetail>;
 }) {
   const params = useParams<{ kind: string; id: string; quizId: string }>();
@@ -526,7 +528,7 @@ export function QuizActivity({ scope, frame, onBack, requirementsLoader }: {
     && (!weekTitle || component.week === weekTitle))?.ksbMappings;
 
   const content = (
-      <div className={`p-3 md:p-6 ${phase === 'reflect' ? 'max-w-none' : showSidebar ? 'max-w-7xl' : 'max-w-5xl'} mx-auto`}>
+      <div data-quiz-presentation={presentation} data-quiz-phase={phase} className={`p-3 md:p-6 ${phase === 'reflect' ? 'max-w-none' : showSidebar ? 'max-w-7xl' : 'max-w-5xl'} mx-auto`}>
         <div className={showSidebar ? 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6 items-start' : ''}>
         <div className="min-w-0">
         {expiredTiming && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4">
@@ -548,6 +550,7 @@ export function QuizActivity({ scope, frame, onBack, requirementsLoader }: {
           <PreviousLearningNotice learning={placement?.weekComponents.find(component => String(component.quizMeta?.quizId) === String(quizId))?.previousLearning} kind={kind} learnerId={id} />
           <ActivityKsbMappings mappings={quizKsbMappings} learnerKsbs={learnerKsbs} />
           <IntroScreen
+            reference={presentation === 'studio-reference'}
             quiz={quiz}
             allocatedHours={placement?.weekComponents.find(component => String(component.quizMeta?.quizId) === String(quizId))?.expectedOtjh}
             totalPoints={totalPoints}
@@ -600,6 +603,7 @@ export function QuizActivity({ scope, frame, onBack, requirementsLoader }: {
             <>
             {rewardNotice && <p role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">{rewardNotice}</p>}
             <ResultsScreen
+              renderSummary={renderResultSummary}
               quiz={quiz}
               result={result}
               kind={kind as 'commercial' | 'apprenticeship'}
@@ -689,7 +693,7 @@ export function QuizActivity({ scope, frame, onBack, requirementsLoader }: {
 /* ═══════════════════════════════════════════════════════
    INTRO
    ═══════════════════════════════════════════════════════ */
-function IntroScreen({ quiz, allocatedHours, totalPoints, latestAttempt, onStart, onViewResult, onBack, showBack = true }: {
+function IntroScreen({ quiz, allocatedHours, totalPoints, latestAttempt, onStart, onViewResult, onBack, showBack = true, reference = false }: {
   quiz: Quiz;
   allocatedHours?: number | null;
   totalPoints: number;
@@ -698,6 +702,7 @@ function IntroScreen({ quiz, allocatedHours, totalPoints, latestAttempt, onStart
   onViewResult: () => void;
   onBack: () => void;
   showBack?: boolean;
+  reference?: boolean;
 }) {
   const [gradeTab, setGradeTab] = useState(false);
   const grades = quiz.policyEnabled ? quiz.gradeSettings : null;
@@ -709,7 +714,7 @@ function IntroScreen({ quiz, allocatedHours, totalPoints, latestAttempt, onStart
   );
   return (
     <div className="bg-background-50 rounded-2xl border border-foreground-200/60 p-6 md:p-8 card-premium">
-      <div className="flex items-center gap-3 mb-4">
+      {!reference ? <div className="flex items-center gap-3 mb-4">
         <div className="w-12 h-12 rounded-xl bg-amber-50 flex items-center justify-center shrink-0">
           <AppIcon className="ri-questionnaire-line text-amber-600 text-xl" />
         </div>
@@ -718,14 +723,22 @@ function IntroScreen({ quiz, allocatedHours, totalPoints, latestAttempt, onStart
           <p className="text-sm text-foreground-400">{quiz.questions.length} questions · {totalPoints} points</p>
           <ActivityPlanDetails hours={allocatedHours} />
         </div>
-      </div>
+      </div> : <div className="mb-4"><ActivityPlanDetails hours={allocatedHours} /></div>}
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
+      {reference ? <dl className="studio-quiz-statistics">
+        {[
+          ['Questions', String(quiz.questions.length)], ['Total points', String(totalPoints)],
+          ['Time limit', quiz.duration ? `${quiz.duration} ${quiz.timeUnit || 'min'}` : 'No limit'],
+          ['Passing grade', quiz.passingGrade != null ? `${quiz.passingGrade}%` : 'Not specified'],
+          ['Previous attempts', quiz.quizPolicy ? `${quiz.quizPolicy.attemptsUsed}${quiz.quizPolicy.attemptLimit != null ? ` of ${quiz.quizPolicy.attemptLimit}` : ' (unlimited)'}` : latestAttempt ? String(latestAttempt.attempt ?? 1) : '0'],
+          ['Highest score', quiz.quizPolicy?.bestGrade != null ? formatQuizResult(quiz.quizPolicy.bestGrade, quiz.policyEnabled ? quiz.gradeSettings : null) : 'Unavailable'],
+        ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+      </dl> : <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
         <StatTile icon="ri-time-line" label="Time limit" value={quiz.duration ? `${quiz.duration} ${quiz.timeUnit || 'min'}` : 'No limit'} />
         <StatTile icon="ri-checkbox-circle-line" label="Passing grade" value={quiz.passingGrade != null ? `${quiz.passingGrade}%` : '—'} />
         <StatTile icon="ri-question-line" label="Questions" value={String(quiz.questions.length)} />
         <StatTile icon="ri-medal-line" label="Total points" value={String(totalPoints)} />
-      </div>
+      </div>}
 
       {grades?.coursePageDisplay === 'separate_tab' && <button type="button" onClick={() => setGradeTab(true)} className="mb-4 text-sm font-semibold text-primary-700">View grading scale</button>}
       {grades?.coursePageDisplay === 'inside_quiz' && <details className="mb-4 rounded-lg border p-3">
@@ -773,7 +786,9 @@ function IntroScreen({ quiz, allocatedHours, totalPoints, latestAttempt, onStart
         </div>
       ) : null}
 
-      <div className="flex items-center gap-3">
+      {reference && <p className="mb-6 text-sm text-foreground-500">Answer each question, review your answers, then submit.</p>}
+      <div className={reference ? 'studio-quiz-intro-actions' : 'flex items-center gap-3'}>
+        {reference && <span className="text-sm text-muted-foreground">Ready when you are.</span>}
         {showBack && <button onClick={onBack} className="px-4 py-2.5 rounded-xl text-sm font-medium text-foreground-600 hover:bg-background-100 transition-colors cursor-pointer">
           Back
         </button>}
@@ -945,18 +960,19 @@ function LearnerGradeTable({ settings }: { settings: QuizGradeSettings }) {
   </div>;
 }
 
-function ResultsScreen({ quiz, result, kind, learnerId, onRetake }: {
+function ResultsScreen({ quiz, result, kind, learnerId, onRetake, renderSummary }: {
   quiz: Quiz;
   result: QuizAttemptResult;
   kind: 'commercial' | 'apprenticeship';
   learnerId: string;
   onRetake: () => void;
+  renderSummary?: (result: QuizAttemptResult) => ReactNode;
 }) {
   const { attempt } = result;
   return (
     <div className="space-y-4">
       <div className="bg-background-50 rounded-2xl border border-foreground-200/60 p-6 md:p-8 card-premium text-center">
-        <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 ${attempt.passed ? 'bg-emerald-100' : 'bg-red-100'}`}>
+        {renderSummary ? renderSummary(result) : <><div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 ${attempt.passed ? 'bg-emerald-100' : 'bg-red-100'}`}>
           <AppIcon className={`${attempt.passed ? 'ri-trophy-line text-emerald-600' : 'ri-close-circle-line text-red-600'} text-2xl`} />
         </div>
         <h1 className="text-lg font-heading font-bold text-foreground-900 mb-1">{attempt.passed ? 'Quiz Passed!' : 'Quiz Not Passed'}</h1>
@@ -969,6 +985,7 @@ function ResultsScreen({ quiz, result, kind, learnerId, onRetake }: {
           <StatTile icon="ri-timer-line" label="Time taken" value={attempt.timeTaken} />
         </div>
 
+        </>}
         {quiz.quizPolicy?.bestGrade != null && <p className="mb-4 text-sm text-foreground-700">
           Highest score kept: <strong>{formatQuizResult(quiz.quizPolicy.bestGrade, quiz.policyEnabled ? quiz.gradeSettings : null)}</strong>. All attempts remain recorded.
         </p>}

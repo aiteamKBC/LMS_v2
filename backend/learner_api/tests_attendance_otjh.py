@@ -57,8 +57,10 @@ class AttendanceOtjhTests(SimpleTestCase):
         self.assertEqual(rows[0]['actual_hours'], 2.5)
         self.assertEqual(monthly_logs.additional_attendance(self.learner, rows), [])
         from .dashboard_tabs import monthly_hours
-        dashboard = monthly_hours(self.owner, records, {'2026-10': 10},
-            current_month='2026-11', attendance=rows)
+        with patch('learner_api.monthly_actuals.monthly_snapshot', return_value=None) as snapshot:
+            dashboard = monthly_hours(self.owner, records, {'2026-10': 10},
+                current_month='2026-11', attendance=rows)
+        snapshot.assert_called_once_with(self.owner, targets={'2026-10': 10})
         self.assertEqual(dashboard['training_plan_totals']['accepted_hours'], 2.5)
         self.assertEqual(dashboard['months'][0]['actual_hours'], 2.5)
         self.assertEqual(list(self.db.iterdump()), before)

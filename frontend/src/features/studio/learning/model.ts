@@ -8,6 +8,7 @@ import { studentWeekId } from '@/api/weeklyLearning';
 import { selectedNavigation } from '@/api/weeklyLearningContract';
 import type { WebPoint, WebPointPlan } from '@/api/webWeekPoints';
 import { webPointGroups } from '@/utils/webPointActivities';
+import { isStudioNavigationOnly } from '../week/presentation';
 
 export type StudioActivity = CanonicalSelectedWeek['activities'][number] & {
   componentId: string;
@@ -19,6 +20,7 @@ export type StudioActivity = CanonicalSelectedWeek['activities'][number] & {
 export interface StudioPointGroup {
   point: WebPoint | null;
   activities: StudioActivity[];
+  guidance?: StudioActivity[];
 }
 
 export function studioSelectedWeek(plan: WeeklyLearningResponse | null): CanonicalWeek | null {
@@ -46,8 +48,9 @@ export function studioWeekGroups(
     : null;
   return webPointGroups(activities, scopedPoints, activity => activity.componentId, true).map(group => ({
     point: group.point,
-    activities: group.components,
-  })).filter(group => group.point || group.activities.length > 0);
+    activities: group.components.filter(activity => !isStudioNavigationOnly(activity)),
+    guidance: group.components.filter(isStudioNavigationOnly),
+  })).filter(group => group.activities.length > 0 || (group.point && !group.guidance.length));
 }
 
 /** Authored Points only; ungrouped activities are deliberately not fabricated into cards. */
@@ -123,7 +126,7 @@ export function studioActivityHref(
   activity: CanonicalSelectedWeek['activities'][number],
   weekTitle: string,
 ): string | null {
-  if (!activity.contentAvailable) return null;
+  if (!activity.contentAvailable || isStudioNavigationOnly(activity)) return null;
   const scope = `?week=${encodeURIComponent(weekTitle)}`;
   if (activity.isQuiz && activity.quizId != null) {
     return `/learner/quiz/${encodeURIComponent(kind)}/${encodeURIComponent(learnerId)}/${activity.quizId}${scope}`;

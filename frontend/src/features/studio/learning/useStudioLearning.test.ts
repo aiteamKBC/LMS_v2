@@ -7,7 +7,7 @@ vi.mock('react-router-dom', () => ({ useParams: () => moduleRead.params }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account: { role: 'learner', learnerType: 'commercial', subjectId: 125 } } }) }));
 vi.mock('@/hooks/useWeeklyLearning', () => ({ useWeeklyLearning: moduleRead.weekly, useWeeklyLearningWeek: vi.fn() }));
 vi.mock('@/hooks/useLearnerSummaryParam', () => ({ useLearnerSummaryParam: () => ({ real: null }) }));
-vi.mock('@/hooks/useWebPointPlan', () => ({ useWebPointPlan: () => ({ data: null }) }));
+vi.mock('./useStudioPointPlan', () => ({ useStudioPointPlan: () => ({ data: null }) }));
 
 it('reads the route module for Week, Point and Activity routes instead of falling back to the home module', () => {
   moduleRead.params = { moduleId: 'M2' };

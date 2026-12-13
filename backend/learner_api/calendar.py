@@ -1055,7 +1055,12 @@ def _learner_calendar_record(kind, pk, event_key):
                 return None
             existing._imported_review_event = imported
             return existing
-    if (existing and review_source.kind == "curriculum"
+    # This exact legacy MCM remains the learner's unsigned LMS form while the
+    # Aptem-sourced programme plan is shown beside it. Keep the normal Aptem
+    # gate for every other Native Review and verify both durable links below.
+    from .mcm_display_case import matches_native_mcm_case
+    presented_native_mcm = matches_native_mcm_case(existing, mirror, review_source.kind, event_key)
+    if (existing and (review_source.kind == "curriculum" or presented_native_mcm)
             and existing.event_type in {"mcr", "progress-review", "review"}
             and _s(getattr(existing, "review_instance_id", ""))):
         from curriculum_api.review_management.infrastructure.instance_rows import get_review_instance

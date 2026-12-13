@@ -1,3 +1,4 @@
+import { useExplicitDialogDismissal } from '@/components/feature/DialogDismissalPolicy';
 import { useComponentActivityLifecycle, completionTimeFor, decodeInlineText, type TimeSource } from './useComponentActivityLifecycle';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { fileProbe } from './page.helpers';
@@ -655,6 +656,7 @@ function CompletionConfirmPopup({
   onRecoverTiming?: () => void; recoveringTiming?: boolean;
 }) {
   const titleId = useId();
+  const explicitDismissal = useExplicitDialogDismissal();
   const timeReviewId = useId();
   const [reviewingManualTime, setReviewingManualTime] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -684,7 +686,7 @@ function CompletionConfirmPopup({
       <div ref={panelRef} role={reviewingManualTime ? 'alertdialog' : 'dialog'} aria-modal="true" aria-labelledby={titleId}
         aria-describedby={reviewingManualTime ? timeReviewId : undefined}
         onKeyDownCapture={(event) => {
-          if (event.key === 'Escape' && !submitting) {
+          if (event.key === 'Escape' && !submitting && !explicitDismissal) {
             event.preventDefault();
             event.stopPropagation();
             if (reviewingManualTime) setReviewingManualTime(false);
@@ -783,11 +785,12 @@ function CompletionConfirmPopup({
         <div className="mt-5 grid grid-cols-2 gap-3">
           <button
             type="button"
+            aria-label={explicitDismissal && !reviewingManualTime ? "Close completion confirmation" : undefined}
             onClick={() => reviewingManualTime ? setReviewingManualTime(false) : onCancel()}
             disabled={submitting}
             className="inline-flex items-center justify-center rounded-xl border border-background-300 bg-white px-4 py-3 text-sm font-semibold text-foreground-700 shadow-sm transition-colors hover:bg-background-50 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {reviewingManualTime ? 'Edit time' : 'Cancel'}
+            {reviewingManualTime ? 'Edit time' : explicitDismissal ? <AppIcon className="ri-close-line text-lg" /> : 'Cancel'}
           </button>
           <button
             type="button"
@@ -1025,6 +1028,7 @@ function AccountReadingMaterial({
   preferences: controlledPreferences,
   showToolbar = true,
   supplementaryText = false,
+  compactDocument = false,
   renderListening,
 }: {
   component: JourneyComponent;
@@ -1034,6 +1038,8 @@ function AccountReadingMaterial({
   showToolbar?: boolean;
   /** Studio-only layout: retain authored guidance below its primary document. */
   supplementaryText?: boolean;
+  /** Studio presentation only; canonical PDF state and handlers are unchanged. */
+  compactDocument?: boolean;
   /** Optional Studio presentation of the existing narration engine. */
   renderListening?: (controls: ReadingListenControls) => ReactNode;
 }) {
@@ -1265,6 +1271,7 @@ function AccountReadingMaterial({
             fileName={component.fileName}
             readingPreferences={preferences}
             annotationKey={componentId}
+            compactDocument={compactDocument}
             allowAnnotatedDownload
           />
         </div>
@@ -1456,7 +1463,7 @@ export function InlineAttachmentPreview(props: Parameters<typeof AccountAttachme
   return <AccountAttachmentPreview key={`${storage.accountId ?? 'preview'}:${props.url}`} {...props} />;
 }
 
-function AccountAttachmentPreview({ url, title, fileName, readingPreferences, annotationKey, allowAnnotatedDownload = false, pdfTools = true, onReady }: {
+function AccountAttachmentPreview({ url, title, fileName, readingPreferences, annotationKey, allowAnnotatedDownload = false, pdfTools = true, compactDocument = false, onReady }: {
   onReady?: () => void;
   url: string;
   title: string;
@@ -1466,6 +1473,7 @@ function AccountAttachmentPreview({ url, title, fileName, readingPreferences, an
   allowAnnotatedDownload?: boolean;
   /** Fit PDF pages to the available width and show the zoom percentage. */
   pdfTools?: boolean;
+  compactDocument?: boolean;
 }) {
   const { key: readingStorageKey } = useReadingStorage();
   const readingTools = useContext(ReadingToolsContext);
@@ -1548,7 +1556,7 @@ function AccountAttachmentPreview({ url, title, fileName, readingPreferences, an
   if (media) return <InlineMediaPreview url={url} title={title} fileName={fileName} onReady={onReady} />;
 
   if (isPdf) {
-    return <PdfCanvasPreview key={previewUrl} url={previewUrl} title={title} fileName={fileName} readingPreferences={readingPreferences} annotationKey={annotationKey} allowAnnotatedDownload={allowAnnotatedDownload} fitWidth={pdfTools} onReady={onReady} />;
+    return <PdfCanvasPreview key={previewUrl} url={previewUrl} title={title} fileName={fileName} readingPreferences={readingPreferences} annotationKey={annotationKey} allowAnnotatedDownload={allowAnnotatedDownload} fitWidth={pdfTools} compactDocument={compactDocument} onReady={onReady} />;
   }
 
   if (preview?.status === 'loading') {
@@ -1610,7 +1618,7 @@ function AccountAttachmentPreview({ url, title, fileName, readingPreferences, an
 
 type PdfHighlight = { x: number; y: number; width: number; height: number; colour?: ReadingHighlightColour };
 
-function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotationKey, allowAnnotatedDownload, fitWidth = false, onReady }: {
+function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotationKey, allowAnnotatedDownload, fitWidth = false, compactDocument = false, onReady }: {
   onReady?: () => void;
   url: string;
   title: string;
@@ -1619,6 +1627,7 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
   annotationKey?: string;
   allowAnnotatedDownload: boolean;
   fitWidth?: boolean;
+  compactDocument?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -1898,8 +1907,29 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
   }
 
   return (
-    <div className="overflow-hidden rounded-xl border border-background-300 bg-background-100 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-background-300 bg-white px-4 py-3">
+    <div data-studio-document={compactDocument || undefined} className="overflow-hidden rounded-xl border border-background-300 bg-background-100 shadow-sm">
+      {compactDocument ? <div className="studio-document-toolbar" role="group" aria-label={`${title} document controls`}>
+        <span className="sr-only">{title}</span>
+        {readingPreferences && <label><span className="sr-only">Reading view</span><select aria-label="Reading view" value={textView ? 'text' : 'pdf'} onChange={event => setTextView(event.target.value === 'text')}><option value="pdf">Original PDF</option><option value="text">Text reading view</option></select></label>}
+        <div className="studio-document-pages">
+          <button aria-label="Previous page" disabled={pageNumber <= 1} onClick={() => setPageNumber(value => Math.max(1, value - 1))}><AppIcon className="ri-arrow-left-s-line" /></button>
+          <span>Page {pageNumber} of {pageCount || 1}</span>
+          <button aria-label="Next page" disabled={pageNumber >= (pageCount || 1)} onClick={() => setPageNumber(value => Math.min(pageCount || 1, value + 1))}><AppIcon className="ri-arrow-right-s-line" /></button>
+        </div>
+        <div className="studio-document-zoom">
+          <button aria-label="Zoom out" disabled={textView || (fitWidth && scale <= .75)} onClick={() => setScale(value => Math.max(.75, value - .25))}><AppIcon className="ri-subtract-line" /></button>
+          <output aria-label="PDF zoom level">{Math.round(scale / 1.25 * 100)}%</output>
+          <button aria-label="Zoom in" disabled={textView || (fitWidth && scale >= 2.5)} onClick={() => setScale(value => Math.min(2.5, value + .25))}><AppIcon className="ri-add-line" /></button>
+          {fitWidth && <button disabled={textView} onClick={() => setScale(1.25)}>Fit width</button>}
+        </div>
+        <details className="studio-document-options"><summary>Document tools</summary><div>
+          <button aria-pressed={markerActive} disabled={textView} onClick={() => setMarkerActive(value => !value)}><AppIcon className="ri-mark-pen-line" />Marker</button>
+          <button aria-label={speaking ? 'Stop reading page' : 'Read page aloud'} aria-pressed={speaking} onClick={() => void readCurrentPage()}><Mic size={16} />{speaking ? 'Stop narration' : 'Read page aloud'}</button>
+          {!textView && <button onClick={saveHighlights}><AppIcon className="ri-save-line" />{annotationsSaved ? 'Saved' : 'Save marks'}</button>}
+          {allowAnnotatedDownload && !textView && <button disabled={exporting} onClick={() => void downloadAnnotatedPdf()}><AppIcon className="ri-download-2-line" />{exporting ? 'Preparing…' : 'Download highlighted PDF'}</button>}
+        </div></details>
+        {!annotationsSaved && !textView && <span role="status">Unsaved marks</span>}
+      </div> : <div className="flex flex-wrap items-center justify-between gap-3 border-b border-background-300 bg-white px-4 py-3">
         <div className="min-w-0">
           <p className="truncate text-sm font-bold text-foreground-900">{fileLabelFrom(url, fileName) || title}</p>
           <p className="text-xs text-foreground-500">Page {pageNumber} of {pageCount || 1}</p>
@@ -1974,6 +2004,7 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
           )}
         </div>
       </div>
+      }
       {textView && <p className="border-b border-background-200 bg-white px-4 py-2 text-xs text-foreground-600">Use the reading tools above to adjust and highlight this page. Save highlights keeps text highlights on this device. Original PDF preserves the page layout, images and marker annotations.</p>}
       {exportError && <p role="alert" className="p-3 text-sm text-red-700">{exportError}</p>}
       {narration.speechError && <p role="alert" className="p-3 text-sm text-red-700">{narration.speechError}</p>}

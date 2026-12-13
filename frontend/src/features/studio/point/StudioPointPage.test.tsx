@@ -59,30 +59,36 @@ describe('Studio Point workspace', () => {
     expect(within(row).getByRole('link', { name: 'Week Overview' })).toHaveAttribute('href', '/studio/week/M1/slot%3AM1%3A13');
     expect(screen.getByTestId('engine')).toHaveTextContent(id);
   });
-  it.each(['commercial', 'apprenticeship'])('defaults to Overview with canonical title and nine activities for %s', kind => {
+  it.each(['commercial', 'apprenticeship'])('defaults to Overview with canonical title and eight actionable activities for %s', kind => {
     mocks.state = state(kind); view();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Decision-focused reviews');
     expect(screen.getByLabelText('Point 1')).toHaveTextContent('01');
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText('0 of 9 activities complete')).toBeVisible();
+    expect(screen.getByText('0 of 8 activities complete')).toBeVisible();
     expect(screen.getByText('Authored orientation')).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Read the original Section Guide' })).toBeNull();
     expect(screen.queryByText('VIDEO1')).toBeNull();
     expect(screen.queryByRole('link', { name: /Learning Record|Tab View/ })).toBeNull();
     expect(screen.queryByTestId('engine')).toBeNull();
   });
-  it('preserves all nine IDs once across reading and activity sections, including overlapping overview membership', () => {
+  it('preserves all eight actionable IDs once and excludes the guide from Reading Room', () => {
     view(); fireEvent.click(screen.getByRole('tab', { name: 'Reading Room' }));
     expect(screen.getByTestId('engine')).toHaveTextContent('READ1');
     const readings = within(screen.getByRole('navigation', { name: 'Point reading resources' })).getAllByRole('link');
     const readingIds = readings.map(link => link.closest('[data-component-id]')?.getAttribute('data-component-id'));
-    expect(readings.map(link => link.textContent)).toEqual(['Section guideRequired', 'READ1Required', 'READ2Required']);
+    expect(readings.map(link => link.textContent)).toEqual(['READ1Required', 'READ2Required']);
     fireEvent.click(screen.getByRole('tab', { name: 'Activities' }));
     expect(screen.getByRole('region', { name: 'Videos' })).toBeVisible();
     expect(screen.getByRole('region', { name: 'Podcasts and audio' })).toBeVisible();
     expect(screen.getByRole('region', { name: 'Knowledge checks and quizzes' })).toBeVisible();
     const cards = [...document.querySelectorAll('[data-component-id]')].map(item => item.getAttribute('data-component-id'));
-    expect([...readingIds, ...cards]).toEqual(activities.map(item => item.id));
+    expect([...readingIds, ...cards]).toEqual(activities.filter(item => item.id !== 'GUIDE').map(item => item.id));
     expect(screen.queryByText('CASE')).toBeNull(); expect(screen.queryByText('WEEKLY')).toBeNull();
+  });
+  it.each([`${base}?tab=reading&resource=GUIDE`, `${base}/activity/GUIDE`])('does not mount an activity engine for a navigation-only direct link: %s', path => {
+    view(path);
+    expect(screen.queryByTestId('engine')).toBeNull();
+    expect(mocks.mounts).toEqual([]);
   });
   it('leaves the Week destination to the shared activity row while a resource is open', () => {
     view();

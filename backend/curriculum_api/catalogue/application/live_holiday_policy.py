@@ -95,7 +95,7 @@ def without_new_closed_live(module, weeks, stored_components):
     retained = {str(row.get('id')): str(row.get('week_id')) for row in stored_components
                 if v.frontend_component_type(row.get('type')) == 'live-session'
                 and not row.get('deleted_at')}
-    from .component_schedule import clean_str, parse_int, parse_json_value
+    from curriculum_api.component_schedule import clean_str, parse_int, parse_json_value
     stored_by_id = {str(row.get('id')): row for row in stored_components
                     if str(row.get('id')) in retained}
     content_moves = set()

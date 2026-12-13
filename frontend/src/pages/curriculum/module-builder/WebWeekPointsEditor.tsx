@@ -5,8 +5,9 @@ import { authoredWeekPoints, type AuthoredWeekPoints, type WebPoint } from '@/ap
 import type { WeekPointDrafts } from './useWeekPointDrafts';
 import { componentAuthoringDefinitions } from './componentAuthoringModel';
 
-export function WebWeekPointsEditor({ moduleId, weekId, drafts, busy = false, activities }: {
+export function WebWeekPointsEditor({ moduleId, weekId, drafts, busy = false, activities, studio = false, request = authoredWeekPoints }: {
   moduleId: string; weekId: string; drafts: WeekPointDrafts; busy?: boolean; activities?: AuthoredWeekPoints['activities'];
+  studio?: boolean; request?: typeof authoredWeekPoints;
 }) {
   const draft = drafts.get(moduleId, weekId);
   const data = draft?.data;
@@ -20,11 +21,11 @@ export function WebWeekPointsEditor({ moduleId, weekId, drafts, busy = false, ac
   useEffect(() => {
     let active = true;
     setError('');
-    authoredWeekPoints(moduleId, weekId).then(result => {
+    request(moduleId, weekId).then(result => {
       if (active) install(result);
     }).catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : 'Could not load Points.'); });
     return () => { active = false; };
-  }, [moduleId, weekId, reload, install]);
+  }, [moduleId, weekId, reload, install, request]);
   const setPoints = (updater: (previous: WebPoint[]) => WebPoint[]) => update(moduleId, weekId, updater);
   const change = (index: number, patch: Partial<WebPoint>) => {
     setPoints(previous => previous.map((point, at) => at === index ? { ...point, ...patch } : point));
@@ -34,9 +35,10 @@ export function WebWeekPointsEditor({ moduleId, weekId, drafts, busy = false, ac
     [next[index], next[index + offset]] = [next[index + offset], next[index]];
     return next;
   });
-  return <section aria-label="Week Points" className="space-y-4 rounded-2xl border border-primary-200 bg-background-50 p-5">
-    <div><h3 className="font-bold text-primary-900">Week Points</h3>
+  return <section aria-label={studio ? 'Studio Points' : 'Week Points'} className="space-y-4 rounded-2xl border border-primary-200 bg-background-50 p-5">
+    <div><h3 className="font-bold text-primary-900">{studio ? 'Studio Points' : 'Week Points'}</h3>
       <p className="mt-1 text-sm text-foreground-500">Create a Point, give it a name and select activities from this week. Selected activities appear inside the Point for learners. Other activities stay visible in the week. Points do not restrict activity access.</p></div>
+    {studio && <p className="text-sm text-foreground-600">These groups apply only to Studio. Tab View and learner assignments stay unchanged. {data?.revision === 0 ? 'No Studio override is saved; Studio currently uses the shared Week Points.' : 'A Studio override is saved. Removing all Points keeps assigned activities visible without Studio groups.'}</p>}
     {error && <div role="alert" className="text-sm text-red-700">{error}</div>}
     {draft?.notice && <p role="status" className="text-sm text-amber-700">{draft.notice}</p>}
     {!data && !error && <p ><LoadingSkeleton label="Loading Points…" variant="rows" /></p>}
@@ -44,7 +46,7 @@ export function WebWeekPointsEditor({ moduleId, weekId, drafts, busy = false, ac
     {data && <fieldset disabled={busy} className="space-y-4">
       {points.map((point, index) => <fieldset key={point.id} aria-label={`Point ${index + 1}`} className="rounded-xl border border-background-300 p-4">
         <legend className="px-1 text-sm font-semibold">
-          <button type="button" aria-expanded={!collapsed.has(point.id)} aria-controls={`point-fields-${point.id}`}
+          <button type="button" aria-expanded={!collapsed.has(point.id)} aria-controls={`${studio ? 'studio-' : ''}point-fields-${point.id}`}
             aria-label={`${collapsed.has(point.id) ? 'Expand' : 'Collapse'} Point ${index + 1}`}
             className="flex items-center gap-2 py-1 text-primary-900"
             onClick={() => setCollapsed(previous => {
@@ -57,7 +59,7 @@ export function WebWeekPointsEditor({ moduleId, weekId, drafts, busy = false, ac
             <span className="text-xs font-normal text-foreground-500">{point.componentIds.length} activities</span>
           </button>
         </legend>
-        <div id={`point-fields-${point.id}`} hidden={collapsed.has(point.id)}>
+        <div id={`${studio ? 'studio-' : ''}point-fields-${point.id}`} hidden={collapsed.has(point.id)}>
         <label className="block text-sm">Point name<input aria-label={`Point ${index + 1} name`} maxLength={120}
           value={point.title} onChange={event => change(index, { title: event.target.value })}
           className="mt-1 block w-full rounded-lg border border-background-300 bg-white px-3 py-2" /></label>
@@ -71,7 +73,7 @@ export function WebWeekPointsEditor({ moduleId, weekId, drafts, busy = false, ac
           {availableActivities.map(activity => {
             const elsewhere = points.some(other => other.id !== point.id && other.componentIds.includes(activity.id));
             const typeLabel = componentAuthoringDefinitions.find(item => item.type === activity.type)?.label || activity.type || 'Activity';
-            const typeId = `point-${point.id}-activity-${activity.id}-type`;
+            const typeId = `${studio ? 'studio-' : ''}point-${point.id}-activity-${activity.id}-type`;
             return <label key={activity.id} className="flex cursor-pointer items-start gap-2 py-1 text-sm">
               <input type="checkbox" aria-label={`${activity.title || activity.type}${elsewhere ? ' (in another Point)' : ''}`} aria-describedby={typeId} className="mt-0.5 !h-4 !min-h-0 !w-4 shrink-0 !rounded !p-0 accent-primary-600" disabled={elsewhere} checked={point.componentIds.includes(activity.id)}
                 onChange={event => change(index, { componentIds: event.target.checked

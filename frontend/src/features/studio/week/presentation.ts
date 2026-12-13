@@ -21,7 +21,19 @@ export function studioMetadata(activity: Activity) {
   };
 }
 
+/** Canonical Studio metadata is decoded by the server; optional is not navigation-only. */
+export function isStudioNavigationOnly(activity: Activity): boolean {
+  return studioMetadata(activity).navigationOnly === true;
+}
+
+/** Display counts only. Never replace the shared week progress or persisted awards. */
+export function studioActionableCounts(activities: Activity[]) {
+  const actionable = activities.filter(activity => !isStudioNavigationOnly(activity));
+  return { total: actionable.length, completed: actionable.filter(activity => activity.status === 'completed').length };
+}
+
 export function weeklyResourceRole(week: CanonicalWeek, activity: Activity, points: WebPointPlan | null): WeeklyResourceRole | null {
+  if (isStudioNavigationOnly(activity)) return null;
   // An authored role always wins, including a non-weekly role.
   if (activity.sourceContentType) return weeklyRole(activity.sourceContentType) ? activity.sourceContentType : null;
   const row = reviewed.find(entry => entry.moduleId === week.moduleId && entry.weekId === week.weekId && entry.componentId === activity.id);
@@ -49,7 +61,7 @@ export function weeklyContainer(title: string): 'overview' | 'case-study' | 'oth
 export function pointTopicTitle(group: StudioPointGroup): string {
   // A Section Guide is authoritative only inside this actual Point membership.
   // Strip its structural prefix for display, never to classify a resource.
-  const guides = group.activities.filter(activity => studioMetadata(activity).navigationOnly && (activity.pointNumber ?? 0) > 0);
+  const guides = [...(group.guidance ?? []), ...group.activities].filter(activity => isStudioNavigationOnly(activity) && (activity.pointNumber ?? 0) > 0);
   const topics = [...new Set(guides.map(activity => {
     const title = studioMetadata(activity).guideTitle;
     return title?.replace(/^Week\s+\d+\s*[|:–—-]\s*\d+\s*[-–—]\s*/i, '').trim();

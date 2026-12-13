@@ -93,7 +93,8 @@ export default function MyLearningPage({ view = 'catalogue' }: { view?: 'catalog
   const courseParams = new URLSearchParams(location.search);
   const { isRealMode, real, loading, loadError, refresh } = useLearnerDetailParam(kind, id, false, isInitialized && tab === 'assignments' && mode === 'courses', true);
   const quizzes = useLearnerQuizzes(kind as LearnerKind | undefined, id, isInitialized && tab === 'quizzes' && mode === 'courses');
-  const planOnly = view === 'map' || location.pathname.startsWith('/learner/training-plan');
+  // The map presents the same owned courses and source sections as My Learning.
+  const planOnly = location.pathname.startsWith('/learner/training-plan');
   const catalogue = useMyLearningCatalogue(kind as LearnerKind | undefined, id, isInitialized && tab === 'modules' && mode === 'courses', planOnly);
   const subjectOpen = view === 'catalogue' && mode === 'courses' && tab === 'modules'
     && !!(courseParams.get('subject') || courseParams.get('module') || courseParams.get('activity'));
