@@ -1,0 +1,16 @@
+/* Set only while the Studio-owned overlay has loaded and is visibly tracking a mouse. */
+body[data-studio-pen-cursor], body[data-studio-pen-cursor] * { cursor: none !important; }
+.studio-pen-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  z-index: 2147483647;
+  visibility: hidden;
+  pointer-events: none !important;
+  user-select: none;
+  will-change: transform;
+}
+.studio-pen-overlay * { pointer-events: none !important; }
+@media print { .studio-pen-overlay { display: none; } }

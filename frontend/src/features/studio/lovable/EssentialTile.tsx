@@ -4,12 +4,12 @@ import { StatusPill } from './common';
 import { StudioRequiredBadge } from '../shared/StudioRequiredBadge';
 import type { Activity } from './model';
 export type Resource = Activity & { kind: 'song' | 'podcast' | 'book' | 'pdf' | 'slides'; subtitle: string };
-export function EssentialTile({ r, done, onOpen }: { r: Resource; done: boolean; onOpen: () => void }) {
+export function EssentialTile({ r, done, onOpen, weeklyLayout = false }: { r: Resource; done: boolean; onOpen: () => void; weeklyLayout?: boolean }) {
   const meta = r.minutes ? `${r.minutes} min` : "";
   const doneTag = <><StudioRequiredBadge hours={r.canonical.expectedHours} />{done && <StatusPill done label="Done" />}{!r.canonical.contentAvailable && <span className="text-xs">Content unavailable</span>}</>;
   if (r.kind === "song")
     return (
-      <article className="lift group relative overflow-hidden bg-audio p-6 md:col-span-4 md:row-span-1">
+      <article data-component-id={r.id} aria-label="Song of the Week" className="lift group relative overflow-hidden bg-audio p-6 md:col-span-4 md:row-span-1">
         <Waves className="absolute inset-x-0 bottom-0 h-32 w-full transition duration-700 group-hover:scale-y-125" />
         <div className="relative flex h-full flex-col">
           <p className="flex items-center gap-2 text-xs font-semibold text-audio-ink"><Music className="h-4 w-4" />Song of the Week</p>
@@ -24,10 +24,10 @@ export function EssentialTile({ r, done, onOpen }: { r: Resource; done: boolean;
     );
   if (r.kind === "podcast")
     return (
-      <article className="lift group relative overflow-hidden bg-brand-deep p-6 text-primary-foreground md:col-span-2 md:row-span-2">
+      <article data-component-id={r.id} aria-label="Podcast of the Week" className="lift group relative overflow-hidden bg-brand-deep p-6 text-primary-foreground md:col-span-2 md:row-span-2">
         <div className="pattern-grid-light absolute inset-0" aria-hidden />
-        <div className="absolute -right-10 bottom-0 h-64 w-48 rounded-t-full bg-info opacity-90" aria-hidden />
-        <MicArt className="absolute -right-2 bottom-2 h-48 w-36 transition duration-700 group-hover:-translate-y-1" />
+        <div className={`${weeklyLayout ? 'hidden md:block ' : ''}absolute -right-10 bottom-0 h-64 w-48 rounded-t-full bg-info opacity-90`} aria-hidden />
+        <MicArt className={`${weeklyLayout ? 'hidden md:block ' : ''}absolute -right-2 bottom-2 h-48 w-36 transition duration-700 group-hover:-translate-y-1`} />
         <div className="relative flex h-full flex-col">
           <p className="text-xs font-semibold text-quiz">Podcast of the Week</p>
           <h3 className="mt-3 font-display text-2xl leading-tight">{r.title}</h3>
@@ -41,7 +41,7 @@ export function EssentialTile({ r, done, onOpen }: { r: Resource; done: boolean;
     );
   if (r.kind === "book")
     return (
-      <article className="lift group relative overflow-hidden bg-reading p-6 md:col-span-2">
+      <article data-component-id={r.id} aria-label="Book Chapter" className="lift group relative overflow-hidden bg-reading p-6 md:col-span-2">
         <div className="pattern-paper absolute inset-0" aria-hidden />
         <BookArt className="absolute -bottom-4 -right-6 w-40 transition duration-700 group-hover:-rotate-3" />
         <div className="relative flex h-full flex-col">

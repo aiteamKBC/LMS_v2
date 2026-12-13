@@ -66,7 +66,9 @@ it.each(['commercial', 'apprenticeship'])('checks then issues and displays the o
   expect(requests).toEqual([]); fireEvent.click(request);
   fireEvent.click(await screen.findByRole('button', { name: 'View Certificate' }));
   const modal = await screen.findByRole('dialog', { name: 'Weekly certificate' });
-  expect(within(modal).getAllByRole('heading', { name: template.title })).toHaveLength(2);
+  expect(within(modal).getByRole('heading', { name: template.title })).toBeVisible();
+  expect(within(modal).getByRole('img', { name: 'Certificate of Completion: Fixture Learner, Risk controls' })).toBeVisible();
+  expect(modal.querySelector('[data-studio-weekly-certificate]')).toHaveTextContent('SYNTHETIC');
   fireEvent.click(within(modal).getByRole('button', { name: 'Download Certificate' }));
   await waitFor(() => expect(state.save).toHaveBeenCalledWith('SYNTHETIC.pdf'));
   expect(requests.slice(0, 3)).toEqual([
@@ -131,7 +133,7 @@ it('does not offer issuance for staff or expose a certificate after an authoriza
   rendered.unmount(); clearAllCachedResources(); state.denied = true; view();
   expect(await screen.findByRole('alert')).toHaveTextContent('Forbidden'); expect(screen.queryByRole('button', { name: 'View Certificate' })).toBeNull();
 });
-it('samples the published template without status, issuance, verification identifiers or real hours', async () => {
+it('samples the approved reference without API calls, issuance, verification identifiers or real hours', async () => {
   view(true); fireEvent.click(await screen.findByRole('button', { name: 'View Certificate' }));
   const modal = screen.getByRole('dialog', { name: 'Sample weekly certificate' });
   expect(within(modal).getByText('SAMPLE — NOT VALID')).toBeVisible();
@@ -140,7 +142,7 @@ it('samples the published template without status, issuance, verification identi
   fireEvent.click(within(modal).getByRole('button', { name: 'Download Certificate' }));
   await waitFor(() => expect(state.save).toHaveBeenCalledWith('SAMPLE-weekly-certificate-NOT-VALID.pdf'));
   expect(state.pdf.mock.calls[0][0].querySelector('[data-certificate-watermark]')).toHaveTextContent('SAMPLE — NOT VALID');
-  expect(requests).toEqual([{ path: '/learner_api/certificates/commercial/42/template/', method: 'GET' }]);
+  expect(requests).toEqual([]);
   fireEvent.keyDown(document, { key: 'Escape' }); expect(modal).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Close Sample weekly certificate' })); expect(screen.queryByRole('dialog')).toBeNull();
 });

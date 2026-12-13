@@ -5,6 +5,7 @@ import { invalidateLearnerReads, peekLearnerJson } from '@/api/learnerRead';
 import type { LearnerKind } from '@/api/learnerDetail';
 import { useLiveLearnerRead } from '@/hooks/useLiveLearnerRead';
 import CertificateVerificationPage, { type CertificatePresentation } from '@/pages/certificates/verify/page';
+import { studioWeeklyCertificateDesign } from '../certificate/studioWeeklyCertificateDesign';
 import type { Subject } from '@/pages/learner/my-learning/learningSummary';
 import type { StudioLearnerIdentity } from '../learning/useStudioLearning';
 import { ReadState, studioCard } from '../progress/StudioProgress';
@@ -67,7 +68,7 @@ function CertificateStatus({ identity, moduleRef, csrfToken, preview }: { identi
       {issueError && <p role="alert" className="mt-3">{issueError}</p>}
     </div>}
     {preview && <p className="mt-3 text-sm text-[var(--studio-text-muted)]">Read-only preview. Certificate issuance and PDF generation are available only to the learner.</p>}
-    {open && certificate && <CertificateVerificationPage key={certificate.verificationToken} certificateToken={certificate.verificationToken} frame={presentation => <StudioCertificateFrame presentation={presentation} preview={preview} />} />}
+    {open && certificate && <CertificateVerificationPage key={certificate.verificationToken} certificateToken={certificate.verificationToken} documentDesign={moduleRef?.startsWith('week:') ? studioWeeklyCertificateDesign : undefined} frame={presentation => <StudioCertificateFrame presentation={presentation} preview={preview} />} />}
   </ReadState></div>;
 }
 

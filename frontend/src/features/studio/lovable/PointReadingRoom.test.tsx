@@ -23,6 +23,19 @@ const unlinked = referenceActivity({ ...base, id: 'A2', title: 'A chapter', type
 const week = { id: 'W1', moduleId: 'M1', weekNumber: 1, title: 'Week' } as CanonicalWeek;
 const all = [reading, reading2, emptyReading, audio, audio2, unlinked];
 const room = (active: Activity = reading, activities = all) => <PointReadingRoom activity={active} activities={activities} week={week} onClose={vi.fn()} onOpen={vi.fn()} />;
+
+it('opens the resolved Stakeholder audiobook with its separate canonical listening identity', async () => {
+  const r = referenceActivity({ ...base, id: 'COMP-M01-W02-P01-READING', title: 'Environmental factors assets and knowledge', sourceContentType: 'point_reading', status: 'completed' });
+  const a = referenceActivity({ ...base, id: 'COMP-M01-W02-P01-AUDIOBOOK', title: 'Alice and George audiobook', type: 'podcast', sourceContentType: 'audiobook',
+    sourceReadingComponentIds: [r.id], expectedHours: 0 });
+  const original = JSON.stringify([r, a]);
+  render(room(r, [r, a]));
+  fireEvent.click(await screen.findByRole('tab', { name: 'Tutor conversation' }));
+  expect(await screen.findByRole('region', { name: 'Audio engine' })).toHaveTextContent(a.id);
+  expect(screen.getByRole('region', { name: 'Reading engine' })).toHaveTextContent(r.id);
+  expect(screen.getAllByRole('region', { name: 'Audio engine' })).toHaveLength(1);
+  expect(JSON.stringify([r, a])).toBe(original);
+});
 afterEach(cleanup);
 
 it('shows only reading activities in navigation and one explicitly mapped conversation in its existing tab', async () => {
