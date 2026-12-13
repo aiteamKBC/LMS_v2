@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import type { CanonicalSelectedWeek, CanonicalWeek } from '@/api/weeklyLearning';
 import { clearAllCachedResources } from '@/api/cachedRequest';
+import { invalidateLearnerReads } from '@/api/learnerRead';
 import { StudioWeekCompletion } from './StudioWeekCompletion';
 import { completedWeekPresentation, localCompletionPreview } from './completionPreview';
 
@@ -34,7 +35,54 @@ beforeEach(() => {
   }));
 });
 afterEach(() => { cleanup(); clearAllCachedResources(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
-const view = (preview = false) => render(<MemoryRouter><StudioWeekCompletion week={week} nextWeek={{ ...week, id: 'slot:M1:2', weekId: 'W2', weekNumber: 2, slotNumber: 2 }} developmentPreview={preview} /></MemoryRouter>);
+const nextWeek = { ...week, id: 'slot:M1:2', weekId: 'W2', weekNumber: 2, slotNumber: 2 };
+const view = async (preview = false, next: CanonicalWeek | null = nextWeek) => {
+  let page!: ReturnType<typeof render>;
+  await act(async () => { page = render(<MemoryRouter><StudioWeekCompletion week={week} nextWeek={next ?? undefined} developmentPreview={preview} /></MemoryRouter>); });
+  return page;
+};
+
+it.each(['commercial', 'apprenticeship'])('offers next week below the certificate request when required work is complete, without issuing (%s)', async kind => {
+  state.kind = kind; state.eligible = true;
+  const original = JSON.stringify(week);
+  await view();
+  const link = screen.getByRole('link', { name: 'Continue to next week' });
+  expect(link).toHaveAttribute('href', '/studio/week/M1/slot%3AM1%3A2');
+  const request = screen.getByRole('button', { name: 'Request Certificate' });
+  expect(request.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(requests).toEqual([{ path: `/learner_api/certificates/${kind}/42/modules/week%3AM1%3AW1/`, method: 'GET' }]);
+  expect(state.issued).toBe(false);
+  expect(week.progress).toBe(10); // All-activity progress does not gate required completion.
+  expect(JSON.stringify(week)).toBe(original);
+});
+
+it('refreshes next-week eligibility after progress changes, without issuing a certificate', async () => {
+  await view();
+  expect(screen.queryByRole('link', { name: 'Continue to next week' })).toBeNull();
+  state.eligible = true;
+  await act(async () => { invalidateLearnerReads(); });
+  expect(await screen.findByRole('link', { name: 'Continue to next week' })).toBeVisible();
+  state.eligible = false;
+  await act(async () => { invalidateLearnerReads(); });
+  await waitFor(() => expect(screen.queryByRole('link', { name: 'Continue to next week' })).toBeNull());
+  expect(requests.every(r => r.method === 'GET')).toBe(true);
+});
+
+it('does not invent a next week or check navigation eligibility after the last assigned week', async () => {
+  state.eligible = true; await view(false, null);
+  expect(screen.queryByRole('link', { name: 'Continue to next week' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Request Certificate' })).toBeVisible();
+  expect(requests).toEqual([]);
+});
+
+it('keeps a failed navigation check hidden and retryable without issuing', async () => {
+  state.denied = true; await view();
+  expect(screen.queryByRole('link', { name: 'Continue to next week' })).toBeNull();
+  state.denied = false; state.eligible = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Retry next-week check' }));
+  expect(await screen.findByRole('link', { name: 'Continue to next week' })).toBeVisible();
+  expect(requests.every(r => r.method === 'GET')).toBe(true);
+});
 
 it('ignores a forged preview flag in production or on a non-local host', () => {
   vi.stubEnv('DEV', false); expect(localCompletionPreview('?previewCompletedWeek=1', 'localhost')).toBe(false);
@@ -49,21 +97,22 @@ it('creates only detached presentation statuses without changing hours or origin
   expect(sample.activities[0].status).toBe('completed'); expect(activity.status).toBe('not-started');
   expect(sample.activities[0].actualHours).toBe(0); expect(sample.summary).toBe(selected.summary);
 });
-it.each(['commercial', 'apprenticeship'])('shows the request before checking and explains an incomplete week without issuing (%s)', async kind => {
+it.each(['commercial', 'apprenticeship'])('keeps issuance explicit and rechecks an incomplete week after the navigation read (%s)', async kind => {
   state.kind = kind;
-  view();
+  await view();
   const request = screen.getByRole('button', { name: 'Request Certificate' });
-  expect(request).toBeVisible(); expect(requests).toEqual([]);
+  expect(request).toBeVisible(); expect(requests).toHaveLength(1);
+  expect(screen.queryByRole('link', { name: 'Continue to next week' })).toBeNull();
   fireEvent.click(request);
   expect(await screen.findByRole('alert')).toHaveTextContent("You haven't completed this week yet. Complete all required Learning Point activities before requesting your certificate.");
   expect(screen.getByRole('button', { name: 'Request Certificate' })).toBeEnabled();
   expect(screen.queryByRole('region', { name: 'Week complete' })).toBeNull();
-  expect(requests).toEqual([{ path: `/learner_api/certificates/${kind}/42/modules/week%3AM1%3AW1/`, method: 'GET' }]);
+  expect(requests).toEqual(Array.from({ length: 2 }, () => ({ path: `/learner_api/certificates/${kind}/42/modules/week%3AM1%3AW1/`, method: 'GET' })));
 });
 it.each(['commercial', 'apprenticeship'])('checks then issues and displays the official certificate in one click for an eligible owner (%s)', async kind => {
-  state.kind = kind; state.eligible = true; view();
+  state.kind = kind; state.eligible = true; await view();
   const request = await screen.findByRole('button', { name: 'Request Certificate' });
-  expect(requests).toEqual([]); fireEvent.click(request);
+  expect(requests).toHaveLength(1); fireEvent.click(request);
   fireEvent.click(await screen.findByRole('button', { name: 'View Certificate' }));
   const modal = await screen.findByRole('dialog', { name: 'Weekly certificate' });
   expect(within(modal).getByRole('heading', { name: template.title })).toBeVisible();
@@ -71,43 +120,45 @@ it.each(['commercial', 'apprenticeship'])('checks then issues and displays the o
   expect(modal.querySelector('[data-studio-weekly-certificate]')).toHaveTextContent('SYNTHETIC');
   fireEvent.click(within(modal).getByRole('button', { name: 'Download Certificate' }));
   await waitFor(() => expect(state.save).toHaveBeenCalledWith('SYNTHETIC.pdf'));
-  expect(requests.slice(0, 3)).toEqual([
+  expect(requests.slice(0, 4)).toEqual([
+    { path: `/learner_api/certificates/${kind}/42/modules/week%3AM1%3AW1/`, method: 'GET' },
     { path: `/learner_api/certificates/${kind}/42/modules/week%3AM1%3AW1/`, method: 'GET' },
     { path: `/learner_api/certificates/${kind}/42/template/`, method: 'GET' },
     { path: `/learner_api/certificates/${kind}/42/modules/week%3AM1%3AW1/issue/`, method: 'POST' },
   ]);
   expect(requests.filter(r => r.method === 'POST')).toHaveLength(1);
-  expect(screen.getByRole('link', { name: 'Continue to Next Week' })).toHaveAttribute('href', '/studio/week/M1/slot%3AM1%3A2');
+  expect(screen.getAllByRole('link', { name: 'Continue to next week' })).toHaveLength(1);
+  expect(screen.getByRole('link', { name: 'Continue to next week' })).toHaveAttribute('href', '/studio/week/M1/slot%3AM1%3A2');
 });
 
 it('rechecks after an incomplete result instead of reusing stale eligibility', async () => {
-  view(); fireEvent.click(screen.getByRole('button', { name: 'Request Certificate' }));
+  await view(); fireEvent.click(screen.getByRole('button', { name: 'Request Certificate' }));
   await screen.findByRole('alert');
   state.eligible = true;
   fireEvent.click(screen.getByRole('button', { name: 'Request Certificate' }));
   expect(await screen.findByRole('button', { name: 'View Certificate' })).toBeVisible();
-  expect(requests.filter(r => r.path.endsWith('/modules/week%3AM1%3AW1/'))).toHaveLength(2);
+  expect(requests.filter(r => r.path.endsWith('/modules/week%3AM1%3AW1/'))).toHaveLength(4); // Initial read, two explicit checks, post-issuance invalidation.
   expect(requests.filter(r => r.method === 'POST')).toHaveLength(1);
 });
 
 it('reuses an existing certificate after checking without posting another issuance', async () => {
-  state.eligible = true; state.issued = true; view();
+  state.eligible = true; state.issued = true; await view();
   fireEvent.click(screen.getByRole('button', { name: 'Request Certificate' }));
   expect(await screen.findByRole('button', { name: 'View Certificate' })).toBeVisible();
   expect(requests.every(r => r.method === 'GET')).toBe(true);
 });
 
 it('keeps a failed check retryable without reporting the learner as incomplete', async () => {
-  state.denied = true; view();
+  state.denied = true; await view();
   fireEvent.click(screen.getByRole('button', { name: 'Request Certificate' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('Forbidden');
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Forbidden'));
   expect(screen.getByRole('alert')).not.toHaveTextContent("haven't completed");
   expect(screen.getByRole('button', { name: 'Request Certificate' })).toBeEnabled();
   expect(requests.every(r => r.method === 'GET')).toBe(true);
 });
 
 it.each(['Learner is not eligible for this module certificate yet.', 'Certificate service unavailable'])('preserves server-side issuance refusal without showing a certificate (%s)', async message => {
-  state.eligible = true; state.issueError = message; view();
+  state.eligible = true; state.issueError = message; await view();
   fireEvent.click(screen.getByRole('button', { name: 'Request Certificate' }));
   expect(await screen.findByRole('alert')).toHaveTextContent(message.startsWith('Learner is not eligible') ? "You haven't completed this week yet." : message);
   expect(screen.queryByRole('button', { name: 'View Certificate' })).toBeNull();
@@ -117,7 +168,7 @@ it.each(['Learner is not eligible for this module certificate yet.', 'Certificat
 it('prevents duplicate clicks and does not issue after leaving during a check', async () => {
   let resolveCheck!: (value: Response) => void;
   vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { resolveCheck = resolve; }));
-  const page = view();
+  const page = await view();
   const request = screen.getByRole('button', { name: 'Request Certificate' });
   fireEvent.click(request); fireEvent.click(request);
   expect(screen.getByRole('button', { name: 'Checking completion…' })).toBeDisabled();
@@ -128,13 +179,13 @@ it('prevents duplicate clicks and does not issue after leaving during a check', 
   expect(requests.filter(r => r.method === 'POST')).toEqual([]);
 });
 it('does not offer issuance for staff or expose a certificate after an authorization failure', async () => {
-  state.role = 'staff'; state.eligible = true; const rendered = view();
+  state.role = 'staff'; state.eligible = true; const rendered = await view();
   await screen.findByText('Only the learner can request this certificate.'); expect(screen.queryByRole('button', { name: 'Request Certificate' })).toBeNull();
-  rendered.unmount(); clearAllCachedResources(); state.denied = true; view();
+  rendered.unmount(); clearAllCachedResources(); state.denied = true; await view();
   expect(await screen.findByRole('alert')).toHaveTextContent('Forbidden'); expect(screen.queryByRole('button', { name: 'View Certificate' })).toBeNull();
 });
 it('samples the approved reference without API calls, issuance, verification identifiers or real hours', async () => {
-  view(true); fireEvent.click(await screen.findByRole('button', { name: 'View Certificate' }));
+  await view(true); fireEvent.click(await screen.findByRole('button', { name: 'View Certificate' }));
   const modal = screen.getByRole('dialog', { name: 'Sample weekly certificate' });
   expect(within(modal).getByText('SAMPLE — NOT VALID')).toBeVisible();
   expect(modal.querySelector('[data-certificate-qr]')).toBeNull();

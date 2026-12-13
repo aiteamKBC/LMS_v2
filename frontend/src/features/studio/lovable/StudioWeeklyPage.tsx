@@ -21,6 +21,7 @@ import { StudioActivityHost } from './StudioActivityHost';
 import { isStudioNavigationOnly, studioActionableCounts } from '../week/presentation';
 import { StudioGuidance, StudioGuidanceProvider } from './StudioGuidance';
 import { tutorConversationActivities } from './tutorConversationMapping';
+import { allocatedActivityHours, requiredActivityRows } from '@/utils/activityPlan';
 
 /** All learning activity selection lives in the URL; the selected week stays mounted. */
 export default function StudioWeeklyPage() {
@@ -42,6 +43,10 @@ export default function StudioWeeklyPage() {
   const presented = selected && developmentPreview ? completedWeekPresentation(selected) : selected;
   const requestedActivity = query.get('activity') || params.activityId || query.get('resource');
   const [showTop, setShowTop] = useState(false);
+  const filterScope = JSON.stringify([identity?.kind, identity?.id, moduleId, weekId]);
+  const [filter, setFilter] = useState({ scope: filterScope, requiredOnly: false });
+  const requiredOnly = filter.scope === filterScope && filter.requiredOnly;
+  const setRequiredOnly = (value: boolean) => setFilter({ scope: filterScope, requiredOnly: value });
   const routeReady = weekMatches(week, moduleId, weekId);
   const partition = week && presented ? partitionHomeResources(week, presented, points.data) : null;
   const legacyPoint = partition?.groups.find(g => g.point?.id === params.pointId);
@@ -99,6 +104,24 @@ export default function StudioWeeklyPage() {
   const resourceTypes = { song: 'song', podcast: 'podcast', chapter_reading: 'book', teaching_slides: 'slides' } as const;
   const resources: Resource[] = (['song', 'podcast', 'chapter_reading', 'teaching_slides'] as const).flatMap(role => partition.resources[role].map(a => ({ ...referenceActivity(a), kind: resourceTypes[role], subtitle: '' })));
   resources.push(...weeklySlides.map(a => ({ ...referenceActivity(a), kind: 'slides' as const, subtitle: '' })));
+  const rows = selected.activities.filter(a => !isStudioNavigationOnly(a)).map(a => ({ ...a, componentId: a.id, expectedOtjh: a.expectedHours }));
+  const requiredIds = new Set([...requiredActivityRows(rows)].map(a => a.componentId));
+  // Authored Point membership also links quizzes when legacy point numbers are absent.
+  for (const point of [...groups, ...caseStudies]) {
+    if (point.activities.some(a => allocatedActivityHours(a.canonical.expectedHours) != null)) {
+      point.activities.filter(a => a.type === 'quiz').forEach(a => requiredIds.add(a.id));
+    }
+  }
+  const visibleIds = requiredOnly ? new Set([...requiredIds, ...(active ? [active.id] : [])]) : undefined;
+  const isVisible = (a: { id: string }) => !visibleIds || visibleIds.has(a.id);
+  const pointVisible = (p: Point) => !visibleIds || p.activities.some(isVisible);
+  const shownGroups = groups.filter(pointVisible);
+  const shownCases = caseStudies.filter(pointVisible);
+  const shownResources = resources.filter(isVisible);
+  const shownOverview = partition.overview.filter(isVisible);
+  const sessionActivities = selected.activities.filter(a => a.teamsLiveSessionId === selected.liveSession?.id);
+  // A scheduled session without an activity has no allocated-hours classification.
+  const showSession = !sessionActivities.length || sessionActivities.some(isVisible);
   const moduleTitle = plan.modules.find(m => m.id === week.moduleId)?.title ?? '';
   // The authored week can differ from its scheduled slot; only the heading
   // follows the title. Canonical navigation and learning records keep their IDs.
@@ -144,18 +167,33 @@ export default function StudioWeeklyPage() {
         </div>
       </section>
       <div className="mx-auto max-w-7xl space-y-14 px-4 pt-12 sm:px-6">
-        {!partition.editorial && selected.liveSession && <StudioWeekLiveSession week={week} session={selected.liveSession} identity={identity} />}
-        {!!resources.length && <section aria-labelledby="essentials"><div className="flex items-end justify-between gap-4"><h2 id="essentials" className="font-display text-3xl font-medium">Week <span className="italic text-primary">Essentials</span></h2><p className="hidden text-sm text-muted-foreground sm:block">Companions for the week</p></div><div className="mt-6 grid auto-rows-[minmax(190px,auto)] gap-4 md:grid-cols-6">{resources.map(r => <EssentialTile key={r.id} r={r} done={r.canonical.status === 'completed'} onOpen={() => open(r)} weeklyLayout={partition.editorial} />)}</div></section>}
-        {partition.editorial && selected.liveSession && <div data-component-id={partition.live.find(a => a.teamsLiveSessionId === selected.liveSession?.id)?.id}><StudioWeekLiveSession week={week} session={selected.liveSession} identity={identity} /></div>}
-        {partition.live.filter(a => !selected.liveSession || a.teamsLiveSessionId !== selected.liveSession.id).map(a => <section key={a.id} data-component-id={a.id} aria-label="Weekly live session" className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-4">
+        {!partition.editorial && selected.liveSession && showSession && <StudioWeekLiveSession week={week} session={selected.liveSession} identity={identity} />}
+        <section aria-label={resources.length ? undefined : 'Weekly activity filters'} aria-labelledby={resources.length ? 'essentials' : undefined}>
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            {!!resources.length && <h2 id="essentials" className="font-display text-3xl font-medium">Week <span className="italic text-primary">Essentials</span></h2>}
+            <div className="flex w-full flex-col gap-3 sm:ml-auto sm:w-auto sm:items-end">
+              <div role="group" aria-label="Activity filter" className="flex w-full rounded-full border border-[#ded2f1] bg-[#fcfaff] p-1 sm:w-auto">
+                {[false, true].map(value => <button key={String(value)} type="button" aria-pressed={requiredOnly === value} onClick={() => setRequiredOnly(value)}
+                  className={`min-h-11 min-w-0 flex-1 rounded-full px-4 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#70509a] sm:min-w-36 ${requiredOnly === value ? 'bg-[#f0e9f8] text-[#37245c]' : 'text-[#38516e] hover:bg-[#f5f0fa]'}`}>
+                  {value ? 'Required only' : 'All activities'}
+                </button>)}
+              </div>
+              {!!resources.length && <p className="text-sm text-muted-foreground">Companions for the week</p>}
+            </div>
+          </div>
+          {requiredOnly && <p role="status" className="mt-4 text-sm text-muted-foreground">{requiredIds.size ? 'Showing required activities and related quizzes. Your open activity stays visible.' : 'No required activities in this week.'} <button type="button" className="min-h-11 font-semibold text-primary underline" onClick={() => setRequiredOnly(false)}>Show all activities</button></p>}
+          {!!shownResources.length && <div className="mt-6 grid auto-rows-[minmax(190px,auto)] gap-4 md:grid-cols-6">{shownResources.map(r => <EssentialTile key={r.id} r={r} done={r.canonical.status === 'completed'} onOpen={() => open(r)} weeklyLayout={partition.editorial} />)}</div>}
+        </section>
+        {partition.editorial && selected.liveSession && showSession && <div data-component-id={partition.live.find(a => a.teamsLiveSessionId === selected.liveSession?.id)?.id}><StudioWeekLiveSession week={week} session={selected.liveSession} identity={identity} /></div>}
+        {partition.live.filter(isVisible).filter(a => !selected.liveSession || a.teamsLiveSessionId !== selected.liveSession.id).map(a => <section key={a.id} data-component-id={a.id} aria-label="Weekly live session" className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-4">
           <div className="min-w-0"><p className="text-xs font-semibold text-primary">Live session</p><h2 className="mt-1 text-sm font-semibold">{a.title}</h2></div>
           <button className="shrink-0 border-b border-primary text-sm font-semibold text-primary" disabled={!a.contentAvailable} onClick={() => open(referenceActivity(a))}>{a.contentAvailable ? 'View session' : 'Unavailable'}</button>
         </section>)}
-        {!!partition.overview.length && <section aria-labelledby="week-overview-video"><h2 id="week-overview-video" className="font-display text-3xl font-medium">Week Overview Video</h2><div className="mt-6 grid gap-6 md:grid-cols-2">{partition.overview.map(a => <ActivityCard key={a.id} a={referenceActivity(a)} pointId="week-overview-video" handlers={handlers} />)}</div></section>}
+        {!!shownOverview.length && <section aria-labelledby="week-overview-video"><h2 id="week-overview-video" className="font-display text-3xl font-medium">Week Overview Video</h2><div className="mt-6 grid gap-6 md:grid-cols-2">{shownOverview.map(a => <ActivityCard key={a.id} a={referenceActivity(a)} pointId="week-overview-video" handlers={handlers} />)}</div></section>}
         {points.error && <p role="alert">Point grouping could not be loaded. All assigned resources remain available below. <button onClick={points.refresh}>Retry grouping</button></p>}
         {points.loading && !points.data && <StudioLoading compact label="Loading assigned Points…" />}
-        <nav aria-label="Points this week" className="-mx-4 overflow-x-auto px-4"><ol className="flex min-w-max items-center border-y py-3">{groups.map(p => <li key={p.id} className="flex items-center"><a href={`#${encodeURIComponent(p.id)}`} onClick={event => { event.preventDefault(); jump(p.id); }} className="group inline-flex items-center gap-2 px-3 py-1 text-sm transition hover:text-primary"><span className="font-display text-lg text-primary/60">{p.number == null ? '•' : String(p.number).padStart(2, '0')}</span><span className="max-w-[12rem] truncate">{p.title}</span>{!!p.activities.length && p.activities.every(a => a.canonical.status === 'completed') && <CheckCircle2 size={16} />}</a><span className="h-px w-4 bg-border" /></li>)}{!!caseStudies.length && <li><button className="inline-flex items-center gap-1.5 px-3 py-1 text-sm font-semibold text-primary" onClick={() => jump(caseStudies[0].id)}><Briefcase size={16} />Case study</button></li>}</ol></nav>
-        <div className="relative">{groups.map((p, index) => <PointSection key={p.id} point={p} index={index} handlers={handlers} readingScope={readingScope} />)}{caseStudies.map((p, index) => <PointSection key={p.id} point={p} index={groups.length + index} handlers={handlers} readingScope={readingScope} label="Week's case study" feature />)}{other && <PointSection point={other} index={groups.length + caseStudies.length} handlers={handlers} readingScope={readingScope} label="Assigned resources" />}</div>
+        <nav aria-label="Points this week" className="-mx-4 overflow-x-auto px-4"><ol className="flex min-w-max items-center border-y py-3">{shownGroups.map(p => <li key={p.id} className="flex items-center"><a href={`#${encodeURIComponent(p.id)}`} onClick={event => { event.preventDefault(); jump(p.id); }} className="group inline-flex items-center gap-2 px-3 py-1 text-sm transition hover:text-primary"><span className="font-display text-lg text-primary/60">{p.number == null ? '•' : String(p.number).padStart(2, '0')}</span><span className="max-w-[12rem] truncate">{p.title}</span>{!!p.activities.length && p.activities.every(a => a.canonical.status === 'completed') && <CheckCircle2 size={16} />}</a><span className="h-px w-4 bg-border" /></li>)}{!!shownCases.length && <li><button className="inline-flex items-center gap-1.5 px-3 py-1 text-sm font-semibold text-primary" onClick={() => jump(shownCases[0].id)}><Briefcase size={16} />Case study</button></li>}</ol></nav>
+        <div className="relative">{shownGroups.map((p, index) => <PointSection key={p.id} point={p} index={index} handlers={handlers} readingScope={readingScope} visibleActivityIds={visibleIds} />)}{shownCases.map((p, index) => <PointSection key={p.id} point={p} index={groups.length + index} handlers={handlers} readingScope={readingScope} visibleActivityIds={visibleIds} label="Week's case study" feature />)}{other && pointVisible(other) && <PointSection point={other} index={groups.length + caseStudies.length} handlers={handlers} readingScope={readingScope} visibleActivityIds={visibleIds} label="Assigned resources" />}</div>
         <StudioWeekCompletion key={`${identity.kind}:${identity.id}:${week.moduleId}:${week.weekId}:${developmentPreview}`} week={week} nextWeek={nextWeek} developmentPreview={developmentPreview} />
       </div>
     </main>

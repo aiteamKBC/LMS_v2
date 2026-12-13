@@ -11,7 +11,7 @@ import { StudioRecordingTransport } from './StudioRecordingTransport';
 
 const action = 'inline-flex min-h-10 items-center justify-center gap-2 !rounded-lg border border-[var(--studio-border-strong)] px-3 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--studio-focus)] disabled:cursor-not-allowed disabled:opacity-50';
 const selectStyle = 'h-11 min-w-0 w-full !rounded-lg border border-[var(--studio-border-strong)] !bg-[var(--studio-surface)] px-3 text-sm text-[var(--studio-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--studio-focus)]';
-export type ReadingCompanion = { id: string; title: string; expectedHours?: number | null; available?: boolean };
+export type ReadingCompanion = { id: string; title: string; expectedHours?: number | null; available?: boolean; category?: 'reading' | 'point' };
 export interface TutorConversationPanel {
   initialId?: string;
   initialOpen?: boolean;
@@ -47,6 +47,7 @@ export function StudioReadingListening({ kind, learnerId, controls, companions, 
   const stopDevice = controls.stop;
   useEffect(() => () => { stopDevice(); stopReadingNarration(); }, [stopDevice]);
   const selected = companions.find(item => item.id === selectedId) ?? (!conversation ? companions[0] : companions.length === 1 ? companions[0] : undefined);
+  const hasPointRecordings = companions.some(item => item.category === 'point');
   const activeConversation = open && mode === 'conversation' && !!selected && selected.available !== false && conversation?.enabled !== false;
   const activeChanged = conversation?.onActiveChange;
   useEffect(() => { activeChanged?.(activeConversation); return () => activeChanged?.(false); }, [activeChanged, activeConversation]);
@@ -91,12 +92,19 @@ export function StudioReadingListening({ kind, learnerId, controls, companions, 
         </div>
         </StudioAudioDeck>
       </div> : conversation ? <>
-        {companions.length > 1 && <label className="mb-3 block text-xs font-semibold">Tutor recording<select aria-label="Tutor recording" className={`${selectStyle} mt-2`} value={selected?.id ?? ''} onChange={event => { setSelectedId(event.target.value); conversation.onSelection?.(event.target.value); }}>
-          <option value="">Choose a verified recording</option>{companions.map(item => <option key={item.id} value={item.id}>{item.title}{item.available === false ? ' — unavailable' : ''}</option>)}
+        {(companions.length > 1 || hasPointRecordings) && <label className="mb-3 block text-xs font-semibold">Tutor recording<select aria-label="Tutor recording" className={`${selectStyle} mt-2`} value={selected?.id ?? ''} onChange={event => { setSelectedId(event.target.value); conversation.onSelection?.(event.target.value); }}>
+          <option value="">Choose a recording</option>{(['reading', 'point'] as const).map(category => {
+            const items = companions.filter(item => (item.category ?? 'reading') === category);
+            return !!items.length && <optgroup key={category} label={category === 'reading' ? 'Linked to this reading' : 'Additional Point Recordings'}>
+              {items.map(item => <option key={item.id} value={item.id}>{item.title}{item.available === false ? ' — unavailable' : ''}</option>)}
+            </optgroup>;
+          })}
         </select></label>}
+        {hasPointRecordings && <p className="mb-3 text-sm text-[var(--studio-text-muted)]">Additional Point Recordings belong to this Learning Point. Their source reading is unavailable; they are not linked to the selected reading.</p>}
+        {selected?.category === 'point' && <p className="mb-2 text-sm font-semibold">Additional Point Recording</p>}
         {selected && <StudioRequiredBadge hours={selected.expectedHours} />}
         {selected ? selected.available === false ? <p role="status">This linked tutor recording is not currently available.</p> : open && conversation.enabled !== false ? conversation.render(selected) : null
-          : <p role="status">{companions.length ? 'More than one recording is explicitly linked to this reading. Choose the conversation you want to hear.' : 'No verified tutor conversation is linked to this reading. You can use Device read-aloud.'}</p>}
+          : <p role="status">{companions.length ? hasPointRecordings ? 'Choose a reading conversation or an additional Point recording.' : 'More than one recording is explicitly linked to this reading. Choose the conversation you want to hear.' : 'No verified tutor conversation is linked to this reading. You can use Device read-aloud.'}</p>}
         {conversation.mappingNotice}
       </> : selected ? <>
         {companions.length > 1 ? <label className="mb-3 block text-xs font-semibold">Recording<select className={`${selectStyle} mt-2`} value={selected.id} onChange={event => setSelectedId(event.target.value)}>{companions.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>

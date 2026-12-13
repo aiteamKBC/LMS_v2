@@ -13,6 +13,29 @@ function point(statuses: ('completed' | 'not-started' | 'in-progress')[]): Point
 }
 afterEach(cleanup);
 
+it.each([true, false])('keeps additional Point recordings accessible when Reading Room availability is %s', available => {
+  const p = point(['completed']);
+  p.activities[0].canonical.contentAvailable = available;
+  const audio = referenceActivity({ ...p.activities[0].canonical, id: 'EXTRA', title: 'Source examples', type: 'podcast',
+    sourceReadingComponentIds: [], additionalPointReadingRoomIds: ['R0'], contentAvailable: true, status: 'not-started' });
+  p.activities.push(audio);
+  const before = JSON.stringify(p);
+  const page = render(<PointSection point={p} handlers={handlers} />);
+  expect(screen.queryByRole('heading', { name: /^Audio/ })).toBeNull();
+  expect(screen.getByText('1/2')).toBeVisible();
+  expect(screen.getByText('50%')).toBeVisible();
+  if (available) {
+    expect(page.container.querySelector('[data-component-id="EXTRA"]')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Read' }));
+    expect(handlers.onReading).toHaveBeenCalledWith(p.activities[0], p.id);
+  } else {
+    fireEvent.click(screen.getByText('Unmatched assigned conversations (1)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Source examples' }));
+    expect(handlers.onAudio).toHaveBeenCalledWith(audio);
+  }
+  expect(JSON.stringify(p)).toBe(before);
+});
+
 it('removes a resolved Stakeholder audiobook card and empty Audio heading without changing Point progress', () => {
   const p = point(['completed']);
   p.activities[0] = referenceActivity({ ...p.activities[0].canonical, id: 'COMP-M01-W02-P01-READING', sourceContentType: 'point_reading' });

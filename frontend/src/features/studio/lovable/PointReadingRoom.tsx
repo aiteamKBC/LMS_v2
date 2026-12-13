@@ -27,17 +27,21 @@ export function PointReadingRoom({ activity, activities, week, onClose, onOpen }
   const readings = activities.filter(a => a.type === 'reading' && !isStudioNavigationOnly(a.canonical));
   const directAudio = isReadingRoomAudio(activity) ? activity : null;
   const directReadings = directAudio ? readings.filter(a => directAudio.canonical.sourceReadingComponentIds?.includes(a.id)) : [];
-  const reading = activity.type === 'reading' ? activity : directReadings.length === 1 ? directReadings[0] : undefined;
+  const pointDestinations = directAudio && !directAudio.canonical.sourceReadingComponentIds?.length && directAudio.canonical.contentAvailable === true
+    ? readings.filter(a => a.canonical.contentAvailable === true && directAudio.canonical.additionalPointReadingRoomIds?.includes(a.id)) : [];
+  const roomReadings = directReadings.length ? directReadings : pointDestinations;
+  const reading = activity.type === 'reading' ? activity : roomReadings.length === 1 ? roomReadings[0] : undefined;
   if (!identity || isStudioNavigationOnly(activity.canonical)) return null;
   const draftFor = (id: string) => { if (!session.drafts.has(id)) session.drafts.set(id, {}); return session.drafts.get(id)!; };
   if (directAudio) {
     session.conversationOpen = true;
-    directReadings.forEach(r => { draftFor(r.id).conversationId = directAudio.id; });
+    roomReadings.forEach(r => { draftFor(r.id).conversationId = directAudio.id; });
   }
   const navigation = (a: Activity) => ({ embedded: true, navigationProvidedByParent: true,
     weekHref: studioWeekHref(week), pointHref: studioWeekHref(week), pointLabel: week.title, eyebrow: '',
     completionHref: studioActivityHref(identity.kind, identity.id, a.canonical, week.title) });
-  const { linked, unresolved } = tutorConversationMapping(activities, reading?.id ?? '');
+  const { linked, additional, unresolved } = tutorConversationMapping(activities, reading?.id ?? '');
+  const recordings = [...linked, ...additional];
   const resources = <nav aria-label="Learning Point readings" className="studio-week-readings"><p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Learning Point readings</p>
     <ul className="mt-3 space-y-1">{readings.map(a => <li key={a.id}><button className={`w-full rounded-lg px-2 py-1.5 text-left text-sm ${reading?.id === a.id ? 'bg-reading font-semibold' : 'hover:bg-secondary'}`}
       aria-current={a.id === reading?.id ? 'page' : undefined} onClick={() => onOpen(a)}>{a.title}</button></li>)}</ul>
@@ -49,11 +53,12 @@ export function PointReadingRoom({ activity, activities, week, onClose, onOpen }
   return <div className="studio-reference-reading"><Suspense fallback={<StudioLoading label="Loading Reading Room…" />}>
     {reading ? <Reading kind={identity.kind} learnerId={identity.id} componentId={reading.id} title={reading.title} navigation={navigation(reading)}
       presentation="reference" onBack={onClose} resourceNavigation={resources} draftMemory={draft}
-      companions={linked.map(a => ({ id: a.id, title: a.title, expectedHours: a.canonical.expectedHours, available: a.canonical.contentAvailable }))}
+      companions={recordings.map(a => ({ id: a.id, title: a.title, expectedHours: a.canonical.expectedHours, available: a.canonical.contentAvailable,
+        category: additional.some(item => item.id === a.id) ? 'point' : 'reading' }))}
       tutorConversation={{ initialId: draft?.conversationId, initialOpen: session.conversationOpen, mappingNotice,
         onSelection: id => { if (draft) draft.conversationId = id; }, onModeChange: open => { session.conversationOpen = open; },
         render: companion => {
-          const audio = linked.find(a => a.id === companion.id);
+          const audio = recordings.find(a => a.id === companion.id);
           if (!audio) return <p role="status">No verified tutor conversation is available for this reading.</p>;
           if (!session.playback.has(audio.id)) session.playback.set(audio.id, {});
           return <section aria-label={`Tutor conversation: ${audio.title}`} className="studio-compact-listening" data-audio-component-id={audio.id}>
