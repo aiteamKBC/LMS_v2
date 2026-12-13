@@ -12,7 +12,7 @@ export default defineConfig(({ mode }) => {
   // Read the local backend address before configuring the dev proxy. All API
   // prefixes belong to the same Django application and must follow this target.
   const env = loadEnv(mode, __dirname, "VITE_API_");
-  const apiTarget = env.VITE_API_TARGET || env.VITE_API_PROXY || "http://127.0.0.1:8000";
+  const apiTarget = env.VITE_API_TARGET || env.VITE_API_PROXY || "http://127.0.0.1:8001";
   return {
   define: {
     __BASE_PATH__: JSON.stringify(base),
@@ -110,7 +110,7 @@ export default defineConfig(({ mode }) => {
     port: 3000,
     host: "0.0.0.0",
     // Forward API calls to the Django backend so the browser sees them as
-    // same-origin (no CORS). Override :8000 with VITE_API_TARGET when another
+    // same-origin (no CORS). Override :8001 with VITE_API_TARGET when another
     // checkout already uses it, for example in .env.development.local.
     proxy: {
       "/curriculum_api": {
