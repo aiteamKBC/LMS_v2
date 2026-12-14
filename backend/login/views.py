@@ -609,11 +609,11 @@ def health(request):
         accounts = LoginAccount.objects.count()
         with_password = LoginAccount.objects.exclude(password_hash="").count()
         db_ok, db_error = True, None
-    except DatabaseError as exc:
+    except DatabaseError:
         accounts = with_password = None
-        db_ok, db_error = False, str(exc)
+        db_ok, db_error = False, 'Database temporarily unavailable.'
 
-    return JsonResponse({
+    response = JsonResponse({
         "ok": db_ok,
         "database": {"ok": db_ok, "error": db_error,
                      "accounts": accounts, "accountsWithPassword": with_password},
@@ -629,3 +629,5 @@ def health(request):
             "missing": microsoft_sso.missing_settings(),
         },
     })
+    response["Cache-Control"] = "no-store"
+    return response
