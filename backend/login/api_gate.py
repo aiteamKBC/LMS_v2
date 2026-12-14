@@ -237,6 +237,8 @@ def rule_for(path):
         return None
     if path.startswith('/engagement_api/feedback/public-rsvp/'):
         return None
+    if path in ('/engagement_api/feedback/public-qr/', '/engagement_api/feedback/public-qr/csrf/'):
+        return None
     if path.startswith('/engagement_api/event-check-in/'):
         return None
     if path.startswith(('/learner_api/certificates/verify/', '/learner_api/personal-learning/verify/')):

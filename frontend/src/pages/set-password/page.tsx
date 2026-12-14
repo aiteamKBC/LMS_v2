@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { BrandLockup } from '@/components/BrandLockup';
+import { explicitFeedbackTarget, feedbackSignInQuery } from '@/lib/feedbackSignIn';
 import {
   AuthError,
   MIN_PASSWORD_LENGTH,
@@ -95,7 +96,9 @@ export default function SetPasswordPage({ mode }: { mode: Mode }) {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const token = params.get('token') || '';
-  const signInPath = params.get('download') === 'android' ? '/login?download=android' : '/login';
+  const feedbackTarget = explicitFeedbackTarget(params.toString());
+  const signInPath = params.get('download') === 'android' ? '/login?download=android'
+    : `/login${feedbackSignInQuery(feedbackTarget ?? '')}`;
   // Arrived from signing in with the shared first-sign-in password.
   const firstSignIn = (useLocation().state as { firstSignIn?: boolean } | null)?.firstSignIn === true;
 

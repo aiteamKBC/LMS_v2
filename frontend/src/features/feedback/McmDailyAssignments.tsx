@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { feedbackApi, type FeedbackDailyFilters, type FeedbackDailyRecipients } from '@/api/feedback';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
+import { AssignmentEmailStatus } from './AssignmentEmailStatus';
 import styles from './McmRecipients.module.css';
 
 const dateLabel = (value: string) => new Intl.DateTimeFormat('en-GB', {
@@ -80,13 +81,14 @@ export function McmDailyAssignments({ formId }: { formId: number }) {
                 <p className={styles.pageHint}>Showing {data.assignments.length ? (data.page - 1) * data.pageSize + 1 : 0}–{Math.min(data.page * data.pageSize, data.selectedTotal)} of {data.selectedTotal} assignments · Current response status</p>
                 <div className={styles.dailyTableScroll} role="region" aria-label="Scroll daily assignment details" tabIndex={0}>
                   <table className={styles.dailyTable} aria-label="Assigned learners for selected day">
-                    <thead><tr>{['Student', 'Current coach', 'Review', 'Assigned (UK)', 'Response'].map(title => <th key={title} scope="col">{title}</th>)}</tr></thead>
+                    <thead><tr>{['Student', 'Current coach', 'Review', 'Assigned (UK)', 'Response', 'Email status'].map(title => <th key={title} scope="col">{title}</th>)}</tr></thead>
                     <tbody>{data.assignments.map(assignment => <tr key={assignment.key}>
                       <td><strong>{assignment.learnerName}</strong><small>{assignment.programme}</small><small>{assignment.email}</small></td>
                       <td><span>{assignment.coachName}</span><small>{assignment.coachEmail}</small></td>
                       <td><span>{assignment.sourceTitle || 'Monthly coaching review'}</span><small>Form v{assignment.formVersion}</small></td>
                       <td><time dateTime={assignment.assignedAt || undefined}>{timeLabel(assignment.assignedAt)}</time></td>
                       <td><span className={styles.status} data-status={assignment.responseStatus}>{assignment.responseStatus === 'completed' ? 'Completed' : assignment.responseStatus === 'in_progress' ? 'In progress' : assignment.responseStatus === 'not_started' ? 'Not started' : assignment.responseStatus.replaceAll('_', ' ')}</span></td>
+                      <td><AssignmentEmailStatus email={assignment.assignmentEmail} /></td>
                     </tr>)}</tbody>
                   </table>
                 </div>

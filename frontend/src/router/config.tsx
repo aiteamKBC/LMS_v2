@@ -157,6 +157,8 @@ const EventsPage = lazyRoute(() => import("../pages/engagement/events/page"));
 const LearnerFlashCardsPage = lazyRoute(() => import("../pages/learner/flash-cards/page"));
 const LearnerFeedbackPage = lazyRoute(() => import("../pages/learner/feedback/page"));
 const LearnerFeedbackFormPage = lazyRoute(() => import("../pages/learner/feedback/form/page"));
+const AssignedFeedbackPage = lazyRoute(() => import("../pages/assigned-feedback/page"));
+const AssignedFeedbackEntryPage = lazyRoute(() => import("../pages/assigned-feedback/entry"));
 const FinanceReportsPage = lazyRoute(() => import("../pages/finance/reports/page"));
 const FinanceWorkspace = lazyRoute(() => import("../pages/workspace/finance/page"));
 const BreatheIntegrationWorkspace = lazyRoute(() => import("../pages/workspace/integrations/breathe/page"));
@@ -353,6 +355,10 @@ const routes: RouteObject[] = [
   {
     path: "/lecture-feedback",
     element: <PublicLectureFeedbackPage />,
+  },
+  {
+    path: "/feedback/assigned/:formType",
+    element: <AssignedFeedbackEntryPage />,
   },
   {
     path: "/event-rsvp",
@@ -687,6 +693,10 @@ const routes: RouteObject[] = [
   {
     path: "/learner/attendance/:kind/:id",
     element: <AttendancePage />,
+  },
+  {
+    path: "/feedback/assigned/:formType/open",
+    element: <AssignedFeedbackPage />,
   },
   {
     path: "/learner/feedback",
@@ -1959,6 +1969,7 @@ const PUBLIC_PATHS = new Set([
   "/login",
   "/event-feedback",
   "/lecture-feedback",
+  "/feedback/assigned/:formType",
   "/event-rsvp",
   "/event-check-in",
   "/qr-attendance",

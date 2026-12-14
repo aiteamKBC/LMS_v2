@@ -17,6 +17,7 @@ import { installSessionExpiryHandler, resetSessionExpiryNotice } from '@/lib/ses
 import { useToastOptional } from '@/hooks/useToast';
 import { clearAllCachedResources } from '@/api/cachedRequest';
 import { clearUnmatchedReview, unmatchedReviewLoginPath } from '@/lib/unmatchedReviewIntent';
+import { feedbackSignInQuery } from '@/lib/feedbackSignIn';
 
 // ============================================================
 // Helpers
@@ -321,7 +322,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const logout = useCallback(() => {
+  const signOut = useCallback((feedbackTarget?: string) => {
     clearUnmatchedReview();
     clearAllCachedResources();
     cachedIdentity = null;
@@ -333,8 +334,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearCoachViewAs();
     clearTutorViewAs();
     setAuth(signedOutState());
-    navigate('/login');
+    navigate(`/login${feedbackTarget ? feedbackSignInQuery(feedbackTarget) : ''}`);
   }, [navigate]);
+
+  const logout = useCallback(() => signOut(), [signOut]);
 
   const switchTenant = useCallback((tenantId: string) => {
     setAuth(prev => ({
@@ -463,6 +466,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     auth,
     login,
     logout,
+    logoutForFeedback: signOut,
     isInitialized,
     initializationError,
     retryInitialization,
@@ -475,7 +479,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     getPermissionLevel,
     getPermissionScope,
     isAdmin: isAdminVal,
-  }), [auth, login, logout, isInitialized, initializationError, retryInitialization, previewAs, switchTenant, switchRole, hasPermission, canAccessRoute, canSeeNavItem, getPermissionLevel, getPermissionScope, isAdminVal]);
+  }), [auth, login, logout, signOut, isInitialized, initializationError, retryInitialization, previewAs, switchTenant, switchRole, hasPermission, canAccessRoute, canSeeNavItem, getPermissionLevel, getPermissionScope, isAdminVal]);
 
   return (
     <AuthContext.Provider value={value}>

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import { feedbackApi, type FeedbackFormType, type LearnerFeedbackListItem, type LearnerFeedbackStatus } from '@/api/feedback';
+import { learnerFeedbackFormPath } from '@/lib/assignedFeedback';
 import { ThemedSelect, type ThemedSelectOption } from '@/components/feature/ThemedSelect';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { useAuth } from "@/hooks/useAuth";
@@ -120,9 +121,7 @@ export default function LearnerFeedbackPage() {
   }
 
   function openForm(form: LearnerFeedbackListItem) {
-    const path = form.reviewDeliveryId
-      ? `/learner/feedback/review/${form.reviewDeliveryId}`
-      : form.deliveryId ? `/learner/feedback/delivery/${form.deliveryId}` : `/learner/feedback/${form.id}`;
+    const path = learnerFeedbackFormPath(form);
     const query = contextSearch(activeCategory?.id, form.eventRecipientId);
     navigate(`${path}${query ? `?${query}` : ''}`);
   }
