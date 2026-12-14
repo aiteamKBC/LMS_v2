@@ -65,6 +65,7 @@ from .views import (
     coach_imported_review_history,
     coach_monthly_activity,
     coach_review_availability,
+    coach_review_outlook_reconcile,
     coach_review_instance_answers,
     coach_review_instance_complete,
     coach_review_instance_progress,
@@ -212,6 +213,8 @@ urlpatterns = [
     # set/signature rules were resolved by Curriculum, not hard-coded here.
     path('coach/reviews/open', coach_review_instance_for_event, name='coach-review-instance-open'),
     path('coach/reviews/availability', coach_review_availability, name='coach-review-availability'),
+    path('coach/reviews/outlook-reconcile', coach_review_outlook_reconcile,
+         name='coach-review-outlook-reconcile'),
     path('coach/reviews/learners/<int:learner_id>/aptem-reconciliation-preview',
          coach_aptem_review_reconciliation_preview, name='coach-aptem-review-reconciliation-preview'),
     # Learner-specific additional Reviews (coach "Create session" -> Review):
