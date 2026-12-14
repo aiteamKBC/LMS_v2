@@ -59,7 +59,6 @@ from .active_users import (
     _normalise_weight_class,
     current_component_fk,
     hydrate_training_plan,
-    recompute_completed_hours,
     refresh_learner_ksb_snapshot,
     sync_active_user,
     validate_training_plan_relationships,
@@ -94,6 +93,28 @@ from .training_plan_writes import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _sync_official_completed_hours(profile_id):
+    """Refresh the learner's completed-hours snapshot from the official hours.
+
+    The snapshot is what coach screens quote. It is copied from the canonical
+    accepted hours, the same source every other writer uses, never recomputed
+    from the plan's own progress list. The shift has already been saved by
+    now, so a failure here is logged and left for the scheduled sync to
+    repair rather than reported as a failed shift.
+    """
+    from .monthly_actual_cache import sync_completed_hours
+    try:
+        return sync_completed_hours(profile_id, database="enrolment")
+    except (DatabaseError, LookupError, ValueError) as exc:
+        # LookupError: the learner's identity needs review, so there is no
+        # single official owner to copy hours from.
+        logger.warning(
+            "Could not refresh completed hours for learner profile %s after a module shift: %s",
+            profile_id, exc,
+        )
+        return None
 
 MODULE_COLUMNS = f"""
     m.module_catalogue_id, m.title, {module_placement_names_sql('m')},
@@ -1255,7 +1276,7 @@ def module_shift(request, pk):
             # The component's hours may differ from the one left behind, and the
             # learner's own workspace reads the materialised plan rather than
             # this list — both are derived, so both are refreshed here.
-            recompute_completed_hours(profile.id)
+            _sync_official_completed_hours(profile.id)
         # An already-active learner cannot advance again.  Running the full
         # progression workflow anyway dominated this endpoint for large plans
         # (about 70 seconds in the reported case), while changing nothing.

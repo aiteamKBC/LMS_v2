@@ -67,6 +67,13 @@ class ProgressCountsAsAchievedTests(SimpleTestCase):
     def test_non_graded_kind_counts_without_a_pass_flag(self):
         self.assertTrue(progress_counts_as_achieved({"kind": "video", "passed": None}))
 
+    def test_ineligible_live_session_is_not_achieved_like_the_learner_view(self):
+        # Same gate as frontend learnerJourney.progressCountsAsAchieved.
+        self.assertFalse(progress_counts_as_achieved({"kind": "component", "passed": None, "completionEligible": False}))
+        self.assertTrue(progress_counts_as_achieved({"kind": "component", "passed": None, "completionEligible": True}))
+        self.assertFalse(completed_component_ids({"componentProgress": [
+            {"componentId": "c1", "kind": "component", "completionEligible": False}]}))
+
 
 class CompletedComponentIdsTests(SimpleTestCase):
     def test_collects_from_both_sources_deduplicated(self):

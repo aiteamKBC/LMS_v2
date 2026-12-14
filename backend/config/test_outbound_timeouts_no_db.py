@@ -28,8 +28,8 @@ BACKEND = Path(__file__).resolve().parents[1]
 EXPECTED_AI_TIMEOUT = Timeout(75, connect=5.0)
 # The clients REL-8 bounded. Each must keep the library's 5 s connect limit.
 REL8_CLIENTS = (
-    'coach_api/ai_marking.py',
-    'coach_api/views.py',
+    'coach_api/marking/api/ai_marking.py',  # was coach_api/ai_marking.py
+    'coach_api/meetings/application/summaries.py',  # was coach_api/views.py
     'engagement_api/ai.py',
     'quiz_api/views.py',
 )
@@ -126,7 +126,7 @@ class OutboundCallSourceScanTests(SimpleTestCase):
 
     def test_scan_finds_the_app_sources(self):
         names = {relative.as_posix() for relative, _ in _app_sources()}
-        self.assertIn('coach_api/ai_marking.py', names)
+        self.assertIn('coach_api/marking/api/ai_marking.py', names)
         self.assertIn('curriculum_api/bunny_stream.py', names)
         self.assertNotIn('config/test_outbound_timeouts_no_db.py', names)
 

@@ -2,6 +2,7 @@
 import ast
 import hashlib
 import json
+import runpy
 import threading
 import unittest
 from pathlib import Path
@@ -10,6 +11,7 @@ from urllib import error as urllib_error
 from urllib import parse as urllib_parse
 
 ROOT = Path(__file__).parent
+coach_views_source = runpy.run_path(str(ROOT.parent / 'coach_api/tests_support/views_source.py'))['coach_views_source']
 NAMES = {'microsoft_graph_token', '_fetch_microsoft_graph_token', 'forget_microsoft_graph_token'}
 
 
@@ -28,7 +30,7 @@ class Response:
 
 
 def load(settings, urlopen, clock):
-    tree = ast.parse((ROOT / 'views.py').read_text(encoding='utf-8-sig'))
+    tree = ast.parse(coach_views_source())
     nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in NAMES]
     namespace = {
         'json': json, 'hashlib': hashlib, 'urllib_parse': urllib_parse, 'urllib_error': urllib_error,
@@ -79,7 +81,7 @@ class GraphTokenCacheTests(unittest.TestCase):
         self.assertEqual(self.n['microsoft_graph_token'](), 'good')
 
     def test_unauthorised_graph_call_drops_the_cached_token(self):
-        source = (ROOT / 'views.py').read_text(encoding='utf-8-sig')
+        source = coach_views_source()
         node = next(node for node in ast.parse(source).body
                     if isinstance(node, ast.FunctionDef) and node.name == 'microsoft_graph_request')
         handler = ast.get_source_segment(source, node).split('except urllib_error.HTTPError as exc:', 1)[1].split('detail = exc.read()', 1)[0]

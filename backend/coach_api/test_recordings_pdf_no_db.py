@@ -19,15 +19,15 @@ class PackagedEvidencePdfTests(SimpleTestCase):
         analysis = {'id': 'synthetic-report', 'learnerName': 'Synthetic learner',
                     'report': {'executive_summary': 'Synthetic saved report evidence.'}}
         evidence = {'transcript': {'content': 'WEBVTT\n\n00:00:00.000 --> 00:00:05.000\n<v Synthetic speaker>Verified transcript evidence</v>'}}
-        packaged_logo = Path(pdf.__file__).resolve().parents[1] / 'curriculum_api' / 'templates' / 'kbc-logo.png'
+        packaged_logo = Path(pdf.__file__).resolve().parents[3] / 'curriculum_api' / 'templates' / 'kbc-logo.png'
         with TemporaryDirectory(prefix='lms-pdf-image-') as folder:
             image = Path(folder) / 'app'
             logo = image / 'curriculum_api' / 'templates' / 'kbc-logo.png'
             logo.parent.mkdir(parents=True)
-            (image / 'coach_api').mkdir()
+            (image / 'coach_api' / 'recordings' / 'infrastructure').mkdir(parents=True)
             shutil.copyfile(packaged_logo, logo)
             self.assertFalse((Path(folder) / 'frontend').exists())
-            with patch.object(pdf, '__file__', str(image / 'coach_api' / 'recordings_pdf.py')), \
+            with patch.object(pdf, '__file__', str(image / 'coach_api' / 'recordings' / 'infrastructure' / 'recordings_pdf.py')), \
                     patch('socket.socket', side_effect=AssertionError('Network forbidden')):
                 for kind, selected, expected in (
                     ('transcript', None, 'Verified transcript evidence'),

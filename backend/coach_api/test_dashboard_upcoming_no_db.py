@@ -37,7 +37,7 @@ class DashboardUpcomingTests(unittest.TestCase):
     def test_production_dashboard_week_sources_have_no_fixed_calendar_dates(self):
         root = Path(__file__).resolve().parents[2]
         files = list((root / "backend/coach_api/services/dashboard").glob("*.py"))
-        files += [root / "backend/coach_api/dashboard_view.py", root / "backend/coach_api/dashboard_cache.py"]
+        files += [root / "backend/coach_api/dashboard/api/dashboard_view.py", root / "backend/coach_api/dashboard/infrastructure/dashboard_cache.py"]
         files += list((root / "frontend/src/features/coach/dashboard").rglob("*.ts*"))
         for path in files:
             if ".test." in path.name:

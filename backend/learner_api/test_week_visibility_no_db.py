@@ -30,10 +30,10 @@ READER_PATHS = {
     'learner_api/module_shift.py': 1,
     'learner_api/training_plan_document.py': 1,
     'learner_api/active_users.py': 1,
-    'coach_api/overview_modules.py': 2,
-    'coach_api/otjh_ksb.py': 1,
-    'coach_api/learning_plan_projection.py': 3,
-    'coach_api/weekly_learning.py': 2,
+    'coach_api/dashboard/infrastructure/overview_modules.py': 2,
+    'coach_api/caseload/infrastructure/otjh_ksb.py': 1,
+    'coach_api/caseload/infrastructure/learning_plan_projection.py': 3,
+    'coach_api/caseload/infrastructure/weekly_learning.py': 2,
 }
 
 CHILD_READER_PATHS = {
@@ -53,10 +53,10 @@ CHILD_READER_PATHS = {
     'learner_api/active_users.py': 1,
     'learner_api/live_session_progress.py': 2,
     'learner_api/student_activity_data.py': 2,
-    'coach_api/overview_modules.py': 1,
-    'coach_api/otjh_ksb.py': 1,
-    'coach_api/learning_plan_projection.py': 1,
-    'coach_api/weekly_learning.py': 1,  # ksb_mappings subquery uses component_ksb_codes_sql() -> current_status_sql (equivalent rule)
+    'coach_api/dashboard/infrastructure/overview_modules.py': 1,
+    'coach_api/caseload/infrastructure/otjh_ksb.py': 1,
+    'coach_api/caseload/infrastructure/learning_plan_projection.py': 1,
+    'coach_api/caseload/infrastructure/weekly_learning.py': 1,  # ksb_mappings subquery uses component_ksb_codes_sql() -> current_status_sql (equivalent rule)
 }
 
 # The old rule: any parent stamp kept a deleted week visible.

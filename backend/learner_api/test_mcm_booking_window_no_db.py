@@ -81,7 +81,8 @@ class McmBookingWindowTests(unittest.TestCase):
         self.manager.filter.return_value.first.return_value = None
         self.coach = types.ModuleType('coach_api.views')
         self.coach.__dict__.update(date=date, datetime=datetime, time=time)
-        load(ROOT.parent / 'coach_api/views.py', {'parse_date_value', 'parse_time_value', 'normalize_duration_minutes'}, self.coach.__dict__)
+        load(ROOT.parent / 'coach_api/shared/domain/dates.py', {'parse_date_value', 'parse_time_value'}, self.coach.__dict__)
+        load(ROOT.parent / 'coach_api/calendar_booking/domain/policy.py', {'normalize_duration_minutes'}, self.coach.__dict__)
         for name in ('CalendarSyncInProgress', 'LearnerCalendarConflict', 'ReviewTemplateUnavailableError'):
             setattr(self.coach, name, type(name, (Exception,), {}))
         for name in ('booking_request_matches_record', 'calendar_idempotency_key', 'reserve_coach_calendar_booking'):
@@ -103,7 +104,7 @@ class McmBookingWindowTests(unittest.TestCase):
         booking_hours = types.ModuleType('coach_api.booking_hours')
         booking_hours.__dict__.update(datetime=datetime, time=time, timedelta=timedelta,
                                       timezone=timezone, re=re, ZoneInfo=ZoneInfo)
-        load(ROOT.parent / 'coach_api/booking_hours.py', {
+        load(ROOT.parent / 'coach_api/calendar_booking/domain/booking_hours.py', {
             'REVIEW_TIME_ZONE', 'REVIEW_DAY_START', 'REVIEW_DAY_END',
             'REVIEW_BOOKING_ERROR', 'REVIEW_DURATION_ERROR',
             'validate_review_duration', 'validate_review_interval',

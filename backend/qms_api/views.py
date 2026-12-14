@@ -662,7 +662,7 @@ def _lms_matches(records):
         learners = list(EnrolmentUser.all_learners.only("id", "username", "email", "reference_number", "date_of_birth"))
         ulns = {
             str(learner_id): _text(uln, 64)
-            for learner_id, uln in WizardPlr.objects.filter(learner_kind="apprenticeship").values_list("learner_id", "uln")
+            for learner_id, uln in WizardPlr.objects.filter(learner_kind="apprenticeship").values_list("enrolment_id", "uln")
             if _text(uln, 64)
         }
     except (DatabaseError, LookupError):
@@ -696,7 +696,7 @@ def _ilr_contact(record):
         learner = EnrolmentUser.all_learners.filter(id=record.lms_learner_id).only("email").first()
         linked_uln = _text(
             WizardPlr.objects.filter(
-                learner_kind="apprenticeship", learner_id=record.lms_learner_id,
+                learner_kind="apprenticeship", enrolment_id=record.lms_learner_id,
             ).values_list("uln", flat=True).first(), 64,
         )
         if uln and linked_uln and uln != linked_uln:
@@ -761,8 +761,8 @@ def _ilr_postcodes_for_learners(learners):
         return {}
     ulns_by_id = defaultdict(set)
     for learner_id, uln in WizardPlr.objects.filter(
-        learner_kind="apprenticeship", learner_id__in=learner_ids,
-    ).values_list("learner_id", "uln"):
+        learner_kind="apprenticeship", enrolment_id__in=learner_ids,
+    ).values_list("enrolment_id", "uln"):
         if value := _text(uln, 64):
             ulns_by_id[learner_id].add(value)
 

@@ -146,7 +146,7 @@ class ModuleHoursTests(TestCase):
 class PlannedHoursTests(TestCase):
     def test_weekly_target_uses_authored_hours_instead_of_media_or_quiz_duration(self):
         # Execute the production activity projection with synthetic SQL rows.
-        path = Path(__file__).parents[1] / 'coach_api' / 'weekly_learning.py'
+        path = Path(__file__).parents[1] / 'coach_api' / 'caseload' / 'infrastructure' / 'weekly_learning.py'
         tree = ast.parse(path.read_text(encoding='utf-8'))
         loop = next(node for node in ast.walk(tree) if isinstance(node, ast.For)
                     and any(isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute)

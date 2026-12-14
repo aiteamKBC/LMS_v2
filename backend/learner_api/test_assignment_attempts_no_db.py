@@ -39,6 +39,8 @@ class AttemptHistoryTests(unittest.TestCase):
 
     def test_coach_marking_response_keeps_actual_hours_for_each_attempt(self):
         source = Path(__file__).parents[1] / 'coach_api' / 'views.py'
+        # views.py is a facade; serialize_marking_submission lives in its marking module.
+        source = source.parent / 'marking' / 'application' / 'serializers.py'
         node = next(n for n in ast.parse(source.read_text(encoding='utf-8')).body
                     if isinstance(n, ast.FunctionDef) and n.name == 'serialize_marking_submission')
         scope = {'parse_json_value': lambda value, default: value or default, 'MARKING_OVERDUE_DAYS': 7}
