@@ -78,6 +78,13 @@ class EmployerCatalogueKsbTests(SimpleTestCase):
 
 
 class EmployerModuleHoursTests(SimpleTestCase):
+    def test_employer_session_target_uses_six_hours_and_preserves_missing_counts(self):
+        from .employer_performance import session_planned_hours
+        self.assertEqual(session_planned_hours({'sessions_number': 21, 'total_otjh': 168}), 126)
+        self.assertEqual(session_planned_hours({'sessions_number': 0}), 0)
+        self.assertIsNone(session_planned_hours({}))
+        self.assertIsNone(session_planned_hours({'sessions_number': -1}))
+
     def test_missing_ksb_mapping_diagnostics_reach_only_the_matching_employer_module(self):
         from .employer_performance import module_learning_metrics
         metric = {'status': 'unavailable', 'reason': 'activity_points_missing',

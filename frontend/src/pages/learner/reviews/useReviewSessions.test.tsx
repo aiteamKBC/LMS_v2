@@ -157,6 +157,72 @@ describe('monthly coaching programme sessions', () => {
     expect(result.current.sessions).toEqual(events);
   });
 
+  it('shows an imported Aptem MCM target and appointment separately without an LMS booking', async () => {
+    const row = meeting(2, {
+      status: 'scheduled', date: '2027-01-12', targetDate: '2026-11-25',
+      scheduledDate: '2027-01-12', scheduledTime: '14:00',
+      importedReview: {
+        id: '2', aptemReviewId: 'source-2', name: 'Monthly Coaching Meeting 2',
+        type: 'Monthly Coaching Meeting', reviewerName: 'Synthetic Coach',
+        targetDate: '2026-11-25', plannedDate: '2027-01-12', plannedTime: '14:00',
+        aptemDateVerified: true,
+        completedDate: null, status: 'scheduled', extractionStatus: 'partial',
+        detailsAvailable: false, sections: [],
+      },
+    });
+    api.calendar.mockResolvedValue({ events: [row] });
+    render(<MemoryRouter><Home /></MemoryRouter>);
+
+    const card = within(await screen.findByRole('article', { name: 'Current coaching meeting' }));
+    const timeline = within(screen.getByRole('region', { name: 'Monthly coaching programme timeline' }));
+    expect(timeline.getByText('12 Jan 2027')).toBeVisible();
+    expect(timeline.queryByText('25 Nov 2026')).not.toBeInTheDocument();
+    expect(card.getByText('Original target date')).toBeVisible();
+    expect(card.getByText(/25 Nov 2026/)).toBeVisible();
+    expect(card.getByText('Scheduled in Aptem')).toBeVisible();
+    expect(card.getByText(/12 Jan 2027/)).toBeVisible();
+    expect(card.getByText('14:00 · Europe/London')).toBeVisible();
+    expect(card.getByText('LMS booked meeting')).toBeVisible();
+    expect(card.getByText('No LMS booking recorded')).toBeVisible();
+  });
+
+  it('keeps the native MCM date labels and booking display', async () => {
+    api.calendar.mockResolvedValue({ events: [meeting(2, {
+      reviewSource: 'curriculum', importedReviewType: undefined,
+      status: 'scheduled', targetDate: '2026-12-15', date: '2027-01-12',
+      scheduledDate: '2027-01-12', scheduledTime: '14:00',
+    })] });
+    render(<MemoryRouter><Home /></MemoryRouter>);
+
+    const card = within(await screen.findByRole('article', { name: 'Current coaching meeting' }));
+    expect(card.getByText('Planned date')).toBeVisible();
+    expect(card.getByText('Booked meeting')).toBeVisible();
+    expect(card.queryByText('Original target date')).not.toBeInTheDocument();
+    expect(card.queryByText('Scheduled in Aptem')).not.toBeInTheDocument();
+  });
+
+  it('does not show an unverified Aptem MCM date as a booked appointment', async () => {
+    api.calendar.mockResolvedValue({ events: [meeting(2, {
+      status: 'scheduled', date: '2027-01-15', targetDate: '2027-01-15',
+      scheduledDate: null, scheduledTime: null,
+      importedReview: {
+        id: '2', aptemReviewId: 'source-2', name: 'Monthly Coaching Meeting 2',
+        type: 'Monthly Coaching Meeting', reviewerName: 'Synthetic Coach',
+        targetDate: null, plannedDate: '2027-01-15', plannedTime: '09:00',
+        aptemDateVerified: false, completedDate: null, status: 'scheduled',
+        extractionStatus: 'partial', detailsAvailable: false, sections: [],
+      },
+    })] });
+    render(<MemoryRouter><Home /></MemoryRouter>);
+
+    const card = within(await screen.findByRole('article', { name: 'Current coaching meeting' }));
+    expect(card.getByText('Original target date')).toBeVisible();
+    expect(card.getByText('Not recorded')).toBeVisible();
+    expect(card.getByText('Scheduled in Aptem')).toBeVisible();
+    expect(card.getByText('Date not verified')).toBeVisible();
+    expect(card.queryByText('09:00 · Europe/London')).not.toBeInTheDocument();
+  });
+
   it('retains native and migrated MCM forms but excludes standalone bookings', () => {
     const native = meeting(1, {
       reviewSource: 'curriculum', importedReviewType: undefined,

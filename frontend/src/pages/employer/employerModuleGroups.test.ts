@@ -26,6 +26,19 @@ function duplicateModules() {
 }
 
 describe('employer duplicate modules', () => {
+  it('excludes named KSBs modules from the journey while retaining ordinary modules and KSBs', () => {
+    const data = dashboardOverviewFixture();
+    const regular = data.programme[0];
+    data.programme.push({ ...regular, id: 'hidden', title: 'Marketing Manager Level 6-KSBs', percent: 2.25 });
+    data.programme.push({ ...regular, id: 'ksbs', title: 'KSBs', percent: 50 });
+    const people = [learner('one')];
+    const records: EmployerLearningRecords = { 'apprenticeship:one': { status: 'ready', data } };
+    const model = buildJourneyTimeline(people, people, records);
+    expect(model.modules.map(module => module.title)).toEqual(expect.arrayContaining([regular.title, 'KSBs']));
+    expect(model.modules.map(module => module.title)).not.toContain('Marketing Manager Level 6-KSBs');
+    expect(model.rows[0].entries.map(entry => entry.percent)).not.toContain(2.25);
+  });
+
   it('keeps catalogue counts when overview metadata also describes cross-module duplicates', () => {
     const data = duplicateModules();
     data.modules.forEach(module => {

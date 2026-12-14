@@ -146,14 +146,20 @@ export default function CoachingHome(props: CoachingHomeProps) {
     : current?.action === 'reschedule' ? 'REARRANGE YOUR MEETING'
       : current?.isToday ? "TODAY'S MEETING" : current?.booked ? 'YOUR NEXT MEETING' : 'PLAN YOUR MEETING';
   const imported = current?.session.reviewSource === 'aptem';
-  const plannedDate = imported ? current?.session.importedReview?.plannedDate : current?.session.targetDate;
+  const plannedDate = imported
+    ? current?.session.importedReview?.targetDate
+    : current?.session.targetDate;
+  const aptemReview = imported ? current?.session.importedReview : null;
+  const aptemMeetingScheduled = Boolean(aptemReview && ['scheduled', 'in-progress'].includes(aptemReview.status));
+  const aptemMeetingDate = aptemMeetingScheduled && aptemReview?.aptemDateVerified === true
+    ? aptemReview.plannedDate : null;
   const hasBooking = Boolean(current && (imported
     ? current.session.calendarEventKey || current.attendance?.calendarEventKey
     : current.session.scheduledDate));
   const meetingDate = hasBooking ? current?.session.scheduledDate || current?.attendance?.date : null;
   const meetingTime = meetingDate ? current?.session.scheduledTime || current?.attendance?.startTime : null;
   const meetingDateLabel = meetingDate && current?.session.syncState && current.session.syncState !== 'synced'
-    ? 'Saved meeting time' : 'Booked meeting';
+    ? 'Saved meeting time' : imported ? 'LMS booked meeting' : 'Booked meeting';
   const currentReview = current && (reviews?.[current.session.eventKey] || reviews?.[current.session.id]);
   const importedCompletedDate = imported ? current?.session.importedReview?.completedDate : null;
   const lmsCompletedAt = current?.statusLabel === 'Completed'
@@ -239,8 +245,10 @@ export default function CoachingHome(props: CoachingHomeProps) {
             <div className={styles.currentTop}><p className={styles.eyebrow}>{currentCaption}<span className={styles.meetingNumber}> · MCM {current.session.occurrenceNumber ?? current.session.sequence}</span></p>{renderStatus(current)}</div>
             <h2>{titleOf(current)}</h2>
             <div className={styles.meetingDates}>
-              <div className={styles.dateDetail}><span className={styles.dateIcon}><CalendarDays size={23}/></span><div><span className={styles.dateDetailLabel}>Planned date</span><p>{plannedDate ? dateLabel(plannedDate) : 'Not recorded'}</p>
-                {imported && current.session.importedReview?.plannedTime && <span className={styles.dateDetailMeta}>{current.session.importedReview.plannedTime}</span>}</div></div>
+              <div className={styles.dateDetail}><span className={styles.dateIcon}><CalendarDays size={23}/></span><div><span className={styles.dateDetailLabel}>{imported ? 'Original target date' : 'Planned date'}</span><p>{plannedDate ? dateLabel(plannedDate) : 'Not recorded'}</p>
+                {imported && <span className={styles.dateDetailMeta}>From Aptem</span>}</div></div>
+              {aptemMeetingScheduled && <div className={styles.dateDetail}><span className={styles.dateIcon}><Clock3 size={23}/></span><div><span className={styles.dateDetailLabel}>Scheduled in Aptem</span><p>{aptemMeetingDate ? dateLabel(aptemMeetingDate) : 'Date not verified'}</p>
+                {aptemMeetingDate && aptemReview?.plannedTime && <span className={styles.dateDetailMeta}>{aptemReview.plannedTime} · {props.timeZone || 'Europe/London'}</span>}</div></div>}
               <div className={styles.dateDetail}><span className={styles.dateIcon}><Clock3 size={23}/></span><div><span className={styles.dateDetailLabel}>{meetingDateLabel}</span><p>{meetingDate ? dateLabel(meetingDate) : imported ? 'No LMS booking recorded' : 'Not booked yet'}</p>
                 {meetingDate && <span className={styles.dateDetailMeta}>{meetingTime ? `${meetingTime.slice(0, 5)} · ` : ''}{props.timeZone || 'Europe/London'}{duration != null && duration > 0 && <> · {duration} minutes</>}</span>}</div></div>
               {completedDate && <div className={styles.dateDetail}><span className={styles.dateIcon}><Check size={23}/></span><div><span className={styles.dateDetailLabel}>Review completed</span><p>{completedDate}</p></div></div>}

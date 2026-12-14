@@ -7,7 +7,7 @@ type Level = { value: string; label: string };
 type Entry = { role: string; value: string | null; at: string };
 type Metadata = { questionId: string; standardId: string; standard: string; question: string;
   kind: 'learner' | 'coach' | 'goal'; role: 'participant' | 'advisor'; levels: Level[];
-  capturedAt?: string | null; baseline?: Entry[]; history?: Entry[]; carriedAnswer?: string;
+  capturedAt?: string | null; baseline?: Entry[]; baselineLevels?: Level[]; history?: Entry[]; carriedAnswer?: string;
   continuation?: { status: string; message: string; plannedDate?: string; copiedAt?: string } };
 type Question = { id: string; metadata: Metadata; fields: Partial<Record<Metadata['kind'], ReviewFieldDefinition>> };
 
@@ -115,7 +115,13 @@ export function SkillsRadarSection({ section, answers, onAnswerChange, readOnly 
             {Object.values(question.fields).flatMap(field => (meta(field)?.history || []).map((entry, i) => <p key={`${field.id}:${i}`}>{meta(field)?.kind === 'goal' ? 'Goal' : entry.role === 'participant' ? 'Learner assessment' : 'Coach assessment'}: {entry.value || 'Cleared'} · {recordedDate(entry.at)}</p>))}
             {question.metadata.baseline?.length ? <details><summary className="cursor-pointer font-semibold">Imported Aptem reference · Captured {recordedDate(question.metadata.capturedAt)}</summary>
               <p className="py-1">Learner competency report captured during import; these are not assessments recorded in this review.</p>
-              {question.metadata.baseline.map((entry, i) => <p key={i}>{entry.role === 'participant' ? 'Imported learner assessment' : 'Imported staff assessment'}: {entry.value} · {recordedDate(entry.at)}</p>)}
+              {question.metadata.baseline.map((entry, i) => {
+                const levels = question.metadata.baselineLevels ?? question.metadata.levels;
+                const label = levels.find(level => level.value === entry.value)?.label;
+                return <p key={i}>{entry.role === 'participant' ? 'Imported learner assessment' : 'Imported staff assessment'}: {entry.value}
+                  {levels.length > 0 ? ` / ${Math.max(...levels.map(level => Number(level.value)))}` : ''}
+                  {label ? ` — ${label}` : ''} · {recordedDate(entry.at)}</p>;
+              })}
             </details> : <p>No imported assessment history recorded.</p>}
           </div>}
         </div>;

@@ -98,9 +98,11 @@ def activities(request):
     return JsonResponse({'items': rows, 'total': count, 'page': page, 'hasNext': page * 25 < count})
 
 
-def _owned_activity(cursor, identity, coach_email, *, lock=False):
+def _owned_activity(cursor, identity, coach_email, *, lock=False, for_ai=False):
     from learner_api.extra_activity_store import activity_uuid
-    cursor.execute(f'''SELECT e.*,l.enrolment_id,l.full_name AS learner_name,
+    fields = ('e.id,e.learner_kind,e.status,e.title,e.requested_minutes,e.reflection_payload'
+              if for_ai else 'e.*')
+    cursor.execute(f'''SELECT {fields},l.enrolment_id,l.full_name AS learner_name,
             (SELECT p.name FROM curriculum.programmes p WHERE p.programme_id=l.programme_id) AS programme
         FROM "Learner".extra_activities e JOIN "Learner".learners l
           ON l.id=e.learner_id AND l.learner_type=e.learner_kind

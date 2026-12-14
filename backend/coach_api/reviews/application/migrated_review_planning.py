@@ -1,6 +1,6 @@
 """LMS-local target planning for editable imported MCM and Progress Reviews."""
 
-from curriculum_api.mcm_planning import validate_outcomes, validate_targets
+from curriculum_api.review_management.domain.target_planning import validate_outcomes, validate_targets
 
 
 FAMILIES = frozenset({'MCM', 'PR', 'PR_SKILLS_RADAR'})
@@ -57,12 +57,12 @@ def planning_response(overlay, family):
     }
 
 
-def validate_planning(value, *, previous_id=None, previous_targets=None, completing=False):
+def validate_planning(value, *, family=None, previous_id=None, previous_targets=None, completing=False):
     if not isinstance(value, dict):
         raise ValueError('Review planning must be an object.')
     targets = validate_targets(value.get('targets'), require_complete=completing)
     if completing and not targets:
-        raise ValueError('Add a target with focus, expected evidence and deadline before submitting this review.')
+        raise ValueError('Add a target with focus, expected evidence and target month before submitting this review.')
     previous_targets = previous_targets or []
     outcomes = value.get('previousOutcomes')
     if previous_id:

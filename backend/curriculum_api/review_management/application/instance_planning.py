@@ -1,11 +1,12 @@
-"""Native MCM targets and prior-occurrence outcomes scoped to learner and coach."""
-from curriculum_api.review_management.domain import mcm_planning
+"""Bounded target context for one native MCM and its preceding occurrence."""
 from curriculum_api.catalogue.domain.values import as_json_value
-from curriculum_api.review_management.domain.classification import REVIEW_TYPE_CODE_MCM
+from curriculum_api.review_management.domain import target_planning as mcm_planning
 from curriculum_api.review_management.domain.instance_rules import STATUS_NOT_SCHEDULED, STATUS_SCHEDULED
+from curriculum_api.review_management.domain.classification import REVIEW_TYPE_CODE_MCM
 from curriculum_api.review_management.infrastructure.instance_rows import find_review_instance, get_review_instance_answers
 from curriculum_api.review_management.infrastructure.template_rows import get_review_template_row
 from curriculum_api.review_management.infrastructure.type_rows import get_review_type_by_code
+
 
 def _mcm_previous_targets(instance_row):
     """Read only the immediately preceding occurrence for this learner/coach."""
@@ -34,6 +35,7 @@ def _mcm_previous_targets(instance_row):
         decode=lambda value: as_json_value(value, None),
     )
 
+
 def _is_native_mcm_instance(instance_row, snapshot):
     code = snapshot.get('reviewTypeCode')
     if code:
@@ -46,6 +48,7 @@ def _is_native_mcm_instance(instance_row, snapshot):
         template = get_review_template_row(instance_row.get('review_template_id'), include_deleted=True)
         template_type_id = (template or {}).get('review_type_id')
     return template_type_id == mcm_type.get('id')
+
 
 def _mcm_planning_payload(instance_row, answers_by_field, sections):
     saved = answers_by_field.get(mcm_planning.TARGETS_KEY)
@@ -72,3 +75,5 @@ def _mcm_planning_payload(instance_row, answers_by_field, sections):
         'previousTargets': previous_targets,
         'previousOutcomes': statuses,
     }
+
+

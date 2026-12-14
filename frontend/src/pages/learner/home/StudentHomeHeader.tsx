@@ -1,7 +1,7 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Bell, BookOpen, ChevronDown, CircleHelp, Compass, LogOut, MessageSquare, Settings, UserRound } from 'lucide-react';
+import { ArrowLeftRight, ArrowRight, Bell, BookOpen, ChevronDown, CircleHelp, Compass, LogOut, MessageSquare, Settings, UserRound } from 'lucide-react';
 import { useAuth } from "@/hooks/useAuth";
 import { useTheme } from '@/hooks/useTheme';
 import { Modal } from '@/pages/users/components/Modal';
@@ -142,6 +142,7 @@ export function StudentHomeHeader({ name, homeHref, identity, events, loading, e
           </button>
           {profileOpen && <div ref={menu} id={menuId} role="menu" aria-label="Account" className={styles.profileMenu}>
             <Link role="menuitem" to="/learner/profile" onClick={() => setProfileOpen(false)}><UserRound aria-hidden="true"/>My Profile</Link>
+            <Link role="menuitem" to="/learning-view" onClick={() => setProfileOpen(false)}><ArrowLeftRight aria-hidden="true"/>Switch learning view</Link>
             <button type="button" role="menuitem" onClick={() => openPanel('settings', profileButton.current)}><Settings aria-hidden="true"/>Settings</button>
             <button type="button" role="menuitem" onClick={() => { setProfileOpen(false); logout(); }}><LogOut aria-hidden="true"/>Sign out</button>
           </div>}

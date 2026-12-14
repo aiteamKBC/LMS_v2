@@ -8,13 +8,16 @@ import { useQualityNotifications } from '@/pages/dashboard/useQualityNotificatio
 import NeedsAttentionCard from '@/pages/dashboard/components/NeedsAttentionCard';
 import FeedbackResponseDialog from '@/pages/dashboard/components/FeedbackResponseDialog';
 
+import { QualityPageHeader } from '@/pages/quality/QualityPageHeader';
+
+const Tickets = lazy(() => import('../quality-tickets/page'));
 const Feedbacks = lazy(() => import('./QualityFeedbacks'));
 const DeepDive = lazy(() => import('@/pages/dashboard/components/DeepDivePage'));
 const Overview = lazy(() => import('@/pages/executive/page'));
 
 export function QualityNavigation() {
   return <nav aria-label="Quality workspaces" className="flex flex-wrap gap-3 py-3">
-    {[[null, 'Quality checks'], ['overview', 'Quality overview'], ['feedbacks', 'Feedback'], ['deep-dive', 'Deep Dive']].map(([view, label]) =>
+    {[[null, 'Quality checks'], ['overview', 'Quality overview'], ['feedbacks', 'Feedback'], ['tickets', 'Quality Tickets'], ['deep-dive', 'Deep Dive']].map(([view, label]) =>
       <Link key={label} className="rounded-lg border border-primary-200 bg-white px-4 py-2 text-sm font-semibold text-primary-700"
         to={view ? `/curriculum/quality?view=${view}` : '/curriculum/quality'}>{label}</Link>)}
   </nav>;
@@ -49,9 +52,10 @@ export default function QualityWorkspace() {
     return <Navigate to={{ pathname: '/curriculum/coaching-recordings/reviews', search: filters.toString() }} replace />;
   }
   return <main className="space-y-4 p-4 sm:p-6">
+    <QualityPageHeader title="Quality" description="Review quality checks, feedback and follow-up tickets." />
     <QualityNavigation />
     <Suspense fallback={<LoadingSkeleton label="Loading quality workspace" variant="rows" />}>
-      {view === 'deep-dive' ? <DeepDive /> : view === 'feedbacks' ? <><QualityAlerts /><Feedbacks /></>
+      {view === 'tickets' ? <Tickets /> : view === 'deep-dive' ? <DeepDive /> : view === 'feedbacks' ? <><QualityAlerts /><Feedbacks /></>
         : <Overview attentionPanel={<QualityAlerts />} />}
     </Suspense>
   </main>;

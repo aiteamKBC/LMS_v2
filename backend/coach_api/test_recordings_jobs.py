@@ -502,6 +502,7 @@ class RecordingJobsTests(unittest.TestCase):
                 patch.object(bunny.CurriculumVideoImport,'objects'):
             bunny.run_pending(limit=6)
         self.assertEqual(run.call_count,6)
+        self.assertTrue(all(call.args[0] == ('calendar', 'evidence', 'attendance') for call in run.call_args_list))
         self.assertTrue(all(call.kwargs['not_before'].astimezone(bunny.ZoneInfo(settings.TIME_ZONE)).date()
                             ==bunny.CUTOVER_DAY for call in run.call_args_list))
         self.assertEqual([call.kwargs.get('prefer_overdue',False) for call in run.call_args_list],
@@ -699,6 +700,47 @@ class RecordingJobsTests(unittest.TestCase):
         probe.assert_not_called()
         attendance.assert_not_called()
         self.assertEqual(jobs.source_summary(CoachingRecordingJob.objects.get(pk=row.pk))['readyCount'], 1)
+
+    def test_verified_recent_evidence_queues_one_independent_attendance_job_without_a_drawer(self):
+        context = {**CONTEXT, 'start': '2026-12-01T09:00:00+00:00', 'end': '2026-12-01T10:00:00+00:00'}
+        self.make(context=context)
+        artifact = {'graph_artifact_id': 'file', 'sourceAvailable': True}
+        with patch.object(sync, 'fetch_recordings', return_value=('users/coach/onlineMeetings/meeting', OWNER, [artifact])), \
+                patch.object(transport, 'recording_accessible', return_value=True), \
+                patch.object(sync, 'fetch_attendance') as attendance:
+            for _ in range(2):
+                CoachingRecordingJob.objects.filter(kind='evidence').update(next_run_at=clock.now())
+                jobs.execute_job(jobs.claim_job(('evidence',)))
+        attendance.assert_not_called()
+        rows = list(CoachingRecordingJob.objects.filter(kind='attendance'))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].context, context)
+        self.assertEqual(rows[0].owner_email, OWNER)
+        self.assertEqual(rows[0].state, 'idle')
+        self.assertIsNone(rows[0].last_success_at)
+        self.assertFalse(CoachingRecordingJob.objects.exclude(owner_email=OWNER).exists())
+
+    def test_automatic_attendance_cannot_take_foreground_recording_discovery_priority(self):
+        jobs.ensure_jobs([('attendance', CONTEXT)], background=True)
+        evidence = self.make(context={**CONTEXT, 'event': 'new-recording'})
+        self.assertEqual(jobs.claim_job(('calendar', 'evidence', 'attendance')).key, evidence.key)
+        self.assertEqual(jobs.claim_job(('attendance',)).kind, 'attendance')
+
+    def test_access_denial_retains_evidence_and_automatically_probes_recovery_with_bounded_backoff(self):
+        from urllib.error import HTTPError
+        now = clock.now()
+        for kind in ('evidence', 'attendance'):
+            for attempts, seconds in ((0, 300), (1, 600), (8, 3600)):
+                CoachingRecordingJob.objects.all().delete()
+                self.make(kind=kind, attempts=attempts, next_run_at=now, result={'retained': 'synthetic-evidence'})
+                with patch.object(jobs, 'execute_job', side_effect=HTTPError('https://graph.microsoft.com/private', 403, 'Forbidden', {}, None)), \
+                        patch.object(jobs.timezone, 'now', return_value=now):
+                    self.assertEqual(jobs.run_one((kind,)), 'failed')
+                row = CoachingRecordingJob.objects.get()
+                self.assertEqual(row.next_run_at, now + timedelta(seconds=seconds))
+                self.assertFalse(row.retryable)
+                self.assertEqual(row.result, {'retained': 'synthetic-evidence'})
+                self.assertEqual(row.error_code, 'evidence_access_denied' if kind == 'evidence' else 'attendance_unavailable')
 
     def test_only_an_opened_meeting_queues_attendance_and_failure_cannot_clear_ready_recording(self):
         self.make(result={'event': EVENT, 'base': 'users/coach/onlineMeetings/meeting', 'artifacts': [{'graph_artifact_id': 'file', 'sourceAvailable': True}]})

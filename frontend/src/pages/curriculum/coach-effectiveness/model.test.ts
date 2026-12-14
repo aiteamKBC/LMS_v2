@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CoachEffectivenessReview } from '@/api/coachingQualityReviews';
-import { coachEffectiveness, improvementTrend, ratingsReport } from './model';
+import { coachEffectiveness, coachSummaryRows, improvementTrend, ratingsByMonth, ratingsReport } from './model';
 
 function review(id: string, coachEmail: string, meetingKey: string, startsAt: string,
   ratings: Record<string, 'red' | 'amber' | 'green' | 'gold'>, formKey = 'FORM_MCM'): CoachEffectivenessReview {
@@ -70,6 +70,56 @@ describe('coach effectiveness trends', () => {
     expect(improvementTrend(meetings, 'one@test.invalid', 'amber')
       .map((point) => [point.month, point.performance]))
       .toEqual([['2026-02', 100], ['2026-03', 100]]);
+  });
+
+  it('combines all coaches by compared criteria while keeping each coach history separate', () => {
+    const records = [
+      review('one-first', 'one@test.invalid', 'm1', '2026-01-01T10:00:00Z', { planning: 'red', support: 'amber' }),
+      review('two-first', 'two@test.invalid', 'm1', '2026-01-02T10:00:00Z', { planning: 'amber' }),
+      review('one-second', 'one@test.invalid', 'm2', '2026-02-01T10:00:00Z', { planning: 'amber', support: 'green' }),
+      review('two-second', 'two@test.invalid', 'm2', '2026-02-02T10:00:00Z', { planning: 'red' }),
+    ];
+    const meetings = coachEffectiveness(records).meetings;
+    expect(improvementTrend(meetings, '')).toEqual([
+      expect.objectContaining({ month: '2026-02', compared: 3, improved: 2, declined: 1, performance: 67, declination: 33 }),
+    ]);
+    expect(improvementTrend(meetings, 'two@test.invalid')).toEqual([
+      expect.objectContaining({ month: '2026-02', compared: 1, improved: 0, declined: 1, performance: 0, declination: 100 }),
+    ]);
+  });
+
+  it('builds monthly assessed counts and per-coach rows without duplicating forms or meetings', () => {
+    const records = [
+      review('first', 'one@test.invalid', 'm1', '2026-01-01T10:00:00Z', { planning: 'red', support: 'amber' }),
+      review('duplicate', 'one@test.invalid', 'm1', '2026-01-01T10:00:00Z', { planning: 'amber' }),
+      review('second', 'one@test.invalid', 'm2', '2026-02-01T10:00:00Z', { planning: 'red', support: 'green' }),
+      review('other', 'two@test.invalid', 'm1', '2026-02-02T10:00:00Z', {}),
+      review('empty-month', 'two@test.invalid', 'm2', '2026-03-02T10:00:00Z', {}),
+    ];
+    const analysis = coachEffectiveness(records);
+    expect(ratingsByMonth(analysis.meetings)).toEqual([
+      { month: '2026-01', red: 1, amber: 1, green: 0, gold: 0, assessed: 2 },
+      { month: '2026-02', red: 1, amber: 0, green: 1, gold: 0, assessed: 2 },
+      { month: '2026-03', red: 0, amber: 0, green: 0, gold: 0, assessed: 0 },
+    ]);
+    expect(coachSummaryRows(analysis.meetings, analysis.recurringCriteria)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ email: 'one@test.invalid', meetings: 2, red: 2, amber: 1,
+        recurring: 1, compared: 2, improved: 1, declined: 0, improvedPercent: 50, declinedPercent: 0 }),
+      expect.objectContaining({ email: 'two@test.invalid', meetings: 2, red: 0, amber: 0,
+        recurring: 0, compared: 0, improvedPercent: null, declinedPercent: null }),
+    ]));
+  });
+
+  it('applies an inclusive UK business-date range while retaining earlier ratings for comparisons', () => {
+    const records = [
+      review('first', 'one@test.invalid', 'm1', '2026-03-31T20:00:00Z', { planning: 'red' }),
+      review('second', 'one@test.invalid', 'm2', '2026-03-31T23:30:00Z', { planning: 'amber' }),
+      review('third', 'one@test.invalid', 'm3', '2026-04-02T09:00:00Z', { planning: 'green' }),
+    ];
+    const analysis = coachEffectiveness(records, '', '', { start: '2026-04-01', end: '2026-04-01' });
+    expect(analysis.meetings.map((meeting) => meeting.reviewIds)).toEqual([['second']]);
+    expect(analysis.improving).toBe(1);
+    expect(analysis.recurringCriteria[0].occurrences).toBe(1);
   });
 
   it('places a meeting just after midnight UK time in the new month', () => {

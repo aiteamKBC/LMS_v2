@@ -1,0 +1,93 @@
+@import '../curriculum/recordings/recordings-font.css';
+
+/* Both quality shells use the same gutters and content origin. */
+.workspace {
+  --quality-page-gap: 20px;
+  font-family: 'Recordings Roboto', Roboto, system-ui, sans-serif;
+}
+
+.workspace :global(.workspace-content) {
+  min-height: 0;
+  padding: 8px 20px 0 24px;
+}
+
+.workspace :global(.workspace-breadcrumbs) {
+  margin: 0;
+  flex-shrink: 0;
+}
+
+@layer workspace-chrome {
+  .workspace :global(.workspace-content) > :global(.kbc-workspace-topbar) {
+    width: auto;
+    margin: 0 0 12px !important;
+  }
+}
+
+.workspace :global(.workspace-content) > :global(.workspace-main) {
+  position: relative;
+  box-sizing: border-box;
+  /* Legacy mobile workspace rules use 100vw, which includes our gutters. */
+  width: 100% !important;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 0;
+}
+
+/* Chart descriptions stay in the scroll area instead of extending the document. */
+.workspace :global(.workspace-main) :global(.sr-only) { top: 0; left: 0; }
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--quality-page-gap);
+  width: 100%;
+  min-width: 0;
+  padding: 20px 0 24px;
+  container-type: inline-size;
+}
+
+.hero {
+  composes: workspace-page-banner from global;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 30px 34px;
+  border: 1px solid #67518c;
+  border-radius: 20px;
+  background: radial-gradient(ellipse at 92% 10%, #755296 0, transparent 58%), linear-gradient(110deg, #302044, #4e326c);
+  box-shadow: 0 8px 24px rgb(55 32 83 / 10%);
+  container-type: normal;
+}
+
+.copy { position: relative; z-index: 1; align-self: flex-start; min-width: 0; flex: 1; max-width: 58%; }
+.eyebrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: #e3d4fb; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.eyebrow::before { content: ''; width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%; background: #88dfbc; box-shadow: 0 0 0 4px rgb(136 223 188 / 12%); }
+:global(#root) .hero .title { margin: 12px 0 0; color: #fff; font-family: inherit; font-size: clamp(26px, 3cqi, 36px); font-weight: 700; line-height: 1.2; letter-spacing: -.035em; }
+.description { max-width: 550px; margin-top: 10px; color: #e0d7ed; font-size: 13px; line-height: 1.7; }
+.visual { position: absolute; z-index: -1; inset: 0 0 0 auto; width: 45%; height: 100%; object-fit: cover; object-position: center 52%; opacity: .9; pointer-events: none; mask-image: linear-gradient(to right, transparent, #000 24%); }
+.actions { position: relative; z-index: 1; min-width: 0; max-width: 40%; }
+
+@media (max-width: 1023px) {
+  .workspace :global(.workspace-content) { padding-inline: 16px; }
+}
+
+@media (max-width: 639px) {
+  .workspace { --quality-page-gap: 16px; }
+  .workspace :global(.workspace-content) { padding-inline: 12px; }
+  .content { padding-top: 16px; }
+}
+
+@container (max-width: 650px) {
+  .hero { flex-direction: column; align-items: stretch; padding: 24px; }
+  .copy, .actions { max-width: none; width: 100%; }
+  .visual { width: 100%; opacity: .16; mask-image: none; }
+}

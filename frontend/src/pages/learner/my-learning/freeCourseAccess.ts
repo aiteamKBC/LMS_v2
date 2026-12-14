@@ -22,7 +22,7 @@ export function isQuiz(activity: FreeCourseActivity): boolean {
  *  quiz is linked to it in the curriculum (quizId); otherwise it reads as not
  *  available, exactly like the normal modules. */
 export function hasContent(activity: FreeCourseActivity): boolean {
-  if (isQuiz(activity)) return Boolean(activity.quizId);
+  if (isQuiz(activity)) return activity.historyOnly === true || Boolean(activity.quizId);
   return Boolean(activity.videoUrl || activity.audioUrl || activity.contentHtml || activity.resourceUrl);
 }
 

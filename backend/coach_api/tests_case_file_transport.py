@@ -20,11 +20,36 @@ class CaseFileTransportTests(SimpleTestCase):
 
     def test_context_queries_stable_profile_and_authenticated_coach_only(self):
         query = MagicMock()
-        query.filter.return_value.only.return_value.first.return_value = SimpleNamespace(id=101, enrolment_id=201, learner_type='commercial')
+        query.filter.return_value.only.return_value.first.return_value = SimpleNamespace(
+            id=101, enrolment_id=201, learner_type='commercial', programme_status='Active', coach_rag='red')
         with patch('coach_api.case_file.LearnerProfile.objects.annotate', return_value=query):
             context = CaseFileContext(self.request('/coach_api/coach/case-file/101/overview'), 101)
         query.filter.assert_called_once_with(id=101, coach_email_key='coach@example.test')
         self.assertEqual(context.profile.enrolment_id, 201)
+        self.assertIsNone(context.profile.coach_rag)
+
+    def test_context_hides_withdrawn_profiles_and_preserves_other_statuses(self):
+        for learner_type in ('commercial', 'apprenticeship'):
+            for status in ('Withdrawn', ' withdrawn ', 'Active', 'On break', None):
+                with self.subTest(learner_type=learner_type, status=status):
+                    profile = SimpleNamespace(id=101, learner_type=learner_type,
+                                              programme_status=status, coach_rag='red')
+                    query = MagicMock()
+                    query.filter.return_value.only.return_value.first.return_value = profile
+                    with patch('coach_api.case_file.LearnerProfile.objects.annotate', return_value=query):
+                        context = CaseFileContext(self.request('/'), 101)
+                    if status in ('Withdrawn', ' withdrawn '):
+                        self.assertIsNone(context.profile)
+                    else:
+                        self.assertIs(context.profile, profile)
+                        self.assertIsNone(context.profile.coach_rag)
+
+    def test_context_allows_missing_profile_without_attribute_access(self):
+        query = MagicMock()
+        query.filter.return_value.only.return_value.first.return_value = None
+        with patch('coach_api.case_file.LearnerProfile.objects.annotate', return_value=query):
+            context = CaseFileContext(self.request('/'), 101)
+        self.assertIsNone(context.profile)
 
     def test_unknown_or_other_coach_learner_never_calls_underlying_reader(self):
         context = MagicMock(profile=None)

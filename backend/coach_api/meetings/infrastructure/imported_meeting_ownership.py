@@ -231,7 +231,7 @@ def _finalize_owned_booking(record, warning, event, target):
                 source_review_id=source_id, learner_profile_id=record.learner_id,
                 review_event_key=record.event_key, calendar_event_id=record.pk,
                 overlay=overlay, owner_email=record.owner_email,
-                coach_id=record.owner_coach_id,
+                owner_coach_id=record.owner_coach_id,
                 tenant_id=target.tenant_id, organizer_id=target.organizer_id,
                 online_meeting_id=target.online_meeting_id,
                 graph_event_id=target.graph_event_id,

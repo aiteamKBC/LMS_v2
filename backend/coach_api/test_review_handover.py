@@ -48,7 +48,10 @@ class HandoverDatabaseBoundaryTests(SimpleTestCase):
         lock.assert_called_once_with(901); template.assert_not_called(); create.assert_not_called()
 
     def test_independent_memory_databases_are_not_one_transaction(self):
-        self.assertFalse(handover.shared_assignment_database())
+        with patch.object(handover, 'connections', {key: SimpleNamespace(settings_dict={
+                'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'})
+                for key in ('default', 'enrolment')}):
+            self.assertFalse(handover.shared_assignment_database())
 
     def test_alias_equality_is_conservative_and_never_connects(self):
         config = {'ENGINE': 'django.db.backends.postgresql', 'HOST': 'synthetic.invalid', 'NAME': 'synthetic',
@@ -64,6 +67,13 @@ class HandoverDatabaseBoundaryTests(SimpleTestCase):
 
 
 class HandoverPersistenceTests(TestCase):
+    def setUp(self):
+        from learner_api.models import PlacementCoach
+        self.old_coach = PlacementCoach.objects.using('default').create(
+            id='handover-old', name='Old synthetic coach', email=OLD, status='active')
+        self.new_coach = PlacementCoach.objects.using('default').create(
+            id='handover-new', name='New synthetic coach', email=NEW, status='active')
+
     def source(self, number=1, family='MCM', **kwargs):
         return {'id': number, 'learner_id': 901, 'aptemReviewId': f'SYNTHETIC-{number}',
                 'aptemLearnerId': '700', 'type': TYPES[family], 'status': 'scheduled', 'completedDate': None, **kwargs}
@@ -84,13 +94,13 @@ class HandoverPersistenceTests(TestCase):
                 patch.object(views, 'lock_learner_calendar') as lock, \
                 patch.object(handover.EnrolmentUser.all_learners, 'using') as users, \
                 patch.object(handover.LearnerProfile.objects, 'using') as profiles, \
-                patch.object(handover.StaffUser.objects, 'using') as staff, \
+                patch('coach_api.identities.coach_for_email') as staff, \
                 patch.object(handover, 'source_reviews', return_value=rows), \
                 patch.object(handover, 'booking_for_imported_review', return_value=booking), \
                 patch.object(views, 'microsoft_graph_request') as graph:
             users.return_value.select_for_update.return_value.get.return_value = user
             profiles.return_value.select_for_update.return_value.get.return_value = profile
-            staff.return_value.filter.return_value.only.return_value.__getitem__.return_value = [SimpleNamespace(email=NEW)]
+            staff.return_value = SimpleNamespace(email=NEW)
             result = handover.save_assignment(user, profile, fields, {key: fields[key] for key in ('coach_name', 'coach_email')})
         graph.assert_not_called()
         lock.assert_called_once_with(901)
@@ -109,9 +119,12 @@ class HandoverPersistenceTests(TestCase):
                     before = ImportedReviewInstance.objects.values().get(pk=overlay.pk)
                     self.assertEqual(handover.transfer_locked(overlay, source, None, NEW), 'transferred')
                     after = ImportedReviewInstance.objects.values().get(pk=overlay.pk)
-                    self.assertEqual(after['owner_email'], NEW)
-                    self.assertEqual({k:v for k,v in before.items() if k not in {'owner_email', 'updated_at'}},
-                                     {k:v for k,v in after.items() if k not in {'owner_email', 'updated_at'}})
+                    self.assertEqual(before['owner_coach_id'], self.old_coach.pk)
+                    self.assertEqual(after['owner_coach_id'], self.new_coach.pk)
+                    self.assertEqual(after['_identity_owner_email'], NEW)
+                    owner_fields = {'owner_coach_id', '_identity_owner_email', 'updated_at'}
+                    self.assertEqual({k:v for k,v in before.items() if k not in owner_fields},
+                                     {k:v for k,v in after.items() if k not in owner_fields})
                     self.assertEqual(handover.transfer_locked(overlay, source, None, NEW), 'unchanged')
                     self.assertEqual(ImportedReviewInstance.objects.values().get(pk=overlay.pk), after)
 
@@ -242,12 +255,12 @@ class HandoverInFlightTests(TestCase):
                 patch.object(views, 'lock_learner_calendar'), \
                 patch.object(handover.EnrolmentUser.all_learners, 'using') as users, \
                 patch.object(handover.LearnerProfile.objects, 'using') as profiles, \
-                patch.object(handover.StaffUser.objects, 'using') as staff, \
+                patch('coach_api.identities.coach_for_email') as staff, \
                 patch.object(handover, 'source_reviews', return_value=[source]), \
                 patch.object(handover, 'booking_for_imported_review', return_value=self.calendar):
             users.return_value.select_for_update.return_value.get.return_value = user
             profiles.return_value.select_for_update.return_value.get.return_value = profile
-            staff.return_value.filter.return_value.only.return_value.__getitem__.return_value = [SimpleNamespace(email=NEW)]
+            staff.return_value = SimpleNamespace(email=NEW)
             saved, result = handover.save_assignment(user, profile, {'coach_email': NEW}, {'coach_email': NEW})
         self.assertTrue(saved)
         self.assertEqual(result['blocked'], [{'reviewId': self.overlay.event_key, 'code': 'booking_handover_required'}])

@@ -1406,7 +1406,8 @@ def staff_users(request):
     if request.method == "GET":
         positions = [p for p in request.GET.getlist("position") if p.strip()]
         try:
-            qs = StaffUser.objects.all()
+            from login.workspace_grants import with_coach_grants
+            qs = with_coach_grants(StaffUser.objects.all())
             if positions:
                 qs = qs.filter(position__in=positions)
             rows = [to_staff_row(u) for u in qs.order_by("username", "id")]
@@ -1452,7 +1453,8 @@ def staff_users(request):
 @staff_only()  # A4: staff record incl. access grant — staff/admin only, reads too.
 def staff_user_detail(request, pk):
     try:
-        user = StaffUser.objects.get(pk=pk)
+        from login.workspace_grants import with_coach_grants
+        user = with_coach_grants(StaffUser.objects.all()).get(pk=pk)
     except StaffUser.DoesNotExist:
         return _error("Staff user not found.", 404)
     except DatabaseError as exc:
@@ -1504,6 +1506,9 @@ def staff_user_detail(request, pk):
             try:
                 # auto_now on Updated_at only fires when it's in update_fields.
                 user.save(update_fields=[*fields.keys(), "updated_at"])
+                if 'access' in fields or 'access_extra' in fields:
+                    from login.identity import accesses_for_staff
+                    user._coach_access_enabled = 'coach' in accesses_for_staff(user)
             except DatabaseError as exc:
                 return _error(f"Database error: {exc}", 502)
             # Same as the learner path, plus role: a staff account's role is

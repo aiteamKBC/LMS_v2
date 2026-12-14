@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { JourneyComponent } from '@/utils/learnerJourney';
 import { StrictMode } from 'react';
-import { ComponentBody, InlineAttachmentPreview } from './page';
+import { AccessibleReadingMaterial, ComponentBody, InlineAttachmentPreview } from './page';
 import { extractScannedPage } from './readingOcr';
 
 vi.mock('./readingOcr', () => ({ extractScannedPage: vi.fn() }));
@@ -28,10 +28,45 @@ const textContent = (text: string) => ({
   items: [{ str: text, transform: [12, 0, 0, 12, 0, 700], height: 12, hasEOL: true }],
 });
 
+it('exposes the canonical open-PDF narration through Studio controls without the Tab toolbar', async () => {
+  const page = render(<AccessibleReadingMaterial component={{ componentId: 'STUDIO', type: 'reading', title: 'Reading', expectedOtjh: 0, resourceUrl: '/studio.pdf' }} title="Reading" showToolbar={false}
+    renderListening={({ onRead, speaking }) => <button onClick={() => onRead()}>{speaking ? 'Stop device' : 'Device read-aloud'}</button>} />);
+  await screen.findByText('Page 1 of 3');
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Device read-aloud' })));
+  expect(speak.mock.calls[0][0].text).toContain('Document 1 page 1.');
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Stop device' })));
+  expect(cancel).toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Read aloud' })).toBeNull();
+  page.unmount();
+});
+
 it('shares the PDF GET across StrictMode mounts', async () => {
   render(<StrictMode><InlineAttachmentPreview url="/strict.pdf" title="Strict PDF" /></StrictMode>);
   await screen.findByText('Page 1 of 3');
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('uses the optional Studio document toolbar without changing PDF page, zoom, marker or text-view state', async () => {
+  render(<AccessibleReadingMaterial compactDocument showToolbar={false} title="A clear reading title" component={{ componentId: 'COMPACT-PDF', type: 'reading', title: 'A clear reading title', expectedOtjh: 0, resourceUrl: '/compact.pdf', fileName: 'TECHNICAL_1234.pdf' }} />);
+  await screen.findByText('Page 1 of 3');
+  expect(screen.queryByText('TECHNICAL_1234.pdf')).toBeNull();
+  expect(screen.getByRole('group', { name: 'A clear reading title document controls' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+  expect(screen.getByText('Page 2 of 3')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+  expect(screen.getByLabelText('PDF zoom level')).toHaveTextContent('120%');
+  fireEvent.click(screen.getByRole('button', { name: 'Fit width' }));
+  expect(screen.getByLabelText('PDF zoom level')).toHaveTextContent('100%');
+  expect(screen.getByRole('button', { name: 'Marker' })).not.toBeVisible();
+  fireEvent.click(screen.getByText('Document tools', { exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Marker' }));
+  expect(screen.getByRole('button', { name: 'Marker' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.change(screen.getByLabelText('Reading view'), { target: { value: 'text' } });
+  expect(await screen.findByText('Document 1 page 2.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Zoom in' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Reading view'), { target: { value: 'pdf' } });
+  expect(screen.getByText('Page 2 of 3')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Marker' })).toHaveAttribute('aria-pressed', 'true');
 });
 
 it('explains a 204 PDF response without passing empty bytes to the viewer', async () => {

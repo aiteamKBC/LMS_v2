@@ -9,8 +9,10 @@ vi.mock('mammoth/mammoth.browser', () => ({ convertToHtml: async () => ({
 
 const speak = vi.fn<(utterance: SpeechSynthesisUtterance) => void>();
 const cancel = vi.fn();
+const pauseSpeech = vi.fn();
+const resumeSpeech = vi.fn();
 beforeEach(() => {
-  vi.stubGlobal('speechSynthesis', { speak, cancel });
+  vi.stubGlobal('speechSynthesis', { speak, cancel, pause: pauseSpeech, resume: resumeSpeech });
   vi.stubGlobal('SpeechSynthesisUtterance', class {
     text: string;
     rate = 1;
@@ -58,6 +60,50 @@ describe('narration playback', () => {
   beforeEach(() => vi.useFakeTimers());
   const blocks = [{ text: 'Heading', pauseMs: 900 }, { text: 'First paragraph.', pauseMs: 650 }, { text: 'Second paragraph.', pauseMs: 650 }];
   const end = (index: number) => act(() => speak.mock.calls[index][0].onend?.({} as SpeechSynthesisEvent));
+
+  it('keeps the legacy rate by default and applies an explicitly selected voice/rate to every chunk', async () => {
+    const { result } = renderHook(() => useReadingNarration('reading'));
+    await act(async () => result.current.read(() => blocks));
+    expect(speak.mock.calls[0][0].rate).toBe(0.95);
+    const voice: SpeechSynthesisVoice = { voiceURI: 'synthetic', name: 'Synthetic voice', lang: 'en-GB', localService: true, default: false };
+    await act(async () => result.current.read(() => blocks, { voice, rate: 1.5 }));
+    expect(speak.mock.calls[1][0]).toMatchObject({ voice, rate: 1.5, lang: 'en-GB' });
+    end(1); act(() => vi.advanceTimersByTime(900));
+    expect(speak.mock.calls[2][0]).toMatchObject({ voice, rate: 1.5 });
+  });
+
+  it('pauses/resumes the current utterance without restarting or duplicating it', async () => {
+    const { result } = renderHook(() => useReadingNarration('reading'));
+    await act(async () => result.current.read(() => blocks));
+    act(() => result.current.pause()); expect(pauseSpeech).toHaveBeenCalledOnce();
+    expect(result.current.paused).toBe(true); expect(result.current.speaking).toBe(true);
+    act(() => vi.advanceTimersByTime(5000)); expect(speak).toHaveBeenCalledTimes(1);
+    act(() => result.current.resume()); expect(resumeSpeech).toHaveBeenCalledOnce();
+    expect(result.current.paused).toBe(false); expect(speak).toHaveBeenCalledTimes(1);
+    end(0); act(() => vi.advanceTimersByTime(900)); expect(speak).toHaveBeenCalledTimes(2);
+  });
+
+  it('preserves the remaining paragraph gap while paused and stops a paused queue permanently', async () => {
+    const { result } = renderHook(() => useReadingNarration('reading'));
+    await act(async () => result.current.read(() => blocks)); end(0);
+    act(() => vi.advanceTimersByTime(300)); act(() => result.current.pause());
+    act(() => vi.advanceTimersByTime(5000)); expect(speak).toHaveBeenCalledTimes(1);
+    act(() => result.current.resume()); act(() => vi.advanceTimersByTime(599)); expect(speak).toHaveBeenCalledTimes(1);
+    act(() => vi.advanceTimersByTime(1)); expect(speak).toHaveBeenCalledTimes(2);
+    act(() => result.current.pause()); act(() => result.current.stop()); act(() => result.current.resume());
+    act(() => vi.runAllTimers()); expect(speak).toHaveBeenCalledTimes(2); expect(result.current.paused).toBe(false);
+    expect(result.current.speaking).toBe(false);
+  });
+
+  it('does not speak when extraction completes during pause and resumes the pending first chunk', async () => {
+    const { result } = renderHook(() => useReadingNarration('reading'));
+    let resolve!: (value: typeof blocks) => void;
+    const pending = new Promise<typeof blocks>(done => { resolve = done; });
+    act(() => { void result.current.read(() => pending); }); act(() => result.current.pause());
+    await act(async () => resolve(blocks)); expect(speak).not.toHaveBeenCalled();
+    act(() => result.current.resume()); act(() => vi.advanceTimersByTime(0));
+    expect(speak).toHaveBeenCalledTimes(1); expect(speak.mock.calls[0][0].text).toBe('Heading');
+  });
 
   it('waits after headings and paragraphs, then finishes cleanly', async () => {
     const { result } = renderHook(() => useReadingNarration('reading'));

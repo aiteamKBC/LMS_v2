@@ -7,10 +7,13 @@ import type { SidebarNavItem } from '../Sidebar';
 import { AuditWorkspaceShell } from '@/features/audit/AuditWorkspaceShell';
 import { learnerNavigation } from '@/pages/workspace/advanced-admin/learnerNavigation';
 
-const { denied, viewer } = vi.hoisted(() => ({ denied: new Set<string>(), viewer: { isAdmin: false } }));
+const { denied, viewer } = vi.hoisted(() => ({
+  denied: new Set<string>(),
+  viewer: { isAdmin: false, accountRole: null as 'learner' | 'staff' | null },
+}));
 vi.mock("@/hooks/useAuth", () => ({
   useAuth: () => ({
-    auth: { user: { fullName: 'Workspace User' }, roles: [] },
+    auth: { user: { fullName: 'Workspace User' }, roles: [], account: viewer.accountRole ? { role: viewer.accountRole } : null },
     isAdmin: viewer.isAdmin,
     canSeeNavItem: (id: string) => !denied.has(id),
   }),
@@ -57,6 +60,7 @@ function usesFullHeightSidebar(role: string) {
 beforeEach(() => {
   denied.clear();
   viewer.isAdmin = false;
+  viewer.accountRole = null;
   localStorage.clear();
   sessionStorage.clear();
 });
@@ -121,6 +125,13 @@ it('keeps the alternate learner Dashboard route active', () => {
   const { rail } = showWorkspace('learner', '/workspace/learner/dashboard/commercial/101');
   expect(within(rail).getByRole('link', { name: 'Dashboard' })).toHaveAttribute('aria-current', 'page');
   expect(within(rail).getByRole('link', { name: 'Home' })).not.toHaveAttribute('aria-current');
+});
+
+it('offers the view chooser to the signed-in learner using the learner sidebar', () => {
+  viewer.accountRole = 'learner';
+  const learner = showWorkspace('learner', '/workspace/learner/dashboard');
+  expect(within(learner.sidebar).getByRole('link', { name: 'Switch learning view' }))
+    .toHaveAttribute('href', '/learning-view');
 });
 
 it('groups learner progress pages in the same menu while keeping direct destinations fixed', async () => {

@@ -88,15 +88,17 @@ def submit(overlay, answers):
         return
     if overlay.status not in EDITABLE_STATUSES:
         raise ValueError("Only an editable migrated review can be submitted.")
-    validate_answers(overlay.template_snapshot, answers, completing=True)
+    from .progress_review_completion import signing_definition, begin_signing
+    validate_answers(signing_definition(overlay), answers, completing=True)
     family = (overlay.template_snapshot.get("templateSource") or {}).get("family") or overlay.migrated_template.review_family
     overlay.signature_requirements = requirements_for_overlay(overlay, family)
     overlay.answers = preserve_inactive_answers(overlay.template_snapshot, overlay.answers or {}, answers)
     overlay.status = ImportedReviewInstance.STATUS_AWAITING_SIGNATURE
+    deferred_summary = begin_signing(overlay)
     # Completion and any configured hours allocation must roll back together if
     # submission fails, including endpoints which catch validation errors.
-    if required_roles(overlay):
-        overlay.save(update_fields=["answers", "signature_requirements", "status", "updated_at"])
+    if required_roles(overlay) or deferred_summary:
+        overlay.save(update_fields=["answers", "signature_requirements", "status", "meeting_intelligence", "updated_at"])
     else:
         with transaction.atomic():
             overlay.save(update_fields=["answers", "signature_requirements", "status", "updated_at"])
@@ -128,6 +130,9 @@ def validate_signature_image(signature):
 def sign(overlay, role, *, account, signature):
     if overlay.status != ImportedReviewInstance.STATUS_AWAITING_SIGNATURE:
         raise ValueError("Only a submitted migrated review can be signed.")
+    from .progress_review_completion import saved_state, assert_signed_content
+    if saved_state(overlay):
+        assert_signed_content(overlay)
     if role not in required_roles(overlay):
         raise ValueError("This signature role is not required for this review.")
     if overlay.migrated_signatures.filter(role=role).exists():
@@ -147,6 +152,9 @@ def sign(overlay, role, *, account, signature):
 def complete(overlay):
     if overlay.status != ImportedReviewInstance.STATUS_AWAITING_SIGNATURE:
         raise ValueError("Only a review awaiting signatures can be completed.")
+    from .progress_review_completion import completion_ready
+    if not completion_ready(overlay):
+        raise ValueError('The coach must save the Meeting Summary before this review can be completed.')
     validate_answers(overlay.template_snapshot, active_answers(overlay.template_snapshot, overlay.answers), completing=True)
     signed = set(overlay.migrated_signatures.values_list("role", flat=True))
     if set(required_roles(overlay)) - signed:

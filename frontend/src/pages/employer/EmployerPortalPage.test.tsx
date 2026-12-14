@@ -179,7 +179,7 @@ describe('employer home dashboard', () => {
 
     showPage();
     const segment = within(await screen.findByRole('article', { name: 'Module journey segment' }));
-    expect(segment.getByText(/Activity average/).parentElement).toHaveTextContent('40%');
+    expect(segment.queryByText(/Activity average/)).not.toBeInTheDocument();
     expect(segment.queryByText(/Hours average/)).not.toBeInTheDocument();
     expect(segment.getByLabelText('Recorded OTJ hours')).toHaveTextContent('6 hours recorded');
     expect(segment.queryByLabelText('Planned OTJ hours')).not.toBeInTheDocument();
@@ -191,7 +191,7 @@ describe('employer home dashboard', () => {
     const tooltip = within(await screen.findByRole('tooltip'));
     expect(tooltip.getByText('Activities').nextElementSibling).toHaveTextContent('2 / 5');
     expect(tooltip.getByText(/^Hours progress ·/).nextElementSibling).toHaveTextContent(hoursLabel);
-    expect(tooltip.getByText('Activity progress').nextElementSibling).toHaveTextContent('40%');
+    expect(tooltip.getByText('Activities completed').nextElementSibling).toHaveTextContent('2');
     expect(tooltip.getByText('Module status').nextElementSibling).toHaveTextContent(planned ? 'In progress' : 'Hours unavailable');
   });
 
@@ -199,7 +199,7 @@ describe('employer home dashboard', () => {
     // Both learner kinds share one programme; its modules can be averaged together.
     portal.learners[1].programme = portal.learners[0].programme;
     const learning = dashboardOverviewFixture();
-    const base = { ...learning.modules[0], title: 'Risk Management', hoursProgress: { actual: 20, planned: 100 } };
+    const base = { ...learning.modules[0], title: 'Risk Management', employerSessionPlannedHours: 100, hoursProgress: { actual: 20, planned: 100 } };
     learning.modules = [base, { ...base, id: 'historical:copy', title: 'risk   management', hoursProgress: { actual: 30, planned: 100 } }];
     learning.programme = [{ id: base.id, title: base.title, percent: 35 }, { id: 'historical:copy', title: 'risk   management', percent: 40 }];
     const other = dashboardOverviewFixture();
@@ -226,6 +226,17 @@ describe('employer home dashboard', () => {
     expect(screen.getAllByRole('article', { name: 'Risk Management journey segment' })).toHaveLength(1);
     expect(screen.getByRole('table', { name: /Module progress for 2 learners/ })).toBeVisible();
     expect(chart.getByRole('meter', { name: 'Off-the-job hours' })).toHaveAttribute('aria-valuenow', '36');
+  });
+
+  it('uses the session-based target for the employer progress table', async () => {
+    portal.learners = portal.learners.slice(0, 1);
+    const learning = dashboardOverviewFixture();
+    learning.modules[0] = { ...learning.modules[0], employerSessionPlannedHours: 126,
+      hoursProgress: { actual: 115.16, planned: 168 } };
+    api.learning.mockResolvedValue(learning);
+    showPage();
+    const table = within(await screen.findByRole('table', { name: /Module progress for 1 learner/ }));
+    expect(await table.findByRole('link', { name: /91.4%.*115.16 \/ 126 hours/ })).toBeVisible();
   });
 
   it('keeps the module journey visible when delivery history needs review', async () => {

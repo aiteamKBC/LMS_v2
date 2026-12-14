@@ -1,7 +1,7 @@
 """Database-free regressions for compact learner reads."""
 from contextlib import ExitStack
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 import json
 
 from django.test import SimpleTestCase, RequestFactory
@@ -36,13 +36,14 @@ class CompactLearnerLoadingTests(SimpleTestCase):
         component = {"module": "Module", "week": None, "component": "Reading",
                      "expectedOtjh": None, "contentHtml": None, "hasReadingContent": True,
                      "reflectionRequired": False, "ksbMappingCount": 0}
-        profile = SimpleNamespace(ksbs=[], enrolment_id=125)
+        profile = SimpleNamespace(pk=248, ksbs=[], enrolment_id=125)
         with ExitStack() as stack:
             work = {}
             for name in ("advance_learner", "_apply_cohort_schedule",
                          "persist_live_otjh_snapshot", "_apply_live_otjh_snapshot"):
                 work[name] = stack.enter_context(patch.object(detail, name))
             install = stack.enter_context(patch.object(detail, "install_canonical_training_plan", return_value=[]))
+            install_progress = stack.enter_context(patch.object(detail, "install_canonical_training_plan_progress", return_value=[]))
             resolve = stack.enter_context(patch.object(detail, "_active_profile_for_source", return_value=profile))
             stack.enter_context(patch.object(detail, "_linked_profile_ids", return_value=()))
             stack.enter_context(patch("learner_api.active_users.refresh_learner_ksb_snapshot", return_value=refreshed_ksbs))
@@ -70,8 +71,11 @@ class CompactLearnerLoadingTests(SimpleTestCase):
                 for task in work.values():
                     if task is not work["_apply_cohort_schedule"]:
                         task.assert_not_called()
-            replacement_read.assert_called_once_with(125)
-            install.assert_called_once_with(source, profile)
+            # Annotation and retained-history projection each read the scoped
+            # state on this non-optimized detail path.
+            self.assertEqual(replacement_read.call_args_list, [call(125), call(125)])
+            (install_progress if compact else install).assert_called_once_with(source, profile)
+            (install if compact else install_progress).assert_not_called()
             self.resolved_plan = master.call_args.kwargs["assigned_modules"]
             self.quiz_plan = quizzes.call_args.kwargs["assigned_modules"]
         return result, resolve.call_count
@@ -111,7 +115,7 @@ class CompactLearnerLoadingTests(SimpleTestCase):
         sql, params = execute.call_args.args
         self.assertNotIn(selected, sql)
         self.assertIn("c.module_catalogue_id=ANY(%s)", sql)
-        self.assertIn("m.deleted_at IS NULL OR COALESCE(m.deleted_via_parent, '') <> ''", sql)
+        self.assertIn("lower(btrim(coalesce(m.status, ''))) <> 'inactive'", sql)
         # A deleted week or component shows only as an archived module's own history.
         self.assertIn(visible_child_sql("c"), sql)
         self.assertIn(visible_week_sql("w"), sql)
@@ -137,6 +141,7 @@ class CompactLearnerLoadingTests(SimpleTestCase):
     def test_quiz_projection_is_scoped_to_the_requested_learner(self):
         source = SimpleNamespace()
         model = MagicMock()
+        model.all_learners.defer.return_value = model.all_learners
         model.all_learners.get.return_value = source
         with patch.object(detail, 'SOURCE_MODELS', {'commercial': model}), patch.object(
             detail, 'build_learner_detail', return_value={'components': []}
@@ -145,5 +150,23 @@ class CompactLearnerLoadingTests(SimpleTestCase):
                 RequestFactory().get('/?content=quiz'), 'commercial', 101,
             )
         self.assertEqual(response.status_code, 200)
+        model.all_learners.defer.assert_called_once_with('learning_plan', 'training_plan', 'free_courses')
         model.all_learners.get.assert_called_once_with(pk=101)
-        build.assert_called_once_with(source, 101, compact=True, read_only=True, quiz_view=True)
+        build.assert_called_once_with(source, 101, compact=True, read_only=True, quiz_view=True,
+                                      optimize_quiz_read=True)
+
+    def test_quiz_reuses_selected_hours_without_changing_totals_or_legacy_fallback(self):
+        components = [
+            {'componentId': 'C1'}, {'componentId': 'C2'}, {'componentId': 'C3'},
+            {'componentId': 'Q', 'isQuiz': True}, {'componentId': 'MISSING'},
+            {'module': 'Legacy', 'week': 'Week 1', 'component': 'Read'},
+        ]
+        known = {'C1': 1.5, 'C2': 0, 'C3': None, 'Q': 2}
+        with patch.object(detail, '_otjh_by_component_id', return_value={'MISSING': .25}) as read, patch.object(
+            detail, '_otjh_by_legacy_title', return_value={('Legacy', 'Week 1', 'Read'): .5}
+        ):
+            actual, total = detail._annotate_otjh(components, known_by_id=known)
+        read.assert_called_once_with(components[4:])
+        self.assertEqual([item['expectedOtjh'] for item in actual], [1.5, 0, None, 2, .25, .5])
+        self.assertEqual(total, 2.25)
+        self.assertEqual(known, {'C1': 1.5, 'C2': 0, 'C3': None, 'Q': 2})

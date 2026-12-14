@@ -77,7 +77,7 @@ def profile_row(**overrides):
         'id': MIRROR_ID, 'pk': MIRROR_ID, 'email': 'learner@example.com',
         'start_date': COHORT_START, 'end_date': date(2027, 8, 2),
         'coach_name': 'Coach One', 'coach_email': 'coach@example.com',
-        'programme': 'Review Pages Programme', 'programme_status': 'Active',
+        'programme': 'Review Pages Programme', 'programme_id': PROGRAMME_ID, 'programme_status': 'Active',
         'full_name': 'Test Learner', 'cohort': 'Cohort A', 'group_name': 'Group A',
         # Read by build_generated_calendar_event when it shapes a coach event.
         'username': 'Test Learner', 'learner_type': 'commercial', 'enrolment_id': '101',
@@ -140,7 +140,9 @@ class StrictReviewAnchorTestCase(LearnerReviewPageTestCase):
         from coach_api import views as coach_views
 
         mirror = mirror or profile_row()
+        mirror._caseload_source = row
         with patch.object(coach_views, 'fetch_owner_active_learner_profiles', return_value=[mirror]), \
+             patch.object(coach_views, 'fetch_caseload_timetable_profiles', return_value=[mirror]), \
              patch.object(coach_views, 'fetch_source_schedule_rows', return_value=source_maps(row)), \
              patch.object(coach_views, 'coach_staff_display_name', return_value='Coach One'), \
              patch.object(coach_views, 'build_learner_profile_map', return_value={MIRROR_ID: mirror}), \
@@ -305,7 +307,7 @@ class ResolveSchedulingWindowUnaffectedTests(StrictReviewAnchorTestCase):
         self.assertEqual(start, COHORT_START)
         self.assertEqual(end, mirror.end_date)
         # A blank source start still falls back too.
-        commercial, enrolment = source_maps(enrolment_row(start_date=''))
+        commercial, enrolment = source_maps(enrolment_row(learner_start_date='', start_date=''))
         start, _end = resolve_schedule_window(MIRROR_ID, commercial, enrolment, mirror)
         self.assertEqual(start, COHORT_START)
         # And a real source start still wins over the mirror.
@@ -370,7 +372,7 @@ class LearnerCalendarStrictAnchorTests(StrictReviewAnchorTestCase):
         template = self._template(
             name='Monthly Coaching Meeting', type_code=review_domain_classification.REVIEW_TYPE_CODE_MCM,
         )
-        with self.assertLogs('coach_api.views', level='WARNING') as captured:
+        with self.assertLogs('coach_api.views', level='DEBUG') as captured:
             self.assertEqual(self._learner_calendar_dates(None), [])
         message = '\n'.join(captured.output)
         self.assertIn(f'learner_id={MIRROR_ID}', message)
@@ -400,13 +402,14 @@ class CoachTimetableStrictAnchorTests(StrictReviewAnchorTestCase):
             with self.subTest(reason=reason):
                 dates, counts = self._coach_timetable_dates(row)
                 self.assertEqual(dates, [])
-                self.assertEqual(counts['reviewAnchorSkipped'], 1)
-                self.assertEqual(counts['reviewAnchorSkipReasons'], {reason: 1})
+                # Missing enrolment identity fails closed before recurrence is attempted.
+                self.assertEqual(counts['reviewAnchorSkipped'], 0 if row is None else 1)
+                self.assertEqual(counts['reviewAnchorSkipReasons'], {} if row is None else {reason: 1})
 
     def test_missing_anchor_returns_a_learner_scoped_generation_issue(self):
         self._template(name='Monthly Coaching Meeting', type_code=review_domain_classification.REVIEW_TYPE_CODE_MCM)
         for row, expected_code in (
-            (None, 'missing_learner_enrolment'),
+            (None, 'review_identity_unavailable'),
             (enrolment_row(learner_start_date=''), 'missing_learner_start_date'),
             (enrolment_row(learner_start_date='not-a-date'), 'invalid_learner_start_date'),
         ):

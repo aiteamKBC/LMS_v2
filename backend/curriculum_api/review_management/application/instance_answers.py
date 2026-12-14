@@ -1,7 +1,5 @@
 """Role-constrained answer saves and locked definition refresh."""
 from __future__ import annotations
-from curriculum_api.review_management.domain import mcm_planning
-from .instance_planning import _is_native_mcm_instance, _mcm_previous_targets
 
 from curriculum_api.review_management.infrastructure.instance_relations import REVIEW_INSTANCES_TABLE
 from curriculum_api.review_management.infrastructure.instance_relations import REVIEW_INSTANCE_ANSWERS_TABLE
@@ -10,6 +8,8 @@ from curriculum_api.review_management.domain.instance_rules import STATUS_COMPLE
 from curriculum_api.review_management.domain.instance_definitions import _flatten_snapshot_fields
 from curriculum_api.catalogue.domain.values import as_json_value
 from datetime import datetime
+from curriculum_api.review_management.domain import target_planning as mcm_planning
+from curriculum_api.review_management.application.instance_planning import _is_native_mcm_instance, _mcm_previous_targets
 from curriculum_api.review_management.application.instance_definitions import effective_review_definition_snapshot
 from curriculum_api.review_management.infrastructure.instance_rows import find_review_instance_answer_rows
 from curriculum_api.review_management.infrastructure.instance_rows import get_review_instance

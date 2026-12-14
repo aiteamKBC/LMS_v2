@@ -5,9 +5,16 @@ written here. Keep the existing imported event key and Graph update/retry path.
 """
 from django.db import IntegrityError, transaction
 
+<<<<<<< HEAD:backend/coach_api/support/api/personal_support_booking.py
 from coach_api.models import CoachCalendarEvent, ImportedReviewInstance
 from coach_api.reviews.domain.migrated_reviews import initial_local_status
 from coach_api.review_sources import booking_for_imported_review, ReviewIdentityConflict
+=======
+from .models import CoachCalendarEvent, ImportedReviewInstance
+from .migrated_reviews import initial_local_status
+from .review_sources import booking_for_imported_review, ReviewIdentityConflict
+from learner_api.aptem_review_visibility import ABSENT
+>>>>>>> 0dfd3406ad55ddced22b09809a80ee36cd89a32a:backend/coach_api/personal_support_booking.py
 
 
 def is_personal_support_plan(review_type):
@@ -31,7 +38,8 @@ def booking_state(owner, learner, review, overlay=None, *, preview_only=False, l
                  and record.learner_id == learner.id and record.event_type == "progress-review"
                  and not record.review_instance_id and not record.review_template_id)
     conflict = conflict or bool(record and not valid)
-    active = bool(is_personal_support_plan(review.get("type"))
+    active = bool(review.get("modernVisibility") != ABSENT
+                  and is_personal_support_plan(review.get("type"))
                   and _active_support_status(review.get("status")) and not review.get("completedDate")
                   and (not overlay or (_active_support_status(overlay.status) and not overlay.completed_at)))
     verified = bool(valid and record.graph_event_id and v.calendar_record_has_launch_url(record)
@@ -180,6 +188,7 @@ def book(request, instance_id, definition):
             current = v._imported_review_definition(owner, instance_id)
             if (not current or current["instance"]["learnerId"] != learner_id
                     or current["historicalReview"]["id"] != review["id"]
+                    or current["historicalReview"].get("modernVisibility") == ABSENT
                     or not is_personal_support_plan(current["historicalReview"].get("type"))):
                 return fail("The imported review association changed. Reload it.")
             record, state = booking_state(owner, learner, current["historicalReview"], overlay, lock=True)

@@ -182,10 +182,18 @@ function FreeCourseDetail({ course, tone, kind, learnerId, activeId, isDone, onS
   readOnly: boolean;
   certificate: CertificateConfig;
 }) {
-  const flat = useMemo(() => course.weeks.map((week) => ({
+  const flat = useMemo(() => {
+    if (course.activityOrder) {
+      const byId = new Map(course.weeks.flatMap(week => week.activities).map(a => [a.componentId, a]));
+      return [{ weekTitle: course.courseName, activities: course.activityOrder.flatMap(id => {
+        const activity = byId.get(id); return activity ? [activity] : [];
+      }) }];
+    }
+    return course.weeks.map((week) => ({
     weekTitle: week.weekTitle || `Week ${week.weekNumber || ''}`.trim(),
     activities: week.activities,
-  })), [course]);
+  }));
+  }, [course]);
   const ordered = flat.flatMap((week) => week.activities);
   const locks = computeLocks(ordered);
   const isLocked = (activity: FreeCourseActivity) => locks.get(activity.componentId)?.locked ?? false;
@@ -199,7 +207,7 @@ function FreeCourseDetail({ course, tone, kind, learnerId, activeId, isDone, onS
     ?? null;
   const progress = courseProgress(course, isDone);
   const currentDone = current ? isDone(current) : false;
-  const nextActivity = openable.find(activity => activity.componentId !== current?.componentId && !isDone(activity));
+  const nextActivity = openable.find(activity => activity.componentId !== current?.componentId && !activity.historyOnly && !isDone(activity));
   const completing = current != null && completingId === current.componentId;
 
   return (
@@ -251,7 +259,7 @@ function FreeCourseDetail({ course, tone, kind, learnerId, activeId, isDone, onS
                   <div className="mt-4">
                     {currentDone && <p className="text-sm text-emerald-700">You have passed this quiz.</p>}
                     <Suspense fallback={<p role="status" className="p-3 text-sm text-foreground-500">Loading quiz?</p>}>
-                      <FreeCourseQuiz key={`${kind}:${learnerId}:${current.componentId}`} kind={kind} learnerId={learnerId} componentId={current.componentId} quizId={Number(current.quizId)} completed={currentDone} readOnly={readOnly || currentDone} onPassed={() => onQuizPassed(current.componentId)} />
+                      <FreeCourseQuiz key={`${kind}:${learnerId}:${current.componentId}`} kind={kind} learnerId={learnerId} componentId={current.componentId} quizId={current.quizId ? Number(current.quizId) : undefined} completed={currentDone} readOnly={readOnly || currentDone || current.historyOnly} onPassed={() => onQuizPassed(current.componentId)} />
                     </Suspense>
                   </div>
                 ) : (

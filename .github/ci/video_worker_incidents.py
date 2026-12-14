@@ -10,12 +10,13 @@ SOURCE_FILES = frozenset({'curriculum_api/recording_retry.py','curriculum_api/re
     'curriculum_api/session_bunny.py','curriculum_api/session_archive.py','curriculum_api/session_captions.py',
     'curriculum_api/recording_direct_fetch.py','curriculum_api/recording_channel_source.py',
     'curriculum_api/recording_identities.py','curriculum_api/tutor_video_pipeline.py',
-    'curriculum_api/tutor_video_vision.py','curriculum_api/tutor_video_policy.py',
+    'curriculum_api/tutor_video_vision.py','curriculum_api/tutor_video_policy.py','curriculum_api/tutor_video_layouts.py',
     'curriculum_api/tutor_video_evidence.py','curriculum_api/tutor_video_staff.py',
     'curriculum_api/tutor_video_speaker.py','curriculum_api/tutor_video_names.py',
     'curriculum_api/tutor_video_gallery.py','curriculum_api/tutor_video_cache.py',
     'curriculum_api/tutor_video_runtime.py','curriculum_api/recording_health.py',
     'coach_api/recordings_bunny.py','coach_api/recordings_jobs.py','coach_api/recordings_transcripts.py'})
+LEGACY_SOURCE_FILES = SOURCE_FILES - {'curriculum_api/tutor_video_layouts.py'}
 ERROR_TYPES = frozenset({'Unknown','MissingBunnyCredential','VideoImportError','GraphRequestError','TimeoutError',
     'ConnectionError','OperationalError','ProgrammingError','IntegrityError','KeyError','TypeError','ValueError',
     'AttributeError','AssertionError','RuntimeError','FileNotFoundError','PermissionError'})
@@ -37,6 +38,12 @@ class InvalidSnapshot(ValueError):
     pass
 
 
+def source_names(hashes):
+    if not isinstance(hashes, dict) or frozenset(hashes) not in (SOURCE_FILES, LEGACY_SOURCE_FILES):
+        raise InvalidSnapshot('Invalid deployed-source files.')
+    return sorted(hashes)
+
+
 def validate_snapshot(value,now=None):
     if not isinstance(value,dict) or set(value)!={'schema','at','truncated','source_hashes','discovery','rows'}:
         raise InvalidSnapshot('Unexpected worker snapshot schema.')
@@ -54,7 +61,8 @@ def validate_snapshot(value,now=None):
     except (ValueError,TypeError,OverflowError):
         raise InvalidSnapshot('Worker snapshot is stale or has an invalid timestamp.') from None
     hashes=value['source_hashes']
-    if not isinstance(hashes,dict) or set(hashes)!=SOURCE_FILES or any(
+    source_names(hashes)
+    if any(
             not isinstance(v,str) or not re.fullmatch(r'[a-f0-9]{64}',v) for v in hashes.values()):
         raise InvalidSnapshot('Invalid deployed-source hashes.')
     rows=value['rows']
@@ -137,12 +145,13 @@ def confirmed_delivery(snapshot,ids):
 
 
 def deployed_source_commit(hashes,repository='.'):
-    paths=['backend/'+name for name in sorted(SOURCE_FILES)]
+    names=source_names(hashes)
+    paths=['backend/'+name for name in names]
     refs=subprocess.check_output(['git','rev-list','--max-count=150','origin/main','--',*paths],
                                   cwd=repository,text=True).splitlines()
     for ref in refs:
         matches=True
-        for name in sorted(SOURCE_FILES):
+        for name in names:
             result=subprocess.run(['git','show',ref+':backend/'+name],cwd=repository,capture_output=True)
             if result.returncode or hashlib.sha256(result.stdout.replace(b'\r\n',b'\n')).hexdigest()!=hashes[name]:
                 matches=False;break

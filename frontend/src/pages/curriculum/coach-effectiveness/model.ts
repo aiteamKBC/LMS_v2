@@ -19,6 +19,20 @@ export function businessMonth(instant: string) {
   businessMonthCache.set(instant, month);
   return month;
 }
+const businessDateFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: BUSINESS_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
+});
+export function businessDate(instant: string) {
+  const parts = businessDateFormatter.formatToParts(new Date(instant));
+  return `${parts.find((part) => part.type === 'year')?.value}-${parts.find((part) => part.type === 'month')?.value}-${parts.find((part) => part.type === 'day')?.value}`;
+}
+export type QualityPeriod = { month?: string; start?: string; end?: string };
+export function inQualityPeriod(instant: string, period: QualityPeriod) {
+  if (period.month && businessMonth(instant) !== period.month) return false;
+  if (!period.start && !period.end) return true;
+  const date = businessDate(instant);
+  return (!period.start || date >= period.start) && (!period.end || date <= period.end);
+}
 export type MeetingTrend = {
   key: string; coachEmail: string; coachName: string; startsAt: string; reviewIds: string[];
   red: number; amber: number; green: number; gold: number;
@@ -31,10 +45,54 @@ export type RepeatedCriterion = {
   lastReviewId: string; lastStartsAt: string;
 };
 
+export type MonthlyRatings = {
+  month: string; red: number; amber: number; green: number; gold: number; assessed: number;
+};
+export function ratingsByMonth(meetings: MeetingTrend[]): MonthlyRatings[] {
+  const months = new Map<string, MonthlyRatings>();
+  for (const meeting of meetings) {
+    const month = businessMonth(meeting.startsAt);
+    const row = months.get(month) ?? { month, red: 0, amber: 0, green: 0, gold: 0, assessed: 0 };
+    for (const rating of ['red', 'amber', 'green', 'gold'] as const) {
+      row[rating] += meeting[rating];
+      row.assessed += meeting[rating];
+    }
+    months.set(month, row);
+  }
+  return [...months.values()].sort((left, right) => left.month.localeCompare(right.month));
+}
+
+export function coachSummaryRows(meetings: MeetingTrend[], recurringCriteria: RepeatedCriterion[]) {
+  const rows = new Map<string, {
+    email: string; name: string; meetings: number; red: number; amber: number;
+    recurring: number; compared: number; improved: number; declined: number;
+  }>();
+  for (const meeting of meetings) {
+    const email = meeting.coachEmail.toLowerCase();
+    const row = rows.get(email) ?? { email, name: meeting.coachName, meetings: 0, red: 0, amber: 0,
+      recurring: 0, compared: 0, improved: 0, declined: 0 };
+    row.meetings += 1;
+    row.red += meeting.red;
+    row.amber += meeting.amber;
+    row.compared += meeting.resolved + meeting.improving + meeting.repeated + meeting.worsened;
+    row.improved += meeting.resolved + meeting.improving;
+    row.declined += meeting.worsened;
+    rows.set(email, row);
+  }
+  for (const issue of recurringCriteria) {
+    const row = rows.get(issue.coachEmail.toLowerCase());
+    if (row) row.recurring += 1;
+  }
+  return [...rows.values()].map((row) => ({ ...row,
+    improvedPercent: row.compared ? Math.round(row.improved / row.compared * 100) : null,
+    declinedPercent: row.compared ? Math.round(row.declined / row.compared * 100) : null,
+  }));
+}
+
 export function improvementTrend(meetings: MeetingTrend[], coachEmail: string, ratingFilter: 'red' | 'amber' | null = null) {
   const months = new Map<string, { month: string; compared: number; improved: number; declined: number }>();
   for (const meeting of meetings) {
-    if (meeting.coachEmail.toLowerCase() !== coachEmail.toLowerCase()) continue;
+    if (coachEmail && meeting.coachEmail.toLowerCase() !== coachEmail.toLowerCase()) continue;
     const movement = ratingFilter ? meeting.transitionsByOrigin[ratingFilter] : meeting;
     const compared = movement.resolved + movement.improving + movement.repeated + movement.worsened;
     if (!compared) continue;
@@ -102,7 +160,7 @@ export function ratingsReport(reviews: CoachEffectivenessReview[], ratingFilter:
   };
 }
 
-export function coachEffectiveness(reviews: CoachEffectivenessReview[], coachEmail = '', month = '') {
+export function coachEffectiveness(reviews: CoachEffectivenessReview[], coachEmail = '', month = '', range: Pick<QualityPeriod, 'start' | 'end'> = {}) {
   const meetings = new Map<string, { trend: MeetingTrend; criteria: Map<string, Criterion> }>();
   for (const review of reviews) {
     if (coachEmail && review.coachEmail.toLowerCase() !== coachEmail.toLowerCase()) continue;
@@ -139,7 +197,7 @@ export function coachEffectiveness(reviews: CoachEffectivenessReview[], coachEma
   };
   for (const meeting of ordered) {
     const trend = meeting.trend;
-    const inMonth = !month || businessMonth(trend.startsAt) === month;
+    const inMonth = inQualityPeriod(trend.startsAt, { month, ...range });
     for (const criterion of meeting.criteria.values()) {
       trend[criterion.rating] += 1;
       const historyKey = `${trend.coachEmail.toLowerCase()}\u0000${criterion.key}`;
@@ -170,7 +228,7 @@ export function coachEffectiveness(reviews: CoachEffectivenessReview[], coachEma
     }
   }
 
-  const rows = ordered.map(({ trend }) => trend).filter((trend) => !month || businessMonth(trend.startsAt) === month);
+  const rows = ordered.map(({ trend }) => trend).filter((trend) => inQualityPeriod(trend.startsAt, { month, ...range }));
   return {
     meetings: rows,
     reviews: new Set(rows.flatMap((meeting) => meeting.reviewIds)).size,

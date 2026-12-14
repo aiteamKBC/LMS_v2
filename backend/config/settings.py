@@ -408,6 +408,7 @@ INSTALLED_APPS = [
     'progress_reviews_api',
     'knowledge_base',
     'mobile_comms',
+    'studio_community',
     'integrations',
     # One shared projection table, one transactional outbox and one short-lived
     # performance-sample table for aggregate screens across every workspace.
@@ -572,6 +573,13 @@ COACH_DASHBOARD_REFRESH_DEBOUNCE = float(os.environ.get('COACH_DASHBOARD_REFRESH
 COACH_DASHBOARD_REFRESH_LOCK_TTL = int(os.environ.get('COACH_DASHBOARD_REFRESH_LOCK_TTL', '300'))
 COACH_DASHBOARD_BACKGROUND_REFRESH_ENABLED = (
     os.environ.get('COACH_DASHBOARD_BACKGROUND_REFRESH_ENABLED', 'true').lower() == 'true'
+)
+# Coach Activities snapshot worker (coach_api/activity_plan_snapshots.py).
+# On by default. The ECS web services set it to false: the dedicated
+# coach-jobs worker (manage.py run_coach_jobs) runs it in one process instead
+# of a thread in every web process.
+COACH_ACTIVITY_PLAN_WORKER_ENABLED = (
+    os.environ.get('COACH_ACTIVITY_PLAN_WORKER_ENABLED', 'true').strip().lower() not in {'0', 'false', 'off', 'no'}
 )
 
 # Shared read models are additive and roll out behind flags. Apply the migration

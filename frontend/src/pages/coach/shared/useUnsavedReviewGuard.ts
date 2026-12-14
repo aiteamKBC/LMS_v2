@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { UNSAFE_NavigationContext, useLocation, useNavigate } from 'react-router-dom';
+import { UNSAFE_LocationContext, UNSAFE_NavigationContext } from 'react-router-dom';
+import { registerReviewHistoryGuard } from '@/lib/reviewHistoryGuard';
 import { registerUnsavedWorkGuard } from '@/lib/unsavedWork';
 
 type LeaveAction = () => void;
@@ -23,7 +24,7 @@ export interface UnsavedReviewGuard {
  * to them. Every way out is routed through one confirmation:
  *
  *  - the review's own Back/Cancel/close controls, through `requestLeave`;
- *  - the workspace Back button, through the shared unsaved-work guard;
+ *  - in-app navigation and the workspace Back button, through the navigator;
  *  - the browser's Back/Forward, through `popstate` (also what the workspace
  *    Back button triggers when there is a previous entry to return to);
  *  - in-app links such as the sidebar, through a capture-phase click;
@@ -31,9 +32,8 @@ export interface UnsavedReviewGuard {
  *    itself can word.
  */
 export function useUnsavedReviewGuard(active: boolean): UnsavedReviewGuard {
-  const navigate = useNavigate();
-  const location = useLocation();
-  const { navigator } = useContext(UNSAFE_NavigationContext);
+  const location = useContext(UNSAFE_LocationContext)?.location;
+  const navigator = useContext(UNSAFE_NavigationContext)?.navigator;
   const [pendingLeave, setPendingLeave] = useState<{ run: LeaveAction } | null>(null);
   const activeRef = useRef(active);
   const locationRef = useRef(location);
@@ -44,11 +44,12 @@ export function useUnsavedReviewGuard(active: boolean): UnsavedReviewGuard {
   const restoringHistoryRef = useRef<LeaveAction | null>(null);
 
   locationRef.current = location;
-  useEffect(() => { activeRef.current = active; }, [active]);
+  activeRef.current = active;
   useEffect(() => {
     const index = (window.history.state as { idx?: number } | null)?.idx;
     historyIndexRef.current = typeof index === 'number' ? index : null;
-  }, []);
+    leavingRef.current = false;
+  }, [location]);
 
   const requestLeave = useCallback((leave: LeaveAction) => {
     if (!activeRef.current || leavingRef.current) {
@@ -79,12 +80,13 @@ export function useUnsavedReviewGuard(active: boolean): UnsavedReviewGuard {
   // common path for links and calls to navigate(), including navigation from
   // buttons elsewhere in the workspace.
   useEffect(() => {
+    if (!navigator) return;
     const push = navigator.push;
     const replace = navigator.replace;
     const go = navigator.go;
     const staysOnReview = (to: Parameters<typeof push>[0]) => {
       const destination = new URL(navigator.createHref(to), window.location.href);
-      const current = locationRef.current;
+      const current = locationRef.current || window.location;
       return destination.pathname === current.pathname && destination.search === current.search;
     };
     navigator.push = (to, state, options) => {
@@ -147,22 +149,22 @@ export function useUnsavedReviewGuard(active: boolean): UnsavedReviewGuard {
       if (link.target && link.target !== '_self') return;
       const destination = new URL(link.href, window.location.href);
       if (destination.origin !== window.location.origin) return;
-      const route = `${destination.pathname}${destination.search}${destination.hash}`;
-      if (`${destination.pathname}${destination.search}` === `${window.location.pathname}${window.location.search}`) return;
+      const current = locationRef.current || window.location;
+      if (destination.pathname === current.pathname && destination.search === current.search) return;
       event.preventDefault();
       event.stopPropagation();
-      setPendingLeave({ run: () => navigate(route) });
+      setPendingLeave({ run: () => link.click() });
     };
 
     window.addEventListener('beforeunload', warnBeforeUnload);
-    window.addEventListener('popstate', interceptHistory, true);
+    const unregisterHistoryGuard = registerReviewHistoryGuard(interceptHistory);
     document.addEventListener('click', interceptLink, true);
     return () => {
       window.removeEventListener('beforeunload', warnBeforeUnload);
-      window.removeEventListener('popstate', interceptHistory, true);
+      unregisterHistoryGuard();
       document.removeEventListener('click', interceptLink, true);
     };
-  }, [navigate]);
+  }, []);
 
   return { leavePending: pendingLeave !== null, requestLeave, confirmLeave, cancelLeave };
 }

@@ -21,15 +21,17 @@ def learner(**overrides):
                   learning_plan=[{"moduleId": "M1", "moduleTitle": "Saved module", "weeks": []}],
                   training_plan=None, employer="", employer_id=None, aptem_id=None, save=Mock())
     fields.update(overrides)
+    fields.update(programme_id='P1', cohort_id='C1' if fields['cohort'] else None, group_id='G1')
     return SimpleNamespace(**fields)
 
 
 class InvitationReadinessTests(SimpleTestCase):
     def setUp(self):
-        # These scenarios exercise pre-profile registration; canonical profile
-        # authority is covered separately in CanonicalPlanReadinessTests.
-        profiles = self.enterContext(patch('learner_api.models.LearnerProfile._base_manager.using'))
-        profiles.return_value.only.return_value.filter.return_value.first.return_value = None
+        profiles = self.enterContext(patch('learner_api.models.LearnerProfile.objects.using'))
+        profiles.return_value.filter.return_value.values_list.return_value = [55]
+        modules = self.enterContext(patch('learner_api.models.LearnerTrainingPlanModule.objects.using'))
+        self.assigned = modules.return_value.filter.return_value.exists
+        self.assigned.return_value = True
         for target, value in (
             ("learner_api.active_users.cohort_dates", (date(2025, 10, 1), None)),
             ("learner_api.learner_progression.timezone.localdate", date(2026, 9, 12)),
@@ -66,6 +68,7 @@ class InvitationReadinessTests(SimpleTestCase):
             with self.subTest(fields=fields), \
                     patch("learner_api.learner_progression._has_platform_invitation", return_value=True):
                 source = learner(**fields)
+                self.assigned.return_value = bool(fields.get('learning_plan', ['M1']))
                 self.assertIsNone(advance_learner(source))
                 source.save.assert_not_called()
 
@@ -184,13 +187,14 @@ class InvitationReleaseTests(SimpleTestCase):
 class CanonicalPlanReadinessTests(SimpleTestCase):
     def test_existing_profile_plan_is_authoritative_over_stale_registration_json(self):
         from .learner_progression import _has_assigned_learning_plan
-        with patch('learner_api.models.LearnerProfile._base_manager.using') as profiles, patch(
-            'learner_api.models.LearnerTrainingPlanModule._base_manager.using'
+        with patch('learner_api.models.LearnerProfile.objects.using') as profiles, patch(
+            'learner_api.models.LearnerTrainingPlanModule.objects.using'
         ) as modules:
-            profiles.return_value.only.return_value.filter.return_value.first.return_value = SimpleNamespace(pk=9)
+            profiles.return_value.filter.return_value.values_list.return_value = [9]
             for assigned in (True, False):
                 with self.subTest(assigned=assigned):
                     modules.return_value.filter.return_value.exists.return_value = assigned
                     source = learner(learning_plan=[] if assigned else [{'moduleId': 'STALE'}])
                     self.assertEqual(_has_assigned_learning_plan(source), assigned)
-            modules.return_value.filter.assert_called_with(learner_id=9, curriculum_module_id__isnull=False)
+            modules.return_value.filter.assert_called_with(learner_id=9)
+            profiles.return_value.filter.assert_called_with(enrolment_id=132)

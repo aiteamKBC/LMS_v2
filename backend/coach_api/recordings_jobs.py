@@ -52,10 +52,11 @@ def account_failures(owners, now):
     return blocked
 
 
-def ensure_jobs(items, *, refresh=False, include_result=True):
+def ensure_jobs(items, *, refresh=False, include_result=True, background=False):
     now = timezone.now()
     rows = [CoachingRecordingJob(key=job_key(item[0], item[1]), kind=item[0], owner_email=item[1]['owner'],
-        context=item[1], result=item[2] if len(item) > 2 else {}, next_run_at=now) for item in items]
+        context=item[1], result=item[2] if len(item) > 2 else {}, next_run_at=now,
+        state='idle' if background else 'queued') for item in items]
     if not rows:
         return {}
     if not refresh and not include_result:
@@ -396,7 +397,12 @@ def execute_job(row):
         from .recordings_bunny import enqueue_evidence
         row.result = {**row.result, 'base': base, 'organizer': organizer}
         artifacts = enqueue_evidence(row, artifacts)
-        complete(row, {**row.result, 'event': event, 'base': base, 'organizer': organizer, 'artifacts': artifacts}, seconds=delay)
+        changed = complete(row, {**row.result, 'event': event, 'base': base, 'organizer': organizer, 'artifacts': artifacts}, seconds=delay)
+        from .recordings_bunny import eligible
+        if changed and eligible(context):
+            # The worker must save attendance even when nobody opens the drawer.
+            # Existing requests/leases coalesce and Microsoft I/O remains separate.
+            ensure_jobs([('attendance', context)], background=True)
         return
     if row.kind == 'attendance':
         source = CoachingRecordingJob.objects.filter(pk=job_key('evidence', context)).first()
@@ -437,6 +443,11 @@ def run_one(kinds=('calendar', 'evidence', 'attendance'), *, owner=None, prefer_
                    else calendar_failure(error))
         code = failure['code'] if row.kind in ('calendar', 'evidence') else 'access_revoked' if isinstance(error, PermissionError) else f'{row.kind}_unavailable'
         delay = retry_delay(row.attempts + 1, identity=row.key, minimum=30, failure=error) if failure['retryable'] else 86400
+        if row.kind in ('evidence', 'attendance') and failure['code'] in ('evidence_access_denied', 'calendar_access_denied'):
+            # A rejected read remains an honest access error. Probe recovery on
+            # the bounded metadata queue instead of stranding a recovered grant
+            # for a full day; no permission or authorization gate is relaxed.
+            delay = min(3600, 300 * 2 ** min(max(row.attempts - 1, 0), 4))
         now = timezone.now()
         deadline = now + timedelta(seconds=delay)
         database = router.db_for_write(CoachingRecordingJob) or 'default'

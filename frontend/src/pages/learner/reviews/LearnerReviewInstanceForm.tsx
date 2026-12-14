@@ -11,6 +11,8 @@ import { McmPlanningSection } from '@/components/reviews/McmPlanningSection';
 import { mcmPlanningFields, planningDisplayFields, reviewPlanningFields } from '@/components/reviews/McmPlanningSection.helpers';
 import { computeMissingRequiredFieldsForRole, computeVisibleRequiredFields, computeVisibleWritableFieldIds, computeWritableFieldIds } from "@/components/reviews/ReviewFormRenderer.helpers";
 import { ReviewSignatures } from '@/components/reviews/ReviewSignatures';
+import { progressReviewFormSections } from '@/components/reviews/progressReviewSummary';
+import { SavedProgressReviewSummary } from '@/components/reviews/SavedProgressReviewSummary';
 import { ReviewPdfDownload } from '@/components/reviews/ReviewPdfDownload';
 import { ReviewProgressPanel } from '@/components/reviews/ReviewProgressPanel';
 import { fetchLearnerCalendarEvents, fetchLearnerEventReviewInstance, fetchMigratedReviewForParty, type LearnerCalendarEvent, type LearnerReviewDefinition, type MonthlyLogSignatureSync } from '@/api/learnerCalendar';
@@ -203,18 +205,19 @@ export function LearnerReviewInstanceForm({
   const requiredSignatures = Object.values(definition.signatures).filter(state => state.required);
   const signatureFreePersonalSupport = personalSupportForm && requiredSignatures.length === 0;
   const submitted = ['awaiting-signature', 'completed'].includes(definition.instance?.status || '');
+  const formSections = useMemo(() => progressReviewFormSections(definition), [definition]);
   // Exactly the fields the Curriculum template opted this viewer into
   // answering -- every other field stays read-only regardless of onSaveAnswers.
   const writableFieldIds = useMemo(
-    () => computeWritableFieldIds(definition.sections, viewerRole),
-    [definition, viewerRole],
+    () => computeWritableFieldIds(formSections, viewerRole),
+    [formSections, viewerRole],
   );
   // Writing follows the same lifecycle rule the backend enforces: once the
   // review reaches the signature step, its answers are frozen for everyone.
   const canWriteAnswers = Boolean(onSaveAnswers) && !submitted && (!definition.migratedForm || !definition.readOnly);
   const displaySections = useMemo(() => viewerRole === 'participant'
-    ? withNextReviewBookingLabels(definition.sections, definition.template.reviewTypeCode, submitted)
-    : definition.sections, [submitted, definition.sections, definition.template.reviewTypeCode, viewerRole]);
+    ? withNextReviewBookingLabels(formSections, definition.template.reviewTypeCode, submitted)
+    : formSections, [submitted, formSections, definition.template.reviewTypeCode, viewerRole]);
   useEffect(() => {
     if (!canWriteAnswers || !mcmConfirmationField || !currentMcmBooking?.result || currentMcmBooking.error
         || !writableFieldIds.has(mcmConfirmationField.id)) return;
@@ -223,25 +226,25 @@ export function LearnerReviewInstanceForm({
     setAnswers(current => answersFromNextReviewBooking(current, mcmConfirmationField, writableDateField, currentMcmBooking.result!));
   }, [canWriteAnswers, mcmDateField, mcmConfirmationField, currentMcmBooking, answers, writableFieldIds, nextBookingCompleted]);
   const visibleRespondentFieldIds = useMemo(
-    () => computeVisibleWritableFieldIds(definition.sections, answers, viewerRole),
-    [definition.sections, answers, viewerRole],
+    () => computeVisibleWritableFieldIds(formSections, answers, viewerRole),
+    [formSections, answers, viewerRole],
   );
   const respondentRequiredFieldIds = useMemo(() => {
     const writable = visibleRespondentFieldIds;
     return new Set(
-      [...computeVisibleRequiredFields(definition.sections, answers)].filter((fieldId) => writable.has(fieldId)),
+      [...computeVisibleRequiredFields(formSections, answers)].filter((fieldId) => writable.has(fieldId)),
     );
-  }, [definition.sections, answers, visibleRespondentFieldIds]);
+  }, [formSections, answers, visibleRespondentFieldIds]);
   const respondentMissingFieldIds = useMemo(
-    () => computeMissingRequiredFieldsForRole(definition.sections, answers, viewerRole),
-    [definition.sections, answers, viewerRole],
+    () => computeMissingRequiredFieldsForRole(formSections, answers, viewerRole),
+    [formSections, answers, viewerRole],
   );
   const respondentLabel = viewerRole === 'employer' ? 'Employer' : 'Learner';
   const firstRespondentSectionId = useMemo(
-    () => definition.sections.find(
+    () => formSections.find(
       (section) => computeVisibleWritableFieldIds([section], answers, viewerRole).size > 0,
     )?.id || '',
-    [definition.sections, answers, viewerRole],
+    [formSections, answers, viewerRole],
   );
 
   const openRespondentQuestions = () => {
@@ -406,7 +409,7 @@ export function LearnerReviewInstanceForm({
           return fields ? <><McmPlanningSection planning={planning} targets={planning.targets}
               previousOutcomes={planning.previousOutcomes} readOnly
               reviewLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'Progress Review' : 'MCM'}
-              periodLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'next review' : 'next month'}
+              periodLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'next review' : 'this review'}
               onTargetsChange={() => undefined} onOutcomeChange={() => undefined} />
               {renderRemaining(planningDisplayFields(section, fields.preserveOriginal ? section.fields : section.fields.filter(field => field.id !== fields.focus.id && field.id !== fields.evidence?.id)))}</>
           : renderRemaining(section.fields);
@@ -445,7 +448,12 @@ export function LearnerReviewInstanceForm({
       <div ref={signatureSection} tabIndex={-1} aria-label={signatureFreePersonalSupport ? 'Review documents' : 'Signature step'} className="scroll-mt-6 space-y-3 rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
         {definition.migratedForm && definition.instance && <MigratedReviewHistory entries={definition.reopenHistory} signatureFree={signatureFreePersonalSupport}
           onDownload={number => downloadMigratedRevisionForParty(definition.instance!.id, number)} />}
-        {!signatureFreePersonalSupport && <ReviewSignatures signatures={definition.signatures} />}
+        <SavedProgressReviewSummary definition={definition} />
+        {definition.progressReviewCompletion?.enabled && <div className="rounded-xl border border-primary-100 bg-primary-50 p-4 text-sm text-primary-900">
+          <p>{definition.progressReviewCompletion.signatureNotice}</p>
+          {definition.progressReviewCompletion.stage === 'awaiting-summary' && <p className="mt-2 font-semibold">You can sign now. The coach will save the Meeting Summary to complete the review after all required signatures are saved.</p>}
+        </div>}
+        {!signatureFreePersonalSupport && <ReviewSignatures signatures={definition.signatures} completionPending={definition.progressReviewCompletion?.stage === 'awaiting-summary'} />}
         {viewerRole === 'participant' && monthlyLogSync && <MonthlyLogSignatureStatus sync={monthlyLogSync} onRetry={onRetryMonthlyLogSignature}
           previousReviewVersion={Boolean(definition.reviewRevision && !definition.signatures.participant?.signed)} />}
         {(definition.source !== 'aptem' || definition.instance?.status === 'completed') && <ReviewPdfDownload

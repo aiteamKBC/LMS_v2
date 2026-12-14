@@ -436,7 +436,7 @@ export default function UsersListPage() {
     navigate(`/users/${row.id}${q(row)}`);
   };
 
-  // Staff enter the same Dashboard that learners use as their home page.
+  // Default staff/admin View preserves the learner workspace contract.
   const openLearnerPage = (row: UserListRow) => {
     if (isNonLearner(row)) return;
     const kind = row.source === 'commercial' ? 'commercial' : 'apprenticeship';

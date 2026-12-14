@@ -53,14 +53,17 @@ class HourProjectionTests(TestCase):
         before = deepcopy(records)
         with patch.object(canonical, 'query', side_effect=[
             [self.owner], [], [{'name': 'Learner.subject_activity_attempts'}],
-            [{'enrolment_id': 201}], [{'learner_id': 101, 'actual_seconds': 3600}],
+            [{'enrolment_id': 201, 'timing': {'version': 1, 'verifiedSeconds': 900}}],
+            [{'learner_id': 101, 'actual_seconds': 3600}],
             [], [], [],
-        ]), patch.object(canonical, 'entries_for', return_value=records) as entries, \
+        ]), patch.object(canonical, 'entries_for_bulk', return_value={101: records}) as entries, \
              patch('coach_api.migrated_otjh.planned_hours_bulk', return_value={}):
             result = canonical.otjh_summary_bulk([201])[201]
         self.assertEqual(result['actual'], 1.25)
         self.assertEqual(records, before)
-        entries.assert_called_once_with(self.owner, lineage_only=True)
+        entries.assert_called_once()
+        self.assertEqual(list(entries.call_args.args[0]), [self.owner])
+        self.assertEqual(entries.call_args.kwargs, {'hours_only': True})
 
     def test_monthly_totals_preserve_history_and_the_declared_completion_month(self):
         records = self.timed_records()

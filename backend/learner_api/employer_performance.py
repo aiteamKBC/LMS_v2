@@ -7,6 +7,11 @@ import unicodedata
 from django.db import connections
 
 
+def session_planned_hours(module):
+    sessions = module.get('sessions_number')
+    return sessions * 6 if sessions is not None and sessions >= 0 else None
+
+
 def _subject_key(value):
     value = unicodedata.normalize('NFKC', unescape(str(value or ''))).casefold()
     value = re.sub(r'[^\w]+', ' ', value.replace('&', ' and ')).strip()

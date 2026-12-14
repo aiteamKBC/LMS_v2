@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { feedbackApi, type FeedbackClassificationReport, type FeedbackForm, type FeedbackResponse } from '@/api/feedback';
 import { overviewQualityForms, overviewQualityReviews, type QualitySummary, type QualityTemplateState } from '@/api/coachingQualityReviews';
-import { loadLiveQmsData } from './qualityData';
+import { loadLiveQmsData, loadQualityAuditRecordsForTickets } from './qualityData';
 
 vi.mock('@/api/feedback', () => ({ feedbackApi: {
   listForms: vi.fn(), responses: vi.fn(), getForm: vi.fn(), scoreClassifications: vi.fn(),
@@ -80,6 +80,18 @@ function auditRows(count: number): QualitySummary[] {
     startsAt: '2026-12-01T10:00:00Z', status: 'completed', version: 1, updatedAt: '2026-12-01T11:00:00Z',
     title: 'Synthetic meeting', actionCount: 0 }));
 }
+
+it('uses Executive audit records and period for reviews without tickets', async () => {
+  const rows = auditRows(2);
+  vi.mocked(overviewQualityReviews).mockResolvedValue({ reviews: rows, coaches: [], nextOffset: null });
+  const signal = new AbortController().signal;
+  const audits = await loadQualityAuditRecordsForTickets(signal);
+  expect(audits.map(row => row.id)).toEqual(['audit-0', 'audit-1']);
+  expect(overviewQualityReviews).toHaveBeenCalledWith(expect.objectContaining({
+    start: '2025-12-02', end: '2026-12-02', status: '',
+  }), 0, signal);
+  expect(feedbackApi.listForms).not.toHaveBeenCalled();
+});
 
 it('loads 1201 saved audits in two large pages without dropping or duplicating records', async () => {
   const rows = auditRows(1201);

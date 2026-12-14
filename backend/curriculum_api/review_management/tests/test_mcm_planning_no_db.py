@@ -1,7 +1,7 @@
 """MCM target and follow-up contracts; no database or external services."""
 from unittest import TestCase
 
-from curriculum_api.mcm_planning import legacy_target, validate_outcomes, validate_targets
+from curriculum_api.review_management.domain.target_planning import legacy_target, validate_outcomes, validate_targets
 
 
 class McmPlanningTests(TestCase):
@@ -16,6 +16,16 @@ class McmPlanningTests(TestCase):
         self.assertEqual(validate_targets(complete, require_complete=True)[0]['dueAt'], '2026-06-15T09:00:00Z')
         with self.assertRaisesRegex(ValueError, 'unique ID'):
             validate_targets(complete * 2)
+
+    def test_native_target_uses_a_calendar_month_without_an_invented_day(self):
+        target = {'id': 'goal-1', 'focus': 'Finish assignment',
+                  'evidence': 'Submitted assignment', 'dueMonth': '2026-12'}
+        self.assertEqual(validate_targets([target], require_complete=True), [{**target, 'dueAt': ''}])
+        for month in ('0000-12', '2026-00', '2026-13', '2026-12-01'):
+            with self.subTest(month=month), self.assertRaisesRegex(ValueError, 'target month'):
+                validate_targets([{**target, 'dueMonth': month}])
+        with self.assertRaisesRegex(ValueError, 'either a target month'):
+            validate_targets([{**target, 'dueAt': '2026-12-15T09:00:00Z'}])
 
     def test_follow_up_cannot_change_a_different_review_or_target(self):
         value = {'previousInstanceId': 'mcm-1', 'statuses': {'goal-1': 'partial'}}

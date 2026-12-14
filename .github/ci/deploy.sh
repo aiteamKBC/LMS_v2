@@ -69,15 +69,22 @@ restart_all() {
 }
 
 wait_stable() {
-  # The waiter checks every 15 s for 10 min; allow two rounds
-  aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services $(services) \
-    || aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services $(services) || return 1
-  aws ecs describe-services --cluster "$ECS_CLUSTER" --services $(services) \
-    --query 'services[].[serviceName,runningCount,deployments[0].rolloutState]' --output table || return 1
-  local failed
-  failed=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services $(services) \
-    --query "services[?deployments[0].rolloutState=='FAILED'].serviceName" --output text) || return 1
-  [ -z "$failed" ] || { echo "::error::Rollout failed for: $failed"; return 1; }
+  local failed i
+  local -a all_services batch
+  mapfile -t all_services < <(services)
+  [ "${#all_services[@]}" -gt 0 ] || { echo '::error::No ECS services found'; return 1; }
+  # ECS accepts at most 10 services per wait or describe request.
+  for ((i = 0; i < ${#all_services[@]}; i += 10)); do
+    batch=("${all_services[@]:i:10}")
+    # The waiter checks every 15 s for 10 min; allow two rounds per batch.
+    aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services "${batch[@]}" \
+      || aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services "${batch[@]}" || return 1
+    aws ecs describe-services --cluster "$ECS_CLUSTER" --services "${batch[@]}" \
+      --query 'services[].[serviceName,runningCount,deployments[0].rolloutState]' --output table || return 1
+    failed=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "${batch[@]}" \
+      --query "services[?deployments[0].rolloutState=='FAILED'].serviceName" --output text) || return 1
+    [ -z "$failed" ] || { echo "::error::Rollout failed for: $failed"; return 1; }
+  done
 }
 
 invalidate() {

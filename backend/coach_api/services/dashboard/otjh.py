@@ -65,13 +65,14 @@ def cached_otjh_summary_bulk(enrolment_ids):
     return result
 
 
-def refresh_otjh_rows(payload, rows, *, today, use_cache=False):
+def refresh_otjh_rows(payload, rows, *, today, totals=None, use_cache=False):
     from coach_api import views as domain
 
     rows_by_id = {str(row.id): row for row in rows}
     read = cached_otjh_summary_bulk if use_cache else otjh_summary_bulk
     with dashboard_stage("otjh_enrichment") as stats:
-        totals = read([getattr(row, "enrolment_id", None) for row in rows])
+        if totals is None:
+            totals = read([getattr(row, "enrolment_id", None) for row in rows])
         stats["row_count"] = len(totals)
     for learner in payload.get("learners") or []:
         row = rows_by_id.get(str(learner.get("id")))

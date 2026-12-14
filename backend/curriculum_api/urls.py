@@ -18,6 +18,7 @@ from .catalogue.api.module_collaboration import collaboration_configuration
 from .catalogue.api.module_uploads import module_uploaded_files
 from .meetings.api.session_attachments import upload_attachment
 from .catalogue.api.web_week_points import week_points
+from .catalogue.api.studio_week_points import studio_week_points
 from . import learner_directory
 from . import learner_directory_details
 from .teams_attendee_compare import teams_meeting_attendee_comparison
@@ -141,6 +142,7 @@ urlpatterns = [
         name='free-course-quiz-detail',
     ),
     path('curriculum/modules/<str:module_id>/weeks/<str:week_id>/web-points/', week_points, name='web-week-points'),
+    path('curriculum/modules/<str:module_id>/weeks/<str:week_id>/studio-points/', studio_week_points, name='studio-week-points'),
     path('curriculum/modules/catalogue-activity/', catalogue_activity, name='module-catalogue-activity'),
     path('curriculum/modules/<str:module_id>/hours-target/', module_target, name='module-hours-target'),
     path('curriculum/module-hours/v2/preview/', module_hours_workflows.preview),

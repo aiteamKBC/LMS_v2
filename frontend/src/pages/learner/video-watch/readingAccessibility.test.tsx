@@ -1,3 +1,4 @@
+import { accountReadingStorageKey } from './useReadingPreferences';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { JourneyComponent } from '@/utils/learnerJourney';
@@ -5,6 +6,7 @@ import type { ModuleCatalogueItem } from '@/pages/curriculum/module-builder/modu
 import { LearnerPreview } from '@/pages/curriculum/module-builder/LearnerPreview';
 import { ComponentBody } from './page';
 import { extractScannedPage } from './readingOcr';
+import { ReadingParagraphContext } from './readingParagraphs';
 
 vi.mock('./readingOcr', () => ({ extractScannedPage: vi.fn() }));
 
@@ -42,6 +44,26 @@ function selectNodeContents(node: Node) {
   window.getSelection()!.removeAllRanges();
   window.getSelection()!.addRange(range);
 }
+
+it('uses Studio paragraph focus for PDF text while retaining the original PDF line ruler', async () => {
+  render(<ReadingParagraphContext.Provider value>{reading({ contentHtml: '', resourceUrl: '/studio.pdf' })}</ReadingParagraphContext.Provider>);
+  fireEvent.click(screen.getByRole('button', { name: 'Reading ruler' }));
+  const original = await screen.findByRole('region', { name: 'Original PDF page' });
+  expect(original.querySelector('[data-reading-ruler]')).toHaveClass('h-9');
+  fireEvent.click(screen.getByRole('button', { name: 'Text reading view' }));
+  const text = await screen.findByRole('region', { name: 'PDF text, page 1' });
+  await waitFor(() => expect(text.querySelector('[data-reading-paragraph-ruler]')).not.toBeNull());
+  expect(text).toHaveTextContent('Page 1 reading text.');
+});
+
+it.each(['txt', 'docx'])('passes Studio paragraph focus through uploaded %s reading', async extension => {
+  vi.mocked(fetch).mockResolvedValue(new Response('Uploaded reading text.'));
+  render(<ReadingParagraphContext.Provider value>{reading({ contentHtml: '', resourceUrl: `/studio.${extension}` })}</ReadingParagraphContext.Provider>);
+  fireEvent.click(screen.getByRole('button', { name: 'Reading ruler' }));
+  const text = await screen.findByRole('region', { name: 'Reading attachment text' });
+  await waitFor(() => expect(text.querySelector('[data-reading-paragraph-ruler]')).not.toBeNull());
+  expect(text).toHaveTextContent('Uploaded reading text.');
+});
 function selectText(root: HTMLElement) {
   selectNodeContents(root);
   fireEvent.mouseDown(screen.getByRole('button', { name: 'Highlight selection' }));
@@ -276,8 +298,8 @@ it('keeps two documents on the same page number isolated when saving PDF text hi
   await waitFor(() => expect(screen.getAllByRole('region', { name: 'PDF text, page 1' })).toHaveLength(2));
   expect(screen.getAllByRole('region', { name: 'PDF text, page 1' })[1].querySelector('mark')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Save highlights' }));
-  expect(localStorage.getItem('kbc-reading:TOOLS:/first.pdf:pdf-text-highlights')).toContain('data-learner-highlight');
-  expect(localStorage.getItem('kbc-reading:/second.pdf:/second.pdf:pdf-text-highlights')).not.toContain('data-learner-highlight');
+  expect(localStorage.getItem(accountReadingStorageKey(501, 'TOOLS:/first.pdf', 'pdf-text-highlights'))).toContain('data-learner-highlight');
+  expect(localStorage.getItem(accountReadingStorageKey(501, '/second.pdf:/second.pdf', 'pdf-text-highlights'))).not.toContain('data-learner-highlight');
 });
 
 it('explains a scanned page and allows the learner to return to the original PDF', async () => {
@@ -384,3 +406,8 @@ it('uses the same working tools for staff Preview as learner without writing pro
   expect(within(screen.getByRole('dialog')).getByText('Preview only. Progress, attendance and assessment results are not saved.')).toBeVisible();
   expect(vi.mocked(fetch).mock.calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(true);
 });
+
+vi.mock('@/hooks/useAuth.helpers', async importOriginal => ({
+  ...await importOriginal<typeof import('@/hooks/useAuth.helpers')>(),
+  AuthContext: (await import('react')).createContext({ auth: { account: { id: 501, role: 'learner', subjectType: 'learner', subjectId: 42 } } }),
+}));

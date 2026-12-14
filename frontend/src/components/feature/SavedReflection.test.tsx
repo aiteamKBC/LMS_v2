@@ -23,6 +23,52 @@ const saved: StoredLearningReflectionSubmission = {
 beforeEach(() => { vi.resetAllMocks(); vi.mocked(loadLearningReflectionSubmission).mockResolvedValue(saved); });
 afterEach(cleanup);
 
+it('withholds verified actions until the exact authorized saved document is confirmed', async () => {
+  let resolveRead!: (value: StoredLearningReflectionSubmission | null) => void;
+  vi.mocked(loadLearningReflectionSubmission).mockReturnValueOnce(new Promise(resolve => { resolveRead = resolve; }));
+  render(<SavedReflection {...identity} verifyExists />);
+  expect(screen.queryByRole('button', { name: 'View saved reflection' })).not.toBeInTheDocument();
+  await act(async () => resolveRead(saved));
+  expect(await screen.findByRole('button', { name: 'View saved reflection' })).toBeVisible();
+  expect(loadLearningReflectionSubmission).toHaveBeenCalledWith(identity, { revalidate: true });
+});
+
+it('does not offer verified saved reflection actions when the canonical lookup is empty', async () => {
+  vi.mocked(loadLearningReflectionSubmission).mockResolvedValue(null);
+  render(<SavedReflection {...identity} verifyExists />);
+  await waitFor(() => expect(screen.queryByText('Checking saved reflection…')).not.toBeInTheDocument());
+  expect(screen.queryByRole('region', { name: 'Saved reflection' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'View saved reflection' })).not.toBeInTheDocument();
+});
+
+it.each(['draft', 'submitted_for_tutor_review', 'accepted', 'referred'])('keeps a real %s reflection available independently of quiz pass or current configuration', async status => {
+  vi.mocked(loadLearningReflectionSubmission).mockResolvedValue({ ...saved, status });
+  render(<SavedReflection {...identity} verifyExists />);
+  fireEvent.click(await screen.findByRole('button', { name: 'View saved reflection' }));
+  expect(await screen.findByText(/My saved reflection/)).toBeVisible();
+});
+
+it('fails closed on a verification error and allows an explicit read-only retry', async () => {
+  vi.mocked(loadLearningReflectionSubmission).mockRejectedValueOnce(new Error('Forbidden'));
+  render(<SavedReflection {...identity} verifyExists />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('could not be checked');
+  expect(screen.queryByRole('button', { name: 'View saved reflection' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry reflection check' }));
+  expect(await screen.findByRole('button', { name: 'View saved reflection' })).toBeVisible();
+});
+
+it('never exposes a previous learner or quiz action after an identity change', async () => {
+  let resolveOld!: (value: StoredLearningReflectionSubmission) => void;
+  vi.mocked(loadLearningReflectionSubmission).mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve; }));
+  const view = render(<SavedReflection {...identity} verifyExists />);
+  vi.mocked(loadLearningReflectionSubmission).mockResolvedValue(null);
+  view.rerender(<SavedReflection {...identity} learnerId="2" activityId="quiz-2" verifyExists />);
+  await act(async () => resolveOld(saved));
+  await waitFor(() => expect(screen.queryByText('Checking saved reflection…')).not.toBeInTheDocument());
+  expect(screen.queryByRole('button', { name: 'View saved reflection' })).not.toBeInTheDocument();
+  expect(loadLearningReflectionSubmission).toHaveBeenLastCalledWith({ ...identity, learnerId: '2', activityId: 'quiz-2' }, { revalidate: true });
+});
+
 it('shows additional lecture reflection time separately from the recorded lecture duration', async () => {
   vi.mocked(loadLearningReflectionSubmission).mockResolvedValue({ ...saved, actualTimeHours: '2',
     lectureReflectionTime: { seconds: 1800, progressEntryId: 10, addedAt: 'now', countedSeconds: 9000 } });

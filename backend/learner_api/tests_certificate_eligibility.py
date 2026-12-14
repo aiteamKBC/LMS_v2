@@ -327,6 +327,34 @@ class CertificateIssuanceTests(SimpleTestCase):
                 self.assertFalse(json.loads(self.issue(kind).content)['issued'])
                 self.cursor.execute.assert_not_called()
 
+    def test_weekly_awards_have_distinct_scope_full_threshold_and_idempotent_retries(self):
+        for ref in ('week:M1:W1', 'week:M1:W2'):
+            self.eligibility.update(moduleRef=ref, moduleTitle='Course - Week', progressPercent=100,
+                                    minimumProgress=100, trackableDone=5)
+            self.existing.return_value = None
+            self.cursor.execute.reset_mock()
+            response = certificates.issue_learner_module_certificate(
+                RequestFactory().post('/certificate/'), kind='commercial', pk=7, module_ref=ref)
+            self.assertEqual(response.status_code, 200)
+            insert = next(call for call in self.cursor.execute.call_args_list
+                          if 'INSERT INTO "Learner".learner_certificates' in call.args[0])
+            self.assertEqual(insert.args[1][5], ref)
+            self.assertEqual(json.loads(insert.args[1][8])['minimumProgress'], 100)
+            self.existing.return_value = self.row
+            self.cursor.execute.reset_mock()
+            response = certificates.issue_learner_module_certificate(
+                RequestFactory().post('/certificate/'), kind='commercial', pk=7, module_ref=ref)
+            self.assertFalse(json.loads(response.content)['issued'])
+            self.cursor.execute.assert_not_called()
+
+    def test_weekly_status_database_failure_is_retryable_not_an_empty_success(self):
+        self.read.side_effect = DatabaseError('Unavailable')
+        response = certificates.learner_module_certificate_status(
+            RequestFactory().get('/certificate/'), kind='commercial', pk=7, module_ref='week:M1:W2')
+        self.assertEqual(response.status_code, 503)
+        self.assertIn('error', json.loads(response.content))
+        self.cursor.execute.assert_not_called()
+
     def test_below_threshold_never_writes(self):
         self.eligibility.update(eligible=False, progressPercent=79)
         self.assertEqual(self.issue().status_code, 409)

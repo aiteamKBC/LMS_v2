@@ -18,6 +18,18 @@
   box-shadow: 0 16px 28px -20px rgb(49 25 85 / 0.8), inset 0 1px rgb(255 255 255 / 0.2);
 }
 
+/* Opt in only from Studio Assignments; the shared learner timer is unchanged. */
+:global([data-studio-assignment]) .timer {
+  border-color: var(--studio-border-strong);
+  background: linear-gradient(120deg, var(--studio-heading), var(--studio-accent-strong));
+  box-shadow: var(--studio-audio-shadow);
+}
+:global([data-studio-assignment]) .icon { color: var(--studio-focus); }
+:global([data-studio-assignment]) .liveDot {
+  background: var(--studio-focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--studio-focus) 16%, transparent);
+}
+
 .heading {
   display: flex;
   align-items: center;

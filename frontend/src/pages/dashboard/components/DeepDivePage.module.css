@@ -8,7 +8,7 @@
   --dive-border: #e9dff2;
   --dive-soft: #f6effc;
   display: grid;
-  gap: 18px;
+  gap: var(--quality-page-gap, 20px);
   min-width: 0;
   color: var(--dive-text);
   font-family: 'Recordings Roboto', Roboto, system-ui, sans-serif;
@@ -113,18 +113,18 @@
 :global(#root) .viewToggle button[aria-pressed='true'] { background: #7809b6; color: #fff; box-shadow: 0 2px 5px #64128f26; }
 .journeyPanel { min-width: 0; overflow: hidden; border: 1px solid var(--dive-border); border-radius: 16px; background: var(--dive-surface); box-shadow: 0 4px 13px #35154809; }
 .tableScroll { max-height: min(65dvh, 640px); overflow: auto; overscroll-behavior: contain; }
-:global(#root) .journeyTable { width: 100%; min-width: 1140px; overflow: visible; border: 0 !important; border-collapse: collapse; border-radius: 0 !important; text-align: left; font-size: 11px; box-shadow: none !important; }
+:global(#root) .journeyTable { width: 100%; min-width: 1280px; overflow: visible; border: 0 !important; border-collapse: collapse; border-radius: 0 !important; text-align: left; font-size: 14px; line-height: 1.5; box-shadow: none !important; }
 /* Shared workspace palettes use important table declarations. Keep this page's
    purple heading and striped rows consistent in both themes. */
-:global(#root) .journeyTable thead th { position: sticky; z-index: 1; top: 0; height: auto; padding: 11px 16px; border: 0; background: #441c63 !important; color: #fff !important; font-size: 10px; font-weight: 650; letter-spacing: .01em; white-space: nowrap; }
+:global(#root) .journeyTable thead th { position: sticky; z-index: 1; top: 0; height: auto; padding: 13px 16px; border: 0; background: #441c63 !important; color: #fff !important; font-size: 12px; font-weight: 650; letter-spacing: .01em; white-space: nowrap; }
 :global(#root) .journeyTable thead th:first-child { width: 22%; padding-left: 22px; }
 :global(#root) .journeyTable thead th:nth-child(2) { width: 25%; }
-:global(#root) .journeyTable thead th:nth-child(4) { min-width: 210px; }
+:global(#root) .journeyTable thead th:nth-child(4) { min-width: 240px; }
 :global(#root) .journeyTable thead th:last-child { min-width: 158px; }
 :global(#root) .journeyTable tbody tr { cursor: pointer; background: var(--dive-surface) !important; }
 :global(#root) .journeyTable tbody tr:nth-child(even) { background: var(--dive-soft) !important; }
 :global(#root) .journeyTable tbody tr:is(:hover, [aria-selected='true']) { background: #ede0fa !important; }
-:global(#root) .journeyTable tbody td { height: 46px; padding: 8px 16px; border: 0; color: var(--dive-text); vertical-align: middle; }
+:global(#root) .journeyTable tbody td { height: 60px; padding: 10px 16px; border: 0; color: var(--dive-text); font-size: 14px; vertical-align: middle; }
 :global(#root) .journeyTable tbody td:first-child { padding-left: 22px; }
 :global(#root) .journeyTable .groupDivider td { border-top: 2px solid var(--dive-border); }
 :global(#root) .learnerNameButton { display: block; padding: 0; border-radius: 6px; background: transparent; text-align: left; }
@@ -145,9 +145,13 @@
 .detailsButton { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 116px; min-height: 29px; padding: 5px 12px; border: 1px solid #ddc7ee; border-radius: 999px; background: var(--dive-surface); color: var(--dive-accent); font-size: 10px; font-weight: 650; white-space: nowrap !important; }
 .detailsButton:hover { background: var(--dive-soft); }
 .detailsButton > span { white-space: nowrap; }
-.tableFooter { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 22px; border-top: 1px solid var(--dive-border); color: var(--dive-text); font-size: 11px; }
+.journeyTable .rowIdentity strong { font-size: 14px; }
+.journeyTable .rowIdentity small { font-size: 12px; }
+.journeyTable .programmeStatus, .journeyTable .journeyReviewBadge { font-size: 12px; }
+.journeyTable .detailsButton > span { font-size: 13px; }
+.tableFooter { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 22px; border-top: 1px solid var(--dive-border); color: var(--dive-text); font-size: 13px; }
 .pagination, .pagination > span { display: flex; align-items: center; gap: 5px; }
-:global(#root) .pagination button { display: grid; min-width: 30px; height: 30px; place-items: center; padding: 4px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--dive-text); font-size: 11px; font-weight: 650; }
+:global(#root) .pagination button { display: grid; min-width: 34px; height: 34px; place-items: center; padding: 4px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--dive-text); font-size: 13px; font-weight: 650; }
 :global(#root) .pagination > button { border-color: var(--dive-border); }
 :global(#root) .pagination button[aria-current='page'] { border-color: #7e14b8; background: #7809b6; color: #fff; }
 :global(#root) .pagination button:hover:not(:disabled):not([aria-current='page']) { background: var(--dive-soft); }

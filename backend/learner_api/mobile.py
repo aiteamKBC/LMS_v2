@@ -634,6 +634,10 @@ def hours(request):
     _require_active_profile(request)
     module_id = _selected_module(request)
     _, source, kind, _ = request.mobile_context
+    # Only Hours requires the full attendance-bearing home DTO. Do not reuse
+    # a cached Home response that may have tolerated unavailable attendance.
+    request = copy.copy(request)
+    request._attendance_required = True
     response = _delegate(request, f"/learner_api/overview-week/{kind}/{source.pk}/",
                          overview_week, query={"section": "home"}, kind=kind, pk=source.pk)
     if response.status_code != 200:

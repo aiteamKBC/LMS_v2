@@ -10,7 +10,7 @@ import { QuestionInput } from '@/components/feature/QuizQuestionInput';
 import { QuizQuestionImage } from '@/components/feature/QuizQuestionImage';
 
 export function FreeCourseQuiz({ kind, learnerId, componentId, quizId, onPassed, readOnly = false, completed = false }: {
-  kind: LearnerKind; learnerId: string; componentId: string; quizId: number;
+  kind: LearnerKind; learnerId: string; componentId: string; quizId?: number;
   onPassed: () => void;
   readOnly?: boolean;
   completed?: boolean;
@@ -61,6 +61,24 @@ export function FreeCourseQuiz({ kind, learnerId, componentId, quizId, onPassed,
   }
   if (!quiz) return <p  className="p-3 text-sm text-foreground-500"><LoadingSkeleton label="Loading quiz…" variant="rows" /></p>;
   if (quiz.unavailableReason) return <p role="alert" className="p-3 text-sm text-red-700">{quiz.unavailableReason}</p>;
+
+  if (quiz.historicalReview) return (
+    <section aria-label="Historical quiz review" className="space-y-4">
+      <p role="status">Historical activity ? review only. Submissions and retakes are unavailable.</p>
+      <p>{quiz.passingGrade == null ? 'Historical passing threshold unavailable.' : `Historical passing threshold: ${quiz.passingGrade}%`}</p>
+      {!quiz.attempts?.length ? <p>No recorded attempt.</p> : <section aria-label="Previous quiz attempts">
+        <h3 className="font-semibold">Original results</h3>
+        <ul>{quiz.attempts.map(attempt => <li key={attempt.attemptId}>
+          {attempt.grade == null ? 'Score unavailable' : `${attempt.grade}%`} ? {attempt.passed === true ? 'Passed' : attempt.passed === false ? 'Not passed' : 'Result unavailable'}
+          {attempt.submittedAt && <time dateTime={attempt.submittedAt}> ? {new Date(attempt.submittedAt).toLocaleString('en-GB', { timeZone: 'Europe/London' })}</time>}
+        </li>)}</ul>
+      </section>}
+      {(quiz.reviewQuestions ?? []).map((question, index) => <article key={question.id}>
+        <h3 className="font-semibold">{index + 1}. {question.text}</h3>
+        <ul>{question.options.map((option, i) => <li key={i}>{option.text}</li>)}</ul>
+      </article>)}
+    </section>
+  );
 
   if (result) {
     const correct = result.breakdown.filter((item) => item.correct).length;

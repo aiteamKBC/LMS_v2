@@ -40,6 +40,25 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.resetAllMocks(); vi.unstubAllGlobals(); });
 
+it('reuses a matching authorized read without requesting the register twice', async () => {
+  const data = await fetchAbsenceReports('apprenticeship', '12');
+  vi.mocked(fetchAbsenceReports).mockClear();
+  render(<MemoryRouter><AbsenceReportForm initialRead={{ kind: 'apprenticeship', learnerId: '12', data }}
+    preselectMatch={{ id: 'first', dateIso: lectureDate, title: 'first lecture' }} /></MemoryRouter>);
+  await waitFor(() => expect(screen.getByLabelText('Lecture *')).toHaveValue('first'));
+  expect(fetchAbsenceReports).not.toHaveBeenCalled();
+  expect(submitAbsenceReport).not.toHaveBeenCalled();
+});
+
+it.each([
+  { kind: 'commercial' as const, learnerId: '12' },
+  { kind: 'apprenticeship' as const, learnerId: '999' },
+  { kind: 'apprenticeship' as const, learnerId: '12', scope: 'meetings' as const },
+])('does not reuse a read for another identity or scope: %j', identity => {
+  render(<MemoryRouter><AbsenceReportForm initialRead={{ ...identity, data: { count: 0, results: [], missedSessions: [] } }} /></MemoryRouter>);
+  expect(fetchAbsenceReports).toHaveBeenCalledWith('apprenticeship', '12', undefined);
+});
+
 async function openForm() {
   render(<MemoryRouter><AbsenceReportForm compact showHistory={false} preselectMatch={{ id: 'first', dateIso: lectureDate, title: 'first lecture' }} /></MemoryRouter>);
   await waitFor(() => expect(screen.getByLabelText('Lecture *')).toHaveValue('first'));

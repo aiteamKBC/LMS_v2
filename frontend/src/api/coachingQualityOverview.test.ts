@@ -57,6 +57,32 @@ it('loads ticket states in batches of 100 so each query string stays small', asy
   for (const [url] of fetch.mock.calls) expect(String(url).length).toBeLessThan(5000);
 });
 
+it('starts ticket batches together without waiting for the previous network response', async () => {
+  let release!: (value: unknown) => void;
+  const response = new Promise(resolve => { release = resolve; });
+  const fetch = vi.fn().mockReturnValue(response);
+  vi.stubGlobal('fetch', fetch);
+  const { qualityReviewTickets } = await import('./coachingQualityReviews');
+  const ids = Array.from({ length: 250 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`);
+  const pending = qualityReviewTickets(ids);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+  release({ ok: true, json: async () => ({ tickets: {} }) });
+  await expect(pending).resolves.toEqual({});
+});
+
+it('loads every Quality Review ticket page, including tickets from reviews now in draft', async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ tickets: [{ reviewId: 'first', ticket: { reviewStatus: 'draft' } }], nextOffset: 500 }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ tickets: [{ reviewId: 'second', ticket: { status: 'Open' } }], nextOffset: null }) });
+  vi.stubGlobal('fetch', fetch);
+  const { allQualityReviewTickets } = await import('./coachingQualityReviews');
+  const tickets = await allQualityReviewTickets();
+  expect(tickets.map((ticket) => ticket.reviewId)).toEqual(['first', 'second']);
+  expect(tickets[0].ticket.reviewStatus).toBe('draft');
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(new URL(fetch.mock.calls[1][0], 'http://localhost').searchParams.get('offset')).toBe('500');
+});
+
 it('classifies tickets once for every Quality view', async () => {
   const { qualityTicketBucket } = await import('./coachingQualityReviews');
   const base = { id: 't', publicId: 'KBC-1', assignedTo: '', assignedAccountId: null, notesCount: 0, lastUpdate: null, version: 'v', syncPending: false };

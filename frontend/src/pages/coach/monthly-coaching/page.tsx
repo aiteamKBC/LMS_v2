@@ -26,6 +26,8 @@ import { ReviewAge } from '../shared/ReviewAge';
 import { ReviewCompletedDate, ReviewScheduledDate } from '../shared/ReviewDates';
 import { plannedMonthLabel } from '../shared/plannedMonth';
 import { LearnerReviewTimelineDialog } from '../shared/LearnerReviewTimelineDialog';
+import { isSuppressedCoachMcmBooking } from '../shared/coachMcmVisibility';
+import { revealNativeMcmCaseForm } from '@/pages/shared/mcmCasePresentation';
 import {
   type CoachCalendarEvent,
   eventDisplayDate,
@@ -50,6 +52,7 @@ import { normalizeResolvedReview, normalizeResolvedReviews, reviewActionMatrix }
 import { MeetingActionsMenu } from './components/MeetingActionsMenu';
 import styles from './monthlyCoaching.module.css';
 import { ReviewIdentityNotice } from '../shared/ReviewIdentityNotice';
+import { CoachImportedArchive } from '../shared/CoachImportedArchive';
 import ImportedReviewBookingDialog from '../shared/ImportedReviewBookingDialog';
 import type { CoachReviewGenerationIssue } from '../shared/calendarEvents';
 
@@ -281,7 +284,9 @@ export default function CoachMonthlyCoaching() {
         includeSchedulerQueues: false,
       })
       .then((data) => {
-        const nextEvents = sortEvents(normalizeResolvedReviews((data.events || []).filter(event => event.source === 'mcr')));
+        const nextEvents = sortEvents(normalizeResolvedReviews((data.events || [])
+          .filter(event => event.source === 'mcr' && !isSuppressedCoachMcmBooking(event))
+          .map(event => revealNativeMcmCaseForm(event))));
         const nextOwnerName = data.owner?.name || coach.name;
         const nextIssues = data.reviewGenerationIssues || [];
         writeCoachSessionCache(cacheKey, { events: nextEvents, ownerName: nextOwnerName, issues: nextIssues });
@@ -670,6 +675,7 @@ export default function CoachMonthlyCoaching() {
         {slidesEvent ? (
           <ProgressReviewPptxModal kind="mcm" access="viewer" open target={slidesTargetFromEvent(slidesEvent)} onClose={() => setSlidesEvent(null)} />
         ) : null}
+        <CoachImportedArchive family="mcm" />
       </PageContainer>
       {timelineEvent?.learnerId ? <LearnerReviewTimelineDialog key={`${timelineEvent.learnerId}:${eventIdentity(timelineEvent)}`}
         learnerId={String(timelineEvent.learnerId)} learnerName={timelineEvent.learner || 'Learner'}
@@ -677,8 +683,9 @@ export default function CoachMonthlyCoaching() {
         onEventUpdated={(updated, notice) => {
           if (updated.source === 'mcr') {
             const present = events.some(event => eventIdentity(event) === eventIdentity(updated));
-            const nextEvents = sortEvents(present ? events.map(event => eventIdentity(event) === eventIdentity(updated) ? updated : event)
-              : [...events, updated]);
+            const visibleUpdate = revealNativeMcmCaseForm(updated);
+            const nextEvents = sortEvents(present ? events.map(event => eventIdentity(event) === eventIdentity(updated) ? visibleUpdate : event)
+              : [...events, visibleUpdate]);
             setEvents(nextEvents);
             writeCoachSessionCache(cacheKey, { events: nextEvents, ownerName, issues });
           }

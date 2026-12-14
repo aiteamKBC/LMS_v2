@@ -2,9 +2,9 @@
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 24px;
+  gap: var(--quality-page-gap, 20px);
   container-type: inline-size;
-  padding: 8px 0 12px;
+  padding: 0;
 }
 
 .policyControl { position: relative; }
@@ -292,10 +292,12 @@
   .kpiGrid > div > div:nth-child(2) > span:first-child { font-size: 30px; }
   .analyticsGrid { grid-template-columns: 1fr; }
   .ratingCard { padding: 18px; }
-  .overview { gap: 18px; }
+  .overview { gap: var(--quality-page-gap, 20px); }
 }
 
 @container (max-width: 340px) {
+  /* Keep the shared title baseline when the optional live badge cannot fit. */
+  .liveLabel { display: none; }
   .heroActions { flex-direction: column; align-items: stretch; }
 }
 

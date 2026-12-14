@@ -1,3 +1,4 @@
+import { QualityPageHeader } from '@/pages/quality/QualityPageHeader';
 import { RecordingButton } from '@/components/feature/RecordingControls';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
@@ -128,36 +129,15 @@ export default function ExecutiveOverview({ attentionPanel }: { attentionPanel?:
 
   return (
     <div className={styles.overview} aria-busy={updating || undefined} style={updating ? { opacity: 0.85, transition: "opacity 120ms" } : undefined}>
-      <header className={styles.hero}>
-        <div className={styles.heroCopy}>
-          <p className={styles.eyebrow}>
-            <span className={styles.liveDot} aria-hidden="true" />
-            Quality assurance <span className={styles.liveLabel}>Live overview</span>
-          </p>
-          <h1 className={styles.title}>
-            Executive Overview
-          </h1>
-          <p className={styles.subtitle}>
-            A clearer view of quality, feedback and the areas that need your attention.
-          </p>
+      <QualityPageHeader title="Executive Overview"
+        eyebrow={<>Quality assurance <span className={styles.liveLabel}>Live overview</span></>}
+        description="A clearer view of quality, feedback and the areas that need your attention.">
           <div className={styles.heroTags} aria-label="Overview coverage">
             <span><i className="ri-shield-check-line" aria-hidden="true" /> Quality assurance</span>
             <span><i className="ri-chat-check-line" aria-hidden="true" /> Feedback insights</span>
             <span><i className="ri-line-chart-line" aria-hidden="true" /> Performance trends</span>
           </div>
-        </div>
-
-        <img
-          className={styles.heroVisual}
-          src={`${import.meta.env.BASE_URL}assets/executive-overview-banner.webp`}
-          width={1200}
-          height={800}
-          alt=""
-          aria-hidden="true"
-          decoding="async"
-        />
-
-      </header>
+      </QualityPageHeader>
         <div className={styles.heroActions}>
           <div className={styles.policyControl}>
             <RecordingButton
@@ -240,7 +220,7 @@ export default function ExecutiveOverview({ attentionPanel }: { attentionPanel?:
 
       <OverviewKpis records={records} forms={forms} availability={live.availability} onOpenAuditTypes={openAuditTypes} />
 
-      {auditTypesOpen ? <MeetingTypesModal records={records} onClose={() => setAuditTypesOpen(false)} onReviewSaved={() => setRetry(value => value + 1)} /> : null}
+      {auditTypesOpen ? <MeetingTypesModal records={records} onClose={() => setAuditTypesOpen(false)} /> : null}
 
       <QualityDonuts records={records} selectedCoach={appliedFilters.coach} selectedTutor={appliedFilters.tutor} feedbackAvailable={live.availability.feedbackScores} />
 

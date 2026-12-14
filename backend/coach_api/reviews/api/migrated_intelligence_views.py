@@ -266,7 +266,9 @@ def _check_basis(overlay, record):
 def _check_writable(overlay, record, definition, *, allow_submitted_evidence=False):
     if not overlay or not record:
         return JsonResponse({'detail': 'Review ownership or meeting association changed. Reload the review.', 'code': 'MEETING_NOT_FOUND'}, status=409)
-    submitted = allow_submitted_evidence and overlay.status in {'awaiting-signature', 'completed'}
+    from .progress_review_completion import pending_summary
+    deferred_summary = pending_summary(overlay)
+    submitted = deferred_summary or (allow_submitted_evidence and overlay.status in {'awaiting-signature', 'completed'})
     if submitted and (record.status not in SCHEDULED_WORK_STATUSES | {'awaiting-signature', 'completed'}
                       or not definition.get('migratedForm')
                       or definition.get('instance', {}).get('status') != overlay.status):
@@ -280,7 +282,7 @@ def _check_writable(overlay, record, definition, *, allow_submitted_evidence=Fal
             or (definition.get('templateSync') or {}).get('status') == 'conflict'):
         return JsonResponse({'detail': 'Meeting intelligence is read-only at this review stage.'}, status=409)
     binding = binding_state(overlay)
-    if binding.get('status') == 'invalid-binding' and not submitted:
+    if binding.get('status') == 'invalid-binding' and (not submitted or deferred_summary):
         return JsonResponse({'detail': binding['message'], 'code': 'INVALID_SUMMARY_BINDING'}, status=409)
     return None
 
@@ -469,16 +471,16 @@ def migrated_review_check_session(request, review_id):
     if not isinstance(options, dict) or not isinstance(options.get('generateSummary', False), bool):
         return JsonResponse({'detail': 'generateSummary must be a boolean.'}, status=400)
     generate_summary = options.get('generateSummary', False)
-    try:
-        review_context = build_review_context(definition, request_answers(request, options))
-    except ValueError as exc:
-        return JsonResponse({'detail': str(exc)}, status=400)
-    review_context_hash = context_fingerprint(review_context)
     allow_submitted_evidence = not generate_summary
     error = _check_writable(overlay, record, definition or {},
                             allow_submitted_evidence=allow_submitted_evidence)
     if error is not None:
         return error
+    try:
+        review_context = build_review_context(definition, request_answers(request, options))
+    except ValueError as exc:
+        return JsonResponse({'detail': str(exc)}, status=400)
+    review_context_hash = context_fingerprint(review_context)
     if (overlay.meeting_intelligence or {}).get('actualSession'):
         from coach_api.review_rescheduling import archived_claim
         try:
@@ -754,8 +756,9 @@ def migrated_review_check_session(request, review_id):
                                      'code': 'SUMMARY_SUPERSEDED'}, status=409)
             prior_state = locked.meeting_intelligence or {}
             prior_summary_matches = bool(prior_state.get('summary')
+                and (prior_state.get('summaryStatus') == 'edited'
+                     or prior_state.get('reviewContextHash') == review_context_hash)
                 and prior_state.get('source') != 'upload'
-                and prior_state.get('reviewContextHash') == review_context_hash
                 and summary_matches_session(prior_state, current_record, transcript))
             outdated_summary = bool(prior_state.get('summary')
                 and prior_state.get('source') != 'upload' and not prior_summary_matches)

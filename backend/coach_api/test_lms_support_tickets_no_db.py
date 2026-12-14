@@ -16,7 +16,10 @@ class CoachLmsTicketsTests(SimpleTestCase):
     def setUp(self):
         self.factory = RequestFactory()
         self.account = SimpleNamespace(pk=7, subject_id=8, subject_type='staff', role='staff', display_name='Example Coach')
-        self.staff = SimpleNamespace(id=8, email=' Coach@Example.invalid ', access='coach', access_extra=[], username='Coach')
+        self.staff = SimpleNamespace(pk=8, id=8, email=' Coach@Example.invalid ', access='coach', access_extra=[], username='Coach')
+        from login.identity import accesses_for_staff
+        self.enterContext(patch('coach_api.identities.coach_for_staff',
+            side_effect=lambda _: self.staff if 'coach' in accesses_for_staff(self.staff) else None))
         self.learners = [SimpleNamespace(id=12, enrolment_id=101, full_name='Commercial Example', kind='commercial'),
                          SimpleNamespace(id=13, enrolment_id=102, full_name='Apprentice Example', kind='apprenticeship'),
                          SimpleNamespace(id=101, enrolment_id=None, full_name='Unlinked')]

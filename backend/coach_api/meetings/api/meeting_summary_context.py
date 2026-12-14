@@ -75,6 +75,7 @@ def previous_targets(definition=None):
         outcome = outcome if outcome in OUTCOME_LABELS else 'not-reviewed'
         rows.append({'focus': focus, 'evidence': evidence,
                      'dueAt': _text(target.get('dueAt'))[:40],
+                     **({'dueMonth': _text(target.get('dueMonth'))[:7]} if target.get('dueMonth') else {}),
                      'outcome': OUTCOME_LABELS[outcome],
                      'outstanding': outcome != 'achieved'})
     rows.sort(key=lambda row: not row['outstanding'])
@@ -150,7 +151,7 @@ def context_for_calendar_record(record):
         from curriculum_api.review_management.infrastructure.instance_rows import get_review_instance
         from curriculum_api.review_management.application.instance_definitions import review_instance_form_definition
         instance = get_review_instance(instance_id)
-        if (instance and instance.get('learner_id') == getattr(record, 'learner_id', None)
+        if (instance and instance.get('learner_id') == getattr(record, 'learner_profile_id', None)
                 and str(instance.get('coach_email') or '').casefold() == str(getattr(record, 'owner_email', '')).casefold()
                 and instance.get('calendar_event_id') == getattr(record, 'pk', None)):
             return build_review_context(review_instance_form_definition(instance))
@@ -160,7 +161,11 @@ def context_for_calendar_record(record):
         from coach_api.models import ImportedReviewInstance
         from coach_api.migrated_reviews import render_sections
         overlay = ImportedReviewInstance.objects.filter(event_key=event_key,
+<<<<<<< HEAD:backend/coach_api/meetings/api/meeting_summary_context.py
             learner_profile_id=record.learner_id, owner_email__iexact=record.owner_email).first()
+=======
+            learner_profile_id=record.learner_profile_id, owner_email__iexact=record.owner_email).first()
+>>>>>>> 0dfd3406ad55ddced22b09809a80ee36cd89a32a:backend/coach_api/meeting_summary_context.py
         if overlay and overlay.template_snapshot:
             sections, _warnings = render_sections(overlay.template_snapshot, overlay.answers or {})
             return build_review_context({'sections': sections})

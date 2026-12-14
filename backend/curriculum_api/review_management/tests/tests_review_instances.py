@@ -30,6 +30,7 @@ import curriculum_api.review_management.infrastructure.template_rows as review_i
 import curriculum_api.review_management.infrastructure.template_schema as review_infrastructure_template_schema
 import curriculum_api.review_management.infrastructure.type_rows as review_infrastructure_type_rows
 import curriculum_api.review_management.infrastructure.type_schema as review_infrastructure_type_schema
+from curriculum_api.review_management.domain.target_planning import TARGETS_KEY, OUTCOMES_KEY
 
 
 class ReviewInstancesTestCase(TestCase):
@@ -326,6 +327,67 @@ class ReviewInstancesTestCase(TestCase):
         definition = review_application_instance_definitions.review_instance_form_definition(reloaded)
         saved_answer = definition['sections'][0]['fields'][0]['answer']
         self.assertEqual(saved_answer, 'Draft note')
+
+    def _planning_instance(self, *, occurrence=1, template=None, learner_id=1):
+        if template is None:
+            review_id = self._create_review('PROG-A', name='Target planning MCM', interval=1, unit='months')
+            template = self._template_row(review_id)
+        return review_application_instance_creation.ensure_review_instance(
+            template, learner_id=learner_id, learner_kind='commercial', programme_id='PROG-A',
+            occurrence_number=occurrence, target_date=date(2026, 8 + occurrence, 2), coach_email='coach@example.com',
+        )
+
+    def test_structured_targets_round_trip_and_do_not_change_another_learner(self):
+        instance = self._planning_instance()
+        other = self._planning_instance(template=self._template_row(instance['review_template_id']), learner_id=2)
+        targets = [{'id': 'goal-1', 'focus': ' Action ', 'evidence': 'Evidence', 'dueAt': '2026-10-01T10:00:00+01:00'}]
+        review_application_instance_answers.save_review_instance_answers(instance, {TARGETS_KEY: targets})
+        reloaded = review_application_instance_definitions.review_instance_form_definition(instance)
+        self.assertEqual(reloaded['mcmPlanning']['targets'][0]['dueAt'], '2026-10-01T09:00:00Z')
+        self.assertEqual(reloaded['mcmPlanning']['targets'][0]['focus'], 'Action')
+        self.assertEqual(review_infrastructure_instance_rows.get_review_instance_answers(other['id']), {})
+
+    def test_invalid_targets_cannot_partially_overwrite_other_answers(self):
+        instance = self._planning_instance()
+        field_id = review_infrastructure_template_rows.get_review_field_rows(instance['review_template_id'])[0]['id']
+        review_application_instance_answers.save_review_instance_answers(instance, {field_id: 'Existing note'})
+        with self.assertRaises(ValueError):
+            review_application_instance_answers.save_review_instance_answers(instance, {field_id: 'Wrong change', TARGETS_KEY: [None]})
+        answers = review_infrastructure_instance_rows.get_review_instance_answers(instance['id'])
+        self.assertEqual(views.as_json_value(answers[field_id]['answer'], None), 'Existing note')
+        self.assertNotIn(TARGETS_KEY, answers)
+
+    def test_target_follow_up_changes_current_review_only_and_rejects_wrong_previous(self):
+        previous = self._planning_instance()
+        targets = [{'id': 'goal-1', 'focus': 'Action', 'evidence': 'Evidence', 'dueAt': '2026-09-15T09:00:00Z'}]
+        review_application_instance_answers.save_review_instance_answers(previous, {TARGETS_KEY: targets})
+        views.update_rows(review_infrastructure_instance_relations.REVIEW_INSTANCES_TABLE, 'id = %s', [previous['id']], {'status': 'completed'})
+        current = self._planning_instance(occurrence=2, template=self._template_row(previous['review_template_id']))
+        before = review_infrastructure_instance_rows.get_review_instance_answers(previous['id'])
+        outcome = {'previousInstanceId': previous['id'], 'statuses': {'goal-1': 'achieved'}}
+        saved = review_application_instance_answers.save_review_instance_answers(current, {OUTCOMES_KEY: outcome})
+        self.assertEqual(saved['mcmPlanning']['previousTargets'], targets)
+        self.assertEqual(saved['mcmPlanning']['previousOutcomes'], {'goal-1': 'achieved'})
+        self.assertEqual(before, review_infrastructure_instance_rows.get_review_instance_answers(previous['id']))
+        with self.assertRaises(ValueError):
+            review_application_instance_answers.save_review_instance_answers(current, {OUTCOMES_KEY: {**outcome, 'previousInstanceId': 'unrelated'}})
+        with self.assertRaises(ValueError):
+            review_application_instance_answers.save_review_instance_answers(previous, {TARGETS_KEY: []})
+        for role in ('participant', 'employer'):
+            with self.subTest(role=role), self.assertRaises(PermissionError):
+                review_application_instance_answers.save_review_instance_answers_for_role(current, {OUTCOMES_KEY: outcome}, role)
+
+    def test_incomplete_target_can_be_drafted_but_cannot_be_submitted(self):
+        instance = self._planning_instance()
+        field_id = review_infrastructure_template_rows.get_review_field_rows(instance['review_template_id'])[0]['id']
+        self._start(instance)
+        instance = review_infrastructure_instance_rows.get_review_instance(instance['id'])
+        answers = {field_id: 'Existing notes', TARGETS_KEY: [{'id': 'one', 'focus': 'Action', 'evidence': '', 'dueAt': ''}]}
+        review_application_instance_answers.save_review_instance_answers(instance, answers)
+        ok, errors = review_application_instance_lifecycle.complete_review_instance(instance)
+        self.assertFalse(ok)
+        self.assertIn('Complete the focus', errors['status'][0])
+        self.assertEqual(review_infrastructure_instance_rows.get_review_instance(instance['id'])['status'], 'in-progress')
 
     def test_respondent_role_may_answer_only_its_own_opted_in_fields(self):
         review_id = self._create_review(

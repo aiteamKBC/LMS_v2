@@ -647,6 +647,30 @@ it.each(['commercial', 'apprenticeship'])('submits %s assignment input hours sep
   })));
 });
 
+it.each(['commercial', 'apprenticeship'] as const)('embeds the existing %s assignment submission in Studio with unchanged progress payload', async kind => {
+  vi.mocked(fetchLearnerDetail).mockResolvedValue({ ...detail(), components: [
+    { ...first, type: 'assignment', component: 'Assignment', expectedOtjh: 2 },
+  ] } as LearnerDetail);
+  render(<MemoryRouter initialEntries={['/studio/assignments/C1']}>
+    <ComponentViewPage studio={{ kind, id: '1', componentId: 'C1', readOnly: false, backHref: '/studio/assignments' }} />
+  </MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Submit synthetic assignment' }));
+  await waitFor(() => expect(submitComponentProgress).toHaveBeenCalledWith('C1', kind, '1', expect.objectContaining({
+    timeTakenSeconds: 3600, timeEntrySource: 'input', reportedTime: '60 minutes', plannedOtjh: '2h',
+  })));
+  expect(screen.queryByRole('main')).toBeNull(); // Tab View shell is omitted only for this opt-in.
+});
+
+it('keeps the embedded Studio assignment read-only for staff', async () => {
+  session.account.role = 'staff';
+  vi.mocked(fetchLearnerDetail).mockResolvedValue({ ...detail(), components: [{ ...first, type: 'assignment' }] } as LearnerDetail);
+  render(<MemoryRouter><ComponentViewPage studio={{ kind: 'commercial', id: '1', componentId: 'C1', readOnly: true, backHref: '/studio/assignments' }} /></MemoryRouter>);
+  await screen.findByText(/complete their own training-plan activities/);
+  expect(screen.queryByRole('button', { name: 'Submit synthetic assignment' })).toBeNull();
+  expect(startTimeTracking).not.toHaveBeenCalled();
+  expect(submitComponentProgress).not.toHaveBeenCalled();
+});
+
 it('keeps direct audio tied to real playback events', () => {
   const onPlayingChange = vi.fn();
   const onEnded = vi.fn();

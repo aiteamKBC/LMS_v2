@@ -145,6 +145,8 @@ def plan_module(row):
     return {'id': row['id'], **{key: clean_text(row.get(key)) for key in text_fields},
             **{key: row[key].isoformat() if row.get(key) else None for key in ('start_date', 'end_date')},
             **{key: number(row.get(key)) for key in ('total_otjh', 'weeks_number', 'sessions_number')},
+            **({'authored_total_otjh': number(row['authored_total_otjh'])}
+               if 'authored_total_otjh' in row else {}),
             'educational_session_count': 0,
             'learning_outcomes': []}
 
@@ -406,7 +408,7 @@ def plan_planned_hours(source, owner, *, ids=None):
         if not ids:
             return None
         cur.execute(f'''SELECT m.module_catalogue_id AS id,
-            {module_expected_otjh_sql('m')} AS total_otjh,m.source_type,
+            {module_expected_otjh_sql('m')} AS total_otjh,m.source_type,m.sessions_number,m.start_date,m.end_date,
             (SELECT COUNT(*) FROM curriculum.weeks w WHERE w.module_catalogue_id=m.module_catalogue_id
              AND {visible_week_sql('w')}) AS weeks_number
             FROM curriculum.modules m WHERE m.module_catalogue_id=ANY(%s)''', [ids])
@@ -664,7 +666,7 @@ def read_dashboard(source, section=None, *, records=None, targets=None, dashboar
             cur.execute(read_sql(f'''SELECT m.module_catalogue_id AS id,m.title,{description_column},m.start_date,m.end_date,
                 {module_tutor_name_sql('m')} AS tutor_name,
                 {group_coach_name_sql('g')} AS coach_name,
-                {module_placement_names_sql('m')},{module_expected_otjh_sql('m')} AS total_otjh,(SELECT COUNT(*) FROM curriculum.weeks w WHERE w.module_catalogue_id=m.module_catalogue_id AND {visible_week_sql('w')}) AS weeks_number,m.sessions_number,m.source_type,
+                {module_placement_names_sql('m')},{module_expected_otjh_sql('m')} AS total_otjh,{module_expected_otjh_sql('m')} AS authored_total_otjh,(SELECT COUNT(*) FROM curriculum.weeks w WHERE w.module_catalogue_id=m.module_catalogue_id AND {visible_week_sql('w')}) AS weeks_number,m.sessions_number,m.source_type,
                 m.cohort_id,
                 m.schedule_mode,m.week_starts_on,m.week_boundary_mode,
                 m.weekly_schedule,m.session_overrides,

@@ -19,7 +19,7 @@ from old_otjh.service import ServiceError
 from .learner_detail import SOURCE_MODELS
 from .models import LearnerProfile
 from . import canonical_learning
-from .response_cache import cached_learner_read
+from .response_cache import cached_learner_read, ttl_seconds
 from .module_placement_sql import current_module_sql
 from . import subject_cache
 from .student_activity import CURRENT_SUBJECTS_SQL, _direct_progress_records, _direct_progress_otjh
@@ -527,7 +527,7 @@ def read_current_modules(source, now=None):
             'modules': [{key: module[key] for key in ('id', 'title', 'weekLabels')} for module in week['modules']]}
 
 
-def read_week(source, now=None, *, home_kind=None, dashboard_kind=None, home_summary=False, plan_only=False, monthly_hours_only=False):
+def read_week(source, now=None, *, home_kind=None, dashboard_kind=None, home_summary=False, plan_only=False, monthly_hours_only=False, attendance_required=False):
     """``home_summary`` is Student Home's compact projection of the ``home`` section.
 
     It reads the same sources with the same rules, but fails fast on missing SSOT
@@ -645,14 +645,16 @@ def read_week(source, now=None, *, home_kind=None, dashboard_kind=None, home_sum
         from .home_progress import read_home_progress
         result['homeProgress'] = read_home_progress(source, home_kind,
             plan_activities, native, progress, assigned, end,
-            attendance_module_ids=attendance_module_ids, canonical_metrics=canonical_metrics)
+            attendance_module_ids=attendance_module_ids, canonical_metrics=canonical_metrics,
+            **({'attendance_required': True} if attendance_required else {}))
     return result
 
 
 @require_GET
 @learner_self_or_staff(kwarg='pk')
 @journal_sources.learner_journal_view
-@cached_learner_read('overview-week', default_ttl=30)
+@cached_learner_read('overview-week', default_ttl=30,
+                     ttl=lambda request: 0 if getattr(request, '_attendance_required', False) else ttl_seconds(30))
 @local_home_summary_trace
 def overview_week(request, kind, pk):
     model = SOURCE_MODELS.get(kind)
@@ -660,6 +662,7 @@ def overview_week(request, kind, pk):
         return JsonResponse({'error': 'Learner not found.'}, status=404)
     section = request.GET.get('section')
     read_model_status = None
+    attendance_required = getattr(request, '_attendance_required', False)
     try:
         with measure_projection('overview-week', kind=kind, learner_id=pk, section=section) as measurement:
             if section not in (None, 'home', 'dashboard', 'home-summary', 'current-modules'):
@@ -667,7 +670,7 @@ def overview_week(request, kind, pk):
             home = section == 'home'
             home_summary = section == 'home-summary'
             shared = None
-            if home and getattr(settings, 'LEARNER_HOME_SHARED_READ_MODEL_ENABLED', False):
+            if home and not attendance_required and getattr(settings, 'LEARNER_HOME_SHARED_READ_MODEL_ENABLED', False):
                 from .read_model import enqueue_learner_home_refresh, get_learner_home
                 shared = get_learner_home(kind, pk)
                 if shared is not None:
@@ -686,7 +689,8 @@ def overview_week(request, kind, pk):
                     if section == 'current-modules':
                         payload = read_current_modules(source)
                     elif home:
-                        payload = read_week(source, home_kind=kind)
+                        payload = read_week(source, home_kind=kind,
+                                            **({'attendance_required': True} if attendance_required else {}))
                     elif home_summary:
                         # One read-only aggregate: reuse identical canonical SELECTs
                         # (owner, ledger) within this request only.
@@ -695,7 +699,7 @@ def overview_week(request, kind, pk):
                             payload = read_week(source, home_kind=kind, home_summary=True)
                     else:
                         payload = read_week(source, dashboard_kind=kind if section == 'dashboard' else None)
-                if home and getattr(settings, 'LEARNER_HOME_SHARED_READ_MODEL_ENABLED', False):
+                if home and not attendance_required and getattr(settings, 'LEARNER_HOME_SHARED_READ_MODEL_ENABLED', False):
                     from .read_model import enqueue_learner_home_refresh
                     enqueue_learner_home_refresh(kind, pk, reason='missing-read-model')
                     read_model_status = 'MISS'

@@ -131,10 +131,10 @@ class CoachAuthorizationSecurityTests(CoachTransactionTestCase):
         self._staff.append(staff)
         self._accounts.append(account)
         if access == "coach":
-            coach = PlacementCoach.objects.create(
-                id=f"security-coach-{uuid.uuid4()}", name=staff.username or "Coach",
-                email=email, status="active",
-            )
+            # The real shared-account trigger provisions this canonical grant.
+            coach = PlacementCoach.objects.get(staff_user_id=staff.pk)
+            self.assertTrue(coach.coach_access_enabled)
+            self.assertEqual(coach.email, email)
             self._coaches.append(coach)
         return account
 
@@ -461,7 +461,7 @@ class CoachAuthorizationSecurityTests(CoachTransactionTestCase):
         self.addCleanup(delete_synthetic_profile)
         report = CoachAbsenceReport.objects.create(
             attendance_id=5001,
-            coach_id=owner.pk,
+            owner_coach_id=owner.pk,
             learner_profile_id=learner.pk,
             learner_name="Learner B",
             learner_email="learner-b@example.com",
@@ -486,7 +486,7 @@ class CoachAuthorizationSecurityTests(CoachTransactionTestCase):
         "coach_api.views.collect_generated_timetable",
         return_value={"events": [], "summary": {}, "owner_name": "Coach A"},
     )
-    @patch("coach_api.views.fetch_caseload_dashboard_profiles", return_value=[])
+    @patch("coach_api.services.dashboard.current.load_profiles", return_value=[])
     def test_super_admin_view_as_reads_the_named_coachs_workspace(
         self,
         profiles,
@@ -505,7 +505,7 @@ class CoachAuthorizationSecurityTests(CoachTransactionTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["owner"]["email"], "coach-a@example.com")
-        profiles.assert_called_once_with("coach-a@example.com")
+        profiles.assert_called_once_with(["coach-a@example.com"], plans=True)
 
     @patch("coach_api.views.fetch_caseload_dashboard_profiles")
     def test_super_admin_without_a_selection_is_told_to_choose_a_coach(self, profiles):
@@ -584,6 +584,12 @@ class CoachAuthorizationSecurityTests(CoachTransactionTestCase):
         return_value={"coach-a@example.com": {"total": 7, "active": 5}},
     )
     def test_coach_directory_lists_coach_accounts_for_an_admin(self, _counts):
+        from learner_api.models import PlacementCoach
+        placement = PlacementCoach.objects.create(
+            id=f'directory-test-{uuid.uuid4().hex}', name='Directory Coach',
+            email='coach-a@example.com', status='active',
+        )
+        self.addCleanup(PlacementCoach.objects.filter(pk=placement.pk).delete)
         self._make_staff_account(email="coach-a@example.com", access="coach")
         self._make_staff_account(email="designer@example.com", access="curriculum")
         self._authenticate(
@@ -600,6 +606,7 @@ class CoachAuthorizationSecurityTests(CoachTransactionTestCase):
         self.assertNotIn("admin@example.com", listed)
         self.assertEqual(listed["coach-a@example.com"]["caseloadCount"], 7)
         self.assertEqual(listed["coach-a@example.com"]["activeLearnerCount"], 5)
+        self.assertEqual(listed["coach-a@example.com"]["name"], 'Directory Coach')
         self.assertTrue(payload["caseloadCountsAvailable"])
 
     def test_coach_directory_is_refused_to_a_coach_and_to_anonymous_callers(self):

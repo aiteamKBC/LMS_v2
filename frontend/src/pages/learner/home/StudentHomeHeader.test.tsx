@@ -51,10 +51,18 @@ describe('student home header', () => {
     render(view());
     fireEvent.click(screen.getByRole('button', { name: 'Ayman Ahmed, account menu' }));
     const menu = within(screen.getByRole('menu', { name: 'Account' }));
-    expect(menu.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['My Profile', 'Settings', 'Sign out']);
+    expect(menu.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['My Profile', 'Switch learning view', 'Settings', 'Sign out']);
     fireEvent.click(menu.getByRole('menuitem', { name: 'My Profile' }));
     expect(screen.getByTestId('destination')).toHaveTextContent('/learner/profile');
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('opens the view chooser without signing out', () => {
+    render(view());
+    fireEvent.click(screen.getByRole('button', { name: 'Ayman Ahmed, account menu' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Switch learning view' }));
+    expect(screen.getByTestId('destination')).toHaveTextContent('/learning-view');
+    expect(logout).not.toHaveBeenCalled();
   });
 
   it('shows pending feedback directly on the Feedback link', () => {
@@ -78,7 +86,7 @@ describe('student home header', () => {
     fireEvent.keyDown(trigger, { key: 'ArrowDown' });
     expect(screen.getByRole('menuitem', { name: 'My Profile' })).toHaveFocus();
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'ArrowDown' });
-    expect(screen.getByRole('menuitem', { name: 'Settings' })).toHaveFocus();
+    expect(screen.getByRole('menuitem', { name: 'Switch learning view' })).toHaveFocus();
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();

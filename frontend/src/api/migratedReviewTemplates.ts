@@ -22,6 +22,7 @@ export interface MigratedTemplate {
   source_metadata: { sourceReviewId?: number; aptemReviewId?: string; programme?: string; copiedFromTemplateId?: number };
   fingerprint: string;
   statistics?: { questions: number; sections: number };
+  generated_sections?: MigratedDefinition['sections'];
 }
 export interface TemplateDetail extends MigratedTemplate { definition: MigratedDefinition }
 export interface TemplateResolution {
@@ -83,4 +84,5 @@ export const resetMigratedOverride = (template: MigratedTemplate) =>
   request<TemplateResolution>('reset/', 'POST', { template_id: template.id, programme_key: template.programme_key,
     review_family: template.review_family, updated_at: template.updated_at });
 export const previewMigratedTemplate = (id: number) => request<TemplatePreview>(`preview/?template_id=${id}`);
-export const previewMigratedDefinition = (definition: MigratedDefinition) => request<TemplatePreview>('preview/', 'POST', { definition });
+export const previewMigratedDefinition = (definition: MigratedDefinition, review_family?: MigratedFamily) =>
+  request<TemplatePreview>('preview/', 'POST', { definition, review_family });

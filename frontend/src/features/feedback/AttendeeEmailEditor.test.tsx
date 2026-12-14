@@ -19,6 +19,11 @@ async function open() {
   const user = userEvent.setup(), ready = vi.fn(), dirty = vi.fn(), busy = vi.fn();
   render(<AttendeeEmailEditor formId={5} disabled={false} onReadyChange={ready} onDirtyChange={dirty} onBusyChange={busy} />);
   await screen.findByRole('textbox', { name: 'Subject' });
+  // The contenteditable fields paint their saved values in effects after mount.
+  await waitFor(() => {
+    expect(screen.getByRole('textbox', { name: 'Subject' })).not.toBeEmptyDOMElement();
+    expect(screen.getByRole('textbox', { name: 'Message' })).not.toBeEmptyDOMElement();
+  });
   return { user, ready, dirty, busy };
 }
 

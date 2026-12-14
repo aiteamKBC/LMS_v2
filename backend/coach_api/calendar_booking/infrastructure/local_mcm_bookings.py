@@ -4,13 +4,18 @@ from collections import defaultdict
 from django.db import connections, router
 
 from learner_api.models import LearnerProfile
+<<<<<<< HEAD:backend/coach_api/calendar_booking/infrastructure/local_mcm_bookings.py
 from coach_api.models import CoachCalendarEvent
+=======
+from learner_api.aptem_review_visibility import confirmed_absent_sql
+from .models import CoachCalendarEvent
+>>>>>>> 0dfd3406ad55ddced22b09809a80ee36cd89a32a:backend/coach_api/local_mcm_bookings.py
 
 
 MONTHLY_TYPES = ("monthly coaching meeting", "monthly coaching", "mcm")
 
 
-def _review_rows(where, params):
+def _review_rows(where, params, *, current_only=False):
     alias = router.db_for_read(LearnerProfile) or "default"
     with connections[alias].cursor() as cursor:
         cursor.execute(
@@ -21,7 +26,10 @@ def _review_rows(where, params):
               JOIN "Learner".learners p ON p.id = r.learner_id
              WHERE LOWER(TRIM(r.review_type)) IN (%s, %s, %s)
                AND NULLIF(TRIM(r.aptem_review_id), '') IS NOT NULL
-               AND """ + where,
+               AND """ + where + (
+                " AND NOT COALESCE(" + confirmed_absent_sql("r") + ", FALSE)"
+                if current_only else ""
+               ),
             [*MONTHLY_TYPES, *params],
         )
         return cursor.fetchall()
@@ -29,7 +37,7 @@ def _review_rows(where, params):
 
 def local_mcm_event_key(learner_id, review_id):
     """Only the exact learner-owned local review can name a shared meeting."""
-    rows = _review_rows("r.id = %s AND r.learner_id = %s", [review_id, learner_id])
+    rows = _review_rows("r.id = %s AND r.learner_id = %s", [review_id, learner_id], current_only=True)
     if len(rows) != 1:
         raise ValueError("This Monthly Coaching Meeting is not available for this learner.")
     return "imported-review:" + rows[0][2].strip()
@@ -48,7 +56,7 @@ def local_mcm_metadata(record):
     return str(review_id), planned.strftime("%Y-%m") if planned else ""
 
 
-def legacy_mcm_calendar_records(owner_email, event_keys, *, lock=False):
+def legacy_mcm_calendar_records(owner_email, event_keys, *, lock=False, owner_emails=None, review_ids=None):
     """Map exact local review IDs in learner booking keys to coach review keys.
 
     A date, name, or email alone never associates a meeting. Both the local
@@ -61,8 +69,19 @@ def legacy_mcm_calendar_records(owner_email, event_keys, *, lock=False):
     query = CoachCalendarEvent.objects.filter(
         event_type="mcr", idempotency_key__startswith="learner-book:mcm:",
     )
+    if review_ids is not None:
+        ids = sorted({int(value) for value in review_ids})
+        if not ids:
+            return {}
+        # A windowed calendar already knows the source reviews it must hydrate.
+        # Keep the month unrestricted for moved appointments and old bookings.
+        query = query.filter(idempotency_key__regex=(
+            r'^learner-book:mcm:[^:]+:[0-9]+:[^:]*:(' + '|'.join(map(str, ids)) + ')$'))
     if owner_email is not None:
         query = query.filter(owner_email__iexact=owner_email)
+    if owner_emails is not None:
+        from django.db.models.functions import Lower, Trim
+        query = query.annotate(owner_key=Lower(Trim('owner_email'))).filter(owner_key__in=sorted(owner_emails))
     if lock:
         query = query.select_for_update()
     candidates = []

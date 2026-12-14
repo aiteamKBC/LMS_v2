@@ -38,19 +38,23 @@ def profile_actual_hours(profile, *, summaries=None):
     return actual if isfinite(actual) and actual >= 0 else None
 
 
-def full_hour_projection_ids(owners):
+def full_hour_projection_ids(owners, *, completion_history=True):
     """Find owners whose accepted hours cannot be summed from stored rows alone.
 
     Local legacy timers live in attempt snapshots. Retakes may replace stored
     credit, and transfers freeze historical facts. All three must use the same
     read-only reconciliation as the learner page, including month allocation.
+    A transfer freezes completion and scores, never current acceptance/time.
+    Totals-only callers can omit that completion history; retakes and timed
+    attempts still require full reconciliation even for a transferred learner.
     """
     from . import canonical_learning as canonical
 
     owners = list(owners)
     if not owners:
         return set()
-    result = {int(owner['id']) for owner in owners if owner.get('progress_transfer_active')}
+    result = {int(owner['id']) for owner in owners
+              if completion_history and owner.get('progress_transfer_active')}
     profile_ids = [int(owner['id']) for owner in owners]
     result.update(int(item['learner_id']) for item in canonical.query('''
         SELECT DISTINCT learner_id FROM "Learner".learner_progress_entries
@@ -60,10 +64,18 @@ def full_hour_projection_ids(owners):
     relation = canonical.query('SELECT to_regclass(%s) AS name', ['"Learner".subject_activity_attempts'])
     if relation and relation[0].get('name'):
         enrolment_ids = [int(owner['enrolment_id']) for owner in owners]
-        timed_enrolments = {int(item['enrolment_id']) for item in canonical.query('''
-            SELECT DISTINCT enrolment_id FROM "Learner".subject_activity_attempts
+        timing_fields = '' if completion_history else """,jsonb_build_object(
+            'version',definition#>'{studyTime,version}',
+            'verifiedSeconds',definition#>'{studyTime,verifiedSeconds}',
+            'selectedSeconds',definition#>'{studyTime,selectedSeconds}',
+            'timeEntrySource',definition#>'{studyTime,timeEntrySource}') AS timing"""
+        attempts = canonical.query('''
+            SELECT DISTINCT enrolment_id''' + timing_fields + ''' FROM "Learner".subject_activity_attempts
             WHERE enrolment_id=ANY(%s) AND submitted_at IS NOT NULL AND completed IS TRUE
-              AND jsonb_typeof(definition->'studyTime')='object' ''', [enrolment_ids])}
+              AND jsonb_typeof(definition->'studyTime')='object' ''', [enrolment_ids])
+        from .subject_timing import measured_seconds
+        timed_enrolments = {int(item['enrolment_id']) for item in attempts
+                            if completion_history or measured_seconds(canonical.decoded(item.get('timing'), {})) is not None}
         result.update(int(owner['id']) for owner in owners
                       if int(owner['enrolment_id']) in timed_enrolments)
     return result
@@ -120,7 +132,10 @@ def pending_hour_records(owners):
         FROM "Learner".learner_progress_entries
         WHERE learner_id=ANY(%s) AND deleted_at IS NULL
           AND ''' + canonical.main_programme_progress_sql('learner_progress_entries') + '''
-          AND (coalesce(source_system,'')<>'' OR actual_basis='staff:module-progress')''', [affected])
+          AND ((coalesce(source_system,'')<>'' AND source_payload->>'original_source_ref'=ANY(%s))
+            OR (actual_basis='staff:module-progress' AND component_ref=ANY(%s)))''',
+        [affected, [f"progress:{record['id']}" for record in pending],
+         sorted({str(record['component_ref']) for record in pending if record.get('component_ref')})])
     assignment_owners = sorted({int(record['learner_id']) for record in pending
                                 if record.get('component_type') == 'assignment'})
     markings = {}
@@ -138,11 +153,17 @@ def pending_hour_records(owners):
             if row.get('component_ref'):
                 key = (int(row['learner_id']), str(row['learner_kind']))
                 markings.setdefault(key, {})[str(row['component_ref'])] = row
+    from collections import defaultdict
+    pending_by_owner, context_by_owner = defaultdict(list), defaultdict(list)
+    for record in pending:
+        pending_by_owner[int(record['learner_id'])].append(record)
+    for record in context:
+        context_by_owner[int(record['learner_id'])].append(record)
     for owner_id in affected:
         owner = owners[owner_id]
-        records = [row for row in pending if int(row['learner_id']) == owner_id]
+        records = list(pending_by_owner[owner_id])
         pending_ids = {row['id'] for row in records}
-        records += [row for row in context if int(row['learner_id']) == owner_id]
+        records += context_by_owner[owner_id]
         decisions = markings.get((owner_id, str(owner.get('learner_type') or '')), {})
         result[owner_id].extend(row for row in project_current(records, decisions) if row['id'] in pending_ids)
     return result

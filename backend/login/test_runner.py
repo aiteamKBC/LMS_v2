@@ -56,11 +56,16 @@ def _ensure_syncdb_schemas(sender, connection, **kwargs):
                 id varchar(255) PRIMARY KEY,
                 name text NOT NULL DEFAULT '',
                 email varchar(320) NOT NULL DEFAULT '',
-                status varchar(32) NOT NULL DEFAULT 'active'
+                status varchar(32) NOT NULL DEFAULT 'active',
+                staff_user_id bigint,
+                staff_uuid uuid,
+                staff_status text,
+                coach_access_enabled boolean NOT NULL DEFAULT false,
+                directory_visible boolean NOT NULL DEFAULT false
             )''')
             if connection.alias == 'default':
                 # Managed Coach tables on the default alias retain protected
-                # FKs to two externally managed identity directories. Their
+                # FKs to externally managed identity directories. Their
                 # complete tables are provisioned on the enrolment alias; only
                 # the referenced primary-key shape belongs in default.
                 # LearnerProfile is unmanaged, but the database-aware Coach
@@ -111,6 +116,13 @@ def _ensure_syncdb_schemas(sender, connection, **kwargs):
                 cursor.execute('''CREATE TABLE IF NOT EXISTS "enrolment"."Created_users" (
                     id bigint PRIMARY KEY
                 )''')
+                # MigratedReviewSignature is managed in disposable tests and
+                # retains a protected FK to the externally managed login
+                # directory. The login DDL command runs after syncdb, so its
+                # canonical account table must exist before syncdb emits that
+                # deferred FK. Keep the disposable fixture aligned with the
+                # current LoginAccount model; apply_login_tables then adds the
+                # remaining login tables and indexes.
                 cursor.execute('''CREATE TABLE IF NOT EXISTS "login"."Login_accounts" (
                     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
                     "Subject_type" text NOT NULL,
@@ -348,12 +360,22 @@ class EnrolmentTestRunner(DiscoverRunner):
                 # exactly which relation is absent.
                 self.log(f"WARNING: {command} failed against the test database: {exc}")
 
+        # The learner suite reads the normalised curriculum catalogue through
+        # unmanaged SQL tables.  Migrations are deliberately disabled for the
+        # disposable runner, so provision the same current authoring shape the
+        # local catalogue harness uses (status-based modules/weeks/components,
+        # not any retired compatibility columns).
         from curriculum_api.catalogue.infrastructure.authoring_schema_runtime import (
             provision_module_authoring_tables,
             reset_ready_flag,
         )
         reset_ready_flag()
         provision_module_authoring_tables()
+
+        # Learner Review calendar reads include learner-specific additions even
+        # when a case does not create one. This unmanaged canonical table is
+        # therefore part of the isolated runner's baseline fixture, just like
+        # the unmanaged enrolment/login tables above.
         from curriculum_api.review_management.infrastructure.instance_schema import (
             _provision_learner_review_additions_table,
         )

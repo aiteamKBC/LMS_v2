@@ -6,6 +6,7 @@ import {
   submitAbsenceReport,
   type LearnerAbsenceReport,
   type MissedAttendanceSession,
+  type AbsenceReportData,
 } from '@/api/absenceReports';
 import { useMyLearner } from '@/hooks/useMyLearner';
 import { Panel } from '@/components/ui/Panel';
@@ -41,6 +42,8 @@ interface EvidencePreview {
 }
 
 export interface AbsenceReportFormProps {
+  /** Optional already-authorized read, reused only for the identical learner and scope. */
+  initialRead?: { kind: 'commercial' | 'apprenticeship'; learnerId: string; scope?: 'meetings'; data: AbsenceReportData };
   scope?: 'meetings';
   /** Opens a lecture report on the recovery choice that launched the form. */
   initialRecoveryMethod?: 'catch-up';
@@ -58,6 +61,7 @@ export interface AbsenceReportFormProps {
 }
 
 export default function AbsenceReportForm({
+  initialRead,
   initialRecoveryMethod,
   preselectMatch = null,
   onSubmitted,
@@ -148,7 +152,9 @@ export default function AbsenceReportForm({
   useEffect(() => {
     let cancelled = false;
     setReportsLoading(true);
-    fetchAbsenceReports(myLearner.kind, myLearner.id, scope)
+    const read = initialRead && initialRead.kind === myLearner.kind && initialRead.learnerId === myLearner.id && initialRead.scope === scope
+      ? Promise.resolve(initialRead.data) : fetchAbsenceReports(myLearner.kind, myLearner.id, scope);
+    read
       .then((data) => {
         if (!cancelled) {
           setReports(data.results);
@@ -158,7 +164,7 @@ export default function AbsenceReportForm({
       .catch((error: unknown) => { if (!cancelled) setRequestError(error instanceof Error ? error.message : 'Could not load reports.'); })
       .finally(() => { if (!cancelled) setReportsLoading(false); });
     return () => { cancelled = true; };
-  }, [myLearner.kind, myLearner.id, scope, preselectMatch?.id]);
+  }, [myLearner.kind, myLearner.id, scope, preselectMatch?.id, initialRead]);
 
   // Preselect the missed session a caller opened this form for (e.g. from a
   // row in the attendance history) once the real session list has loaded.

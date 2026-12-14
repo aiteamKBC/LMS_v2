@@ -7,6 +7,8 @@ def stamp_week_session_dates(
     format_date, module_live_session_clock, module_session_clock, parse_int,
     study_windows=(),
 ):
+    from curriculum_api.component_schedule import component_schedule_slot, scheduled_live_components
+    scheduled_by_week = scheduled_live_components(weeks)
     session_start_time, _session_end_time, session_duration = module_session_clock(module, group_row)
     for week_index, week in enumerate(weeks):
         if week_index < len(study_windows):
@@ -54,7 +56,7 @@ def stamp_week_session_dates(
                 # does not deliver again that week, so there is no planned date
                 # to give it and the `continue` below leaves it on whatever its
                 # author stored -- which may be nothing at all.
-                planned = slots[offset] if offset < len(slots) else {}
+                planned = component_schedule_slot(settings, week_index, offset, weeks, slots_by_week)
                 # A component that already names a session number is matched to
                 # THAT session rather than to its position in the week, so a
                 # booked session keeps hold of its own plan entry when the weeks
@@ -98,7 +100,9 @@ def stamp_week_session_dates(
                 if planned_rescheduled:
                     planned_settings['sessionRescheduled'] = True
                 component['settings'] = planned_settings
-            first_main = next((component for component in live_components
+        heading_components = scheduled_by_week.get(clean_str(week.get('id')) or week_index) or []
+        if heading_components:
+            first_main = next((component for component in heading_components
                                if not clean_str((component.get('settings') or {}).get('extraTeamsMeetingUrl'))
                                and clean_str((component.get('settings') or {}).get('teamsMeetingScope')).lower() != 'additional'), None)
             first_settings = (first_main or {}).get('settings')

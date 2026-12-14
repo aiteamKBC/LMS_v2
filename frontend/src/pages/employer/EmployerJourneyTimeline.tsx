@@ -132,7 +132,7 @@ function LearnerPin({ pin, learner, left, top, fieldWidth }: {
         <div><dt>Activities</dt><dd>{facts ? `${facts.activities.completed} / ${facts.activities.total}` : 'Unavailable'}</dd></div>
         <div><dt>OTJ hours</dt><dd>{validHours(hours?.actual) || validHours(hours?.planned)
           ? `${validHours(hours?.actual) ? number(hours.actual) : '—'} / ${validHours(hours?.planned) ? number(hours.planned) : '—'}` : 'Unavailable'}</dd></div>
-        <div><dt>Activity progress</dt><dd>{percent(pin.percent)}</dd></div>
+        <div><dt>Activities completed</dt><dd>{facts ? facts.activities.completed : 'Unavailable'}</dd></div>
         <div><dt>Module status</dt><dd>{hoursProgress.status}</dd></div>
         <div><dt>Attendance</dt><dd>{facts?.attendance ? `${facts.attendance.attended} / ${facts.attendance.total}` : 'Unavailable'}</dd></div>
         <div><dt>KSBs</dt><dd>{facts?.ksb ? `${facts.ksb.completed} / ${facts.ksb.total}` : 'Unavailable'}</dd></div>
@@ -390,11 +390,6 @@ export function EmployerJourneyTimeline({ employerId, learners, filtered, record
               </div>
               <div className={styles.activityCard}>
                 <span className={styles.activityStatus}>{activityState === 'complete' ? <Check size={15} aria-hidden="true" /> : <Circle size={13} aria-hidden="true" />}{activityLabel}</span>
-                <div className={styles.activityValue}><strong>{percent(average)}</strong>{' '}<span>Activity average</span></div>
-                {average != null && <div className={styles.progressBar} role="progressbar" aria-label={`${module.title} activity average`}
-                  aria-valuemin={0} aria-valuemax={100} aria-valuenow={average}>
-                  <span style={{ width: `${average}%` }} />
-                </div>}
                 {known.length !== module.entries.length && <p className={styles.coverage}>{known.length} / {module.entries.length} learners with activity data</p>}
               </div>
               </div>

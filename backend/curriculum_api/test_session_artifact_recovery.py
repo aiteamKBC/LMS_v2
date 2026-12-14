@@ -35,13 +35,13 @@ class ArtifactOccurrenceRecoveryTests(CurriculumTeamsRequestTestCase):
         self.window = {'createdDateTime': '2026-11-27T08:25:21Z', 'endDateTime': '2026-11-27T10:55:05Z',
                        'callId': 'call-recovery', 'contentCorrelationId': 'content-recovery'}
 
-    def discover(self):
+    def discover(self, *, transcript_id='transcript-recovery'):
         def graph(method, path, **kwargs):
             self.assertEqual(method, 'GET')
             if path.endswith('/recordings'):
                 return {'value': [{**self.window, 'id': 'recording-recovery'}]}
             if path.endswith('/transcripts'):
-                return {'value': [{**self.window, 'id': 'transcript-recovery'}]}
+                return {'value': [{**self.window, 'id': transcript_id}]}
             if path.endswith('/attendanceReports'):
                 return {'value': []}
             if path.endswith('/onlineMeetings/meeting-recovery'):
@@ -100,3 +100,48 @@ class ArtifactOccurrenceRecoveryTests(CurriculumTeamsRequestTestCase):
         with connection.cursor() as cursor:
             cursor.execute('DELETE FROM curriculum.session_result_archive WHERE artifact_id=%s AND container=%s',
                            [artifact_id, 'synthetic-private'])
+
+    def test_changed_graph_id_does_not_restore_a_retired_copy_in_an_earlier_week(self):
+        self.window.update(createdDateTime='2026-12-04T08:55:00Z', endDateTime='2026-12-04T10:55:00Z')
+        for occurrence in (self.current, self.future):
+            views.upsert_live_session_artifact(occurrence, 'transcript', {**self.window, 'id': 'old-transcript'})
+        views.remove_artifact_from_wrong_occurrences([self.current, self.future], self.future,
+                                                     'transcript', {'id': 'old-transcript'})
+        rows = self.discover(transcript_id='new-transcript')
+        from .session_media_policy import active_artifacts
+        transcripts = [row for row in active_artifacts(rows) if row['artifact_type'] == 'transcript']
+        self.assertEqual(len(transcripts), 1)
+        self.assertEqual(transcripts[0]['occurrence_id'], self.future['id'])
+        self.assertEqual(transcripts[0]['graph_artifact_id'], 'new-transcript')
+
+    def test_archived_duplicate_in_another_week_does_not_break_discovery_or_erase_evidence(self):
+        for occurrence in (self.current, self.future):
+            views.upsert_live_session_artifact(occurrence, 'transcript', {**self.window, 'id': 'transcript-recovery'})
+        before = views.authoring_fetch_all(views.LIVE_SESSION_ARTIFACTS_TABLE,
+                                          'artifact_type=%s', ['transcript'])
+        self.assertEqual(len(before), 2)
+        for row in before:
+            with connection.cursor() as cursor:
+                cursor.execute('''INSERT INTO curriculum.session_result_archive
+                    (artifact_id,occurrence_id,container,blob_name,status,transcript_text)
+                    VALUES (%s,%s,'synthetic-private',%s,'ready','Synthetic original transcript')''',
+                               [row['id'], row['occurrence_id'], row['id'] + '.vtt'])
+            self.addCleanup(self.clear_archive, row['id'])
+        rows = self.discover()
+        from .session_media_policy import active_artifacts, retained_occurrence_copy
+        current = [row for row in active_artifacts(rows) if row['artifact_type'] == 'transcript']
+        retained = [row for row in rows if retained_occurrence_copy(row)]
+        self.assertEqual(len(current), 1)
+        self.assertEqual(current[0]['occurrence_id'], self.current['id'])
+        self.assertEqual(len(retained), 1)
+        self.assertEqual(retained[0]['occurrence_id'], self.future['id'])
+        marker = views.parse_json_value(retained[0]['metadata'], {})['lmsRetainedDuplicate']
+        self.assertEqual(marker['targetOccurrenceId'], self.current['id'])
+        self.assertEqual(retained[0]['artifact_type'], 'transcript')
+        self.assertEqual({row['id'] for row in self.discover()}, {row['id'] for row in rows})
+        with connection.cursor() as cursor:
+            cursor.execute('''SELECT artifact_id,occurrence_id,blob_name,transcript_text
+                FROM curriculum.session_result_archive WHERE artifact_id=ANY(%s)''',
+                           [[row['id'] for row in before]])
+            self.assertEqual(set(cursor.fetchall()), {(row['id'], row['occurrence_id'],
+                row['id'] + '.vtt', 'Synthetic original transcript') for row in before})

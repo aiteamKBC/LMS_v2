@@ -1,17 +1,16 @@
-"""Small, read-only projections of the existing coach-owned Dashboard snapshot.
-
-PostgreSQL projects JSON in the database, before it crosses the connection.
-Warm section reads never rebuild the caseload or call Graph.
+"""Small, read-only projections of current coach-owned domain facts.
 """
 
 from __future__ import annotations
 
 from functools import cmp_to_key
 from math import ceil, floor
+import json
 import re
 
 from django.db import connections
 from django.db.models import Func, JSONField
+from django.db.models.expressions import RawSQL
 from django.utils import timezone
 
 from .service import CoachDashboardService
@@ -140,43 +139,11 @@ class DashboardSectionProjection(Func):
         return "jsonb_build_object(" + ", ".join(pairs) + ")", params
 
 
-def load_section(owner_email: str, section: str) -> dict | None:
-    """Read the latest persisted projection without a synchronous cold rebuild."""
-    from coach_api.read_model import MODEL_KEY, SCOPE_TYPE
-    from read_models.models import ReadModel
-
-    queryset = ReadModel.objects.filter(
-        model_key=MODEL_KEY,
-        scope_type=SCOPE_TYPE,
-        scope_id=owner_email,
-        schema_version=CoachDashboardService.SCHEMA_VERSION,
-        status=ReadModel.STATUS_READY,
-    ).order_by("-refreshed_at")
-    if connections[queryset.db].vendor == "postgresql":
-        snapshot = queryset.annotate(
-            section_payload=DashboardSectionProjection("payload", section),
-        ).values("section_payload", "schema_version", "refreshed_at", "expires_at").first()
-        if snapshot is None:
-            return None
-        payload = snapshot["section_payload"]
-        version, refreshed_at, expires_at = snapshot["schema_version"], snapshot["refreshed_at"], snapshot["expires_at"]
-    else:
-        snapshot = queryset.only("payload", "schema_version", "refreshed_at", "expires_at").first()
-        if snapshot is None:
-            return None
-        payload = project_section(snapshot.payload, section)
-        version, refreshed_at, expires_at = snapshot.schema_version, snapshot.refreshed_at, snapshot.expires_at
-    from coach_api.dashboard_refresh import read_model_metadata
-    payload["readModel"] = read_model_metadata(
-        version=version,
-        refreshed_at=refreshed_at,
-        expires_at=expires_at,
-    )
-    if section != "meetings":
-        payload = CoachDashboardService(owner_email).normalize_start_dates(payload, refresh_otjh=True)
-        with dashboard_stage("otjh_enrichment"):
-            normalize_otjh_contract(payload)
-    if section == "learners":
+def load_section(owner_email: str, section: str) -> dict:
+    """Project a scoped current-table read, independent of retired snapshots."""
+    from .current import build_current
+    payload = project_section(build_current(owner_email, section=section), section)
+    if section == 'learners':
         _overlay_latest_activity(payload)
     return payload
 

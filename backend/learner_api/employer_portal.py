@@ -775,6 +775,7 @@ def employer_dashboard_metrics(request, employer_id):
     from .journal_sources import learner_journal_reads
     from .overview_week import HOME_SOURCE_FIELDS
     from .training_plan_dashboard import plan_planned_hours
+    from .required_attendance import RequiredAttendanceUnavailable, read_required_attendance
 
     try:
         fields = ('id', 'email', 'aptem_id',
@@ -913,13 +914,18 @@ def employer_dashboard_metrics(request, employer_id):
                         if home_otjh is not None:
                             otjh = {key: home_otjh.get(key) for key in ('actual', 'planned', 'percent')}
                 if section == 'all':
-                    attendance = _overview_part('attendance', learner)['attendance']
+                    attendance_part = read_required_attendance(_overview_part, 'attendance', learner)
+                    if attendance_part.get('attendanceUnavailable'):
+                        raise RequiredAttendanceUnavailable()
+                    attendance = attendance_part['attendance']
             rows[str(learner_id)] = {
                 "programme": {key: programme.get(key) for key in ("completed", "total", "percent", "status")} if programme else None,
                 "otjh": otjh,
                 "attendance": attendance,
                 "risk": _dashboard_otjh_risk(owner['otjh_status']) if owner is not None else 'unavailable',
             }
+    except RequiredAttendanceUnavailable as error:
+        return _error(str(error), error.status)
     except (DatabaseError, ServiceError):
         logger.exception("employer_dashboard_metrics: metrics unavailable for employer %s", employer.pk)
         return _error("Could not load learner progress. Please try again.", 503)

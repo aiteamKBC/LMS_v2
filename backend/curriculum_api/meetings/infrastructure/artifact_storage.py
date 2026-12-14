@@ -104,6 +104,7 @@ def upsert_live_session_artifact(
         metadata.pop('lmsHiddenFromLearners', None)
         metadata.pop('lmsTranscriptTimeline', None)
         metadata.pop('lmsBunnyRecording', None)
+        metadata.pop('lmsRetainedDuplicate', None)
         same_recording = None if existing else _same_artifact_under_new_graph_id(cursor, lock, payload)
         if same_recording:
             # Teams re-issued the id of an artifact already saved (same call and
@@ -176,10 +177,10 @@ def _same_artifact_under_new_graph_id(
 
 
 def remove_artifact_from_wrong_occurrences(
-    occurrences, target_occurrence, artifact_type, artifact, *, LIVE_SESSION_ARTIFACTS_TABLE, authoring_delete,
-    authoring_fetch_all, clean_str,
+    occurrences, target_occurrence, artifact_type, artifact, *, LIVE_SESSION_ARTIFACTS_TABLE, update_authoring_rows,
+    authoring_fetch_all, clean_str, parse_json_value, json_db_value,
 ):
-    """Remove an earlier date-heuristic copy when launch tracking remaps an artifact."""
+    """Retire a wrong-week projection without deleting an archived evidence ID."""
     graph_id = clean_str(artifact.get('id'))
     target_id = clean_str(target_occurrence.get('id'))
     occurrence_ids = {clean_str(row.get('id')) for row in occurrences}
@@ -193,7 +194,11 @@ def remove_artifact_from_wrong_occurrences(
     for row in matches:
         occurrence_id = clean_str(row.get('occurrence_id'))
         if occurrence_id in occurrence_ids and occurrence_id != target_id:
-            authoring_delete(LIVE_SESSION_ARTIFACTS_TABLE, 'id = %s', [row['id']])
+            metadata = parse_json_value(row.get('metadata'), {})
+            marker = {'version': 1, 'targetOccurrenceId': target_id}
+            if metadata.get('lmsRetainedDuplicate') != marker:
+                update_authoring_rows(LIVE_SESSION_ARTIFACTS_TABLE, 'id = %s', [row['id']],
+                                      {'metadata': json_db_value({**metadata, 'lmsRetainedDuplicate': marker})})
 
 
 def stored_leftover_slots(

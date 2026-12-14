@@ -254,7 +254,7 @@ def read_overview(source, kind, owner, profile, request, *, employer_performance
         historical_hours[row['groupId']].append(row['hours'])
     assignments = learning_metrics = None
     if employer_performance:
-        from .employer_performance import module_assignments, module_learning_metrics
+        from .employer_performance import module_assignments, module_learning_metrics, session_planned_hours
         assignments = module_assignments(source, kind, displayed, components=native.get('components', []))
         learning_metrics = module_learning_metrics(source, kind, owner, displayed)
     chart_modules = []
@@ -270,6 +270,7 @@ def read_overview(source, kind, owner, profile, request, *, employer_performance
             'ksb': {key: entry['ksb'][key] for key in ('completed', 'total')} if entry else None})
         if assignments is not None:
             chart_modules[-1]['assignments'] = assignments[module['id']]
+            chart_modules[-1]['employerSessionPlannedHours'] = session_planned_hours(module['detail'])
             module_metrics = learning_metrics[module['id']]
             chart_modules[-1].update(module_metrics)
             activity_progress = module_metrics.get('activityProgress')

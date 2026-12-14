@@ -39,6 +39,9 @@ class Manager:
     def only(self, *fields):
         return self
 
+    def defer(self, *fields):
+        return self
+
     def get(self, **kwargs):
         if self.failure is not None:
             raise self.failure

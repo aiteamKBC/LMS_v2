@@ -30,7 +30,7 @@ class CoachOutlookAvailabilityTests(SimpleTestCase):
     def test_busy_and_tentative_overlap_is_rejected_without_private_details(self):
         for show_as in ("busy", "tentative", "oof", "unknown"):
             with self.subTest(show_as=show_as), patch.object(views, "microsoft_graph_request", return_value={"value": [self.event(showAs=show_as)]}):
-                with self.assertRaisesRegex(views.LearnerCalendarConflict, "Your coach is busy") as caught:
+                with self.assertRaisesRegex(views.LearnerCalendarConflict, "The coach is busy") as caught:
                     self.check()
                 self.assertNotIn("other-uid", str(caught.exception))
 

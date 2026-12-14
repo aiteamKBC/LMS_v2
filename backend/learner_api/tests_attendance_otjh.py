@@ -16,6 +16,9 @@ class AttendanceOtjhTests(SimpleTestCase):
     signature = fixtures.MonthlyLogAttendanceTests.signature
 
     def read(self, sql, params):
+        # SQLite fixtures retain the capture; PostgreSQL's projection is checked
+        # separately with synthetic JSON inputs on the verified read-only target.
+        sql = sql.replace(policy.SIGNED_ATTENDANCE_CAPTURE_SQL, 's.signature_data')
         if 'jsonb_build_object' in sql:
             return fixtures.MonthlyLogAttendanceTests.read(self, sql, params)
         self.assertTrue(sql.lstrip().upper().startswith('SELECT'))
@@ -54,8 +57,10 @@ class AttendanceOtjhTests(SimpleTestCase):
         self.assertEqual(rows[0]['actual_hours'], 2.5)
         self.assertEqual(monthly_logs.additional_attendance(self.learner, rows), [])
         from .dashboard_tabs import monthly_hours
-        dashboard = monthly_hours(self.owner, records, {'2026-10': 10},
-            current_month='2026-11', attendance=rows)
+        with patch('learner_api.monthly_actuals.monthly_snapshot', return_value=None) as snapshot:
+            dashboard = monthly_hours(self.owner, records, {'2026-10': 10},
+                current_month='2026-11', attendance=rows)
+        snapshot.assert_called_once_with(self.owner, targets={'2026-10': 10})
         self.assertEqual(dashboard['training_plan_totals']['accepted_hours'], 2.5)
         self.assertEqual(dashboard['months'][0]['actual_hours'], 2.5)
         self.assertEqual(list(self.db.iterdump()), before)
@@ -218,6 +223,23 @@ class AttendanceOtjhTests(SimpleTestCase):
         self.assertEqual([self.hours(policy.projection([], facts[ident])) for ident in (70, 80)], [2.5, 2.5])
         self.assertEqual(policy.projection([], facts[70])[0]['id'], 'attendance:O1')
         self.assertEqual(policy.projection([], facts[80])[0]['id'], 'attendance:O2')
+
+    def test_shared_occurrence_reuses_component_links_without_sharing_learner_allocations(self):
+        self.lecture()
+        self.db.execute('''INSERT INTO curriculum.live_session_learner_attendance
+            SELECT occurrence_id,live_session_id,module_catalogue_id,80,attendance_status,attended_seconds
+            FROM curriculum.live_session_learner_attendance WHERE learner_profile_id=70''')
+        self.allocation(owner=70, settings={'teamsOccurrenceId': 'O1'}, seconds=100)
+        self.allocation(owner=80, settings={'teamsOccurrenceId': 'O1'}, seconds=200)
+        owners = [self.owner, {'id': 80, 'enrolment_id': 8, 'learner_type': 'commercial'}]
+        with patch.object(policy, 'represented', wraps=policy.represented) as match:
+            facts = policy.read_bulk(owners, self.read, now=self.now)
+        component_matches = [call for call in match.call_args_list
+            if set(call.args[1][0]) == {'settings_json', 'module_ref'}]
+        self.assertEqual(len(component_matches), 2)
+        self.assertEqual([record['learner_id'] for record in facts[70]['lectures'][0]['records']], [70])
+        self.assertEqual([record['learner_id'] for record in facts[80]['lectures'][0]['records']], [80])
+        self.assertEqual([self.hours(policy.projection([], facts[ident])) for ident in (70, 80)], [2.5, 2.5])
 
     def test_batched_union_types_every_nullable_lecture_column_for_postgresql(self):
         self.lecture()

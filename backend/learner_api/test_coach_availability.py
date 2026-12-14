@@ -97,7 +97,7 @@ class CoachAvailabilityAccessTests(SimpleTestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(json.loads(response.content)['times'], ['10:00'])
             slots.assert_called_once_with('coach@example.com', date(2026, 9, 22), -60, duration=60, uk_working_hours=False,
-                review_hours=False, exclude_event_key='', review_self_record=None)
+                review_hours=False, exclude_event_key='', review_self_record=None, minimum_start=None)
             slots.reset_mock()
             path = '/learner_api/calendar/commercial/102/coach-availability/'
             route = resolve(path)
@@ -182,7 +182,7 @@ class FirstSessionCollegeDayTests(SimpleTestCase):
         # told nobody is assigned at all.
         self.call(dict(self.BASE, collegeDay='1'))
         self.last_free.assert_called_once_with('owner@example.com', date(2026, 9, 22), -60, duration=60, uk_working_hours=False,
-                review_hours=False, exclude_event_key='', review_self_record=None)
+                review_hours=False, exclude_event_key='', review_self_record=None, minimum_start=None)
 
     def test_a_learner_with_no_case_owner_is_told_who_to_ask(self):
         body = self.call(dict(self.BASE, collegeDay='1'), owner=('', ''), expect_status=400)

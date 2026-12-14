@@ -1,5 +1,6 @@
 import type { LearnerCalendarEvent, LearnerReviewDefinition } from '@/api/learnerCalendar';
 import type { MeetingAttendance } from '@/api/meetingAttendance';
+import { reviewDisplayTitle } from '@/lib/reviewDisplay';
 import { featuredSession, meetingJoinUrl, meetingStatus } from '../reviews/featuredSession';
 import { reviewAttendanceResult } from '@/lib/reviewAttendance';
 
@@ -11,6 +12,7 @@ export interface ReviewPresentation {
   status: string;
   date: string | null;
   booked: boolean;
+  sourceScheduled: boolean;
   isToday: boolean;
   past: boolean;
   needsAttention: boolean;
@@ -33,6 +35,14 @@ const importedStatusLabels: Readonly<Record<string, string>> = {
 };
 
 export const isAptemReview = (session: LearnerCalendarEvent) => session.reviewSource === 'aptem' || Boolean(session.importedReview);
+export const isAptemProgressReview = (session: LearnerCalendarEvent) => Boolean(session.importedReview
+  && ['progress review', 'progress review (+ skills radar)'].includes(session.importedReview.type.trim().toLowerCase()));
+
+/** The original Aptem plan stays separate from its later scheduled appointment. */
+export function reviewTargetDate(session: LearnerCalendarEvent): string | null {
+  if (isAptemProgressReview(session)) return session.importedReview?.targetDate || null;
+  return session.targetDate || null;
+}
 
 /** Display state only. Keep the original event for all existing action handlers. */
 export function presentReview(session: LearnerCalendarEvent, attendance: MeetingAttendance | undefined, today: string, definition?: LearnerReviewDefinition | null, viewerRole: 'participant' | 'employer' = 'participant'): ReviewPresentation {
@@ -47,13 +57,15 @@ export function presentReview(session: LearnerCalendarEvent, attendance: Meeting
   const status = effectiveStatus || (cancelled ? 'cancelled' : ['awaiting-signature', 'completed'].includes(submittedStatus || '') ? submittedStatus!
     : ['awaiting-signature', 'completed'].includes(storedStatus) ? storedStatus : bookingStatus);
   const scheduledDate = attendance ? attendance.date : session.scheduledDate;
-  const date = scheduledDate || session.targetDate || session.date || null;
   // Aptem's planned date is not a local appointment. A durable key distinguishes
   // rescheduling from a first booking; completed source history stays read-only.
   const imported = session.importedReview;
   const importedStatus = imported?.status.trim().toLowerCase().replace(/[ _]+/g, '-');
-  const importedProgressReview = imported && ['progress review', 'progress review (+ skills radar)'].includes(imported.type.trim().toLowerCase());
+  const importedProgressReview = isAptemProgressReview(session);
   const hasLocalBooking = Boolean(session.calendarEventKey || attendance?.calendarEventKey);
+  const sourceScheduled = Boolean(imported && !hasLocalBooking && !imported.completedDate
+    && status === 'scheduled' && importedStatus === 'scheduled');
+  const date = (sourceScheduled ? imported?.plannedDate : null) || scheduledDate || session.targetDate || session.date || null;
   const canBookImported = importedProgressReview && !hasLocalBooking && !imported.completedDate
     && !attendance?.attendanceConfirmed && ['not-scheduled', 'scheduled'].includes(storedStatus)
     && ![status, storedStatus, bookingStatus, submittedStatus, importedStatus, session.sourceStatus]
@@ -66,7 +78,7 @@ export function presentReview(session: LearnerCalendarEvent, attendance: Meeting
     && !['not-scheduled', 'planned', 'failed', 'unknown'].includes(bookingStatus);
   const isToday = booked && scheduledDate === today;
   const joinUrl = booked ? meetingJoinUrl({ ...session, meetingLink: attendance ? attendance.meetingLink : session.meetingLink }) : null;
-  const base = { session, attendance, status, date, booked, isToday, joinUrl,
+  const base = { session, attendance, status, date, booked, sourceScheduled, isToday, joinUrl,
     // A coach-booked PSP can be joined here; learner booking remains limited to PR.
     canReschedule: booked && (!imported || Boolean(importedProgressReview)) && status === 'scheduled' && !attendance?.attendanceConfirmed
       && ![storedStatus, submittedStatus, session.bookingStatus, importedStatus].includes('in-progress') };
@@ -91,7 +103,9 @@ export function presentReview(session: LearnerCalendarEvent, attendance: Meeting
     if (booked) return result(isToday ? 'Today' : status === 'in-progress' ? 'In progress' : 'Scheduled', 'Review the learner’s progress and agreed next steps.', isToday && joinUrl ? 'join' : 'view', Boolean(date && date < today));
     return result(['not-scheduled', 'planned'].includes(status) ? 'Not scheduled' : 'In preparation', 'The coach is preparing this review. You can read the available details and answer any employer questions.', 'view');
   }
-  if (canBookImported) return result('Not scheduled', 'Choose a date and time with your coach. The target date is not a confirmed appointment.', 'schedule', false, Boolean(date && date < today));
+  if (canBookImported) return result(sourceScheduled ? 'Scheduled' : 'Not scheduled', sourceScheduled
+    ? 'Your review is scheduled in Aptem. Book here only if you need an LMS meeting.'
+    : 'Choose a date and time with your coach. The target date is not a confirmed appointment.', 'schedule', false, Boolean(date && date < today));
   if (session.importedReview && !booked) return result(importedStatusLabels[status] || 'Review record', 'You can read this saved review and its attachments.', 'view', !importedPending);
   if (['awaiting-signature', 'completed'].includes(status)) {
     // Match the existing detail form's signature eligibility. A calendar status
@@ -125,24 +139,33 @@ export function presentReview(session: LearnerCalendarEvent, attendance: Meeting
 }
 
 /**
- * Programme order is the planned date each review carries from its source, which
- * is also the date every row displays and the order the source numbers the plan in
- * (coach_api/review_sources.py number_imported_events). The reader upstream orders
- * by `date` instead, and an imported review's `date` is its completed date once it
- * has been completed, so a review completed away from its plan sorted into a
- * position its own displayed date contradicted. Monthly coaching already orders its
- * timeline this way, and featuredSession already picks the next review by planned
- * date; this keeps the reviews list, its timeline and its filters on that same key.
+ * Programme order follows the original Aptem target when it is available.
+ * A scheduled appointment can move without changing the review's place in the
+ * plan; the source appointment still determines the next meeting to attend.
  */
-function byPlannedDate(a: ReviewPresentation, b: ReviewPresentation) {
-  const first = a.session.targetDate || '9999-12-31';
-  const second = b.session.targetDate || '9999-12-31';
+function comparePlannedDate(a: LearnerCalendarEvent, b: LearnerCalendarEvent) {
+  const first = reviewTargetDate(a) || a.date || '9999-12-31';
+  const second = reviewTargetDate(b) || b.date || '9999-12-31';
   // Reviews that share a planned date and an occurrence keep the order the reader
   // gave them, which already ends in a stable event-key comparison. An id is an
   // opaque booking key, so ranking a tie by it would order the programme on
   // something the learner cannot see.
   return first.localeCompare(second)
-    || (a.session.occurrenceNumber ?? a.session.sequence) - (b.session.occurrenceNumber ?? b.session.sequence);
+    || (a.occurrenceNumber ?? a.sequence) - (b.occurrenceNumber ?? b.sequence);
+}
+
+function byPlannedDate(a: ReviewPresentation, b: ReviewPresentation) {
+  return comparePlannedDate(a.session, b.session);
+}
+
+/** Match the visible Progress Review timeline without changing source booking identities. */
+export function progressReviewDisplayOrder(sessions: readonly LearnerCalendarEvent[]): ReadonlyMap<string, number> {
+  return new Map([...sessions].sort(comparePlannedDate).map((session, index) => [session.id, index + 1]));
+}
+
+export function progressReviewTitle(review?: LearnerCalendarEvent | null, order?: ReadonlyMap<string, number>): string {
+  const visibleNumber = review && (review.reviewSource === 'aptem' || review.importedReview) ? order?.get(review.id) : undefined;
+  return reviewDisplayTitle(visibleNumber ? { ...review, occurrenceNumber: visibleNumber } : review, 'Progress Review');
 }
 
 export function reviewOverview(sessions: readonly LearnerCalendarEvent[], attendance: readonly MeetingAttendance[], today: string, definitions: ReviewDefinitions = {}, viewerRole: 'participant' | 'employer' = 'participant') {
@@ -153,7 +176,7 @@ export function reviewOverview(sessions: readonly LearnerCalendarEvent[], attend
   // Reuse the existing featured-meeting ordering; never alter the programme
   // dates, persisted statuses, booking rules or the input event objects.
   const featured = featuredSession(all.filter(item => !item.past)
-    .map(item => ({ ...item.session, status: item.status, scheduledDate: item.booked ? item.date : null,
+    .map(item => ({ ...item.session, status: item.status, scheduledDate: item.booked || item.sourceScheduled ? item.date : null,
       scheduledTime: item.attendance?.startTime ?? item.session.scheduledTime })), today);
   const attention = all.filter(item => item.needsAttention);
   const nextActionableReview = all.find(item => item.session.id === featured?.id) || attention[0] || null;

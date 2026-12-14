@@ -1,11 +1,4 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
-
-function render(ui: Parameters<typeof testingRender>[0]) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return testingRender(ui, { wrapper: ({ children }) => <QueryClientProvider client={client}><MemoryRouter>{children}</MemoryRouter></QueryClientProvider> });
-}
-
 import { act, cleanup, fireEvent, render as testingRender, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
@@ -24,7 +17,7 @@ vi.mock('@/api/reviewInstances', async original => ({
   ...await original<typeof import('@/api/reviewInstances')>(),
   fetchReviewInstanceForm: vi.fn(), fetchMigratedReviewIntelligence: vi.fn(), saveReviewInstanceAnswers: vi.fn(),
   generateReviewMeetingSummary: vi.fn(), submitMigratedReview: vi.fn(),
-  uploadMigratedSummaryTranscript: vi.fn(), initializeMigratedReview: vi.fn(),
+  uploadMigratedSummaryTranscript: vi.fn(), generateMigratedTeamsSummary: vi.fn(), initializeMigratedReview: vi.fn(),
   startMigratedReview: vi.fn(),
 }));
 afterEach(cleanup);
@@ -306,6 +299,7 @@ describe('bound migrated review answers', () => {
     vi.mocked(api.fetchMigratedReviewIntelligence).mockImplementation(async (_id, _signal, options) =>
       options?.refresh ? generated : result());
     vi.mocked(api.uploadMigratedSummaryTranscript).mockResolvedValue(generated);
+    vi.mocked(api.generateMigratedTeamsSummary).mockResolvedValue(generated);
     mount();
     const recap = await screen.findByRole('textbox', { name: 'Discussion record' });
     const other = screen.getByDisplayValue('Existing other answer');
@@ -316,12 +310,17 @@ describe('bound migrated review answers', () => {
 
     if (source === 'teams') {
       fireEvent.click(screen.getByRole('button', { name: 'Generate from Teams' }));
+      if (reviewTypeCode === 'aptem_progress_review') {
+        await waitFor(() => expect(api.generateMigratedTeamsSummary).toHaveBeenCalledWith(id, 'v1', undefined,
+          { recap: 'Unsaved coach summary', other: 'Unsaved other answer' }));
+      } else {
       await waitFor(() => expect(api.fetchMigratedReviewIntelligence).toHaveBeenCalledWith(id, undefined,
-        expect.objectContaining({ refresh: true, generateSummary: true, reviewAnswers: expect.any(Object) })));
+        expect.objectContaining({ refresh: true, generateSummary: true, reviewAnswers: { recap: 'Unsaved coach summary', other: 'Unsaved other answer' } })));
+      }
     } else {
       const file = new File(['Synthetic transcript'], 'meeting.txt', { type: 'text/plain' });
       fireEvent.change(screen.getByLabelText('Select migrated review transcript'), { target: { files: [file] } });
-      await waitFor(() => expect(api.uploadMigratedSummaryTranscript).toHaveBeenCalledWith(id, file, expect.any(Object)));
+      await waitFor(() => expect(api.uploadMigratedSummaryTranscript).toHaveBeenCalledWith(id, file, { recap: 'Unsaved coach summary', other: 'Unsaved other answer' }));
     }
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save draft' })).toBeEnabled());
     expect(recap).toHaveValue('Unsaved coach summary');
@@ -695,3 +694,8 @@ describe('summary request ownership', () => {
     expect(screen.queryByText(/No transcript was found/)).not.toBeInTheDocument();
   });
 });
+
+function render(ui: Parameters<typeof testingRender>[0]) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return testingRender(ui, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+}

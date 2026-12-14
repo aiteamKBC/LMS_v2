@@ -31,7 +31,9 @@ class CoachErrorSecurityTests(SimpleTestCase):
         request.coach_email = "coach@example.com"
         request.request_id = "request-safe-123"
 
-        response = unwrap(coach_timetable)(request)
+        # This case targets the timetable read failure, not catch-up writes.
+        with patch('learner_api.catchup_outcomes.sync_catchup_outcomes'):
+            response = unwrap(coach_timetable)(request)
         payload = json.loads(response.content)
 
         self.assertEqual(response.status_code, 503)

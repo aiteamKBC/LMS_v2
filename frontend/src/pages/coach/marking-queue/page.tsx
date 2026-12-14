@@ -1,14 +1,14 @@
-import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { useCoachIdentity } from '@/hooks/useCoachIdentity';
 import { roleNavMap } from '@/mocks/navigation';
 import { Pagination } from '@/components/ui/Pagination';
-import { COACH_MARKING_KIND } from '@/features/coach/marking/api/markingApi';
+import { markingKind } from '@/lib/markingKind';
 import styles from './markingQueue.module.css';
 import { useMarkingQueue } from '@/features/coach/marking/hooks/useMarkingQueue';
 import { markingActivityLabel, markingStatusLabel, markingSubmissionPreview } from '@/features/coach/marking/selectors/markingSelectors';
-import type { MarkingQueueFilter } from '@/features/coach/marking/types/marking.types';
+import type { MarkingQueueFilter, MarkingQueueKind } from '@/features/coach/marking/types/marking.types';
+import { markingSelection } from '@/features/coach/marking/markingSelection';
 
 const coachNav = roleNavMap.coach;
 const FILTERS: Array<{ value: MarkingQueueFilter; label: string }> = [
@@ -20,16 +20,21 @@ const FILTERS: Array<{ value: MarkingQueueFilter; label: string }> = [
 ];
 
 export default function CoachMarkingQueue() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const personal = searchParams.get('scope') === 'personal';
-  const scopeQuery = personal ? '?scope=personal' : '';
+  const { kind, learnerId, query: scopeQuery } = markingSelection(searchParams, personal);
   const navigate = useNavigate();
   const coach = useCoachIdentity();
-  const [filter, setFilter] = useState<MarkingQueueFilter>('pending');
-  // Only assignment submissions are marked here; activity reflections are not part of this page.
-  const kind = COACH_MARKING_KIND;
-  const [page, setPage] = useState(1);
-  const queue = useMarkingQueue({ scope: personal ? 'personal' : 'official', status: filter, kind, page }, coach.isInitialized && Boolean(coach.email));
+  const filter = FILTERS.find(option => option.value === searchParams.get('status'))?.value ?? 'pending';
+  const requestedPage = Number(searchParams.get('page') || 1);
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  const setSelection = (key: 'kind' | 'status' | 'page', value: string) => {
+    const next = new URLSearchParams(searchParams);
+    next.set(key, value);
+    if (key !== 'page') next.delete('page');
+    setSearchParams(next, { replace: true });
+  };
+  const queue = useMarkingQueue({ scope: personal ? 'personal' : 'official', status: filter, kind, learnerId, page }, coach.isInitialized && Boolean(coach.email));
   const { items, summary, pagination, refresh: loadQueue } = queue;
   const loading = coach.isInitialized && !coach.email ? false : (!coach.isInitialized || queue.loading);
   const error = coach.isInitialized && !coach.email ? 'Coach access is required to load the marking queue.' : queue.error;
@@ -58,17 +63,26 @@ export default function CoachMarkingQueue() {
           <p className={styles.eyebrow}>Marking queue</p>
           <div className={styles.heroRow}>
             <div>
-              <h1>Pending submissions</h1>
+              <h1>Submissions</h1>
               <p>AI drafts support your review. Your professional judgement is the final decision.</p>
             </div>
           </div>
         </header>
 
         <section className={styles.controls} aria-label="Marking queue filters">
+          {!personal && <div className={styles.kindTabs} role="group" aria-label="Submission type">
+            {([
+              ['all', 'All types'], ['assignment', 'Assignments'], ['reflection', 'Reflections'],
+            ] as Array<[MarkingQueueKind, string]>).map(([value, label]) => (
+              <button key={value} type="button" aria-pressed={kind === value} onClick={() => setSelection('kind', value)}>
+                {label}
+              </button>
+            ))}
+          </div>}
           <div className={styles.statusTabs} role="group" aria-label="Submission status">
             {FILTERS.map(option => (
-              <button key={option.value} type="button" aria-pressed={filter === option.value} onClick={() => { setFilter(option.value); setPage(1); }}>
-                {option.label} <span>{filterCounts[option.value]}</span>
+              <button key={option.value} type="button" aria-pressed={filter === option.value} onClick={() => setSelection('status', option.value)}>
+                {option.label} <span>{loading || error ? '—' : filterCounts[option.value]}</span>
               </button>
             ))}
             <button type="button" className={styles.refresh} onClick={() => void loadQueue()} aria-label="Refresh marking queue">
@@ -92,7 +106,7 @@ export default function CoachMarkingQueue() {
           <div className={styles.state}>
             <i className="ri-checkbox-circle-line" aria-hidden="true" />
             <h2>No submissions in this view</h2>
-            <p>Change the status filter to see other marking work.</p>
+            <p>Change the type or status filter to see other marking work.</p>
           </div>
         ) : (
           <div className={styles.cardList}>
@@ -101,7 +115,7 @@ export default function CoachMarkingQueue() {
                 <div className={styles.cardTop}>
                   <div className={styles.cardContent}>
                     <div className={styles.tags}>
-                      <span className={styles.typeTag}>{markingActivityLabel(item, kind)}</span>
+                      <span className={styles.typeTag}>{markingActivityLabel(item, markingKind(item.activityType))}</span>
                       {item.ksbCodes.slice(0, 4).map(code => <span className={styles.ksbTag} key={code}>{code}</span>)}
                       <span className={styles.statusTag} data-status={item.isOverdue ? 'overdue' : item.status}>
                         {markingStatusLabel(item.status, item.isOverdue)}
@@ -138,7 +152,7 @@ export default function CoachMarkingQueue() {
               total={pagination.totalItems}
               pageSize={pagination.pageSize}
               noun="submissions"
-              onPageChange={setPage}
+              onPageChange={value => setSelection('page', String(value))}
             />
           </div>
         )}

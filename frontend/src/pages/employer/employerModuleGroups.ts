@@ -25,6 +25,7 @@ export function employerModuleGroups(data?: DashboardOverviewPayload) {
   const groups = new Map<string, { id: string; title: string; percent: number | null; start: string; end: string; facts: OverviewModule[] }>();
   const seen = new Set<string>();
   for (const row of data?.programme || []) {
+    if (/\S.*ksbs/i.test(row.title.trim())) continue;
     if (seen.has(row.id)) continue;
     seen.add(row.id);
     const id = employerModuleKey(row);

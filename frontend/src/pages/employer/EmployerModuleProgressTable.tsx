@@ -41,7 +41,11 @@ export function EmployerModuleProgressTable({ employerId, learners, records, mod
         const { start } = module;
         const hours = combinedModuleFacts(module)?.hoursProgress;
         const actual = validHours(hours?.actual) ? hours.actual : null;
-        const planned = validHours(hours?.planned) ? hours.planned : null;
+        const relevantFacts = module.facts.filter(fact => !fact.id.startsWith('unlinked:') || fact.activities.total > 0
+          || fact.hoursProgress?.actual != null || fact.hoursProgress?.planned != null);
+        const targets = relevantFacts.map(fact => fact.employerSessionPlannedHours);
+        const planned = targets.length && targets.every(validHours)
+          ? targets.reduce((sum, value) => sum + value, 0) : null;
         const { percent } = journeyHoursProgress({ actual, planned });
         const started = module.facts.some(fact => (fact.attendance?.attended || 0) > 0) || (actual || 0) > 0;
         const column = modules.get(key) || { id: key, title: module.title.trim().replace(/\s+/g, ' '), start: '', started: false };

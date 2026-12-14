@@ -24,6 +24,8 @@ export interface ReviewPerformanceMetrics {
 
 export interface CoachPerformanceMetrics {
   available: boolean;
+  reviewsAvailable?: boolean;
+  otjhAvailable?: boolean;
   attendanceRate: number | null;
   progressReviewRate: number | null;
   pendingMarking: number;
@@ -32,6 +34,7 @@ export interface CoachPerformanceMetrics {
     onTrack: number;
     needAttention: number;
     atRisk: number;
+    unavailable?: number;
   };
   progressReviews: ReviewPerformanceMetrics;
   monthlyCoaching: ReviewPerformanceMetrics;
@@ -44,11 +47,13 @@ export interface CoachDirectory {
    * real, their counts are not, so the cards show no numbers rather than zeros.
    */
   caseloadCountsAvailable: boolean;
+  performanceAvailable: boolean;
 }
 
 interface CoachDirectoryPayload {
   coaches?: Array<Partial<DirectoryCoach>>;
   caseloadCountsAvailable?: boolean;
+  performanceAvailable?: boolean;
   message?: string;
   error?: string;
 }
@@ -81,6 +86,8 @@ function performanceMetrics(value: unknown): CoachPerformanceMetrics | null {
     : {};
   return {
     available: source.available !== false,
+    reviewsAvailable: source.reviewsAvailable !== false,
+    otjhAvailable: source.otjhAvailable !== false,
     attendanceRate: toRate(source.attendanceRate),
     progressReviewRate: toRate(source.progressReviewRate),
     pendingMarking: toCount(source.pendingMarking),
@@ -89,31 +96,63 @@ function performanceMetrics(value: unknown): CoachPerformanceMetrics | null {
       onTrack: toCount(otjh.onTrack),
       needAttention: toCount(otjh.needAttention),
       atRisk: toCount(otjh.atRisk),
+      ...(otjh.unavailable !== undefined ? { unavailable: toCount(otjh.unavailable) } : {}),
     },
     progressReviews: reviewMetrics(source.progressReviews),
     monthlyCoaching: reviewMetrics(source.monthlyCoaching),
   };
 }
 
-export async function fetchCoachDirectory(signal?: AbortSignal): Promise<CoachDirectory> {
-  const response = await coachFetch('/coach_api/coaches', { signal });
-  const payload = await response.json().catch(() => ({})) as CoachDirectoryPayload;
+export type CoachPerformanceSection = 'reviews' | 'otjh' | 'attendance';
 
-  if (!response.ok) {
-    throw new Error(payload.message || payload.error || 'Unable to load the coach list.');
+export async function fetchCoachDirectory(signal?: AbortSignal, options: {
+  includePerformance?: boolean;
+  coachEmails?: string[];
+  performanceSection?: CoachPerformanceSection;
+} = {}): Promise<CoachDirectory> {
+  const params = new URLSearchParams();
+  if (options.includePerformance === false) params.set('includePerformance', '0');
+  options.coachEmails?.forEach(email => params.append('coach', email));
+  if (options.performanceSection) params.set('performanceSection', options.performanceSection);
+  const query = params.toString();
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
+  signal?.addEventListener('abort', abort, { once: true });
+  let timedOut = false;
+  // Bound a stalled request; this timer never retries or starts another read.
+  const timeout = window.setTimeout(() => { timedOut = true; controller.abort(); }, 60_000);
+  try {
+    const response = await coachFetch(`/coach_api/coaches${query ? `?${query}` : ''}`, { signal: controller.signal });
+    const payload = await response.json().catch(error => {
+      if (controller.signal.aborted) throw error;
+      if (response.ok) throw new Error('Unable to read coach data. Refresh to try again.');
+      return {};
+    }) as CoachDirectoryPayload;
+
+    if (!response.ok) {
+      throw new Error(payload.message || payload.error || 'Unable to load the coach list.');
+    }
+
+    return {
+      coaches: (payload.coaches || [])
+        .map(coach => ({
+          id: toCount(coach.id),
+          name: String(coach.name || '').trim(),
+          email: String(coach.email || '').trim().toLowerCase(),
+          caseloadCount: toCount(coach.caseloadCount),
+          activeLearnerCount: toCount(coach.activeLearnerCount),
+          performance: performanceMetrics(coach.performance),
+        }))
+        .filter(coach => Boolean(coach.email)),
+      caseloadCountsAvailable: payload.caseloadCountsAvailable !== false,
+      performanceAvailable: payload.performanceAvailable !== false,
+    };
+  } catch (error) {
+    if (timedOut) throw new Error('Coach data took too long to load. Refresh to try again.');
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
+    signal?.removeEventListener('abort', abort);
   }
-
-  return {
-    coaches: (payload.coaches || [])
-      .map(coach => ({
-        id: toCount(coach.id),
-        name: String(coach.name || '').trim(),
-        email: String(coach.email || '').trim().toLowerCase(),
-        caseloadCount: toCount(coach.caseloadCount),
-        activeLearnerCount: toCount(coach.activeLearnerCount),
-        performance: performanceMetrics(coach.performance),
-      }))
-      .filter(coach => Boolean(coach.email)),
-    caseloadCountsAvailable: payload.caseloadCountsAvailable !== false,
-  };
 }

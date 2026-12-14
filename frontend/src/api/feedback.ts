@@ -202,6 +202,9 @@ export interface FeedbackQualityTicket {
   replies?: { id: string | null; sender: string; senderRole: string; body: string; timestamp: string | null; attachments: number }[];
   localStatus?: string; statusMismatch?: boolean; responseNowPositive?: boolean;
   notes?: { id: string; body: string; author: string; createdAt: string }[];
+  /** Quality review tickets only: evidence files the assignee attached to the ticket. */
+  files?: { id: string; filename: string; size: number; author: string; createdAt: string }[];
+  filesCount?: number;
 }
 export interface FeedbackQualityTicketCollection {
   tickets: Record<string, FeedbackQualityTicket>;

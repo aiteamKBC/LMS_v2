@@ -15,11 +15,18 @@ class ReassignmentRegressionTests(SimpleTestCase):
         profile = SimpleNamespace(pk=901, enrolment_id=501, aptem_id=700,
                                   coach_name='Previous Coach', coach_email='old@example.invalid', save=Mock())
         with patch('learner_api.learner_dates.transaction.atomic'), \
+                patch('learner_api.coach_assignment.PlacementCoach.objects') as coaches, \
+                patch('coach_api.review_handover.shared_assignment_database', return_value=False), \
                 patch('learner_api.learner_dates.learner_profile_for_source', return_value=profile):
+            coaches.using.return_value.filter.return_value.filter.return_value.values_list.return_value = [44]
             result = save_enrolment_fields(source, {'case_owner': source.case_owner,
                 'coach_name': source.coach_name, 'coach_email': source.coach_email})
         self.assertIsInstance(result, dict)
         self.assertIn('reviewHandover', result)
+        self.assertEqual(result['reviewHandover']['blocked'],
+                         [{'code': 'shared_database_verification_required'}])
+        self.assertEqual(profile.coach_id, 44)
+        profile.save.assert_called_once_with(using='enrolment', update_fields=['coach_id', 'updated_at'])
 
     def test_authorized_party_read_uses_exact_profile_not_former_coach_caseload(self):
         profile = SimpleNamespace(pk=901)
@@ -55,7 +62,15 @@ class ReassignmentRegressionTests(SimpleTestCase):
         event = {'sourceStatus': 'Planned', 'ownerName': 'Third Coach', 'ownerEmail': 'third@example.invalid'}
         overlay = SimpleNamespace(owner_email='second@example.invalid', status='completed', source_review_id=91,
             template_snapshot={'sections': [{}]}, event_key='imported-review:synthetic', completed_at=None)
-        result = review_sources.apply_imported_state(event, overlay=overlay)
+        # Normalized ownership lives on the durable calendar record, not the
+        # retired overlay.owner_email copy. Preserve that historical owner.
+        record = SimpleNamespace(pk=33, owner_email=overlay.owner_email,
+            owner_name='Stored owner', status=overlay.status, sync_state='synced',
+            graph_event_id='event-33', meeting_link='https://example.invalid/meeting',
+            graph_web_link='', scheduled_date=None, scheduled_time=None,
+            duration_minutes=60, meeting_provider='teams', review_responses={},
+            event_key=overlay.event_key, notes='')
+        result = review_sources.apply_imported_state(event, record=record, overlay=overlay)
         self.assertEqual(result['status'], 'completed')
         self.assertEqual(result['coachEmail'], 'second@example.invalid')
         self.assertNotEqual(result['coachName'], 'Third Coach')
@@ -64,5 +79,13 @@ class ReassignmentRegressionTests(SimpleTestCase):
         event = {'sourceStatus': 'Planned', 'ownerName': 'New Coach', 'ownerEmail': 'new@example.invalid'}
         overlay = SimpleNamespace(owner_email='old@example.invalid', status='in-progress', source_review_id=91,
             template_snapshot={'sections': [{}]}, event_key='imported-review:synthetic', completed_at=None)
-        result = review_sources.apply_imported_state(event, overlay=overlay)
+        # Normalized ownership lives on the durable calendar record, not the
+        # retired overlay.owner_email copy. Preserve that historical owner.
+        record = SimpleNamespace(pk=33, owner_email=overlay.owner_email,
+            owner_name='Stored owner', status=overlay.status, sync_state='synced',
+            graph_event_id='event-33', meeting_link='https://example.invalid/meeting',
+            graph_web_link='', scheduled_date=None, scheduled_time=None,
+            duration_minutes=60, meeting_provider='teams', review_responses={},
+            event_key=overlay.event_key, notes='')
+        result = review_sources.apply_imported_state(event, record=record, overlay=overlay)
         self.assertEqual(result['coachEmail'], 'old@example.invalid')

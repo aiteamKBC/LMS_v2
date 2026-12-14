@@ -8,7 +8,7 @@ export function firstTargetGap(targets: McmTarget[]): TargetGap | null {
   for (const target of targets) {
     if (!target.focus.trim()) return { targetId: target.id, field: 'focus' };
     if (!target.evidence.trim()) return { targetId: target.id, field: 'evidence' };
-    if (!target.dueAt) return { targetId: target.id, field: 'dueAt' };
+    if (!target.dueMonth && !target.dueAt) return { targetId: target.id, field: 'dueAt' };
   }
   return null;
 }
@@ -42,23 +42,25 @@ export function planningDisplayFields(section: ReviewSectionDefinition, fields: 
 }
 
 export function dueLabel(target: McmTarget): string {
-  if (!target.dueAt) return 'No deadline recorded';
-  // Deadlines are whole UK days (stored as the day's end), so only the date is
-  // shown -- older targets saved with a clock time read the same way.
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone: BUSINESS_TIME_ZONE, dateStyle: 'medium',
-  }).format(new Date(target.dueAt));
+  if (target.dueMonth) {
+    const [year, month] = target.dueMonth.split('-').map(Number);
+    return new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(new Date(Date.UTC(year, month - 1, 1)));
+  }
+  if (!target.dueAt) return 'No target month recorded';
+  return `${new Intl.DateTimeFormat('en-GB', {
+    timeZone: BUSINESS_TIME_ZONE, dateStyle: 'medium', timeStyle: 'short',
+  }).format(new Date(target.dueAt))} UK time`;
 }
 
 export function mcmSummaryAnswers(targets: McmTarget[]): { focus: string; evidence: string } {
   return {
     focus: targets.map((target, index) => `${index + 1}. ${target.focus.trim()}`).join('\n'),
-    evidence: targets.map((target, index) => `${index + 1}. ${target.evidence.trim()} — due ${dueLabel(target)}`).join('\n'),
+    evidence: targets.map((target, index) => `${index + 1}. ${target.evidence.trim()} — ${target.dueMonth ? 'target month' : 'due'} ${dueLabel(target)}`).join('\n'),
   };
 }
 
 export function progressReviewTargetAnswer(targets: McmTarget[]): string {
   return targets.map((target, index) =>
-    `${index + 1}. ${target.focus.trim()}\nExpected evidence: ${target.evidence.trim()}\nDeadline: ${dueLabel(target)}`,
+    `${index + 1}. ${target.focus.trim()}\nExpected evidence: ${target.evidence.trim()}\n${target.dueMonth ? 'Target month' : 'Deadline'}: ${dueLabel(target)}`,
   ).join('\n\n');
 }

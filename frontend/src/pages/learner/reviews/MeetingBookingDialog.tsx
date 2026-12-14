@@ -1,3 +1,4 @@
+import { useExplicitDialogDismissal } from '@/components/feature/DialogDismissalPolicy';
 import { Component, useEffect, useId, useRef, useState, type ErrorInfo, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
@@ -37,6 +38,9 @@ type Props = {
   onClose: () => void;
   onBooked: (response: BookSessionResponse) => void;
   bookingClient?: MeetingBookingClient;
+  /** Optional embedding presentation; canonical booking transport is unchanged. */
+  coachName?: string;
+  calendarHref?: string;
 };
 
 function bookingBounds(date: string, time: string, durationMinutes: number) {
@@ -91,6 +95,7 @@ class BookingFormBoundary extends Component<{ children: ReactNode; onClose: () =
 }
 
 function BookingFormFailure({ onClose }: { onClose: () => void }) {
+  const explicitDismissal = useExplicitDialogDismissal();
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
@@ -104,13 +109,13 @@ function BookingFormFailure({ onClose }: { onClose: () => void }) {
     };
   }, []);
   return createPortal(<dialog ref={dialog} aria-labelledby={titleId} className={styles.dialog}
-    onCancel={event => { event.preventDefault(); onClose(); }}>
+    onCancel={event => { event.preventDefault(); if (!explicitDismissal) onClose(); }}>
     <header className={styles.header}>
       <div><p className={styles.eyebrow}>Meeting booking</p><h2 id={titleId}>Booking form unavailable</h2></div>
       <button type="button" aria-label="Close booking dialog" className={styles.close} onClick={onClose}><AppIcon className="ri-close-line" /></button>
     </header>
     <p role="alert" className={styles.error}>Something went wrong in the booking form. Close this window and refresh the page to check your meeting before trying again.</p>
-    <footer className={styles.footer}><button type="button" onClick={onClose}>Close</button></footer>
+    <footer className={styles.footer}>{!explicitDismissal && <button type="button" onClick={onClose}>Close</button>}</footer>
   </dialog>, document.body);
 }
 
@@ -119,7 +124,8 @@ export default function MeetingBookingDialog(props: Props) {
   return <BookingFormBoundary onClose={props.onClose}><MeetingBookingForm {...props} /></BookingFormBoundary>;
 }
 
-function MeetingBookingForm({ session, title, learner, rules, attendance, journey, onSwitchJourneySession, onClose, onBooked, bookingClient }: Props) {
+function MeetingBookingForm({ session, title, learner, rules, attendance, journey, onSwitchJourneySession, onClose, onBooked, bookingClient, coachName, calendarHref: embeddedCalendarHref }: Props) {
+  const explicitDismissal = useExplicitDialogDismissal();
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
@@ -420,18 +426,19 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, journe
     else onSwitchJourneySession(id);
   };
   const sessionLabel = `${monthly ? `Monthly Coaching Meeting${bookingJourney ? ` (MCM ${targetNumber})` : ''}` : curriculumReview ? (session.reviewTypeName || session.title || 'Review') : 'Progress Review'}${plannedDate ? ` · ${new Date(`${plannedDate}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}`;
-  const calendarHref = `/learner/calendar?kind=${encodeURIComponent(learner.kind)}&learner=${encodeURIComponent(learner.id)}&connect=calendar`;
+  const calendarHref = embeddedCalendarHref || `/learner/calendar?kind=${encodeURIComponent(learner.kind)}&learner=${encodeURIComponent(learner.id)}&connect=calendar`;
   const canSubmit = !loading && !saving && !availabilityLoading && !coachAvailabilityLoading && !loadError
     && (!reviewBooking || (!coachAvailabilityError && reviewAvailabilityTimes.includes(time)
       && !(connections.length > 0 && availabilityError)))
     && !dateRestriction && !bookingConflict && Boolean(target && date && time);
   return createPortal(<dialog ref={dialog} aria-labelledby={titleId} aria-describedby={descriptionId} className={`${styles.dialog}${bookingJourney ? ` ${styles.dialogWithJourney}` : ''}`}
-    onCancel={event => { event.preventDefault(); close(); }} onClick={event => { if (event.target === event.currentTarget) close(); }}>
+    onCancel={event => { event.preventDefault(); if (!explicitDismissal) close(); }} onClick={event => { if (!explicitDismissal && event.target === event.currentTarget) close(); }}>
     <form onSubmit={submit} aria-busy={loading || saving}>
       <header className={styles.header}>
         <div><p className={styles.eyebrow}>{monthly ? 'Monthly coaching booking' : curriculumReview ? 'Curriculum review booking' : 'Progress review booking'}</p>
           <h2 id={titleId}>{bookingJourney ? `${isExisting ? 'Reschedule' : 'Book'} MCM ${targetNumber}` : `${isExisting ? 'Reschedule' : 'Book'} ${meetingType}`}</h2>
-          <p id={descriptionId} className={styles.description}>{bookingJourney ? 'Choose a date and time for your next coaching meeting.' : `Choose the day and time for ${title}.`}</p></div>
+          <p id={descriptionId} className={styles.description}>{bookingJourney ? 'Choose a date and time for your next coaching meeting.' : `Choose the day and time for ${title}.`}</p>
+          {coachName && <p className={styles.description}>Assigned coach: {coachName}</p>}</div>
         <button type="button" aria-label="Close booking dialog" className={styles.close} onClick={close} disabled={saving}><AppIcon className="ri-close-line" /></button>
       </header>
       <div className={bookingJourney ? styles.bookingLayout : undefined}>
@@ -527,7 +534,7 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, journe
       {error.toLowerCase().includes('refresh') && isAptemReview(target || session) && <button type="button" disabled={saving || loading}
         onClick={() => { setError(''); setRevision(value => value + 1); }}>Refresh booking</button>}
       <footer className={styles.footer}>
-        <button type="button" onClick={close} disabled={saving}>Cancel</button>
+        {!explicitDismissal && <button type="button" onClick={close} disabled={saving}>Cancel</button>}
         <button type="submit" aria-label={saving ? 'Saving' : isExisting ? 'Save new time' : 'Book session'} className={styles.primary} disabled={!canSubmit}>{saving ? 'Saving…' : isExisting ? 'Save new time' : 'Send request'}</button>
       </footer>
         </div>

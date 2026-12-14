@@ -29,6 +29,19 @@ from datetime import timedelta
 logger = logging.getLogger('curriculum_api.review_instances')
 
 
+class ReviewTemplateCache(dict):
+    """Catalogue facts shared only for the lifetime of a calendar request."""
+    type_index = None
+
+
+def _request_type_index(cache):
+    if not isinstance(cache, ReviewTemplateCache):
+        return review_type_index()
+    if cache.type_index is None:
+        cache.type_index = review_type_index()
+    return cache.type_index
+
+
 def get_review_type_template(programme_id, review_type_code):
     """One enabled Review template a programme has classified with the given
     Review Type code ('mcm' | 'progress_review'), or None.
@@ -93,7 +106,7 @@ def resolve_programme_review_occurrences(
 
     # The type catalogue is a handful of rows; read once per call rather than
     # once per template, and never per learner.
-    type_index = review_type_index()
+    type_index = _request_type_index(template_cache)
 
     applicable_templates = [
         template_row for template_row in template_cache[programme_id]
@@ -280,7 +293,7 @@ def programme_review_template_identifiers(programme_id, *, template_cache=None):
         template_cache = {}
     if programme_id not in template_cache:
         template_cache[programme_id] = list_enabled_review_templates(programme_id)
-    type_index = review_type_index()
+    type_index = _request_type_index(template_cache)
     identifiers = []
     for template_row in template_cache[programme_id]:
         type_row = type_index.get(clean_str(template_row.get('review_type_id')))

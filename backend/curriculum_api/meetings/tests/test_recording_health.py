@@ -289,6 +289,19 @@ class RecordingHealthSQLTests(TestCase):
                 patch('curriculum_api.bunny_stream.live_library_id',return_value='999'), \
                 patch.dict('os.environ',AZURE_SESSION_RECORDINGS_CONTAINER='session-recordings'):
             result=health._live_projections(rows)
+            for marker,ready in (({'version':1,'targetOccurrenceId':'OTHER'},False),
+                                 ({'version':1,'targetOccurrenceId':'O'},True),
+                                 ({'version':'untrusted','targetOccurrenceId':'OTHER'},True),
+                                 (None,True)):
+                metadata={'lmsTranscriptTimeline':{'version':1,'cues':[]}}
+                if marker is not None:metadata['lmsRetainedDuplicate']=marker
+                with connection.cursor() as cursor:
+                    cursor.execute("DELETE FROM h_live_artifact WHERE id='T'")
+                    cursor.execute("DELETE FROM h_live_archive WHERE artifact_id='T'")
+                    cursor.execute("INSERT INTO h_live_artifact VALUES ('T','O','transcript',%s::jsonb)",[json.dumps(metadata)])
+                    cursor.execute("INSERT INTO h_live_archive VALUES ('T','ready','private','transcript.vtt','Synthetic saved text')")
+                projections=health._live_projections(rows)
+                self.assertTrue(all(value['transcript'] is ready for value in projections.values()))
         self.assertEqual({key:value['publication'] for key,value in result.items()},expected)
 
     def visual_chain(self):

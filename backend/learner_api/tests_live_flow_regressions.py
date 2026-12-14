@@ -36,10 +36,13 @@ class ProgressIdentityTests(SimpleTestCase):
 class ComponentEditReadScopeTests(SimpleTestCase):
     def test_editing_one_component_does_not_read_the_entire_curriculum(self):
         from curriculum_api.views import curriculum_component_detail
-        request = RequestFactory().patch('/component/COMP-1/', data=json.dumps({'reflectionRequired': False}), content_type='application/json')
-        with patch('curriculum_api.views.authoring_fetch_all', return_value=[{'id': 'COMP-1', 'module_catalogue_id': 'MOD-1'}]), \
-                patch('curriculum_api.views.component_builder_rows', return_value=[{'id': 'COMP-1'}]) as read, \
-                patch('curriculum_api.views.save_component_builder_payload', return_value={'id': 'COMP-1'}):
+        request = RequestFactory().patch('/component/COMP-1/', data=json.dumps({'reflectionRequired': False, 'expectedRevision': 'fixture-v1'}), content_type='application/json')
+        with patch('curriculum_api.catalogue.api.revision_adapters.lock_module_structure_row'), \
+                patch('curriculum_api.catalogue.api.revision_adapters.module_structure_revision', return_value='fixture-v1'), \
+                patch('curriculum_api.catalogue.api.content_command_composition.transaction.atomic'), \
+                patch('curriculum_api.catalogue.api.content_command_composition.authoring_fetch_all', return_value=[{'id': 'COMP-1', 'module_catalogue_id': 'MOD-1'}]), \
+                patch('curriculum_api.catalogue.api.content_command_composition.component_builder_rows', return_value=[{'id': 'COMP-1'}]) as read, \
+                patch('curriculum_api.catalogue.api.content_command_composition.save_component_builder_payload', return_value={'id': 'COMP-1'}):
             response = curriculum_component_detail(request, 'COMP-1')
         self.assertEqual(response.status_code, 200)
         read.assert_called_once_with(['MOD-1'])

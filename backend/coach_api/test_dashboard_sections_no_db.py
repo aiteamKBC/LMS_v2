@@ -40,6 +40,7 @@ class DashboardSectionTests(SimpleTestCase):
         cache.clear()
         self.factory = RequestFactory()
         self.payload = {
+            'readModel': {'source': 'current-tables', 'version': 24},
             "owner": {"name": "Synthetic Coach", "email": "coach@example.invalid"},
             "learners": [learner(1, "Alpha", ksbCompletedDetails=[{"privateDetail": "x" * 10000}],
                                  otjhCompletedEntries=[{"privateEvidence": "y" * 10000}], riskFlags=["not needed"]),
@@ -474,11 +475,11 @@ class DashboardSectionTests(SimpleTestCase):
                 self.assertEqual(matched.func(self.factory.get(matched.route), **matched.kwargs).status_code, 401)
 
     @patch("coach_api.auth._staff_access", side_effect=lambda staff: staff.access)
-    @patch("coach_api.auth.StaffUser.objects")
+    @patch("coach_api.auth.staff_actor")
     @patch("login.permissions._accesses_of", return_value=frozenset({"coach"}))
     def test_coach_cannot_choose_another_identity_on_any_section(self, _access, staff, _staff_access):
         account = SimpleNamespace(subject_type="staff", subject_id=1, role="staff")
-        staff.filter.return_value.only.return_value.first.return_value = SimpleNamespace(id=1, email="coach-a@example.invalid", access="coach")
+        staff.return_value = SimpleNamespace(id=1, email="coach-a@example.invalid", access="coach")
         with patch("login.permissions.authenticate_request", return_value=account):
             for section in ("summary", "learners", "meetings", "risk"):
                 request = self.factory.get(f"/coach_api/coach/dashboard/{section}", {"viewAsCoach": "coach-b@example.invalid"})
@@ -491,7 +492,7 @@ class DashboardSectionTests(SimpleTestCase):
     @patch("coach_api.auth._staff_access", side_effect=lambda staff: staff.access)
     @patch("coach_api.auth._find_coach_staff")
     @patch("coach_api.auth._find_canonical_coach", side_effect=lambda email: SimpleNamespace(pk=f"id:{email}", id=f"id:{email}", email=email, name="Coach", status="active"))
-    @patch("coach_api.auth.StaffUser.objects")
+    @patch("coach_api.auth.staff_actor")
     @patch("login.permissions._accesses_of")
     def test_allowed_sessions_load_only_the_server_selected_coach(self, accesses, staff, _canonical, find_coach, _access, _profiles, load, _refresh):
         account = SimpleNamespace(subject_type="staff", subject_id=1, role="staff")
@@ -503,7 +504,7 @@ class DashboardSectionTests(SimpleTestCase):
                 ("super-admin", {"viewAsCoach": "coach-b@example.invalid"}, selected.email),
             ):
                 accesses.return_value = frozenset({role})
-                staff.filter.return_value.only.return_value.first.return_value = SimpleNamespace(id=1, email="coach-a@example.invalid", access=role)
+                staff.return_value = SimpleNamespace(id=1, email="coach-a@example.invalid", access=role)
                 for section in ("summary", "learners", "meetings", "risk"):
                     load.return_value = project_section(self.payload, section)
                     request = self.factory.get(f"/coach_api/coach/dashboard/{section}", params)
@@ -513,14 +514,14 @@ class DashboardSectionTests(SimpleTestCase):
 
     @patch("coach_api.dashboard_view.load_section")
     @patch("coach_api.auth._staff_access", side_effect=lambda staff: staff.access)
-    @patch("coach_api.auth.StaffUser.objects")
+    @patch("coach_api.auth.staff_actor")
     @patch("login.permissions._accesses_of")
     def test_non_coach_roles_and_admin_without_selection_are_refused(self, accesses, staff, _access, load):
         account = SimpleNamespace(subject_type="staff", subject_id=1, role="staff")
         with patch("login.permissions.authenticate_request", return_value=account):
             for role in ("tutor", "employer", "super-admin"):
                 accesses.return_value = frozenset({role})
-                staff.filter.return_value.only.return_value.first.return_value = SimpleNamespace(id=1, email="staff@example.invalid", access=role)
+                staff.return_value = SimpleNamespace(id=1, email="staff@example.invalid", access=role)
                 for section in ("summary", "learners", "meetings", "risk"):
                     request = self.factory.get(f"/coach_api/coach/dashboard/{section}")
                     request.login_account = account
@@ -543,20 +544,11 @@ class DashboardSectionTests(SimpleTestCase):
             self.assertEqual(sql.count("%s"), len(params))
 
     @patch("read_models.models.ReadModel.objects")
-    @patch("coach_api.services.dashboard.profile_dates.fetch_dashboard_profile_dates", return_value=[])
-    @patch("coach_api.services.dashboard.sections.connections")
-    def test_shared_read_model_is_projected_and_served_without_live_refresh(self, connections, _profiles, objects):
-        from django.utils import timezone
-        refreshed_at = timezone.now()
-        snapshot = SimpleNamespace(
-            payload=self.payload,
-            schema_version=23,
-            refreshed_at=refreshed_at,
-            expires_at=refreshed_at + timedelta(seconds=30),
-        )
-        connections.__getitem__.return_value.vendor = "sqlite"
-        objects.filter.return_value.order_by.return_value.db = "default"
-        objects.filter.return_value.order_by.return_value.only.return_value.first.return_value = snapshot
+    @patch("coach_api.services.dashboard.current.build_current")
+    def test_persistent_snapshot_is_ignored_in_favour_of_current_scoped_sources(self, current, objects):
+        current.return_value = self.payload
         result = load_section("coach@example.invalid", "risk")
-        self.assertEqual(result["readModel"]["version"], 23)
+        current.assert_called_once_with("coach@example.invalid", section="risk")
+        objects.filter.assert_not_called()
+        self.assertEqual(result["readModel"]["source"], "current-tables")
         self.assertNotIn("ksbCompletedDetails", result["learners"][0])

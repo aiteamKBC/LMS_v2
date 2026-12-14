@@ -1,12 +1,19 @@
-import { useState, type ReactNode } from 'react';
+import { useContext, useState, type ReactNode } from 'react';
 import { readingSurfaceStyle, type ReadingPreferences } from './readingAccessibility';
 import styles from './ReadingSurface.module.css';
+import { ReadingParagraphContext } from './readingParagraphs';
+import { ParagraphReadingSurface } from './ParagraphReadingSurface';
 
-export function ReadingSurface({ preferences, children, label, className = '' }: {
-  preferences: ReadingPreferences; children: ReactNode; label: string; className?: string;
-}) {
+type SurfaceProps = { preferences: ReadingPreferences; children: ReactNode; label: string; className?: string; paragraphFocus?: boolean };
+
+export function ReadingSurface(props: SurfaceProps) {
+  const paragraphs = useContext(ReadingParagraphContext);
+  return paragraphs && props.paragraphFocus !== false ? <ParagraphReadingSurface {...props} /> : <LineReadingSurface {...props} />;
+}
+
+function LineReadingSurface({ preferences, children, label, className = '' }: SurfaceProps) {
   const [rulerY, setRulerY] = useState(40);
-  return <div role="region" aria-label={label} tabIndex={0}
+  return <div role="region" aria-label={label} tabIndex={0} data-reading-surface data-reading-colour-mode={preferences.colourMode}
     className={`${styles.surface} ${className}`} style={readingSurfaceStyle(preferences)}
     onMouseMove={event => {
       if (preferences.ruler) setRulerY(event.clientY - event.currentTarget.getBoundingClientRect().top + event.currentTarget.scrollTop);

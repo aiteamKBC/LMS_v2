@@ -1,0 +1,60 @@
+import { createCachedResource } from '@/api/cachedRequest';
+import { subscribeLearnerReadInvalidation } from '@/api/learnerRead';
+
+async function renderFirstPage(key: string): Promise<string> {
+  const [, url] = JSON.parse(key) as [string, string, string | null];
+  const { GlobalWorkerOptions, getDocument, PDFDataRangeTransport } = await import('pdfjs-dist');
+  GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
+  const controller = new AbortController();
+  const read = async (begin: number, end: number) => {
+    const response = await fetch(url, { credentials: 'same-origin', signal: controller.signal, headers: { Range: `bytes=${begin}-${end - 1}` } });
+    if (!response.ok) throw new Error('Poster document unavailable');
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (response.status === 200 && begin === 0) return { bytes, total: bytes.length, ranged: false };
+    const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('content-range') || '');
+    if (response.status !== 206 || !range || Number(range[1]) !== begin
+      || Number(range[2]) + 1 !== Math.min(end, Number(range[3]))
+      || bytes.length !== Number(range[2]) - begin + 1) throw new Error('Invalid poster byte range');
+    return { bytes, total: Number(range[3]), ranged: true };
+  };
+  // Explicit ranges also work when shared file delivery gzip-encodes each
+  // response and PDF.js cannot auto-detect the uncompressed Content-Length.
+  const first = await read(0, 65536);
+  let rejectRange: (reason: unknown) => void;
+  const rangeFailure = new Promise<never>((_resolve, reject) => { rejectRange = reject; });
+  class PosterRange extends PDFDataRangeTransport {
+    requestDataRange(begin: number, end: number) {
+      void read(begin, end).then(result => {
+        if (!result.ranged || result.total !== first.total) throw new Error('Poster document changed during loading');
+        this.onDataRange(begin, result.bytes);
+      }).catch(error => { if (!controller.signal.aborted) rejectRange(error); });
+    }
+    abort() { controller.abort(); }
+  }
+  const loading = getDocument({ ...(first.ranged ? { range: new PosterRange(first.total, first.bytes), length: first.total } : { data: first.bytes }),
+    disableAutoFetch: true, disableStream: true, rangeChunkSize: 65536 });
+  try {
+    return await Promise.race([rangeFailure, (async () => {
+      const pdf = await loading.promise;
+      const page = await pdf.getPage(1);
+      const size = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: Math.min(960 / size.width, 720 / size.height, 2) });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Poster preview is unavailable');
+      await page.render({ canvas, canvasContext: context, viewport }).promise;
+      const image = canvas.toDataURL('image/webp', 0.85);
+      page.cleanup();
+      return image;
+    })()]);
+  } finally { controller.abort(); await loading.destroy(); }
+}
+
+const versioned = createCachedResource('studio-poster-thumbnails', renderFirstPage, 5 * 60 * 1000, 12);
+const unversioned = createCachedResource('studio-poster-thumbnails-unversioned', renderFirstPage, 0, 4);
+subscribeLearnerReadInvalidation(() => { versioned.invalidate(); unversioned.invalidate(); });
+
+export function posterPreview(scope: string, url: string, version: string | null) {
+  return (version ? versioned : unversioned).read(JSON.stringify([scope, url, version]));
+}

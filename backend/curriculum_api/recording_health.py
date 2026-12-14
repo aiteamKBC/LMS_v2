@@ -38,7 +38,7 @@ SOURCE_FILES = ('curriculum_api/recording_retry.py','curriculum_api/recording_ba
     'curriculum_api/session_bunny.py','curriculum_api/session_archive.py','curriculum_api/session_captions.py',
     'curriculum_api/recording_direct_fetch.py','curriculum_api/recording_channel_source.py',
     'curriculum_api/recording_identities.py','curriculum_api/tutor_video_pipeline.py',
-    'curriculum_api/tutor_video_vision.py','curriculum_api/tutor_video_policy.py',
+    'curriculum_api/tutor_video_vision.py','curriculum_api/tutor_video_policy.py','curriculum_api/tutor_video_layouts.py',
     'curriculum_api/tutor_video_evidence.py','curriculum_api/tutor_video_staff.py',
     'curriculum_api/tutor_video_speaker.py','curriculum_api/tutor_video_names.py',
     'curriculum_api/tutor_video_gallery.py','curriculum_api/tutor_video_cache.py',
@@ -171,6 +171,9 @@ def _live_projections(rows):
             EXISTS(SELECT 1 FROM curriculum.live_session_artifacts t
              JOIN curriculum.session_result_archive tr ON tr.artifact_id=t.id
              WHERE t.occurrence_id=o.id AND t.artifact_type='transcript'
+             AND NOT (coalesce(t.metadata->'lmsRetainedDuplicate'->'version'='1'::jsonb,false)
+              AND jsonb_typeof(t.metadata->'lmsRetainedDuplicate'->'targetOccurrenceId')='string'
+              AND coalesce(t.metadata->'lmsRetainedDuplicate'->>'targetOccurrenceId','') NOT IN ('',t.occurrence_id))
              AND tr.status='ready' AND nullif(tr.transcript_text,'') IS NOT NULL
              AND t.metadata ? 'lmsTranscriptTimeline') AS transcript,
             p.scope->'lmsEnglishCaptions'->>'state' IN ('ready','retained') AS captions,

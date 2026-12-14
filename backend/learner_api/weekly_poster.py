@@ -1,0 +1,38 @@
+"""Presentation of an already-assigned weekly poster; no reads or writes here."""
+import re
+from urllib.parse import urlsplit
+from .presentation_json import presentation_object
+
+# Owner-verified physical mapping. Never substitute a source/copy ID.
+REVIEWED_POSTERS = {
+    ('MOD-20260916132543446957B40D238B7516', 'WEEK-20260916132544534611EDW',
+     'COMP-202610010825092534057BF50CE2B7A2'),
+    ('MOD-KBC-PMP-M01-SMR', 'WEEK-KBC-PMP-M01-W09', 'COMP-M01-W09-POSTER'),
+}
+
+
+def poster_fields(module_id, week_id, component_id, metadata, resources):
+    role = metadata.get('sourceContentType')
+    if role != 'poster' and (role or (module_id, week_id, component_id) not in REVIEWED_POSTERS):
+        return {}
+    if (metadata.get('pointNumber') or 0) > 0 or metadata.get('sourceReadingComponentIds'):
+        return {}
+    # Resolve the same author-selected resource as the canonical activity.
+    from .learner_detail import _component_resource_url
+    url = _component_resource_url(presentation_object(resources))
+    if not isinstance(url, str):
+        return {}
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return {}
+    if not parsed.path.lower().endswith('.pdf') or not (
+        url.startswith('/curriculum_api/curriculum/uploads/')
+        or parsed.scheme == 'https' and parsed.netloc
+    ):
+        return {}
+    # The migration creates version-specific destinations from source ETag /
+    # content digest. This is a URL version, not an invented content checksum.
+    match = re.fullmatch(r'/curriculum_api/curriculum/uploads/_wordpress_files/([0-9a-f]{64})/[^/]+\.pdf', parsed.path, re.I)
+    version = match.group(1) if match and not parsed.query and not parsed.netloc else None
+    return {'url': url, 'version': version}

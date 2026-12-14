@@ -12,6 +12,7 @@ import { AssignmentAttemptHistory } from '@/components/feature/AssignmentAttempt
 import type { SubmissionAttempt } from '@/api/assignmentAttempts';
 import { fetchMarkingDetail, fetchMarkingSidebarQueue } from '@/features/coach/marking/api/markingApi';
 import type { MonthlySections } from '@/features/coach/marking/types/marking.types';
+import { markingSelection } from '@/features/coach/marking/markingSelection';
 import { readExtraActivities, readExtraActivityDetail } from '../extra-activities/api';
 import { loadLearningReflectionSubmission, type StoredLearningReflectionSubmission } from '@/api/reflectionSubmission';
 import { CoachPresentationDownload } from './CoachPresentationDownload';
@@ -132,7 +133,7 @@ export default function CoachMarkingReviewPage() {
   const personal = searchParams.get('scope') === 'personal';
   const apiEndpoint = extraActivities ? '/coach_api/coach/extra-activities'
     : personal ? '/coach_api/coach/personal-marking' : '/coach_api/coach/marking-queue';
-  const scopeQuery = personal ? '?scope=personal' : '';
+  const { kind: queueKind, learnerId: queueLearnerId, query: scopeQuery } = markingSelection(searchParams, personal);
   const queuePath = extraActivities ? '/coach/extra-activities' : `/coach/marking-queue${scopeQuery}`;
   const { submissionId } = useParams<{ submissionId: string }>();
   const navigate = useNavigate();
@@ -163,8 +164,13 @@ export default function CoachMarkingReviewPage() {
   const [monthlyTab, setMonthlyTab] = useState<MonthlyTab>('assignment');
 
   const loadSequence = useRef(0);
+  const generationSequence = useRef(0);
+  const feedbackEditVersion = useRef(0);
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
+    ++generationSequence.current;
+    setGenerating(false);
+    setAiNotice('');
     if (!coach.isInitialized) return;
     setLoading(true);
     setError('');
@@ -184,13 +190,16 @@ export default function CoachMarkingReviewPage() {
       // Initialise together: a later effect could overwrite the coach's first edit.
       setFeedback(detailItem?.coachFeedback ?? '');
       setPromptUpload(null);
+      setPrompt('');
+      setDefaultPrompt('');
       setSelected(detailItem);
       setMonthlyTab('assignment');
 
       try {
         const queueData = extraActivities ? await readExtraActivities(new URLSearchParams({ status: 'all', page: '1' })).then(data => ({
           items: data.items.map(row => ({ ...row, activityType: 'extra_activity', activityTitle: row.title, actualTimeHours: row.hours, submittedDisplay: row.month }) as unknown as Submission), summary: {},
-        })) : await fetchMarkingSidebarQueue<Submission>(personal ? 'personal' : 'official');
+        })) : await fetchMarkingSidebarQueue<Submission>(personal ? 'personal' : 'official',
+          personal ? { kind: 'all' } : { kind: queueKind, learnerId: queueLearnerId });
         if (sequence !== loadSequence.current) return;
         setQueueItems(queueData.items || []);
         setQueueSummary({ pendingItems: 0, overdueItems: 0, acceptedItems: 0, referredItems: 0, ...queueData.summary });
@@ -204,7 +213,7 @@ export default function CoachMarkingReviewPage() {
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
-  }, [coach.email, coach.isInitialized, submissionId, personal, extraActivities]);
+  }, [coach.email, coach.isInitialized, submissionId, personal, extraActivities, queueKind, queueLearnerId]);
 
   useEffect(() => {
     let active = true;
@@ -236,7 +245,7 @@ export default function CoachMarkingReviewPage() {
   }, [personal, selected]);
 
   useEffect(() => {
-    if (!selected || personal || extraActivities) return;
+    if (!selected || personal) return;
     let cancelled = false;
     setPromptError('');
     coachFetch(`${apiEndpoint}/${selected.id}/ai-prompt`)
@@ -256,7 +265,7 @@ export default function CoachMarkingReviewPage() {
         if (!cancelled) setPromptError(loadError instanceof Error ? loadError.message : 'The marking prompt could not be loaded.');
       });
     return () => { cancelled = true; };
-  }, [apiEndpoint, personal, selected, extraActivities]);
+  }, [apiEndpoint, personal, selected]);
 
   // Step 5's activity table, read the way the learner's own page reads it.
   const monthlyActivityData = useMonthlyActivities(
@@ -303,7 +312,12 @@ export default function CoachMarkingReviewPage() {
   };
 
   const generateAiFeedback = async () => {
-    if (!selected || generating || extraActivities) return;
+    if (!selected || generating || saving
+      || (extraActivities && (!extraDocument || extraDocumentError))) return;
+    const generation = ++generationSequence.current;
+    const pageSequence = loadSequence.current;
+    const editVersion = feedbackEditVersion.current;
+    const isCurrent = () => generation === generationSequence.current && pageSequence === loadSequence.current;
     setGenerating(true);
     setError('');
     setAiNotice('');
@@ -325,6 +339,11 @@ export default function CoachMarkingReviewPage() {
       let data: { feedback?: string; error?: string; detail?: string; meta?: { ksbCount?: number; epaFile?: string; promptSource?: string; promptFile?: string; evidenceFiles?: { filename: string; readable: boolean }[] } } = {};
       try { data = text ? JSON.parse(text) : {}; } catch { throw new Error(`The draft could not be generated (server error ${response.status}).`); }
       if (!response.ok) throw new Error(data.error || data.detail || 'The draft could not be generated.');
+      if (!isCurrent()) return;
+      if (editVersion !== feedbackEditVersion.current) {
+        setAiNotice('Your feedback changed while the draft was generating. Your edits have been kept. Generate again when you are ready.');
+        return;
+      }
       setFeedback(data.feedback || '');
       const ksbCount = data.meta?.ksbCount ?? 0;
       const promptNote = data.meta?.promptSource === 'custom-file'
@@ -336,9 +355,9 @@ export default function CoachMarkingReviewPage() {
       const unreadableNote = unreadable.length ? ` Could not read: ${unreadable.map(file => file.filename || 'Unnamed file').join(', ')}. Review these files separately.` : '';
       setAiNotice(`AI-assisted draft generated${promptNote}${ksbCount ? ` against ${ksbCount} assigned KSB${ksbCount === 1 ? '' : 's'}` : ''}.${fileNote}${unreadableNote} Review and edit it before deciding.`);
     } catch (aiError) {
-      setError(aiError instanceof Error ? aiError.message : 'The draft could not be generated.');
+      if (isCurrent()) setError(aiError instanceof Error ? aiError.message : 'The draft could not be generated.');
     } finally {
-      setGenerating(false);
+      if (isCurrent()) setGenerating(false);
     }
   };
 
@@ -418,19 +437,19 @@ export default function CoachMarkingReviewPage() {
   const feedbackPanel = selected && selected.ksbReview?.status !== 'pending' ? (
       <section className={styles.feedbackPanel}>
         <div className={styles.feedbackHeading}>
-          <div><p>Coach feedback</p><h4>{extraActivities ? 'Record feedback and make the final decision' : 'Review the AI draft and make the final decision'}</h4></div>
-          {!personal && !extraActivities && <div className={styles.feedbackActions}>
-            <button type="button" disabled={generating || saving} onClick={() => void generateAiFeedback()}>
+          <div><p>Coach feedback</p><h4>Review the AI draft and make the final decision</h4></div>
+          {!personal && <div className={styles.feedbackActions}>
+            <button type="button" disabled={generating || saving || (extraActivities && (!extraDocument || Boolean(extraDocumentError)))} onClick={() => void generateAiFeedback()}>
               <i className={generating ? 'ri-loader-4-line' : 'ri-sparkling-line'} aria-hidden="true" />
               {generating ? 'Generating…' : 'Generate AI draft'}
             </button>
           </div>}
         </div>
-        <CoachFeedbackEditor value={feedback} onChange={setFeedback} disabled={saving} />
+        <CoachFeedbackEditor value={feedback} onChange={value => { ++feedbackEditVersion.current; setFeedback(value); }} disabled={saving} />
         {aiNotice && <p className={styles.aiNotice}><i className="ri-sparkling-line" aria-hidden="true" /> {aiNotice}</p>}
         {error && <p className={styles.inlineError}>{error}</p>}
   
-        {!personal && !extraActivities && <MarkingInstructionsPanel key={selected.id} edited={promptEdited} guidanceAttached={Boolean(promptUpload)}>
+        {!personal && <MarkingInstructionsPanel key={selected.id} edited={promptEdited} guidanceAttached={Boolean(promptUpload)}>
           <p>{promptAvailable ? `These ${promptKind === 'assignment' ? 'assignment marking' : 'reflection validation'} instructions apply to the next draft only.` : 'No saved prompt is available. You can supply instructions for this draft.'}</p>
           <textarea aria-label="AI marking instructions" value={prompt} onChange={event => setPrompt(event.target.value)} rows={8} spellCheck={false} placeholder="Write the instructions the AI should mark against…" />
           <label className={styles.promptUpload}>
@@ -469,7 +488,8 @@ export default function CoachMarkingReviewPage() {
           <p className={styles.eyebrow}>AI-assisted marking</p>
           <div className={styles.heroRow}>
             <div>
-              <h1>{extraActivities ? 'Extra activity review' : 'Monthly marking workspace'}</h1>
+              <h1>{extraActivities ? 'Extra activity review' : selected?.monthlySections ? 'Monthly marking workspace'
+                : selected ? isAssignment(selected) ? 'Assignment review' : 'Reflection review' : 'Marking workspace'}</h1>
               <p>AI drafts are clearly labelled and require your validation. Final professional judgement is yours.</p>
             </div>
             <span className={styles.judgement}><i className="ri-shield-check-line" aria-hidden="true" /> Coach judgement final</span>
@@ -500,7 +520,7 @@ export default function CoachMarkingReviewPage() {
               </label>
               <div className={styles.queueList}>
                 {visibleQueue.map(item => (
-                  <button type="button" key={item.id} className={styles.queueItem} aria-current={item.id === selected.id ? 'true' : undefined} onClick={() => navigate(extraActivities ? `/coach/extra-activities/${item.id}` : `/coach/marking-queue/${item.id}`)}>
+                  <button type="button" key={item.id} className={styles.queueItem} aria-current={item.id === selected.id ? 'true' : undefined} onClick={() => navigate(extraActivities ? `/coach/extra-activities/${item.id}` : `/coach/marking-queue/${item.id}${scopeQuery}`)}>
                     <span className={styles.queueItemTop}><strong>{item.learner}</strong><em>{kindLabel(item)}</em></span>
                     <span className={styles.queueTitle}>{item.activityTitle}</span>
                     <span className={styles.queueMeta}>Submitted {item.submittedDisplay}</span>

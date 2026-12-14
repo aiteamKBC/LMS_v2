@@ -34,6 +34,8 @@ COMPONENT_SETTINGS_SCHEMA = {
         'sessionDay': '',
         'sessionTime': '',
         'sessionDateTimeUtc': '',
+        'sessionScheduleWeekId': '',
+        'sessionScheduleSlot': 0,
         'durationMinutes': 60,
         'selectedGroupKeys': [],
         'selectedGroupNames': [],

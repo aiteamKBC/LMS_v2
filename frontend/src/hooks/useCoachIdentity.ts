@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from './useAuth';
 import { useCoachViewAs } from './useCoachViewAs';
 import { coachFetch } from '@/lib/coachFetch';
+import { normalizeCaseloadProgrammeStatus } from '@/pages/coach/caseload/lib/format';
 
 const SUPER_ADMIN_ACCESS = 'super-admin';
 
@@ -67,12 +68,14 @@ export function useCoachAssignedLearnerNames() {
       .then(async response => {
         const payload = await response.json().catch(() => ({})) as {
           detail?: string;
-          learners?: Array<{ name?: string }>;
+          learners?: Array<{ name?: string; rawProgramStatus?: string | null; enrollmentStatus?: string | null }>;
         };
         if (!response.ok) throw new Error(payload.detail || 'Unable to load coach caseload.');
         if (controller.signal.aborted) return;
         setAssignedLearnerNames(new Set(
           (payload.learners || [])
+            .filter(learner => normalizeCaseloadProgrammeStatus(learner.rawProgramStatus) !== 'withdrawn'
+              && normalizeCaseloadProgrammeStatus(learner.enrollmentStatus) !== 'withdrawn')
             .map(learner => String(learner.name || '').trim().toLocaleLowerCase())
             .filter(Boolean),
         ));

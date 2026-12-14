@@ -1,3 +1,4 @@
+import { accountReadingStorageKey } from './useReadingPreferences';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JourneyComponent } from '@/utils/learnerJourney';
@@ -42,7 +43,7 @@ describe('Embedded reading playback', () => {
     expect(view.container.querySelector(selector)).toBe(original);
 
     fireEvent.click(screen.getByRole('button', { name: 'Save highlights' }));
-    expect(localStorage.getItem('kbc-reading:READING-MEDIA:document')).toContain('data-learner-highlight');
+    expect(localStorage.getItem(accountReadingStorageKey(501, 'READING-MEDIA', 'document'))).toContain('data-learner-highlight');
     expect(view.container.querySelector(selector)).toBe(original);
 
     selectContents(view.container.querySelector('mark[data-learner-highlight]')!);
@@ -133,3 +134,8 @@ describe('Embedded reading playback', () => {
     expect(view.container.querySelector('video')).toBe(originalVideo);
   });
 });
+
+vi.mock('@/hooks/useAuth.helpers', async importOriginal => ({
+  ...await importOriginal<typeof import('@/hooks/useAuth.helpers')>(),
+  AuthContext: (await import('react')).createContext({ auth: { account: { id: 501, role: 'learner', subjectType: 'learner', subjectId: 42 } } }),
+}));

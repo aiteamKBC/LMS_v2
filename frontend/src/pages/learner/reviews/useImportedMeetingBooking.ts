@@ -22,7 +22,7 @@ export function useImportedMeetingBooking(learner: { kind: LearnerKind; id: stri
       fetchReviewHistory(learner.kind, learner.id, source === 'mcr' ? 'monthly-coaching' : 'progress-review'),
       fetchMeetingAttendance(learner.kind, learner.id),
     ]).then(([history, attendance]) => {
-      const review = history.reviews.find(item => item.id === reviewId);
+      const review = history.reviews.find(item => item.id === reviewId && item.modernVisibility !== 'absent');
       const allowed = source === 'mcr' ? ['monthly coaching meeting', 'monthly coaching', 'mcm'] : ['progress review', 'progress review (+ skills radar)'];
       if (!review || !allowed.includes(review.type.trim().toLowerCase())) throw new Error('This meeting is no longer available for scheduling. Return to your meetings and refresh the list.');
       const meeting = attendance.sessions.find(item => item.id === `imported-review:${reviewId}`);

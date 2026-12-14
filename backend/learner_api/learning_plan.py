@@ -168,7 +168,7 @@ def install_canonical_training_plan_module_ids(source, owner):
     return plan
 
 
-def install_canonical_training_plan_modules(source, profile):
+def install_canonical_training_plan_modules(source, profile, *, module_id=None):
     """Attach a compact normalized plan tree in one read.
 
     Monthly Plan originally used only the module FK list and rebuilt every
@@ -176,6 +176,8 @@ def install_canonical_training_plan_modules(source, profile):
     boundary.  Keep the performance benefit of a single values query while
     retaining the complete canonical ownership chain and saved placement.
     """
+    if module_id is not None and hasattr(source, "_canonical_training_plan"):
+        raise ValueError("A scoped plan requires a fresh projection source.")
     if hasattr(source, "_canonical_training_plan"):
         return source._canonical_training_plan
     source_id = getattr(source, "pk", None) or getattr(source, "id", None)
@@ -188,7 +190,7 @@ def install_canonical_training_plan_modules(source, profile):
         raise ValueError("The learner profile does not own this enrolment source.")
     using = getattr(getattr(profile, "_state", None), "db", None) or "enrolment"
     with connections[using].cursor() as cursor:
-        cursor.execute('''
+        statement = '''
             SELECT plan_module.id,plan_module.curriculum_module_id,module.title,
                    plan_week.id,plan_week.curriculum_week_id,week.title,
                    plan_component.id,plan_component.curriculum_component_id
@@ -205,7 +207,13 @@ def install_canonical_training_plan_modules(source, profile):
             ORDER BY plan_module.position,plan_module.id,
                      plan_week.position,plan_week.id,
                      plan_component.position,plan_component.id
-        ''', [profile_id])
+        '''
+        params = [profile_id]
+        if module_id is not None:
+            statement = statement.replace('WHERE plan_module.learner_id=%s',
+                'WHERE plan_module.learner_id=%s AND plan_module.curriculum_module_id=%s')
+            params.append(module_id)
+        cursor.execute(statement, params)
         rows = cursor.fetchall()
 
     modules = {}
@@ -583,7 +591,7 @@ _LIVE_MODULE_SQL = f"""
     SELECT m.module_catalogue_id, m.title, m.programme_id, {module_placement_names_sql('m')},
            {module_expected_otjh_sql('m')} AS total_otjh,
            (SELECT COUNT(*) FROM curriculum.weeks w WHERE w.module_catalogue_id=m.module_catalogue_id AND {visible_week_sql('w')}) AS weeks_number,
-           m.source_type, m.start_date, m.end_date, m.learner_roster_mode
+           m.source_type, m.sessions_number, m.start_date, m.end_date, m.learner_roster_mode
     FROM curriculum.modules m
     WHERE TRUE
 """
@@ -1376,8 +1384,8 @@ def _serialize(learner, *, canonical_plan, plan_version):
         (module_id for module_id in canonical_ids if module_id not in by_id), owner=_hours_owner(learner)
     )
     plan = [
-        by_id.get(module_id) or off_programme[module_id]
-        for module_id in canonical_ids
+        by_id.get(module_id) or off_programme.get(module_id) or _orphan_module(module)
+        for module_id, module in zip(canonical_ids, canonical_plan)
     ]
 
     chosen = {module["moduleId"] for module in plan}

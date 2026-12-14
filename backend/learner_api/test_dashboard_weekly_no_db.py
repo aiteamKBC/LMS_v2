@@ -94,6 +94,32 @@ class RecordedKsbMappingTests(SimpleTestCase):
 
 
 class DashboardWeeklyTests(SimpleTestCase):
+    def test_certificate_read_preserves_core_facts_without_page_enrichment(self):
+        source = SimpleNamespace(pk=265, _canonical_training_plan=[])
+        selected = {'weekId': 'M1:9', 'summary': {'otjhHours': .25},
+                    'activities': [{'id': 'C1', 'status': 'completed', 'expectedHours': 1}]}
+        payload = {'modules': [{'id': 'M1'}], 'weeks': [{'id': 'M1:9', 'weekId': 'W1', 'moduleId': 'M1'}],
+                   'selectedWeek': selected}
+        with patch.object(weekly.canonical_learning, 'require_profile', return_value={'id': 17}), \
+             patch.object(weekly, 'learner_profile_for_source', return_value=SimpleNamespace(pk=17, enrolment_id=265)), \
+             patch.object(weekly, 'read_weekly_learning', return_value=payload) as read, \
+             patch.object(weekly, '_resolve_from_master') as routing, \
+             patch.object(weekly, 'recorded_ksbs') as ksbs, \
+             patch.object(weekly, 'reflection_ksbs') as reflection, \
+             patch.object(weekly, 'weekly_presentation') as presentation:
+            result = weekly.read_dashboard_weekly(source, 265, module_id='M1', physical_week_id='W1',
+                home_projection=True, module_navigation=True, prefer_current=False, include_actions=False)
+            self.assertIs(result, payload)
+            self.assertEqual(read.call_args.kwargs['physical_week_id'], 'W1')
+            self.assertFalse(read.call_args.kwargs['include_actions'])
+            for enrich in (routing, ksbs, reflection, presentation):
+                enrich.assert_not_called()
+            for changes in ({'weekId': 'OTHER'}, {'moduleId': 'OTHER'}):
+                payload['weeks'][0] = {**payload['weeks'][0], **changes}
+                with self.assertRaises(weekly.ServiceError):
+                    weekly.read_dashboard_weekly(source, 265, module_id='M1', physical_week_id='W1',
+                        home_projection=True, include_actions=False)
+
     def test_weekly_installs_compact_owned_plan_instead_of_full_orm_tree(self):
         source = SimpleNamespace(pk=285)
         profile = SimpleNamespace(pk=407, enrolment_id=285)
@@ -229,7 +255,8 @@ class DashboardWeeklyTests(SimpleTestCase):
              patch.object(weekly, '_resolve_from_master', return_value=([], [], [{'componentId': 'C1', 'type': 'reflection'}])) as routing, \
              patch.object(weekly, '_apply_programme_assignment_template', side_effect=lambda rows, programme: rows), \
              patch.object(weekly, 'reflection_ksbs', return_value={'C1': [{'status': 'draft', 'codes': ['K1']}]}) as selections, \
-             patch.object(weekly, 'recorded_ksbs', return_value={'C1': ['S2']}) as recorded:
+             patch.object(weekly, 'recorded_ksbs', return_value={'C1': ['S2']}) as recorded, \
+             patch.object(weekly, 'weekly_presentation', return_value={'C1': {'sourceContentType': 'point_reading'}}) as presentation:
             result = weekly.read_dashboard_weekly(source, 265, module_id='M1', week_id='slot:M1:1')
         self.assertEqual(routing.call_args.kwargs['week_ids'], ['W1'])
         self.assertEqual(routing.call_args.kwargs['assigned_modules'], [canonical_module])
@@ -240,6 +267,8 @@ class DashboardWeeklyTests(SimpleTestCase):
         selections.assert_called_once_with({'id': 17}, ['C1'])
         self.assertEqual(result['selectedWeek']['activities'][0]['recordedKsbCodes'], ['S2'])
         recorded.assert_called_once_with({'id': 17}, ['C1'])
+        presentation.assert_called_once_with('M1', 'W1', ['C1'])
+        self.assertEqual(result['selectedWeek']['activities'][0]['sourceContentType'], 'point_reading')
         self.assertNotIn('components', result)
 
     def test_repeated_authored_week_slots_have_distinct_request_ids(self):

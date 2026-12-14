@@ -26,7 +26,9 @@ export function UnsavedReviewChangesDialog({
   const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     panelRef.current?.querySelector<HTMLElement>('button:not([disabled])')?.focus();
+    return () => { if (previouslyFocused?.isConnected) previouslyFocused.focus(); };
   }, []);
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {

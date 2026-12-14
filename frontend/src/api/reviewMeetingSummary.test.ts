@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchMigratedReviewIntelligence, generateReviewMeetingSummary, uploadMigratedSummaryTranscript } from './reviewInstances';
+import { fetchMigratedReviewIntelligence, generateMigratedTeamsSummary, generateReviewMeetingSummary, uploadMigratedSummaryTranscript } from './reviewInstances';
 
 const coachFetch = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/coachFetch', () => ({ coachFetch }));
@@ -10,6 +10,14 @@ beforeEach(() => {
 });
 
 describe('summary context transport', () => {
+  it('identifies the current PR and revision, without sending a selected meeting', async () => {
+    await generateMigratedTeamsSummary('imported-review:synthetic', 'v2', 1, { action: 'Draft' });
+    const [url, request] = coachFetch.mock.calls[0];
+    expect(url).toBe('/coach_api/migrated-reviews/imported-review%3Asynthetic/summary/from-teams');
+    expect(JSON.parse(request.body)).toEqual({ generateSummary: true, answerVersion: 'v2', reviewRevision: 1,
+      reviewAnswers: { action: 'Draft' } });
+  });
+
   it('sends current answers as multipart context for native generation with or without an upload', async () => {
     const answers = { question: 'Current answer', cleared: null };
     const file = new File(['WEBVTT'], 'synthetic.vtt', { type: 'text/vtt' });

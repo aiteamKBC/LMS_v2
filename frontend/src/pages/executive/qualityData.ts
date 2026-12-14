@@ -290,6 +290,22 @@ async function allReviews(start: string, end: string, signal: AbortSignal) {
   return pages.flat();
 }
 
+/** The same saved Quality audit records used by Executive's Without a ticket filter. */
+export async function loadQualityAuditRecordsForTickets(signal: AbortSignal): Promise<QualityRecord[]> {
+  signal.throwIfAborted();
+  const end = todayIso(TIME_ZONE_LABEL);
+  const start = addDays(end, -365);
+  const [catalog, rows] = await Promise.all([overviewQualityForms(signal), allReviews(start, end, signal)]);
+  signal.throwIfAborted();
+  const visibleForms = catalog.forms.filter(card => !isQualityDashboardHiddenFormName(card.title));
+  const rowsByType = new Map<string, QualitySummary[]>();
+  rows.forEach(row => {
+    const key = row.reviewType || 'UNKNOWN';
+    rowsByType.set(key, [...(rowsByType.get(key) ?? []), row]);
+  });
+  return visibleForms.flatMap(card => formRecords(card, rowsByType.get(card.reviewType) ?? [], null));
+}
+
 export async function loadLiveQmsData(signal: AbortSignal): Promise<LiveQmsData> {
   signal.throwIfAborted();
   const end = todayIso(TIME_ZONE_LABEL);

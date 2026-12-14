@@ -15,7 +15,6 @@ FIXTURE = json.loads((ROOT / 'tests/fixtures/instance_boundary.json').read_text(
 ORIGINAL = ast.parse(FIXTURE['source'])
 OWNERS = FIXTURE['owners']
 
-
 def find(tree, name):
     return next(n for n in tree.body if getattr(n, 'name', None) == name or
                 isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and n.targets[0].id == name)
@@ -79,9 +78,14 @@ def reviewed_native_mcm_delta(node):
         replace(before, before + "\n    snapshot.update(display_metadata(live_snapshot.get('name'), snapshot.get('reviewTypeCode') or live_snapshot.get('reviewTypeCode')))")
     elif node.name == 'review_instance_form_definition':
         replace("'name': live_name,", "'name': live_name, **{key: snapshot[key] for key in ('displayName', 'displayTopic') if key in snapshot},")
-        before = "if result['template']['reviewTypeCode'] == review_types.REVIEW_TYPE_CODE_PROGRESS_REVIEW:"
-        replace(before, "if result['template']['reviewTypeCode'] == REVIEW_TYPE_CODE_MCM:\n"
+        before = 'from .review_pdf import pdf_availability'
+        replace(before, "from .instance_planning import _is_native_mcm_instance, _mcm_planning_payload\n"
+            "    if _is_native_mcm_instance(instance_row, snapshot):\n"
             "        result['mcmPlanning'] = _mcm_planning_payload(instance_row, answers_by_field, snapshot.get('sections', []))\n    " + before)
+    elif node.name in {'resolve_programme_review_occurrences', 'programme_review_template_identifiers'}:
+        # Incoming request-local cache retains one type lookup per operation.
+        replace('type_index = review_types.review_type_index()',
+                'type_index = _request_type_index(template_cache)')
     elif node.name == '_save_review_instance_answers_locked':
         replace('for field_id, value in (answers or {}).items():', '''is_mcm = _is_native_mcm_instance(instance_row, snapshot)
     if is_mcm:
@@ -151,7 +155,7 @@ class InstanceBoundaryTests(unittest.TestCase):
                 self.assertEqual(ast.dump(node.body[1].value), ast.dump(expected))
 
     def test_domain_closure_and_direction(self):
-        for owner in sorted(set(OWNERS.values())):
+        for owner in sorted(set(OWNERS.values()) | {'application.instance_planning', 'domain.target_planning'}):
             text = (ROOT / (owner.replace('.', '/') + '.py')).read_text()
             for node in ast.walk(ast.parse(text)):
                 if isinstance(node, ast.ImportFrom):

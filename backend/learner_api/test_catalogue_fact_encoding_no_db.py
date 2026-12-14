@@ -67,8 +67,8 @@ class CatalogueFactEncodingTests(SimpleTestCase):
         self.assertEqual(result, [expected])
         reconcile.assert_called_once_with({'id':9}, [expected])
         statement, params = read.call_args.args
-        self.assertEqual(params, [9,[11]])
-        self.assertIn('progress.learner_id=%s', statement)
+        self.assertEqual(params, [[9],[11]])
+        self.assertIn('progress.learner_id=ANY(%s)', statement)
         self.assertIn('progress.deleted_at IS NULL', statement)
         self.assertIn('AND progress.id=ANY(%s)', statement)
         self.assertIn('ORDER BY p.reporting_month,p.reporting_started_at NULLS LAST,p.id', statement)

@@ -372,6 +372,7 @@ function MeetingSummaryCard({
         {editing ? (
           <div className="grid gap-4">
             <SummaryListEditor label="Key points" values={draft.keyPoints} placeholder="Add a key discussion point" onChange={(keyPoints) => setDraft({ ...draft, keyPoints })} />
+            {draft.previousTargets !== undefined && <SummaryListEditor label="From last time" values={draft.previousTargets} placeholder="Record the previous target outcome" onChange={(previousTargets) => setDraft({ ...draft, previousTargets })} />}
             {draft.strengths !== undefined && <SummaryListEditor label="Strengths" values={draft.strengths} placeholder="Add an evidenced strength" onChange={(strengths) => setDraft({ ...draft, strengths })} />}
             {draft.developmentAreas !== undefined && <SummaryListEditor label="Areas for development" values={draft.developmentAreas} placeholder="Add an area discussed for development" onChange={(developmentAreas) => setDraft({ ...draft, developmentAreas })} />}
             {draft.agreedTargets !== undefined && <SummaryListEditor label="Agreed targets" values={draft.agreedTargets} placeholder="Add a target accepted by learner and coach" onChange={(agreedTargets) => setDraft({ ...draft, agreedTargets })} />}
@@ -432,6 +433,7 @@ function MeetingSummaryCard({
             ) : null}
 
             {([
+              ['From last time', visibleSummary.previousTargets],
               ['Strengths', visibleSummary.strengths],
               ['Areas for development', visibleSummary.developmentAreas],
               ['Agreed targets', visibleSummary.agreedTargets],

@@ -40,6 +40,9 @@ def reschedule(request, instance_id):
     definition = v._imported_review_definition(owner, instance_id)
     if not definition:
         return v.coach_error(request, code="UNAUTHORIZED", message="Imported review not found for this coach.", status=404)
+    from learner_api.aptem_review_visibility import ABSENT
+    if (definition.get("historicalReview") or {}).get("modernVisibility") == ABSENT:
+        return conflict("This review is no longer in Aptem's current reviews.")
     try:
         payload = v.parse_json_body(request)
         validator = v.ObjectValidator(payload)
@@ -102,6 +105,8 @@ def reschedule(request, instance_id):
             definition = v._imported_review_definition(owner, instance_id)
             if not definition or not definition.get("migratedForm") or definition.get("readOnly"):
                 return conflict("This imported review is no longer editable.")
+            if (definition.get("historicalReview") or {}).get("modernVisibility") == ABSENT:
+                return conflict("This review is no longer in Aptem's current reviews.")
             overlay = v._owned_migrated_overlay(owner, definition, lock=True, lock_calendar=True)
             if not overlay:
                 return conflict("The imported review association changed. Reload it.")

@@ -336,16 +336,22 @@ def require_all_access(*accesses):
 def _accesses_of(account):
     """Every access grant on a staff account, or an empty set for anyone else.
 
-    Read from the staff row rather than cached on the account, for the same
-    reason ``role`` is recomputed per request: an access changed in the console
-    must take effect on the account's next request, not their next sign-in.
+    Resolve shared grants plus the Coach-table grant once on each authenticated
+    request. Console changes take effect on the next request, not next sign-in.
     """
     if account.subject_type != "staff":
         return frozenset()
+    if getattr(account, '_staff_access_unavailable', False):
+        return frozenset()
+    # authenticate_request refreshes these on this request. Do not repeat the
+    # shared account/Coach lookups for each decorator on the same request.
+    refreshed = getattr(account, '_staff_accesses', None)
+    if isinstance(refreshed, frozenset):
+        return refreshed
     from django.db import DatabaseError
 
     from learner_api.models import StaffUser
-    from .identity import accesses_for_staff
+    from .workspace_grants import staff_accesses
 
     try:
         row = (
@@ -356,7 +362,10 @@ def _accesses_of(account):
     except DatabaseError:
         # Fail closed: an unreadable grant is not a grant.
         return frozenset()
-    return accesses_for_staff(row) if row else frozenset()
+    try:
+        return staff_accesses(row) if row else frozenset()
+    except DatabaseError:
+        return frozenset()
 
 
 def require_permission(*permissions):
@@ -507,15 +516,14 @@ def coach_owns_learner(account, learner_id):
     from django.db.models.functions import Lower, Trim
 
     from learner_api.constants import ACCESS_COACH
-    from learner_api.models import LearnerProfile, StaffUser
-    from .identity import accesses_for_staff
+    from learner_api.models import LearnerProfile
+    from coach_api.identities import coach_for_staff
     from .security import normalize_email
 
     try:
-        staff = (StaffUser.objects.filter(pk=account.subject_id)
-                 .only("email", "access", "access_extra").first())
+        staff = coach_for_staff(account.subject_id)
         email = normalize_email(getattr(staff, "email", ""))
-        if not staff or not email or ACCESS_COACH not in accesses_for_staff(staff):
+        if not staff or not email:
             return False
         return (LearnerProfile.objects.annotate(coach_email_key=Lower(Trim("coach_email")))
                 .filter(coach_email_key=email, enrolment_id=learner_id).exists())

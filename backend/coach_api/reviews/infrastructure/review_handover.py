@@ -108,8 +108,8 @@ def save_assignment(user, profile, fields, profile_fields):
                 or source_for_learner(stored_user, stored_profile).kind != 'aptem'
                 or source_for_learner(stored_user, stored_profile).aptem_id != identity.aptem_id):
             raise ReviewIdentityConflict('The learner identity changed. Reload before reassigning the Coach.')
-        staff = list(StaffUser.objects.using('default').filter(email__iexact=new_owner).only('username', 'email')[:2])
-        if len(staff) != 1:
+        from .identities import coach_for_email
+        if coach_for_email(new_owner, using='default') is None:
             return blocked('assigned_coach_identity_unresolved')
         rows = source_reviews(profile.pk)
         overlays = list(ImportedReviewInstance.objects.filter(learner_profile_id=profile.pk).order_by('pk'))

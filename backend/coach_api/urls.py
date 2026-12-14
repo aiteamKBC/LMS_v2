@@ -6,7 +6,7 @@ from .csrf import coach_csrf_token
 from .recordings_api import coaching_recordings_calendar, coaching_recording_session, coaching_recording_content, coaching_recordings_learners, coaching_saved_evidence_download, coaching_saved_evidence_pdf
 from .recordings_quality_api import coaching_quality_suggestion
 from .quality_review_api import review_context, reviews, effectiveness, review_detail, review_image, review_document, review_attachment, review_evidence_file
-from .quality_review_tickets import collection as quality_review_tickets, detail as quality_review_ticket
+from .quality_review_tickets import collection as quality_review_tickets, detail as quality_review_ticket, files as quality_review_ticket_files
 from .quality_form_api import quality_form, quality_forms
 from .recordings_link_api import coaching_linked_meeting
 from .completion_api import completion_notifications
@@ -16,6 +16,7 @@ from .attendance_loading import coach_attendance_options, coach_attendance_group
 from . import personal_learning
 from . import monthly_logs
 from . import extra_activities
+from . import extra_activity_ai
 from . import unmatched_attendance
 from . import presentations
 from . import lms_support_tickets
@@ -34,13 +35,14 @@ from .review_pdf import coach_mcm_pdf
 from .review_transcript_pdf import coach_review_transcript_pdf
 from .previous_review_transcript_pdf import previous_review_transcript_pdf
 from .migrated_completion_views import (
-    migrated_review_submit, migrated_review_coach_sign,
+    migrated_review_submit, migrated_review_coach_sign, progress_review_summary_save,
     migrated_review_complete, migrated_review_generate_pdf,
 )
 from .migrated_intelligence_views import (
     migrated_review_intelligence, migrated_review_check_session, migrated_review_summary,
 )
 from .migrated_summary_upload import migrated_review_summary_upload
+from .migrated_quality_summary import migrated_review_teams_summary
 from .migrated_progress_views import migrated_review_progress
 from .dashboard_view import coach_dashboard, coach_dashboard_section
 from .dashboard_activity_plan import coach_dashboard_activity_plan, coach_dashboard_activity_plans
@@ -98,6 +100,10 @@ urlpatterns = [
     path('coach/extra-activities', extra_activities.activities, name='coach-extra-activities'),
     path('coach/extra-activities/<uuid:activity_id>', extra_activities.activity_detail,
          name='coach-extra-activity-detail'),
+    path('coach/extra-activities/<uuid:activity_id>/ai-prompt', extra_activity_ai.activity_ai_prompt,
+         name='coach-extra-activity-ai-prompt'),
+    path('coach/extra-activities/<uuid:activity_id>/ai-feedback', extra_activity_ai.activity_ai_feedback,
+         name='coach-extra-activity-ai-feedback'),
     path('coach/extra-activities/learners', extra_activities.learners, name='coach-extra-activities-learners'),
     path('coach/completion-notifications', completion_notifications, name='coach-completion-notifications'),
     path('coaching-recordings/meetings/<str:identity>', coaching_linked_meeting, name='coaching-linked-meeting'),
@@ -108,6 +114,7 @@ urlpatterns = [
     path('coaching-recordings/quality/effectiveness', effectiveness, name='coaching-quality-effectiveness'),
     path('coaching-recordings/quality/tickets', quality_review_tickets, name='coaching-quality-tickets'),
     path('coaching-recordings/quality/tickets/<uuid:review_id>', quality_review_ticket, name='coaching-quality-ticket'),
+    path('coaching-recordings/quality/tickets/<uuid:review_id>/files', quality_review_ticket_files, name='coaching-quality-ticket-files'),
     path('coaching-recordings/quality/reviews/<uuid:review_id>', review_detail, name='coaching-quality-detail'),
     path('coaching-recordings/quality/reviews/<uuid:review_id>/pdf', review_document, name='coaching-quality-pdf'),
     path('coaching-recordings/quality/reviews/<uuid:review_id>/documents/<int:version>', review_attachment, name='coaching-quality-attachment'),
@@ -135,6 +142,8 @@ urlpatterns = [
     path('migrated-reviews/<str:review_id>/check-session', migrated_review_check_session, name='migrated-review-check-session'),
     path('migrated-reviews/<str:review_id>/summary', migrated_review_summary, name='migrated-review-summary'),
     path('migrated-reviews/<str:review_id>/summary/from-upload', migrated_review_summary_upload, name='migrated-review-summary-upload'),
+    path('migrated-reviews/<str:review_id>/summary/from-teams', migrated_review_teams_summary, name='migrated-review-teams-summary'),
+    path('migrated-reviews/<str:review_id>/summary/finalise', progress_review_summary_save, name='progress-review-summary-save'),
     path('migrated-reviews/<str:review_id>/submit', migrated_review_submit, name='migrated-review-submit'),
     path('migrated-reviews/<str:review_id>/reopen', reopen_review, name='migrated-review-reopen'),
     path('migrated-reviews/<str:review_id>/revisions/<int:number>/pdf', coach_revision_pdf, name='migrated-review-revision-pdf'),

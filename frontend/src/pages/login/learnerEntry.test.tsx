@@ -38,6 +38,7 @@ function signInFromDashboard() {
   ]}><Routes>
     <Route path="/login" element={<LoginPage />} />
     <Route element={<OldOtjhGate><Outlet /></OldOtjhGate>}>
+      <Route path="/learning-view" element={<><h1>Learning view chooser</h1><Link to="/learner/home">Tab View</Link></>} />
       <Route path="/learner/home" element={<><h1>Student landing page</h1><Link to="/workspace/learner/dashboard">Dashboard</Link></>} />
       <Route path="/workspace/learner/dashboard" element={<h1>Learner dashboard</h1>} />
       <Route path="/old-otjh/months" element={<h1>Previous records to sign</h1>} />
@@ -51,6 +52,8 @@ function signInFromDashboard() {
 it.each(['new', 'existing'] as const)('opens the landing page first for an allowed %s learner and keeps Dashboard usable', async classification => {
   vi.mocked(fetchLearnerEntry).mockResolvedValue({ ...allowed, classification });
   signInFromDashboard();
+  expect(await screen.findByRole('heading', { name: 'Learning view chooser' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('link', { name: 'Tab View' }));
   expect(await screen.findByRole('heading', { name: 'Student landing page' })).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'Learner dashboard' })).not.toBeInTheDocument();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();

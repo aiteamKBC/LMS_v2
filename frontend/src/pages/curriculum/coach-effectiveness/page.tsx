@@ -1,18 +1,22 @@
+import { QualityPageHeader } from '@/pages/quality/QualityPageHeader';
 import { memo, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { coachEffectivenessReviews, invalidateQualityReviews, qualityReviewTickets, qualityTicketBucket, type CoachEffectivenessReview, type QualityReviewTicket } from '@/api/coachingQualityReviews';
-import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
+import { BarChart3, CalendarCheck, CircleAlert, CircleCheck, Download, Info, Layers, ListChecks, Repeat2, SlidersHorizontal, Ticket, TrendingUp, TriangleAlert, UserRoundCheck, Users } from 'lucide-react';
+import { Bar, BarChart, CartesianGrid, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { allQualityReviewTickets, coachEffectivenessReviews, invalidateQualityReviews, qualityTicketBucket, type CoachEffectivenessReview, type QualityReviewTicket } from '@/api/coachingQualityReviews';
+import { QualityWorkspace } from '@/pages/quality/QualityWorkspace';
 import { BUSINESS_TIME_ZONE } from '@/lib/timeZones';
 import { curriculumNavItems } from '@/mocks/navigation';
-import FeedbackTicketPanel from '@/pages/dashboard/components/FeedbackTicketPanel';
 import QualityModal from '@/pages/coaching-recordings/QualityModal';
-import { businessMonth, coachEffectiveness, improvementTrend, ratingsReport, type MeetingTrend } from './model';
+import { qualityTicketHref } from '@/pages/curriculum/quality-tickets/links';
+import { businessMonth, coachEffectiveness, coachSummaryRows, improvementTrend, inQualityPeriod, ratingsByMonth, ratingsReport, type MonthlyRatings } from './model';
+import styles from './page.module.css';
 
 const chartColours = { red: '#dc3545', amber: '#e99620', green: '#16a34a', resolved: '#15965a', improving: '#4b8fe8', repeated: '#e99620', worsened: '#dc3545' };
+const performanceColours = { improved: chartColours.green, declined: chartColours.red, unchanged: '#c89f4a' };
 const criteriaPageSize = 10;
 const ticketPageSize = 10;
-const tooltipStyle = { borderRadius: 10, border: '1px solid #e3d9eb', background: '#fff', color: '#241530', fontSize: 12 };
+const tooltipStyle = { borderRadius: 10, border: '1px solid var(--quality-border)', background: 'var(--quality-surface)', color: 'var(--quality-text)', fontSize: 12 };
 const meetingDate = (instant: string) => new Intl.DateTimeFormat('en-GB', {
   timeZone: BUSINESS_TIME_ZONE, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
 }).format(new Date(instant));
@@ -20,56 +24,119 @@ const monthLabel = (month: string) => new Intl.DateTimeFormat('en-GB', {
   timeZone: BUSINESS_TIME_ZONE, month: 'short', year: 'numeric',
 }).format(new Date(`${month}-01T12:00:00Z`));
 const percentage = (part: number, total: number) => `${total ? (part / total * 100).toFixed(1) : '0.0'}%`;
+const ratingColours = { red: chartColours.red, amber: chartColours.amber, green: chartColours.green, gold: '#c89f4a' };
+const ratingOrder = ['red', 'amber', 'green', 'gold'] as const;
+const ratingLabels = {
+  red: 'Needs urgent work', amber: 'Needs some work', green: 'Good', gold: 'High quality',
+};
 
-const MeetingRatingsChart = memo(function MeetingRatingsChart({ meetings, ratingFilter }: {
-  meetings: MeetingTrend[]; ratingFilter: 'red' | 'amber' | null;
-}) {
-  return <ResponsiveContainer width="100%" height="100%"><BarChart data={meetings} margin={{ top: 8, right: 16, left: 0, bottom: 24 }}>
+const MonthlyRatingsChart = memo(function MonthlyRatingsChart({ months }: { months: MonthlyRatings[] }) {
+  const rows = months.filter((row) => row.assessed > 0);
+  if (!rows.length) return <p className="py-12 text-center text-sm text-foreground-600">No assessed criteria in this period.</p>;
+  return <div role="region" aria-label="Ratings by month chart">
+    <div className={styles.monthlyRatings}>
+      {rows.map((row) => <section key={row.month} className={styles.ratingMonth} aria-label={`${monthLabel(row.month)} ratings`}>
+        <div className={styles.ratingMonthHeading}>
+          <h3>{monthLabel(row.month)}</h3><span>{row.assessed} assessed criteria</span>
+        </div>
+        <ul className={styles.ratingBars}>
+          {ratingOrder.map((rating) => <li key={rating}>
+            <div className={styles.ratingBarLabel}>
+              <span><i style={{ backgroundColor: ratingColours[rating] }} aria-hidden="true" />{ratingLabels[rating]}</span>
+              <strong>{percentage(row[rating], row.assessed)}</strong>
+            </div>
+            <div className={styles.ratingTrack} aria-hidden="true"><div style={{ width: `${row[rating] / row.assessed * 100}%`, backgroundColor: ratingColours[rating] }} /></div>
+            <p className={styles.ratingBarCount}>{rating[0].toUpperCase() + rating.slice(1)} · {row[rating]} of {row.assessed} criteria</p>
+          </li>)}
+        </ul>
+      </section>)}
+    </div>
+    <div className="sr-only"><table aria-label="Monthly rating counts and percentages"><thead><tr><th>Month</th><th>Assessed criteria</th>{ratingOrder.map((rating) => <th key={rating}>{rating}</th>)}</tr></thead>
+      <tbody>{months.map((row) => <tr key={row.month}><th>{monthLabel(row.month)}</th><td>{row.assessed}</td>
+        {ratingOrder.map((rating) => <td key={rating}>{row[rating]} ({percentage(row[rating], row.assessed)})</td>)}
+      </tr>)}</tbody></table></div>
+  </div>;
+});
+
+const MonthlyRagChart = memo(function MonthlyRagChart({ months }: { months: MonthlyRatings[] }) {
+  return <ResponsiveContainer width="100%" height="100%"><BarChart data={months} maxBarSize={52} margin={{ top: 8, right: 16, left: 0, bottom: 8 }}>
     <CartesianGrid strokeDasharray="3 3" vertical={false} />
-    <XAxis dataKey="startsAt" tickFormatter={(value: string) => meetingDate(value).split(',')[0]} angle={-35} textAnchor="end" height={60} fontSize={10} />
+    <XAxis dataKey="month" tickFormatter={monthLabel} fontSize={11} />
     <YAxis allowDecimals={false} fontSize={11} />
-    <Tooltip contentStyle={tooltipStyle} labelFormatter={(_, payload) => {
-      const meeting = payload?.[0]?.payload as MeetingTrend | undefined;
-      return meeting ? `${meeting.coachName} · ${meetingDate(meeting.startsAt)}` : '';
-    }} />
-    {(!ratingFilter || ratingFilter === 'red') && <Bar dataKey="red" name="Red" stackId="rag" fill={chartColours.red} isAnimationActive={false} />}
-    {(!ratingFilter || ratingFilter === 'amber') && <Bar dataKey="amber" name="Amber" stackId="rag" fill={chartColours.amber} isAnimationActive={false} />}
-    {!ratingFilter && <Bar dataKey="green" name="Green" stackId="rag" fill={chartColours.green} isAnimationActive={false} />}
+    <Tooltip cursor={false} contentStyle={tooltipStyle} labelFormatter={(month) => monthLabel(String(month))} />
+    <Bar dataKey="red" name="Red" stackId="rag" fill={chartColours.red} isAnimationActive={false} />
+    <Bar dataKey="amber" name="Amber" stackId="rag" fill={chartColours.amber} isAnimationActive={false} />
+    <Bar dataKey="green" name="Green" stackId="rag" fill={chartColours.green} isAnimationActive={false} />
   </BarChart></ResponsiveContainer>;
 });
 
 type Movement = { name: string; value: number; fill: string };
+const movementPresentation: Record<string, { icon: typeof CircleCheck; description: string }> = {
+  Resolved: { icon: CircleCheck, description: 'Now Green or Gold' },
+  Improved: { icon: TrendingUp, description: 'Red → Amber' },
+  Repeated: { icon: Repeat2, description: 'Same Red or Amber rating' },
+  Worsened: { icon: TriangleAlert, description: 'Amber → Red' },
+};
 const MovementChart = memo(function MovementChart({ transitions }: { transitions: Movement[] }) {
-  return <ResponsiveContainer width="100%" height="100%"><BarChart data={transitions} layout="vertical" margin={{ left: 4, right: 20 }}>
-    <CartesianGrid strokeDasharray="3 3" horizontal={false} />
-    <XAxis type="number" allowDecimals={false} />
-    <YAxis type="category" dataKey="name" width={80} fontSize={11} />
-    <Tooltip contentStyle={tooltipStyle} />
-    <Bar dataKey="value" name="Criteria" radius={[0, 4, 4, 0]} isAnimationActive={false}>{transitions.map((item) => <Cell key={item.name} fill={item.fill} />)}</Bar>
-  </BarChart></ResponsiveContainer>;
+  const total = transitions.reduce((sum, item) => sum + item.value, 0);
+  if (!total) return <p className="flex h-full items-center justify-center text-center text-sm text-foreground-600">No eligible next rated meeting in this period.</p>;
+  return <div className={styles.movementChart}>
+    <div className={styles.movementSummary}><strong>{total}</strong><span>compared criteria</span></div>
+    <div className={styles.movementDistribution} aria-hidden="true">
+      {transitions.filter((item) => item.value > 0).map((item) => <span key={item.name}
+        style={{ width: `${item.value / total * 100}%`, backgroundColor: item.fill }} />)}
+    </div>
+    <ul className={styles.movementOutcomes} aria-label="Next review outcomes">
+      {transitions.map((item) => {
+        const { icon: OutcomeIcon, description } = movementPresentation[item.name];
+        return <li key={item.name} className={styles.movementOutcome} style={{ borderTopColor: item.fill }}>
+          <div className={styles.movementOutcomeHeading}><OutcomeIcon size={17} aria-hidden="true" style={{ color: item.fill }} /><span>{item.name}</span></div>
+          <div className={styles.movementOutcomeValues}><strong>{item.value}</strong><span>{percentage(item.value, total)}</span></div>
+          <p>{description}</p>
+        </li>;
+      })}
+    </ul>
+  </div>;
 });
 
 type PerformancePoint = ReturnType<typeof improvementTrend>[number];
 const PerformanceChart = memo(function PerformanceChart({ points }: { points: PerformancePoint[] }) {
-  return <ResponsiveContainer width="100%" height="100%"><LineChart data={points} margin={{ top: 12, right: 24, left: 0, bottom: 24 }}>
-    <CartesianGrid strokeDasharray="3 3" vertical={false} />
-    <XAxis dataKey="month" tickFormatter={monthLabel} angle={-35} textAnchor="end" height={60} fontSize={10} />
-    <YAxis domain={[0, 100]} tickFormatter={(value: number) => `${value}%`} fontSize={11} />
-    <Tooltip contentStyle={tooltipStyle} labelFormatter={(_, payload) => {
-      const point = payload?.[0]?.payload as PerformancePoint | undefined;
-      return point ? `${monthLabel(point.month)} · ${point.improved} improved, ${point.declined} declined of ${point.compared} compared` : '';
-    }} />
-    <Line type="linear" dataKey="performance" name="Improved criteria" unit="%" stroke="#6b2ca0" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} isAnimationActive={false} />
-    <Line type="linear" dataKey="declination" name="Declined criteria" unit="%" stroke="#dc3545" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} isAnimationActive={false} />
-  </LineChart></ResponsiveContainer>;
+  return <div className={styles.performanceScroll} role="region" aria-label="Monthly improvement pie charts" tabIndex={0}>
+    <div className={styles.performancePies}>
+      {points.map((point) => {
+        const outcomes = [
+          { name: 'Improved', value: point.improved, fill: performanceColours.improved },
+          { name: 'Declined', value: point.declined, fill: performanceColours.declined },
+          { name: 'Unchanged', value: point.compared - point.improved - point.declined, fill: performanceColours.unchanged },
+        ];
+        return <section key={point.month} className={styles.performanceMonth} aria-label={`${monthLabel(point.month)} improvement and decline`}>
+          <div className={styles.ratingMonthHeading}><h3>{monthLabel(point.month)}</h3><span>{point.compared} compared criteria</span></div>
+          <div className={styles.performancePie}>
+            <ResponsiveContainer width="100%" height="100%"><PieChart>
+              <Pie data={outcomes} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={78}
+                stroke="var(--quality-surface)" strokeWidth={2} isAnimationActive={false} />
+              <Tooltip contentStyle={tooltipStyle} itemStyle={{ color: 'var(--quality-text)' }}
+                formatter={(value, name) => [`${value} of ${point.compared} compared criteria (${percentage(Number(value), point.compared)})`, String(name)]} />
+            </PieChart></ResponsiveContainer>
+          </div>
+          <ul className={styles.performanceValues} aria-label={`${monthLabel(point.month)} outcomes`}>
+            {outcomes.map((outcome) => <li key={outcome.name}>
+              <span><i style={{ backgroundColor: outcome.fill }} aria-hidden="true" />{outcome.name}</span>
+              <strong>{percentage(outcome.value, point.compared)}</strong><small>{outcome.value} of {point.compared}</small>
+            </li>)}
+          </ul>
+        </section>;
+      })}
+    </div>
+  </div>;
 });
 
 export default function CoachEffectivenessPage() {
-  return <WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems}
-    workspaceLabel="Curriculum Studio" pageTitle="Coach Effectiveness" pageSubtitle="Coach quality outcomes"
-    breadcrumbCurrentLabel="Coach Effectiveness">
+  return <QualityWorkspace role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems}
+    workspaceLabel="Curriculum Studio" pageTitle="Coach Quality" pageSubtitle="Meeting reviews and coaching outcomes"
+    breadcrumbCurrentLabel="Coach Quality">
     <CoachEffectivenessContent />
-  </WorkspaceShell>;
+  </QualityWorkspace>;
 }
 
 function CoachEffectivenessContent() {
@@ -80,21 +147,23 @@ function CoachEffectivenessContent() {
   const [formChoice, setFormKey] = useState('');
   const [criterionChoice, setCriterionKey] = useState('');
   const [monthChoice, setMonthKey] = useState('');
-  const [ratingChoice, setRatingFilter] = useState<'red' | 'amber' | null>(null);
+  const [startChoice, setStartDate] = useState('');
+  const [endChoice, setEndDate] = useState('');
+  const [ratingDetails, setRatingDetails] = useState<'red' | 'amber' | null>(null);
   const coachEmail = useDeferredValue(coachChoice);
   const formKey = useDeferredValue(formChoice);
   const criterionKey = useDeferredValue(criterionChoice);
   const monthKey = useDeferredValue(monthChoice);
-  const ratingFilter = useDeferredValue(ratingChoice);
+  const startDate = useDeferredValue(startChoice);
+  const endDate = useDeferredValue(endChoice);
   const updating = coachChoice !== coachEmail || formChoice !== formKey || criterionChoice !== criterionKey
-    || monthChoice !== monthKey || ratingChoice !== ratingFilter;
+    || monthChoice !== monthKey || startChoice !== startDate || endChoice !== endDate;
+  const invalidRange = !!startChoice && !!endChoice && startChoice > endChoice;
   const [showRecurringReport, setShowRecurringReport] = useState(false);
   const [criteriaPage, setCriteriaPage] = useState(1);
   const [ticketPage, setTicketPage] = useState(1);
-  const [ticketState, setTicketState] = useState<{ key: string; tickets: Record<string, QualityReviewTicket> | null; error: string } | null>(null);
-  const [selectedTicket, setSelectedTicket] = useState<string | null>(null);
-  const [ticketDirty, setTicketDirty] = useState(false);
-  const [ticketBusy, setTicketBusy] = useState(false);
+  const [coachSort, setCoachSort] = useState<{ key: 'name' | 'meetings' | 'red' | 'amber' | 'recurring' | 'improvedPercent'; descending: boolean }>({ key: 'red', descending: true });
+  const [ticketState, setTicketState] = useState<{ tickets: Record<string, QualityReviewTicket> | null; error: string }>({ tickets: null, error: '' });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [exporting, setExporting] = useState(false);
@@ -133,196 +202,295 @@ function CoachEffectivenessContent() {
   }), [formReviews, selectedCriterion]);
   const months = useMemo(() => [...new Set(filteredReviews.map((review) => businessMonth(review.startsAt)))].sort().reverse(), [filteredReviews]);
   const selectedMonth = months.includes(monthKey) ? monthKey : '';
-  const monthlyReviews = useMemo(() => filteredReviews.filter((review) => !selectedMonth || businessMonth(review.startsAt) === selectedMonth), [filteredReviews, selectedMonth]);
+  const period = useMemo(() => ({ month: selectedMonth, start: startDate, end: endDate }), [selectedMonth, startDate, endDate]);
+  const monthlyReviews = useMemo(() => filteredReviews.filter((review) => inQualityPeriod(review.startsAt, period)), [filteredReviews, period]);
   const allMeetingsByCoach = useMemo(() => {
     const meetings = new Map<string, Set<string>>();
     for (const review of reviews) {
-      if (selectedMonth && businessMonth(review.startsAt) !== selectedMonth) continue;
+      if (!inQualityPeriod(review.startsAt, period)) continue;
       const coach = review.coachEmail.toLowerCase();
       const coachMeetings = meetings.get(coach) ?? new Set<string>();
       coachMeetings.add(review.meetingKey);
       meetings.set(coach, coachMeetings);
     }
     return meetings;
-  }, [reviews, selectedMonth]);
-  const analysis = useMemo(() => coachEffectiveness(filteredReviews, '', selectedMonth), [filteredReviews, selectedMonth]);
-  const performanceCoach = selectedCoach || (coaches.length === 1 ? coaches[0].email : '');
-  const movement = ratingFilter ? analysis.transitionsByOrigin[ratingFilter] : analysis;
-  const recurringCriteria = useMemo(() => ratingFilter
-    ? analysis.recurringCriteria.filter((item) => item[ratingFilter === 'red' ? 'redOccurrences' : 'amberOccurrences'] > 0)
-    : analysis.recurringCriteria, [analysis, ratingFilter]);
+  }, [reviews, period]);
+  const analysis = useMemo(() => coachEffectiveness(filteredReviews, '', selectedMonth, period), [filteredReviews, selectedMonth, period]);
+  const monthlyRatings = useMemo(() => ratingsByMonth(analysis.meetings), [analysis.meetings]);
+  const coachRows = useMemo(() => coachSummaryRows(analysis.meetings, analysis.recurringCriteria)
+    .sort((left, right) => {
+      const leftValue = left[coachSort.key];
+      const rightValue = right[coachSort.key];
+      const comparison = coachSort.key === 'name'
+        ? left.name.localeCompare(right.name) : Number(leftValue ?? -1) - Number(rightValue ?? -1);
+      return (coachSort.descending ? -comparison : comparison) || left.name.localeCompare(right.name);
+    }), [analysis.meetings, analysis.recurringCriteria, coachSort]);
+  const changeCoachSort = (key: typeof coachSort.key) => setCoachSort((current) => ({
+    key, descending: current.key === key ? !current.descending : key !== 'name',
+  }));
+  const movement = analysis;
+  const recurringCriteria = analysis.recurringCriteria;
   const criteriaPageCount = Math.ceil(recurringCriteria.length / criteriaPageSize);
   const currentCriteriaPage = Math.min(criteriaPage, Math.max(1, criteriaPageCount));
   const criteriaStart = (currentCriteriaPage - 1) * criteriaPageSize;
   const visibleCriteria = recurringCriteria.slice(criteriaStart, criteriaStart + criteriaPageSize);
-  const performancePoints = useMemo(() => performanceCoach
-    ? improvementTrend(analysis.meetings, performanceCoach) : [], [analysis.meetings, performanceCoach]);
-  const latestPerformance = performancePoints.at(-1);
-  const ticketReviews = useMemo(() => monthlyReviews.filter((review) => review.criteria.some((criterion) => criterion.rating === 'red' || criterion.rating === 'amber')
-    && (!ratingFilter || review.criteria.some((criterion) => criterion.rating === ratingFilter)))
-    .sort((left, right) => right.startsAt.localeCompare(left.startsAt) || right.id.localeCompare(left.id)), [monthlyReviews, ratingFilter]);
+  const performancePoints = useMemo(() => improvementTrend(analysis.meetings, selectedCoach), [analysis.meetings, selectedCoach]);
+  // One load of every Quality ticket; the table lists only reviews that actually have one.
+  useEffect(() => {
+    const controller = new AbortController();
+    setTicketState({ tickets: null, error: '' });
+    void allQualityReviewTickets(controller.signal).then((items) => {
+      if (!controller.signal.aborted) setTicketState({ tickets: Object.fromEntries(items.map((item) => [item.reviewId, item.ticket])), error: '' });
+    }).catch((reason) => {
+      if (!controller.signal.aborted) setTicketState({ tickets: null, error: reason instanceof Error ? reason.message : 'Quality tickets could not be loaded.' });
+    });
+    return () => controller.abort();
+  }, [retry]);
+  const tickets = ticketState.tickets;
+  const ticketError = ticketState.error;
+  // Red or Amber in the current selection (coach, form, criterion, period) and a ticket exists.
+  const ticketReviews = useMemo(() => tickets ? monthlyReviews.filter((review) => tickets[review.id]
+    && review.criteria.some((criterion) => criterion.rating === 'red' || criterion.rating === 'amber'))
+    .sort((left, right) => right.startsAt.localeCompare(left.startsAt) || right.id.localeCompare(left.id)) : [], [monthlyReviews, tickets]);
+  const openTicketCount = tickets ? ticketReviews.filter((review) => qualityTicketBucket(tickets[review.id]) === 'open').length : 0;
   const ticketPageCount = Math.ceil(ticketReviews.length / ticketPageSize);
   const currentTicketPage = Math.min(ticketPage, Math.max(1, ticketPageCount));
   const ticketStart = (currentTicketPage - 1) * ticketPageSize;
   const visibleTicketReviews = ticketReviews.slice(ticketStart, ticketStart + ticketPageSize);
-  const ticketIdsKey = visibleTicketReviews.map((review) => review.id).join(',');
-  useEffect(() => {
-    if (!ticketIdsKey) return;
-    let active = true;
-    setTicketState({ key: ticketIdsKey, tickets: null, error: '' });
-    void qualityReviewTickets(ticketIdsKey.split(',')).then((tickets) => {
-      if (active) setTicketState({ key: ticketIdsKey, tickets, error: '' });
-    }).catch((reason) => {
-      if (active) setTicketState({ key: ticketIdsKey, tickets: null, error: reason instanceof Error ? reason.message : 'Quality ticket states could not be loaded.' });
-    });
-    return () => { active = false; };
-  }, [ticketIdsKey, retry]);
-  const tickets = ticketState?.key === ticketIdsKey ? ticketState.tickets : null;
-  const ticketError = ticketState?.key === ticketIdsKey ? ticketState.error : '';
+  const detailReport = useMemo(() => ratingDetails ? ratingsReport(monthlyReviews, ratingDetails) : null, [monthlyReviews, ratingDetails]);
+  const detailMeetings = ratingDetails ? analysis.meetings.filter((meeting) => meeting[ratingDetails] > 0).length : 0;
+  const detailMeetingsByCoach = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (ratingDetails) for (const meeting of analysis.meetings) {
+      if (meeting[ratingDetails] > 0) {
+        const coach = meeting.coachEmail.toLowerCase();
+        counts.set(coach, (counts.get(coach) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [analysis.meetings, ratingDetails]);
+  const detailIssues = ratingDetails ? recurringCriteria.filter((item) => item[ratingDetails === 'red' ? 'redOccurrences' : 'amberOccurrences'] > 0) : [];
+  const topCoach = useMemo(() => selectedCoach ? null : coachRows.reduce<(typeof coachRows)[number] | null>(
+    (best, row) => row.red > 0 && (!best || row.red > best.red) ? row : best, null), [coachRows, selectedCoach]);
+  const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   const transitions = useMemo(() => [
     { name: 'Resolved', value: movement.resolved, fill: chartColours.resolved },
-    { name: 'Improving', value: movement.improving, fill: chartColours.improving },
+    { name: 'Improved', value: movement.improving, fill: chartColours.improving },
     { name: 'Repeated', value: movement.repeated, fill: chartColours.repeated },
     { name: 'Worsened', value: movement.worsened, fill: chartColours.worsened },
   ], [movement]);
-  const exportReport = async () => {
+  const exportReport = async (rating?: 'red' | 'amber') => {
     setExporting(true); setExportError('');
     try {
       const { downloadCoachEffectivenessReportPdf } = await import('./reportPdf');
-      const ratings = ratingFilter ? [ratingFilter] : ['red', 'amber'] as const;
+      const ratings = rating ? [rating] : ['red', 'amber'] as const;
       const sections = ratings.map((rating) => ({ rating: rating === 'red' ? 'Red' as const : 'Amber' as const,
         report: ratingsReport(monthlyReviews, rating) }));
       downloadCoachEffectivenessReportPdf(sections, {
         coach: coaches.find((coach) => coach.email === selectedCoach)?.name ?? 'All coaches',
         form: forms.find((form) => form.key === selectedForm)?.title ?? 'All forms',
         criterion: criteria.find((criterion) => criterion.key === selectedCriterion)?.label ?? 'All criteria',
-        month: selectedMonth ? monthLabel(selectedMonth) : 'All months',
-        rating: ratingFilter === 'red' ? 'Red' : ratingFilter === 'amber' ? 'Amber' : 'Red and Amber separately',
+        month: `${selectedMonth ? monthLabel(selectedMonth) : 'All months'}${startDate || endDate ? `; dates ${startDate || 'earliest'} to ${endDate || 'latest'}` : ''}`,
+        rating: rating === 'red' ? 'Red' : rating === 'amber' ? 'Amber' : 'Red and Amber separately',
       });
     } catch (reason) {
       setExportError(reason instanceof Error ? reason.message : 'The report could not be exported.');
     } finally { setExporting(false); }
   };
 
-  return <div className="space-y-5">
-      <header className="rounded-2xl border border-primary-100 bg-gradient-to-r from-primary-50 to-background-50 p-6 sm:p-8">
-        <p className="text-xs font-semibold uppercase tracking-widest text-primary-700">Quality assurance</p>
-        <h1 className="mt-2 font-heading text-2xl font-semibold text-foreground-950">Coach Effectiveness</h1>
-        <p className="mt-2 max-w-3xl text-sm text-foreground-600">Track Red and Amber quality form ratings across coach meetings and see whether the same issues improve or recur.</p>
-      </header>
+  return <div className={styles.page}>
+      <QualityPageHeader title="Coach Quality" description="Meeting reviews and coaching outcomes" />
 
-      <section aria-label="Coach effectiveness filters" className="flex flex-wrap items-end gap-3 rounded-xl border border-background-200 bg-background-50 p-4">
-        <label className="grid min-w-56 gap-1 text-xs font-semibold text-foreground-700">Coach
+      <section aria-label="Coach effectiveness filters" className={styles.filters}>
+        <div className={styles.filterToolbar}>
+          <div className={styles.filterHeading}><span aria-hidden="true"><SlidersHorizontal size={23} /></span><div><h2>Explore coach quality</h2><p>Choose a period and narrow your results.</p></div></div>
+          <div className={styles.periodActions}>
+            <label className="grid gap-1 text-xs font-semibold text-foreground-700">From date
+              <input type="date" value={startChoice} onChange={(event) => { setStartDate(event.target.value); setCriteriaPage(1); setTicketPage(1); }} disabled={loading || !!error}
+                aria-invalid={invalidRange || undefined} className="h-10 rounded-lg border border-background-300 bg-background-50 px-2 text-sm font-normal text-foreground-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500" />
+            </label>
+            <label className="grid gap-1 text-xs font-semibold text-foreground-700">To date
+              <input type="date" value={endChoice} onChange={(event) => { setEndDate(event.target.value); setCriteriaPage(1); setTicketPage(1); }} disabled={loading || !!error}
+                aria-invalid={invalidRange || undefined} className="h-10 rounded-lg border border-background-300 bg-background-50 px-2 text-sm font-normal text-foreground-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500" />
+            </label>
+            <button type="button" onClick={() => { void exportReport(); }} disabled={loading || !!error || invalidRange || !analysis.meetings.length || exporting}
+              className="h-10 rounded-lg bg-primary-700 px-4 text-sm font-semibold text-white hover:bg-primary-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 disabled:opacity-50"><Download size={18} aria-hidden="true" />{exporting ? 'Preparing PDF…' : 'Export report'}</button>
+            <button type="button" onClick={() => { invalidateQualityReviews(); setRetry((value) => value + 1); }} disabled={loading}
+              className="h-10 rounded-lg border border-primary-200 px-3 text-sm font-semibold text-primary-700 hover:bg-primary-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 disabled:opacity-50">Refresh</button>
+          </div>
+        </div>
+        <div className={styles.filterFields}>
+        <label className="grid min-w-0 gap-1 text-xs font-semibold text-foreground-700">Coach
           <select value={coaches.some((coach) => coach.email === coachChoice) ? coachChoice : ''} onChange={(event) => { setCoachEmail(event.target.value); setCriteriaPage(1); setTicketPage(1); }} disabled={loading || !!error}
             className="h-10 rounded-lg border border-background-300 bg-background-50 px-3 text-sm font-normal text-foreground-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500">
             <option value="">All coaches</option>
             {coaches.map((coach) => <option key={coach.email} value={coach.email}>{coach.name}</option>)}
           </select>
         </label>
-        <label className="grid min-w-56 gap-1 text-xs font-semibold text-foreground-700">Form
+        <label className="grid min-w-0 gap-1 text-xs font-semibold text-foreground-700">Form
           <select value={forms.some((form) => form.key === formChoice) ? formChoice : ''} onChange={(event) => { setFormKey(event.target.value); setCriterionKey(''); setCriteriaPage(1); setTicketPage(1); }} disabled={loading || !!error}
             className="h-10 rounded-lg border border-background-300 bg-background-50 px-3 text-sm font-normal text-foreground-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500">
             <option value="">All forms</option>
             {forms.map((form) => <option key={form.key} value={form.key}>{form.title}</option>)}
           </select>
         </label>
-        <label className="grid min-w-56 gap-1 text-xs font-semibold text-foreground-700">Criterion
+        <label className="grid min-w-0 gap-1 text-xs font-semibold text-foreground-700">Criterion
           <select value={criteria.some((criterion) => criterion.key === criterionChoice) ? criterionChoice : ''} onChange={(event) => { setCriterionKey(event.target.value); setCriteriaPage(1); setTicketPage(1); }} disabled={loading || !!error}
-            className="h-10 rounded-lg border border-background-300 bg-background-50 px-3 text-sm font-normal text-foreground-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500">
+            className={`${styles.criterionSelect} h-10 rounded-lg border border-background-300 bg-background-50 px-3 text-sm font-normal text-foreground-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500`}>
             <option value="">All criteria</option>
             {criteria.map((criterion) => <option key={criterion.key} value={criterion.key}>{criterion.label}{!selectedForm ? ` — ${criterion.formTitle}` : ''}</option>)}
           </select>
         </label>
-        <label className="grid min-w-56 gap-1 text-xs font-semibold text-foreground-700">Month
+        <label className="grid min-w-0 gap-1 text-xs font-semibold text-foreground-700">Month
           <select value={months.includes(monthChoice) ? monthChoice : ''} onChange={(event) => { setMonthKey(event.target.value); setCriteriaPage(1); setTicketPage(1); }} disabled={loading || !!error}
             className="h-10 rounded-lg border border-background-300 bg-background-50 px-3 text-sm font-normal text-foreground-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500">
             <option value="">All months</option>
             {months.map((month) => <option key={month} value={month}>{monthLabel(month)}</option>)}
           </select>
         </label>
-        <button type="button" onClick={() => { void exportReport(); }} disabled={loading || !!error || !analysis.meetings.length || exporting}
-          className="ml-auto h-10 rounded-lg border border-primary-200 px-4 text-xs font-semibold text-primary-700 hover:bg-primary-50 disabled:opacity-50">{exporting ? 'Preparing PDF…' : 'Export report'}</button>
-        <button type="button" onClick={() => { invalidateQualityReviews(); setRetry((value) => value + 1); }} disabled={loading}
-          className="h-10 rounded-lg border border-primary-200 px-4 text-xs font-semibold text-primary-700 hover:bg-primary-50 disabled:opacity-50">Refresh</button>
-        <p className="w-full text-xs text-foreground-600">The PDF shows {ratingFilter ? `${ratingFilter === 'red' ? 'Red' : 'Amber'} only` : 'Red and Amber in separate sections'}. Green and Gold count in assessed criteria; recurring issues track earlier Red or Amber ratings.</p>
+        </div>
+        <p className={styles.ratingGuide}><Info size={18} aria-hidden="true" /><span><strong className="text-red-700">Red</strong> = needs urgent work · <strong className="text-amber-700">Amber</strong> = needs some work · <strong className="text-green-700">Green</strong> = good. Numbers count rated criteria, not meetings. Click any card or coach name to see the details.</span></p>
       </section>
 
       {loading ? <p role="status" className="rounded-xl bg-background-50 p-6 text-sm text-foreground-600">Loading completed quality reviews…</p> : null}
       {error ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</p> : null}
+      {invalidRange ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">From date must be on or before To date.</p> : null}
       {exportError ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{exportError}</p> : null}
-      {!loading && !error && !analysis.meetings.length ? <p className="rounded-xl border border-background-200 bg-background-50 p-8 text-center text-sm text-foreground-600">No completed coach quality forms are available for this selection.</p> : null}
+      {!loading && !error && !invalidRange && !analysis.meetings.length ? <p className="rounded-xl border border-background-200 bg-background-50 p-8 text-center text-sm text-foreground-600">No completed coach quality forms are available for this selection.</p> : null}
 
-      {!loading && !error && analysis.meetings.length ? <div aria-busy={updating || undefined}
-        className={`space-y-5 transition-opacity duration-150 ${updating ? 'opacity-60' : ''}`}>
-        <section aria-label="Coach effectiveness summary" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="rounded-xl border border-background-200 bg-background-50 p-4">
-            <p className="text-xs font-semibold text-foreground-600">Meetings reviewed</p>
-            <strong className="mt-2 block font-heading text-3xl text-foreground-950">{analysis.meetings.length}</strong>
-          </div>
+      {!loading && !error && !invalidRange && analysis.meetings.length ? <div aria-busy={updating || undefined}
+        className={`${styles.results} transition-opacity duration-150 ${updating ? 'opacity-60' : ''}`}>
+        <section aria-label="What needs you now" className={styles.attention}>
+          <h2 className="font-heading text-lg font-semibold text-foreground-950">What needs you now</h2>
+          {topCoach || openTicketCount || recurringCriteria.length ? <div className={styles.attentionCards}>
+            {topCoach && <button type="button" onClick={() => { setCoachEmail(topCoach.email); setCriteriaPage(1); setTicketPage(1); }}
+              aria-label={`Show only ${topCoach.name}: most Red ratings, ${topCoach.red}`}
+              className={`${styles.attentionCard} ${styles.urgent}`}>
+              <UserRoundCheck size={18} aria-hidden="true" /><span className="min-w-0 flex-1">{topCoach.name} has the most Red ratings ({topCoach.red}). Start here.</span><span aria-hidden="true">Show →</span></button>}
+            {openTicketCount > 0 && <button type="button" onClick={() => jumpTo('tickets-heading')}
+              className={`${styles.attentionCard} ${styles.followUp}`}>
+              <Ticket size={18} aria-hidden="true" /><span className="min-w-0 flex-1"><strong className="mr-1 text-xl">{openTicketCount}</strong>open Quality tickets to follow up</span><span aria-hidden="true">Show →</span></button>}
+            {recurringCriteria.length > 0 && <button type="button" onClick={() => { setCriteriaPage(1); setShowRecurringReport(true); }}
+              aria-label={`Show issues that keep coming back, ${recurringCriteria.length}`}
+              className={`${styles.attentionCard} ${styles.recurring}`}>
+              <Repeat2 size={18} aria-hidden="true" /><span className="min-w-0 flex-1"><strong className="mr-1 text-xl">{recurringCriteria.length}</strong>issues keep coming back</span><span aria-hidden="true">Show →</span></button>}
+          </div> : <p className="mt-2 flex items-center gap-2 text-sm font-semibold text-green-800"><CircleCheck size={18} aria-hidden="true" />Nothing needs you right now for this selection.</p>}
+        </section>
+
+        <section aria-label="Coach effectiveness summary" className={styles.stats}>
+          <button type="button" onClick={() => jumpTo('coaches-support-heading')}
+            aria-label={`Go to coaches to support, ${analysis.meetings.length} meetings reviewed`}
+            className={styles.stat}>
+            <span className={styles.statIcon} aria-hidden="true"><CalendarCheck size={23} /></span>
+            <span><span className="block text-sm font-semibold text-foreground-900">Meetings reviewed</span>
+              <strong className="mt-1 block font-heading text-3xl text-foreground-950">{analysis.meetings.length}</strong>
+              <span className="block text-xs text-foreground-500">Completed meetings. Click to see each coach</span></span>
+          </button>
           {(['red', 'amber'] as const).map((rating) => <button key={rating} type="button"
-            aria-label={`Filter by ${rating} ratings, ${analysis[rating]}`} aria-pressed={ratingChoice === rating}
-            onClick={() => { setRatingFilter((current) => current === rating ? null : rating); setCriteriaPage(1); setTicketPage(1); }}
-            className={`rounded-xl border bg-background-50 p-4 text-left transition-colors hover:bg-background-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 ${ratingChoice === rating ? rating === 'red' ? 'border-red-500 ring-2 ring-red-200' : 'border-amber-500 ring-2 ring-amber-200' : 'border-background-200'}`}>
-            <p className="text-xs font-semibold text-foreground-600">{rating === 'red' ? 'Red ratings' : 'Amber ratings'}</p>
-            <strong className="mt-2 block font-heading text-3xl text-foreground-950">{analysis[rating]}</strong>
+            aria-label={`Open ${rating} ratings details, ${analysis[rating]}`} aria-haspopup="dialog"
+            onClick={() => setRatingDetails(rating)}
+            className={styles.stat}>
+            <span className={styles.statIcon} aria-hidden="true">{rating === 'red' ? <CircleAlert size={23} /> : <TriangleAlert size={23} />}</span>
+            <span><span className="block text-sm font-semibold text-foreground-900">{rating === 'red' ? 'Red ratings' : 'Amber ratings'}</span>
+              <strong className="mt-1 block font-heading text-3xl text-foreground-950">{analysis[rating]}</strong>
+              <span className="block text-xs text-foreground-500">Criteria rated {rating === 'red' ? 'Red' : 'Amber'}. Click for details</span></span>
           </button>)}
           <button type="button" onClick={() => { setCriteriaPage(1); setShowRecurringReport(true); }}
             aria-label={`Open recurring issues report, ${recurringCriteria.length} issues`}
-            className="rounded-xl border border-background-200 bg-background-50 p-4 text-left transition-colors hover:bg-background-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500">
-            <p className="text-xs font-semibold text-foreground-600">Recurring issues</p>
-            <strong className="mt-2 block font-heading text-3xl text-foreground-950">{recurringCriteria.length}</strong>
+            className={styles.stat}>
+            <span className={styles.statIcon} aria-hidden="true"><Layers size={23} /></span>
+            <span><span className="block text-sm font-semibold text-foreground-900">Recurring issues</span>
+              <strong className="mt-1 block font-heading text-3xl text-foreground-950">{recurringCriteria.length}</strong>
+              <span className="block text-xs text-foreground-500">Same issue flagged again. Click for the list</span></span>
           </button>
         </section>
-        {ratingFilter ? <p role="status" className="text-xs text-foreground-600">Showing {ratingFilter === 'red' ? 'Red' : 'Amber'} ratings in the meeting chart, change summary, recurring issues, and tickets. The monthly trend still compares both previous Red and Amber ratings. Select the card again to clear the filter.</p> : null}
 
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(320px,1fr)]">
-          <section aria-labelledby="meeting-rag-heading" className="min-w-0 rounded-xl border border-background-200 bg-background-50 p-5">
-            <h2 id="meeting-rag-heading" className="font-heading text-lg font-semibold text-foreground-950">{ratingFilter ? `${ratingFilter === 'red' ? 'Red' : 'Amber'} by meeting` : 'Red, Amber and Green by meeting'}</h2>
-            <p className="mt-1 text-xs text-foreground-600">Each bar is one meeting. Scroll horizontally to see the full history.</p>
-            <div className="mt-5 overflow-x-auto" role="region" aria-label="Meeting ratings chart" tabIndex={0}>
-              <div style={{ width: Math.max(620, analysis.meetings.length * 76), height: 270 }}>
-                <MeetingRatingsChart meetings={analysis.meetings} ratingFilter={ratingFilter} />
-              </div>
-            </div>
-            <div className="mt-2 flex gap-4 text-xs text-foreground-600">{(!ratingFilter || ratingFilter === 'red') && <span><i className="mr-1 inline-block size-2 rounded-full bg-red-600" />Red</span>}{(!ratingFilter || ratingFilter === 'amber') && <span><i className="mr-1 inline-block size-2 rounded-full bg-amber-500" />Amber</span>}{!ratingFilter && <span><i className="mr-1 inline-block size-2 rounded-full bg-green-600" />Green</span>}</div>
+        <div className={styles.chartGrid}>
+          <section aria-labelledby="monthly-ratings-heading" className={styles.panel}>
+            <h2 id="monthly-ratings-heading" className="flex items-center gap-2 font-heading text-lg font-semibold text-foreground-950"><BarChart3 size={18} aria-hidden="true" />Ratings by month</h2>
+            <p className="mt-1 text-xs text-foreground-600">Compare each rating across months. Every bar uses a 0–100% scale of that month’s assessed criteria.</p>
+            <div className="mt-5"><MonthlyRatingsChart months={monthlyRatings} /></div>
+            {monthlyRatings.some((row) => row.assessed === 0) && <p className="mt-3 text-xs text-foreground-600">No assessments: {monthlyRatings.filter((row) => row.assessed === 0).map((row) => monthLabel(row.month)).join(', ')}.</p>}
           </section>
 
-          <section aria-labelledby="movement-heading" className="min-w-0 rounded-xl border border-background-200 bg-background-50 p-5">
-            <h2 id="movement-heading" className="font-heading text-lg font-semibold text-foreground-950">Change at the next rated meeting</h2>
-            <p className="mt-1 text-xs text-foreground-600">Compares a previously {ratingFilter ? ratingFilter === 'red' ? 'Red' : 'Amber' : 'Red or Amber'} criterion with its next rating.</p>
-            <div className="mt-5 h-[270px] min-w-0"><MovementChart transitions={transitions} /></div>
+          <section aria-labelledby="movement-heading" className={styles.panel}>
+            <h2 id="movement-heading" className="flex items-center gap-2 font-heading text-lg font-semibold text-foreground-950"><ListChecks size={18} aria-hidden="true" />What happened at the next review?</h2>
+            <p className="mt-1 text-xs text-foreground-600">Previously Red or Amber criteria at their next rated meeting.</p>
+            <div className={styles.movementBody}><MovementChart transitions={transitions} /></div>
             <p className="mt-2 text-xs text-foreground-500">Red → Amber is improving; Amber → Red is worsened. Green or Gold resolves a previous concern.</p>
           </section>
         </div>
 
-        <section aria-labelledby="performance-heading" className="rounded-xl border border-background-200 bg-background-50 p-5">
-          <h2 id="performance-heading" className="font-heading text-lg font-semibold text-foreground-950">Coach improvement and decline trend</h2>
-          <p className="mt-1 text-xs text-foreground-600">Each point is one month. Both lines compare the same criteria previously rated Red or Amber, within the selected coach, form and criterion. Improved means Red → Amber, Green or Gold, or Amber → Green or Gold. Declined means Amber → Red. Both percentages use all compared criteria that month; the Red and Amber cards do not change this trend.</p>
-          {!performanceCoach ? <p className="mt-5 text-sm text-foreground-600">Select a coach to see a trend without mixing different coaches.</p>
-            : !performancePoints.length ? <p className="mt-5 text-sm text-foreground-600">No month has a later rating for a previously Red or Amber criterion yet.</p>
-              : <div className="mt-5 overflow-x-auto" role="region" aria-label="Coach improvement trend chart" tabIndex={0}>
-                <div style={{ width: Math.max(620, performancePoints.length * 100), height: 270 }}>
-                  <PerformanceChart points={performancePoints} />
+        <div className={styles.chartGrid}>
+        <section aria-labelledby="performance-heading" className={styles.panel}>
+          <h2 id="performance-heading" className="flex items-center gap-2 font-heading text-lg font-semibold text-foreground-950"><TrendingUp size={18} aria-hidden="true" />Improvement and decline</h2>
+          <p className="mt-1 text-xs text-foreground-600">Compare improvement and decline month by month. Each pie shows outcomes for criteria compared at their next rated meeting.</p>
+          {!performancePoints.length ? <p className="mt-5 text-sm text-foreground-600">No month has a later rating for a previously Red or Amber criterion yet.</p>
+              : <div className="mt-5" role="region" aria-label="Coach improvement trend chart">
+                <PerformanceChart points={performancePoints} />
+                <div className={styles.performanceLegend}>
+                  <span><i style={{ backgroundColor: performanceColours.improved }} aria-hidden="true" /><strong>Improved</strong> · Red → Amber, or now Green / Gold</span>
+                  <span><i style={{ backgroundColor: performanceColours.declined }} aria-hidden="true" /><strong>Declined</strong> · Amber → Red</span>
+                  <span><i style={{ backgroundColor: performanceColours.unchanged }} aria-hidden="true" /><strong>Unchanged</strong> · Same Red or Amber rating</span>
                 </div>
-                <div className="mt-2 flex gap-4 text-xs text-foreground-600"><span><i className="mr-1 inline-block size-2 rounded-full bg-primary-700" />Improved %</span><span><i className="mr-1 inline-block size-2 rounded-full bg-red-600" />Declined %</span></div>
-                {latestPerformance && <p className="mt-2 text-xs text-foreground-600">Latest month ({monthLabel(latestPerformance.month)}): {latestPerformance.improved} of {latestPerformance.compared} improved ({latestPerformance.performance}%), {latestPerformance.declined} of {latestPerformance.compared} declined ({latestPerformance.declination}%).</p>}
+                <div className="sr-only"><table aria-label="Monthly improvement and decline data"><thead><tr><th>Month</th><th>Compared criteria</th><th>Improved</th><th>Declined</th><th>Unchanged</th></tr></thead>
+                  <tbody>{performancePoints.map((point) => <tr key={point.month}><th>{monthLabel(point.month)}</th><td>{point.compared}</td><td>{point.improved} ({point.performance}%)</td><td>{point.declined} ({point.declination}%)</td><td>{point.compared - point.improved - point.declined} ({percentage(point.compared - point.improved - point.declined, point.compared)})</td></tr>)}</tbody></table></div>
               </div>}
         </section>
 
-        <section aria-labelledby="recurring-heading" aria-hidden={showRecurringReport || undefined} className="rounded-xl border border-background-200 bg-background-50 p-5">
+        <section aria-labelledby="coaches-support-heading" className={styles.panel}>
+          <h2 id="coaches-support-heading" className="scroll-mt-24 flex items-center gap-2 font-heading text-lg font-semibold text-foreground-950"><Users size={18} aria-hidden="true" />Coaches to support</h2>
+          <p className="mt-1 text-xs text-foreground-600">Most Red ratings first. Click a coach's name to see only their results. Trend shows how many earlier Red or Amber criteria got better or worse.</p>
+          {coachRows.length ? <div className={styles.coachTableWrap} role="region" aria-label="Scrollable coaches to support" tabIndex={0}><table aria-label="Coaches to support" className={styles.coachTable}>
+            <thead><tr>
+              {([
+                ['name', 'Coach'], ['meetings', 'Meetings reviewed'], ['red', 'Red'], ['amber', 'Amber'],
+                ['recurring', 'Repeated issues'], ['improvedPercent', 'Trend'],
+              ] as const).map(([key, label]) => <th key={key} scope="col"
+                aria-sort={coachSort.key === key ? coachSort.descending ? 'descending' : 'ascending' : 'none'}>
+                <button type="button" onClick={() => changeCoachSort(key)} className={styles.coachSort}>{label} <span aria-hidden="true">{coachSort.key === key ? coachSort.descending ? '↓' : '↑' : '↕'}</span></button>
+              </th>)}</tr></thead>
+            <tbody>{coachRows.map((row) => <tr key={row.email}>
+              <th scope="row"><button type="button" onClick={() => { setCoachEmail(row.email); setCriteriaPage(1); setTicketPage(1); }}
+                className={styles.coachName} aria-label={`View ${row.name} coach analysis`}>{row.name}</button></th>
+              <td>{row.meetings}</td><td><span className={styles.redCount}>{row.red}</span></td><td><span className={styles.amberCount}>{row.amber}</span></td><td>{row.recurring}</td>
+              <td>{row.improvedPercent === null ? <span className={styles.coachComparison}>No comparison</span> : <div className={styles.coachTrend}><div className={styles.coachTrendRates}><span className={styles.coachImproved}>↑ {row.improvedPercent}% improved</span><span className={styles.coachDeclined}>↓ {row.declinedPercent}% declined</span></div><span className={styles.coachComparison}>{row.improved} improved, {row.declined} declined / {row.compared} compared criteria</span></div>}</td>
+            </tr>)}</tbody>
+          </table></div> : <p className="mt-4 text-sm text-foreground-600">No coaches have reviewed meetings for this selection.</p>}
+        </section>
+        </div>
+
+        <section aria-labelledby="meeting-rag-heading" className={styles.panel}>
+          <div className={styles.ragLayout}>
+            <div className={styles.ragIntro}>
+              <h2 id="meeting-rag-heading" className="font-heading text-lg font-semibold text-foreground-950">Red, Amber and Green by month</h2>
+              <p>Each bar combines assessed criteria from all selected coach meetings in that month. The coloured segments show rating counts, not learners or percentages.</p>
+              <div className={styles.ragLegend}><span><i style={{ backgroundColor: chartColours.red }} />Red</span><span><i style={{ backgroundColor: chartColours.amber }} />Amber</span><span><i style={{ backgroundColor: chartColours.green }} />Green</span></div>
+            </div>
+            <div className={styles.ragPlot} role="region" aria-label="Monthly Red Amber and Green chart" tabIndex={0}>
+              <div style={{ width: '100%', minWidth: Math.max(240, monthlyRatings.length * 76), height: 200 }}>
+                <MonthlyRagChart months={monthlyRatings} />
+              </div>
+              <div className="sr-only"><table aria-label="Monthly Red Amber and Green counts"><thead><tr><th>Month</th><th>Red</th><th>Amber</th><th>Green</th></tr></thead>
+                <tbody>{monthlyRatings.map((row) => <tr key={row.month}><th>{monthLabel(row.month)}</th><td>{row.red}</td><td>{row.amber}</td><td>{row.green}</td></tr>)}</tbody></table></div>
+            </div>
+          </div>
+        </section>
+
+        <section aria-labelledby="recurring-heading" aria-hidden={showRecurringReport || undefined} className={styles.panel}>
           <h2 id="recurring-heading" className="font-heading text-lg font-semibold text-foreground-950">Criteria with repeated Red or Amber ratings</h2>
           <p className="mt-1 text-xs text-foreground-600">The same criterion in the same form across separate meetings. Repeat rate is times the issue repeated divided by all reviewed meetings for that coach{selectedMonth ? ' in the selected month' : ''}. Earlier meetings establish whether an issue repeated; the latest rating shown is from the selected period.</p>
-          {recurringCriteria.length ? <div className="mt-4 overflow-x-auto"><table aria-label="Recurring criteria" className="w-full min-w-[620px] text-left text-sm">
+          {recurringCriteria.length ? <div className={styles.dataTableWrap} role="region" aria-label="Scrollable recurring criteria" tabIndex={0}><table aria-label="Recurring criteria" className={`${styles.dataTable} ${styles.criteriaTable}`}>
             <thead><tr className="border-b border-background-200 text-xs text-foreground-600"><th className="pb-2 font-semibold">Criterion</th><th className="pb-2 font-semibold">Coach</th><th className="pb-2 font-semibold">Form</th><th className="pb-2 font-semibold">Times this issue repeated</th><th className="pb-2 font-semibold">Repeat rate</th><th className="pb-2 font-semibold">Latest rating</th></tr></thead>
             <tbody>{visibleCriteria.map((item) => <tr key={item.key} className="border-b border-background-100 align-top">
               <td className="py-3 pr-4"><Link className="font-semibold text-primary-700 underline-offset-2 hover:underline" to={`/curriculum/coaching-recordings/reviews?review=${encodeURIComponent(item.lastReviewId)}`}>{item.label}</Link></td>
               <td className="py-3 pr-4 text-foreground-700">{item.coachName}</td><td className="py-3 pr-4 text-foreground-700">{item.formTitle}</td>
-              <td className="py-3 pr-4 text-foreground-700">{ratingFilter ? item[ratingFilter === 'red' ? 'redOccurrences' : 'amberOccurrences'] : item.occurrences}</td>
-              <td className="py-3 pr-4 text-foreground-700">{Math.round((ratingFilter ? item[ratingFilter === 'red' ? 'redOccurrences' : 'amberOccurrences'] : item.occurrences) / (allMeetingsByCoach.get(item.coachEmail.toLowerCase())?.size || 1) * 100)}%</td>
-              <td className="py-3 font-semibold capitalize text-foreground-800">{item.rating}</td>
+              <td><span className={styles.repeatCount}>{item.occurrences}</span></td>
+              <td><span className={styles.repeatRate}>{Math.round(item.occurrences / (allMeetingsByCoach.get(item.coachEmail.toLowerCase())?.size || 1) * 100)}%</span></td>
+              <td><span className={styles.ratingBadge} data-rating={item.rating}>{item.rating}</span></td>
             </tr>)}</tbody>
           </table></div> : <p className="mt-4 text-sm text-foreground-600">No repeated Red or Amber criteria in these completed reviews.</p>}
-          {criteriaPageCount > 1 ? <nav aria-label="Recurring criteria pages" className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-foreground-700">
+          {criteriaPageCount > 1 ? <nav aria-label="Recurring criteria pages" className={styles.tablePagination}>
             <span>Showing {criteriaStart + 1}–{Math.min(criteriaStart + criteriaPageSize, recurringCriteria.length)} of {recurringCriteria.length}</span>
             <div className="flex items-center gap-3">
               <button type="button" onClick={() => setCriteriaPage(currentCriteriaPage - 1)} disabled={currentCriteriaPage === 1}
@@ -335,18 +503,18 @@ function CoachEffectivenessContent() {
         </section>
 
         {showRecurringReport && <QualityModal title="Recurring issues report" onClose={() => setShowRecurringReport(false)}>
-          <p className="text-xs text-foreground-600">The same criterion in the same form across separate meetings. Repeat rate is times the issue repeated divided by all reviewed meetings for that coach{selectedMonth ? ' in the selected month' : ''}. Earlier meetings establish whether an issue repeated; the latest rating shown is from the selected period.</p>
-          {recurringCriteria.length ? <div className="mt-4 overflow-x-auto"><table aria-label="Recurring criteria" className="w-full min-w-[620px] text-left text-sm">
+          <div className={styles.page}><p className="text-xs text-foreground-600">The same criterion in the same form across separate meetings. Repeat rate is times the issue repeated divided by all reviewed meetings for that coach{selectedMonth ? ' in the selected month' : ''}. Earlier meetings establish whether an issue repeated; the latest rating shown is from the selected period.</p>
+          {recurringCriteria.length ? <div className={styles.dataTableWrap} role="region" aria-label="Scrollable recurring criteria" tabIndex={0}><table aria-label="Recurring criteria" className={`${styles.dataTable} ${styles.criteriaTable}`}>
             <thead><tr className="border-b border-background-200 text-xs text-foreground-600"><th className="pb-2 font-semibold">Criterion</th><th className="pb-2 font-semibold">Coach</th><th className="pb-2 font-semibold">Form</th><th className="pb-2 font-semibold">Times this issue repeated</th><th className="pb-2 font-semibold">Repeat rate</th><th className="pb-2 font-semibold">Latest rating</th></tr></thead>
             <tbody>{visibleCriteria.map((item) => <tr key={item.key} className="border-b border-background-100 align-top">
               <td className="py-3 pr-4"><Link className="font-semibold text-primary-700 underline-offset-2 hover:underline" to={`/curriculum/coaching-recordings/reviews?review=${encodeURIComponent(item.lastReviewId)}`}>{item.label}</Link></td>
               <td className="py-3 pr-4 text-foreground-700">{item.coachName}</td><td className="py-3 pr-4 text-foreground-700">{item.formTitle}</td>
-              <td className="py-3 pr-4 text-foreground-700">{ratingFilter ? item[ratingFilter === 'red' ? 'redOccurrences' : 'amberOccurrences'] : item.occurrences}</td>
-              <td className="py-3 pr-4 text-foreground-700">{Math.round((ratingFilter ? item[ratingFilter === 'red' ? 'redOccurrences' : 'amberOccurrences'] : item.occurrences) / (allMeetingsByCoach.get(item.coachEmail.toLowerCase())?.size || 1) * 100)}%</td>
-              <td className="py-3 font-semibold capitalize text-foreground-800">{item.rating}</td>
+              <td><span className={styles.repeatCount}>{item.occurrences}</span></td>
+              <td><span className={styles.repeatRate}>{Math.round(item.occurrences / (allMeetingsByCoach.get(item.coachEmail.toLowerCase())?.size || 1) * 100)}%</span></td>
+              <td><span className={styles.ratingBadge} data-rating={item.rating}>{item.rating}</span></td>
             </tr>)}</tbody>
           </table></div> : <p className="mt-4 text-sm text-foreground-600">No repeated Red or Amber criteria in these completed reviews.</p>}
-          {criteriaPageCount > 1 ? <nav aria-label="Recurring criteria pages" className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-foreground-700">
+          {criteriaPageCount > 1 ? <nav aria-label="Recurring criteria pages" className={styles.tablePagination}>
             <span>Showing {criteriaStart + 1}–{Math.min(criteriaStart + criteriaPageSize, recurringCriteria.length)} of {recurringCriteria.length}</span>
             <div className="flex items-center gap-3">
               <button type="button" onClick={() => setCriteriaPage(currentCriteriaPage - 1)} disabled={currentCriteriaPage === 1}
@@ -356,13 +524,15 @@ function CoachEffectivenessContent() {
                 className="rounded-lg border border-background-300 px-3 py-2 font-semibold hover:bg-background-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:opacity-50">Next</button>
             </div>
           </nav> : null}
+          </div>
         </QualityModal>}
 
-        <section aria-labelledby="tickets-heading" className="rounded-xl border border-background-200 bg-background-50 p-5">
-          <h2 id="tickets-heading" className="font-heading text-lg font-semibold text-foreground-950">Quality tickets for Red or Amber reviews</h2>
-          <p className="mt-1 text-xs text-foreground-600">One ticket per completed review with a Red or Amber rating. Ticket status is managed by the Quality Team and does not change automatically when ratings improve.</p>
-          {ticketError && <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">Ticket states are unavailable: {ticketError}</p>}
-          {visibleTicketReviews.length ? <div className="mt-4 overflow-x-auto"><table aria-label="Quality ticket reviews" className="w-full min-w-[620px] text-left text-sm">
+        <section aria-labelledby="tickets-heading" className={styles.panel}>
+          <h2 id="tickets-heading" className="scroll-mt-24 font-heading text-lg font-semibold text-foreground-950">Quality review tickets</h2>
+          <p className="mt-1 text-xs text-foreground-600">Only reviews that have a Quality ticket. A ticket is created for every completed review with a Red or Amber rating, and stays open until the Quality Team closes it.</p>
+          {ticketError && <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">Quality tickets are unavailable: {ticketError}</p>}
+          {!tickets && !ticketError && <p role="status" className="mt-4 text-sm text-foreground-600">Loading Quality tickets…</p>}
+          {visibleTicketReviews.length ? <div className={styles.dataTableWrap} role="region" aria-label="Scrollable quality ticket reviews" tabIndex={0}><table aria-label="Quality ticket reviews" className={`${styles.dataTable} ${styles.ticketTable}`}>
             <thead><tr className="border-b border-background-200 text-xs text-foreground-600"><th className="pb-2 font-semibold">Meeting</th><th className="pb-2 font-semibold">Coach</th><th className="pb-2 font-semibold">Form</th><th className="pb-2 font-semibold">Quality ticket</th><th className="pb-2 font-semibold">Actions</th></tr></thead>
             <tbody>{visibleTicketReviews.map((review) => {
               const ticket = tickets?.[review.id];
@@ -370,13 +540,13 @@ function CoachEffectivenessContent() {
                 <td className="py-3 pr-4 text-foreground-700">{meetingDate(review.startsAt)}</td>
                 <td className="py-3 pr-4 text-foreground-700">{review.coachName}</td>
                 <td className="py-3 pr-4 text-foreground-700">{review.formTitle}</td>
-                <td className="py-3 pr-4 text-foreground-700">{!tickets ? ticketError ? 'Unavailable' : 'Loading…' : !ticket ? 'No ticket' : qualityTicketBucket(ticket) === 'unavailable' ? 'Ticket unavailable' : `${ticket.publicId || 'Sync pending'} · ${ticket.status}`}</td>
-                <td className="py-3 whitespace-nowrap"><Link className="font-semibold text-primary-700 underline-offset-2 hover:underline" to={`/curriculum/coaching-recordings/reviews?review=${encodeURIComponent(review.id)}`}>View review</Link>
-                  {ticket && <button type="button" className="ml-3 rounded font-semibold text-primary-700 underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500" onClick={() => { setTicketDirty(false); setSelectedTicket(review.id); }}>Manage ticket</button>}</td>
+                <td><span className={styles.ticketBadge} data-status={qualityTicketBucket(ticket)}>{!ticket || qualityTicketBucket(ticket) === 'unavailable' ? 'Ticket unavailable' : `${ticket.publicId || 'Sync pending'} · ${ticket.status}`}</span></td>
+                <td><div className={styles.tableActions}><Link className={styles.reviewAction} to={`/curriculum/coaching-recordings/reviews?review=${encodeURIComponent(review.id)}`}>View review</Link>
+                  {ticket && <Link className={styles.manageAction} to={qualityTicketHref(review.id)}>Manage ticket</Link>}</div></td>
               </tr>;
             })}</tbody>
-          </table></div> : <p className="mt-4 text-sm text-foreground-600">No completed Red or Amber reviews match this selection.</p>}
-          {ticketPageCount > 1 && <nav aria-label="Quality ticket pages" className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-foreground-700">
+          </table></div> : tickets ? <p className="mt-4 text-sm text-foreground-600">No reviews with a Quality ticket match this selection.</p> : null}
+          {ticketPageCount > 1 && <nav aria-label="Quality ticket pages" className={styles.tablePagination}>
             <span>Showing {ticketStart + 1}–{Math.min(ticketStart + ticketPageSize, ticketReviews.length)} of {ticketReviews.length}</span>
             <div className="flex items-center gap-3">
               <button type="button" onClick={() => setTicketPage(currentTicketPage - 1)} disabled={currentTicketPage === 1} className="rounded-lg border border-background-300 px-3 py-2 font-semibold hover:bg-background-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 disabled:cursor-not-allowed disabled:opacity-50">Previous</button>
@@ -386,12 +556,44 @@ function CoachEffectivenessContent() {
           </nav>}
         </section>
       </div> : null}
-      {selectedTicket && <QualityModal title="Quality ticket" onClose={() => {
-        if (!ticketBusy && (!ticketDirty || window.confirm('Discard unsaved ticket changes?'))) setSelectedTicket(null);
-      }}>
-        <FeedbackTicketPanel key={selectedTicket} reviewId={selectedTicket} onDirtyChange={setTicketDirty} onBusyChange={setTicketBusy}
-          onSaved={(ticket) => setTicketState((current) => current?.key === ticketIdsKey && current.tickets
-            ? { ...current, tickets: { ...current.tickets, [selectedTicket]: { ...current.tickets[selectedTicket], ...ticket } } } : current)} />
+      {ratingDetails && detailReport && <QualityModal title={`${ratingDetails === 'red' ? 'Red' : 'Amber'} ratings details`} onClose={() => setRatingDetails(null)}
+        footer={<button type="button" onClick={() => { void exportReport(ratingDetails); }} disabled={exporting}
+          className="rounded-lg bg-primary-700 px-4 py-2 text-sm font-semibold text-white hover:bg-primary-800 disabled:opacity-50">{exporting ? 'Preparing PDF…' : `Export ${ratingDetails} report as PDF`}</button>}>
+        <div className="space-y-5 text-sm text-foreground-700">
+          <p>Only {ratingDetails === 'red' ? 'Red' : 'Amber'} details are shown here. The dashboard behind this window still includes every rating in the selected coach, form, criterion and period.</p>
+          {exportError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">{exportError}</p>}
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="rounded-lg border border-background-200 bg-white p-4"><p>Rated criteria</p><strong className="font-heading text-2xl text-foreground-950">{detailReport.flagged}</strong><p className="text-xs">of {detailReport.assessed} assessed ({percentage(detailReport.flagged, detailReport.assessed)})</p></div>
+            <div className="rounded-lg border border-background-200 bg-white p-4"><p>Meetings with this rating</p><strong className="font-heading text-2xl text-foreground-950">{detailMeetings}</strong></div>
+            <div className="rounded-lg border border-background-200 bg-white p-4"><p>Recurring issues with this rating</p><strong className="font-heading text-2xl text-foreground-950">{detailIssues.length}</strong></div>
+          </div>
+          <section><h3 className="font-heading font-semibold text-foreground-950">By month</h3>
+            <div className="mt-2 overflow-x-auto"><table aria-label="Rating details by month" className="w-full min-w-[400px] text-left">
+              <thead><tr className="border-b border-background-200"><th className="py-2">Month</th><th>Rated criteria</th><th>All assessed</th><th>Rate</th></tr></thead>
+              <tbody>{monthlyRatings.map((row) => <tr key={row.month} className="border-b border-background-100"><th scope="row" className="py-2 font-normal">{monthLabel(row.month)}</th><td>{row[ratingDetails]}</td><td>{row.assessed}</td><td>{percentage(row[ratingDetails], row.assessed)}</td></tr>)}</tbody>
+            </table></div>
+          </section>
+          <section><h3 className="font-heading font-semibold text-foreground-950">By coach</h3>
+            <div className="mt-2 overflow-x-auto"><table aria-label="Rating details by coach" className="w-full min-w-[400px] text-left">
+              <thead><tr className="border-b border-background-200"><th className="py-2">Coach</th><th>Rated criteria</th><th>Meetings with this rating</th></tr></thead>
+              <tbody>{coachRows.filter((row) => row[ratingDetails] > 0).map((row) => <tr key={row.email} className="border-b border-background-100"><th scope="row" className="py-2 font-normal">{row.name}</th><td>{row[ratingDetails]}</td><td>{detailMeetingsByCoach.get(row.email) ?? 0}</td></tr>)}</tbody>
+            </table></div>
+          </section>
+          <section><h3 className="font-heading font-semibold text-foreground-950">By form and criterion</h3>
+            {detailReport.forms.filter((form) => form.flagged > 0).map((form) => <details key={form.key} className="mt-2 rounded-lg border border-background-200 bg-white p-3">
+              <summary className="cursor-pointer font-semibold">{form.title}: {form.flagged} of {form.assessed} assessed ({percentage(form.flagged, form.assessed)})</summary>
+              <div className="mt-3 overflow-x-auto"><table aria-label={`${form.title} ${ratingDetails} criteria`} className="w-full min-w-[420px] text-left">
+                <thead><tr className="border-b border-background-200"><th className="py-2">Criterion</th><th>Ratings / assessed</th><th>Rate</th></tr></thead>
+                <tbody>{form.criteria.filter((criterion) => criterion.flagged > 0).map((criterion) => <tr key={criterion.key} className="border-b border-background-100"><th scope="row" className="py-2 font-normal">{criterion.label}</th><td>{criterion.flagged} / {criterion.assessed}</td><td>{percentage(criterion.flagged, criterion.assessed)}</td></tr>)}</tbody>
+              </table></div>
+            </details>)}
+            {!detailReport.flagged && <p className="mt-2 text-foreground-600">No {ratingDetails} ratings match this selection.</p>}
+          </section>
+          {detailIssues.length > 0 && <section><h3 className="font-heading font-semibold text-foreground-950">Recurring issues</h3>
+            <ul className="mt-2 space-y-2">{detailIssues.slice(0, 20).map((item) => <li key={item.key}><Link className="text-primary-700 hover:underline" to={`/curriculum/coaching-recordings/reviews?review=${encodeURIComponent(item.lastReviewId)}`}>{item.label}</Link> · {item.coachName} · {item[ratingDetails === 'red' ? 'redOccurrences' : 'amberOccurrences']} repeats</li>)}</ul>
+            {detailIssues.length > 20 && <p className="mt-2 text-xs">Showing 20 of {detailIssues.length} recurring issues. The full list is below the dashboard.</p>}
+          </section>}
+        </div>
       </QualityModal>}
     </div>;
 }

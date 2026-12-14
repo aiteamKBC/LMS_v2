@@ -92,6 +92,12 @@ class LocalMonthlyCoachingHistoryTests(SimpleTestCase):
         profile_lookup = patch('learner_api.review_history.review_profile_for_source', return_value=self.profile)
         self.profile_lookup = profile_lookup.start()
         self.addCleanup(profile_lookup.stop)
+        # This suite substitutes database reads. Actual ORM field resolution
+        # and canonical ownership are covered by test_review_history_postgres.
+        saved_links = patch('coach_api.models.ImportedReviewInstance.objects.filter')
+        self.saved_links = saved_links.start()
+        self.saved_links.return_value.values_list.return_value = [(62, 'saved-mcm-62')]
+        self.addCleanup(saved_links.stop)
         self.model = Mock()
         self.model.all_learners.only.return_value.filter.return_value.first.return_value = self.source
         self.cursor = MagicMock()
@@ -147,6 +153,10 @@ class LocalMonthlyCoachingHistoryTests(SimpleTestCase):
                     self.assertEqual(body['reviews'][0]['aptemReviewId'], 'IMPORTED-MCM-62')
                     self.assertEqual(body['reviews'][0]['plannedDate'], '2026-11-04')
                     self.assertEqual(body['reviews'][0]['status'], 'not-scheduled')
+                    self.assertEqual(body['reviews'][0]['lmsEventKey'], 'saved-mcm-62')
+                    self.saved_links.assert_called_with(
+                        learner_profile_id=248, source_review_id__in=[62],
+                    )
                     calls = self.cursor.execute.call_args_list
                     self.profile_lookup.assert_called_with(self.source)
                     self.assertEqual(calls[0].args[1], [248, list(review_history.REVIEW_TYPES['monthly-coaching'])])

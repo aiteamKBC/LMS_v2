@@ -127,6 +127,14 @@ class ReviewAvailabilitySlotTests(SimpleTestCase):
         slots = free_slots("coach@example.invalid", self.day, 0, duration=60)
         self.assertEqual((slots[0], slots[-1], len(slots)), ("10:00", "11:00", 5))
 
+    def test_support_minimum_preserves_outlook_hours_and_other_session_slots(self):
+        self.setup_calendar(start="07:00", end="19:00")
+        support = free_slots("coach@example.invalid", self.day, 0, duration=60,
+                             minimum_start=time(9))
+        other = free_slots("coach@example.invalid", self.day, 0, duration=60)
+        self.assertEqual((support[0], support[-1]), ("09:00", "18:00"))
+        self.assertEqual((other[0], other[-1]), ("07:00", "18:00"))
+
     def test_missing_or_incomplete_free_busy_data_never_opens_review_slots(self):
         graph = self.setup_calendar()
         for schedule in ({}, {"availabilityView": "0"}, {"error": {"responseCode": "Unavailable"}}):

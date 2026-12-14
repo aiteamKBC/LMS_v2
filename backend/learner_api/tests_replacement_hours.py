@@ -80,14 +80,14 @@ class ReplacementHoursReadTests(SimpleTestCase):
              patch('learner_api.subject_origins.read_replacement_courses', return_value={}) as courses, \
              patch('learner_api.training_plan_dashboard.plan_module_ids') as plan:
             cursor = connections.__getitem__.return_value.cursor.return_value.__enter__.return_value
-            self.assertEqual(read_replacement_hours(12, object(), {'id': 30}, [], {}), {})
+            self.assertEqual(read_replacement_hours(12, object(), {'id': 30}, [], {'subjects': [{'id': 50}]}), {})
             assigned.assert_called_once_with(cursor, 12)
             courses.assert_called_once_with(cursor, [{'id': 'M'}], 12)
             plan.assert_not_called()
             cursor.execute.assert_not_called()
 
     def test_reads_effective_owner_scope_and_full_dashboard_assignments(self):
-        source, owner, records, payload = object(), {'id': 30}, [{'id': 'row'}], {'subjects': []}
+        source, owner, records, payload = object(), {'id': 30}, [{'id': 'row'}], {'subjects': [{'id': 50}]}
         with patch('django.db.connections') as connections, \
              patch('learner_api.student_activity._effective_current_subjects', return_value=[{'id': 'M'}]), \
              patch('learner_api.subject_origins.read_replacement_courses', return_value={'current:M': 'legacy:50'}), \
@@ -121,7 +121,7 @@ class ReplacementHoursReadTests(SimpleTestCase):
                 self.assertEqual(response['Cache-Control'], 'private, no-store')
                 owner.assert_called_once_with(12)
                 records.assert_called_once_with({'id': 30})
-                self.assertEqual(catalogue.call_args.kwargs, {'owner': {'id': 30}, 'records': [{'id': 'record'}]})
+                self.assertEqual(catalogue.call_args.kwargs, {'owner': {'id': 30}, 'records': [{'id': 'record'}], 'include_ledger': True})
                 self.assertEqual(hours.call_args.args[:1], (12,))
                 self.assertEqual(hours.call_args.args[2:4], ({'id': 30}, [{'id': 'record'}]))
                 hours.side_effect = DatabaseError('private connection details')

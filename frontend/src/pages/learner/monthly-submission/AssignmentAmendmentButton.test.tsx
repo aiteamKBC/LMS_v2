@@ -43,7 +43,9 @@ it.each(['commercial', 'apprenticeship'] as const)('edits the answer and adds fi
   for (const name of ['Original.pdf', 'Evidence.pdf', 'Slides.pptx']) expect(screen.getByText(name)).toBeVisible();
   expect(screen.queryByRole('button', { name: /remove|delete|replace/i })).not.toBeInTheDocument();
   fireEvent.change(screen.getByRole('textbox', { name: 'Assignment answer' }), { target: { value: 'Updated answer' } });
-  await user.upload(screen.getByLabelText('Add a file'), new File(['content'], 'Additional.pdf', { type: 'application/pdf' }));
+  const fileInput = screen.getByLabelText('Add a file');
+  await waitFor(() => expect(fileInput).toBeEnabled());
+  await user.upload(fileInput, new File(['content'], 'Additional.pdf', { type: 'application/pdf' }));
   await screen.findByText('Additional.pdf — added');
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
   expect(amendAssignmentSubmission).toHaveBeenCalledExactlyOnceWith({ learnerKind: kind, learnerId: '101', activityId: 'assignment-1',
@@ -104,7 +106,10 @@ it('requires an explicit refresh for pending uploads and never attaches an unapp
   vi.mocked(uploadEvidence).mockResolvedValue({ id: 'pending-file', filename: 'Pending.pdf', status: 'pending', scanResult: '', sectionRef: 'assignment-1' });
   render(button());
   await open();
-  await user.upload(screen.getByLabelText('Add a file'), new File(['content'], 'Pending.pdf', { type: 'application/pdf' }));
+  const fileInput = screen.getByLabelText('Add a file');
+  await waitFor(() => expect(fileInput).toBeEnabled());
+  await user.upload(fileInput, new File(['content'], 'Pending.pdf', { type: 'application/pdf' }));
+  expect(uploadEvidence).toHaveBeenCalledTimes(1);
   expect(await screen.findByRole('alert')).toHaveTextContent('not ready to attach');
   expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   expect(fetchEvidence).toHaveBeenCalledTimes(1);

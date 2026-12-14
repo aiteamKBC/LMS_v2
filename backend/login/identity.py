@@ -16,6 +16,7 @@ from django.db import transaction
 
 from learner_api.constants import (
     ACCESS_CHOICES,
+    ACCESS_COACH,
     ACCESS_GRANT_CHOICES,
     ACCESS_HOME_ROUTES,
     ACCESS_NAV_ROLES,
@@ -333,7 +334,10 @@ def account_payload(account, *, subject=None):
             # Sent from here rather than duplicated in the SPA so the landing
             # route and the permission it reflects change in one place.
             access = access_for_staff(subject)
-            accesses = accesses_for_staff(subject)
+            from .workspace_grants import staff_accesses
+            accesses = staff_accesses(subject)
+            if access == ACCESS_COACH and ACCESS_COACH not in accesses:
+                access = ''
             payload["access"] = access
             if access == 'record-monitor' and not (accesses - {'record-monitor', 'advanced-admin'}):
                 payload['permissions'] = ['previous_records.view']
