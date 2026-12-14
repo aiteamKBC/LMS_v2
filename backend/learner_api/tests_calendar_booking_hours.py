@@ -17,6 +17,7 @@ class LearnerSlotHoursTests(SimpleTestCase):
     def setUp(self):
         self.owner = "coach@example.invalid"
         self.query = MagicMock()
+        self.query.filter.return_value = self.query
         self.query.exclude.return_value = self.query
         self.query.__iter__.side_effect = lambda: iter([])
         self.schedule = {

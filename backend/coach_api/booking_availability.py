@@ -4,9 +4,10 @@ from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
 
 from django.db import connections
+from django.db.models import Q
 
 from .models import CoachCalendarEvent
-from .booking_reservations import OCCUPANCY_FIELDS, coach_calendar_record_occupies_slot
+from .booking_reservations import OCCUPANCY_FIELDS, coach_calendar_record_occupies_slot, occupied_calendar_slots
 
 BUSY_MESSAGE = "The coach is busy at that time. Please choose another time."
 UNAVAILABLE_MESSAGE = "Could not check the coach calendar. Please retry before booking."
@@ -37,18 +38,21 @@ def ensure_coach_calendar_available(owner_email, day, start, duration, *, exclud
     end = begin + timedelta(minutes=duration)
     records = CoachCalendarEvent.objects.filter(
         owner_email__iexact=owner_email.strip(),
-        scheduled_date__range=(day - timedelta(days=1), end.date()),
-        scheduled_time__isnull=False,
+    ).filter(
+        Q(scheduled_date__range=(day - timedelta(days=1), end.date()), scheduled_time__isnull=False)
+        | Q(pending_previous_date__range=(day - timedelta(days=1), end.date()),
+            pending_previous_time__isnull=False)
     ).exclude(sync_state=CoachCalendarEvent.SYNC_CANCELLED)
     if exclude_record_id is not None:
         records = records.exclude(pk=exclude_record_id)
     for record in records.only(*OCCUPANCY_FIELDS):
         if not coach_calendar_record_occupies_slot(record):
             continue
-        other = datetime.combine(record.scheduled_date, record.scheduled_time)
-        if begin < other + timedelta(minutes=record.duration_minutes or 60) and end > other:
-            # Never disclose another learner's identity or meeting title.
-            raise LearnerCalendarConflict(BUSY_MESSAGE)
+        for slot_day, slot_time, slot_duration in occupied_calendar_slots(record):
+            other = datetime.combine(slot_day, slot_time)
+            if begin < other + timedelta(minutes=slot_duration or 60) and end > other:
+                # Never disclose another learner's identity or meeting title.
+                raise LearnerCalendarConflict(BUSY_MESSAGE)
 
 
 def ensure_coach_review_slot_available(owner_email, day, start, duration, *, record=None):
