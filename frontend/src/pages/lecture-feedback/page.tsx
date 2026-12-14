@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { lecturePublicFeedbackApi, type PublicLectureFeedback } from '@/api/lecturePublicFeedback';
 import type { FeedbackAnswerValue } from '@/api/feedback';
+import { FeedbackEmailForm, FeedbackEntryCard } from '@/features/feedback/FeedbackEntryCard';
 import { FeedbackFormExperience, FormRenderer } from '@/features/feedback/FormRenderer';
 import { lecturePresentationSections } from '@/features/feedback/lecturePresentation';
 import { missingRequiredQuestionIds } from '@/features/feedback/formPresentation';
@@ -104,32 +105,21 @@ function LectureFeedbackContent({ personalToken }: { personalToken: string }) {
     } finally { setBusy(false); }
   }
 
-  return <main
-    className={`relative min-h-screen px-4 py-8 ${data ? 'bg-background-100' : 'isolate flex items-center justify-center overflow-hidden bg-[#f4efe9]'}`}
-  >{!data && <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-cover bg-center blur-[1px] scale-[1.02]"
-    style={{ backgroundImage: "linear-gradient(#f7f3ed59, #f7f3ed59), url('/assets/student-home/canterbury-background.png')" }} />}
-  <section className={`relative z-10 mx-auto w-full border border-foreground-200/60 bg-white ${data ? 'max-w-4xl rounded-2xl p-5 shadow-sm sm:p-8' : 'max-w-[420px] rounded-xl p-6 shadow-[0_22px_65px_rgba(36,9,72,0.28)] sm:p-8'}`}>
-    {!data ? <>
-      <header className="flex items-start justify-between gap-3">
-        <h1 className="max-w-[220px] pt-1 text-xl font-bold leading-tight text-foreground-900">Live Sessions Feedback</h1>
-        <img src="/kbc-logo.png" alt="Kent Business College" className="h-22 w-36 shrink-0 object-contain object-right" />
-      </header>
+  const errorNotice = error && <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>;
+  if (!data) return <FeedbackEntryCard title="Live Sessions Feedback">
       {personalToken ? <div className="mt-6" aria-live="polite">
         {busy ? <p role="status" className="text-sm text-foreground-600">Opening your session feedback…</p>
           : <><p className="text-sm text-foreground-600">We could not open your personal feedback link. If it has expired, please contact Quality Support.</p>
             <button type="button" onClick={() => setRetry(value => value + 1)} className="mt-4 rounded-lg border border-primary-300 px-4 py-2 text-sm font-semibold text-primary-700">Try again</button></>}
       </div> : <>
-      <p className="mt-4 text-sm leading-relaxed text-foreground-600">Enter your Aptem or LMS email to open your latest available Live Sessions Feedback.</p>
-      <form onSubmit={event => void open(event)} className="mt-6 space-y-4">
-        <div className="space-y-2">
-          <label htmlFor="lecture-feedback-email" className="block text-sm font-semibold text-foreground-800">Aptem or LMS email</label>
-          <input id="lecture-feedback-email" type="email" required autoComplete="email" maxLength={320} value={email}
-            onChange={event => setEmail(event.target.value)} className="w-full rounded-lg border border-foreground-300 bg-white px-3 py-2.5 text-sm text-foreground-900 outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-200" />
-        </div>
-        <button type="submit" disabled={busy} className="w-full rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-primary-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 disabled:opacity-40">{busy ? 'Checking…' : 'Open feedback'}</button>
-      </form>
+        <p className="mt-4 text-sm leading-relaxed text-foreground-600">Enter your Aptem or LMS email to open your latest available Live Sessions Feedback.</p>
+        <FeedbackEmailForm email={email} label="Aptem or LMS email" onEmailChange={setEmail} onSubmit={event => void open(event)} busy={busy} />
       </>}
-    </> : <>
+      {errorNotice}
+  </FeedbackEntryCard>;
+
+  return <main className="relative min-h-screen bg-background-100 px-4 py-8">
+    <section className="relative z-10 mx-auto w-full max-w-4xl rounded-2xl border border-foreground-200/60 bg-white p-5 shadow-sm sm:p-8">
       <div className="mb-5 rounded-xl bg-primary-50 p-4">
         <p className="text-xs font-semibold uppercase text-primary-700">Live Sessions Feedback</p>
         <h1 className="mt-1 text-xl font-bold text-foreground-900">{data.lecture.title}</h1>
@@ -153,8 +143,8 @@ function LectureFeedbackContent({ personalToken }: { personalToken: string }) {
           onSubmit={() => void save(true)} submitting={busy} />
         {form!.allowSaveContinue && <button type="button" disabled={busy} onClick={() => void save(false)} className="mt-4 rounded-lg border border-primary-300 px-4 py-2 text-sm font-semibold text-primary-700 disabled:opacity-40">Save progress</button>}
       </>}
-    </>}
-    {error && <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-    {data && <footer className="mt-8 border-t border-foreground-200 pt-4 text-center text-xs text-foreground-400">Kent Business College · Lecture feedback</footer>}
-  </section></main>;
+      {errorNotice}
+      <footer className="mt-8 border-t border-foreground-200 pt-4 text-center text-xs text-foreground-400">Kent Business College · Lecture feedback</footer>
+    </section>
+  </main>;
 }

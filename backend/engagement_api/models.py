@@ -601,6 +601,27 @@ class FeedbackAssignment(models.Model):
         db_table = 'Feedback"."feedback_assignments'
 
 
+class FeedbackAssignmentNotice(models.Model):
+    id = models.BigAutoField(primary_key=True)
+    kind = models.CharField(max_length=20)
+    source_id = models.PositiveBigIntegerField()
+    form_id = models.PositiveBigIntegerField()
+    subject_id = models.PositiveBigIntegerField()
+    state = models.CharField(max_length=20, default='pending')
+    attempts = models.PositiveIntegerField(default=0)
+    reason = models.CharField(max_length=40, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    next_attempt_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        managed = False
+        db_table = 'Feedback"."assignment_notices'
+        constraints = [models.UniqueConstraint(
+            fields=['kind', 'source_id', 'form_id', 'subject_id'], name='feedback_assignment_notice_identity',
+        )]
+
+
 class FeedbackDelivery(models.Model):
     """A versioned template delivered for a lecture or module checkpoint."""
 
@@ -907,6 +928,30 @@ class FeedbackResponse(models.Model):
     class Meta:
         managed = False
         db_table = 'Feedback"."feedback_responses'
+
+
+class FeedbackQrPublication(models.Model):
+    form_type = models.CharField(max_length=40, primary_key=True)
+    form = models.ForeignKey(FeedbackForm, on_delete=models.CASCADE, related_name='+')
+    revision = models.UUIDField(default=uuid.uuid4)
+    layout = models.JSONField()
+
+    class Meta:
+        managed = False
+        db_table = 'Feedback"."feedback_qr_publications'
+
+
+class FeedbackQrResponse(models.Model):
+    id = models.UUIDField(primary_key=True, editable=False)
+    form_type = models.CharField(max_length=40)
+    email = models.EmailField(max_length=320)
+    layout = models.JSONField()
+    answers = models.JSONField()
+    submitted_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        managed = False
+        db_table = 'Feedback"."feedback_qr_responses'
 
 
 class FeedbackQualityTicket(models.Model):

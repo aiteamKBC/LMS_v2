@@ -4,6 +4,7 @@ import { AppIcon } from '@/components/feature/AppIcon';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import styles from './McmRecipients.module.css';
 import { McmDailyAssignments } from './McmDailyAssignments';
+import { AssignmentEmailStatus } from './AssignmentEmailStatus';
 
 const plural = (value: number, noun: string) => `${value} ${noun}${value === 1 ? '' : 's'}`;
 const reviewDate = (value: string | null) => value ? new Intl.DateTimeFormat('en-GB', {
@@ -78,6 +79,10 @@ function CoachRecipients({ formId }: { formId: number }) {
                     {learner.reviews.map(review => <li key={review.key}>
                       <div className={styles.identity}><strong>{review.sourceTitle || 'Monthly coaching review'}</strong><span>Review completed: {reviewDate(review.sourceStartsAt)}</span><span>Feedback assigned: {reviewDate(review.assignedAt)} · Form v{review.formVersion}</span></div>
                       <span className={styles.status} data-status={review.responseStatus}>{review.responseStatus === 'completed' ? 'Completed' : review.responseStatus === 'in_progress' ? 'In progress' : review.responseStatus === 'not_started' ? 'Not started' : review.responseStatus.replaceAll('_', ' ')}</span>
+                      <div>
+                        <span className="mb-1 block text-[11px] font-semibold">Email status</span>
+                        <AssignmentEmailStatus email={review.assignmentEmail} />
+                      </div>
                     </li>)}
                   </ul>
                 </details>)}
