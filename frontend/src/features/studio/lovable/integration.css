@@ -222,3 +222,10 @@
   .studio-listening-entry small { display: none; }
   .studio-lovable [data-studio-document] [data-reading-surface] { max-height: calc(100dvh - 230px); padding: .25rem; }
 }
+/* Keep the weekly controls compact despite the imported reference utilities. */
+.studio-lovable.studio-lovable .studio-week-filter { width: min(100%, 22rem); margin-left: auto; align-items: flex-end; }
+.studio-lovable.studio-lovable .studio-week-filter > [role='group'] { width: 100%; }
+.studio-lovable.studio-lovable .studio-week-filter button { min-width: 0; flex: 1 1 0; padding: .5rem .75rem; }
+.studio-lovable.studio-lovable .studio-week-hero { align-items: start; padding-top: 1.5rem; padding-bottom: 1.5rem; }
+.studio-lovable.studio-lovable .studio-week-cover-column { align-self: start; }
+.studio-lovable.studio-lovable .studio-week-cover-timer { margin-bottom: 1rem; }

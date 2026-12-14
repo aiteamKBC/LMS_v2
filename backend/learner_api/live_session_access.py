@@ -52,7 +52,7 @@ def session_access(session, evidence=None, *, now=None):
     return {'open': status == 'ready', 'status': status, 'message': MESSAGES[status]}
 
 
-def annotate_access(source, components):
+def annotate_access(source, components, *, include_identity=False):
     """Components must already be resolved within this learner's assigned plan."""
     live = [c for c in components if is_live(c.get('type'))]
     if not live:
@@ -100,6 +100,12 @@ def annotate_access(source, components):
             # surface; stale authored dates must not hide Join or a recording.
             result.append({**component, **{key: value for key, value in clock.items()
                 if key in {'sessionDate', 'sessionTime', 'sessionDateTimeUtc', 'durationMinutes'}},
+                **({'_studioLiveSession': {
+                    'occurrenceId': str(session['id']),
+                    'seriesId': str(session['live_session_id']),
+                    'sessionNumber': session['session_number'],
+                    'recordingReady': state['status'] == 'ready',
+                }} if include_identity and session else {}),
                 'liveSessionAccess': state})
         else:
             result.append(component)

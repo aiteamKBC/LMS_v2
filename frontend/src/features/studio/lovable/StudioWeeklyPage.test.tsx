@@ -33,6 +33,36 @@ function view(path = '/studio/week/M1/slot%3AM1%3A2') { return render(<MemoryRou
 beforeEach(() => { localStorage.clear(); mocks.state = state(); vi.clearAllMocks(); mocks.details.mockResolvedValue({ components: [] }); vi.stubGlobal('scrollTo', vi.fn()); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
+it.each([['commercial', true], ['apprenticeship', true], ['commercial', false]] as const)('merges only the exact session; recording readiness is authoritative (%s, %s)', async (kind, ready) => {
+  const current = state();
+  const moduleId = 'MOD-KBC-PMP-M01-SMR';
+  const liveSession = { id: `O4:${moduleId}`, title: 'Session 4', date: '2026-10-28', startTime: '12:00', endTime: '14:00',
+    start: '2026-10-28T12:00:00Z', durationMinutes: 120, status: 'completed', sessionState: 'unmarked' as const, attendance: 'unmarked' as const, joinUrl: null };
+  const live = { ...activity, id: 'LIVE', title: 'Old introduction title', type: 'live_session', studio: { liveSession: {
+    occurrenceId: 'O4', seriesId: 'SERIES', sessionNumber: 4, recordingReady: ready } } };
+  const assigned = { ...plan, modules: [{ id: moduleId, title: 'Stakeholder' }], weeks: [{ ...plan.weeks[0], moduleId }],
+    selectedWeek: { ...plan.selectedWeek!, liveSession, activities: [live,
+      { ...live, id: 'OTHER', title: 'Separate session', studio: { liveSession: { ...live.studio.liveSession, occurrenceId: 'O5' } } }] } };
+  const before = JSON.stringify(assigned);
+  mocks.state = { ...current, moduleId, identity: { kind, id: '42' }, weekly: { ...current.weekly, real: assigned }, points: { ...current.points, data: null } };
+  view(`/studio/week/${moduleId}/slot%3AM1%3A2`);
+  expect(screen.getByText('Session 4')).toBeVisible();
+  expect(screen.queryByText('Old introduction title')).toBeNull();
+  expect(screen.getByText('Separate session')).toBeVisible();
+  if (!ready) {
+    expect(screen.queryByRole('button', { name: 'Watch recording' })).toBeNull();
+    expect(JSON.stringify(assigned)).toBe(before);
+    return;
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Watch recording' }));
+  await screen.findByRole('region', { name: 'Canonical activity' });
+  expect(mocks.mounted).toHaveBeenCalledWith('LIVE');
+  expect(screen.getByTestId('location')).toHaveTextContent('?activity=LIVE');
+  fireEvent.click(screen.getByRole('button', { name: 'Back to Week' }));
+  expect(screen.queryByRole('region', { name: 'Canonical activity' })).toBeNull();
+  expect(JSON.stringify(assigned)).toBe(before);
+});
+
 it.each(['commercial', 'apprenticeship'])('shows Reading Week cover without hiding or enabling its activity (%s)', async kind => {
   const current = state();
   const cover = { title: 'Reading Week', url: '/curriculum_api/curriculum/uploads/reading-cover.pdf', version: null };
