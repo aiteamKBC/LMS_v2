@@ -21,9 +21,10 @@ const defaultResource: WeeklyLearningResource = {
  * rules: a return to the tab re-reads only when the cached plan has expired,
  * a save removed it, or the last read failed.
  */
-export function useWeeklyLearning(kind: LearnerKind | null, learnerId: string | undefined, enabled = true, initialModuleId?: string | null, active = true, moduleNavigation = false, preferCurrent = true, resource = defaultResource) {
+export function useWeeklyLearning(kind: LearnerKind | null, learnerId: string | undefined, enabled = true, initialModuleId?: string | null, active = true, moduleNavigation = false, preferCurrent = true, resource = defaultResource, resourceKey?: string) {
   const { fetch: fetchWeeklyLearning, peek: peekWeeklyLearning, primeWeek: primeWeeklyLearningWeek } = resource;
-  const identity = kind && learnerId && enabled ? `${kind}:${learnerId}:${initialModuleId || ''}${moduleNavigation ? `:module:${preferCurrent}` : ''}` : null;
+  // Exact-week resources share a module, but must not share request state.
+  const identity = kind && learnerId && enabled ? `${kind}:${learnerId}:${initialModuleId || ''}${moduleNavigation ? `:module:${preferCurrent}` : ''}${resourceKey ? `:resource:${JSON.stringify(resourceKey)}` : ''}` : null;
   const traceKey = moduleNavigation
     ? `${kind}:${learnerId}|${initialModuleId ? encodeURIComponent(initialModuleId) : ''}|module|${preferCurrent ? '1' : '0'}`
     : `${kind}:${learnerId}${initialModuleId ? `|${encodeURIComponent(initialModuleId)}` : ''}`;
