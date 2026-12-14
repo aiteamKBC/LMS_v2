@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import type { TimeTrackingSession } from '@/api/timeTracking';
+import { anchorOwnedTiming, observeOwnedTiming, ownedClockLease } from '@/lib/ownedTiming';
 
 type Answers = Record<string, string[]>;
 type Draft = { key: string; attemptId: string; timing: TimeTrackingSession; elapsedSeconds: number;
@@ -21,13 +22,18 @@ export function useLegacyStudySession(key: string, enabled: boolean, suspended: 
   const [paused, setPausedState] = useState(false);
   const [playing, setPlayingState] = useState(false);
   const [storageError, setStorageError] = useState('');
+  const [timingError, setTimingError] = useState('');
+  const [legacyNotice, setLegacyNotice] = useState(false);
   const current = draft?.key === key ? draft : null;
   const hasDraft = !!current;
   const currentRef = useRef(current);
   currentRef.current = current;
   const visibleRef = useRef(document.visibilityState === 'visible');
   const measureRef = useRef<((settle?: boolean) => void) | null>(null);
-  useEffect(() => { setDraft(restore(key)); setPausedState(false); setPlayingState(false); setStorageError(''); }, [key]);
+  useEffect(() => { setDraft(restore(key)); setPausedState(false); setPlayingState(false); setStorageError(''); setTimingError(''); }, [key]);
+  useEffect(() => {
+    setLegacyNotice(!!restore(key.replace('legacy-study:v2:', 'legacy-study:v1:')));
+  }, [key]);
   const setPaused = useCallback((value: boolean) => { measureRef.current?.(true); setPausedState(value); }, []);
   const setPlaying = useCallback((value: boolean) => { measureRef.current?.(true); setPlayingState(value); }, []);
   const persist = useCallback((value: Draft | null) => {
@@ -57,19 +63,38 @@ export function useLegacyStudySession(key: string, enabled: boolean, suspended: 
           !audio.paused && !audio.ended && !audio.seeking && !audio.muted && audio.volume > 0);
       return running && isDisplayed() && (visibleRef.current || audibleAudio);
     };
-    let eligible = canCount();
+    const session = currentRef.current?.timing;
+    const lease = running && session?.timingProtocol === 1 ? ownedClockLease(session, error => setTimingError(error.message)) : undefined;
+    let ready = !lease, desired = canCount(), revision = 0, disposed = false;
+    let eligible = desired && ready;
+    const synchronize = () => {
+      if (!lease) return;
+      const generation = ++revision;
+      ready = false;
+      void lease.active(desired).then(() => {
+        if (!disposed && generation === revision && desired) {
+          ready = true; last = performance.now(); eligible = canCount(); setTimingError('');
+        }
+      }).catch(error => setTimingError(error.message));
+    };
+    synchronize();
     const measure = (settle = false) => {
       const now = performance.now();
       // Background audio timers can be throttled. Measure real elapsed time
       // rather than limiting every delayed callback to one second.
       const delta = Math.max(0, (now - last) / 1000);
+      if (ready && (settle ? eligible && isDisplayed() : canCount()) && currentRef.current) {
+        try { observeOwnedTiming(currentRef.current.timing, last, now); }
+        catch (error) { setTimingError(error instanceof Error ? error.message : 'Study timing could not synchronize.'); }
+      }
       last = now;
-      const nextEligible = canCount();
+      const nextEligible = canCount() && ready;
       // Player events settle the interval before pause/mute/seeking takes
       // effect, including when the background timer has not fired recently.
       if ((settle ? eligible && isDisplayed() : nextEligible) && delta > 0) setDraft(value => value?.key === key
         ? { ...value, elapsedSeconds: value.elapsedSeconds + delta } : value);
       eligible = nextEligible;
+      if (desired !== canCount()) { desired = canCount(); synchronize(); }
     };
     measureRef.current = measure;
     const visibility = () => {
@@ -77,12 +102,12 @@ export function useLegacyStudySession(key: string, enabled: boolean, suspended: 
       // to a reading/video tab must not add its hidden interval.
       measure();
       visibleRef.current = document.visibilityState === 'visible';
-      eligible = canCount();
+      desired = canCount(); eligible = desired && ready; synchronize();
     };
     document.addEventListener('visibilitychange', visibility);
     if (!running) return () => { measureRef.current = null; document.removeEventListener('visibilitychange', visibility); };
     const timer = window.setInterval(measure, 1000);
-    return () => { measureRef.current = null; window.clearInterval(timer); document.removeEventListener('visibilitychange', visibility); };
+    return () => { measure(true); disposed = true; lease?.close(); measureRef.current = null; window.clearInterval(timer); document.removeEventListener('visibilitychange', visibility); };
   }, [key, running, element, playbackOnly]);
   useEffect(() => {
     if (!hasDraft || !enabled) return;
@@ -93,6 +118,7 @@ export function useLegacyStudySession(key: string, enabled: boolean, suspended: 
   }, [hasDraft, enabled, persist]);
   const begin = (attemptId: string, timing: TimeTrackingSession) => {
     if (!timing?.trackingToken || !timing.startedAt) throw new Error('The server did not start study timing. Please retry.');
+    anchorOwnedTiming(timing);
     const next = { key, attemptId, timing, elapsedSeconds: 0, answers: {}, confirmed: false };
     setDraft(next); persist(next); setPausedState(false);
   };
@@ -104,5 +130,6 @@ export function useLegacyStudySession(key: string, enabled: boolean, suspended: 
     ? { ...value, manualSeconds } : value);
   const setDeclaredCompletion = (declaredCompletion?: Draft['declaredCompletion']) => setDraft(value => value?.key === key
     ? { ...value, declaredCompletion } : value);
-  return { draft: current, begin, clear, setAnswers, setConfirmed, setManualSeconds, setDeclaredCompletion, paused, setPaused, setPlaying, running, storageError };
+  return { draft: current, begin, clear, setAnswers, setConfirmed, setManualSeconds, setDeclaredCompletion, paused, setPaused, setPlaying, running,
+    storageError: timingError || storageError || (legacyNotice ? 'Your earlier timing draft is retained for separate review. New study time starts from zero.' : '') };
 }

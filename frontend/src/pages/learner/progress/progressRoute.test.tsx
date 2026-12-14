@@ -9,12 +9,14 @@ vi.mock('@/hooks/useMyLearner', () => ({ useResolvedLearner: (kind: string, id: 
 vi.mock('@/hooks/usePrefetchStudentActivity', () => ({ usePrefetchStudentActivity: vi.fn() }));
 vi.mock('@/hooks/useLearnerDetailParam', () => ({ useLearnerDetailParam: () => ({ isRealMode: true, real: null, loading: false, loadError: null, refresh: state.detailRefresh }) }));
 vi.mock('@/hooks/useLearnerMetrics', () => ({ useLearnerMetrics: vi.fn(() => state) }));
-vi.mock('@/pages/learner/my-learning/useSubjectLearningData', () => ({ useUnifiedLearningSummary: () => ({ data: null, loading: false, retry: state.retry }) }));
+vi.mock('@/pages/learner/my-learning/useSubjectLearningData', () => ({ useUnifiedLearningSummary: vi.fn(() => ({ data: null, loading: false, retry: state.retry })) }));
 import { useLearnerMetrics } from '@/hooks/useLearnerMetrics';
+import { useUnifiedLearningSummary } from '@/pages/learner/my-learning/useSubjectLearningData';
 it.each(['commercial', 'apprenticeship'])('keeps %s staff-preview identity/default request and retry', kind => {
   state.error = 'Could not load hours'; state.data = null;
   render(<MemoryRouter initialEntries={[`/learner/otjh/${kind}/123`]}><Routes><Route path="/learner/otjh/:kind/:id" element={<Page />} /></Routes></MemoryRouter>);
   expect(useLearnerMetrics).toHaveBeenCalledWith(kind, '123', true);
+  expect(useUnifiedLearningSummary).toHaveBeenCalledWith(null, kind, '123', true, true);
   expect(screen.getByText('Official Planned Hours')).toBeVisible();
   expect(screen.queryByText('On track')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /retry|try again/i }));

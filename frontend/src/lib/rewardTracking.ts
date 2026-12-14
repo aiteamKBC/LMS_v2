@@ -1,6 +1,7 @@
 import type { TimeTrackingSession,TrackingActivityKind } from '@/api/timeTracking';
 import { synchronizeTimeTrackingClock } from '@/api/timeTracking';
 import { trackingOffsets, clearTrackingClock } from './trackingClock';
+import { observeOwnedTiming, flushOwnedTiming } from './ownedTiming';
 import {newLmsObservations,readLmsObservations,appendLmsObservation,prepareLmsObservationEvent,confirmLmsObservationEvent} from './rewardObservations.mjs';
 const memory=new Map<string,any>();
 export type RewardObservationStatus = 'confirmed' | 'not_enabled';
@@ -20,6 +21,7 @@ function save(session:TimeTrackingSession,value:any){
 }
 /** Called only by the activity clock while the page/player is actually active. */
 export function observeRewardInterval(session:TimeTrackingSession|null,start:number,end:number){
+ observeOwnedTiming(session,start,end);
  if(!session?.rewardTracking)return;
  if(!Number.isFinite(start)||!Number.isFinite(end))return;
  const offsets=trackingOffsets(session,start,end);
@@ -30,6 +32,7 @@ export function observeRewardInterval(session:TimeTrackingSession|null,start:num
  save(session,value);
 }
 export async function flushRewardObservations(session:TimeTrackingSession,activityKind:TrackingActivityKind,activityId:string,force=false){
+ if(session.timingProtocol===1)await flushOwnedTiming(session,!force);
  const previous=flushing.get(session.sessionId);
  const pending=(async()=>{if(previous)await previous.catch(()=>undefined);return flush(session,activityKind,activityId,force);})();
  flushing.set(session.sessionId,pending);

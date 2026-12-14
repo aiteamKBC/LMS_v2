@@ -586,7 +586,7 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
     module_components = [component for component in components if component['module_catalogue_id'] == selected['moduleId']]
     # Keep the established total summation/rounding order exactly. The index
     # replaces only the former per-activity rescans of module placements.
-    completed_hours = selected_activity_hours(module_hours, selected_components, module_components)
+    completed_hours = selected_activity_hours(module_hours, selected_components, module_components, selected.get('weekId'))
     hours_by_component = activity_hours_index(module_hours, module_components)
     for activity in activities:
         activity['actualHours'] = round(hours_by_component[str(activity['id'])], 4)

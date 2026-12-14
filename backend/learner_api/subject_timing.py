@@ -50,7 +50,7 @@ def create_session(kind, learner_id, group_id, activity_id, definition):
     mode = 'active_quiz' if activity_kind == 'quiz' else 'active_playback' if video_activity or playback_only else 'visible_page'
     session = issue_tracking_session(activity_kind=activity_kind,
         activity_id=tracking_identity(group_id, activity_id, definition.get('catalogue_kind', 'material'), attempt_id),
-        learner_kind=kind, learner_id=learner_id, counting_mode=mode)
+        learner_kind=kind, learner_id=learner_id, counting_mode=mode, persistent=True, ownership=True)
     return attempt_id, {**session, 'learnerKind': kind, 'activityKind': activity_kind}
 
 
@@ -77,6 +77,8 @@ def completion_time(definition, payload, *, kind, learner_id, group_id, activity
         'sessionId': session['sessionId'], 'countingMode': session['countingMode']}
     if not isinstance(claims, dict) or any(str(claims.get(key, '')) != str(value) for key, value in expected.items()):
         raise TrackingSessionError('The timing session does not match this learner or activity.')
+    from .owned_timing import require_owned, evidence
+    require_owned(claims)
     started_at = parse_datetime(str(claims.get('startedAt') or ''))
     if started_at is None or timezone.is_naive(started_at):
         raise TrackingSessionError('The activity timing session has an invalid start time.')
@@ -90,6 +92,9 @@ def completion_time(definition, payload, *, kind, learner_id, group_id, activity
         'serverSessionSeconds': budget, 'countingMode': claims['countingMode'],
         'source': f"signed_attempt_capped_{claims['countingMode']}",
         'calculation': 'min(client_active_seconds, signed_server_session_seconds)'}
+    owned = evidence(payload['trackingToken'], claims, started_at, submitted_at)
+    tracking.update(verifiedSeconds=min(claimed, owned['ownedSeconds']), source=f"signed_attempt_owned_{claims['countingMode']}",
+                    calculation='min(client_active_seconds, signed_server_session_seconds, learner_owned_seconds)')
     # Preserve signed-session evidence separately from the learner's explicit
     # manual duration, matching native activity completion. Old timer payloads
     # and historical snapshots retain their capped-duration contract.

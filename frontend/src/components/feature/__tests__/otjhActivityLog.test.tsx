@@ -261,6 +261,25 @@ describe('OTJ hours activity log', () => {
     expect(screen.queryByText('Must not be mixed either')).toBeNull();
   });
 
+  it('lists weekly reading from canonical hours alongside the native activity exactly once', () => {
+    const activityData = {
+      activities: [], subjects: [], recorded_otjh_total: 120 / 3600,
+      canonical_otjh_activities: [
+        { id: 'reading:1', kind: 'weekly_page_reading', componentType: 'weekly_page_reading',
+          componentTitle: 'Reading of Projects, Control & Value', actualSeconds: 90,
+          expectedOtjh: null, submittedAt: '2026-12-14T10:00:00Z' },
+        { id: 'native:1', kind: 'component', componentType: 'reading', componentId: 'READ-EXISTING',
+          componentTitle: 'Project controls reading', actualSeconds: 30, expectedOtjh: 0.25 },
+      ],
+      direct_otjh_activities: [{ kind: 'component', componentTitle: 'Duplicate fallback', reportedTime: '10h' }],
+    } as StudentActivityResponse;
+    render(<OtjhBody real={detail({ studentActivityAvailable: false })} loading={false} showHero={false} activityData={activityData} />);
+    expect(screen.getAllByText('Reading of Projects, Control & Value')).toHaveLength(1);
+    expect(screen.getByText('Project controls reading')).toBeVisible();
+    expect(screen.getByText(/2 entries.*2m/)).toBeVisible();
+    expect(screen.queryByText('Duplicate fallback')).not.toBeInTheDocument();
+  });
+
   it('allocates rounded category minutes so the breakdown equals the visible total', () => {
     const makeActivity = (id: number, category: string) => ({
       activity_id: `la:1:${id}`, source_activity_id: id, group_id: 1, group_name: 'Subject',
