@@ -1,5 +1,6 @@
 from . import working_hours_holidays
 from . import reward_tracking
+from . import owned_timing, weekly_reading
 from . import employer_contracts
 from . import employer_meetings
 from .coach_availability import coach_available_slots, case_owner_available_slots
@@ -350,6 +351,8 @@ urlpatterns = [
     path("curriculum/ksb-profile/", curriculum.ksb_profile, name="curriculum-ksb-profile"),
     # Signed start time shared by quizzes and learning components.
     path("time-tracking/start/", time_tracking.start_time_tracking, name="time-tracking-start"),
+    path("time-tracking/ownership/", owned_timing.observations, name="time-tracking-ownership"),
+    path("studio-reading/<str:kind>/<int:pk>/", weekly_reading.start, name="studio-weekly-reading"),
     path("time-tracking/checkpoint/", time_tracking.checkpoint_time_tracking, name="time-tracking-checkpoint"),
     path("time-tracking/observations/", reward_tracking.observations, name="reward-time-observations"),
     path("time-tracking/clock/", reward_tracking.clock, name="reward-time-clock"),

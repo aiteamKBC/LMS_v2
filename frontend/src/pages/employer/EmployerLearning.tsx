@@ -45,7 +45,6 @@ export function EmployerLearningOverview({ employerId, kind, learnerId }: Identi
           percent={payload.metrics.ksb.percent} accent="purple" />
       </div>
       <OverviewCharts payload={payload} programmeStartDate={payload.programmeStartDate} programmeEndDate={payload.programmeEndDate} targetAsOfToday={target}
-        officialRequest={query.error ? 'error' : query.isFetching ? 'loading' : 'ready'}
         officialTarget={{ value: payload.metrics.otjh.targetToDate, request: query.error ? 'error' : query.isFetching ? 'loading' : 'ready' }} />
     </>}
   </div></div>;

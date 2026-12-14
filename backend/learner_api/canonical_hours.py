@@ -2,6 +2,59 @@
 from .current_learning import merge_submissions, project_current
 
 
+def stored_overall_allocation(record):
+    """Validate persisted seconds and original allocations without repairing them.
+
+    Returns (seconds, month/seconds pairs, issue). This is deliberately opt-in:
+    monthly readers and their existing calculation/signature rules are unchanged.
+    Segment totals are allocations of the ledger amount, never extra awards.
+    """
+    import re
+    from decimal import Decimal, InvalidOperation
+
+    def seconds(value):
+        if value is None or isinstance(value, bool):
+            raise ValueError('unknown_duration' if value is None else 'invalid_duration')
+        try:
+            number = Decimal(str(value))
+        except (InvalidOperation, ValueError):
+            raise ValueError('invalid_duration') from None
+        if not number.is_finite() or number < 0 or number != number.to_integral_value():
+            raise ValueError('invalid_duration')
+        return number
+
+    def month(value):
+        return isinstance(value, str) and bool(re.fullmatch(r'[0-9]{4}-(0[1-9]|1[0-2])', value)) and not value.startswith('0000')
+
+    try:
+        total = seconds(record.get('actual_seconds'))
+    except ValueError as error:
+        return None, [], str(error)
+    segments = record.get('segments') or []
+    if segments:
+        parts, seen = [], set()
+        for segment in segments:
+            if segment.get('learner_id') != record['learner_id'] or segment.get('progress_id') != record['id']:
+                raise ValueError('Reporting segment owner mismatch')
+            identity = segment.get('segment_order')
+            if not isinstance(identity, int) or isinstance(identity, bool) or identity <= 0 or identity in seen:
+                return total, [], 'ambiguous_allocation'
+            seen.add(identity)
+            try:
+                value = seconds(segment.get('actual_seconds'))
+            except ValueError:
+                return total, [], 'invalid_allocation'
+            if value <= 0 or not month(segment.get('reporting_month')):
+                return total, [], 'invalid_allocation'
+            parts.append((segment['reporting_month'], value))
+        if sum(value for _, value in parts) != total:
+            return total, [], 'allocation_total_mismatch'
+        return total, parts, None
+    if not month(record.get('reporting_month')):
+        return total, [], 'missing_reporting_month'
+    return total, [(record['reporting_month'], total)], None
+
+
 # Stored counterpart of canonical_learning.allocations(). October-onward
 # completions use business time; imported allocations before October stay put.
 STORED_REPORTING_MONTH_SQL = """CASE

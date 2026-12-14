@@ -27,6 +27,13 @@ from .final_bindings_oracle import SNAPSHOT as FINAL_BINDINGS_SNAPSHOT
 MANIFEST = {key: {**SNAPSHOT['manifest'][key], **RUNTIME_SNAPSHOT['manifest'][key], **REGISTRY_SNAPSHOT['manifest'][key], **CALENDAR_SNAPSHOT['manifest'][key], **CACHE_SNAPSHOT['manifest'][key], **OVERVIEW_SNAPSHOT['manifest'][key], **CACHE_LIFECYCLE_SNAPSHOT['manifest'][key], **FINAL_BINDINGS_SNAPSHOT['manifest'][key]}
             for key in ('functions', 'constants', 'modules')}
 
+# Profile-based KSB storage was retired; the current statistics boundary tests
+# explicitly verify this helper is absent. Keep historical snapshots intact,
+# but do not require a retired definition when loading today's active bodies.
+del MANIFEST['functions']['programme_applied_ksb_profile']
+# Programme list reads no longer enrich their rows from the legacy module JSON.
+del MANIFEST['functions']['programme_list_needs_module_enrichment']
+
 
 class FixtureImports(ast.NodeTransformer):
     def visit_ImportFrom(self, node):

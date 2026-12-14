@@ -206,6 +206,7 @@ class CoachDetailProjectionTests(SimpleTestCase):
             scheduled_start=NOW-timedelta(days=28-index, hours=2), scheduled_end=NOW-timedelta(days=28-index))
             for index, status in enumerate(('absent', 'absent', 'present'))]
         with patch('learner_api.recorded_attendance.saved_delivery_mode', return_value='lazy'), \
+             patch('learner_api.live_attendance_reporting.delivery_timeline', return_value=('lazy', [])), \
              patch('curriculum_api.recording_views.fully_watched_occurrences', return_value=set()) as watched:
             first, second = self.read(pageSize=2), self.read(pageSize=2, page=2)
             self.assertEqual(first['summary'], {'present': 1, 'absent': 0, 'sessions': 1, 'attendanceRate': 100})

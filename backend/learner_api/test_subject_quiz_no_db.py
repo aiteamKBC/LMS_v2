@@ -7,7 +7,8 @@ from unittest.mock import Mock
 from copy import deepcopy
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from django.conf import settings
-settings.configure()
+if not settings.configured:
+    settings.configure()
 from learner_api.subject_quiz import imported_quiz
 from learner_api.subject_content import quiz_definition, public_quiz, grade_quiz
 

@@ -11,7 +11,14 @@ from django.test import RequestFactory, SimpleTestCase
 from . import components, videos, quizzes
 from .active_users import completed_hours_value_from_progress
 from .current_learning import project_current
-from .time_tracking import issue_tracking_session
+from .time_tracking import issue_tracking_session as _issue_tracking_session
+
+
+def issue_tracking_session(**kwargs):
+    # Current-client signature fixture. Persistent ownership itself is covered
+    # against PostgreSQL; these endpoint tests isolate duration/marking rules.
+    with patch('learner_api.owned_timing.start', return_value={}):
+        return _issue_tracking_session(**kwargs, ownership=True)
 
 
 class SelectedActivityTimeTests(SimpleTestCase):
@@ -41,6 +48,7 @@ class SelectedActivityTimeTests(SimpleTestCase):
         model.objects.get.return_value = SimpleNamespace(id=19)
         profile = SimpleNamespace(training_plan_progress=history or [])
         with ExitStack() as stack:
+            stack.enter_context(patch('learner_api.owned_timing.evidence', return_value={'ownedSeconds': session_seconds}))
             # These arithmetic cases use available activities. The recording
             # precondition and rejected writes have their own access regressions.
             stack.enter_context(patch('learner_api.live_session_access.access_refusal', return_value=None))
@@ -62,14 +70,14 @@ class SelectedActivityTimeTests(SimpleTestCase):
             response = view(request, "COMP-TIME")
         return response, save, queue
 
-    def assert_selected_duration(self, response, save, selected, verified):
+    def assert_selected_duration(self, response, save, selected, verified, claimed=None):
         self.assertEqual(response.status_code, 200, response.content)
         record = json.loads(response.content)["record"]
         minutes, seconds = divmod(selected, 60)
         self.assertEqual(record["timeTaken"], f"{minutes:02d}:{seconds:02d}")
-        self.assertEqual(record["claimedSeconds"], selected)
+        self.assertEqual(record["claimedSeconds"], selected if claimed is None else claimed)
         self.assertEqual(record["verifiedSeconds"], verified)
-        self.assertEqual(record["timeTrackingCalculation"], "min(client_active_seconds, signed_server_session_seconds)")
+        self.assertEqual(record["timeTrackingCalculation"], "min(client_active_seconds, signed_server_session_seconds, learner_owned_seconds)")
         save.assert_called_once()
         self.assertEqual(save.call_args.args[1], record)
         self.assertEqual(save.call_args.args[2]["detail"], record["reportedTime"])
@@ -134,9 +142,9 @@ class SelectedActivityTimeTests(SimpleTestCase):
                     response, save, _ = self.submit(media=media, source=source, selected=selected, session_seconds=6000)
                     self.assert_selected_duration(response, save, selected, selected)
 
-    def test_resumed_timer_keeps_selected_time_and_separate_session_evidence(self):
+    def test_new_timer_cannot_credit_more_than_owned_time_but_preserves_claim(self):
         response, save, _ = self.submit(source="timer", selected=317, session_seconds=60)
-        self.assert_selected_duration(response, save, 317, 60)
+        self.assert_selected_duration(response, save, 60, 60, claimed=317)
 
     def test_audio_slides_and_reading_share_the_selected_duration(self):
         for component_type in ("podcast", "audio", "reading", "powerpoint"):
@@ -293,6 +301,7 @@ class QuizActivityTimeTests(SimpleTestCase):
         while hasattr(view, '__wrapped__'): view = view.__wrapped__
         with ExitStack() as stack:
             stack.enter_context(patch('socket.socket', side_effect=AssertionError('Network forbidden')))
+            stack.enter_context(patch('learner_api.owned_timing.evidence', return_value={'ownedSeconds': 20}))
             for name, value in {'SOURCE_MODELS': {kind: model}, '_fetch_quiz': QuizSubmitWorkingRulesTests._quiz(self),
                     '_programme_quiz_context': (SimpleNamespace(id=19), {'componentId': 'QUIZ-COMP'}, None),
                     'learner_profile_for_source': SimpleNamespace(training_plan_progress=history),
@@ -342,7 +351,8 @@ class QuizActivityTimeTests(SimpleTestCase):
                         self.assertEqual(response.status_code, 200, response.content)
                         data = json.loads(response.content)
                         self.assertTrue(data['passed']); self.assertEqual(data['achievedScore'], 1)
-                        self.assertEqual(data['attempt']['countedSeconds'], expected)
+                        owned_expected = {'correct': 20, 'add': 3620, 'retry': 3600}[mode]
+                        self.assertEqual(data['attempt']['countedSeconds'], owned_expected if source == 'timer' else expected)
                         self.assertEqual(data['attempt']['claimedSeconds'], 1200)
                         self.assertEqual(data['attempt']['verifiedSeconds'], 20)
                         save.assert_called_once(); audit.assert_called_once()

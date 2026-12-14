@@ -9,7 +9,8 @@ import json
 from pathlib import Path
 
 REFERENCE_PATH = Path(__file__).parents[1] / 'fixtures/canonical_dev_source_deltas.json'
-assert hashlib.sha256(REFERENCE_PATH.read_bytes()).hexdigest() == '209651751a6ab9ab75d73b0ae1b09297c2a531968769242c28f6e510d535391f'
+# Hash the exact Git blob's LF representation on every checkout platform.
+assert hashlib.sha256(REFERENCE_PATH.read_bytes().replace(b'\r\n', b'\n')).hexdigest() == '00f93321af560bc5dfcfd17d05d36153ffc5fea3dd869b844cb594f735294aa0'
 REFERENCE = json.loads(REFERENCE_PATH.read_text(encoding='utf-8'))
 
 

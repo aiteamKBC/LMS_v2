@@ -18,9 +18,14 @@ START = datetime(2026, 10, 21, 10, tzinfo=timezone.utc)
 
 class LegacyTimingTests(unittest.TestCase):
     def session(self, kind='commercial', **definition):
+        # Persistent storage/ownership has its own real PostgreSQL coverage.
+        # Keep these attempt identity, completion and manual-input tests no-I/O.
+        self.enterContext(patch('learner_api.owned_timing.evidence', return_value={'ownedSeconds': 60}))
         definition = {'title': 'Synthetic reading', 'available': True, 'has_reading': True,
                       'catalogue_kind': 'material', **definition}
-        with patch('learner_api.subject_timing.timezone.now', return_value=START):
+        with patch('learner_api.subject_timing.timezone.now', return_value=START), \
+                patch('learner_api.owned_timing.start', return_value={'timingProtocol': 1}), \
+                patch('learner_api.timing_drafts.checkpoint', return_value={'persistent': True}):
             attempt, session = subject_timing.create_session(kind, 9, 50, 60, definition)
         return attempt, {**definition, 'studyTimingSession': session}
 
@@ -124,7 +129,7 @@ class LegacyTimingTests(unittest.TestCase):
         self.assertEqual(result['submittedAt'], late.isoformat())
         self.assertEqual(datetime.fromisoformat(result['declaredCompletedAt']), START)
 
-    def test_owned_attempt_can_resume_after_signed_token_age_without_native_draft_db(self):
+    def test_owned_attempt_keeps_its_signed_identity_after_token_age(self):
         attempt, definition = self.session()
         with patch('django.core.signing.time.time', return_value=4102444800):
             self.assertEqual(self.complete(attempt, definition)['verifiedSeconds'], 60)

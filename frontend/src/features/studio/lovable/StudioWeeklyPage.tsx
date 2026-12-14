@@ -13,6 +13,7 @@ import { Topo } from './Art';
 import { ProgressBar } from './common';
 import { ReferencePoster } from './ReferencePoster';
 import { StudioPageTimer } from './StudioPageTimer';
+import { StudioWeeklyReadingTimer } from './StudioWeeklyReadingTimer';
 import { StudioWeekCompletion } from './StudioWeekCompletion';
 import { canPreviewCompletedWeek, completedWeekPresentation, localCompletionPreview } from './completionPreview';
 import { EssentialTile, type Resource } from './EssentialTile';
@@ -94,7 +95,9 @@ export default function StudioWeeklyPage() {
   const caseStudies = partition.caseStudies.map(referencePoint);
   const poster = assignedWeeklyPoster(selected);
   const timerScope = `${identity.kind}:${identity.id}:${week.moduleId}:${week.id}`;
-  const pageTimer = <StudioPageTimer key={timerScope} accountId={auth.account?.id} memory={pageTimes} scope={timerScope} paused={!!activeId} />;
+  const pageTimer = auth.account?.role === 'learner' && week.weekId && !developmentPreview
+    ? <StudioWeeklyReadingTimer key={timerScope} kind={identity.kind} learnerId={String(identity.id)} moduleId={week.moduleId} weekId={week.weekId} paused={!!activeId} onSaved={() => weekly.refresh()} />
+    : <StudioPageTimer key={timerScope} accountId={auth.account?.id} memory={pageTimes} scope={timerScope} paused={!!activeId} />;
   // Weekly slide decks belong in Essentials; authored Point membership wins.
   const weeklySlides = partition.other.filter(a => !partition.editorial && a.type.toLowerCase() === 'powerpoint'
     && !(a.pointNumber && a.pointNumber > 0) && !a.sourceContentType?.startsWith('point_'));

@@ -13,6 +13,7 @@ both produced visibly broken slides during development:
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.test import Client, SimpleTestCase, override_settings
@@ -265,8 +266,16 @@ class SlidesEndpointTests(SimpleTestCase):
         self.url = '/curriculum_api/curriculum/presentations/slides/'
 
     def get(self, src):
-        with override_settings(MEDIA_ROOT=self.media):
+        with override_settings(MEDIA_ROOT=self.media), patch(
+                'login.api_gate.authenticate_request', return_value=SimpleNamespace(role='learner')):
             return self.client.get(self.url, {'src': src})
+
+    def test_anonymous_request_is_rejected_before_rendering(self):
+        with patch('login.api_gate.authenticate_request', return_value=None), \
+                patch.object(pptx_slides, 'render_uploaded_deck') as render:
+            response = self.client.get(self.url, {'src': '/curriculum_api/curriculum/uploads/MOD/COMP/deck.pptx'})
+        self.assertEqual(response.status_code, 401)
+        render.assert_not_called()
 
     def test_renders_the_deck_for_its_upload_path(self):
         response = self.get('/curriculum_api/curriculum/uploads/MOD/COMP/deck.pptx')

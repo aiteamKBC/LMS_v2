@@ -52,7 +52,6 @@ import {
 import { AssignedLearners, LearnerDirectoryProvider } from '../shared/entities/AssignedLearners';
 import { useWeekPointDrafts, type WeekPointDrafts } from './useWeekPointDrafts';
 import { WebWeekPointsEditor } from './WebWeekPointsEditor';
-import { authoredStudioWeekPoints, studioPointDraftOptions } from '@/api/studioWeekPoints';
 import { WeekPointsNavigation } from './WeekPointsNavigation';
 import { componentSessionTitle } from '../shared/sessionDisplayTitle';
 import { ModuleLearnerCount } from './ModuleLearnerCount';
@@ -1618,10 +1617,8 @@ function ModuleBuilderContent() {
   // the "is this still what we sent" comparison, so it is done once per render
   // rather than three times.
   const pointDrafts = useWeekPointDrafts(workingModule?.catalogueId || workingModule?.id || '', workingModule?.weekStructure.map(week => week.id) || []);
-  const studioPointDrafts = useWeekPointDrafts(workingModule?.catalogueId || workingModule?.id || '', workingModule?.weekStructure.map(week => week.id) || [], studioPointDraftOptions);
   const { save: savePointDrafts, discard: discardPointDrafts, update: updatePointDrafts, signature: sharedPointDraftSignature } = pointDrafts;
-  const { save: saveStudioPointDrafts, discard: discardStudioPointDrafts, signature: studioPointDraftSignature } = studioPointDrafts;
-  const pointDraftSignature = sharedPointDraftSignature + studioPointDraftSignature;
+  const pointDraftSignature = sharedPointDraftSignature;
   const workingModuleSnapshot = useMemo(() => moduleSnapshot(workingModule), [workingModule]);
   const hasUnsavedWorkingModuleChanges = hasAuthoredModuleChanges(workingModule, savedModuleSnapshotRef.current)
     || videoFiles.hasPending || Boolean(pointDraftSignature);
@@ -2447,23 +2444,6 @@ function ModuleBuilderContent() {
     setSaveStartedAt(Date.now());
     setActionMessage(null);
     setSaveFailure(null);
-    // Presentation-only saves must never invoke curriculum/Training Plan propagation.
-    if (studioPointDraftSignature && !sharedPointDraftSignature && !videoFiles.hasPending
-      && !hasAuthoredModuleChanges(liveModule, savedModuleSnapshotRef.current)) {
-      autoSaveAttemptRef.current = moduleSnapshot(liveModule) + pointDraftSignature;
-      try {
-        await saveStudioPointDrafts(liveModule.catalogueId || liveModule.id, liveModule.weekStructure.map(week => week.id));
-        return liveModule;
-      } catch (error) {
-        setSaveFailure({ kind: 'error', message: error instanceof Error ? error.message : 'Studio Points could not be saved.' });
-        return null;
-      } finally {
-        savingRef.current = false;
-        setSaving(false);
-        setSaveStartedAt(null);
-        setSavingSnapshot('');
-      }
-    }
     const normalisedModule = normaliseComponentTitles(scopedWorkingModule);
     // New mappings take the programme's standard as their source; the module
     // itself stores no source (see programmeKsbSourceId).
@@ -2592,7 +2572,6 @@ function ModuleBuilderContent() {
         setWorkingModule(current => current?.catalogueId === saved.catalogueId ? apply(current) : current);
       });
       await savePointDrafts(saved.catalogueId || saved.id, saved.weekStructure.map(week => week.id));
-      await saveStudioPointDrafts(saved.catalogueId || saved.id, saved.weekStructure.map(week => week.id));
       setStorageVersion(version => version + 1);
       setActionMessage(pendingFields ? 'Available changes saved. Reserved fields and unresolved choices remain in your draft.' : null);
       setSaveFailure(null);
@@ -2688,7 +2667,7 @@ function ModuleBuilderContent() {
       setSaveFailure({ kind: 'conflict', message: MODULE_CONFLICT_UNREADABLE_NOTICE });
     }
     return null;
-  }, [pointDraftSignature, sharedPointDraftSignature, studioPointDraftSignature, videoFiles.hasPending, savePointDrafts, saveStudioPointDrafts, collaboration, reload, selectedComponent?.id, selectedComponent?.type, setModuleConflicts, uploadPendingVideos, workingModule, workingModuleProgrammeArchived, workingModuleScopeLock]);
+  }, [pointDraftSignature, savePointDrafts, collaboration, reload, selectedComponent?.id, selectedComponent?.type, setModuleConflicts, uploadPendingVideos, workingModule, workingModuleProgrammeArchived, workingModuleScopeLock]);
   /**
    * `persistWorkingModule` and the live merge, readable from inside each other.
    *
@@ -3481,11 +3460,10 @@ function ModuleBuilderContent() {
     }
     if (result.isDenied) {
       discardPointDrafts(workingModule?.catalogueId || workingModule?.id || '');
-      discardStudioPointDrafts(workingModule?.catalogueId || workingModule?.id || '');
       const restored = restoreSavedWorkingModule();
       await onNavigate(restored);
     }
-  }, [discardPointDrafts, discardStudioPointDrafts, workingModule, hasUnsavedWorkingModuleChanges, persistWorkingModule, restoreSavedWorkingModule, saving]);
+  }, [discardPointDrafts, workingModule, hasUnsavedWorkingModuleChanges, persistWorkingModule, restoreSavedWorkingModule, saving]);
 
   const pendingSelectionRef = useRef<{ catalogueId: string; selection: Selection } | null>(null);
   const requestSelectionChange = useCallback((nextSelection: Selection) => {
@@ -3894,7 +3872,6 @@ function ModuleBuilderContent() {
               ) : selectedWeek ? (
                 <EditScope kind="week" id={selectedWeek.id}>
                 <ModuleWeekPanel
-                  studioPointDrafts={studioPointDrafts}
                   pointDrafts={pointDrafts}
                   saving={saving}
                   week={selectedWeek}
@@ -5639,9 +5616,8 @@ function LoadingProgressBar({ tone = 'primary', complete }: { tone?: 'primary' |
 // different: it copies real authored components out of the library instead
 // of creating empty ones. The only saved-template control on this screen is
 // "From template" in the Course structure rail, which builds a whole new week.
-function ModuleWeekPanel({ pointDrafts, studioPointDrafts, saving, week, module, groupOptions, onChange, onOpenSessionKsbMapping, onAddLesson, onReuseComponents }: {
+function ModuleWeekPanel({ pointDrafts, saving, week, module, groupOptions, onChange, onOpenSessionKsbMapping, onAddLesson, onReuseComponents }: {
   pointDrafts: WeekPointDrafts;
-  studioPointDrafts: WeekPointDrafts;
   saving: boolean;
   week: ModuleWeek;
   module: ModuleCatalogueItem;
@@ -5684,10 +5660,6 @@ function ModuleWeekPanel({ pointDrafts, studioPointDrafts, saving, week, module,
 
       <WebWeekPointsEditor key={`${module.catalogueId || module.id}:${week.id}`} moduleId={module.catalogueId || module.id} weekId={week.id} drafts={pointDrafts} busy={saving}
         activities={week.components.map(component => ({ id: component.id, title: component.title, type: component.type }))} />
-
-      <WebWeekPointsEditor key={`studio:${module.catalogueId || module.id}:${week.id}`} studio
-        moduleId={module.catalogueId || module.id} weekId={week.id} drafts={studioPointDrafts} busy={saving}
-        request={authoredStudioWeekPoints} />
 
       <WeekOverviewPanel
         components={week.components}

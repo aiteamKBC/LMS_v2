@@ -5,7 +5,9 @@ enqueues work or starts a worker; missing projections remain missing.
 """
 from django.db import connections, router
 
-from .models import CoachDashboardSnapshot
+# Historical read compatibility does not require the retired Django model.
+# Query this fixed relation only when it still exists in the bound database.
+LEGACY_TABLE = 'Coach"."coach_dashboard_snapshot'
 
 
 def dashboard_projection_sql(coach_emails):
@@ -17,7 +19,7 @@ def dashboard_projection_sql(coach_emails):
     database = router.db_for_read(ReadModel) or 'default'
     connection = connections[database]
     shared_table = connection.ops.quote_name(ReadModel._meta.db_table)
-    legacy_table = connection.ops.quote_name(CoachDashboardSnapshot._meta.db_table)
+    legacy_table = connection.ops.quote_name(LEGACY_TABLE)
     emails = sorted(coach_emails)
     empty = "SELECT NULL::text AS email, '{}'::jsonb AS payload, NULL::timestamptz AS refreshed_at, NULL::smallint AS schema_version WHERE FALSE"
     if not emails:

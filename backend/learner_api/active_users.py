@@ -148,6 +148,9 @@ def _selected_timer_seconds(record):
     source = _progress_text(record, "timeTrackingSource", "time_tracking_source").lower()
     if not source.endswith(":timer") or "import" in source:
         return None
+    if source.startswith('signed_session_owned_'):
+        seconds = _number(record.get('verifiedSeconds') if record.get('verifiedSeconds') is not None else record.get('verified_seconds'))
+        return seconds if seconds is not None and 0 <= seconds < float('inf') else None
     seconds = _number(record.get("claimedSeconds") if record.get("claimedSeconds") is not None
                       else record.get("claimed_seconds"))
     return seconds if seconds is not None and 0 <= seconds < float("inf") else None

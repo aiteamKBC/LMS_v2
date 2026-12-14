@@ -80,6 +80,8 @@ def counts_as_completed(record, include_source_evidence=True):
     projecting a non-journal/coach view can disable source evidence while still
     retaining explicit completion and status-based completion.
     """
+    if record.get('kind') == 'weekly_page_reading':
+        return False
     if record.get('completed') is True or record.get('accepted') is True:
         return True
     statuses = {str(record.get('activity_status') or '').strip().casefold()}
@@ -181,6 +183,71 @@ def entries(learner_id):
     if owner is None:
         return []
     return entries_for(owner)
+
+
+def overall_facts_for(owner, *, database='enrolment'):
+    """One owner-scoped statement/snapshot, using only the existing ledger.
+
+    Separate from the monthly/current-save projections: neither lazy writes nor
+    derived attempt/attendance awards belong in this persisted-hours report.
+    Aggregate child relations before joining so sources cannot multiply hours.
+    Revisions remain the audit authority; they are not another hours population.
+    """
+    from django.db import connections
+
+    owner_id = owner['id']
+    if type(owner_id) is not int or owner_id <= 0:
+        raise ValueError('Canonical owner required')
+    with connections[database].cursor() as cursor:
+        cursor.execute('''WITH progress AS (
+            SELECT id,learner_id,accepted,actual_seconds,reporting_month,
+                free_course_ref,free_component_ref,canonical_activity_key,
+                source_system,source_activity_id,
+                CASE WHEN jsonb_typeof(source_payload)='object'
+                    THEN jsonb_build_object('original_source_ref',source_payload->'original_source_ref')
+                    ELSE source_payload END AS source_payload
+            FROM "Learner".learner_progress_entries WHERE learner_id=%s AND deleted_at IS NULL
+        ), sources AS (
+            SELECT s.canonical_progress_id,jsonb_agg(jsonb_build_object(
+                'learner_id',s.learner_id,'source_system',s.source_system,
+                'source_activity_id',s.source_activity_id,
+                'source_payload',CASE WHEN jsonb_typeof(s.source_payload)='object'
+                    THEN jsonb_build_object('original_source_ref',s.source_payload->'original_source_ref')
+                    ELSE s.source_payload END) ORDER BY s.id) facts
+            FROM "Learner".learner_activity_sources s JOIN progress p ON p.id=s.canonical_progress_id
+            WHERE s.deleted_at IS NULL GROUP BY s.canonical_progress_id
+        ), segments AS (
+            SELECT s.progress_id,jsonb_agg(jsonb_build_object(
+                'progress_id',s.progress_id,'learner_id',s.learner_id,'segment_order',s.segment_order,
+                'actual_seconds',s.actual_seconds,'reporting_month',s.reporting_month) ORDER BY s.segment_order,s.id) facts
+            FROM "Learner".learner_activity_reporting_segments s JOIN progress p ON p.id=s.progress_id
+            GROUP BY s.progress_id
+        ), history AS (
+            SELECT l.progress_id,jsonb_agg(jsonb_build_object('source_system',h.source_system,
+                'source_activity_id',h.source_activity_id,'learner_id',s.learner_id,
+                'canonical_progress_id',s.canonical_progress_id) ORDER BY h.id,l.source_row_id) facts
+            FROM "Learner".learner_progress_historical_components l
+            JOIN progress p ON p.id=l.progress_id
+            JOIN curriculum.historical_components h ON h.id=l.historical_component_ref
+            JOIN "Learner".learner_activity_sources s ON s.id=l.source_row_id
+            GROUP BY l.progress_id
+        ) SELECT coalesce((SELECT jsonb_agg(to_jsonb(p)||jsonb_build_object(
+                'sources',coalesce(s.facts,'[]'::jsonb),
+                'segments',coalesce(a.facts,'[]'::jsonb),
+                'historical_components',coalesce(h.facts,'[]'::jsonb)) ORDER BY p.id)
+            FROM progress p LEFT JOIN sources s ON s.canonical_progress_id=p.id
+            LEFT JOIN segments a ON a.progress_id=p.id LEFT JOIN history h ON h.progress_id=p.id),'[]'::jsonb),
+            (SELECT count(*) FROM "Learner".learner_activity_sources s
+                WHERE s.learner_id=%s AND s.deleted_at IS NULL AND s.accepted
+                AND NOT EXISTS(SELECT 1 FROM progress p WHERE p.id=s.canonical_progress_id)),
+            (SELECT count(*) FROM "Learner".learner_free_course_progress f
+                WHERE f.learner_id=%s AND f.deleted_at IS NULL AND f.status='active' AND f.is_completed
+                AND NOT EXISTS(SELECT 1 FROM progress p
+                    WHERE p.free_course_ref=f.free_course_ref AND p.free_component_ref=f.component_ref))
+        ''', [owner_id, owner_id, owner_id])
+        records, sources, completions = cursor.fetchone()
+    return decoded(records, []), {'unrepresented_sources': int(sources),
+                                  'unrepresented_completions': int(completions)}
 
 
 def _entry_facts_bulk(owners, *, overview_only=False, entry_ids=None, lineage_only=False, dashboard_metadata=False, training_summary=False, monthly_summary=False, catalogue_summary=False, hours_only=False):
@@ -469,7 +536,7 @@ def weekly_hour_records(owner):
         return entries_for(owner, lineage_only=True)
     from .current_learning import project_current, merge_attempts, subject_attempt_rows
     from .canonical_hours import extra_activity_hour_records
-    fields = ('id', 'learner_id', 'kind', 'module_ref', 'module_title', 'component_ref',
+    fields = ('id', 'learner_id', 'kind', 'module_ref', 'module_title', 'week_ref', 'component_ref',
               'component_type', 'quiz_ref', 'passed', 'reported_time', 'submitted_at', 'declared_completed_at',
               'started_at', 'time_tracking_source', 'claimed_seconds', 'verified_seconds',
               'source_system', 'component_link_source', 'actual_seconds', 'accepted',
@@ -528,6 +595,8 @@ def progress_records_with_completion(records, current):
     for record in records:
         if str(record['id']) in superseded:
             continue
+        if record.get('kind') == 'weekly_page_reading':
+            record = {**record, 'hours_only': True, 'completed': False}
         latest = by_id.get(str(record['id']), {})
         fields = ('completed', 'achieved_score', 'total_score')
         if is_unsynchronised_direct_save(record) or latest.get('retake_timing_applied'):
@@ -569,6 +638,10 @@ def allocations(entry):
     This is a read projection: original audit timestamps, seconds, acceptance,
     historical allocations and reporting segments are never rewritten.
     """
+    if entry.get('kind') == 'weekly_page_reading':
+        segments = [part for part in entry.get('segments', []) if part.get('actual_seconds') is not None]
+        return [{**entry, **{key: value for key, value in part.items() if key != 'id'}, 'segment_id': part.get('id')}
+                for part in segments] if segments else [entry]
     if entry.get('completion_only'):
         return []
     if entry.get('attendance_occurrence_id') or entry.get('attendance_row'):
@@ -1532,7 +1605,7 @@ def metrics_from_records(records, monthly_targets, *, include_ksb_points=False):
     # or a KSB achievement. Keep programme completion denominators unchanged.
     records = list(records)
     main_records = main_programme_records(records)
-    counted = [item for item in main_records if item.get('kind') not in {'migrated_review', 'native_review'} and not item.get('hours_only')]
+    counted = [item for item in main_records if item.get('kind') not in {'migrated_review', 'native_review', 'weekly_page_reading'} and not item.get('hours_only')]
     accepted = [item for item in main_records if item.get('accepted') is True]
     completed = [item for item in counted if counts_as_completed(
         item, include_source_evidence='completed' in item)]

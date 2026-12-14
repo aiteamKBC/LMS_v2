@@ -38,9 +38,12 @@ export function useUnifiedLearningSummary(
   kind?: LearnerKind,
   learnerId?: string,
   enabled = true,
+  includeCanonicalHours = false,
 ) {
   const identity = `${kind}:${learnerId}`;
-  const needsHistory = !!real?.studentActivityAvailable;
+  // Actual Hours uses the canonical ledger even without imported Aptem history.
+  // Other consumers retain their existing source-history availability rules.
+  const needsHistory = includeCanonicalHours || !!real?.studentActivityAvailable;
   const [state, setState] = useState<{
     identity: string;
     retry: number;

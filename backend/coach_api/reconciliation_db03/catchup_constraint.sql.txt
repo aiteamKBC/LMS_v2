@@ -1,0 +1,19 @@
+-- INACTIVE REVIEW PROPOSAL ONLY. Do not execute under DB-03C authorization.
+-- Requires target/schema verification, separate approval, and a validated
+-- transaction/lock window. No application rows are corrected or rewritten.
+-- This is the forward constraint definition from suspended Coach 0037.
+
+ALTER TABLE "Coach".coach_absence_report
+  DROP CONSTRAINT coach_absence_recovery_valid;
+
+ALTER TABLE "Coach".coach_absence_report
+  ADD CONSTRAINT coach_absence_recovery_valid CHECK (
+       (recovery_method IN ('', 'recorded') AND catchup_event_key IS NULL)
+    OR (recovery_method = 'catch-up'
+        AND (catchup_event_key IS NULL
+             OR (catchup_event_key <> ''
+                 AND catchup_event_key NOT LIKE 'alternative:%')))
+    OR (recovery_method = 'alternative'
+        AND catchup_event_key LIKE 'alternative:%'
+        AND length(catchup_event_key) > length('alternative:'))
+  );
