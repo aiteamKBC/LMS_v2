@@ -43,6 +43,10 @@ class SignedMonthlyLogCorrectionTests(unittest.TestCase):
 
     def query(self, sql, params):
         self.queries.append(sql)
+        if 'WITH requested AS' in sql:
+            return [{'month_status': self.targets[0]['month_status'] if self.targets else None,
+                     'learner_signed': any(r.get('signer_role') == 'learner' for r in self.signatures),
+                     'coach_signed': any(r.get('signer_role') == 'coach' for r in self.signatures)}]
         if 'learner_monthly_targets' in sql:
             return self.targets
         if 'learner_monthly_signatures' in sql:

@@ -14,13 +14,24 @@ SOURCE = 'studio_weekly_reading'
 UK = ZoneInfo('Europe/London')
 
 
+def recording_month(at):
+    """Current study boundary, independent of curriculum and existing credits."""
+    local = at.astimezone(UK)
+    return {'recordingMonth': local.strftime('%Y-%m'),
+            'recordingMonthStartedAt': local.replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()}
+
+
+def require_reading_account(request, learner_id):
+    account = getattr(request, 'login_account', None)
+    if not account or account.role != 'learner' or int(account.subject_id) != learner_id:
+        raise ServiceError('Reading time is available only in your own learner view.', 'read_only', 403)
+
+
 def scope(request, kind, learner_id, ref):
     from .dashboard_weekly import read_dashboard_weekly, SOURCE_MODELS, WEEKLY_SOURCE_FIELDS
     from .identity import learner_profile_for_source
     from .weekly_certificate import parse_week_ref
-    account = getattr(request, 'login_account', None)
-    if not account or account.role != 'learner' or int(account.subject_id) != learner_id:
-        raise ServiceError('Reading time is available only in your own learner view.', 'read_only', 403)
+    require_reading_account(request, learner_id)
     module_id, week_id = parse_week_ref(ref)
     model = SOURCE_MODELS.get(kind)
     if model is None:
@@ -37,6 +48,34 @@ def scope(request, kind, learner_id, ref):
         raise ServiceError('Week not found in your plan.', 'not_found', 404)
     module = next(m for m in payload['modules'] if str(m['id']) == module_id)
     return {'moduleId': module_id, 'weekId': week_id, 'title': 'Reading of ' + week['title'], 'moduleTitle': module['title']}
+
+
+def require_checkpoint_scope(cursor, claims, owner):
+    """Recheck the signed week's current assignment, without a dashboard read.
+
+    Session creation resolves the displayed calendar/title once. A heartbeat
+    still checks current identity, lifecycle and normalized plan membership;
+    the signed context is never permission to keep studying a removed week.
+    """
+    from .weekly_certificate import parse_week_ref
+    module_id, week_id = parse_week_ref(claims['activityId'])
+    if (claims['context']['moduleId'], claims['context']['weekId']) != (module_id, week_id):
+        raise ServiceError('Reading identity needs review.', 'identity_review_required', 409)
+    cursor.execute('''SELECT l.lifecycle_status,u."Learner_type",EXISTS(
+        SELECT 1 FROM "Learner".learner_training_plan_modules pm
+        JOIN "Learner".learner_training_plan_weeks pw ON pw.plan_module_id=pm.id
+        JOIN curriculum.weeks w ON w.id=pw.curriculum_week_id
+        JOIN curriculum.modules m ON m.module_catalogue_id=pm.curriculum_module_id
+        WHERE pm.learner_id=l.id AND pm.curriculum_module_id=%s AND pw.curriculum_week_id=%s)
+        FROM "Learner".learners l JOIN enrolment."Created_users" u ON u.id=l.enrolment_id
+        WHERE l.id=%s AND l.enrolment_id=%s''', [module_id, week_id, owner['id'], int(claims['learnerId'])])
+    row = cursor.fetchone()
+    if not row or row[1] != claims['learnerKind']:
+        raise ServiceError('Learner identity changed.', 'identity_review_required', 409)
+    if row[0] != 'active':
+        raise ServiceError('Your learner profile must be active.', 'learner_profile_inactive', 409)
+    if not row[2]:
+        raise ServiceError('Week not found in your plan.', 'not_found', 404)
 
 
 def monthly_intervals(spans):
@@ -64,6 +103,7 @@ def persist(cursor, claims, spans, now):
     cursor.execute('SELECT id FROM "Learner".learners WHERE id=%s FOR UPDATE', [owner['id']])
     if cursor.fetchone() is None:
         raise ServiceError('Learner profile unavailable.', 'not_found', 404)
+    require_checkpoint_scope(cursor, claims, owner)
     context = claims['context']
     months = monthly_intervals(spans)
     def query(sql, params):
@@ -90,7 +130,14 @@ def persist(cursor, claims, spans, now):
         prior = sessions.get(claims['sessionId'])
         if prior and prior['milliseconds'] >= receipt['milliseconds']:
             continue  # Idempotent retry does not alter a signed/locked month.
-        require_open_month(owner, month, query=query)
+        try:
+            require_open_month(owner, month, query=query)
+        except ServiceError as exc:
+            # Identify the actual observed month which failed, not the scheduled
+            # week or the month of some other progress entry. No partial write.
+            exc.reporting_month = month
+            exc.recording_month = recording_month(now)['recordingMonth']
+            raise
         # Match monthly writers: acquire the reporting scope before row locks.
         # Taking a progress row first can deadlock a concurrent month signoff.
         if row:
@@ -159,7 +206,10 @@ def persist(cursor, claims, spans, now):
 @learner_self_only(kwarg='pk')
 def start(request, kind, pk):
     if request.method == 'GET':
-        return JsonResponse({'csrfToken': get_token(request)})
+        from django.utils import timezone
+        response = JsonResponse({'csrfToken': get_token(request), **recording_month(timezone.now())})
+        response['Cache-Control'] = 'private, no-store'
+        return response
     if request.method != 'POST':
         return JsonResponse({'error': 'Method not allowed.'}, status=405)
     try:
