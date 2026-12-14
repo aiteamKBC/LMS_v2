@@ -33,6 +33,20 @@ function view(path = '/studio/week/M1/slot%3AM1%3A2') { return render(<MemoryRou
 beforeEach(() => { localStorage.clear(); mocks.state = state(); vi.clearAllMocks(); mocks.details.mockResolvedValue({ components: [] }); vi.stubGlobal('scrollTo', vi.fn()); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
+it('shows the assigned-week loader while pending and a retry action for an actual failure', () => {
+  const current = state();
+  mocks.state = { ...current, weekly: { ...current.weekly, real: null, loading: true } };
+  const page = view();
+  expect(screen.getByRole('status', { name: /Loading your assigned week/ })).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+  mocks.state = { ...current, weekly: { ...current.weekly, real: null, loading: false, loadError: 'Could not reach the server.' } };
+  page.rerender(<MemoryRouter><Location /><Routes><Route path="/studio/week/:moduleId/:weekId" element={<StudioWeeklyPage />} /></Routes></MemoryRouter>);
+  expect(screen.getByRole('alert')).toHaveTextContent('Could not reach the server.');
+  expect(screen.queryByRole('status', { name: /Loading your assigned week/ })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(current.weekly.refresh).toHaveBeenCalledOnce();
+});
+
 it.each([['commercial', true], ['apprenticeship', true], ['commercial', false]] as const)('merges only the exact session; recording readiness is authoritative (%s, %s)', async (kind, ready) => {
   const current = state();
   const moduleId = 'MOD-KBC-PMP-M01-SMR';

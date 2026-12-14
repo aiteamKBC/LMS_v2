@@ -157,7 +157,7 @@ export default function StudioWeeklyPage() {
       <section className="relative overflow-hidden border-b">
         <div className="pattern-grid absolute inset-0 [mask-image:linear-gradient(to_bottom,black,transparent_92%)]" aria-hidden="true" /><Topo className="absolute -left-40 -top-32 h-[560px] w-[560px]" />
         <div className={`studio-week-hero relative mx-auto grid max-w-7xl items-start gap-10 px-4 py-6 sm:px-6 lg:gap-16 ${poster ? 'lg:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)]' : ''}`}>
-          <div className="min-w-0 animate-rise"><p className="flex items-center gap-3 text-sm font-semibold text-primary"><span className="h-px w-10 bg-primary" />{moduleTitle}<span className="text-muted-foreground">· Week {String(displayWeekNumber).padStart(2, '0')}</span></p>
+          <div className="studio-week-introduction min-w-0 animate-rise"><p className="flex items-center gap-3 text-sm font-semibold text-primary"><span className="h-px w-10 bg-primary" />{moduleTitle}<span className="text-muted-foreground">· Week {String(displayWeekNumber).padStart(2, '0')}</span></p>
             <h1 id="studio-home-week-title" className="mt-5 max-w-3xl font-display text-4xl font-medium leading-[1.02] tracking-tight sm:text-5xl lg:text-[4.25rem]">{week.title}</h1>
             {selected.introduction && <p className="mt-5 max-w-2xl text-lg leading-relaxed text-foreground/75">{selected.introduction}</p>}
             {!poster && <div className="mt-5 max-w-sm">{pageTimer}</div>}
@@ -172,9 +172,9 @@ export default function StudioWeeklyPage() {
           {poster && <div className="studio-week-cover-column min-w-0"><div className="studio-week-cover-timer relative z-10 mx-auto mb-4 max-w-sm lg:max-w-none">{pageTimer}</div><ReferencePoster key={`${identity.id}:${poster.componentId}:${poster.version}`} poster={poster} weekNumber={displayWeekNumber} weekLabel={week.kind === 'reading-week' ? 'Reading Week' : undefined} /></div>}
         </div>
       </section>
-      <div className="mx-auto max-w-7xl space-y-14 px-4 pt-12 sm:px-6">
+      <div className="studio-week-content mx-auto max-w-7xl space-y-14 px-4 pt-12 sm:px-6">
         {!partition.editorial && selected.liveSession && showSession && <StudioWeekLiveSession week={week} session={selected.liveSession} identity={identity} onRecording={recordingActivity ? () => open(referenceActivity(recordingActivity)) : undefined} />}
-        <section aria-label={resources.length ? undefined : 'Weekly activity filters'} aria-labelledby={resources.length ? 'essentials' : undefined}>
+        <section className="studio-week-essentials" aria-label={resources.length ? undefined : 'Weekly activity filters'} aria-labelledby={resources.length ? 'essentials' : undefined}>
           <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             {!!resources.length && <h2 id="essentials" className="font-display text-3xl font-medium">Week <span className="italic text-primary">Essentials</span></h2>}
             <div className="studio-week-filter flex flex-col gap-3">
@@ -188,7 +188,7 @@ export default function StudioWeeklyPage() {
             </div>
           </div>
           {requiredOnly && <p role="status" className="mt-4 text-sm text-muted-foreground">{requiredIds.size ? 'Showing required activities and related quizzes. Your open activity stays visible.' : 'No required activities in this week.'} <button type="button" className="min-h-11 font-semibold text-primary underline" onClick={() => setRequiredOnly(false)}>Show all activities</button></p>}
-          {!!shownResources.length && <div className="mt-6 grid auto-rows-[minmax(190px,auto)] gap-4 md:grid-cols-6">{shownResources.map(r => <EssentialTile key={r.id} r={r} done={r.canonical.status === 'completed'} onOpen={() => open(r)} weeklyLayout={partition.editorial} />)}</div>}
+          {!!shownResources.length && <div className="studio-week-essentials-grid mt-6 grid auto-rows-[minmax(190px,auto)] gap-4 md:grid-cols-6">{shownResources.map(r => <EssentialTile key={r.id} r={r} done={r.canonical.status === 'completed'} onOpen={() => open(r)} weeklyLayout={partition.editorial} />)}</div>}
         </section>
         {partition.editorial && selected.liveSession && showSession && <div data-component-id={sessionActivities[0]?.id}><StudioWeekLiveSession week={week} session={selected.liveSession} identity={identity} onRecording={recordingActivity ? () => open(referenceActivity(recordingActivity)) : undefined} /></div>}
         {partition.live.filter(isVisible).filter(a => !matchesWeeklySession(a, selected.liveSession, week.moduleId)).map(a => <section key={a.id} data-component-id={a.id} aria-label="Weekly live session" className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-4">

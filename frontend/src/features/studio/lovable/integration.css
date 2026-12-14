@@ -229,3 +229,66 @@
 .studio-lovable.studio-lovable .studio-week-hero { align-items: start; padding-top: 1.5rem; padding-bottom: 1.5rem; }
 .studio-lovable.studio-lovable .studio-week-cover-column { align-self: start; }
 .studio-lovable.studio-lovable .studio-week-cover-timer { margin-bottom: 1rem; }
+
+/* Tablet weekly presentation only. CSS reflows the existing tree so orientation
+   changes retain the poster, activity state and the single owned timing engine.
+   Match the compiled reference utilities' importance within this tablet scope. */
+@media (min-width: 768px) and (max-width: 1279px) {
+  .studio-lovable.studio-lovable .studio-week-hero {
+    gap: 1.5rem !important;
+  }
+  .studio-lovable.studio-lovable .studio-week-hero:has(.studio-week-cover-column) {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) !important;
+  }
+  .studio-lovable.studio-lovable .studio-week-introduction > p:first-child {
+    flex-wrap: wrap !important;
+    gap: .375rem .5rem !important;
+    font-size: .8125rem !important;
+    line-height: 1.5 !important;
+  }
+  .studio-lovable.studio-lovable .studio-week-introduction > p:first-child > span:first-child { display: none !important; }
+  .studio-lovable.studio-lovable .studio-week-introduction > p:first-child > span:last-child { white-space: nowrap !important; }
+  .studio-lovable.studio-lovable #studio-home-week-title {
+    margin-top: 1rem !important;
+    font-size: clamp(2rem, 4vw, 3.125rem) !important;
+    line-height: 1.1 !important;
+    overflow-wrap: anywhere !important;
+  }
+  .studio-lovable.studio-lovable #studio-home-week-title + p {
+    margin-top: 1rem !important;
+    font-size: 1rem !important;
+    line-height: 1.65 !important;
+  }
+  .studio-lovable.studio-lovable .studio-week-introduction dl { margin-top: 1.25rem !important; padding-block: .875rem !important; }
+  .studio-lovable.studio-lovable .studio-week-introduction dl > div { min-width: 0 !important; padding-inline: .5rem !important; }
+  .studio-lovable.studio-lovable .studio-week-introduction dl > div:first-child { padding-left: 0 !important; }
+  .studio-lovable.studio-lovable .studio-week-introduction dl > div:last-child { padding-right: 0 !important; }
+  .studio-lovable.studio-lovable .studio-week-introduction dt { flex-wrap: wrap !important; line-height: 1.5 !important; }
+  .studio-lovable.studio-lovable .studio-week-introduction dt svg { flex-shrink: 0 !important; }
+  .studio-lovable.studio-lovable .studio-week-introduction dd { font-size: .8125rem !important; line-height: 1.5 !important; }
+  .studio-lovable.studio-lovable .studio-week-cover-column > figure,
+  .studio-lovable.studio-lovable .studio-week-cover-timer { max-width: none !important; width: 100% !important; }
+  .studio-lovable.studio-lovable .studio-week-cover-column > figure { padding: .75rem !important; }
+  .studio-lovable.studio-lovable .studio-week-cover-timer [aria-label='Page time'] { gap: .5rem !important; padding: .75rem !important; }
+  .studio-lovable.studio-lovable .studio-week-cover-timer [aria-label='Page time'] > div { min-width: 0 !important; overflow-wrap: anywhere !important; }
+  .studio-lovable.studio-lovable .studio-week-cover-timer [aria-label='Page time'] p:first-child { flex-wrap: wrap !important; gap: .375rem !important; }
+  .studio-lovable.studio-lovable .studio-week-cover-timer [role='timer'] { font-size: 1.5rem !important; line-height: 1.2 !important; }
+  .studio-lovable.studio-lovable .studio-week-content { display: flex !important; flex-direction: column !important; gap: 2rem !important; padding-top: 1.5rem !important; }
+  .studio-lovable.studio-lovable .studio-week-content > * { margin-block: 0 !important; min-width: 0 !important; }
+  .studio-lovable.studio-lovable .studio-week-essentials { order: -1 !important; }
+  .studio-lovable.studio-lovable .studio-week-essentials-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; margin-top: 1rem !important; }
+  .studio-lovable.studio-lovable .studio-week-essentials-grid > article { grid-column: auto !important; grid-row: auto !important; min-width: 0 !important; padding: 1.25rem !important; }
+  .studio-lovable.studio-lovable .studio-week-essentials-grid h3 { font-size: 1.5rem !important; line-height: 1.25 !important; }
+  .studio-lovable.studio-lovable .studio-week-essentials-grid article[aria-label='Podcast of the Week'] > svg { height: 8rem !important; width: 6rem !important; }
+  .studio-lovable.studio-lovable .studio-week-essentials-grid article[aria-label='Podcast of the Week'] > [aria-hidden] { height: 10rem !important; width: 7rem !important; }
+  .studio-lovable.studio-lovable [data-reference-week] [data-point-id] { padding-left: 3.5rem !important; padding-bottom: 2rem !important; }
+  .studio-lovable.studio-lovable [data-reference-week] [data-point-id] > span:first-child { left: 1.25rem !important; }
+  .studio-lovable.studio-lovable [data-reference-week] [data-point-id] > span:nth-child(2) { width: 2.5rem !important; height: 2.5rem !important; font-size: 1rem !important; }
+  .studio-lovable.studio-lovable [data-reference-week] .studio-point-heading,
+  .studio-lovable.studio-lovable [data-reference-week] .studio-point-content { padding: 1.25rem !important; }
+  .studio-lovable.studio-lovable [data-reference-week] .studio-point-heading h2 { font-size: 1.5rem !important; line-height: 1.25 !important; }
+  .studio-lovable.studio-lovable [data-reference-week] .studio-point-heading > div > div:first-child > span { font-size: 3rem !important; }
+  .studio-lovable.studio-lovable [data-reference-week] .studio-point-content > * + * { margin-top: 1.5rem !important; }
+  .studio-lovable.studio-lovable [data-reference-week] .studio-point-content article { min-width: 0 !important; }
+  .studio-lovable.studio-lovable [data-reference-week] .studio-point-content article h4 { overflow-wrap: anywhere !important; }
+}

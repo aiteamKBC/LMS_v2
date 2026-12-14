@@ -22,7 +22,7 @@ export function useReferenceLearning() {
   const enabled = !!identity && (learningRoute || menuRequested);
   const resource = useMemo(() => weekId ? studioWeekResource(weekId) : studioHomeResource, [weekId]);
   const weekly = useWeeklyLearning(identity?.kind ?? null, identity?.id, !!identity,
-    moduleId ?? null, enabled, true, !weekId, resource);
+    moduleId ?? null, enabled, true, !weekId, resource, weekId);
   const points = useWebPointPlan(identity?.kind, identity?.id, enabled);
   return { identity, weekly, points, moduleId, weekId, learningRoute, scrollPositions, pageTimes, requestMenu: () => setMenuRequested(true) };
 }
