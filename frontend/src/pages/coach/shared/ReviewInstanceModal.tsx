@@ -782,7 +782,7 @@ function ReviewInstanceContent({
       || ['awaiting-signature', 'completed', 'cancelled'].includes(
         definition?.booking?.status || definition?.localStatus || definition?.instance.status || '')
       || ((definition?.booking?.status || definition?.localStatus || definition?.instance.status) === 'in-progress'
-        && !definition?.booking?.canBook))
+        && !definition?.booking?.canBook && !definition?.booking?.canReschedule))
     : formReadOnly;
   const displayedReviewStatus = independentBooking
     ? definition?.booking?.status || definition?.localStatus || definition?.instance.status
@@ -1432,7 +1432,7 @@ function ReviewInstanceContent({
             {hasImportedBooking && definition.booking?.conflict ? (
               <p role="alert" className="text-sm text-red-700">This review has a conflicting calendar association. Ask an administrator to resolve it before booking.</p>
             ) : null}
-            {hasImportedBooking && definition.booking?.canBook && !definition.booking.canReschedule && !bookingReadOnly ? (
+            {hasImportedBooking && (definition.booking?.canBook || (independentBooking && definition.booking?.canReschedule)) && !bookingReadOnly ? (
               <section aria-label={definition.booking.canReschedule ? 'Reschedule migrated review meeting' : 'Book migrated review meeting'} className="rounded-xl border border-primary-200 bg-white p-4">
                 {!bookingOpen ? <button type="button" onClick={() => { setBookingDate(initialReviewBookingDate(definition)); setBookingTime(definition.booking?.scheduledTime || ''); setBookingDuration(initialReviewBookingDuration(definition)); setBookingOpen(true); }} disabled={busy} className="rounded-lg bg-primary-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">{definition.booking.canReschedule ? 'Reschedule' : 'Book Meeting'}</button> : (
                   <div className="flex flex-wrap items-end gap-3">

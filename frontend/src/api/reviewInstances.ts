@@ -8,6 +8,7 @@ import type { BookingCalendarRules } from './learnerCalendar';
  * coach form is never hard-coded per Review type.
  */
 import { coachFetch } from '@/lib/coachFetch';
+import { coachViewAs } from '@/lib/coachViewAs';
 import { saveReviewPdfResponse } from './reviewPdf';
 import type { CoachMeetingArtifactsResponse, CoachMeetingSummary, CoachMeetingSummaryPayload } from '@/pages/coach/shared/calendarEvents';
 
@@ -720,8 +721,19 @@ export async function fetchCoachReviewSlots(
   learnerId: number | string,
   date: string,
   durationMinutes: number,
-  options: { excludeEventKey?: string; signal?: AbortSignal } = {},
+  options: { excludeEventKey?: string; signal?: AbortSignal; onCalendarConflict?: (count: number) => void; onBookingReleased?: (eventKeys: string[]) => void } = {},
 ): Promise<string[]> {
+  // Admin view-as is read-only on the server; its availability view must stay
+  // usable without submitting the coach-only reconciliation write.
+  if (!coachViewAs()) {
+    const syncResponse = await coachFetch('/coach_api/coach/reviews/outlook-reconcile', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date }), signal: options.signal,
+    });
+    const sync = await readJsonResponse<{ needsReview?: number; releasedEventKeys?: string[] }>(syncResponse);
+    options.onCalendarConflict?.(sync.needsReview ?? 0);
+    options.onBookingReleased?.(sync.releasedEventKeys ?? []);
+  }
   const query = new URLSearchParams({ learnerId: String(learnerId), date, durationMinutes: String(durationMinutes) });
   if (options.excludeEventKey) query.set('excludeEventKey', options.excludeEventKey);
   const response = await coachFetch(`/coach_api/coach/reviews/availability?${query}`, { signal: options.signal });
