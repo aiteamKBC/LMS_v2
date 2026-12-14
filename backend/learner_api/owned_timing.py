@@ -1,5 +1,7 @@
 """Signed observations shared by ordinary activities and Studio weekly reading."""
 import json
+from contextlib import nullcontext
+from time import perf_counter
 from django.db import connections, transaction
 from django.http import JsonResponse
 from django.utils import timezone
@@ -44,7 +46,8 @@ def record(token, claims, started_at, *, intervals, active, now=None, producer=N
     if type(active) is not bool:
         raise ValueError('Supply an active timing state.')
     now = now or timezone.now()
-    with transaction.atomic(using='enrolment'), connections['enrolment'].cursor() as cursor:
+    with transaction.atomic(using='enrolment'), connections['enrolment'].cursor() as cursor, \
+            (ownership.checkpoint(cursor) if claims['activityKind'] == 'weekly_reading' else nullcontext()):
         scope = identity(token, claims)
         ownership.observe(cursor, **scope, started_at=started_at, now=now, intervals=intervals)
         ownership.reserve(cursor, **scope, now=now, active=active, producer=producer)
@@ -55,11 +58,13 @@ def record(token, claims, started_at, *, intervals, active, now=None, producer=N
             from .weekly_reading import persist
             result.update(persist(cursor, claims, spans, now))
             result['pausedByActivity'] = ownership.other_activity_active(cursor, kind=scope['kind'], learner_id=scope['learner_id'], now=now)
+            result['leaseExpiresElapsedMilliseconds'] = result['elapsedMilliseconds'] + (ownership.LEASE_MS if active else 0)
     return result
 
 
 @learner_self_or_admin(query_param='learnerId')
 def observations(request):
+    processing_started = perf_counter()
     if request.method != 'POST':
         return JsonResponse({'error': 'Method not allowed.'}, status=405)
     from .time_tracking import load_tracking_claims, TrackingSessionError, tracking_session_already_used
@@ -76,8 +81,8 @@ def observations(request):
             activity_kind=payload.get('activityKind'), activity_id=payload.get('activityId'), allow_expired=True)
         require_owned(claims)
         if claims['activityKind'] == 'weekly_reading':
-            from .weekly_reading import scope
-            scope(request, kind, int(learner), claims['activityId'])
+            from .weekly_reading import require_reading_account
+            require_reading_account(request, int(learner))
         else:
             from .live_session_access import access_refusal
             refused = access_refusal(kind, learner, claims['activityId'])
@@ -89,11 +94,20 @@ def observations(request):
         if not isinstance(producer, str) or not 1 <= len(producer) <= 64:
             raise ValueError('A timing client identity is required.')
         result = record(token, claims, started, intervals=payload.get('intervals', []), active=payload.get('active'), producer=producer)
+        if claims['activityKind'] == 'weekly_reading':
+            # A slow transaction consumes part of its lease. Report the actual
+            # remaining window, not a fresh 90 seconds at response arrival.
+            result['elapsedMilliseconds'] = max(0, int((timezone.now()-started).total_seconds()*1000))
+            result['leaseRemainingMilliseconds'] = max(0, result['leaseExpiresElapsedMilliseconds']-result['elapsedMilliseconds'])
+            result['serverProcessingMilliseconds'] = int((perf_counter()-processing_started)*1000)
         response = JsonResponse(result)
         response['Cache-Control'] = 'private, no-store'
         return response
     except ServiceError as exc:
-        return JsonResponse({'error': str(exc), 'code': exc.code}, status=exc.status)
+        details = {}
+        if getattr(exc, 'reporting_month', None):
+            details = {'reportingMonth': exc.reporting_month, 'recordingMonth': exc.recording_month}
+        return JsonResponse({'error': str(exc), 'code': exc.code, **details}, status=exc.status)
     except TrackingSessionError as exc:
         return JsonResponse({'error': str(exc), 'code': exc.code}, status=409)
     except (ValueError, UnicodeDecodeError) as exc:

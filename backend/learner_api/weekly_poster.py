@@ -20,6 +20,22 @@ def poster_fields(module_id, week_id, component_id, metadata, resources):
     # Resolve the same author-selected resource as the canonical activity.
     from .learner_detail import _component_resource_url
     url = _component_resource_url(presentation_object(resources))
+    return _document_fields(url)
+
+
+def weekly_cover_fields(module_id, week_id, settings):
+    """An explicitly scoped decorative cover, separate from activity content."""
+    cover = presentation_object(presentation_object(settings).get('studioWeekCover'))
+    if cover.get('moduleId') != module_id or cover.get('weekId') != week_id:
+        return {}
+    document = _document_fields(cover.get('url'))
+    title = cover.get('title')
+    if not document or not isinstance(title, str) or not 0 < len(title) <= 180:
+        return {}
+    return {**document, 'title': title}
+
+
+def _document_fields(url):
     if not isinstance(url, str):
         return {}
     try:

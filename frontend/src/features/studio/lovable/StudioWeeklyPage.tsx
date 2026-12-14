@@ -5,7 +5,7 @@ import { useLocation, useNavigate, useParams, useSearchParams } from 'react-rout
 import { ArrowUp, Briefcase, CalendarDays, CheckCircle2, Clock } from 'lucide-react';
 import { studioSelectedWeek, studioWeekHref, formatStudioWeekRange } from '../learning/model';
 import { partitionHomeResources } from '../home/weeklyResources';
-import { assignedWeeklyPoster } from '../home/weeklyPoster';
+import { assignedReadingWeekCover, assignedWeeklyPoster } from '../home/weeklyPoster';
 import { StudioWeekLiveSession } from '../home/StudioWeekLiveSession';
 import { useReferenceStudio } from './context';
 import { isReadingRoomAudio, referenceActivity, referencePoint, weekMatches, type Activity, type Point } from './model';
@@ -93,16 +93,17 @@ export default function StudioWeeklyPage() {
   if (!plan || !week || !selected || !partition) return <section className="p-8"><h1 className="font-display text-3xl">No assigned learning week is available</h1></section>;
   const groups = partition.groups.map(referencePoint);
   const caseStudies = partition.caseStudies.map(referencePoint);
-  const poster = assignedWeeklyPoster(selected);
+  const activityPoster = assignedWeeklyPoster(selected);
+  const poster = activityPoster ?? (week.kind === 'reading-week' ? assignedReadingWeekCover(selected) : null);
   const timerScope = `${identity.kind}:${identity.id}:${week.moduleId}:${week.id}`;
   const pageTimer = auth.account?.role === 'learner' && week.weekId && !developmentPreview
-    ? <StudioWeeklyReadingTimer key={timerScope} kind={identity.kind} learnerId={String(identity.id)} moduleId={week.moduleId} weekId={week.weekId} paused={!!activeId} onSaved={() => weekly.refresh()} />
+    ? <StudioWeeklyReadingTimer key={timerScope} kind={identity.kind} learnerId={String(identity.id)} moduleId={week.moduleId} weekId={week.weekId} paused={!!activeId} />
     : <StudioPageTimer key={timerScope} accountId={auth.account?.id} memory={pageTimes} scope={timerScope} paused={!!activeId} />;
   // Weekly slide decks belong in Essentials; authored Point membership wins.
   const weeklySlides = partition.other.filter(a => !partition.editorial && a.type.toLowerCase() === 'powerpoint'
     && !(a.pointNumber && a.pointNumber > 0) && !a.sourceContentType?.startsWith('point_'));
   const slideIds = new Set(weeklySlides.map(a => a.id));
-  const extras = partition.other.filter(a => a.id !== poster?.componentId && !slideIds.has(a.id));
+  const extras = partition.other.filter(a => a.id !== activityPoster?.componentId && !slideIds.has(a.id));
   const other: Point | null = extras.length ? { id: 'studio-other-assigned', number: null, title: 'Other assigned activities', activities: extras.map(referenceActivity), group: { point: null, activities: [] } } : null;
   const resourceTypes = { song: 'song', podcast: 'podcast', chapter_reading: 'book', teaching_slides: 'slides' } as const;
   const resources: Resource[] = (['song', 'podcast', 'chapter_reading', 'teaching_slides'] as const).flatMap(role => partition.resources[role].map(a => ({ ...referenceActivity(a), kind: resourceTypes[role], subtitle: '' })));
@@ -166,7 +167,7 @@ export default function StudioWeeklyPage() {
             </dl><p className="mt-2 text-xs text-muted-foreground">{counts.completed} of {counts.total} learning activities · {groups.length} Learning Points</p>
             {!!outcomes.length && <div className="mt-7"><h2 className="font-display text-lg italic text-primary">This week you will</h2><ol className="mt-3 grid gap-x-8 gap-y-2 sm:grid-cols-2">{outcomes.map((o, i) => <li key={`${i}:${o}`} className="flex gap-3 text-sm leading-relaxed"><span className="font-display text-base text-primary/70">{String(i + 1).padStart(2, '0')}</span><span>{o}</span></li>)}</ol></div>}
           </div>
-          {poster && <div className="min-w-0"><div className="relative z-10 mx-auto mb-10 max-w-sm lg:max-w-none">{pageTimer}</div><ReferencePoster key={`${identity.id}:${poster.componentId}:${poster.version}`} poster={poster} /></div>}
+          {poster && <div className="min-w-0"><div className="relative z-10 mx-auto mb-10 max-w-sm lg:max-w-none">{pageTimer}</div><ReferencePoster key={`${identity.id}:${poster.componentId}:${poster.version}`} poster={poster} weekNumber={displayWeekNumber} weekLabel={week.kind === 'reading-week' ? 'Reading Week' : undefined} /></div>}
         </div>
       </section>
       <div className="mx-auto max-w-7xl space-y-14 px-4 pt-12 sm:px-6">

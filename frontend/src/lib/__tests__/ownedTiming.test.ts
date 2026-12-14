@@ -75,3 +75,77 @@ it('dispatches every refreshed producer on unload before waiting for an earlier 
   expect(receipt?.verifiedSeconds).toBe(15);
   expect(Object.keys(localStorage).filter(k => k.includes(session.sessionId)).every(k => localStorage.getItem(k) === '[]')).toBe(true);
 });
+
+it('does not dispatch queued, later or unload retries after a definitive signed-month response', async () => {
+  anchorOwnedTiming(session);
+  observeOwnedTiming(session, performance.now(), performance.now()+5000);
+  vi.mocked(fetch).mockResolvedValueOnce({ ok: false, json: async () => ({ code: 'month_signed', error: 'Signed', reportingMonth: '2026-12' }) } as Response);
+  const first = flushOwnedTiming(session, true).catch(error => error);
+  const queued = flushOwnedTiming(session, true).catch(error => error);
+  expect(await first).toMatchObject({ code: 'month_signed', reportingMonth: '2026-12' });
+  expect(await queued).toMatchObject({ code: 'month_signed' });
+  await expect(flushOwnedTimingOnUnload(session)).rejects.toMatchObject({ code: 'month_signed' });
+  await expect(flushOwnedTiming(session, false)).rejects.toMatchObject({ code: 'month_signed' });
+  expect(() => observeOwnedTiming(session, performance.now()+5000, performance.now()+10000)).toThrow('Signed');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(Object.keys(localStorage).filter(k => k.includes(session.sessionId)).map(k => JSON.parse(localStorage.getItem(k)!))).toEqual([[[0,5000]]]);
+});
+
+it('coalesces slow page heartbeats and retains only the latest lease transition', async () => {
+  session.activityKind = 'weekly_reading';
+  let finish!: (value: Response) => void;
+  vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const first = flushOwnedTiming(session, true);
+  const pending = Array.from({ length: 20 }, () => flushOwnedTiming(session, true));
+  const release = flushOwnedTiming(session, false);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  finish({ ok: true, json: async () => ({ sessionId: session.sessionId, verifiedSeconds: 0, elapsedMilliseconds: 0 }) } as Response);
+  await Promise.all([first, ...pending, release]);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(calls.at(-1)?.active).toBe(false);
+});
+
+it('keeps page evidence collected during a slow request for the next checkpoint', async () => {
+  session.activityKind = 'weekly_reading'; anchorOwnedTiming(session);
+  const start = performance.now(); observeOwnedTiming(session, start, start+5000, false);
+  let finish!: (value: Response) => void;
+  vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const first = flushOwnedTiming(session, true);
+  observeOwnedTiming(session, start+5000, start+12000, false);
+  const duplicate = flushOwnedTiming(session, true);
+  finish({ ok: true, json: async () => ({ sessionId: session.sessionId, verifiedSeconds: 5, elapsedMilliseconds: 5000 }) } as Response);
+  await Promise.all([first, duplicate]);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await flushOwnedTiming(session, true);
+  expect(calls.at(-1)?.intervals).toEqual([[5000,12000]]);
+});
+
+it('does not send empty historical page producers again after repeated refreshes', async () => {
+  session.activityKind = 'weekly_reading'; anchorOwnedTiming(session);
+  for (let i=0;i<20;i++) localStorage.setItem(`learner-owned-intervals:v1:${session.sessionId}:old-${i}`, '[]');
+  observeOwnedTiming(session, performance.now(), performance.now()+5000, false);
+  await flushOwnedTiming(session, true);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(calls[0].intervals).toEqual([[0,5000]]);
+  await flushOwnedTiming(session, true);
+  expect(fetch).toHaveBeenCalledTimes(2); // one lease renewal, not one per old producer
+});
+
+
+it('serializes page unload after a keepalive renewal and persists intervals observed while pending', async () => {
+  session.activityKind = 'weekly_reading'; anchorOwnedTiming(session);
+  const start = performance.now(); observeOwnedTiming(session, start, start+5000, false);
+  let finish!: (value: Response) => void;
+  vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const renewal = flushOwnedTiming(session, true);
+  observeOwnedTiming(session, start+5000, start+12000, false);
+  const release = flushOwnedTimingOnUnload(session);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(fetch).mock.calls[0][1]?.keepalive).toBe(true);
+  expect(Object.keys(localStorage).some(key => localStorage.getItem(key)?.includes('12000'))).toBe(true);
+  finish({ ok: true, json: async () => ({ sessionId: session.sessionId, verifiedSeconds: 5, elapsedMilliseconds: 5000 }) } as Response);
+  await Promise.all([renewal, release]);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(calls.at(-1)).toMatchObject({ active: false, intervals: [[5000,12000]] });
+  expect(vi.mocked(fetch).mock.calls[1][1]?.keepalive).toBe(true);
+});

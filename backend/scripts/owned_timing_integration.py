@@ -50,11 +50,17 @@ CREATE SCHEMA enrolment;
 CREATE SCHEMA curriculum;
 CREATE TABLE "Learner".learner_monthly_targets (id bigserial PRIMARY KEY,learner_id bigint,report_month text,month_status text,
  target_hours numeric,programme_profile_id text,programme_id text,updated_at timestamptz);
-CREATE TABLE "Learner".learner_monthly_signatures (learner_id bigint,report_month text,review_confirmed boolean);
+CREATE TABLE "Learner".learner_monthly_signatures (id bigserial PRIMARY KEY,learner_id bigint,report_month text,review_confirmed boolean,
+ signer_role text DEFAULT 'learner',source_system text DEFAULT 'lms',source_ref text DEFAULT 'lms-monthly:fixture',
+ programme_key text DEFAULT 'lms:201:programme:P1',monthly_target_id bigint);
 CREATE TABLE "Learner".manual_month_finalization_events (id bigserial PRIMARY KEY,learner_id bigint,report_month text,event_type text);
-CREATE TABLE "Learner".learners (id bigint PRIMARY KEY,enrolment_id bigint,aptem_id text,programme_id text,email text,start_date date,end_date date,learner_type text);
-CREATE TABLE enrolment."Created_users" (id bigint PRIMARY KEY,"Email" text,aptem_id text);
+CREATE TABLE "Learner".learners (id bigint PRIMARY KEY,enrolment_id bigint,aptem_id text,programme_id text,email text,start_date date,end_date date,learner_type text,lifecycle_status text DEFAULT 'active');
+CREATE TABLE enrolment."Created_users" (id bigint PRIMARY KEY,"Email" text,aptem_id text,"Learner_type" text DEFAULT 'commercial');
 CREATE TABLE curriculum.programmes (programme_id text,name text);
+CREATE TABLE curriculum.modules (module_catalogue_id text PRIMARY KEY);
+CREATE TABLE curriculum.weeks (id text PRIMARY KEY);
+CREATE TABLE "Learner".learner_training_plan_modules (id bigint PRIMARY KEY,learner_id bigint,curriculum_module_id text);
+CREATE TABLE "Learner".learner_training_plan_weeks (id bigint PRIMARY KEY,plan_module_id bigint,curriculum_week_id text);
 CREATE TABLE "Learner".progress_transfer_requests (enrolment_id bigint);
 '''
 
@@ -126,10 +132,14 @@ def run(config):
             self.enterContext(patch('learner_api.progress_cache.bump_learners'))
             self.enterContext(patch('learner_api.response_cache.bump_learner'))
             with connections['enrolment'].cursor() as cur:
-                cur.execute('TRUNCATE learner_activity_timing_drafts,"Learner".learner_progress_entries,"Learner".learner_activity_sources,"Learner".learner_activity_reporting_segments,"Learner".learner_monthly_targets,"Learner".learner_monthly_signatures,"Learner".manual_month_finalization_events,"Learner".learners,enrolment."Created_users",curriculum.programmes,"Learner".progress_transfer_requests RESTART IDENTITY CASCADE')
+                cur.execute('TRUNCATE learner_activity_timing_drafts,"Learner".learner_progress_entries,"Learner".learner_activity_sources,"Learner".learner_activity_reporting_segments,"Learner".learner_monthly_targets,"Learner".learner_monthly_signatures,"Learner".manual_month_finalization_events,"Learner".learners,enrolment."Created_users",curriculum.programmes,curriculum.modules,curriculum.weeks,"Learner".learner_training_plan_modules,"Learner".learner_training_plan_weeks,"Learner".progress_transfer_requests RESTART IDENTITY CASCADE')
                 cur.execute('INSERT INTO "Learner".learners(id,enrolment_id,programme_id,email,learner_type) VALUES(101,201,\'P1\',\'synthetic@example.test\',\'commercial\')')
-                cur.execute('INSERT INTO enrolment."Created_users" VALUES(201,\'synthetic@example.test\',NULL)')
+                cur.execute('INSERT INTO enrolment."Created_users"(id,"Email",aptem_id) VALUES(201,\'synthetic@example.test\',NULL)')
                 cur.execute("INSERT INTO curriculum.programmes VALUES('P1','Synthetic')")
+                cur.execute("INSERT INTO curriculum.modules VALUES('M1')")
+                cur.execute("INSERT INTO curriculum.weeks VALUES('W1')")
+                cur.execute('INSERT INTO "Learner".learner_training_plan_modules VALUES(1,101,%s)', ['M1'])
+                cur.execute('INSERT INTO "Learner".learner_training_plan_weeks VALUES(1,1,%s)', ['W1'])
             self.client = Client(enforce_csrf_checks=True)
             self.csrf = self.client.get('/week/commercial/201/').json()['csrfToken']
 
@@ -177,6 +187,41 @@ def run(config):
                 cur.execute('SELECT actual_seconds FROM "Learner".learner_activity_reporting_segments')
                 self.assertEqual(cur.fetchall(),[(15,)])
 
+        def test_page_receipt_reports_remaining_lease_after_slow_processing(self):
+            session=self.start(); self.now+=timedelta(seconds=10)
+            original=owned_timing.record
+            def slow(*args, **kwargs):
+                result=original(*args, **kwargs)
+                self.now+=timedelta(seconds=30)
+                return result
+            with patch.object(owned_timing, 'record', side_effect=slow):
+                response=self.observe(session,[[0,10000]],True)
+            self.assertEqual(response.status_code,200,response.content)
+            receipt=response.json()
+            self.assertEqual(receipt['elapsedMilliseconds'],40000)
+            self.assertEqual(receipt['leaseRemainingMilliseconds'],60000)
+            self.assertEqual(receipt['weeklySeconds'],10)
+            self.assertGreaterEqual(receipt['serverProcessingMilliseconds'],0)
+            self.assertEqual(self.observe(session,[],False).json()['leaseRemainingMilliseconds'],0)
+
+        def test_page_checkpoint_reuses_locks_without_cache_crossing_transactions(self):
+            session=self.start(); self.now+=timedelta(seconds=10)
+            queries=[]
+            def capture(execute,sql,params,many,context):
+                queries.append((sql,params))
+                return execute(sql,params,many,context)
+            for end in (10000,15000):
+                queries.clear()
+                with connections['enrolment'].execute_wrapper(capture):
+                    response=self.observe(session,[[0,end]],True)
+                self.assertEqual(response.status_code,200,response.content)
+                locks=[sql for sql,params in queries if 'pg_advisory_xact_lock' in sql
+                    and params and str(params[0]).startswith('timing:')]
+                self.assertEqual(len(locks),1)
+                self.assertEqual(response.json()['weeklySeconds'],end//1000)
+                self.now+=timedelta(seconds=5)
+            self.assertEqual(self.rows()[0]['actual_seconds'],15)
+
         def test_two_devices_cannot_credit_same_twenty_seconds(self):
             a=self.start(); b=self.start(); self.now+=timedelta(seconds=20)
             self.assertEqual(self.observe(a,[[0,20000]]).status_code,200)
@@ -198,6 +243,8 @@ def run(config):
 
         def test_apprenticeship_reading_uses_same_canonical_pipeline(self):
             self.owner['learner_type']='apprenticeship'
+            with connections['enrolment'].cursor() as cur:
+                cur.execute('UPDATE enrolment."Created_users" SET "Learner_type"=\'apprenticeship\' WHERE id=201')
             response=self.post('/week/apprenticeship/201/',dict(timingProtocol=1,activityId='week:M1:W1'))
             self.assertEqual(response.status_code,200,response.content)
             session=response.json(); self.now+=timedelta(seconds=15)
@@ -275,6 +322,159 @@ def run(config):
             self.assertEqual(receipt.status_code,200,receipt.content)
             self.assertEqual([(r['reporting_month'],r['actual_seconds']) for r in self.rows()],[('2026-12',10),('2027-01',10)])
             self.assertEqual([canonical.allocations(r)[0]['reporting_month'] for r in self.rows()],['2026-12','2027-01'])
+
+        def test_historical_week_study_uses_current_month_and_keeps_signed_credit_unchanged(self):
+            from learner_api.monthly_logs import month_state
+            for kind in ('commercial', 'apprenticeship'):
+                with self.subTest(kind=kind):
+                    self.owner['learner_type'] = kind
+                    with connections['enrolment'].cursor() as cur:
+                        cur.execute('UPDATE enrolment."Created_users" SET "Learner_type"=%s WHERE id=201', [kind])
+                    self.now = datetime(2026,11,12 if kind == 'commercial' else 13,10,tzinfo=timezone.utc)
+                    with connections['enrolment'].cursor() as cur:
+                        cur.execute('DELETE FROM "Learner".learner_monthly_signatures')
+                    def start():
+                        response = self.post(f'/week/{kind}/201/', dict(timingProtocol=1, activityId='week:M1:W1'))
+                        self.assertEqual(response.status_code, 200, response.content)
+                        return response.json()
+                    def observe(session, spans):
+                        return self.post(f'/observe/?kind={kind}&learnerId=201', dict(trackingToken=session['trackingToken'], activityKind='weekly_reading', activityId='week:M1:W1', intervals=spans, active=False, producer='historical-week'))
+                    old = start(); self.now += timedelta(seconds=10)
+                    self.assertEqual(observe(old, [[0,10000]]).status_code, 200)
+                    before = [r for r in self.rows() if r['reporting_month'] == '2026-11']
+                    with connections['enrolment'].cursor() as cur:
+                        cur.execute("INSERT INTO \"Learner\".learner_monthly_signatures(learner_id,report_month,review_confirmed) VALUES(101,'2026-11',true)")
+                        cur.execute('SELECT * FROM "Learner".learner_activity_sources WHERE canonical_progress_id=ANY(%s)', [[r['id'] for r in before]])
+                        old_sources = cur.fetchall()
+                    self.now = datetime(2026,12,14 if kind == 'commercial' else 15,10,tzinfo=timezone.utc)
+                    boundary = self.client.get(f'/week/{kind}/201/').json()
+                    self.assertEqual(boundary['recordingMonth'], '2026-12')
+                    self.assertEqual(boundary['recordingMonthStartedAt'], '2026-12-01T00:00:00+00:00')
+                    current = start(); self.now += timedelta(seconds=20)
+                    result = observe(current, [[0,20000]])
+                    self.assertEqual(result.status_code, 200, result.content)
+                    self.assertEqual(observe(current, [[0,20000]]).status_code, 200)
+                    self.assertEqual([r for r in self.rows() if r['reporting_month']=='2026-11'], before)
+                    with connections['enrolment'].cursor() as cur:
+                        cur.execute('SELECT * FROM "Learner".learner_activity_sources WHERE canonical_progress_id=ANY(%s)', [[r['id'] for r in before]])
+                        self.assertEqual(cur.fetchall(), old_sources)
+                    current_rows = [r for r in self.rows() if r['reporting_month']=='2026-12']
+                    expected = 20 if kind == 'commercial' else 40
+                    self.assertEqual(sum(r['actual_seconds'] for r in current_rows), expected)
+                    self.assertAlmostEqual(month_state('2026-12', canonical.rows_for(self.owner,current_rows), [])['actual_hours'], expected/3600)
+                    self.assertTrue(all(r['component_ref'] is None and r['activity_status']=='recorded' for r in current_rows))
+
+        def test_unsigned_old_pending_intervals_are_rejected_with_the_exact_signed_month(self):
+            self.now = datetime(2026,11,12,10,tzinfo=timezone.utc)
+            old = self.start()
+            with connections['enrolment'].cursor() as cur:
+                cur.execute("INSERT INTO \"Learner\".learner_monthly_signatures(learner_id,report_month,review_confirmed) VALUES(101,'2026-11',true)")
+            self.now = datetime(2026,12,14,10,tzinfo=timezone.utc)
+            response = self.observe(old, [[0,10000]], False)
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json()['code'], 'month_signed')
+            self.assertEqual(response.json()['reportingMonth'], '2026-11')
+            self.assertEqual(response.json()['recordingMonth'], '2026-12')
+            self.assertEqual(self.rows(), [])
+            current = self.start(); self.now += timedelta(seconds=20)
+            self.assertEqual(self.observe(current, [[0,20000]], False).json()['weeklySeconds'], 20)
+            self.assertEqual([(r['reporting_month'],r['actual_seconds']) for r in self.rows()], [('2026-12',20)])
+
+        def test_actual_study_month_signature_still_blocks_and_exposes_month(self):
+            with connections['enrolment'].cursor() as cur:
+                cur.execute("INSERT INTO \"Learner\".learner_monthly_signatures(learner_id,report_month,review_confirmed) VALUES(101,'2026-12',true)")
+            session = self.start(); self.now += timedelta(seconds=10)
+            response = self.observe(session, [[0,10000]], False)
+            self.assertEqual(response.status_code,409)
+            self.assertEqual(response.json()['code'],'month_signed')
+            self.assertEqual(response.json()['reportingMonth'],'2026-12')
+            self.assertEqual(response.json()['recordingMonth'],'2026-12')
+            self.assertEqual(self.rows(),[])
+
+        def test_checkpoint_rechecks_assignment_and_identity_without_loading_dashboard(self):
+            session = self.start(); self.now += timedelta(seconds=10)
+            with patch('learner_api.weekly_reading.scope', side_effect=AssertionError('Checkpoint loaded dashboard')):
+                self.assertEqual(self.observe(session, [[0,10000]], False).status_code, 200)
+                before = self.rows()
+                for sql, code in [
+                    ('UPDATE "Learner".learners SET lifecycle_status=\'inactive\' WHERE id=101', 'learner_profile_inactive'),
+                    ('UPDATE enrolment."Created_users" SET "Learner_type"=\'apprenticeship\' WHERE id=201', 'identity_review_required'),
+                    ('UPDATE "Learner".learner_training_plan_modules SET learner_id=102 WHERE id=1', 'not_found'),
+                    ('UPDATE "Learner".learner_training_plan_weeks SET curriculum_week_id=\'OTHER\' WHERE id=1', 'not_found'),
+                ]:
+                    with self.subTest(code=code), connections['enrolment'].cursor() as cur:
+                        cur.execute(sql)
+                        self.now += timedelta(seconds=10)
+                        result = self.observe(session, [[0,20000]], False)
+                        self.assertEqual(result.json()['code'], code)
+                        self.assertEqual(self.rows(), before)
+                        cur.execute('UPDATE "Learner".learners SET lifecycle_status=\'active\' WHERE id=101')
+                        cur.execute('UPDATE enrolment."Created_users" SET "Learner_type"=\'commercial\' WHERE id=201')
+                        cur.execute('UPDATE "Learner".learner_training_plan_modules SET learner_id=101 WHERE id=1')
+                        cur.execute('UPDATE "Learner".learner_training_plan_weeks SET curriculum_week_id=\'W1\' WHERE id=1')
+
+        def test_study_month_boundary_uses_london_bst_not_utc_or_schedule(self):
+            self.now = datetime(2026,9,30,23,30,tzinfo=timezone.utc)
+            boundary = self.client.get('/week/commercial/201/').json()
+            self.assertEqual(boundary['recordingMonth'],'2026-10')
+            self.assertEqual(boundary['recordingMonthStartedAt'],'2026-10-01T00:00:00+01:00')
+            with connections['enrolment'].cursor() as cur:
+                cur.execute("INSERT INTO \"Learner\".learner_monthly_signatures(learner_id,report_month,review_confirmed) VALUES(101,'2026-09',true)")
+            session = self.start(); self.now += timedelta(seconds=10)
+            response = self.observe(session, [[0,10000]], False)
+            self.assertEqual(response.status_code,200,response.content)
+            self.assertEqual(self.rows()[0]['reporting_month'],'2026-10')
+
+        def test_mcm_signature_without_monthly_log_does_not_block_current_study(self):
+            from learner_api.monthly_logs import canonical_lock_state
+            for kind in ('commercial','apprenticeship'):
+                with self.subTest(kind=kind):
+                    self.owner['learner_type'] = kind
+                    with connections['enrolment'].cursor() as cur:
+                        cur.execute('UPDATE enrolment."Created_users" SET "Learner_type"=%s WHERE id=201', [kind])
+                    with connections['enrolment'].cursor() as cur:
+                        cur.execute("INSERT INTO \"Learner\".learner_monthly_signatures(learner_id,report_month,review_confirmed,source_ref) VALUES(101,'2026-12',true,'lms-mcm:201:2026-12:synthetic')")
+                        cur.execute('SELECT * FROM "Learner".learner_monthly_signatures ORDER BY id')
+                        signatures = cur.fetchall()
+                    self.assertEqual(canonical_lock_state(self.owner,'2026-12')['month_status'],'open')
+                    session = self.post(f'/week/{kind}/201/',dict(timingProtocol=1,activityId='week:M1:W1')).json()
+                    self.now += timedelta(seconds=10)
+                    response = self.post(f'/observe/?kind={kind}&learnerId=201',dict(trackingToken=session['trackingToken'],activityKind='weekly_reading',activityId='week:M1:W1',intervals=[[0,10000]],active=False,producer='mcm-regression'))
+                    self.assertEqual(response.status_code,200,response.content)
+                    self.assertEqual(response.json()['weeklySeconds'],10 if kind=='commercial' else 20)
+                    with connections['enrolment'].cursor() as cur:
+                        cur.execute('SELECT * FROM "Learner".learner_monthly_signatures ORDER BY id')
+                        self.assertEqual(cur.fetchall(),signatures)
+
+        def test_other_programme_learner_and_month_signatures_do_not_close_current_month(self):
+            from learner_api.monthly_logs import canonical_lock_state
+            with connections['enrolment'].cursor() as cur:
+                cur.execute("INSERT INTO \"Learner\".learner_monthly_signatures(learner_id,report_month,review_confirmed,programme_key) VALUES(101,'2026-12',true,'lms:201:programme:OLD'),(102,'2026-12',true,'lms:202:programme:P1'),(101,'2026-11',true,'lms:201:programme:P1')")
+                cur.execute("INSERT INTO \"Learner\".learner_monthly_targets(learner_id,report_month,programme_id,programme_profile_id,month_status) VALUES(101,'2026-12','OLD','','locked'),(101,'2026-12','P1','other-programme-profile','locked')")
+            self.assertEqual(canonical_lock_state(self.owner,'2026-12')['month_status'],'open')
+            session=self.start();self.now+=timedelta(seconds=10)
+            self.assertEqual(self.observe(session,[[0,10000]],False).status_code,200)
+
+        def test_authoritative_open_target_matches_monthly_log_and_preserves_retained_signature(self):
+            from learner_api.monthly_logs import canonical_lock_state
+            with connections['enrolment'].cursor() as cur:
+                cur.execute("INSERT INTO \"Learner\".learner_monthly_targets(learner_id,report_month,programme_id,programme_profile_id,month_status) VALUES(101,'2026-12','P1','','open')")
+                cur.execute("INSERT INTO \"Learner\".learner_monthly_signatures(learner_id,report_month,review_confirmed) VALUES(101,'2026-12',true)")
+                cur.execute('SELECT * FROM "Learner".learner_monthly_signatures');before=cur.fetchall()
+            self.assertEqual(canonical_lock_state(self.owner,'2026-12')['month_status'],'open')
+            session=self.start();self.now+=timedelta(seconds=10)
+            self.assertEqual(self.observe(session,[[0,10000]],False).status_code,200)
+            with connections['enrolment'].cursor() as cur:
+                cur.execute('SELECT * FROM "Learner".learner_monthly_signatures');self.assertEqual(cur.fetchall(),before)
+
+        def test_admin_finalization_still_blocks_an_otherwise_open_month(self):
+            with connections['enrolment'].cursor() as cur:
+                cur.execute("INSERT INTO \"Learner\".manual_month_finalization_events(learner_id,report_month,event_type) VALUES(101,'2026-12','finalized')")
+            session=self.start();self.now+=timedelta(seconds=10)
+            result=self.observe(session,[[0,10000]],False)
+            self.assertEqual(result.status_code,409)
+            self.assertEqual(result.json()['code'],'month_finalized')
+            self.assertEqual(self.rows(),[])
 
         def test_locked_and_signed_months_reject_without_partial_evidence_or_credit(self):
             for state in ('locked','partially_signed'):
