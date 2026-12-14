@@ -16193,9 +16193,15 @@ def authoring_select_sql(table, where_sql='', order_sql='', *, ensure_tables=Tru
     """The statement authoring_fetch_all() runs; shared so a prefetch sends the same SQL."""
     if ensure_tables:
         ensure_module_authoring_tables()
+    binding_projection = None
+    if table == 'components' and columns and 'live_session_settings' in columns and has_column(table, 'settings_json'):
+        from curriculum_api.live_session_delivery import BINDING_FIELDS
+        fields = ', '.join(f"'{key}', settings_json->'{key}'" for key in BINDING_FIELDS)
+        binding_projection = f'jsonb_build_object({fields}) AS live_session_settings'
     if columns:
-        wanted = [column for column in columns if has_column(table, column)]
-        select_list = ', '.join(quote_ident(column) for column in wanted) if wanted else '*'
+        wanted = [column for column in columns if (column == 'live_session_settings' and binding_projection) or has_column(table, column)]
+        select_list = ', '.join(binding_projection if column == 'live_session_settings' and binding_projection
+                                else quote_ident(column) for column in wanted) if wanted else '*'
     elif exclude_columns:
         # Everything but the named columns. Safer than an allow-list for a
         # caller that reads most of the row: a column added later is included
