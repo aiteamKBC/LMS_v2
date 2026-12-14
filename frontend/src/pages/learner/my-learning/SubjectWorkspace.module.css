@@ -478,6 +478,8 @@
 .miniTrack span { display: block; height: 100%; border-radius: inherit; background: var(--learner-purple, #673ab7); }
 .primaryButton { display: flex; justify-content: center; align-items: center; gap: 10px; width: 100%; min-height: 42px; margin-top: 18px; padding: 10px 12px; border-radius: var(--lms-radius, 16px); background: var(--learner-purple, #673ab7); color: #fff; font-size: 12px; font-weight: 600; }
 .primaryButton:hover { background: color-mix(in srgb, var(--learner-purple, #673ab7) 85%, var(--learner-navy, #182d48)); }
+.primaryButton:disabled, .asideTextButton:disabled { opacity: .5; cursor: not-allowed; }
+.primaryButton:disabled:hover { background: var(--learner-purple, #673ab7); }
 .cardButton:hover .cardAction { background: color-mix(in srgb, var(--subject-accent, var(--learner-purple, #673ab7)) 85%, var(--learner-navy, #182d48)); }
 .asideHeading { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 12px; padding-bottom: 6px; }
 .asideHeading a { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 600; color: var(--learner-purple, #673ab7); }

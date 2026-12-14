@@ -2,6 +2,10 @@
 
 Shared working policy for every agent and teammate working in this repository. Read this file before investigating or editing a task. Apply it to screenshots, short messages, follow-up requests, bug fixes, features, refactors, configuration, and documentation. Do not depend on the owner's local `CLAUDE.md`; it is not the team's policy.
 
+## Repository root
+
+Do not add files or folders to the repository root. Keep new files and folders within the existing root directories. The existing root entries are `.claude`, `.github`, `backend`, `docs`, `frontend`, `mobile`, `.easignore`, `.gitattributes`, `.gitignore`, `AGENTS.md`, and `README.md`; Git's hidden `.git` directory is also required. An exception requires the teammate's explicit request.
+
 ## 1. Start every task with scope and restrictions
 
 Before editing, give the teammate a short scope note containing:
