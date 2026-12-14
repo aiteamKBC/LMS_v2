@@ -109,6 +109,9 @@ def live_component_rows_without_content(
     open_cursor,
     quote_ident,
     rows_as_dicts,
+    component_ids=None,
+    preserve_live_legacy=False,
+    allow_global=False,
 ):
     """``live_component_rows_paged(module_ids)`` with the authored long text
     (COMPONENT_CONTENT_SETTING_KEYS) stripped from ``settings_json`` by Postgres.
@@ -122,8 +125,10 @@ def live_component_rows_without_content(
     whose value was not empty, in COMPONENT_CONTENT_SETTING_KEYS order -- what
     component_rows_without_content() would have named.
 
-    Returns None where this read does not apply (not Postgres, no module ids,
-    no settings_json column); the caller then takes the full read.
+    Returns None where this read does not apply (not Postgres, no module ids
+    without allow_global, or no settings_json column). The collection opts in
+    to global projection explicitly. Optional component_ids bounds hydration
+    to an already selected page; an empty selection never loads all records.
 
     With ``keep_keys`` a row's settings are only those keys (empty values
     included) and COMPONENT_DB_OMITTED_KEYS_COLUMN is empty -- except on a
@@ -138,8 +143,10 @@ def live_component_rows_without_content(
     normalised_component_types); empty reads every type.
     """
     ids = tuple(sorted({clean_str(value) for value in (module_ids or []) if clean_str(value)}))
-    if not ids or database_vendor() != 'postgresql':
+    if database_vendor() != 'postgresql' or (not ids and not allow_global):
         return None
+    if component_ids is not None and not component_ids:
+        return []
     ensure_module_authoring_tables()
     columns = column_names(AUTHORING_COMPONENTS_TABLE)
     if 'settings_json' not in columns:
@@ -181,6 +188,10 @@ def live_component_rows_without_content(
             f' as {quote_ident("settings_json")}, {omitted}'
         )
         key_filter = ' where entry.key = any(%s::text[])'
+        if preserve_live_legacy:
+            # Global full reads expand this object through meeting_settings
+            # before compacting. Keep it until that canonical merge has run.
+            key_filter += " and not (entry.key = 'legacySettings' and replace(lower(btrim(coalesce(component.type::text, ''))), '_', '-') = 'live-session')"
         key_order = ' order by array_position(%s::text[], entry.key)'
         key_params = [keys, keys]
     omitted_keys = (
@@ -192,9 +203,14 @@ def live_component_rows_without_content(
         f') else array[]::text[] end as {quote_ident(COMPONENT_DB_OMITTED_KEYS_COLUMN)}'
     )
     # Same filter as _live_component_rows_paged: live rows of these modules only.
-    clauses = [f'component.module_catalogue_id in ({", ".join(["%s"] * len(ids))})']
+    clauses = []
+    if ids:
+        clauses.append(f'component.module_catalogue_id in ({", ".join(["%s"] * len(ids))})')
     clauses.append(archive_live_sql('component'))
     where_params = list(ids)
+    if component_ids is not None:
+        clauses.append('component.id = any(%s::text[])')
+        where_params.append(list(component_ids))
     if types:
         clauses.append(f'{COMPONENT_TYPE_SQL} = any(%s::text[])')
         where_params.append(list(types))

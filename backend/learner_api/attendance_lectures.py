@@ -526,7 +526,15 @@ def lecture_register(
     # Ended sessions remain unmarked until evidence or a saved correction exists.
     result = [_ended_unmarked_status(row, now) for row in result]
     if attended_alternatives:
-        result = projection_call('attendance_recovery', _apply_attended_alternatives, result, source.id, attended_alternatives, **({} if preloaded is None else {'targets': preloaded['targets']}))
+        if preloaded is None and learner_profile_id is None:
+            from .models import LearnerProfile
+            profile_ids = list(LearnerProfile.objects.filter(enrolment_id=source.id).values_list('id', flat=True))
+            if len(profile_ids) > 1:
+                raise ValueError('Attendance requires an unambiguous learner profile.')
+            learner_profile_id = profile_ids[0] if profile_ids else None
+        # Absence approvals belong to the canonical learner profile, whereas
+        # source.id identifies the enrolment record. These IDs need not match.
+        result = projection_call('attendance_recovery', _apply_attended_alternatives, result, learner_profile_id, attended_alternatives, **({} if preloaded is None else {'targets': preloaded['targets']}))
     from .parallel_attendance import apply_parallel_attendance
     result = projection_call(
         'attendance_parallel', apply_parallel_attendance, result, source, records=records,

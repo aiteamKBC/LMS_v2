@@ -1,0 +1,384 @@
+{
+  "boundary-export:authoring_module_content_counts": {
+    "sha256": "deb9e9fa596dc2c4b393aa87b30801b101cc1b48b7ed7bf0aff0a15ac1349ebd",
+    "reason": "Concrete canonical owner/default dependency bindings replace facade wrappers.",
+    "coverage": "test_programme_list_no_db; test_home_summary_no_db; test_read_runtime_boundary_no_db",
+    "owner": "catalogue/infrastructure/content_runtime.py",
+    "import_bindings_sha256": "78c1ccbf7b582a42cb05a23aaa7f84716d515f059765dbe4d91144a66b85a4f5"
+  },
+  "boundary-export:resolve_stored_module_catalogue_id": {
+    "sha256": "0a2eb8184eddbfecde69b28a74d0a678a6a78e07e172ee1bb70ab0fdbde21e05",
+    "reason": "Concrete canonical owner/default dependency bindings replace facade wrappers.",
+    "coverage": "test_programme_list_no_db; test_home_summary_no_db; test_read_runtime_boundary_no_db",
+    "owner": "catalogue/infrastructure/catalogue_resolution.py",
+    "import_bindings_sha256": "14489397c0b6771e5ff07fd7ff631207c93c3852f4d5ed9bc8a062bb2ac97753"
+  },
+  "boundary-export:resolve_authoring_catalogue_id": {
+    "sha256": "18fb1c4c85b1520a79f3f237d27cba991457cb9eaf991b6134571c370b60580a",
+    "reason": "Concrete canonical owner/default dependency bindings replace facade wrappers.",
+    "coverage": "test_programme_list_no_db; test_home_summary_no_db; test_read_runtime_boundary_no_db",
+    "owner": "catalogue/infrastructure/catalogue_resolution.py",
+    "import_bindings_sha256": "14489397c0b6771e5ff07fd7ff631207c93c3852f4d5ed9bc8a062bb2ac97753"
+  },
+  "boundary-export:authoring_summary_score": {
+    "sha256": "c80644e6cc75499094043384c216f767f593721ec9b64017693c490a36a6eb71",
+    "reason": "Concrete canonical owner/default dependency bindings replace facade wrappers.",
+    "coverage": "test_programme_list_no_db; test_home_summary_no_db; test_read_runtime_boundary_no_db",
+    "owner": "catalogue/domain/ranking.py",
+    "import_bindings_sha256": "60a8500ae0bc34dc9b169c75f088bcd7a98392882bf9e173480c98b0cb00d7ad"
+  },
+  "boundary-export:best_authoring_summary": {
+    "sha256": "8200a4dcb6efd4bf2f8e62f42038f3ff73ed92d94d3acf9c3d72fbebde99be9a",
+    "reason": "Concrete canonical owner/default dependency bindings replace facade wrappers.",
+    "coverage": "test_programme_list_no_db; test_home_summary_no_db; test_read_runtime_boundary_no_db",
+    "owner": "catalogue/domain/ranking.py",
+    "import_bindings_sha256": "60a8500ae0bc34dc9b169c75f088bcd7a98392882bf9e173480c98b0cb00d7ad"
+  },
+  "boundary-export:home_relationship_rows": {
+    "sha256": "193b8547f471953d640b884c0f3051f0d1619d4be936c67980479017b312d62f",
+    "reason": "Concrete canonical owner/default dependency bindings replace facade wrappers.",
+    "coverage": "test_programme_list_no_db; test_home_summary_no_db; test_read_runtime_boundary_no_db",
+    "owner": "catalogue/infrastructure/catalogue_enrichment.py",
+    "import_bindings_sha256": "d855d1abbefd13399e303079d6e297c0b337cdd089cba0703d4bd790a6e9cbf7"
+  },
+  "boundary-export:build_home_summary": {
+    "sha256": "f5f0f3a706c67442895db53244435f447e0283a13cea6e25e1bf6c151fb7ec58",
+    "reason": "Concrete canonical owner/default dependency bindings replace facade wrappers.",
+    "coverage": "test_programme_list_no_db; test_home_summary_no_db; test_read_runtime_boundary_no_db",
+    "owner": "catalogue/api/catalogue_endpoints.py",
+    "import_bindings_sha256": "56b4659639353ee784b5dbf02120a95727b5e30ff205a70533e1244bb10fd37b"
+  },
+  "boundary-export:programme_list_sources": {
+    "sha256": "0cae619aadccb53e0206bced80b9cb236a90ca2ce5342fcca5e522ff0b292c28",
+    "reason": "Concrete canonical owner/default dependency bindings replace facade wrappers.",
+    "coverage": "test_programme_list_no_db; test_home_summary_no_db; test_read_runtime_boundary_no_db",
+    "owner": "catalogue/infrastructure/catalogue_sources.py",
+    "import_bindings_sha256": "5a8dcfab464a3cdb9e1a03ecd36fb1b696240b6224f2bd1639f92bc465c25816"
+  },
+  "boundary-export:build_programme_list": {
+    "sha256": "c8a34966cd27818263ecdef233b87bb616555da19fed39778f1fde78804bd366",
+    "reason": "Concrete canonical owner/default dependency bindings replace facade wrappers.",
+    "coverage": "test_programme_list_no_db; test_home_summary_no_db; test_read_runtime_boundary_no_db",
+    "owner": "catalogue/api/catalogue_endpoints.py",
+    "import_bindings_sha256": "56b4659639353ee784b5dbf02120a95727b5e30ff205a70533e1244bb10fd37b"
+  },
+  "boundary:build_programme_list": {
+    "sha256": "1aeeb67da85e71f6c040ac56a525c380927df6041250b93df698bc23f283e1c5",
+    "reason": "One card per canonical programme ID; remove name-based module-only reconstruction and overview fallback.",
+    "coverage": "test_programme_list_no_db"
+  },
+  "identity-export:programme_config_identity": {
+    "sha256": "75987b563de44bdc9f606963c4e70ba6feacf247fb6d352245488effab90791e",
+    "reason": "Direct domain export with canonical value-helper defaults.",
+    "coverage": "test_programme_identity_standalone",
+    "owner": "catalogue/domain/programme_identity.py",
+    "import_bindings_sha256": "79f2c7cec47e6493e0e101c5344fe73de603123264115b14ad9061068b47bd10"
+  },
+  "identity-export:programme_identity": {
+    "sha256": "cbe6d5735fbdd9322a370ab89c8b855c2e03c46e6de5fa1b6b4c39b75a38a619",
+    "reason": "Direct domain export with canonical value-helper defaults.",
+    "coverage": "test_programme_identity_standalone",
+    "owner": "catalogue/domain/programme_identity.py",
+    "import_bindings_sha256": "79f2c7cec47e6493e0e101c5344fe73de603123264115b14ad9061068b47bd10"
+  },
+  "identity-export:program_config_preference": {
+    "sha256": "250fdc4fdea9fb7d073874c6bb04c0e3425bb89f7eee100a6805f8b8b40ee5d6",
+    "reason": "Direct domain export with canonical value-helper defaults.",
+    "coverage": "test_programme_identity_standalone",
+    "owner": "catalogue/domain/programme_values.py",
+    "import_bindings_sha256": "59a8a5cadfd7492f4bc701c0b6bed3d78699088d6e838ef5f4c07896d7253d1c"
+  },
+  "identity-export:unique_program_configs_for_display": {
+    "sha256": "d597e7f738bdb05d9f3f6c4309dad8110889bd52292b8ff35237dd6408b8e86e",
+    "reason": "Direct domain export with canonical value-helper defaults.",
+    "coverage": "test_programme_identity_standalone",
+    "owner": "catalogue/infrastructure/placement_runtime.py",
+    "import_bindings_sha256": "b3fd75d1dcce59ce35ee3275f50c59af7bc968c892c9895bd2b8667257f7c730"
+  },
+  "renderer:_paragraph_model": {
+    "sha256": "ff3e16cdd3e5f73070bc71cb45bbdabba2906aefd9967a09ce1833707381a39d",
+    "reason": "Master/list paragraph spacing and insets; embedded video and SVG support.",
+    "coverage": "tests_pptx_slides; test_pptx_media_no_db; test_pptx_svg_pictures_no_db; test_reconciled_behavior_no_db"
+  },
+  "renderer:_text_model": {
+    "sha256": "f85275256d7f32ec93e15b412ffc53cd08351fb0308aad0f459614d35d33d655",
+    "reason": "Master/list paragraph spacing and insets; embedded video and SVG support.",
+    "coverage": "tests_pptx_slides; test_pptx_media_no_db; test_pptx_svg_pictures_no_db; test_reconciled_behavior_no_db"
+  },
+  "renderer:_table_model": {
+    "sha256": "e9f0ab1f194b83f2d35091a39fb7bc41ccf0d9a6340e35ea266f97019f75eaab",
+    "reason": "Master/list paragraph spacing and insets; embedded video and SVG support.",
+    "coverage": "tests_pptx_slides; test_pptx_media_no_db; test_pptx_svg_pictures_no_db; test_reconciled_behavior_no_db"
+  },
+  "renderer:_shape_models": {
+    "sha256": "36952255f8a2c85221042d87ebfcd5d031c20476f761aa9edcf5f7c705f6eb5c",
+    "reason": "Master/list paragraph spacing and insets; embedded video and SVG support.",
+    "coverage": "tests_pptx_slides; test_pptx_media_no_db; test_pptx_svg_pictures_no_db; test_reconciled_behavior_no_db"
+  },
+  "renderer:_deck_model": {
+    "sha256": "fea3e8444b1e8e77961f6b2c9ae3ab51602913bed620dce90f36777d8506262f",
+    "reason": "Master/list paragraph spacing and insets; embedded video and SVG support.",
+    "coverage": "tests_pptx_slides; test_pptx_media_no_db; test_pptx_svg_pictures_no_db; test_reconciled_behavior_no_db"
+  },
+  "media:curriculum_uploaded_file": {
+    "sha256": "dba51069d25349c874ddf549ad0782db1391fd09c9d86c79647297f0b1d25498",
+    "reason": "Stored-cover cache policy; existing ranges, paths and framing retained.",
+    "coverage": "test_media_delivery_boundary_no_db"
+  },
+  "schema-export:schema_compat.py:_qualified": {
+    "sha256": "36f38b8b7901295d746a8670ce0bdb7e597825539e731e8b3a5186a86e81b48b",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "catalogue/infrastructure/schema_relations.py",
+    "import_bindings_sha256": "08f634fbe550d01efe2126d357e4f83576787d341139cff374abe3bce028bead"
+  },
+  "schema:schema_compat.py:_qualified": {
+    "sha256": "36f38b8b7901295d746a8670ce0bdb7e597825539e731e8b3a5186a86e81b48b",
+    "reason": "Canonical KSB definitions/component ownership and exact standard IDs; native schema reads; lifecycle timestamp availability.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db"
+  },
+  "schema-export:schema_compat.py:_internal": {
+    "sha256": "10d6dc623aae06c213b664cda20bb205ef2c7079c99a1b2342827f71424d9bf4",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "schema_compat.py",
+    "import_bindings_sha256": "4ac62bff967df0bd8fe561c0093580b977315c9cc796fd3088c37ad5426e9da5"
+  },
+  "schema:schema_compat.py:_internal": {
+    "sha256": "98ce61764415fa84c8435e228470c9de74af34e21f5056773e3a94e64979b0bf",
+    "reason": "Canonical KSB definitions/component ownership and exact standard IDs; native schema reads; lifecycle timestamp availability.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db"
+  },
+  "schema-export:schema_compat.py:uses_status_lifecycle": {
+    "sha256": "5fdfd9813311685e2888506501799eb489a15c7262dd2fc003e690169201fbdf",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "catalogue/infrastructure/schema_contracts.py",
+    "import_bindings_sha256": "46a7aaf54731b0fe9e17253751f9f4c120687801b180f32eb3bc320b1a366ffb"
+  },
+  "schema-export:schema_compat.py:is_normalised": {
+    "sha256": "a073d9391ee3811ace487e92ba1f75e4904b21c134317daa04e3fad6e758fd7e",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "catalogue/infrastructure/schema_contracts.py",
+    "import_bindings_sha256": "46a7aaf54731b0fe9e17253751f9f4c120687801b180f32eb3bc320b1a366ffb"
+  },
+  "schema:schema_compat.py:is_normalised": {
+    "sha256": "a073d9391ee3811ace487e92ba1f75e4904b21c134317daa04e3fad6e758fd7e",
+    "reason": "Canonical KSB definitions/component ownership and exact standard IDs; native schema reads; lifecycle timestamp availability.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db"
+  },
+  "schema-export:schema_compat.py:inactive_condition": {
+    "sha256": "8cd9bc7852c293dd593b6d3d0847fc208e982c1bb1412e454b054a468a83f6b6",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "catalogue/infrastructure/schema_contracts.py",
+    "import_bindings_sha256": "46a7aaf54731b0fe9e17253751f9f4c120687801b180f32eb3bc320b1a366ffb"
+  },
+  "schema-export:schema_compat.py:active_condition": {
+    "sha256": "8ba4ce2ab4d1acee0b9a4b44c0dda248b10e1330a954013256440846c4529402",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "catalogue/infrastructure/schema_contracts.py",
+    "import_bindings_sha256": "46a7aaf54731b0fe9e17253751f9f4c120687801b180f32eb3bc320b1a366ffb"
+  },
+  "schema-export:schema_compat.py:status_is_inactive": {
+    "sha256": "ec5ff781459a7de5448bc7682a418e55283aaca2dd787a1f2a9bafdbabc0772d",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "catalogue/infrastructure/schema_contracts.py",
+    "import_bindings_sha256": "46a7aaf54731b0fe9e17253751f9f4c120687801b180f32eb3bc320b1a366ffb"
+  },
+  "schema-export:schema_compat.py:_lifecycle_select": {
+    "sha256": "224dd07295e2d5cfb6d2353e4d12c25ca1a2eca0be3c8777c5e53938fbb86de2",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "catalogue/infrastructure/schema_contracts.py",
+    "import_bindings_sha256": "46a7aaf54731b0fe9e17253751f9f4c120687801b180f32eb3bc320b1a366ffb"
+  },
+  "schema:schema_compat.py:_lifecycle_select": {
+    "sha256": "224dd07295e2d5cfb6d2353e4d12c25ca1a2eca0be3c8777c5e53938fbb86de2",
+    "reason": "Canonical KSB definitions/component ownership and exact standard IDs; native schema reads; lifecycle timestamp availability.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db"
+  },
+  "schema-export:schema_compat.py:_linked_free_week_shape": {
+    "sha256": "8b3cce29069cebbbb0788f4198fdeab46756a28b01eceed7389bc57ba3bf6b8d",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "catalogue/infrastructure/schema_contracts.py",
+    "import_bindings_sha256": "46a7aaf54731b0fe9e17253751f9f4c120687801b180f32eb3bc320b1a366ffb"
+  },
+  "schema-export:schema_compat.py:columns_of": {
+    "sha256": "ad28710bb818c5ac51fc7084771a407d55ef1ee15bf98d7307ae8b005b6fb8c2",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "schema_compat.py",
+    "import_bindings_sha256": "4ac62bff967df0bd8fe561c0093580b977315c9cc796fd3088c37ad5426e9da5"
+  },
+  "schema-export:schema_compat.py:read_relation": {
+    "sha256": "0edc97e826c478169958d06e0e0f709fa0e8ae4312cf68813bf385754f54a206",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "schema_compat.py",
+    "import_bindings_sha256": "4ac62bff967df0bd8fe561c0093580b977315c9cc796fd3088c37ad5426e9da5"
+  },
+  "schema:schema_compat.py:read_relation": {
+    "sha256": "347e428cbe7755abaa5aee34a25a35c5b4d4319d50791ba9e3de0e5cdca3a018",
+    "reason": "Canonical KSB definitions/component ownership and exact standard IDs; native schema reads; lifecycle timestamp availability.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db"
+  },
+  "schema-export:schema_compat.py:_lifecycle_fields": {
+    "sha256": "978603eaed40cbf49ae3f85b1253494cb9b1ae34bee6aab5c7ee7915bd5aa287",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "catalogue/infrastructure/schema_contracts.py",
+    "import_bindings_sha256": "46a7aaf54731b0fe9e17253751f9f4c120687801b180f32eb3bc320b1a366ffb"
+  },
+  "schema-export:schema_compat.py:_wanted": {
+    "sha256": "f90ac142ae614f0ff15b645f815226720cfd688c3b0511593d81d18afc902b24",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "catalogue/infrastructure/schema_contracts.py",
+    "import_bindings_sha256": "46a7aaf54731b0fe9e17253751f9f4c120687801b180f32eb3bc320b1a366ffb"
+  },
+  "schema-export:schema_compat.py:project_rows": {
+    "sha256": "29d0d84fc8e2251dd6adcc61f18b2e61732b513187cf324fe3d4f8c12c25177a",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "schema_compat.py",
+    "import_bindings_sha256": "4ac62bff967df0bd8fe561c0093580b977315c9cc796fd3088c37ad5426e9da5"
+  },
+  "schema-export:schema_compat.py:standard_ksb_texts": {
+    "sha256": "59696932b3654606e14b62e12b46703052afb7fca960d28e690fceaa374d049b",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "schema_compat.py",
+    "import_bindings_sha256": "4ac62bff967df0bd8fe561c0093580b977315c9cc796fd3088c37ad5426e9da5"
+  },
+  "schema:schema_compat.py:standard_ksb_texts": {
+    "sha256": "c067f269164c0debdd03613464c88b91ecf541f3c1c6c8c6ecb6ddce8422633a",
+    "reason": "Canonical KSB definitions/component ownership and exact standard IDs; native schema reads; lifecycle timestamp availability.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db"
+  },
+  "schema-export:schema_compat.py:_project_ksb_mappings": {
+    "sha256": "5301a28d132cc6469b3f45a1f68681c16224e60120308bb898e38ec63b1ea657",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "schema_compat.py",
+    "import_bindings_sha256": "4ac62bff967df0bd8fe561c0093580b977315c9cc796fd3088c37ad5426e9da5"
+  },
+  "schema:schema_compat.py:_project_ksb_mappings": {
+    "sha256": "4cbdd9ba719fe3735fc520e59ead5417154c2c4209c4ab383dddf152c313649a",
+    "reason": "Canonical KSB definitions/component ownership and exact standard IDs; native schema reads; lifecycle timestamp availability.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db"
+  },
+  "schema-export:schema_compat.py:component_mapping_items": {
+    "sha256": "dc084249a1220c33bed49d371001a8a5671e1ceeff146d2b628962d95ed8e8a0",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "schema_compat.py",
+    "import_bindings_sha256": "4ac62bff967df0bd8fe561c0093580b977315c9cc796fd3088c37ad5426e9da5"
+  },
+  "schema:schema_compat.py:component_mapping_items": {
+    "sha256": "a3e69805a497719fdda66b55f8b51e2eba4c86625697e588b976efc5def96fbd",
+    "reason": "Canonical KSB definitions/component ownership and exact standard IDs; native schema reads; lifecycle timestamp availability.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db"
+  },
+  "schema-export:schema_compat.py:_project_components": {
+    "sha256": "bc654dd3ceb967abbef237b6be5d4a8ec7151a4efd46a48ab2ce2d4609f828fe",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "schema_compat.py",
+    "import_bindings_sha256": "4ac62bff967df0bd8fe561c0093580b977315c9cc796fd3088c37ad5426e9da5"
+  },
+  "schema-export:ksb_mapping_placement.py:where": {
+    "sha256": "85763edbcc2ca75d81fe985581d45ec07d5d4b7a26030ab53d1d1d9cdd3e9ab5",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "catalogue/infrastructure/ksb_read_store.py",
+    "import_bindings_sha256": "85b7ed0969d1ed1ddcf5b8888b96de67fc33569dd93f341e8d58544642ad83a8"
+  },
+  "schema-export:ksb_mapping_placement.py:relation": {
+    "sha256": "35cbe8dbab804a13b0d7d0a8485f305df46edd1bb3124dfb7010ea732a923fed",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "catalogue/infrastructure/ksb_read_store.py",
+    "import_bindings_sha256": "85b7ed0969d1ed1ddcf5b8888b96de67fc33569dd93f341e8d58544642ad83a8"
+  },
+  "schema:ksb_mapping_placement.py:relation": {
+    "sha256": "03e1293abf1cff17d3bfca4c0abb5dfc9e704c4ea82016359a9ecbc8f3d2efd9",
+    "reason": "Canonical KSB definitions/component ownership and exact standard IDs; native schema reads; lifecycle timestamp availability.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db"
+  },
+  "schema-export:ksb_mapping_placement.py:standard_ksb_texts": {
+    "sha256": "a046e749e8f24c987a7f75f96d9a7a985594e72c48ae49b58f8300753ed29fe9",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "catalogue/infrastructure/ksb_read_store.py",
+    "import_bindings_sha256": "85b7ed0969d1ed1ddcf5b8888b96de67fc33569dd93f341e8d58544642ad83a8"
+  },
+  "schema:ksb_mapping_placement.py:standard_ksb_texts": {
+    "sha256": "5a52f8681fa7f3d81e9b58f2ef856a23c3dfcbdc9fe8a4a07fc294267fd0844f",
+    "reason": "Canonical KSB definitions/component ownership and exact standard IDs; native schema reads; lifecycle timestamp availability.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db"
+  },
+  "schema-export:ksb_mapping_placement.py:component_items": {
+    "sha256": "c160113fe3234e73c73718785b8ebcc11c2c1724411b8218bd48e50dc1d97f32",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "catalogue/infrastructure/ksb_read_store.py",
+    "import_bindings_sha256": "85b7ed0969d1ed1ddcf5b8888b96de67fc33569dd93f341e8d58544642ad83a8"
+  },
+  "schema:ksb_mapping_placement.py:component_items": {
+    "sha256": "76aced95de1cf74d7b152213a893921171923ca0aa9b9b475d70240257925982",
+    "reason": "Canonical KSB definitions/component ownership and exact standard IDs; native schema reads; lifecycle timestamp availability.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db"
+  },
+  "schema-export:views.py:column_names": {
+    "sha256": "1f10cb0e8a3d057cb90e6faf1dec6e4d8669eeae858445b0bab0d57aa055020d",
+    "reason": "Explicit read-owner binding/defaults; native schema and optional live placement reads.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db",
+    "owner": "catalogue/infrastructure/database_reads.py",
+    "import_bindings_sha256": "0a564d7cc8479c2e8fe7547fe9c08937e0cd1e7c627a48f871c4515e2a7610b6"
+  },
+  "schema:views.py:column_names": {
+    "sha256": "76da901389cad1b87a75b2e2d720cfb45ac05a60416c6b0d7b1df42c4f8de56c",
+    "reason": "Canonical KSB definitions/component ownership and exact standard IDs; native schema reads; lifecycle timestamp availability.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db"
+  },
+  "writer:ksb_mapping_placement.py:read_source": {
+    "sha256": "3be5758daecf9451724365aceb397709b6f7c3a47d3fd98048e8553ea6d6c6e0",
+    "reason": "Read owner relocation; exact-version standard resolution and cross-component mapping ID protection.",
+    "coverage": "test_canonical_merge_no_db; test_ksb_mapping_writes_no_db; test_reconciled_behavior_no_db"
+  },
+  "writer:ksb_mapping_placement.py:read_columns": {
+    "sha256": "b948e35500a60dd2b1e3d251047a88ae2a8823548b6ff674d6d56197f6cc4321",
+    "reason": "Read owner relocation; exact-version standard resolution and cross-component mapping ID protection.",
+    "coverage": "test_canonical_merge_no_db; test_ksb_mapping_writes_no_db; test_reconciled_behavior_no_db"
+  },
+  "writer:ksb_mapping_placement.py:can_select": {
+    "sha256": "581b9d1fd0a2286ce047de3a79df779d9447d120cbb2e07831995e1eaec8d604",
+    "reason": "Read owner relocation; exact-version standard resolution and cross-component mapping ID protection.",
+    "coverage": "test_canonical_merge_no_db; test_ksb_mapping_writes_no_db; test_reconciled_behavior_no_db"
+  },
+  "writer:ksb_mapping_placement.py:_table": {
+    "sha256": "6b45ca78c4396e4ee546c544c60982db96d4af08b2ef3e902cb502b33c7e9a06",
+    "reason": "Read owner relocation; exact-version standard resolution and cross-component mapping ID protection.",
+    "coverage": "test_canonical_merge_no_db; test_ksb_mapping_writes_no_db; test_reconciled_behavior_no_db"
+  },
+  "writer:ksb_mapping_placement.py:standard_ksb_id_for": {
+    "sha256": "49f2f9b9cb6e9c445f0e8154431e9e20b6a898e90b471628d07cb518f5a3e112",
+    "reason": "Read owner relocation; exact-version standard resolution and cross-component mapping ID protection.",
+    "coverage": "test_canonical_merge_no_db; test_ksb_mapping_writes_no_db; test_reconciled_behavior_no_db"
+  },
+  "writer:ksb_mapping_placement.py:reuse_mapping_rows": {
+    "sha256": "90dec4c92a262e84a66d1752a4bd4c1ee1510b260513d77d4f3560c0e1981c55",
+    "reason": "Read owner relocation; exact-version standard resolution and cross-component mapping ID protection.",
+    "coverage": "test_canonical_merge_no_db; test_ksb_mapping_writes_no_db; test_reconciled_behavior_no_db"
+  },
+  "constant:DERIVED_COLUMNS": {
+    "sha256": "dcaca44d3bfeb3a69e1c5e57b3437858001753106622ab8ee3331ddbf88366fe",
+    "reason": "FK-derived labels and canonical KSB compatibility IDs, not copied columns.",
+    "coverage": "test_schema_compat_no_db; test_canonical_merge_no_db; test_ksb_mapping_placement_no_db; test_ksb_description_deferred_no_db; test_reconciled_behavior_no_db"
+  }
+}

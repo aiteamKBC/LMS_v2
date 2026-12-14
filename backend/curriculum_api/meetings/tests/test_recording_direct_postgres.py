@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from django.db import connection, connections
 
 from ...bunny_stream import MissingProgrammeCollection, VideoImportError
-from ...models import CurriculumVideoImport
+from ...models import CurriculumVideoImport, CurriculumVideoSource
 from ... import recording_direct_fetch as direct
 from ... import video_imports
 from coach_api import recordings_bunny as coaches
@@ -22,10 +22,12 @@ class DirectRecordingLockTests(unittest.TestCase):
             raise RuntimeError('A separately verified disposable coaching database is required.')
         with connection.schema_editor() as editor:
             editor.create_model(CurriculumVideoImport)
+            editor.create_model(CurriculumVideoSource)
 
     @classmethod
     def tearDownClass(cls):
         with connection.schema_editor() as editor:
+            editor.delete_model(CurriculumVideoSource)
             editor.delete_model(CurriculumVideoImport)
 
     def setUp(self):

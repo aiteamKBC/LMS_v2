@@ -199,6 +199,7 @@ class CalendarRescheduleAvailabilityTests(SimpleTestCase):
                     database.cursor.return_value.__enter__.return_value.fetchall.return_value = [('microsoft',)]
                     stack.enter_context(patch.object(calendar_connections, '_db', return_value=database))
                     stack.enter_context(patch.object(calendar_connections, '_row', return_value={}))
+                    stack.enter_context(patch.object(views, 'england_non_delivery_reason', return_value=None))
                     busy = [{'start': '2099-11-23T10:00:00Z', 'end': '2099-11-23T11:00:00Z'}]
                     if another_meeting:
                         busy.append({'start': '2099-11-23T10:45:00Z', 'end': '2099-11-23T11:15:00Z'})
@@ -212,9 +213,20 @@ class CalendarRescheduleAvailabilityTests(SimpleTestCase):
                     }.items():
                         stack.enter_context(patch.object(views, name, return_value=value))
                     reserve = stack.enter_context(patch.object(views, 'persist_calendar_sync_reservation', return_value=record))
-                    graph = stack.enter_context(patch.object(views, 'microsoft_graph_request', return_value={
-                        'id': record.graph_event_id, 'onlineMeeting': {'joinUrl': record.meeting_link},
-                    }))
+                    stack.enter_context(patch.object(CoachCalendarEvent.objects, 'filter'))
+                    def graph_response(method, path, **kwargs):
+                        if path.endswith('/calendar/getSchedule'):
+                            return {'value': [{'scheduleId': record.owner_email,
+                                'availabilityView': '0' * 40 + '2' * (5 if another_meeting else 4) + '0' * (51 if another_meeting else 52),
+                                'workingHours': {'timeZone': {'name': 'UTC'}, 'startTime': '09:00:00',
+                                    'endTime': '17:00:00', 'daysOfWeek': ['monday']}}]}
+                        if '/calendarView?' in path:
+                            return {'value': [{'id': 'original-event' if i == 0 else 'other-event',
+                                'start': {'dateTime': row['start'], 'timeZone': 'UTC'},
+                                'end': {'dateTime': row['end'], 'timeZone': 'UTC'}} for i, row in enumerate(busy)]}
+                        self.assertEqual(method, 'PATCH')
+                        return {'id': record.graph_event_id, 'onlineMeeting': {'joinUrl': record.meeting_link}}
+                    graph = stack.enter_context(patch.object(views, 'microsoft_graph_request', side_effect=graph_response))
                     def synchronize(_pk, event):
                         warning = views.sync_calendar_event_to_graph(record, event)
                         return record, warning, True
@@ -228,11 +240,12 @@ class CalendarRescheduleAvailabilityTests(SimpleTestCase):
                         self.assertEqual(response.status_code, 409)
                         self.assertEqual(record.scheduled_time, time(10))
                         reserve.assert_not_called()
-                        graph.assert_not_called()
+                        self.assertFalse(any(call.args[0] == 'PATCH' for call in graph.call_args_list))
                     else:
                         self.assertEqual(response.status_code, 200, response.content)
-                        graph.assert_called_once()
-                        self.assertEqual(graph.call_args.args, ('PATCH', 'users/coach%40example.invalid/events/original-event'))
-                        self.assertEqual(graph.call_args.kwargs['payload']['start']['dateTime'], '2099-11-23T10:30:00')
+                        writes = [call for call in graph.call_args_list if call.args[0] == 'PATCH']
+                        self.assertEqual(len(writes), 1)
+                        self.assertEqual(writes[0].args, ('PATCH', 'users/coach%40example.invalid/events/original-event'))
+                        self.assertEqual(writes[0].kwargs['payload']['start']['dateTime'], '2099-11-23T10:30:00')
                         self.assertEqual(record.graph_event_id, 'original-event')
                         self.assertEqual(record.meeting_link, 'https://example.invalid/original')

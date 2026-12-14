@@ -20,7 +20,10 @@ class RecordingTransportTests(SimpleTestCase):
             self.loop.run_until_complete(self.loop.shutdown_default_executor())
             self.loop.close()
         self.addCleanup(close_loop)
-        self.enterContext(patch('socket.socket', side_effect=AssertionError('Live network forbidden')))
+        # Preserve socket's type for Windows asyncio's isinstance checks while
+        # preventing any application connection through the existing sockets.
+        self.enterContext(patch('socket.socket.connect', side_effect=AssertionError('Live network forbidden')))
+        self.enterContext(patch('socket.socket.connect_ex', side_effect=AssertionError('Live network forbidden')))
         self.enterContext(patch('coach_api.views.get_graph_settings', return_value={'base_url': 'https://graph.microsoft.com/v1.0'}))
         self.enterContext(patch('coach_api.views.microsoft_graph_token', return_value='synthetic-token'))
         self.open = self.enterContext(patch.object(transport, 'build_opener')).return_value.open

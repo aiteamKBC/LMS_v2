@@ -6,12 +6,15 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import quote
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from django.conf import settings
-settings.configure(KBC_LMS_SCHEMA_URL='https://source.example/wp-json/kbc-lms/v1/schema', KBC_LMS_API_KEY='')
+if not settings.configured:
+    settings.configure()
+from django.test import override_settings
 from learner_api.subject_content import build_material, original_is_pdf, _cache
 
 
 class PdfFallbackTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(override_settings(KBC_LMS_SCHEMA_URL='https://source.example/wp-json/kbc-lms/v1/schema', KBC_LMS_API_KEY=''))
         _cache.clear()
         self.url = 'https://source.example/wp-json/kbc-lms/v1/material/10/view?attachment_id=9&token=synthetic'
         self.stored = {'title': 'Lecture PPT', '_source': {'activity_id': 10},

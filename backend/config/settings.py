@@ -183,6 +183,8 @@ def database_from_url(database_url):
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get("DJANGO_DEBUG", "true").lower() == "true"
+DEFAULT_EXCEPTION_REPORTER_FILTER = 'config.safe_diagnostics.CredentialSafeExceptionReporterFilter'
+DEFAULT_EXCEPTION_REPORTER = 'config.safe_diagnostics.CredentialSafeExceptionReporter'
 USE_SQLITE_FOR_TESTS = os.environ.get("DJANGO_USE_SQLITE", "false").lower() == "true"
 USE_DISPOSABLE_POSTGRES_TEST = (
     "test" in sys.argv

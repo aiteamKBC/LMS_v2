@@ -1,0 +1,159 @@
+--- a/backend/coach_api/models.py
++++ b/backend/coach_api/models.py
+@@ -1,5 +1,6 @@
+ from django.conf import settings
+ from django.db import models
++from .reconciliation_db03.existing_index import ExistingPostgresIndex
+ from config.legacy_identity import legacy_field_alias
+ from .calendar_identity import CalendarIdentityField, CalendarManager, ALIASES
+ from .domain_identity import CoachOwned, IdentityText, EnrolmentIdentity
+@@ -191,7 +192,7 @@
+     """Immutable context of a coach-rescheduled, unoccupied Review meeting."""
+ 
+     calendar_event_id = models.BigIntegerField(db_index=True)
+-    learner_profile_id = models.IntegerField(db_column='learner_id')
++    learner_profile_id = models.BigIntegerField(db_column='learner_id')
+     learner_id = legacy_field_alias("learner_profile_id")
+     event_key = models.CharField(max_length=255)
+     graph_event_id = models.CharField(max_length=255)
+@@ -280,7 +281,7 @@
+     ]
+ 
+     event_key = models.CharField(max_length=255)
+-    learner_profile_id = models.IntegerField(db_index=True, db_column='learner_id')
++    learner_profile_id = models.BigIntegerField(db_index=True, db_column='learner_id')
+     learner_id = legacy_field_alias("learner_profile_id")
+     source_review_id = models.BigIntegerField(null=True, blank=True, db_index=True)
+     migrated_template = models.ForeignKey(
+@@ -313,11 +314,7 @@
+         constraints = [
+             models.UniqueConstraint(
+                 fields=["owner_coach", "event_key"],
+-                name="coach_imported_review_owner_event_unique",
+-            ),
+-            models.UniqueConstraint(
+-                models.F("owner_coach"), models.F("event_key"),
+-                name="coach_imported_review_owner_event_ci_unique",
++                name="imported_review_coach_event_uniq",
+             ),
+             models.UniqueConstraint(
+                 fields=["source_review_id"], condition=models.Q(source_review_id__isnull=False),
+@@ -344,7 +341,7 @@
+     STATE_CANCELLED = "cancelled"
+ 
+     source_review_id = models.BigIntegerField()
+-    learner_profile_id = models.IntegerField(db_column='learner_id')
++    learner_profile_id = models.BigIntegerField(db_column='learner_id')
+     learner_id = legacy_field_alias("learner_profile_id")
+     review_event_key = models.CharField(max_length=255)
+     calendar_event_id = models.BigIntegerField()
+@@ -431,7 +428,7 @@
+         db_column="signer_account_link_id",
+         null=True,
+         blank=True,
+-        on_delete=models.PROTECT,
++        on_delete=models.SET_NULL,
+         related_name="+",
+         db_index=False,
+     )
+@@ -444,7 +441,14 @@
+ 
+     class Meta:
+         db_table = _table_name('coach_test_migrated_review_signatures', 'Coach"."coach_migrated_review_signature')
+-        constraints = [models.UniqueConstraint(fields=["overlay", "role"], name="coach_migrated_signature_role_unique")]
++        constraints = [
++            models.UniqueConstraint(fields=["overlay", "role"], name="coach_migrated_signature_role_unique"),
++            models.CheckConstraint(
++                condition=models.Q(signer_account_link__isnull=True)
++                | models.Q(signer_account_link=models.F("signer_account_id")),
++                name="coach_signature_account_snapshot_ck",
++            ),
++        ]
+ 
+ 
+ class MigratedReviewDocument(models.Model):
+@@ -486,7 +490,7 @@
+ class CoachCalendarSequence(models.Model):
+     """Cross-process sequence allocator for a learner/session-type scope."""
+ 
+-    learner_profile_id = models.IntegerField(db_column='learner_id')
++    learner_profile_id = models.BigIntegerField(db_column='learner_id')
+     learner_id = legacy_field_alias("learner_profile_id")
+     event_type = models.CharField(max_length=32)
+     last_sequence = models.PositiveIntegerField(default=0)
+@@ -552,8 +556,8 @@
+         db_table = _table_name('coach_test_absence_reports', 'Coach"."coach_absence_report')
+         ordering = ["-session_date", "learner_name"]
+         indexes = [
+-            models.Index(fields=["owner_coach", "status", "-session_date"], name="coach_abs_owner_status_idx"),
+-            models.Index(fields=["learner_profile_id", "-session_date"], name="coach_abs_learner_date_idx"),
++            ExistingPostgresIndex(fields=["owner_coach", "status", "-session_date"], name="coach_absence_report_coach_idx"),
++            ExistingPostgresIndex(fields=["learner_profile_id", "-session_date"], name="coach_absence_canonical_learner_idx"),
+         ]
+         constraints = [
+             models.CheckConstraint(
+@@ -578,7 +582,7 @@
+     STATUS_ABSENT = "absent"
+     STATUS_CHOICES = [(STATUS_PRESENT, "Present"), (STATUS_ABSENT, "Absent")]
+ 
+-    learner_profile_id = models.IntegerField(db_index=True, db_column='learner_id')
++    learner_profile_id = models.BigIntegerField(db_index=True, db_column='learner_id')
+     learner_id = legacy_field_alias("learner_profile_id")
+     # Compatibility relation names join through the canonical learner_id column.
+     # The enrolment namespace is derived from that profile's explicit bridge.
+@@ -607,7 +611,7 @@
+         db_table = _table_name("coach_test_manual_attendance", 'Coach"."coach_manual_attendance')
+         ordering = ["-session_date", "-id"]
+         indexes = [
+-            models.Index(fields=["owner_coach", "learner_profile_id", "-session_date"], name="coach_manual_att_owner_idx"),
++            models.Index(fields=["owner_coach", "learner_profile_id", "-session_date"], name="coach_manual_coach_learner_idx"),
+         ]
+         constraints = [
+             models.CheckConstraint(
+@@ -625,7 +629,7 @@
+     both the learner and coach registers.
+     """
+ 
+-    learner_profile_id = models.IntegerField(db_index=True, db_column='learner_id')
++    learner_profile_id = models.BigIntegerField(db_index=True, db_column='learner_id')
+     learner_id = legacy_field_alias("learner_profile_id")
+     # Compatibility relation name for the canonical learner_id column.
+     learner_profile_link = models.ForeignObject(
+@@ -662,7 +666,7 @@
+     """Audited, reversible identity correction; original Teams evidence is immutable."""
+ 
+     calendar_event_id = models.BigIntegerField(db_index=True)
+-    learner_profile_id = models.IntegerField(db_column='learner_id')
++    learner_profile_id = models.BigIntegerField(db_column='learner_id')
+     learner_id = legacy_field_alias("learner_profile_id")
+     target_role = models.CharField(max_length=16, default='learner')
+     target_key = models.CharField(max_length=64, default='learner')
+@@ -708,13 +712,10 @@
+             "coach_test_calendar_color_preferences",
+             'Coach"."coach_calendar_color_preference',
+         )
+-        indexes = [
+-            models.Index(fields=["owner_coach", "scope"], name="coach_color_owner_scope_idx"),
+-        ]
+         constraints = [
+             models.UniqueConstraint(
+                 fields=["owner_coach", "scope", "scope_key"],
+-                name="coach_color_pref_owner_scope_key_uniq",
++                name="coach_color_pref_coach_scope_key_uniq",
+             ),
+             models.CheckConstraint(
+                 # Literal values, not the SCOPE_* class attributes: see the
+@@ -840,6 +841,7 @@
+     error_code = models.CharField(max_length=64, blank=True)
+ 
+     class Meta:
++        managed = False  # Existing optional storage only; provisioning is deferred.
+         db_table = _table_name('coach_test_unmatched_notice', 'Coach"."unmatched_attendance_notice')
+         constraints = [models.UniqueConstraint(fields=['occurrence_id', 'coach_email'], name='coach_unmatched_notice_once')]
+         indexes = [models.Index(fields=['state', 'created_at'], name='coach_unmatched_pending')]
+@@ -851,4 +853,5 @@
+     starts_at = models.DateTimeField()
+ 
+     class Meta:
++        managed = False  # Existing optional storage only; provisioning is deferred.
+         db_table = _table_name('coach_test_unmatched_settings', 'Coach"."unmatched_attendance_settings')

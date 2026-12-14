@@ -9,7 +9,8 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from django.conf import settings
-settings.configure()
+if not settings.configured:
+    settings.configure()
 from learner_api.subject_content import build_material, as_list, public_quiz, grade_quiz, ContentUnavailable
 from learner_api.source_material_content import hydrate_material
 

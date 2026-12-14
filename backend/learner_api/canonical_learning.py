@@ -183,6 +183,71 @@ def entries(learner_id):
     return entries_for(owner)
 
 
+def overall_facts_for(owner, *, database='enrolment'):
+    """One owner-scoped statement/snapshot, using only the existing ledger.
+
+    Separate from the monthly/current-save projections: neither lazy writes nor
+    derived attempt/attendance awards belong in this persisted-hours report.
+    Aggregate child relations before joining so sources cannot multiply hours.
+    Revisions remain the audit authority; they are not another hours population.
+    """
+    from django.db import connections
+
+    owner_id = owner['id']
+    if type(owner_id) is not int or owner_id <= 0:
+        raise ValueError('Canonical owner required')
+    with connections[database].cursor() as cursor:
+        cursor.execute('''WITH progress AS (
+            SELECT id,learner_id,accepted,actual_seconds,reporting_month,
+                free_course_ref,free_component_ref,canonical_activity_key,
+                source_system,source_activity_id,
+                CASE WHEN jsonb_typeof(source_payload)='object'
+                    THEN jsonb_build_object('original_source_ref',source_payload->'original_source_ref')
+                    ELSE source_payload END AS source_payload
+            FROM "Learner".learner_progress_entries WHERE learner_id=%s AND deleted_at IS NULL
+        ), sources AS (
+            SELECT s.canonical_progress_id,jsonb_agg(jsonb_build_object(
+                'learner_id',s.learner_id,'source_system',s.source_system,
+                'source_activity_id',s.source_activity_id,
+                'source_payload',CASE WHEN jsonb_typeof(s.source_payload)='object'
+                    THEN jsonb_build_object('original_source_ref',s.source_payload->'original_source_ref')
+                    ELSE s.source_payload END) ORDER BY s.id) facts
+            FROM "Learner".learner_activity_sources s JOIN progress p ON p.id=s.canonical_progress_id
+            WHERE s.deleted_at IS NULL GROUP BY s.canonical_progress_id
+        ), segments AS (
+            SELECT s.progress_id,jsonb_agg(jsonb_build_object(
+                'progress_id',s.progress_id,'learner_id',s.learner_id,'segment_order',s.segment_order,
+                'actual_seconds',s.actual_seconds,'reporting_month',s.reporting_month) ORDER BY s.segment_order,s.id) facts
+            FROM "Learner".learner_activity_reporting_segments s JOIN progress p ON p.id=s.progress_id
+            GROUP BY s.progress_id
+        ), history AS (
+            SELECT l.progress_id,jsonb_agg(jsonb_build_object('source_system',h.source_system,
+                'source_activity_id',h.source_activity_id,'learner_id',s.learner_id,
+                'canonical_progress_id',s.canonical_progress_id) ORDER BY h.id,l.source_row_id) facts
+            FROM "Learner".learner_progress_historical_components l
+            JOIN progress p ON p.id=l.progress_id
+            JOIN curriculum.historical_components h ON h.id=l.historical_component_ref
+            JOIN "Learner".learner_activity_sources s ON s.id=l.source_row_id
+            GROUP BY l.progress_id
+        ) SELECT coalesce((SELECT jsonb_agg(to_jsonb(p)||jsonb_build_object(
+                'sources',coalesce(s.facts,'[]'::jsonb),
+                'segments',coalesce(a.facts,'[]'::jsonb),
+                'historical_components',coalesce(h.facts,'[]'::jsonb)) ORDER BY p.id)
+            FROM progress p LEFT JOIN sources s ON s.canonical_progress_id=p.id
+            LEFT JOIN segments a ON a.progress_id=p.id LEFT JOIN history h ON h.progress_id=p.id),'[]'::jsonb),
+            (SELECT count(*) FROM "Learner".learner_activity_sources s
+                WHERE s.learner_id=%s AND s.deleted_at IS NULL AND s.accepted
+                AND NOT EXISTS(SELECT 1 FROM progress p WHERE p.id=s.canonical_progress_id)),
+            (SELECT count(*) FROM "Learner".learner_free_course_progress f
+                WHERE f.learner_id=%s AND f.deleted_at IS NULL AND f.status='active' AND f.is_completed
+                AND NOT EXISTS(SELECT 1 FROM progress p
+                    WHERE p.free_course_ref=f.free_course_ref AND p.free_component_ref=f.component_ref))
+        ''', [owner_id, owner_id, owner_id])
+        records, sources, completions = cursor.fetchone()
+    return decoded(records, []), {'unrepresented_sources': int(sources),
+                                  'unrepresented_completions': int(completions)}
+
+
 def _entry_facts_bulk(owners, *, overview_only=False, entry_ids=None, lineage_only=False, dashboard_metadata=False, training_summary=False, monthly_summary=False, catalogue_summary=False, hours_only=False):
     """``lineage_only`` keeps every progress column but replaces an object
     ``source_payload`` (raw evidence) with just its ``original_source_ref``,

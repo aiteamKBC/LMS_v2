@@ -29,8 +29,12 @@ from zoneinfo import ZoneInfo
 
 from curriculum_api.meetings.tests.test_occurrence_deletion_no_db import FakeGraph, at, instance, load, row, target
 from curriculum_api.meetings.tests.test_calendar_state_no_db import CalendarFixture, package
-import test_calendar_actions_no_db as actions_tests
-import test_calendar_checks_no_db as checks_tests
+if __package__:
+    from . import test_calendar_actions_no_db as actions_tests
+    from . import test_calendar_checks_no_db as checks_tests
+else:
+    import test_calendar_actions_no_db as actions_tests
+    import test_calendar_checks_no_db as checks_tests
 from curriculum_api.teams_cancellation_checks import CalendarStateError, cancellation_plan
 
 ROOT = Path(__file__).resolve().parents[2]

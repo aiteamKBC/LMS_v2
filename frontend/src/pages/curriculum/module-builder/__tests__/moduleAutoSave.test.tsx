@@ -1,5 +1,4 @@
 import { authoredWeekPoints } from '@/api/webWeekPoints';
-import { authoredStudioWeekPoints } from '@/api/studioWeekPoints';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -14,10 +13,7 @@ import { coachFetch } from '@/lib/coachFetch';
 import type { TeamsMeetingModal } from '../TeamsMeetingModal';
 
 vi.mock('@/api/webWeekPoints', () => ({ authoredWeekPoints: vi.fn() }));
-vi.mock('@/api/studioWeekPoints', () => {
-  const request = vi.fn();
-  return { authoredStudioWeekPoints: request, studioPointDraftOptions: { request, namespace: 'studio-week-points', event: 'studio-points-updated', label: 'Studio Points' } };
-});
+
 
 const collaborationTest = vi.hoisted(() => ({ enabled: false, claim: vi.fn(async () => true) }));
 vi.mock('@/lib/coachFetch', () => ({ coachFetch: vi.fn(async () => new Response(
@@ -282,11 +278,6 @@ async function openWorkspaceSaving() {
 describe('Module Builder auto-save', { timeout: 25000 }, () => {
   beforeEach(() => {
     sessionStorage.clear();
-    vi.mocked(authoredStudioWeekPoints).mockReset();
-    vi.mocked(authoredStudioWeekPoints).mockImplementation(async (moduleId, weekId, saved) => ({
-      moduleId, weekId, editorId: 'synthetic-editor', csrfToken: 'synthetic-token', revision: saved ? saved.revision + 1 : 0,
-      points: saved?.points || [], activities: [{ id: 'COMPONENT-1', title: 'First reading', type: 'reading' }],
-    }));
     vi.mocked(authoredWeekPoints).mockReset();
     vi.mocked(authoredWeekPoints).mockImplementation(async (moduleId, weekId, saved) => ({
       moduleId, weekId, editorId: 'synthetic-editor', csrfToken: 'synthetic-token', revision: saved ? saved.revision + 1 : 0,
@@ -312,17 +303,17 @@ describe('Module Builder auto-save', { timeout: 25000 }, () => {
     });
   });
 
-  it('saves Studio presentation without invoking structure propagation or shared Points writes', async () => {
+  it('saves shared Points once through the existing module save flow', async () => {
     await openWorkspace();
-    const studio = within(await screen.findByRole('region', { name: 'Studio Points' }));
-    fireEvent.click(await studio.findByRole('button', { name: 'Add Point' }));
+    const studio = within(await screen.findByRole('region', { name: 'Week Points' }));
+    expect(screen.queryByRole('region', { name: 'Studio Points' })).toBeNull();
     fireEvent.change(studio.getByLabelText('Point 1 name'), { target: { value: 'Studio topic' } });
-    fireEvent.click(studio.getByRole('checkbox', { name: 'First reading' }));
+    fireEvent.click(studio.getByRole('checkbox', { name: 'First component' }));
     fireEvent.click(screen.getByTestId('module-builder-save'));
-    await waitFor(() => expect(vi.mocked(authoredStudioWeekPoints).mock.calls.filter(call => call[2])).toHaveLength(1));
+    await waitFor(() => expect(vi.mocked(authoredWeekPoints).mock.calls.filter(call => call[2])).toHaveLength(1));
     await waitFor(() => expect(saveState()).toBe('All changes saved'));
-    expect(saveModuleStructure).not.toHaveBeenCalled();
-    expect(vi.mocked(authoredWeekPoints).mock.calls.filter(call => call[2])).toHaveLength(0);
+    expect(saveModuleStructure).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(authoredWeekPoints).mock.calls.filter(call => call[2])).toHaveLength(1);
   });
 
   it('shows component cards inside their collapsible Point and retains unsaved Point edits', async () => {
