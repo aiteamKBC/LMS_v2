@@ -16,6 +16,24 @@ describe('activity elapsed time', () => {
   const hide = () => { visible = 'hidden'; document.dispatchEvent(new Event('visibilitychange')); };
   const show = () => { visible = 'visible'; document.dispatchEvent(new Event('visibilitychange')); };
 
+  it('waits for persistent ownership after refresh and releases it when hidden', async () => {
+    const elapsed = vi.fn();
+    let reconnect: () => void = () => undefined;
+    const active = vi.fn((value: boolean) => value ? new Promise<void>(resolve => { reconnect = resolve; }) : Promise.resolve());
+    clock = startActivityClock({ countInBackground: false, onElapsed: elapsed, remainder, onActive: active });
+    now = 5000; vi.advanceTimersByTime(1000);
+    expect(elapsed).not.toHaveBeenCalled();
+    reconnect(); await Promise.resolve();
+    now = 15000; hide();
+    expect(elapsed).toHaveBeenCalledExactlyOnceWith(10);
+    expect(active).toHaveBeenLastCalledWith(false);
+    now = 200000; show();
+    reconnect(); await Promise.resolve();
+    now += 5000; clock.stop();
+    expect(elapsed.mock.calls.flat().reduce((a, b) => a + b, 0)).toBe(15);
+    expect(active).toHaveBeenLastCalledWith(false);
+  });
+
   it('reports monotonic intervals even when the device wall clock jumps', () => {
     const intervals = vi.fn();
     const wall = vi.spyOn(Date, 'now').mockReturnValue(9999999999999);

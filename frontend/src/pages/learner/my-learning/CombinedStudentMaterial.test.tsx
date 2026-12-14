@@ -121,7 +121,7 @@ describe('independent reading and quiz completion in one activity', () => {
     fireEvent.change(screen.getByLabelText('Completion date'), { target: { value: '2026-10-20' } });
     fireEvent.change(screen.getByLabelText('Completion time (UK)'), { target: { value: '10:00' } });
     await act(async () => { vi.advanceTimersByTime(2000); });
-    const key = 'legacy-study:v1:commercial:9:50:material:10:reading';
+    const key = 'legacy-study:v2:commercial:9:50:material:10:reading';
     const before = JSON.parse(localStorage.getItem(key)!);
     expect(before.elapsedSeconds).toBe(2);
     expect(screen.getByText('Reading selected')).toBeVisible();
@@ -133,7 +133,7 @@ describe('independent reading and quiz completion in one activity', () => {
     expect(starts()).toHaveLength(2);
     await act(async () => { vi.advanceTimersByTime(3000); });
     expect(JSON.parse(localStorage.getItem(key)!).elapsedSeconds).toBe(2);
-    expect(JSON.parse(localStorage.getItem('legacy-study:v1:commercial:9:50:quiz:60')!).elapsedSeconds).toBe(3);
+    expect(JSON.parse(localStorage.getItem('legacy-study:v2:commercial:9:50:quiz:60')!).elapsedSeconds).toBe(3);
     fireEvent.click(screen.getByRole('button', { name: 'Switch to reading' }));
     expect(screen.getByLabelText('Completion date')).toHaveValue('2026-10-20');
     view.unmount();

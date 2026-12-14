@@ -12,6 +12,11 @@ def module_activity_hours(records, modules):
     for module_id, record in ((mid, record) for mid, items in grouped.items() for _, record in items):
         if not canonical_learning.counts_as_actual(record):
             continue
+        if record.get('kind') == 'weekly_page_reading':
+            bucket = result[module_id].setdefault('weeks', {})
+            key = str(record.get('week_ref') or '')
+            bucket[key] = bucket.get(key, 0) + canonical_learning.recorded_seconds(record)/3600
+            continue
         component_id = str(record.get('component_ref') or '').strip()
         quiz_id = str(record.get('quiz_ref') or '').strip()
         # A quiz row with a component belongs only to that component. The quiz
@@ -38,7 +43,7 @@ def activity_hours_index(activity_hours, module_components):
             for component in module_components}
 
 
-def selected_activity_hours(activity_hours, components, module_components=None):
+def selected_activity_hours(activity_hours, components, module_components=None, week_id=None):
     """Sum a selected week's activities once, including legacy quiz references."""
     component_ids = {str(component['id']) for component in components}
     quiz_ids = {str(component['quiz_id']) for component in components
@@ -51,4 +56,5 @@ def selected_activity_hours(activity_hours, components, module_components=None):
     # in multiple components. Component-linked records remain unambiguous.
     quiz_ids = {key for key in quiz_ids if len(quiz_placements[key]) == 1}
     return round(sum(activity_hours['components'].get(key, 0) for key in component_ids)
+                 + activity_hours.get('weeks', {}).get(str(week_id), 0)
                  + sum(activity_hours['quizzes'].get(key, 0) for key in quiz_ids), 4)

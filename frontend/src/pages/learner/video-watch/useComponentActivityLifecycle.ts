@@ -1,3 +1,4 @@
+import { flushOwnedTiming } from '@/lib/ownedTiming';
 import { archiveTimingDraft, timingSessionExpired } from '@/lib/timingRecovery';
 import { useManualTimeConfirmation } from '@/hooks/useManualTimeConfirmation';
 import { countedActivityTime, activityTimeIssue, type ActivityTimeChoice } from '@/lib/activityTimeDecision';
@@ -583,6 +584,7 @@ export function useComponentActivityLifecycle(identity?: { kind: string; id: str
         saveActivityTimerSession(timerStorageKey, tracking);
       }
       let rewardsUnavailable = tracking.rewardTracking === false;
+      if (tracking.timingProtocol === 1) await flushOwnedTiming(tracking, false);
       if (tracking.rewardTracking && finalTimeSource === 'timer') {
         rewardsUnavailable = await flushRewardObservations(tracking,isVideo?'video':'component',componentId, Boolean(tracking.persistent)) === 'not_enabled';
       }

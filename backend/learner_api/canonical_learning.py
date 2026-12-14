@@ -80,6 +80,8 @@ def counts_as_completed(record, include_source_evidence=True):
     projecting a non-journal/coach view can disable source evidence while still
     retaining explicit completion and status-based completion.
     """
+    if record.get('kind') == 'weekly_page_reading':
+        return False
     if record.get('completed') is True or record.get('accepted') is True:
         return True
     statuses = {str(record.get('activity_status') or '').strip().casefold()}
@@ -469,7 +471,7 @@ def weekly_hour_records(owner):
         return entries_for(owner, lineage_only=True)
     from .current_learning import project_current, merge_attempts, subject_attempt_rows
     from .canonical_hours import extra_activity_hour_records
-    fields = ('id', 'learner_id', 'kind', 'module_ref', 'module_title', 'component_ref',
+    fields = ('id', 'learner_id', 'kind', 'module_ref', 'module_title', 'week_ref', 'component_ref',
               'component_type', 'quiz_ref', 'passed', 'reported_time', 'submitted_at', 'declared_completed_at',
               'started_at', 'time_tracking_source', 'claimed_seconds', 'verified_seconds',
               'source_system', 'component_link_source', 'actual_seconds', 'accepted',
@@ -528,6 +530,8 @@ def progress_records_with_completion(records, current):
     for record in records:
         if str(record['id']) in superseded:
             continue
+        if record.get('kind') == 'weekly_page_reading':
+            record = {**record, 'hours_only': True, 'completed': False}
         latest = by_id.get(str(record['id']), {})
         fields = ('completed', 'achieved_score', 'total_score')
         if is_unsynchronised_direct_save(record) or latest.get('retake_timing_applied'):
@@ -569,6 +573,10 @@ def allocations(entry):
     This is a read projection: original audit timestamps, seconds, acceptance,
     historical allocations and reporting segments are never rewritten.
     """
+    if entry.get('kind') == 'weekly_page_reading':
+        segments = [part for part in entry.get('segments', []) if part.get('actual_seconds') is not None]
+        return [{**entry, **{key: value for key, value in part.items() if key != 'id'}, 'segment_id': part.get('id')}
+                for part in segments] if segments else [entry]
     if entry.get('completion_only'):
         return []
     if entry.get('attendance_occurrence_id') or entry.get('attendance_row'):
@@ -1532,7 +1540,7 @@ def metrics_from_records(records, monthly_targets, *, include_ksb_points=False):
     # or a KSB achievement. Keep programme completion denominators unchanged.
     records = list(records)
     main_records = main_programme_records(records)
-    counted = [item for item in main_records if item.get('kind') not in {'migrated_review', 'native_review'} and not item.get('hours_only')]
+    counted = [item for item in main_records if item.get('kind') not in {'migrated_review', 'native_review', 'weekly_page_reading'} and not item.get('hours_only')]
     accepted = [item for item in main_records if item.get('accepted') is True]
     completed = [item for item in counted if counts_as_completed(
         item, include_source_evidence='completed' in item)]

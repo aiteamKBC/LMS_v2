@@ -1,9 +1,9 @@
 """Server-issued timing sessions for learner activities.
 
 The browser measures active time because it can observe playback/visibility.
-A signed server session bounds verifiedSeconds by the session duration. This
-verification evidence is separate from the learner-selected Timer/Input duration
-saved by video and component completions; manual time can exceed this session.
+A signed server session and learner-wide owned intervals bound verifiedSeconds.
+New automatic timers save this verified duration. Explicit manual input and
+historical saved credits retain their existing independent business rules.
 """
 import json
 import math
@@ -22,9 +22,10 @@ from config.working_hours import UK, WORKING_DAY_START, WORKING_DAY_END, WORKING
 
 TRACKING_SALT = "learner-api.activity-time.v1"
 TRACKING_MAX_AGE_SECONDS = 24 * 60 * 60
-ACTIVITY_KINDS = {"quiz", "video", "component"}
+ACTIVITY_KINDS = {"quiz", "video", "component", "weekly_reading"}
 COUNTING_MODES = {"active_quiz", "active_playback", "visible_page"}
 ALLOWED_MODES_BY_KIND = {
+    "weekly_reading": {"visible_page"},
     "quiz": {"active_quiz"},
     "video": {"active_playback", "visible_page"},
     "component": {"visible_page", "active_playback"},
@@ -82,7 +83,14 @@ def _normalise_claimed_seconds(value):
     return int(seconds)
 
 
-def issue_tracking_session(*, activity_kind, activity_id, learner_kind, learner_id, counting_mode, issued_at=None, persistent=False):
+def selected_duration(tracking, source):
+    """Manual selections remain explicit; new timers use owned evidence only."""
+    if source == 'input' or (source == 'timer' and not tracking['source'].startswith('signed_session_owned_')):
+        return tracking['claimedSeconds']
+    return tracking['verifiedSeconds']
+
+
+def issue_tracking_session(*, activity_kind, activity_id, learner_kind, learner_id, counting_mode, issued_at=None, persistent=False, ownership=False, context=None):
     if activity_kind not in ACTIVITY_KINDS:
         raise TrackingSessionError("Unknown activity kind.")
     if not str(activity_id).strip():
@@ -103,6 +111,10 @@ def issue_tracking_session(*, activity_kind, activity_id, learner_kind, learner_
     }
     if persistent:
         claims['persistent'] = True
+    if ownership:
+        claims['ownershipVersion'] = 1
+        if context is not None:
+            claims['context'] = context
     session = {
         "trackingToken": signing.dumps(claims, salt=TRACKING_SALT, compress=True),
         "startedAt": claims["startedAt"],
@@ -113,6 +125,9 @@ def issue_tracking_session(*, activity_kind, activity_id, learner_kind, learner_
         from .timing_drafts import checkpoint
         session.update(checkpoint(session['trackingToken'], activity_kind=activity_kind, activity_id=activity_id,
             learner_kind=learner_kind, learner_id=learner_id, seconds=0))
+    if ownership:
+        from .owned_timing import start
+        session.update(start(session, claims, started_at))
     return session
 
 
@@ -168,13 +183,14 @@ def verify_tracking_session(token, *, activity_kind, activity_id, learner_kind, 
     claims, started_at = load_tracking_claims(token, activity_kind=activity_kind, activity_id=activity_id,
         learner_kind=learner_kind, learner_id=learner_id)
     counting_mode = claims['countingMode']
+    if learner_kind in {'commercial', 'apprenticeship'}:
+        from .owned_timing import require_owned
+        require_owned(claims)
 
     submitted_at = submitted_at or timezone.now()
     enforce_component_access_window(submitted_at)
     server_session_seconds = max(0, int((submitted_at - started_at).total_seconds()))
     evidence = {}
-    # Legacy tokens remain supported. Recovery registers their original signed
-    # identity; neither the token nor reward event IDs are replaced.
     if claims.get('persistent'):
         from .timing_drafts import read_evidence
         evidence = read_evidence(token, claims, started_at, timezone.now())
@@ -189,6 +205,10 @@ def verify_tracking_session(token, *, activity_kind, activity_id, learner_kind, 
         server_session_seconds = evidence_budget(evidence['trackingWindows'], elapsed_ms(started_at, submitted_at))
     claimed = _normalise_claimed_seconds(claimed_seconds)
     verified = min(claimed, server_session_seconds)
+    if claims.get('ownershipVersion') == 1:
+        from .owned_timing import evidence as owned_evidence
+        evidence.update(owned_evidence(token, claims, started_at, submitted_at))
+        verified = min(verified, evidence['ownedSeconds'])
     return {
         "sessionId": str(claims.get("sessionId") or ""),
         "startedAt": started_at,
@@ -196,8 +216,9 @@ def verify_tracking_session(token, *, activity_kind, activity_id, learner_kind, 
         "claimedSeconds": claimed,
         "verifiedSeconds": verified,
         "countingMode": counting_mode,
-        "source": f"signed_session_capped_{counting_mode}",
-        "calculation": "min(client_active_seconds, signed_server_session_seconds)",
+        "source": f"signed_session_{'owned' if claims.get('ownershipVersion') == 1 else 'capped'}_{counting_mode}",
+        "calculation": ("min(client_active_seconds, signed_server_session_seconds, learner_owned_seconds)"
+                        if claims.get('ownershipVersion') == 1 else "min(client_active_seconds, signed_server_session_seconds)"),
         **evidence,
         # A declared completion instant can be earlier than the current lease.
         "serverSessionSeconds": server_session_seconds,
@@ -218,6 +239,10 @@ def start_time_tracking(request):
         payload = json.loads(request.body.decode("utf-8")) if request.body else {}
     except (ValueError, UnicodeDecodeError) as exc:
         return _error(f"Invalid JSON body: {exc}", 400)
+    if not isinstance(payload, dict) or payload.get('timingProtocol') != 1:
+        return JsonResponse({'error': 'Please refresh this page before starting study timing.', 'code': 'timing_client_refresh_required'}, status=409)
+    if payload.get('activityKind') == 'weekly_reading':
+        return _error('Start weekly reading from the assigned Studio week.', 400)
 
     from .live_session_access import access_refusal
     refused = access_refusal(learner_kind, learner_id, payload.get('activityId'))
@@ -231,10 +256,13 @@ def start_time_tracking(request):
             learner_id=learner_id,
             counting_mode=str(payload.get("countingMode") or "").strip(),
             persistent=payload.get('persistent') is True,
+            ownership=True,
         )
     except TrackingSessionError as exc:
         return _error(str(exc), 400)
     from django.conf import settings
+    from django.middleware.csrf import get_token
+    session['csrfToken'] = get_token(request)
     session['rewardTracking'] = False
     if getattr(settings, 'KBC_SHARED_REWARDS_READY', False) is True:
         from .reward_tracking import capability
@@ -264,11 +292,17 @@ def checkpoint_time_tracking(request):
         if refused is not None:
             return refused
         from .timing_drafts import checkpoint
+        claims, _ = load_tracking_claims(payload.get('trackingToken'), activity_kind=payload.get('activityKind'),
+            activity_id=payload.get('activityId'), learner_kind=kind, learner_id=learner_id, allow_expired=True)
+        from .owned_timing import require_owned
+        require_owned(claims)
         result = checkpoint(payload.get('trackingToken'), activity_kind=payload.get('activityKind'),
             activity_id=payload.get('activityId'), learner_kind=kind, learner_id=learner_id,
             seconds=payload.get('elapsedSeconds', 0))
+        from django.middleware.csrf import get_token
+        result['csrfToken'] = get_token(request)
     except TrackingSessionError as exc:
-        return JsonResponse({'error': str(exc), 'code': exc.code}, status=409 if exc.code == 'tracking_session_used' else 400)
+        return JsonResponse({'error': str(exc), 'code': exc.code}, status=409 if exc.code in {'tracking_session_used', 'legacy_timing_review_required'} else 400)
     except (ValueError, UnicodeDecodeError):
         return _error('Invalid timing request.', 400)
     response = JsonResponse(result)

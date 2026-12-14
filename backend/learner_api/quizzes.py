@@ -514,7 +514,8 @@ def submit_quiz_attempt(request, quiz_id):
     started_at = tracking["startedAt"].isoformat()
     submitted_at = submitted_at_dt.isoformat()
     selected_source = payload.get('timeEntrySource')
-    selected_seconds = tracking['claimedSeconds'] if selected_source in ('input', 'timer') else tracking['verifiedSeconds']
+    from .time_tracking import selected_duration
+    selected_seconds = selected_duration(tracking, selected_source)
     time_taken = _format_clock(selected_seconds)
 
     # Slim, id-referenced record actually stored in Training_plan_progress.
