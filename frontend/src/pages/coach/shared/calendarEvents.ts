@@ -38,6 +38,7 @@ export interface CoachCalendarEvent {
   reviewAttendance?: ReviewAttendance;
   id: string;
   bookingOnly?: boolean;
+  bookingReserved?: boolean;
   eventKey?: string;
   title: string;
   type: 'coaching' | 'review' | string;

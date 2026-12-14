@@ -39,8 +39,7 @@ def _future_unstarted_meeting(record):
 def _released_placeholder(record):
     return bool(record and record.status == CoachCalendarEvent.STATUS_NOT_SCHEDULED
                 and record.sync_state == CoachCalendarEvent.SYNC_CANCELLED
-                and not record.graph_event_id and not record.scheduled_date
-                and not record.scheduled_time)
+                and not record.scheduled_date and not record.scheduled_time)
 
 
 def booking_state(owner, learner, review, overlay=None, *, preview_only=False, lock=False):
@@ -61,7 +60,8 @@ def booking_state(owner, learner, review, overlay=None, *, preview_only=False, l
                   and (not overlay or (_active_support_status(overlay.status) and not overlay.completed_at)))
     verified = bool(valid and record.graph_event_id and v.calendar_record_has_launch_url(record)
                     and record.sync_state == CoachCalendarEvent.SYNC_SYNCED)
-    existing_meeting = bool(valid and record.graph_event_id)
+    existing_meeting = bool(valid and record.graph_event_id
+                            and record.sync_state != CoachCalendarEvent.SYNC_CANCELLED)
     # The Aptem plan can be in progress while its future appointment has not
     # started. Plan status must not lock that appointment's Schedule/Reschedule.
     mutable = bool(active and not preview_only and not conflict
@@ -252,7 +252,15 @@ def book(request, instance_id, definition):
                 # transaction. The replacement must have a fresh POST identity.
                 record.operation_id = uuid4()
                 record.status = CoachCalendarEvent.STATUS_SCHEDULED
-                record.save(update_fields=["operation_id", "status", "updated_at"])
+                record.graph_event_id = ""
+                record.graph_immutable_event_id = ""
+                record.graph_organizer_email = ""
+                record.graph_web_link = ""
+                record.meeting_link = ""
+                record.meeting_provider = ""
+                record.save(update_fields=["operation_id", "status", "graph_event_id",
+                    "graph_immutable_event_id", "graph_organizer_email", "graph_web_link",
+                    "meeting_link", "meeting_provider", "updated_at"])
             if rescheduling and record and slot != desired:
                 record.pending_previous_date = record.scheduled_date
                 record.pending_previous_time = record.scheduled_time
