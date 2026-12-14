@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({ state: {} as Record<string, unknown>, mounted:
 vi.mock('./context', () => ({ useReferenceStudio: () => mocks.state }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account: { id: 'timer-test-account' } } }) }));
 vi.mock('./PointGuidance', () => ({ PointGuidance: () => null }));
+vi.mock('../home/posterPreview', () => ({ posterPreview: vi.fn().mockResolvedValue('data:image/png;base64,Y292ZXI=') }));
 vi.mock('./StudioWeekCompletion', () => ({ StudioWeekCompletion: () => null }));
 vi.mock('@/api/learnerDetail', () => ({ fetchLearnerDetail: (...args: unknown[]) => mocks.details(...args) }));
 vi.mock('./studioGuidanceRead', () => ({ readStudioGuidance: (...args: unknown[]) => mocks.details(...args).then((data: object) => ({ resourceUrls: [], ...data })) }));
@@ -31,6 +32,27 @@ function Location() { const l = useLocation(); return <output data-testid="locat
 function view(path = '/studio/week/M1/slot%3AM1%3A2') { return render(<MemoryRouter initialEntries={[path]}><Location /><Routes><Route path="/studio/week/:moduleId/:weekId" element={<StudioWeeklyPage />} /><Route path="/studio/week/:moduleId/:weekId/point/:pointId" element={<StudioWeeklyPage />} /><Route path="/studio/week/:moduleId/:weekId/activity/:activityId" element={<StudioWeeklyPage />} /><Route path="/studio/week/:moduleId/:weekId/point/:pointId/activity/:activityId" element={<StudioWeeklyPage />} /></Routes></MemoryRouter>); }
 beforeEach(() => { localStorage.clear(); mocks.state = state(); vi.clearAllMocks(); mocks.details.mockResolvedValue({ components: [] }); vi.stubGlobal('scrollTo', vi.fn()); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+it.each(['commercial', 'apprenticeship'])('shows Reading Week cover without hiding or enabling its activity (%s)', async kind => {
+  const current = state();
+  const cover = { title: 'Reading Week', url: '/curriculum_api/curriculum/uploads/reading-cover.pdf', version: null };
+  const assigned: WeeklyLearningDetail = { ...plan,
+    weeks: [{ ...plan.weeks[0], id: 'reading:M1:2', kind: 'reading-week', title: 'Reading Week' }],
+    selectedWeek: { ...plan.selectedWeek!, weekId: 'reading:M1:2', activities: [
+      { ...activity, id: 'U1', title: 'Reading Material 1', contentAvailable: false, ...{ studio: { weeklyCover: cover } } },
+    ] } };
+  const before = JSON.stringify(assigned);
+  mocks.state = { ...current, weekId: 'reading:M1:2', identity: { kind, id: '42' },
+    weekly: { ...current.weekly, real: assigned }, points: { ...current.points, data: null } };
+  const page = view('/studio/week/M1/reading%3AM1%3A2');
+  expect(await screen.findByRole('img', { name: 'Reading Week' })).toBeVisible();
+  expect(within(page.container.querySelector('figure')!).getByText('Reading Week')).toBeVisible();
+  expect(screen.getByText('Reading Material 1')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Unavailable' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'View poster' }));
+  expect(within(screen.getByRole('dialog')).getByRole('link', { name: 'Open original poster' })).toHaveAttribute('href', cover.url);
+  expect(JSON.stringify(assigned)).toBe(before);
+});
 
 it.each(['commercial', 'apprenticeship'])('filters the whole week without changing progress or assigned data (%s)', kind => {
   const current = state();

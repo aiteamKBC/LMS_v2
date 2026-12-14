@@ -38,13 +38,15 @@ async function renderFirstPage(key: string): Promise<string> {
       const pdf = await loading.promise;
       const page = await pdf.getPage(1);
       const size = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: Math.min(960 / size.width, 720 / size.height, 2) });
+      // The same image is used in the enlarged poster dialog. Keep enough
+      // detail for that view, while bounding canvas memory for large PDFs.
+      const viewport = page.getViewport({ scale: Math.min(2048 / size.width, 2048 / size.height) });
       const canvas = document.createElement('canvas');
       canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
       const context = canvas.getContext('2d');
       if (!context) throw new Error('Poster preview is unavailable');
       await page.render({ canvas, canvasContext: context, viewport }).promise;
-      const image = canvas.toDataURL('image/webp', 0.85);
+      const image = canvas.toDataURL('image/png');
       page.cleanup();
       return image;
     })()]);

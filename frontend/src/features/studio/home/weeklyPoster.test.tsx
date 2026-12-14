@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CanonicalSelectedWeek } from '@/api/weeklyLearning';
 import StudioWeeklyPoster from './StudioWeeklyPoster';
-import { assignedWeeklyPoster } from './weeklyPoster';
+import { assignedReadingWeekCover, assignedWeeklyPoster } from './weeklyPoster';
 
 const mocks = vi.hoisted(() => ({ preview: vi.fn(), account: 501 }));
 vi.mock('./posterPreview', () => ({ posterPreview: mocks.preview }));
@@ -12,6 +12,14 @@ beforeEach(() => { mocks.account = 501; mocks.preview.mockReset().mockResolvedVa
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('Assigned weekly cover', () => {
+  it('keeps decorative cover separate from unavailable reading content and activity posters', () => {
+    const selected = { activities: [{ id: 'READ', title: 'Reading Material 1', contentAvailable: false,
+      studio: { weeklyCover: { ...poster, title: 'Reading Week' } } }] } as unknown as CanonicalSelectedWeek;
+    const before = JSON.stringify(selected);
+    expect(assignedReadingWeekCover(selected)).toEqual({ ...poster, componentId: 'READ', title: 'Reading Week' });
+    expect(assignedWeeklyPoster(selected)).toBeNull();
+    expect(JSON.stringify(selected)).toBe(before);
+  });
   it('uses only explicit scoped server metadata and never title/type guesses', () => {
     const selected = { activities: [{ id: 'C1', title: 'Weekly poster', type: 'reading', contentAvailable: true }] } as CanonicalSelectedWeek;
     expect(assignedWeeklyPoster(selected)).toBeNull();

@@ -10,7 +10,7 @@ beforeEach(() => {
   mocks.getDocument.mockReturnValue({ promise: Promise.resolve({ getPage: mocks.page }), destroy: mocks.destroy });
   vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), { status: 206, headers: { 'Content-Range': 'bytes 0-2/3' } })));
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({} as CanvasRenderingContext2D);
-  vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/webp;base64,cG9zdGVy');
+  vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,cG9zdGVy');
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); clearAllCachedResources(); });
 it('renders only page one using byte ranges and bounds the preview while retaining aspect ratio', async () => {
@@ -18,8 +18,21 @@ it('renders only page one using byte ranges and bounds the preview while retaini
   expect(fetch).toHaveBeenCalledWith('/poster.pdf', expect.objectContaining({ headers: { Range: 'bytes=0-65535' } }));
   expect(mocks.getDocument).toHaveBeenCalledWith(expect.objectContaining({ range: expect.any(Object), length: 3, disableAutoFetch: true, disableStream: true, rangeChunkSize: 65536 }));
   expect(mocks.page).toHaveBeenCalledExactlyOnceWith(1);
-  expect(mocks.render.mock.calls[0][0].viewport).toEqual({ width: 540, height: 720 });
+  expect(mocks.render.mock.calls[0][0].viewport).toEqual({ width: 1536, height: 2048 });
+  expect(HTMLCanvasElement.prototype.toDataURL).toHaveBeenCalledExactlyOnceWith('image/png');
   expect(mocks.destroy).toHaveBeenCalledOnce();
+});
+it.each([[1024, 1536], [12000, 8000], [100, 150]])('retains poster detail and bounds canvas memory for a %s by %s PDF', async (width, height) => {
+  mocks.page.mockResolvedValue({ getViewport: ({ scale }: { scale: number }) => ({ width: width * scale, height: height * scale }), render: mocks.render, cleanup: vi.fn() });
+  await posterPreview('A', '/poster.pdf', 'v1');
+  const { canvas, viewport } = mocks.render.mock.calls[0][0];
+  expect(Math.max(canvas.width, canvas.height)).toBe(2048);
+  expect(canvas.width * canvas.height).toBeLessThanOrEqual(2048 * 2048);
+  expect(viewport.width / viewport.height).toBeCloseTo(width / height);
+  if (width === 1024) {
+    expect(canvas.width).toBeGreaterThanOrEqual(width);
+    expect(canvas.height).toBeGreaterThanOrEqual(height);
+  }
 });
 it('fails closed on mismatched ranges and supports servers that return the full first response', async () => {
   vi.mocked(fetch).mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3]), { status: 206, headers: { 'Content-Range': 'bytes 7-9/10' } }));

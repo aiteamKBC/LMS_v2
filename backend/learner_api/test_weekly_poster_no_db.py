@@ -1,12 +1,37 @@
 from unittest.mock import patch
 from django.test import SimpleTestCase
-from .weekly_poster import poster_fields
+from .weekly_poster import poster_fields, weekly_cover_fields
 from .weekly_presentation import weekly_presentation
 
 URL = '/curriculum_api/curriculum/uploads/_wordpress_files/' + 'a' * 64 + '/poster.pdf'
 
 
 class WeeklyPosterTests(SimpleTestCase):
+    def test_decorative_cover_requires_exact_scope_and_safe_document(self):
+        cover = dict(moduleId='M', weekId='W', title='Reading Week', url=URL)
+        settings = {'studioWeekCover': cover, 'resourceUrl': 'https://example.test/reading.pdf'}
+        self.assertEqual(weekly_cover_fields('M', 'W', settings),
+                         dict(url=URL, version='a' * 64, title='Reading Week'))
+        for module, week in [('OTHER', 'W'), ('M', 'OTHER')]:
+            self.assertEqual(weekly_cover_fields(module, week, settings), {})
+        for url in ('javascript:alert(1)', '/private/file.pdf', 'https://example.test/file.png'):
+            self.assertEqual(weekly_cover_fields('M', 'W', {'studioWeekCover': {**cover, 'url': url}}), {})
+        self.assertEqual(poster_fields('M', 'W', 'READ', {}, settings), {})
+
+    def test_cover_projection_keeps_reading_identity_and_tab_contract(self):
+        rows = [dict(id='READ', title='Reading Material 1', type='reading',
+                     module_catalogue_id='M', week_id='W', presentation={
+                         'studioWeekCover': dict(moduleId='M', weekId='W', title='Reading Week', url=URL)},
+                     poster_resources={'resourceUrl': ''})]
+        with patch('learner_api.weekly_presentation.canonical_learning.query', return_value=rows) as query:
+            result = weekly_presentation('M', 'W', ['READ'], studio=True)
+            self.assertEqual(result['READ'], {'studio': {'weeklyCover': {
+                'url': URL, 'version': 'a' * 64, 'title': 'Reading Week'}}})
+            self.assertEqual(query.call_count, 1)
+            self.assertEqual(weekly_presentation('M', 'W', ['READ']), {'READ': {}})
+            self.assertNotIn('studioWeekCover', query.call_args.args[0])
+            self.assertEqual(weekly_presentation('M', 'W', ['OTHER'], studio=True), {})
+
     def test_explicit_role_and_canonical_uploaded_source_precedence(self):
         result = poster_fields('M', 'W', 'C', {'sourceContentType': 'poster'}, {
             'resourceUrl': 'https://example.test/obsolete.pdf', 'uploadSource': 'Upload', 'uploadedFileUrl': URL})
