@@ -190,7 +190,7 @@ def _persisted_progress(cursor, job, session):
         or row["started_at"] != session["started_at"]
         or not row["submitted_at"] or row["submitted_at"] < row["started_at"]
         or row["submitted_at"] > session["expires_at"]
-        or (row["time_tracking_source"] or "").split(":")[0] != "signed_session_capped_"+session["counting_mode"]
+        or (row["time_tracking_source"] or "").split(":")[0] not in {"signed_session_capped_"+session["counting_mode"], "signed_session_owned_"+session["counting_mode"]}
         or (row["time_tracking_source"] or "").endswith(":input")):
         raise RewardError("progress_evidence_mismatch")
     budget = row["verified_seconds"]

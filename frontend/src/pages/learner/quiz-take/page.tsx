@@ -1,3 +1,5 @@
+import { flushOwnedTiming, ownedClockLease } from '@/lib/ownedTiming';
+import { startActivityClock } from '@/lib/activityClock';
 import { resolveQuizResultSnapshot } from '@/lib/quizResultSnapshot';
 import { QuestionInput } from '@/components/feature/QuizQuestionInput';
 export { QuestionInput } from '@/components/feature/QuizQuestionInput';
@@ -188,7 +190,7 @@ export function QuizActivity({ scope, frame, onBack, requirementsLoader, present
     skipReflection: boolean;
   } | null>(null);
   const [result, setResult] = useState<QuizAttemptResult | null>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const timerRef = useRef<ReturnType<typeof startActivityClock> | null>(null);
   const completionInFlightRef = useRef(false);
   const trackingSessionRef = useRef<TimeTrackingSession | null>(null);
   const trackingPromiseRef = useRef<Promise<TimeTrackingSession> | null>(null);
@@ -291,17 +293,18 @@ export function QuizActivity({ scope, frame, onBack, requirementsLoader, present
 
   useEffect(() => {
     if (phase !== 'quiz' || reflectionChoiceOpen || !componentAccess.open) return;
-    let last = performance.now();
-    timerRef.current = setInterval(() => {
-      const now = performance.now();
-      if (document.visibilityState === 'visible') {
-        setElapsedSeconds((s) => s + 1);
-        try { observeRewardInterval(trackingSessionRef.current,Math.max(last,now-1000),now); }
+    const session = trackingSessionRef.current;
+    const lease = session?.timingProtocol === 1 ? ownedClockLease(session, error => setSubmitError(error.message)) : undefined;
+    const clock = startActivityClock({ countInBackground: false, pauseOnUnload: true,
+      remainder: { milliseconds: 0 }, onActive: lease?.active, onError: error => setSubmitError(error.message),
+      onElapsed: seconds => setElapsedSeconds(s => s + seconds),
+      onInterval: (start, end) => {
+        try { observeRewardInterval(trackingSessionRef.current, start, end); }
         catch { setSubmitError('Your measured-time draft could not be saved. Keep this page open and retry.'); }
-      }
-      last = now;
-    }, 1000);
-    return () => { if (timerRef.current) clearInterval(timerRef.current); };
+      },
+    });
+    timerRef.current = clock;
+    return () => { clock.stop(); lease?.close(); };
   }, [phase, reflectionChoiceOpen, componentAccess.open, timingGeneration]);
 
   useEffect(() => {
@@ -409,7 +412,7 @@ export function QuizActivity({ scope, frame, onBack, requirementsLoader, present
   // A configured reflection is optional. The attempt is persisted only after
   // the learner chooses a path and completes it.
   const handleFinishQuiz = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
+    timerRef.current?.stop();
     setSubmitError(null);
     if (!reflectionRequired) {
       void finalizeSubmit({ ksbs: [], feedback: '', reportedTime: '' });
@@ -456,6 +459,7 @@ export function QuizActivity({ scope, frame, onBack, requirementsLoader, present
         trackingSessionRef.current = tracking;
       }
       let rewardsUnavailable = tracking.rewardTracking === false;
+      if (tracking.timingProtocol === 1) await flushOwnedTiming(tracking, false);
       if (tracking.rewardTracking) {
         rewardsUnavailable = await flushRewardObservations(tracking,'quiz',String(quiz.id), Boolean(tracking.persistent)) === 'not_enabled';
       }
@@ -1105,10 +1109,17 @@ function QuizReadingPanel({ quizId, attemptNumber, kind, learnerId, quizTimeSeco
 
   useEffect(() => {
     if (!open || reading?.completed || showTimeConfirmation) return;
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') setElapsedSeconds((seconds) => seconds + 1);
-    }, 1000);
-    return () => clearInterval(timer);
+    const session = trackingRef.current;
+    const lease = session?.timingProtocol === 1 ? ownedClockLease(session, failure => setError(failure.message)) : undefined;
+    const clock = startActivityClock({ countInBackground: false, pauseOnUnload: true,
+      remainder: { milliseconds: 0 }, onActive: lease?.active, onError: failure => setError(failure.message),
+      onElapsed: seconds => setElapsedSeconds(s => s + seconds),
+      onInterval: (start, end) => {
+        try { observeRewardInterval(trackingRef.current, start, end); }
+        catch (failure) { setError(failure instanceof Error ? failure.message : 'Reading timing could not be saved.'); }
+      },
+    });
+    return () => { clock.stop(); lease?.close(); };
   }, [open, reading?.completed, showTimeConfirmation]);
 
   const openReading = async () => {
@@ -1162,6 +1173,7 @@ function QuizReadingPanel({ quizId, attemptNumber, kind, learnerId, quizTimeSeco
         trackingRef.current = await checkpointTimeTracking(tracking, 'component', `quiz-reading:${quizId}:${attemptNumber}`,
           kind, learnerId, elapsedSeconds);
       }
+      if (tracking.timingProtocol === 1) await flushOwnedTiming(tracking, false);
       const completed = await completeQuizReading(
         quizId, kind, learnerId, attemptNumber, tracking.trackingToken, claimedSeconds, timeEntryMode,
       );

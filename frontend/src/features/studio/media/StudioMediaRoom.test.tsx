@@ -5,6 +5,8 @@ import { activityTimerStorageKey } from '@/lib/activityTimer';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { StudioMediaRoom } from './StudioMediaRoom';
 import { StudioReadingListening } from '../reading/StudioReadingListening';
+import { ActivityDialogPresentation } from '@/components/feature/ActivityDialogPresentation';
+import { CompletionValidationError } from '@/lib/completionValidation';
 
 const fixture = vi.hoisted(() => ({
   account: { id: 501, role: 'learner', subjectType: 'learner', subjectId: 42 },
@@ -33,6 +35,29 @@ const navigation = { weekHref: '/studio/week/M1/W1', pointHref: '/studio/week/M1
   previous: { href: '/previous', title: 'Earlier reading' }, next: { href: '/next', title: 'Next activity' } };
 const key = activityTimerStorageKey('commercial', '42', 'MEDIA');
 function listenControls() { return { speaking: false, paused: false, onRead: vi.fn(), stop: vi.fn(), pause: vi.fn(), resume: vi.fn() }; }
+
+it.each(['video', 'podcast', 'audio'])('recovers a rejected Studio %s completion through the same shared date form', async type => {
+  fixture.type = type; fixture.source = type === 'video' ? '/synthetic.webm' : '/synthetic.wav';
+  const submit = type === 'video' ? fixture.video : fixture.component;
+  submit.mockRejectedValueOnce(new CompletionValidationError('Outside official working hours.', 'outside_working_hours'));
+  const page = render(<MemoryRouter><ActivityDialogPresentation.Provider value="studio"><StudioMediaRoom kind="commercial" learnerId="42" componentId="MEDIA" title="Synthetic media" navigation={navigation} /></ActivityDialogPresentation.Provider></MemoryRouter>);
+  await screen.findByRole('button', { name: /Finish (video|listening)/ });
+  vi.useFakeTimers(); fireEvent.playing(page.container.querySelector('video,audio')!); act(() => vi.advanceTimersByTime(5000)); vi.useRealTimers();
+  fireEvent.click(screen.getByRole('button', { name: /Finish (video|listening)/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Please review your completion date and time' });
+  expect(dialog.parentElement).toHaveStyle({ zIndex: 140 });
+  expect(screen.queryByText('Completed', { exact: true })).toBeNull();
+  fireEvent.change(screen.getByLabelText('Completion date'), { target: { value: '2026-01-15' } });
+  fireEvent.change(screen.getByLabelText('Completion time'), { target: { value: '14' } });
+  fireEvent.change(screen.getByLabelText('Completion minutes'), { target: { value: '30' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Final Submit' }));
+  await screen.findByText('Completed', { exact: true });
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(submit.mock.calls[1][3]).toEqual({ ...submit.mock.calls[0][3], declaredCompletedAt: '2026-01-15T14:30:00' });
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:05');
+  expect(type === 'video' ? fixture.component : fixture.video).not.toHaveBeenCalled();
+});
 function view() { return render(<MemoryRouter><StudioMediaRoom kind="commercial" learnerId="42" componentId="MEDIA" title="Synthetic media" navigation={navigation} /></MemoryRouter>); }
 async function ready() { const result = view(); await screen.findByRole('button', { name: /Finish (video|listening)/ }); return result; }
 beforeEach(() => {

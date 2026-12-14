@@ -45,11 +45,12 @@ export default function ProgressPage() {
     real,
     kind,
     id,
-    isRealMode && !!real?.studentActivityAvailable,
+    isRealMode,
+    true,
   );
   const officialHours = isRealMode ? officialHoursPresentation(metrics.data, metrics.loading, metrics.error) : undefined;
   const combinedLoading = realLoading
-    || (isRealMode && !!real?.studentActivityAvailable && combinedLearning.loading);
+    || (isRealMode && combinedLearning.loading);
 
   const [activeTab, setActiveTab] = useState<ProgressTabKey>(() => tabFromLocation(location.pathname, searchParams.get('tab')));
   useEffect(() => {

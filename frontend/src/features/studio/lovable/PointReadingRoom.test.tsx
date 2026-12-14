@@ -23,7 +23,46 @@ const unlinked = referenceActivity({ ...base, id: 'A2', title: 'A chapter', type
 const week = { id: 'W1', moduleId: 'M1', weekNumber: 1, title: 'Week' } as CanonicalWeek;
 const all = [reading, reading2, emptyReading, audio, audio2, unlinked];
 const room = (active: Activity = reading, activities = all) => <PointReadingRoom activity={active} activities={activities} week={week} onClose={vi.fn()} onOpen={vi.fn()} />;
+
+it('opens the resolved Stakeholder audiobook with its separate canonical listening identity', async () => {
+  const r = referenceActivity({ ...base, id: 'COMP-M01-W02-P01-READING', title: 'Environmental factors assets and knowledge', sourceContentType: 'point_reading', status: 'completed' });
+  const a = referenceActivity({ ...base, id: 'COMP-M01-W02-P01-AUDIOBOOK', title: 'Alice and George audiobook', type: 'podcast', sourceContentType: 'audiobook',
+    sourceReadingComponentIds: [r.id], expectedHours: 0 });
+  const original = JSON.stringify([r, a]);
+  render(room(r, [r, a]));
+  fireEvent.click(await screen.findByRole('tab', { name: 'Tutor conversation' }));
+  expect(await screen.findByRole('region', { name: 'Audio engine' })).toHaveTextContent(a.id);
+  expect(screen.getByRole('region', { name: 'Reading engine' })).toHaveTextContent(r.id);
+  expect(screen.getAllByRole('region', { name: 'Audio engine' })).toHaveLength(1);
+  expect(JSON.stringify([r, a])).toBe(original);
+});
 afterEach(cleanup);
+
+it('groups additional Point recordings separately in the existing dropdown with one canonical player', async () => {
+  const extra = { ...unlinked, canonical: { ...unlinked.canonical, sourceReadingComponentIds: [], additionalPointReadingRoomIds: [reading.id] } };
+  const extra2 = { ...extra, id: 'A4', title: 'Second Point recording', canonical: { ...extra.canonical, id: 'A4' } };
+  const assigned = [reading, audio, extra, extra2]; const before = JSON.stringify(assigned);
+  render(room(reading, assigned));
+  fireEvent.click(await screen.findByRole('tab', { name: 'Tutor conversation' }));
+  const selector = screen.getByRole('combobox', { name: 'Tutor recording' });
+  expect(within(selector).getByRole('group', { name: 'Linked to this reading' })).toHaveTextContent(audio.title);
+  expect(within(selector).getByRole('group', { name: 'Additional Point Recordings' })).toHaveTextContent(extra2.title);
+  expect(screen.getByText(/they are not linked to the selected reading/)).toBeVisible();
+  for (const id of [extra.id, extra2.id, audio.id]) {
+    fireEvent.change(selector, { target: { value: id } });
+    expect(await screen.findByRole('region', { name: 'Audio engine' })).toHaveTextContent(id);
+    expect(screen.getAllByRole('region', { name: 'Audio engine' })).toHaveLength(1);
+  }
+  expect(JSON.stringify(assigned)).toBe(before);
+});
+
+it('opens an additional recording deep link through its authorized Point destination', async () => {
+  const extra = { ...unlinked, canonical: { ...unlinked.canonical, additionalPointReadingRoomIds: [reading.id] } };
+  render(room(extra, [reading, extra]));
+  expect(await screen.findByRole('region', { name: 'Reading engine' })).toHaveTextContent(reading.id);
+  expect(await screen.findByRole('region', { name: 'Audio engine' })).toHaveTextContent(extra.id);
+  expect(screen.getByText('Additional Point Recording', { exact: true })).toBeVisible();
+});
 
 it('shows only reading activities in navigation and one explicitly mapped conversation in its existing tab', async () => {
   const page = render(room());

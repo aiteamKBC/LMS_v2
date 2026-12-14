@@ -37,7 +37,7 @@ const groups: { key: string; title: string; types: Activity["type"][] }[] = [
 const accents = ["bg-sage", "bg-info", "bg-reading", "bg-audio"];
 const patterns = ["pattern-grid", "pattern-dots", "pattern-lines", "pattern-paper"];
 
-export function PointSection({ point, label, handlers, index = 0, feature = false }: { point: Point; label?: string; handlers: ActivityHandlers; index?: number; feature?: boolean }) {
+export function PointSection({ point, label, handlers, index = 0, feature = false, readingScope, visibleActivityIds }: { point: Point; label?: string; handlers: ActivityHandlers; index?: number; feature?: boolean; readingScope?: Activity[]; visibleActivityIds?: ReadonlySet<string> }) {
   const total = point.activities.length;
   const doneCount = point.activities.filter((a) => a.canonical.status === "completed").length;
   const pct = total ? Math.round((doneCount / total) * 100) : 0;
@@ -48,6 +48,7 @@ export function PointSection({ point, label, handlers, index = 0, feature = fals
   // Reuse the approved category layouts for each contiguous run.
   const sections: { group: typeof groups[number]; items: Activity[] }[] = [];
   for (const activity of point.activities) {
+    if (visibleActivityIds && !visibleActivityIds.has(activity.id)) continue;
     if (isReadingRoomAudio(activity)) continue;
     const group = groups.find(item => item.types.includes(activity.type));
     if (!group) continue;
@@ -55,7 +56,8 @@ export function PointSection({ point, label, handlers, index = 0, feature = fals
     if (last?.group === group) last.items.push(activity);
     else sections.push({ group, items: [activity] });
   }
-  const { unresolved } = tutorConversationMapping(point.activities, '');
+  const { unresolved: allUnresolved } = tutorConversationMapping(point.activities, '', readingScope);
+  const unresolved = allUnresolved.filter(a => !visibleActivityIds || visibleActivityIds.has(a.id));
 
   return (
     <section id={point.id} data-point-id={point.id} className="relative scroll-mt-24 pb-14 pl-0 md:pl-20">
@@ -122,7 +124,7 @@ export function PointSection({ point, label, handlers, index = 0, feature = fals
   );
 }
 
-function ActivityCard({ a, pointId, handlers }: { a: Activity; pointId: string; handlers: ActivityHandlers }) {
+export function ActivityCard({ a, pointId, handlers }: { a: Activity; pointId: string; handlers: ActivityHandlers }) {
   const done = a.canonical.status === "completed";
   const Icon = activityMeta[a.type].icon;
 

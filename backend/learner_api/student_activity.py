@@ -666,8 +666,12 @@ def start_subject_attempt(request, kind, pk, group_id, activity_id):
             definition['retakeTimeChoice'] = retake_choice
         timing = None
         if payload.get('track_time') is True:
+            if payload.get('timingProtocol') != 1:
+                return _error('Please refresh this page before starting study timing.', 409)
             from .subject_timing import create_session
             attempt_id, timing = create_session(kind, pk, group_id, activity_id, definition)
+            from django.middleware.csrf import get_token
+            timing['csrfToken'] = get_token(request)
             subject_store.start(pk, aptem_id, group_id, activity_id, definition,
                                 attempt_id=attempt_id, timing_session=timing)
         else:

@@ -13,6 +13,44 @@ function point(statuses: ('completed' | 'not-started' | 'in-progress')[]): Point
 }
 afterEach(cleanup);
 
+it.each([true, false])('keeps additional Point recordings accessible when Reading Room availability is %s', available => {
+  const p = point(['completed']);
+  p.activities[0].canonical.contentAvailable = available;
+  const audio = referenceActivity({ ...p.activities[0].canonical, id: 'EXTRA', title: 'Source examples', type: 'podcast',
+    sourceReadingComponentIds: [], additionalPointReadingRoomIds: ['R0'], contentAvailable: true, status: 'not-started' });
+  p.activities.push(audio);
+  const before = JSON.stringify(p);
+  const page = render(<PointSection point={p} handlers={handlers} />);
+  expect(screen.queryByRole('heading', { name: /^Audio/ })).toBeNull();
+  expect(screen.getByText('1/2')).toBeVisible();
+  expect(screen.getByText('50%')).toBeVisible();
+  if (available) {
+    expect(page.container.querySelector('[data-component-id="EXTRA"]')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Read' }));
+    expect(handlers.onReading).toHaveBeenCalledWith(p.activities[0], p.id);
+  } else {
+    fireEvent.click(screen.getByText('Unmatched assigned conversations (1)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Source examples' }));
+    expect(handlers.onAudio).toHaveBeenCalledWith(audio);
+  }
+  expect(JSON.stringify(p)).toBe(before);
+});
+
+it('removes a resolved Stakeholder audiobook card and empty Audio heading without changing Point progress', () => {
+  const p = point(['completed']);
+  p.activities[0] = referenceActivity({ ...p.activities[0].canonical, id: 'COMP-M01-W02-P01-READING', sourceContentType: 'point_reading' });
+  p.activities.push(referenceActivity({ ...p.activities[0].canonical, id: 'COMP-M01-W02-P01-AUDIOBOOK', type: 'podcast',
+    title: 'Alice and George audiobook', sourceContentType: 'audiobook', sourceReadingComponentIds: ['COMP-M01-W02-P01-READING'],
+    expectedHours: 0, status: 'not-started' }));
+  const before = JSON.stringify(p);
+  const page = render(<PointSection point={p} handlers={handlers} />);
+  expect(page.container.querySelector('[data-component-id="COMP-M01-W02-P01-AUDIOBOOK"]')).toBeNull();
+  expect(screen.queryByRole('heading', { name: /^Audio/ })).toBeNull();
+  expect(screen.getByText('1/2')).toBeVisible();
+  expect(screen.getByText('50%')).toBeVisible();
+  expect(JSON.stringify(p)).toBe(before);
+});
+
 it('starts a fully completed Point collapsed and permits manually reopening it', () => {
   const page = render(<PointSection point={point(['completed', 'completed'])} handlers={handlers} />);
   expect(screen.getByRole('button', { name: 'Expand Decision-focused reviews' })).toHaveAttribute('aria-expanded', 'false');

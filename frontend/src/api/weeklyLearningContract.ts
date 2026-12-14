@@ -22,6 +22,8 @@ export type CanonicalSelectedWeek = {
     endTime: string | null; status: string; sessionState: WeeklySessionState; attendance: WeeklyAttendance; joinUrl: string | null } | null;
   activities: { id: string; title: string; type: string; isQuiz: boolean;
     sourceContentType?: string; pointNumber?: number; sourceReadingComponentIds?: string[];
+    /** Studio-only authorized Point destinations; these are NOT direct reading relationships. */
+    additionalPointReadingRoomIds?: string[];
     liveSessionLearning?: LiveSessionLearning;
     liveSessionAccess?: LiveSessionAccess;
     status: 'completed' | 'in-progress' | 'not-started'; expectedHours: number | null; actualHours: number | null;

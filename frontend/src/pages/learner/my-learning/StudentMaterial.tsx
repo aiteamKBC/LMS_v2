@@ -10,6 +10,7 @@ import { previewUrl } from '@/features/old-otjh/previewUrl';
 import { subjectRequest, type SubjectMaterial, type SubjectAttemptResult } from '@/api/studentActivity';
 import { RetakeTimeDialog, type RetakeTimeChoice } from '@/components/feature/RetakeTimeDialog';
 import type { TimeTrackingSession } from '@/api/timeTracking';
+import { flushOwnedTiming } from '@/lib/ownedTiming';
 import { CompletionTimeDialog } from '@/components/feature/CompletionTimeDialog';
 import { declaredCompletedAt as completionInstant, ukDateKey, workingRuleFailure, type WorkingRuleReason } from '@/lib/completionValidation';
 import { useLegacyStudySession } from './useLegacyStudySession';
@@ -165,7 +166,7 @@ function StudentMaterialContent({ kind, learnerId, groupId, activityId, complete
   const attempts = `${base}/${groupId}/${activityId}/attempts/`;
   const quizQuery = catalogueQuiz || reviewQuiz ? '?catalogue_kind=quiz' : readingOnly ? '?activity_part=reading' : '';
   const materialUrl = `${base}/?group_id=${groupId}&activity_id=${activityId}${quizQuery.replace('?', '&')}`;
-  const timerKey = `legacy-study:v1:${encodeURIComponent(kind)}:${encodeURIComponent(learnerId)}:${groupId}:${catalogueQuiz || reviewQuiz ? 'quiz' : 'material'}:${activityId}${readingOnly ? ':reading' : ''}`;
+  const timerKey = `legacy-study:v2:${encodeURIComponent(kind)}:${encodeURIComponent(learnerId)}:${groupId}:${catalogueQuiz || reviewQuiz ? 'quiz' : 'material'}:${activityId}${readingOnly ? ':reading' : ''}`;
   const currentIdentity = useRef(timerKey);
   currentIdentity.current = timerKey;
   // Follow the rendered video, including protected source-file URLs and
@@ -203,7 +204,7 @@ function StudentMaterialContent({ kind, learnerId, groupId, activityId, complete
     requestPending.current = true;
     setBusy(true); setError(''); setResult('');
     const startUrl = `${attempts}${quizQuery}`;
-    const pending = pendingStarts.get(startUrl) || post<StartedAttempt>(startUrl, { track_time: true,
+    const pending = pendingStarts.get(startUrl) || post<StartedAttempt>(startUrl, { track_time: true, timingProtocol: 1,
       ...(retakeTimeChoice ? { retakeTimeChoice } : {}) });
     pendingStarts.set(startUrl, pending);
     try {
@@ -251,6 +252,7 @@ function StudentMaterialContent({ kind, learnerId, groupId, activityId, complete
     setBusy(true); setError('');
     try {
       if (!attemptId || !study.draft) throw new Error('Activity timing is not ready. Please retry.');
+      await flushOwnedTiming(study.draft.timing, false);
       if (declaredCompletion && (!declaredCompletion.day || !declaredCompletion.time)) throw new Error('Select a completion date and time.');
       if (manualSeconds != null && !declaredCompletedAt && !(await confirmTime(manualSeconds))) return;
       if (!mounted.current) return;

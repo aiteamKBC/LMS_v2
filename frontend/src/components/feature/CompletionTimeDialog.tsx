@@ -1,7 +1,8 @@
 import { useExplicitDialogDismissal } from '@/components/feature/DialogDismissalPolicy';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AppIcon } from './AppIcon';
+import { ActivityDialogPresentation } from './ActivityDialogPresentation';
 import type { WorkingHoursHoliday } from '@/lib/componentAccessWindow';
 import {
   declaredCompletedAt,
@@ -53,7 +54,10 @@ export function CompletionTimeDialog({
   onSubmit,
   onClose,
 }: CompletionTimeDialogProps) {
-  const explicitDismissal = useExplicitDialogDismissal();
+  const studio = useContext(ActivityDialogPresentation) === 'studio';
+  // Completion recovery retains Tab's Cancel/Escape/backdrop handling. Other
+  // Studio dialogs continue to follow the workspace's explicit-close policy.
+  const explicitDismissal = useExplicitDialogDismissal() && !studio;
   const titleId = useId();
   const dateId = useId();
   const timeId = useId();
@@ -123,7 +127,9 @@ export function CompletionTimeDialog({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-foreground-950/40 p-3 backdrop-blur-sm sm:p-6"
+      data-studio-completion-recovery={studio || undefined}
+      style={studio ? { zIndex: 140 } : undefined}
+      className={`${studio ? 'studio-lovable studio-completion-recovery ' : ''}fixed inset-0 z-[100] flex items-center justify-center bg-foreground-950/40 p-3 backdrop-blur-sm sm:p-6`}
       onClick={event => { if (!explicitDismissal && event.target === event.currentTarget) onClose(); }}
     >
       <div
@@ -243,10 +249,11 @@ export function CompletionTimeDialog({
           <button
             type="button"
             onClick={submit}
+            data-studio-completion-submit={studio || undefined}
             disabled={!canSubmit}
             aria-disabled={!canSubmit}
             title={!complete ? 'Select a completion date and time.' : undefined}
-            className="inline-flex items-center gap-2 rounded-xl bg-primary-600 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-primary-700 disabled:cursor-not-allowed disabled:bg-foreground-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"
+            className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold transition disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 ${studio ? 'hover:opacity-90' : 'bg-primary-600 text-white hover:bg-primary-700 disabled:bg-foreground-300'}`}
           >
             <AppIcon className={canSubmit ? 'ri-check-line' : 'ri-lock-line'} />
             {submitting ? 'Submitting…' : 'Final Submit'}

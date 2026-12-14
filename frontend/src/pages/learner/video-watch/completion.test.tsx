@@ -27,6 +27,8 @@ vi.mock('pdfjs-dist', () => ({
 
 (globalThis as Record<string, unknown>).AppIcon = ({ className }: { className?: string }) => <i className={className} />;
 
+// Current-session fixtures use the approved v2 cutover namespace; legacy v1
+// retention is verified separately and must never be adopted as new credit.
 const session = vi.hoisted(() => ({
   account: { role: 'learner' as 'learner' | 'admin' | 'staff', subjectType: 'learner', subjectId: 1, learnerRecordId: null as number | null },
   isInitialized: true,
@@ -492,7 +494,7 @@ it.each([
   const savedSession = { sessionId: `unavailable-${kind}-${type}-${rewardTracking}`, trackingToken: 'retained-token',
     startedAt: '2026-10-01T09:00:00Z', countingMode: type === 'video' ? 'active_playback' as const : 'visible_page' as const,
     persistent: true, rewardTracking };
-  const key = `learner_activity_timer:v1:${kind}:1:C1`;
+  const key = `learner_activity_timer:v2:${kind}:1:C1`;
   localStorage.setItem(key, JSON.stringify({ elapsedSeconds: 25, session: savedSession }));
   vi.spyOn(performance, 'now').mockReturnValue(0);
   vi.mocked(checkpointTimeTracking).mockResolvedValue({ ...savedSession, savedSeconds: 25 });
@@ -521,7 +523,7 @@ it.each([
 it('retains the activity draft and shows no success notice if progress saving fails after rewards are disabled', async () => {
   const savedSession = { sessionId: 'retry-disabled', trackingToken: 'retained-token', startedAt: '2026-10-01T09:00:00Z',
     countingMode: 'visible_page' as const, persistent: true, rewardTracking: true };
-  const key = 'learner_activity_timer:v1:commercial:1:C1';
+  const key = 'learner_activity_timer:v2:commercial:1:C1';
   localStorage.setItem(key, JSON.stringify({ elapsedSeconds: 25, session: savedSession }));
   vi.spyOn(performance, 'now').mockReturnValue(0);
   vi.mocked(checkpointTimeTracking).mockResolvedValue({ ...savedSession, savedSeconds: 25 });
@@ -619,7 +621,7 @@ it('does not count a failed reading preview as reading time', async () => {
   expect(request).toHaveBeenCalledWith(expect.stringContaining('sample.pdf'), expect.anything());
   now = 60000;
   unmount();
-  const saved = JSON.parse(localStorage.getItem('learner_activity_timer:v1:apprenticeship:1:C1')!);
+  const saved = JSON.parse(localStorage.getItem('learner_activity_timer:v2:apprenticeship:1:C1')!);
   expect(saved.elapsedSeconds).toBe(0);
 });
 
@@ -1389,8 +1391,23 @@ it.each(['podcast', 'audio'])('saves five minutes of muted background %s, exclud
 });
 
 
-it('preserves a saved audio session and flushes the last seconds when leaving the page', async () => {
+it('retains scalar-only legacy drafts and starts a separate current-client session', async () => {
   const key = 'learner_activity_timer:v1:apprenticeship:1:C1';
+  const saved = JSON.stringify({ elapsedSeconds: 300, session: { sessionId: 'LEGACY', trackingToken: 'legacy-token',
+    startedAt: new Date().toISOString(), countingMode: 'visible_page' } });
+  localStorage.setItem(key, saved);
+  const audio = { ...first, type: 'podcast', component: 'Podcast', audioUrl: 'https://example.test/lesson.mp3' };
+  vi.mocked(fetchLearnerDetail).mockResolvedValue({ ...detail(), components: [audio] } as unknown as LearnerDetail);
+  mount();
+  await screen.findByText(/earlier timing draft is retained for separate review/i);
+  await waitFor(() => expect(startTimeTracking).toHaveBeenCalledTimes(1));
+  expect(localStorage.getItem(key)).toBe(saved);
+  expect(JSON.parse(localStorage.getItem(key.replace(':v1:', ':v2:'))!).elapsedSeconds).toBe(0);
+  expect(checkpointTimeTracking).not.toHaveBeenCalled();
+});
+
+it('preserves a saved audio session and flushes the last seconds when leaving the page', async () => {
+  const key = 'learner_activity_timer:v2:apprenticeship:1:C1';
   const savedSession = { sessionId: 'OLD', trackingToken: 'old-token', startedAt: new Date(Date.now() - 600000).toISOString(), countingMode: 'visible_page' };
   localStorage.setItem(key, JSON.stringify({ elapsedSeconds: 300, session: savedSession }));
   const audioComponent = { ...first, type: 'podcast', component: 'Podcast', audioUrl: 'https://example.test/lesson.mp3' };
@@ -1408,7 +1425,7 @@ it('preserves a saved audio session and flushes the last seconds when leaving th
 });
 
 it('revalidates a reward draft with the server instead of discarding it for device clock skew', async () => {
-  const key = 'learner_activity_timer:v1:apprenticeship:1:C1';
+  const key = 'learner_activity_timer:v2:apprenticeship:1:C1';
   const savedSession = { sessionId: 'REWARD', trackingToken: 'saved-token', startedAt: '2099-01-01T00:00:00Z', countingMode: 'visible_page' as const, rewardTracking: true };
   localStorage.setItem(key, JSON.stringify({ elapsedSeconds: 300, session: savedSession }));
   vi.mocked(resumeTimeTracking).mockResolvedValue(savedSession);
@@ -1422,7 +1439,7 @@ it('revalidates a reward draft with the server instead of discarding it for devi
 });
 
 it('keeps an expired reward draft after a failed recovery and restores its original time on retry', async () => {
-  const key = 'learner_activity_timer:v1:apprenticeship:1:C1';
+  const key = 'learner_activity_timer:v2:apprenticeship:1:C1';
   const old = { sessionId: 'EXPIRED', trackingToken: 'old-token', startedAt: '2026-01-01T00:00:00Z', countingMode: 'visible_page' as const, rewardTracking: true };
   localStorage.setItem(key, JSON.stringify({ elapsedSeconds: 300, session: old }));
   vi.mocked(resumeTimeTracking).mockRejectedValue(Object.assign(new Error('The activity timing session has expired.'), { code: 'expired_tracking_session' }));
@@ -1440,7 +1457,7 @@ it('keeps an expired reward draft after a failed recovery and restores its origi
 });
 
 it.each(['commercial', 'apprenticeship'])('restores a multi-day %s reading draft and confirms the same accumulated time', async kind => {
-  const key = `learner_activity_timer:v1:${kind}:1:C1`;
+  const key = `learner_activity_timer:v2:${kind}:1:C1`;
   const old = { sessionId: 'DURABLE', trackingToken: 'same-signed-token', startedAt: '2026-01-01T00:00:00Z',
     countingMode: 'visible_page' as const, persistent: true };
   localStorage.setItem(key, JSON.stringify({ elapsedSeconds: 300, session: old }));
@@ -1480,7 +1497,7 @@ it.each(['commercial', 'apprenticeship'].flatMap(kind =>
   if (pendingStart) await act(async () => { finishStart(persistent); });
   const restore = await within(dialog).findByRole('button', { name: 'Restore saved time' });
   await waitFor(() => expect(restore).toBeEnabled());
-  expect(JSON.parse(localStorage.getItem(`learner_activity_timer:v1:${kind}:1:C1`)!)).toMatchObject({
+  expect(JSON.parse(localStorage.getItem(`learner_activity_timer:v2:${kind}:1:C1`)!)).toMatchObject({
     session: { sessionId: 'OFFLINE', trackingToken: 'original-token' },
   });
   fireEvent.click(restore);
@@ -1503,7 +1520,7 @@ it('keeps a review-required timing error visible without offering a misleading r
   fireEvent.click(await screen.findByRole('button', { name: 'No, finish without reflection' }));
   expect(await screen.findByText(message)).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Restore saved time' })).not.toBeInTheDocument();
-  expect(localStorage.getItem('learner_activity_timer:v1:apprenticeship:1:C1')).not.toBeNull();
+  expect(localStorage.getItem('learner_activity_timer:v2:apprenticeship:1:C1')).not.toBeNull();
 });
 
 it('retries a persistent reading checkpoint on reconnect without erasing the draft', async () => {
@@ -1520,7 +1537,7 @@ it('retries a persistent reading checkpoint on reconnect without erasing the dra
   // Trigger the same sync path as the interval without changing the activity clock.
   act(() => window.dispatchEvent(new Event('online')));
   await screen.findByText(/Your draft is kept on this device.*offline/);
-  expect(JSON.parse(localStorage.getItem('learner_activity_timer:v1:apprenticeship:1:C1')!).session.sessionId).toBe('PERIODIC');
+  expect(JSON.parse(localStorage.getItem('learner_activity_timer:v2:apprenticeship:1:C1')!).session.sessionId).toBe('PERIODIC');
   act(() => window.dispatchEvent(new Event('online')));
   await waitFor(() => expect(screen.queryByText(/Your draft is kept on this device.*offline/)).not.toBeInTheDocument());
   expect(checkpointTimeTracking).toHaveBeenCalledTimes(2);
@@ -1538,7 +1555,7 @@ it.each([
   const saved = { ...pending, componentProgress: [savedRecord] } as unknown as LearnerDetail;
   vi.mocked(fetchLearnerDetail).mockResolvedValueOnce(pending).mockResolvedValue(saved);
   vi.mocked(submitComponentProgress).mockResolvedValue({ record: savedRecord } as unknown as ComponentProgressResponse);
-  localStorage.setItem('learner_activity_timer:v1:apprenticeship:1:C1', JSON.stringify({
+  localStorage.setItem('learner_activity_timer:v2:apprenticeship:1:C1', JSON.stringify({
     elapsedSeconds: 300,
     session: { sessionId: 'S1', trackingToken: 'token', startedAt: new Date().toISOString(), countingMode: 'visible_page' },
   }));
@@ -1600,7 +1617,7 @@ it.each(['commercial', 'apprenticeship'])('uses the final lower reflection time 
 it('freezes reading on refresh and resumes the saved seconds only after the reading loads again', async () => {
   const events = vi.spyOn(window, 'addEventListener');
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-  const key = 'learner_activity_timer:v1:apprenticeship:1:C1';
+  const key = 'learner_activity_timer:v2:apprenticeship:1:C1';
   const savedSession = { sessionId: 'READING', trackingToken: 'reading-token', startedAt: new Date().toISOString(), countingMode: 'visible_page' };
   localStorage.setItem(key, JSON.stringify({ elapsedSeconds: 31, session: savedSession }));
   const reading = { ...first, type: 'reading', component: 'Reading', contentHtml: '<p>Synthetic reading content</p>' };
@@ -1674,7 +1691,7 @@ it.each(['timer', 'input'])('excludes muted video time while preserving the sele
   now += 3000;
   fireEvent.pause(video);
   expect(screen.getByRole('timer')).toHaveAccessibleName('Time on this activity: 00 hours, 00 minutes, 05 seconds');
-  expect(JSON.parse(localStorage.getItem('learner_activity_timer:v1:apprenticeship:1:C1')!).elapsedSeconds).toBe(5);
+  expect(JSON.parse(localStorage.getItem('learner_activity_timer:v2:apprenticeship:1:C1')!).elapsedSeconds).toBe(5);
   act(() => { visibility = 'visible'; document.dispatchEvent(new Event('visibilitychange')); });
   if (source === 'input') fireEvent.change(screen.getByLabelText('Minutes spent'), { target: { value: '40' } });
   fireEvent.click(screen.getByRole('button', { name: 'Finish' }));

@@ -8,14 +8,22 @@ from django.utils.dateparse import parse_datetime
 from .time_tracking import (
     TrackingSessionError,
     component_access_is_open,
-    issue_tracking_session,
+    issue_tracking_session as _issue_tracking_session,
     outside_uk_working_hours,
     verify_tracking_session,
 )
 
 
+def issue_tracking_session(**kwargs):
+    # Signature/rule unit tests use the approved client protocol. The isolated
+    # PostgreSQL suite verifies the persistent ownership boundary itself.
+    with patch('learner_api.owned_timing.start', return_value={}):
+        return _issue_tracking_session(**kwargs, ownership=True)
+
+
 class TimeTrackingSessionTests(SimpleTestCase):
     def setUp(self):
+        self.enterContext(patch('learner_api.owned_timing.evidence', return_value={'ownedSeconds': 20}))
         holiday_patch = patch('learner_api.time_tracking.is_working_hours_holiday', return_value=False)
         self.holidays = holiday_patch.start()
         self.addCleanup(holiday_patch.stop)
@@ -46,7 +54,7 @@ class TimeTrackingSessionTests(SimpleTestCase):
         self.assertEqual(result["claimedSeconds"], 12)
         self.assertEqual(result["serverSessionSeconds"], 20)
         self.assertEqual(result["verifiedSeconds"], 12)
-        self.assertEqual(result["source"], "signed_session_capped_active_playback")
+        self.assertEqual(result["source"], "signed_session_owned_active_playback")
 
     def test_claim_cannot_exceed_signed_server_session(self):
         result = self.verify(claimed_seconds=999)
@@ -140,7 +148,7 @@ class TimeTrackingSessionTests(SimpleTestCase):
             submitted_at=self.started_at + timedelta(seconds=20),
         )
         self.assertEqual(result["verifiedSeconds"], 20)
-        self.assertEqual(result["source"], "signed_session_capped_active_playback")
+        self.assertEqual(result["source"], "signed_session_owned_active_playback")
         with self.assertRaisesRegex(TrackingSessionError, "does not match"):
             verify_tracking_session(
                 session["trackingToken"], activity_kind="component", activity_id="AUDIO-2",

@@ -43,6 +43,20 @@ it('lists issued references without N+1 reads or automatic issuance and reuses t
   expect(pdf.addImage).toHaveBeenCalledWith('data:image/png;base64,synthetic', 'PNG', 0, 0, 297, 210);
   expect(calls.every(call => call.method === 'GET')).toBe(true);
 });
+it('opts weekly records into the reference design and keeps canonical verification and PDF identity', async () => {
+  render(<MemoryRouter><StudioCertificates identity={{ kind: 'commercial', id: '125' }} subjects={[]} preview={false} weekRef="week:M1:W1" /></MemoryRouter>);
+  await screen.findByText('Issued certificate');
+  fireEvent.click(screen.getByRole('button', { name: 'Preview certificate' }));
+  const button = await screen.findByRole('button', { name: 'Download PDF' });
+  expect(document.querySelectorAll('[data-studio-weekly-certificate]')).toHaveLength(2);
+  expect(document.querySelector('#certificate-print-area')).toHaveTextContent('Synthetic Learner');
+  expect(document.querySelector('#certificate-print-area')).toHaveTextContent('SYNTHETIC-11');
+  fireEvent.click(button);
+  await waitFor(() => expect(pdf.save).toHaveBeenCalledWith('SYNTHETIC-11.pdf'));
+  expect(pdf.addImage).toHaveBeenCalledWith('data:image/png;base64,synthetic', 'PNG', 0, 0, 297, 297 * 794 / 1123);
+  expect(calls.some(call => call.path === '/learner_api/certificates/verify/verified-token/')).toBe(true);
+  expect(calls.every(call => call.method === 'GET')).toBe(true);
+});
 it('shows server eligibility exactly and issues only after an explicit CSRF-protected request', async () => {
   issued = false; eligible = true; view();
   const button = await screen.findByRole('button', { name: 'Request certificate' });
