@@ -12,8 +12,9 @@ import type { StudioLearnerIdentity } from '../learning/useStudioLearning';
 
 const action = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-[var(--studio-border-strong)] bg-[var(--studio-accent-surface)] px-3 py-2 text-xs font-semibold text-[var(--studio-accent-ink)] disabled:cursor-not-allowed disabled:opacity-50';
 
-export function StudioWeekLiveSession({ week, session, identity }: {
+export function StudioWeekLiveSession({ week, session, identity, onRecording }: {
   week: CanonicalWeek; session: CanonicalSelectedWeek['liveSession']; identity: StudioLearnerIdentity;
+  onRecording?: () => void;
 }) {
   const { auth } = useAuth();
   const [now, setNow] = useState(Date.now);
@@ -56,6 +57,7 @@ export function StudioWeekLiveSession({ week, session, identity }: {
     <p className="!mt-1 text-xs text-[var(--studio-text-muted)]">{validStart ? `${dateLabel(ukDate(session.start))} · ${ukTime(session.start)}${session.endTime ? ` – ${session.endTime}` : ''} (UK time)` : 'Time to be confirmed'}</p>
     </div>
     <div className="flex shrink-0 flex-wrap gap-2 sm:justify-end">
+      {onRecording && <button type="button" className={action} onClick={onRecording}>Watch recording</button>}
       {attend ? <a className={action} href={session.joinUrl!} target="_blank" rel="noopener noreferrer">Attend<ExternalLink size={13} aria-hidden="true" /></a>
         : <button type="button" className={action} disabled title={help}>Attend<ExternalLink size={13} aria-hidden="true" /></button>}
       <button type="button" className={action} disabled={!ownAccount || state === 'cancelled' || state === 'attended'} onClick={() => setReportMode(catchup ? 'catch-up' : 'absence')}>{catchup ? 'Book Catchup Session' : 'Authorised absence'}</button>
