@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({ state: {} as Record<string, unknown>, mounted:
 vi.mock('./context', () => ({ useReferenceStudio: () => mocks.state }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account: { id: 'timer-test-account' } } }) }));
 vi.mock('./PointGuidance', () => ({ PointGuidance: () => null }));
-vi.mock('../home/posterPreview', () => ({ posterPreview: vi.fn().mockResolvedValue('data:image/png;base64,Y292ZXI=') }));
+vi.mock('../home/posterPreview', () => ({ posterPreview: vi.fn().mockResolvedValue('data:image/png;base64,Y292ZXI='), peekPosterPreview: vi.fn() }));
 vi.mock('./StudioWeekCompletion', () => ({ StudioWeekCompletion: () => null }));
 vi.mock('@/api/learnerDetail', () => ({ fetchLearnerDetail: (...args: unknown[]) => mocks.details(...args) }));
 vi.mock('./studioGuidanceRead', () => ({ readStudioGuidance: (...args: unknown[]) => mocks.details(...args).then((data: object) => ({ resourceUrls: [], ...data })) }));
