@@ -7205,7 +7205,7 @@ REVIEW_MEETING_SUMMARY_REVIEW_TYPES = {
     curriculum_review_types.REVIEW_TYPE_CODE_MCM,
     curriculum_review_types.REVIEW_TYPE_CODE_PROGRESS_REVIEW,
 }
-COACH_MEETING_SUMMARY_MODEL = getattr(settings, "OPENAI_MEETING_SUMMARY_MODEL", "") or getattr(settings, "OPENAI_MODEL", "gpt-4o-mini")
+COACH_MEETING_SUMMARY_MODEL = getattr(settings, "OPENAI_MEETING_SUMMARY_MODEL", "") or getattr(settings, "OPENAI_MODEL", "gpt-6.1-terra")
 COACH_MEETING_TRANSCRIPT_UPLOAD_MAX_BYTES = 5 * 1024 * 1024
 # How much transcript the recap prompt may carry. The previous 18,000 was
 # under an hour of speech, so a normal coaching meeting was summarised from
@@ -8819,7 +8819,7 @@ def openai_meeting_summary(
         # JSON content when a GPT-5 reasoning model was configured.
         "max_completion_tokens": 4000,
     }
-    if COACH_MEETING_SUMMARY_MODEL.lower().startswith("gpt-5"):
+    if COACH_MEETING_SUMMARY_MODEL.lower().startswith(("gpt-5", "gpt-6")):
         completion_options["reasoning_effort"] = "low"
 
     response = client.chat.completions.create(
