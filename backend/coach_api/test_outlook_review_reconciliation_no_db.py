@@ -1,4 +1,5 @@
 """Safety decisions for Outlook reconciliation without database or live Graph I/O."""
+import json
 from datetime import date, datetime, time, timezone
 from contextlib import nullcontext
 from types import SimpleNamespace
@@ -231,3 +232,79 @@ class OutlookReviewReconciliationTests(SimpleTestCase):
         self.assertEqual(current.sync_state, CoachCalendarEvent.SYNC_CANCELLED)
         self.assertIsNone(current.scheduled_date)
         self.assertEqual(current.graph_event_id, "")
+
+
+def undecorated(view):
+    """Return the view body, past the access and HTTP-method decorators.
+
+    Both use ``functools.wraps``; the session identity those decorators
+    establish is re-read inside the body through ``authenticated_coach_email``,
+    which these tests patch.
+    """
+    while hasattr(view, "__wrapped__"):
+        view = view.__wrapped__
+    return view
+
+
+class OutlookReconcileEndpointTests(SimpleTestCase):
+    """The booking dialog waits on this endpoint before it shows any slot."""
+
+    owner = "coach@example.test"
+
+    def call(self, **patches):
+        from django.test import RequestFactory
+
+        from . import views
+
+        request = RequestFactory().post(
+            "/coach_api/coach/reviews/outlook-reconcile",
+            data={"date": "2027-01-15"}, content_type="application/json",
+        )
+
+        def refuse_dashboard_loader(_owner_email):
+            raise AssertionError(
+                "The dashboard caseload loader prefetches KSB, plan and activity "
+                "rows; this endpoint must stay on the lean id query."
+            )
+
+        with patch.object(views, "authenticated_coach_email", return_value=self.owner), \
+                patch.object(views, "fetch_caseload_dashboard_profiles",
+                             side_effect=refuse_dashboard_loader), \
+                patch.object(views, "fetch_caseload_learner_ids", return_value={7}) as ids, \
+                patch.object(reconciliation, "reconcile_owner_day", **patches) as day:
+            response = undecorated(views.coach_review_outlook_reconcile)(request)
+        return response, ids, day
+
+    def test_counts_are_returned_without_the_dashboard_caseload_loader(self):
+        result = {"released": 1, "releasedEventKeys": ["imported-review:synthetic"],
+                  "needsReview": 0}
+        response, ids, day = self.call(return_value=result)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content), result)
+        ids.assert_called_once_with(self.owner)
+        self.assertEqual(day.call_args.kwargs["allowed_learner_ids"], {7})
+
+    def test_unfinished_outlook_check_is_reported_without_a_server_error(self):
+        # A 5xx here is counted as a failing release by the post-deploy error
+        # watch even when the deployment itself is healthy.
+        response, _ids, _day = self.call(
+            side_effect=reconciliation.OutlookReconciliationUnavailable(
+                "Outlook could not confirm Review bookings. Retry."),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        body = json.loads(response.content)
+        self.assertIs(body["unverified"], True)
+        self.assertEqual(body["message"], "Outlook could not confirm Review bookings. Retry.")
+        self.assertEqual((body["needsReview"], body["released"], body["releasedEventKeys"]),
+                         (0, 0, []))
+
+    def test_unexpected_failure_is_reported_without_a_server_error(self):
+        with self.assertLogs("coach_api.views", level="ERROR"):
+            response, _ids, _day = self.call(side_effect=RuntimeError("database timeout"))
+
+        self.assertEqual(response.status_code, 200)
+        body = json.loads(response.content)
+        self.assertIs(body["unverified"], True)
+        self.assertNotIn("database timeout", json.dumps(body))

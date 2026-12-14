@@ -5,6 +5,7 @@ import { initialReviewBookingDate, initialReviewBookingDuration } from './import
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import Swal from 'sweetalert2';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { ReviewFormRenderer } from '@/components/reviews/ReviewFormRenderer';
 import { McmPlanningSection } from '@/components/reviews/McmPlanningSection';
@@ -23,6 +24,7 @@ import { ImportedValue } from '@/pages/learner/reviews/imported/ImportedReviewSe
 import {
   adoptMigratedReviewBooking,
   bookMigratedReview,
+  cancelMigratedReviewMeeting,
   fetchCoachReviewSlots,
   rescheduleMigratedReview,
   calculateReviewInstanceProgress,
@@ -436,6 +438,7 @@ function ReviewInstanceContent({
   const [saving, setSaving] = useState(false);
   const [summaryDialogOpen, setSummaryDialogOpen] = useState(false);
   const [bookingOpen, setBookingOpen] = useState(false);
+  const [meetingCancelNotice, setMeetingCancelNotice] = useState('');
   const [bookingDate, setBookingDate] = useState('');
   const [bookingTime, setBookingTime] = useState('09:00');
   const [bookingDuration, setBookingDuration] = useState(60);
@@ -1052,6 +1055,45 @@ function ReviewInstanceContent({
     }
   };
 
+  const cancelImportedMeeting = async () => {
+    if (!definition?.canCancelMeeting || isViewingAsCoach || saving) return;
+    const confirmation = await Swal.fire({
+      icon: 'warning', title: 'Cancel this meeting?',
+      text: 'The Outlook/Teams invitation and LMS booking will be cancelled. Saved review answers, signatures and attendance stay on the review.',
+      showCancelButton: true, confirmButtonText: 'Cancel Meeting', cancelButtonText: 'Keep Meeting',
+      confirmButtonColor: '#b91c1c',
+    });
+    if (!confirmation.isConfirmed) return;
+    setSaving(true);
+    setError(null);
+    setMeetingCancelNotice('');
+    let cancelled = false;
+    try {
+      await cancelMigratedReviewMeeting(definition.instance.id);
+      cancelled = true;
+      const updated = await fetchReviewInstanceForm(definition.instance.id);
+      // Preserve unsaved form work; cancellation only changes the appointment.
+      setDefinition(current => current ? { ...current, booking: updated.booking,
+        canCancelMeeting: updated.canCancelMeeting, localStatus: updated.localStatus,
+        instance: { ...current.instance, status: updated.instance.status } } : current);
+      setBookingOpen(false);
+      setMeetingCancelNotice('Meeting cancelled in LMS and Outlook/Teams.');
+      onStatusChanged?.(updated.localStatus || updated.instance.status);
+    } catch (err) {
+      if (cancelled) {
+        setDefinition(current => current ? { ...current, canCancelMeeting: false,
+          booking: current.booking ? { ...current.booking, booked: false, reserved: false,
+            canBook: false, canReschedule: false, meetingLink: null, scheduledDate: null,
+            scheduledTime: null, syncState: 'cancelled' } : undefined } : current);
+        setMeetingCancelNotice('Meeting cancelled. Reload the review to refresh its booking details.');
+      } else {
+        setError(err instanceof Error ? err.message : 'Unable to cancel this meeting.');
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const reopen = async () => {
     if (!definition || definition.canReopen === false || reopening || isViewingAsCoach) return;
     setReopening(true);
@@ -1396,6 +1438,14 @@ function ReviewInstanceContent({
                 {definition.booking.meetingLink ? <a href={definition.booking.meetingLink} onClick={joinImportedBooking} onAuxClick={e => { if (e.button === 1) joinImportedBooking(); }} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block font-semibold text-primary-700 underline">Join Teams</a> : null}
               </section>
             ) : null}
+            {definition.source === 'aptem' && definition.canCancelMeeting && !isViewingAsCoach ? (
+              <section aria-label="Cancel imported review meeting" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm">
+                <p className="text-red-800">Cancel the calendar meeting while keeping the review record and saved work.</p>
+                <button type="button" onClick={() => { void cancelImportedMeeting(); }} disabled={saving}
+                  className="mt-2 rounded-lg border border-red-300 bg-white px-4 py-2 font-semibold text-red-700 disabled:opacity-60">Cancel Meeting</button>
+              </section>
+            ) : null}
+            {meetingCancelNotice && <p role="status" className="text-sm text-green-700">{meetingCancelNotice}</p>}
             {definition.migratedForm && !personalSupportForm && definition.booking?.eventKey && definition.booking.syncState === 'synced' ? (
               <MigratedMeetingIntelligence
                 key={`${definition.instance.id}:${migratedIntelligenceRevision}`}

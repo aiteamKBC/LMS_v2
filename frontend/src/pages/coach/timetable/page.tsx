@@ -98,6 +98,7 @@ function eventDetailsPath(event: TimetableEvent) {
 interface TimetableEvent {
   id: string;
   bookingOnly?: boolean;
+  bookingReserved?: boolean;
   eventKey?: string;
   title: string;
   type: 'coaching' | 'live-session' | 'review' | 'employer-meeting' | 'welfare' | 'admin' | 'personal';
@@ -147,6 +148,7 @@ interface TimetableEvent {
   meetingLink?: string;
   graphWebLink?: string;
   syncWarning?: string;
+  syncState?: 'pending' | 'syncing' | 'synced' | 'failed' | 'reconciliation' | 'cancelled';
   reviewResponses?: Record<string, string>;
   reviewCompletedAt?: string | null;
   /** Set on every occurrence produced by a Curriculum Review template --
@@ -2015,6 +2017,15 @@ export default function CoachTimetablePage() {
 
   const handleEventAction = useCallback(async (action: 'start' | 'complete' | 'sign' | 'cancel') => {
     if (!selectedEvent?.eventKey) return;
+    if (action === 'cancel' && selectedEvent.reviewSource === 'aptem') {
+      const confirmation = await Swal.fire({
+        icon: 'warning', title: 'Cancel this meeting?',
+        text: 'The Outlook/Teams invitation and LMS booking will be cancelled. Saved review work stays on the review.',
+        showCancelButton: true, confirmButtonText: 'Cancel Meeting', cancelButtonText: 'Keep Meeting',
+        confirmButtonColor: '#b91c1c',
+      });
+      if (!confirmation.isConfirmed) return;
+    }
     if (action === 'complete' && selectedEvent.source === 'progress-review') {
       setEventActionError(null);
       setEventActionNotice(null);
@@ -2038,7 +2049,7 @@ export default function CoachTimetablePage() {
         }),
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || `Request failed with ${response.status}`);
+      if (!response.ok) throw new Error(data.detail || data.message || `Request failed with ${response.status}`);
       const updatedEvent = data.event as TimetableEvent;
       const nextSelectedEvent = updateSingleEvent(updatedEvent);
       setEventActionNotice(sanitizeCalendarSyncMessage(data.warning) || null);
@@ -3016,13 +3027,15 @@ export default function CoachTimetablePage() {
                             {selectedEvent.source === 'progress-review' ? 'Open review form' : 'Complete'}
                           </button>
                         )}
-                        {(selectedEvent.status === 'scheduled' || selectedEvent.status === 'in-progress') && (
+                        {((selectedEvent.reviewSource === 'aptem'
+                          ? selectedEvent.bookingReserved && ['synced', 'failed'].includes(selectedEvent.syncState || '')
+                          : selectedEvent.status === 'scheduled' || selectedEvent.status === 'in-progress')) && (
                           <button
                             onClick={() => handleEventAction('cancel')}
                             disabled={eventActionBusy}
                             className="rounded-lg border border-red-200 bg-white px-3.5 py-2.5 text-[12px] font-bold text-red-700 transition-smooth hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer whitespace-nowrap"
                           >
-                            <AppIcon className="ri-close-circle-line mr-1"></AppIcon>Cancel
+                            <AppIcon className="ri-close-circle-line mr-1"></AppIcon>{selectedEvent.reviewSource === 'aptem' ? 'Cancel Meeting' : 'Cancel'}
                           </button>
                         )}
                       </div>

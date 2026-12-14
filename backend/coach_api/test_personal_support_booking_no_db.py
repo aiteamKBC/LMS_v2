@@ -68,8 +68,7 @@ class PersonalSupportBookingStateTests(SimpleTestCase):
 
     def test_confirmed_outlook_cancellation_allows_new_schedule_without_resetting_plan(self):
         released = self.record(status="not-scheduled", sync_state="cancelled",
-                               graph_event_id="", meeting_link="", scheduled_date=None,
-                               scheduled_time=None)
+                               scheduled_date=None, scheduled_time=None)
         state = self.state(overlay=SimpleNamespace(status="in-progress", completed_at=None),
                            record=released)
         self.assertTrue(state["canBook"])
@@ -122,6 +121,32 @@ class PersonalSupportBookingStateTests(SimpleTestCase):
         other_review = apply_imported_state(
             {**event, "importedReviewType": "Progress Review"}, self.record(), compact=True)
         self.assertEqual(other_review["status"], "scheduled")
+
+    def test_cancelled_appointment_is_unbooked_while_plan_stays_in_progress(self):
+        event = {"sourceStatus": "in-progress", "status": "in-progress",
+                 "importedReviewType": "Personal Support Plan", "ownerEmail": self.owner}
+        record = self.record(status="not-scheduled", sync_state="cancelled",
+                             scheduled_date=None, scheduled_time=None)
+        overlay = SimpleNamespace(source_review_id=19, owner_email=self.owner,
+                                  status="in-progress", completed_at=None)
+        result = apply_imported_state(event, record, overlay, compact=True)
+        self.assertEqual(result["status"], "not-scheduled")
+        self.assertEqual(result["localStatus"], "in-progress")
+        self.assertFalse(result["bookingReserved"])
+        self.assertFalse(result["invited"])
+        self.assertEqual(result["meetingLink"], "")
+
+    def test_cancelled_meeting_keeps_completed_review_status(self):
+        event = {"sourceStatus": "in-progress", "status": "in-progress",
+                 "importedReviewType": "Progress Review", "ownerEmail": self.owner}
+        record = self.record(status="not-scheduled", sync_state="cancelled",
+                             scheduled_date=None, scheduled_time=None)
+        overlay = SimpleNamespace(source_review_id=19, owner_email=self.owner,
+                                  status="completed", completed_at=timezone.now())
+        result = apply_imported_state(event, record, overlay, compact=True)
+        self.assertEqual(result["status"], "completed")
+        self.assertFalse(result["bookingReserved"])
+        self.assertEqual(result["meetingLink"], "")
 
     def test_completed_and_preview_plans_remain_unbookable(self):
         self.assertFalse(self.state(review=self.review("completed"))["canBook"])
@@ -234,8 +259,7 @@ class PersonalSupportBookingStateTests(SimpleTestCase):
     def test_rebooking_verified_deleted_meeting_uses_new_graph_operation(self):
         future = timezone.now().astimezone(ZoneInfo("Europe/London")).date() + timedelta(days=30)
         record = self.record(status="not-scheduled", sync_state="cancelled",
-                             graph_event_id="", meeting_link="", scheduled_date=None,
-                             scheduled_time=None, save=Mock())
+                             scheduled_date=None, scheduled_time=None, save=Mock())
         old_operation = "old-operation"
         record.operation_id = old_operation
         review = self.review(id=7, modernVisibility="current")
@@ -253,6 +277,8 @@ class PersonalSupportBookingStateTests(SimpleTestCase):
                  "source": "progress-review", "importedReviewType": "Personal Support Plan"}
 
         def confirmed_sync(_pk, _event):
+            self.assertEqual(record.graph_event_id, "")
+            self.assertEqual(record.meeting_link, "")
             record.sync_state = "synced"
             record.graph_event_id = "replacement-id"
             record.meeting_link = "https://example.invalid/new-meeting"
@@ -281,4 +307,6 @@ class PersonalSupportBookingStateTests(SimpleTestCase):
         self.assertEqual(record.status, CoachCalendarEvent.STATUS_SCHEDULED)
         self.assertNotEqual(record.operation_id, old_operation)
         self.assertEqual((record.scheduled_date, record.scheduled_time), (future, time(11)))
-        record.save.assert_called_once_with(update_fields=["operation_id", "status", "updated_at"])
+        record.save.assert_called_once_with(update_fields=["operation_id", "status", "graph_event_id",
+            "graph_immutable_event_id", "graph_organizer_email", "graph_web_link",
+            "meeting_link", "meeting_provider", "updated_at"])

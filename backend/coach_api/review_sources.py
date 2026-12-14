@@ -513,6 +513,11 @@ def apply_imported_state(event, record=None, overlay=None, *, compact=False):
             event["reviewCompletedAt"] = overlay.completed_at.isoformat()
         elif lms_history:
             event["reviewCompletedAt"] = None
+    # Cancelling the appointment does not reset an In Progress form, but the
+    # timetable must no longer present that form as a booked meeting.
+    if (record and record.sync_state == "cancelled" and not historical
+            and effective not in {"completed", "awaiting-signature"}):
+        effective = "not-scheduled"
     event.update({"status": effective, "effectiveLmsStatus": effective, "migratedForm": migrated})
     if migrated:
         event["hasReviewForm"] = True
