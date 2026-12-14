@@ -32,9 +32,9 @@ def main(extra_modules=()):
         from django.apps import apps
         from django.db import connections
         from login.models import LoginAccount
-        from learner_api.models import EnrolmentUser
+        from learner_api.models import Employer, EnrolmentUser, LearnerProfile
         assert all(conn.vendor == 'sqlite' and conn.settings_dict['NAME'] == ':memory:' for conn in connections.all())
-        models = list(apps.get_app_config('engagement_api').get_models()) + [LoginAccount, EnrolmentUser]
+        models = list(apps.get_app_config('engagement_api').get_models()) + [LoginAccount, EnrolmentUser, LearnerProfile, Employer]
         # No production DDL or migrations are invoked. Use actual model fields,
         # with private table names and no references to unprovisioned app tables.
         for model in models:

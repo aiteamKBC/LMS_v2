@@ -1,15 +1,36 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Swal from 'sweetalert2';
 import { feedbackApi, type FeedbackForm } from '@/api/feedback';
+import { FEEDBACK_TYPE_LABELS } from './feedbackDashboardData';
 import { FormBuilder } from './FormBuilder';
 
-vi.mock('@/api/feedback', () => ({ feedbackApi: { createForm: vi.fn(), getForm: vi.fn(), updateForm: vi.fn() } }));
+vi.mock('@/api/feedback', () => ({ feedbackApi: { createForm: vi.fn(), getForm: vi.fn(), updateForm: vi.fn(), qrPublication: vi.fn(), setQrPublication: vi.fn() } }));
 vi.mock('sweetalert2', () => ({ default: { fire: vi.fn() } }));
 afterEach(cleanup);
-beforeEach(() => vi.resetAllMocks());
+beforeEach(() => { vi.resetAllMocks(); vi.mocked(feedbackApi.qrPublication).mockResolvedValue({ publication: null }); });
+
+it.each(Object.entries(FEEDBACK_TYPE_LABELS))('shows one shared QR for %s', async (formType, label) => {
+  const form = { id: 9, title: 'Example feedback', version: 1, formType, structureLocked: true, sections: [] } as FeedbackForm;
+  vi.mocked(feedbackApi.getForm).mockResolvedValue({ form });
+  render(<MemoryRouter initialEntries={['/forms/9/edit']}><Routes><Route path="/forms/:formId/edit" element={<FormBuilder />} /></Routes></MemoryRouter>);
+  const lecture = formType === 'post_lecture';
+  const card = await screen.findByRole('region', { name: lecture ? 'One Live Sessions Feedback QR' : `${label} QR` });
+  expect(within(card).getByText(`${window.location.origin}${lecture ? '/lecture-feedback' : `/feedback/assigned/${formType}`}`)).toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: `${label} assignment QR` })).not.toBeInTheDocument();
+});
+
+it('lets staff select a published form for its shared QR', async () => {
+  const form = { id: 9, title: 'Module survey', formType: 'end_module', status: 'published', isCurrent: true, sections: [] } as FeedbackForm;
+  vi.mocked(feedbackApi.getForm).mockResolvedValue({ form });
+  vi.mocked(feedbackApi.setQrPublication).mockResolvedValue({ publication: { formId: 9, title: form.title, available: true } });
+  render(<MemoryRouter initialEntries={['/forms/9/edit']}><Routes><Route path="/forms/:formId/edit" element={<FormBuilder />} /></Routes></MemoryRouter>);
+  await userEvent.click(await screen.findByRole('button', { name: 'Use this form for the QR' }));
+  expect(feedbackApi.setQrPublication).toHaveBeenCalledWith(9, true);
+  expect(await screen.findByRole('button', { name: 'Remove from QR' })).toBeInTheDocument();
+});
 
 async function configureLink() {
   fireEvent.change(screen.getByRole('combobox', { name: 'Question 1 type' }), { target: { value: 'yes_no_link' } });

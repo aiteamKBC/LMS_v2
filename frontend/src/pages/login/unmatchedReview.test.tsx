@@ -6,6 +6,7 @@ import type { AuthUser } from '@/api/auth';
 import { RequireAuth } from '@/components/feature/RequireAuth';
 import LoginPage from './page';
 import { pendingUnmatchedReview, rememberUnmatchedReview, unmatchedReviewFor, unmatchedReviewLoginPath } from '@/lib/unmatchedReviewIntent';
+import { explicitFeedbackTarget, feedbackSignInQuery, pendingFeedbackIntent, rememberFeedbackTarget } from '@/lib/feedbackSignIn';
 
 const mocks = vi.hoisted(() => ({ account: null as AuthUser | null, login: vi.fn(), initialized: true }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account: mocks.account }, isInitialized: mocks.initialized, login: mocks.login }) }));
@@ -21,13 +22,87 @@ function Destination() { const location = useLocation(); return <p data-testid="
 function App({ entry = target }: { entry?: string }) {
   return <MemoryRouter initialEntries={[entry]}><Routes>
     <Route path="/login" element={<LoginPage />} /><Route path="/" element={<LoginPage />} />
-    <Route element={<RequireAuth />}><Route path="/coach/attendance/unmatched" element={<Destination />} /></Route>
+    <Route element={<RequireAuth />}>
+      <Route path="/coach/attendance/unmatched" element={<Destination />} />
+      <Route path="/learner/feedback/:formId" element={<Destination />} />
+      <Route path="/learner/feedback/delivery/:deliveryId" element={<Destination />} />
+      <Route path="/learner/feedback/review/:deliveryId" element={<Destination />} />
+      <Route path="/employers/:employerId/feedback/:deliveryId" element={<Destination />} />
+      <Route path="/feedback/assigned/:formType/open" element={<Destination />} />
+    </Route>
     <Route path="*" element={<Destination />} />
   </Routes></MemoryRouter>;
 }
 beforeEach(() => {
   vi.clearAllMocks(); sessionStorage.clear(); mocks.account = null; mocks.initialized = true;
   mocks.login.mockImplementation(async () => { mocks.account = coach; return coach; });
+});
+
+describe('Feedback email sign-in destination', () => {
+  const learner: AuthUser = { ...coach, role: 'learner', subjectType: 'learner', access: undefined, accesses: [] };
+  const employer: AuthUser = { ...coach, role: 'employer', subjectType: 'employer', subjectId: 7,
+    access: undefined, accesses: [] };
+
+  it('continues to the exact event form and recipient after password sign-in', async () => {
+    const path = '/learner/feedback/15?eventRecipientId=8';
+    mocks.login.mockImplementation(async () => { mocks.account = learner; return learner; });
+    render(<App entry={path} />);
+    fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: learner.email } });
+    fireEvent.change(screen.getByLabelText('Password', { exact: true }), { target: { value: 'Example-password-for-test' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Workspace' }));
+    expect(await screen.findByTestId('destination')).toHaveTextContent(path);
+  });
+
+  it('resumes an employer assignment from the Microsoft return tab', async () => {
+    const path = '/employers/7/feedback/92';
+    rememberFeedbackTarget(path);
+    mocks.account = employer;
+    render(<App entry="/" />);
+    expect(await screen.findByTestId('destination')).toHaveTextContent(path);
+    expect(pendingFeedbackIntent()).toBeNull();
+  });
+
+  it('prefills the QR email and opens the assignment route after password sign-in', async () => {
+    const path = '/feedback/assigned/mid_module/open';
+    rememberFeedbackTarget(path, learner.email);
+    mocks.login.mockImplementation(async () => { mocks.account = learner; return learner; });
+    render(<App entry={`/login${feedbackSignInQuery(path)}`} />);
+    expect(await screen.findByLabelText('Email address')).toHaveValue(learner.email);
+    fireEvent.change(screen.getByLabelText('Password', { exact: true }), { target: { value: 'Example-password-for-test' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Workspace' }));
+    expect(await screen.findByTestId('destination')).toHaveTextContent(path);
+    expect(pendingFeedbackIntent()).toBeNull();
+  });
+
+  it('resumes a shared employer feedback QR from the Microsoft return tab', async () => {
+    const path = '/feedback/assigned/post_progress_review_employer/open';
+    rememberFeedbackTarget(path);
+    mocks.account = employer;
+    render(<App entry="/" />);
+    expect(await screen.findByTestId('destination')).toHaveTextContent(path);
+  });
+
+  it('keeps the QR destination when the restored account needs to switch roles', async () => {
+    const path = '/feedback/assigned/end_module/open';
+    rememberFeedbackTarget(path);
+    mocks.account = { ...coach, role: 'admin', access: 'super-admin' };
+    render(<App entry="/" />);
+    expect(await screen.findByTestId('destination')).toHaveTextContent(path);
+  });
+
+  it('does not send an employer to a different employer record', async () => {
+    mocks.account = employer;
+    render(<App entry={`/login${feedbackSignInQuery('/employers/8/feedback/92')}`} />);
+    expect(await screen.findByTestId('destination')).toHaveTextContent('/employers/7');
+    expect(screen.getByTestId('destination')).not.toHaveTextContent('/employers/8');
+  });
+
+  it.each(['https://outside.example.test', '//outside.example.test', '/learner/feedback/2?learnerId=8',
+    '/learner/feedback/2?eventRecipientId=1&eventRecipientId=2', '/learner/feedback/2#token=opaque', '/feedback/assigned/end_module/open/other',
+  ])('rejects an invalid feedback sign-in target %s', (path) => {
+    expect(feedbackSignInQuery(path)).toBe('');
+    expect(explicitFeedbackTarget(new URLSearchParams({ feedbackForm: path }).toString())).toBeNull();
+  });
 });
 afterEach(cleanup);
 
