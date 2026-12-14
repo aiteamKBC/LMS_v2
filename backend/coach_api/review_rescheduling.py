@@ -23,7 +23,7 @@ def previous_bookings(record):
         return cached[1]
     query = ReviewBookingReschedule.objects.filter(
         calendar_event_id=record.pk, learner_id=record.learner_id,
-        event_key=record.event_key, graph_event_id=record.graph_event_id,
+        event_key=record.event_key,
         owner_email__iexact=record.owner_email,
     ).order_by('created_at', 'pk')
     try:
@@ -50,6 +50,7 @@ def previous_bookings(record):
 
 def historical_record(record, attempt):
     previous = copy(record)
+    previous.graph_event_id = attempt.graph_event_id
     previous.scheduled_date = attempt.scheduled_date
     previous.scheduled_time = attempt.scheduled_time
     previous.duration_minutes = attempt.duration_minutes

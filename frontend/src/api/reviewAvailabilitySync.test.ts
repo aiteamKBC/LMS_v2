@@ -43,3 +43,20 @@ it('keeps administrator view-as availability read-only', async () => {
   expect(coachFetch).toHaveBeenCalledTimes(1);
   expect(coachFetch.mock.calls[0][0]).toContain('/coach_api/coach/reviews/availability?');
 });
+
+it('refuses to show slots when Outlook could not be checked, without a server error', async () => {
+  // The endpoint reports an unfinished check in the body so a healthy release
+  // is not recorded as serving 5xx; booking must still stop here.
+  coachFetch.mockResolvedValueOnce(json({
+    released: 0, releasedEventKeys: [], needsReview: 0,
+    unverified: true, error: 'AVAILABILITY_UNAVAILABLE',
+    message: 'Outlook could not confirm Review bookings. Retry.',
+  }));
+  const onCalendarConflict = vi.fn();
+
+  await expect(fetchCoachReviewSlots(7, '2027-01-15', 60, { onCalendarConflict }))
+    .rejects.toThrow('Outlook could not confirm Review bookings. Retry.');
+
+  expect(coachFetch).toHaveBeenCalledTimes(1);
+  expect(onCalendarConflict).not.toHaveBeenCalled();
+});

@@ -247,6 +247,7 @@ export interface ReviewInstanceFormDefinition {
   canInitialize?: boolean;
   /** Server eligibility for the assigned coach's correction workflow. */
   canReopen?: boolean;
+  canCancelMeeting?: boolean;
   sourceStatus?: string;
   localStatus?: string | null;
   bookingCalendar?: BookingCalendarRules;
@@ -537,6 +538,17 @@ export async function rescheduleMigratedReview(
   return readJsonResponse<ReviewInstanceFormDefinition>(response);
 }
 
+export async function cancelMigratedReviewMeeting(instanceId: string) {
+  const response = await coachFetch('/coach_api/coach/timetable/events/action', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ eventKey: instanceId, action: 'cancel' }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.message || data.detail || 'The meeting could not be cancelled.');
+  }
+}
+
 export async function fetchPreviousReviewSession(instanceId: string, signal?: AbortSignal) {
   const response = await coachFetch(`${instanceUrl(instanceId)}/previous`, { signal });
   return readJsonResponse<PreviousReviewSession>(response);
@@ -730,7 +742,15 @@ export async function fetchCoachReviewSlots(
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ date }), signal: options.signal,
     });
-    const sync = await readJsonResponse<{ needsReview?: number; releasedEventKeys?: string[] }>(syncResponse);
+    const sync = await readJsonResponse<{
+      needsReview?: number; releasedEventKeys?: string[]; unverified?: boolean; message?: string;
+    }>(syncResponse);
+    // An unfinished Outlook check is reported in the body rather than as a
+    // server error, so a healthy release is not recorded as serving 5xx.
+    // Booking still stops here until the check succeeds.
+    if (sync.unverified) {
+      throw new Error(sync.message || 'Could not verify the Review bookings with Outlook. Retry.');
+    }
     options.onCalendarConflict?.(sync.needsReview ?? 0);
     options.onBookingReleased?.(sync.releasedEventKeys ?? []);
   }
