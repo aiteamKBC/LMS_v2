@@ -147,12 +147,6 @@ def permanently_delete_programme_structure(
     wipe(AUTHORING_KSB_MAPPINGS_TABLE, [component_clause])
     wipe('quiz_component_links', [component_clause])
     wipe('quiz_course_links', [module_clause, week_clause])
-    # Studio metadata has restrictive parent keys but contains no learner history.
-    # Remove only this deletion plan's configuration before its weeks/modules.
-    wipe('studio_week_points', [
-        curriculum_in_clause('module_id', child.get('moduleIds')),
-        curriculum_in_clause('week_id', child.get('weekIds')),
-    ])
     if force_content:
         # Authored content is explicitly opted into deletion here. Components
         # must go before weeks, and both must go before their parent modules.

@@ -97,6 +97,7 @@ class CoachMcmMonthlyLogTests(unittest.TestCase):
                 scope['linked_learner'](31)
 
     def test_coach_mark_is_copied_once_to_its_month_and_existing_mark_is_kept(self):
+        from learner_api.monthly_programme_scope import signature_scope_sql
         calls = []
         existing = False
         def query(sql, params):
@@ -113,6 +114,7 @@ class CoachMcmMonthlyLogTests(unittest.TestCase):
 
         locked = Mock()
         scope = {
+            'signature_scope_sql': signature_scope_sql,
             'valid_month_key': lambda month: None,
             'old': SimpleNamespace(ServiceError=ServiceError, digest=lambda rows: 'digest'),
             'old_repo': SimpleNamespace(query=query, CUTOFF='2026-08'),

@@ -63,8 +63,9 @@ from coach_api import imported_booking_state
 from coach_api.migrated_reviews import (
     EDITABLE_STATUSES as MIGRATED_EDITABLE_STATUSES,
     booking_event_type as migrated_booking_event_type,
+    bookable_source_status,
     has_lms_completion_history,
-    initial_local_status, programme_key as migrated_programme_key,
+    programme_key as migrated_programme_key,
     render_sections as render_migrated_sections,
     review_family as migrated_review_family,
     source_is_completed as migrated_source_is_completed,
@@ -10055,12 +10056,19 @@ def build_live_session_calendar_event(
     tracked_occurrence = tracked_occurrence or {}
     tracked_series = tracked_series or {}
     tracked_start = tracked_occurrence.get("scheduled_start")
+    from curriculum_api.live_session_delivery import aware
+    from curriculum_api.session_component_identity import TIMEZONE_ALIASES
+    from zoneinfo import ZoneInfo
+    zone_name = clean_text(tracked_series.get('timezone')) or timezone.get_default_timezone_name()
+    zone = ZoneInfo(TIMEZONE_ALIASES.get(zone_name, zone_name))
+    local_start = aware(tracked_start)
+    local_start = local_start.astimezone(zone) if local_start else None
     def export_instant(value):
         if not isinstance(value, datetime):
             return None
         # Occurrence columns store UTC; legacy naive values use that same contract.
         return value.replace(tzinfo=value.tzinfo or datetime_timezone.utc).astimezone(datetime_timezone.utc).isoformat()
-    event_date = tracked_start.date().isoformat() if isinstance(tracked_start, datetime) else session["date"]
+    event_date = local_start.date().isoformat() if local_start else session["date"]
     session_date = date.fromisoformat(event_date)
     module_name = clean_text(row.get("module_name")) or "Live Session"
     session_title = f"{module_name} — {week_title}" if week_title else f"{module_name} — Week {session['sessionNumber']}"
@@ -10079,6 +10087,14 @@ def build_live_session_calendar_event(
         else:
             end_hour = start_hour + duration_minutes / 60
         time_label = f'{start_time.strftime("%H:%M")} - {end_time.strftime("%H:%M")}' if end_time else start_time.strftime("%H:%M")
+
+    tracked_end = aware(tracked_occurrence.get('scheduled_end'))
+    if local_start and tracked_end and tracked_end > local_start:
+        duration_minutes = (tracked_end - local_start).total_seconds() / 60
+        start_hour = local_start.hour + local_start.minute / 60
+        end_hour = start_hour + duration_minutes / 60
+        time_label = f'{local_start:%H:%M} - {tracked_end.astimezone(zone):%H:%M}'
+        is_time_estimated = False
 
     meeting_link = (
         clean_text(tracked_occurrence.get("join_url"))
@@ -10347,6 +10363,7 @@ def collect_live_session_events(
     learner_module_ids: list[str] | None = None,
     include_past: bool = False,
 ) -> list[dict]:
+    from curriculum_api.live_session_delivery import authored_calendar_slots, has_identity, settings_dict
     if require_coach_access and not coach_has_live_session_access(owner_email):
         return []
 
@@ -10404,7 +10421,7 @@ def collect_live_session_events(
     for week in active_week_rows(
         authoring_fetch_all(
             AUTHORING_WEEKS_TABLE, "module_catalogue_id = ANY(%s)", [module_ids], ensure_tables=False,
-            columns=["id", "module_catalogue_id", "week_number", "title", "deleted_at",
+            columns=["id", "module_catalogue_id", "week_number", "title", "status", "deleted_at",
                      "is_programme_deleted", "is_deleted", "library_state"],
         )
     ):
@@ -10414,6 +10431,7 @@ def collect_live_session_events(
     component_links_by_week: dict[str, str] = {}
     live_component_week_ids_by_module: dict[str, set[str]] = {}
     learner_live_components = []
+    calendar_components = []
     # columns= is load-bearing, not an optimisation: curriculum.components is
     # ~18k rows / 39MB (mostly settings_json) on a remote database -- a plain
     # select * here alone accounts for the "Timetable is taking too long to
@@ -10426,12 +10444,13 @@ def collect_live_session_events(
         "type ilike %s AND module_catalogue_id = ANY(%s)", ["%live_session%", module_ids],
         ensure_tables=False,
         columns=[
-            "id", "type", "module_catalogue_id", "week_id", "live_sessions_link",
-            "deleted_at", "is_programme_deleted", "library_state",
+            "id", "type", "title", "module_catalogue_id", "week_id", "live_sessions_link",
+            "status", "deleted_at", "is_programme_deleted", "library_state", "live_session_settings",
         ],
     )):
-        if clean_text(component.get("type")).lower() != "live_session":
+        if clean_text(component.get("type")).lower().replace("-", "_") != "live_session":
             continue
+        calendar_components.append(component)
         if learner_module_ids and component.get("module_catalogue_id") in learner_module_ids:
             learner_live_components.append(component)
         week_id = clean_text(component.get("week_id"))
@@ -10451,6 +10470,7 @@ def collect_live_session_events(
         shared_calendar_slots = read_shared_calendar_slots(learner_module_ids, learner_live_components)
     active_series_by_module: dict[str, dict] = {}
     occurrences_by_series_and_number: dict[tuple[str, int], dict] = {}
+    active_series, occurrences = [], []
     try:
         active_series = authoring_fetch_all(
             LIVE_SESSIONS_TABLE,
@@ -10475,6 +10495,8 @@ def collect_live_session_events(
                     (series_id, parse_int(occurrence.get("session_number"), 0))
                 ] = occurrence
     except Exception:
+        if any(has_identity(settings_dict(row.get("live_session_settings"))) for row in calendar_components):
+            raise
         # Calendar dates still work when legacy databases do not have the
         # Teams tracking tables yet.
         active_series_by_module = {}
@@ -10510,6 +10532,64 @@ def collect_live_session_events(
     for row, programme, cohort, group, module_catalogue_id, module_weeks, session_count in scoped_rows:
         plan = module_session_plan_for_count(calendars[module_catalogue_id], session_count)
         if plan["warnings"]:
+            continue
+
+        identity_slots = authored_calendar_slots(
+            module_catalogue_id, module_weeks, calendar_components, active_series, occurrences,
+            plan,
+            delivery_days_per_week(row),
+        )
+        if identity_slots is not None:
+            for slot in identity_slots:
+                week, card = slot['week'], slot['component'] or {}
+                settings = settings_dict(card.get('live_session_settings'))
+                event = build_live_session_calendar_event(
+                    row, slot['session'], programme=programme, cohort=cohort['name'], group=group['name'],
+                    owner_email=owner_email or clean_text(slot['series'].get('organizer_email')),
+                    owner_name=owner_name, week_title=slot['title'] or None,
+                    tracked_series=slot['series'], tracked_occurrence=slot['occurrence'],
+                    component_meeting_link=clean_text(card.get('live_sessions_link')),
+                )
+                # Primary series keys remain stable. Additional series and unbooked
+                # authored events must not collide with that series' session number.
+                if not slot['occurrence'] or not slot['primary']:
+                    event['id'] = event['eventKey'] = f"live-session-{row.get('id')}-component-{card.get('id')}"
+                    if slot['occurrence'] and not card:
+                        event['id'] = event['eventKey'] = f"live-session-{row.get('id')}-occurrence-{slot['occurrence']['id']}"
+                override = clean_text(settings.get('liveSessionLinkOverride'))
+                if override and not slot['warning']:
+                    event['meetingLink'] = override
+                if slot['warning']:
+                    event['notes'] = slot['warning']
+                    if not slot['occurrence']:
+                        event['meetingLink'] = ''
+                        event['graphWebLink'] = ''
+                if str(slot['occurrence'].get('status') or '').lower() in {'cancelled', 'canceled', 'deleted', 'superseded', 'failed'}:
+                    event['meetingLink'] = ''
+                    event['graphWebLink'] = ''
+                if not slot['occurrence']:
+                    clock = slot['clock']
+                    start = parse_time_value(clock.get('sessionTime'))
+                    if start:
+                        event['startHour'] = start.hour + start.minute / 60
+                        event['durationMinutes'] = parse_int(clock.get('durationMinutes'), event['durationMinutes'])
+                        event['endHour'] = event['startHour'] + event['durationMinutes'] / 60
+                        end_minutes = round(event['endHour'] * 60)
+                        event['timeLabel'] = f"{start:%H:%M} - {(end_minutes // 60) % 24:02d}:{end_minutes % 60:02d}"
+                        event['isTimeEstimated'] = False
+                    shared_slot = shared_calendar_slots.get(card.get('week_id'))
+                    if shared_slot and shared_slot.get('liveSessionUrl'):
+                        from learner_api.calendar_shared_delivery import apply_shared_calendar_slot
+                        # The assigned module's existing resolver has already
+                        # verified this unique shared source, including overrides.
+                        event['meetingLink'] = ''
+                        event = apply_shared_calendar_slot(event, shared_slot)
+                        event['notes'] = f"{event['title']}."
+                if ((not include_past and date.fromisoformat(event['date']) < today)
+                        or (start_date and date.fromisoformat(event['date']) < start_date)
+                        or (end_date and date.fromisoformat(event['date']) > end_date)):
+                    continue
+                events.append(event)
             continue
 
         ordered_weeks = sorted(module_weeks, key=lambda week: parse_int(week.get("week_number"), 0))
@@ -16310,15 +16390,13 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
             "historicalReview": review,
         }
     family = migrated_review_family(review.get("type"))
-    psp_initial_status = (clean_text(review.get("status")) if family == "PSP"
-                          and review.get("status") in MIGRATED_EDITABLE_STATUSES else None)
     local_programme_key = migrated_programme_key(
         getattr(learner, "programme_id", None), getattr(learner, "programme", None),
     )
     eligible_for_template = bool(
         review.get("modernVisibility") != ABSENT
         and not saved_instance and not historical_completed and (not form_available or family == "PSP")
-        and family and (initial_local_status(review.get("status")) or psp_initial_status)
+        and family and bookable_source_status(review.get("status")) and not source_completed
     )
     approved_template = None
     if eligible_for_template:
@@ -16594,24 +16672,30 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
             "conflict": booking_conflict or bool(calendar and not association_valid),
             "canReschedule": bool(
                 review.get("modernVisibility") != ABSENT
+                and bookable_source_status(review.get("status"))
                 and association_valid and not booking_conflict and not preview_only
                 and migrated_form and booking_template
                 and snapshot_assignment_valid(saved_instance, family, local_programme_key)
-                and can_reschedule(saved_instance, calendar, family=family)
+                and can_reschedule(saved_instance, calendar, family=family,
+                                   source_status=review.get("status"))
             ),
             "canAttach": bool(
-                booked and migrated_form and saved_instance and booking_template
+                booked and bookable_source_status(review.get("status"))
+                and migrated_form and saved_instance and booking_template
                 and snapshot_assignment_valid(saved_instance, family, local_programme_key)
-                and saved_instance.status == ImportedReviewInstance.STATUS_NOT_SCHEDULED
+                and (saved_instance.status == ImportedReviewInstance.STATUS_NOT_SCHEDULED
+                     or (saved_instance.status == ImportedReviewInstance.STATUS_IN_PROGRESS
+                         and calendar.event_key != canonical_event_key))
                 and not preview_only
             ),
             "canBook": bool(
-                review.get("modernVisibility") != ABSENT
+                review.get("modernVisibility") != ABSENT and bookable_source_status(review.get("status"))
                 and migrated_form and saved_instance and booking_template
                 and snapshot_assignment_valid(saved_instance, family, local_programme_key)
                 and saved_instance.status in {
                     ImportedReviewInstance.STATUS_NOT_SCHEDULED,
                     ImportedReviewInstance.STATUS_SCHEDULED,
+                    ImportedReviewInstance.STATUS_IN_PROGRESS,
                 } and not booked and not preview_only and not booking_conflict and (not calendar or association_valid)
             ),
             "eventKey": calendar.event_key if association_valid else None,
@@ -16784,10 +16868,10 @@ def coach_review_instance_adopt_booking(request, instance_id):
 
     def source_allows_adoption(review):
         source_status = str(review.get("sourceStatus") or "").strip().casefold().replace(" ", "-")
-        # An initialized MCM can have saved work and a confirmed LMS meeting
-        # after Aptem advances to In Progress. Reuse that meeting; the stricter
-        # source gates for initialization and new bookings remain unchanged.
-        return bool(initial_local_status(source_status) or (family == "MCM" and source_status == "in-progress"))
+        # Keep a verified existing meeting when an active imported review has
+        # progressed in Aptem; adoption never creates another appointment.
+        return bool(bookable_source_status(source_status)
+                    and not migrated_source_is_completed(review.get("historicalReview") or {}))
 
     if (family not in {"MCM", "PR", "PR_SKILLS_RADAR"}
             or not definition.get("migratedForm") or definition.get("readOnly")
@@ -16868,7 +16952,8 @@ def coach_review_instance_book(request, instance_id):
     if request.method == "PATCH":
         from .migrated_rescheduling import reschedule
         return reschedule(request, instance_id)
-    if not initial_local_status(definition.get("sourceStatus")):
+    if (not bookable_source_status(definition.get("sourceStatus"))
+            or migrated_source_is_completed(definition.get("historicalReview") or {})):
         return coach_error(request, code="BOOKING_CONFLICT", message="Historical or unsupported Aptem reviews cannot be booked.", status=409)
     if not definition.get("migratedForm") or definition.get("readOnly"):
         return coach_error(request, code="NO_APPROVED_TEMPLATE", message="An approved migrated form is required before booking.", status=409)
@@ -16876,11 +16961,11 @@ def coach_review_instance_book(request, instance_id):
     family = migrated_review_family((definition.get("historicalReview") or {}).get("type"))
     # A Global snapshot has no programme assignment. Programme snapshots still
     # require their exact key through snapshot_assignment_valid below.
-    if (not overlay or not family or not initial_local_status(definition.get("sourceStatus"))
+    if (not overlay or not family or not bookable_source_status(definition.get("sourceStatus"))
         or not snapshot_assignment_valid(overlay, family, definition.get("migratedProgrammeKey"))):
         return coach_error(request, code="NO_APPROVED_TEMPLATE", message="An approved migrated form is required before booking.", status=409)
-    if overlay.status not in {ImportedReviewInstance.STATUS_NOT_SCHEDULED, ImportedReviewInstance.STATUS_SCHEDULED}:
-        return coach_error(request, code="BOOKING_CONFLICT", message="Only an unstarted migrated review can be booked.", status=409)
+    if overlay.status not in MIGRATED_EDITABLE_STATUSES:
+        return coach_error(request, code="BOOKING_CONFLICT", message="Only an active migrated review can be booked.", status=409)
     if definition.get("booking", {}).get("conflict"):
         return coach_error(request, code="BOOKING_CONFLICT", message="This imported review has an inconsistent calendar link.", status=409)
     try:
@@ -17007,9 +17092,9 @@ def coach_review_instance_book(request, instance_id):
         return coach_error(request, code="GRAPH_CREATE_FAILED", message="The Teams meeting could not be confirmed. The booking is safe to retry with the same details.", status=502)
     with transaction.atomic():
         saved = _owned_migrated_overlay(owner_email, definition, lock=True)
-        if not saved or saved.status not in {ImportedReviewInstance.STATUS_NOT_SCHEDULED, ImportedReviewInstance.STATUS_SCHEDULED}:
+        if not saved or saved.status not in MIGRATED_EDITABLE_STATUSES:
             return coach_error(request, code="BOOKING_CONFLICT", message="The review changed during booking. Reload it.", status=409)
-        if saved.status != ImportedReviewInstance.STATUS_SCHEDULED:
+        if saved.status == ImportedReviewInstance.STATUS_NOT_SCHEDULED:
             saved.status = ImportedReviewInstance.STATUS_SCHEDULED
             saved.save(update_fields=["status", "updated_at"])
     return JsonResponse(_imported_review_definition(owner_email, instance_id))

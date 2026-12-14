@@ -18,7 +18,7 @@ from curriculum_api.catalogue.infrastructure import presentation_rendering, pres
 from curriculum_api.catalogue.tests.tests_pptx_slides import build_deck
 from curriculum_api.catalogue.tests import tests_pptx_slides as renderer_fixtures
 
-RAW = (Path(__file__).parents[2] / 'catalogue/tests/fixtures/legacy_snapshots/media_delivery_snapshot.json').read_bytes()
+RAW = (Path(__file__).parents[2] / 'catalogue/tests/fixtures/legacy_snapshots/media_delivery_snapshot.json').read_bytes().replace(b'\r\n', b'\n')
 assert hashlib.sha256(RAW).hexdigest() == '98957690e559d54fc5af7402e045cf4d42566da22de86369c7a79f69c284cd6b'
 SNAPSHOT = json.loads(RAW)
 
@@ -128,6 +128,7 @@ class MediaBoundaryParity(SimpleTestCase):
         target.parent.mkdir(parents=True)
         build_deck(target)
         with patch.object(media_delivery, 'curriculum_presentation_slides', wraps=media_delivery.curriculum_presentation_slides) as api, \
+                patch('login.api_gate.authenticate_request', return_value=SimpleNamespace(role='learner')), \
                 patch.object(presentation_reads, 'read_uploaded_presentation', wraps=presentation_reads.read_uploaded_presentation) as application, \
                 patch.object(presentation_cache, '_deck_model', wraps=presentation_rendering._deck_model) as render:
             response = self.client.get('/curriculum_api/curriculum/presentations/slides/', {'src': '/curriculum_api/curriculum/uploads/M/C/deck.pptx'})

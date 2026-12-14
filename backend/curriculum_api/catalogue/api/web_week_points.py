@@ -75,15 +75,17 @@ def save_configuration(module_id, week_id, points, revision, actor_id, *, db=con
 
 def saved_week(module_id, week_id):
     from ... import views
-    week = views.fetch_all(f'''SELECT id FROM {views.table_name('weeks')}
-        WHERE id = %s AND module_catalogue_id = %s
-          AND lower(btrim(coalesce(status, ''))) <> 'inactive'
+    week = views.fetch_all(f'''SELECT w.id FROM {views.table_name('weeks')} w
+        JOIN {views.table_name('modules')} m ON m.module_catalogue_id=w.module_catalogue_id
+        WHERE w.id = %s AND w.module_catalogue_id = %s
+          AND lower(btrim(coalesce(w.status, ''))) NOT IN ('inactive','archived')
+          AND lower(btrim(coalesce(m.status, ''))) NOT IN ('inactive','archived')
         ''', [week_id, module_id])
     if not week:
         return None
     rows = views.fetch_all(f'''SELECT id, title, type FROM {views.table_name('components')}
         WHERE week_id = %s AND module_catalogue_id = %s
-          AND lower(btrim(coalesce(status, ''))) <> 'inactive'
+          AND lower(btrim(coalesce(status, ''))) NOT IN ('inactive','archived')
         ORDER BY display_order, id''', [week_id, module_id])
     return [{'id': row['id'], 'title': row['title'], 'type': row['type']} for row in rows]
 

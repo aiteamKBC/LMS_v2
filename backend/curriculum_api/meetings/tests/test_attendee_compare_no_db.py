@@ -5,6 +5,7 @@ report, and -- the point of the feature -- that pressing it writes nothing to
 Microsoft or to the LMS.
 """
 import functools
+import importlib.util
 import sys
 import types
 import unittest
@@ -86,9 +87,11 @@ def install_stubs():
     return httpx.HTTPError
 
 
-GraphTransportError = install_stubs()
-
-from curriculum_api import teams_attendee_compare as compare  # noqa: E402
+with patch.dict(sys.modules):
+    GraphTransportError = install_stubs()
+    spec = importlib.util.spec_from_file_location('curriculum_api._attendee_compare_fixture', ROOT / 'teams_attendee_compare.py')
+    compare = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(compare)
 
 
 class CalendarStateError(RuntimeError):
@@ -104,6 +107,8 @@ class CompareFixture(unittest.TestCase):
     ORGANIZER = 'organizer@example.invalid'
 
     def setUp(self):
+        self.enterContext(patch.dict(sys.modules))
+        install_stubs()
         network = patch('socket.socket', side_effect=AssertionError('Network forbidden'))
         network.start()
         self.addCleanup(network.stop)

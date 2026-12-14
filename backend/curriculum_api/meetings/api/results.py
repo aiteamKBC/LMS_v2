@@ -124,7 +124,7 @@ def curriculum_teams_meeting_artifacts(
                     occurrence.get('attendance_report_id') and occurrence.get('actual_end')
                 ),
             )
-            from curriculum_api.session_media_policy import active_artifacts
+            from curriculum_api.meetings.domain.session_media_policy import active_artifacts
             occurrence['artifacts'] = active_artifacts(artifacts_by_occurrence.get(occurrence['id'], []))
             for artifact in occurrence['artifacts']:
                 artifact['metadata'] = parse_json_value(artifact.get('metadata'), {})
@@ -403,7 +403,7 @@ def curriculum_teams_meeting_artifacts(
                     timestamp = parse_graph_datetime(artifact.get(primary_time)) or parse_graph_datetime(artifact.get(fallback_time))
                     existing_artifacts = authoring_fetch_all(LIVE_SESSION_ARTIFACTS_TABLE,
                         'artifact_type = %s AND graph_artifact_id = %s', [artifact_type, clean_str(artifact.get('id'))])
-                    from curriculum_api.session_media_policy import active_artifacts
+                    from curriculum_api.meetings.domain.session_media_policy import active_artifacts
                     existing_artifacts = active_artifacts(existing_artifacts)
                     existing_ids = {row['occurrence_id'] for row in existing_artifacts}
                     stored_matches = [row for row in group if row['id'] in existing_ids]

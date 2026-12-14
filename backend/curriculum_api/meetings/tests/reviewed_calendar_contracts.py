@@ -14,7 +14,7 @@ from curriculum_api.meetings.tests.approved_dev_contracts import reference_sourc
 from curriculum_api.meetings.tests.policy_composition_oracle import SNAPSHOT
 
 REFERENCE_PATH = Path(__file__).parent / 'fixtures/reviewed_calendar_main_5ce5d86.json'
-REFERENCE_BYTES = REFERENCE_PATH.read_bytes()
+REFERENCE_BYTES = REFERENCE_PATH.read_bytes().replace(b'\r\n', b'\n')
 if hashlib.sha256(REFERENCE_BYTES).hexdigest() != 'f51dda6bab57576a6b06f2140fee1e9cefc3d6dffc9c231ff42fe6f057703a7a':
     raise AssertionError('Reviewed upstream calendar reference changed')
 REFERENCE = json.loads(REFERENCE_BYTES)

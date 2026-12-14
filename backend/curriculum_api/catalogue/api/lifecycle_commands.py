@@ -232,7 +232,6 @@ def permanent_module_delete_response(
     module_teams_calendar_block_response,
     permanent_delete_reference_refusal,
     transaction,
-    release_studio_points=None,
 ):
     """HTTP outcome of a permanent module delete: the module and all its authoring."""
     catalogue_id = clean_str(module_row.get('module_catalogue_id'))
@@ -256,8 +255,6 @@ def permanent_module_delete_response(
             # database with the foreign keys in place refuses it the other way
             # round.
             removed = {}
-            if release_studio_points is not None:
-                removed['studio_week_points'] = release_studio_points(catalogue_id)
             for table in MODULE_CHILD_AUTHORING_TABLES:
                 # Normalized mappings belong to components, so resolve their
                 # module scope before the components themselves are deleted.

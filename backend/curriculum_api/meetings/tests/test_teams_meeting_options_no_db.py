@@ -13,24 +13,27 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).parents[2]
-package = types.ModuleType('curriculum_api')
+package = types.ModuleType('_teams_options_fixture')
 package.__path__ = [str(ROOT)]
-sys.modules.setdefault('curriculum_api', package)
-original = types.ModuleType('curriculum_api.teams_original_calendar')
+original = types.ModuleType('_teams_options_fixture.teams_original_calendar')
 original.original_calendar_read = lambda view: view
 original.current_calendar = lambda: None
-sys.modules[original.__name__] = original
+modules = {package.__name__: package, original.__name__: original}
 for name, attrs in {'django': {}, 'django.http': {'JsonResponse': dict},
                     'django.views': {}, 'django.views.decorators': {},
                     'django.views.decorators.http': {'require_GET': lambda view: view},
                     'login': {}, 'login.permissions': {'require_role': lambda *roles: (lambda view: view)}}.items():
-    module = sys.modules.setdefault(name, types.ModuleType(name))
+    module = types.ModuleType(name)
     for key, value in attrs.items():
         setattr(module, key, value)
-from curriculum_api.teams_meeting_options_policy import (  # noqa: E402
-    changed_option_groups, graph_error_details, meeting_options_patch, option_groups_to_apply, pending_option_groups,
-    pending_warning, remaining_pending, reported_failure, stored_options)
-from curriculum_api.teams_permission_check import permission_report, read_only, token_claims  # noqa: E402
+    modules[name] = module
+# Load isolated owners without changing Django or canonical application modules
+# for other suites in the same process.
+with patch.dict(sys.modules, modules):
+    from _teams_options_fixture.teams_meeting_options_policy import (
+        changed_option_groups, graph_error_details, meeting_options_patch, option_groups_to_apply, pending_option_groups,
+        pending_warning, remaining_pending, reported_failure, stored_options)
+    from _teams_options_fixture.teams_permission_check import permission_report, read_only, token_claims
 
 FORBIDDEN = ('Microsoft Graph PATCH users/737679b4-8eac-4fe9-a491-76d8cdf65f6d/onlineMeetings/M failed: HTTP 403; '
              'code=Forbidden; message=insufficient permissions; request-id=2b7979e0-6f5a-411b-b0fa-6a087e438bc5')

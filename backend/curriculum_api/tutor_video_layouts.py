@@ -37,10 +37,10 @@ def inherit_reviewed_layout(previous, replacement, task_definition):
     import re
     from django.utils import timezone
     from .bunny_stream import VideoImportError
-    from .live_recording_migration import checked_previous
+    from .meetings.infrastructure.live_recording_migration import checked_previous
     from .models import CurriculumVideoImport
     from .tutor_video_jobs import configuration
-    from .tutor_video_rebuild import processed_source
+    from .meetings.infrastructure.tutor_video_rebuild import processed_source
     receipt = previous.scope.get('tutor_video_receipt') or {}
     if receipt.get('layout_profile') != WIDE_SHARE:
         return

@@ -68,8 +68,11 @@ export function reviewActionMatrix(event: CoachCalendarEvent): ReviewActionMatri
   const supportPlan = isImportedPersonalSupportPlan(event);
   const supportPlanWithoutTeams = supportPlan && status === 'in-progress'
     && !event.meetingLink && !event.graphWebLink;
-  const importedSchedulable = imported && (['progress-review', 'mcr'].includes(reviewCategory(event)) || supportPlan)
-    && (status === 'not-scheduled' || status === 'scheduled' || supportPlanWithoutTeams);
+  const importedSchedulable = imported && (
+    (!supportPlan && ['progress-review', 'mcr'].includes(reviewCategory(event))
+      && ['not-scheduled', 'scheduled', 'in-progress'].includes(status))
+    || (supportPlan && (status === 'not-scheduled' || status === 'scheduled' || supportPlanWithoutTeams))
+  );
   // The server rechecks attendance and ownership before changing any booking.
   const startedBooking = status === 'in-progress' && ['mcr', 'progress-review'].includes(reviewCategory(event))
     && Boolean(event.scheduledDate && event.scheduledTime && (event.meetingLink || event.graphWebLink));

@@ -1,19 +1,23 @@
 """Direct regression runner: stdlib only; no Django setup, DB or network."""
 import sys
+import importlib.util
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).parents[2]
 package = types.ModuleType('curriculum_api')
 package.__path__ = [str(ROOT)]
-sys.modules.setdefault('curriculum_api', package)
 # The access module only needs ``read`` from session_results; stand it in.
 session_results = types.ModuleType('curriculum_api.session_results')
 session_results.read = Mock()
-sys.modules['curriculum_api.session_results'] = session_results
-from curriculum_api import linked_recording_access as access  # noqa: E402
+with patch.dict(sys.modules, {'curriculum_api.session_results': session_results}):
+    sys.modules.setdefault('curriculum_api', package)
+    spec = importlib.util.spec_from_file_location('curriculum_api.meetings.infrastructure._linked_recording_fixture',
+        ROOT / 'meetings/infrastructure/linked_recording_access.py')
+    access = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(access)
 
 
 def row(**values):

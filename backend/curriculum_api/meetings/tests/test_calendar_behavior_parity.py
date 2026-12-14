@@ -21,6 +21,7 @@ from django.test import RequestFactory
 
 from curriculum_api.meetings.tests.source_loader import CALENDAR_SNAPSHOT
 from curriculum_api.meetings.tests.reviewed_calendar_contracts import reference_source
+from curriculum_api.catalogue.infrastructure import module_calendar
 
 ROOT = Path(__file__).resolve().parents[2]
 TREE = current_entry_tree()

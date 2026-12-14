@@ -35,7 +35,8 @@ class CanonicalMergeTests(SimpleTestCase):
         self.assertIn('"curriculum"."ksb_component_mappings"', query)
         self.assertIn('"curriculum"."ksb_standard_definitions"', query)
         self.assertIn('as ksb_id', query)
-        self.assertIn('where m.component_id is not null', query)
+        # Canonical ownership excludes NULL, empty and whitespace-only IDs.
+        self.assertIn("where nullif(trim(m.component_id), '') is not null", query)
         self.assertNotIn('"curriculum"."ksb_mappings"', query)
 
     def test_progress_statistics_use_verified_canonical_progress(self):

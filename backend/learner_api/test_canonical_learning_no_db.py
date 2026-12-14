@@ -1103,8 +1103,7 @@ class CanonicalLearningTests(unittest.TestCase):
             require_closed_month=lambda _: None, transaction=SimpleNamespace(atomic=lambda **_: nullcontext()),
             old_repo=SimpleNamespace(query=query), old=SimpleNamespace(ServiceError=ServiceError),
             detail_data=lambda *a, **kw: report, lock_state=lambda *_: {'locked': False},
-            lock_if_fully_signed=Mock(), JsonResponse=lambda value: value, json=json, base64=base64,
-            signature_programme_key=signature_programme_key, signature_scope_sql=signature_scope_sql)
+            lock_if_fully_signed=Mock(), JsonResponse=lambda value: value, json=json, base64=base64)
         functions('monthly_logs.py', scope, {'_canonical_signature_scope', '_confirmed_monthly_signature',
                                             '_same_monthly_signature', '_signature_conflict', 'sign'})
         request = SimpleNamespace(POST={'snapshot_digest': 'digest', 'confirmed': 'true', 'capture_method': 'draw'},

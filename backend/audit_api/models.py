@@ -1,6 +1,6 @@
-"""Permission carrier for the Actual Hours review.
+"""Canonical unmanaged audit readers and Actual Hours review permissions.
 
-``audit_api`` reads Neon schemas through raw SQL and owns no tables of its own,
+``audit_api`` reads Neon schemas through raw SQL and unmanaged models,
 but Django needs a model to hang custom permissions on. This one is
 ``managed = False`` with ``default_permissions = ()``: no table is ever created
 for it in any database — the migration exists purely so ``post_migrate`` creates
@@ -9,6 +9,10 @@ tables live.
 """
 
 from django.db import models
+
+# Register the active legacy reader during Django model discovery, rather than
+# relying on URL imports. Keep the original class and audit database manager.
+from .learner_log_models import MreActivity  # noqa: F401
 
 
 class ActualHoursReview(models.Model):

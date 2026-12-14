@@ -7,6 +7,7 @@ from curriculum_api.learning_storage import read_sql
 from curriculum_api.learner_activity_attendance import aware
 from curriculum_api.attendance.infrastructure.module_register import match_session
 from .attendance_rules import INVALID
+from curriculum_api.live_session_delivery import delivery_settings, resolve_occurrence
 
 
 MESSAGES = {
@@ -62,7 +63,7 @@ def annotate_access(source, components):
                       and not c.get('teamsLiveSessionId') and not _occurrence(c)
                       and not c.get('_liveSessionBindingBlocked')})
     sessions = _read('''SELECT o.id,o.live_session_id,o.session_number,o.scheduled_start,
-        o.scheduled_end,o.status,s.status AS session_status,s.module_catalogue_id
+        o.scheduled_end,o.status,s.status AS session_status,s.module_catalogue_id,s.timezone
         FROM curriculum.live_session_occurrences o
         JOIN curriculum.live_sessions s ON s.id=o.live_session_id
         WHERE o.live_session_id=ANY(%s) OR o.id=ANY(%s) OR s.module_catalogue_id=ANY(%s)''',
@@ -75,8 +76,11 @@ def annotate_access(source, components):
         candidates = by_id if component.get('teamsLiveSessionId') or _occurrence(component) else {
             key: row for key, row in by_id.items()
             if str(row.get('module_catalogue_id')) == str(component.get('moduleId'))}
+        settings = {**component, 'teamsOccurrenceId': _occurrence(component)}
+        explicit = settings.get('teamsOccurrenceId') or (settings.get('teamsLiveSessionId') and settings.get('teamsSessionNumber'))
         matched[str(component.get('componentId'))] = None if component.get('_liveSessionBindingBlocked') else (
-            match_session({'settings_json': {**component, 'teamsOccurrenceId': _occurrence(component)}}, candidates))
+            resolve_occurrence(settings, list(candidates.values())) if explicit else
+            match_session({'settings_json': settings}, candidates))
     ended = sorted({str(row['id']) for row in matched.values()
                     if session_access(row)['status'] == 'awaiting_recording'})
     from curriculum_api.recording_views import recording_completion_evidence
@@ -91,7 +95,12 @@ def annotate_access(source, components):
         if is_live(component.get('type')):
             session = matched.get(str(component.get('componentId')))
             state = session_access(session, evidence.get(str((session or {}).get('id'))))
-            result.append({**component, 'liveSessionAccess': state})
+            clock = delivery_settings(session) if session else {}
+            # Reuse this already-authorized occurrence read for every learner
+            # surface; stale authored dates must not hide Join or a recording.
+            result.append({**component, **{key: value for key, value in clock.items()
+                if key in {'sessionDate', 'sessionTime', 'sessionDateTimeUtc', 'durationMinutes'}},
+                'liveSessionAccess': state})
         else:
             result.append(component)
     return result

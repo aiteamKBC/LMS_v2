@@ -42,6 +42,9 @@ export function useWeekPointDrafts(moduleId: string, weekIds: string[], options?
         points = stored.points;
         notice = 'Your unsaved Points changes have been restored.';
       } else if (stored) notice = 'A previous draft is out of date. The latest saved Points are shown.';
+      if (sessionStorage.getItem(storageKey(data, 'studio-week-points'))) {
+        notice += ' A previous independent Studio draft is retained in this browser but has not been applied. Review its changes before editing the shared Week Points.';
+      }
     } catch { notice = 'Your saved draft could not be restored. The latest server version is shown.'; }
     publish(key, { data, points, notice });
   }, [publish, namespace]);
