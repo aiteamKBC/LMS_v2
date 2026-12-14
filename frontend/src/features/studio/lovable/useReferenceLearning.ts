@@ -23,7 +23,11 @@ export function useReferenceLearning() {
   const resource = useMemo(() => weekId ? studioWeekResource(weekId) : studioHomeResource, [weekId]);
   const weekly = useWeeklyLearning(identity?.kind ?? null, identity?.id, !!identity,
     moduleId ?? null, enabled, true, !weekId, resource, weekId);
+  // Warm only the canonical current-module menu after primary content arrives.
+  // Keeping this reader in the shell also preserves its state when the drawer closes.
+  const navigation = useWeeklyLearning(identity?.kind ?? null, identity?.id, !!identity,
+    null, enabled && (!!weekly.real || menuRequested), true, true, studioHomeResource);
   const points = useWebPointPlan(identity?.kind, identity?.id, enabled);
-  return { identity, weekly, points, moduleId, weekId, learningRoute, scrollPositions, pageTimes, requestMenu: () => setMenuRequested(true) };
+  return { identity, weekly, navigation, points, moduleId, weekId, learningRoute, scrollPositions, pageTimes, requestMenu: () => setMenuRequested(true) };
 }
 

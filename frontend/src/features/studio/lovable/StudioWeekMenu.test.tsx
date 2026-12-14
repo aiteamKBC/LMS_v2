@@ -4,11 +4,14 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { clearAllCachedResources } from '@/api/cachedRequest';
 import { readLearnerJson } from '@/api/learnerRead';
 import type { CanonicalWeek, WeeklyLearningResponse } from '@/api/weeklyLearning';
-import { fetchStudioHome } from '../home/studioHomeRead';
+import { fetchStudioHome, studioHomeResource } from '../home/studioHomeRead';
+import { useWeeklyLearning } from '@/hooks/useWeeklyLearning';
 import { StudioWeekMenu } from './StudioWeekMenu';
 
 const identity = vi.hoisted(() => ({ kind: 'commercial' as const, id: '125' }));
-vi.mock('./context', () => ({ useReferenceStudio: () => ({ identity, weekly: { real: historical } }) }));
+vi.mock('./context', () => ({ useReferenceStudio: () => ({ identity, weekly: { real: historical },
+  navigation: useWeeklyLearning(identity.kind, identity.id, true, null, true, true, true, studioHomeResource),
+}) }));
 vi.mock('@/api/learnerRead', async original => ({
   ...await original<typeof import('@/api/learnerRead')>(), readLearnerJson: vi.fn(),
 }));
@@ -63,17 +66,26 @@ describe('Studio assigned-module drawer', () => {
     expect(close).toHaveBeenCalledOnce();
     expect(screen.getByLabelText('Location')).toHaveTextContent('/studio/week/CURRENT/slot%3ACURRENT%3A2');
   });
-  it('loads another module only when opened, preserves its selection and reuses its cache', async () => {
+  it('shows the already-opened module immediately without a loading state or duplicate request', async () => {
     view(); fireEvent.click(await screen.findByRole('button', { name: /Historical module/ }));
-    const selected = await screen.findByRole('button', { name: /HISTORY learning week 1/ });
+    const selected = screen.getByRole('button', { name: /HISTORY learning week 1/ });
     expect(selected).toHaveAttribute('aria-current', 'page');
-    expect(readLearnerJson).toHaveBeenLastCalledWith('/learner_api/studio/commercial/125/home/?preferCurrent=0&moduleId=HISTORY');
+    expect(screen.queryByText(/Loading weeks/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Historical module/ }));
     fireEvent.click(screen.getByRole('button', { name: /Historical module/ }));
     fireEvent.click(await screen.findByRole('button', { name: /HISTORY learning week 1/ }));
-    expect(readLearnerJson).toHaveBeenCalledTimes(2);
+    expect(readLearnerJson).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText('Location')).toHaveTextContent('/studio/week/HISTORY/slot%3AHISTORY%3A1');
     expect(close).toHaveBeenCalledOnce();
+  });
+  it('loads an unopened module on demand and reuses it when reopened', async () => {
+    view(); fireEvent.click(await screen.findByRole('button', { name: /Future module/ }));
+    await screen.findByRole('button', { name: /FUTURE learning week 1/ });
+    expect(readLearnerJson).toHaveBeenLastCalledWith('/learner_api/studio/commercial/125/home/?preferCurrent=0&moduleId=FUTURE');
+    fireEvent.click(screen.getByRole('button', { name: /Future module/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Future module/ }));
+    expect(screen.getByRole('button', { name: /FUTURE learning week 1/ })).toBeVisible();
+    expect(readLearnerJson).toHaveBeenCalledTimes(2);
   });
   it('keeps the module list available when another module fails and supports retry', async () => {
     view(); await screen.findByRole('button', { name: /Future module/ });

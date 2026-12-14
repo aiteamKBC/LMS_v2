@@ -58,6 +58,21 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); clearAllCachedResources(); });
 
+it('warms only current-module navigation after the week arrives and reuses it when opening the sidebar', async () => {
+  const first = pendingRead();
+  const { result } = mount();
+  expect(readLearnerJson).toHaveBeenCalledTimes(1);
+  const loaded = { ...response(1), modules: [...response(1).modules, { id: 'OTHER', title: 'Another assigned module' }] };
+  vi.mocked(readLearnerJson).mockResolvedValue(loaded);
+  await act(async () => first.resolve(loaded));
+  await waitFor(() => expect(result.current.navigation.real).not.toBeNull());
+  expect(readLearnerJson).toHaveBeenCalledTimes(2);
+  expect(readLearnerJson).toHaveBeenLastCalledWith('/learner_api/studio/commercial/101/home/?preferCurrent=1');
+  act(() => result.current.requestMenu());
+  expect(result.current.navigation.loading).toBe(false);
+  expect(readLearnerJson).toHaveBeenCalledTimes(2);
+});
+
 it.each(['commercial', 'apprenticeship'])('reports loading on every render while switching weeks within a module (%s)', async kind => {
   session.learnerType = kind;
   const { result, renders } = mount();
@@ -70,11 +85,12 @@ it.each(['commercial', 'apprenticeship'])('reports loading on every render while
   await act(async () => pending.resolve(response(2)));
   expect(result.current.weekly.real?.selectedWeek?.weekId).toBe('slot:M1:2');
   expect(result.current.weekly.loading).toBe(false);
-  expect(readLearnerJson).toHaveBeenCalledTimes(2);
+  // Two selected-week reads plus one background current-module navigation read.
+  expect(readLearnerJson).toHaveBeenCalledTimes(3);
   act(() => result.current.navigate(path(1)));
   expect(result.current.weekly.real?.selectedWeek?.weekId).toBe('slot:M1:1');
   expect(result.current.weekly.loading).toBe(false);
-  expect(readLearnerJson).toHaveBeenCalledTimes(2);
+  expect(readLearnerJson).toHaveBeenCalledTimes(3);
 });
 
 it('ignores an older week response after rapid navigation', async () => {
