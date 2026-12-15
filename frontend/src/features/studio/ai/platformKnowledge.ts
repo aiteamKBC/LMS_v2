@@ -7,9 +7,10 @@ import { referenceActivity, isReadingRoomAudio } from '../lovable/model';
 import { tutorConversationActivities, tutorConversationMapping } from '../lovable/tutorConversationMapping';
 import { isStudioNavigationOnly } from '../week/presentation';
 import type { AIAction } from './api';
+import type { ResponseBlock } from './responseTypes';
 
 export const platformCapabilities = catalogue;
-export type PlatformReply = { text: string; actions: AIAction[]; platformFeatures: string[]; controls: string[]; screenGuidance?: boolean };
+export type PlatformReply = { text: string; actions: AIAction[]; platformFeatures: string[]; controls: string[]; screenGuidance?: boolean; blocks?: ResponseBlock[] };
 const normalized = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 export function platformMatches(text: string): typeof catalogue {
   const intent = text.replace(/\bexplain\s+how(?=\s+(?:to\b|(?:do|can|should) i\b))/gi, 'how');
@@ -43,6 +44,7 @@ export function platformGuidance(text: string, week: CanonicalWeek | null, selec
   const rows = week && selected ? selected.activities.filter(a => !isStudioNavigationOnly(a)) : [];
   const all = rows.map(referenceActivity);
   const actions: AIAction[] = [], controls: string[] = [], paragraphs: string[] = [];
+  const blocks: ResponseBlock[] = [];
   const partition = week && selected ? partitionHomeResources(week, selected, points) : null;
   for (const feature of features.slice(0, 3)) {
     let eligible = rows.filter(a => a.contentAvailable);
@@ -83,6 +85,8 @@ export function platformGuidance(text: string, week: CanonicalWeek | null, selec
         : control ? 'Selected context: the existing control is visible. Showing it does not activate it or confirm eligibility.'
           : 'Selected context: no direct destination is verified on this screen. These are general platform instructions, not a claim that this learner has access.';
     paragraphs.push(`${feature.title}\n${feature.purpose}\nLocation: ${feature.location}\n${feature.steps.map((step, i) => `${i+1}. ${step}`).join('\n')}\nAvailability: ${feature.availability}\n${state}`);
+    blocks.push({ kind: 'markdown', text: feature.purpose }, { kind: 'steps', title: feature.title, steps: feature.steps,
+      note: `Location: ${feature.location}\nAvailability: ${feature.availability}\n${state}` });
   }
-  return { text: paragraphs.join('\n\n'), actions, platformFeatures: features.slice(0, 3).map(f => f.id), controls };
+  return { text: paragraphs.join('\n\n'), blocks, actions, platformFeatures: features.slice(0, 3).map(f => f.id), controls };
 }

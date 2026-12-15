@@ -4,6 +4,7 @@ Only request-local state is retained. Dates, identities and destinations are cod
 owned; learner/coach text is never put into a provider prompt.
 """
 import json
+import math
 import re
 from contextlib import ExitStack
 from datetime import timedelta
@@ -73,6 +74,19 @@ def label(raw):
     return str(raw or 'unavailable').replace('_', ' ').replace('-', ' ')[:240]
 
 
+def numeric(raw):
+    """Presentation preserves missing values; never derives a new KPI."""
+    return raw if isinstance(raw, (int, float)) and not isinstance(raw, bool) and math.isfinite(raw) else None
+
+
+def progress_block(title, completed, total, percent, **extra):
+    return dict(kind='progress', title=title, completed=numeric(completed), total=numeric(total), percent=numeric(percent), **extra)
+
+
+def metric_block(title, rows, **extra):
+    return dict(kind='metrics', title=title, items=[dict(label=name, value=numeric(raw), unit=unit) for name, raw, unit in rows], **extra)
+
+
 class Reader:
     def __init__(self, request, account, kind, pk, selection, text):
         authorize(account, kind, pk)
@@ -84,6 +98,7 @@ class Reader:
         self.request = SimpleNamespace(method='GET', GET=request.GET.copy(), login_account=account,
             headers=request.headers, META=request.META, COOKIES=request.COOKIES)
         self.actions, self.destinations, self.controls = [], [], []
+        self.blocks = []
         self.now = timezone.now()
 
     def go(self, destination_id):
@@ -137,6 +152,11 @@ class Reader:
         data = self.totals
         programme, hours = data.get('programme') or {}, data.get('otjh') or {}
         noun = 'OTJ' if self.kind == 'apprenticeship' else 'learning'
+        self.blocks.extend([
+            progress_block('Programme progress', programme.get('completed'), programme.get('total'), programme.get('percent')),
+            metric_block(f'{noun.capitalize()} hours', [('Accepted actual', hours.get('completed_actual', hours.get('actual')), 'hours'),
+                ('Planned programme', hours.get('planned'), 'hours')], note='Accepted hours exclude hours still awaiting review. Ask about monthly hours for the submitted and pending breakdown.'),
+        ])
         lines = [f"Your programme activity progress is {value(programme.get('completed'))} of {value(programme.get('total'))} ({value(programme.get('percent'), '%')}).",
             f"Recorded actual {noun} hours (accepted): {value(hours.get('completed_actual', hours.get('actual')))}. Planned programme hours: {value(hours.get('planned'))}."]
         if re.search(r'\b(target|variance|kpi|behind|ahead|on track)\b', self.text, re.I):
@@ -146,17 +166,25 @@ class Reader:
                 otjhProgrammeStartDate=self.owner.get('learner_start_date'), plannedEndDate=self.owner.get('learner_end_date')),
                 today=self.now.astimezone(UK).date())
             lines.append(f"Target to date: {value(kpi.get('otjhTargetAsOfToday'))} hours. Progress against that target: {value(kpi.get('otjhProgressAsOfToday'), '%')}. Variance: {value(kpi.get('otjhDeltaHours'))} hours. Status: {label(kpi.get('otjhRagStatus'))}.")
+            self.blocks.append(metric_block('Progress against target', [('Target to date', kpi.get('otjhTargetAsOfToday'), 'hours'),
+                ('Against target', kpi.get('otjhProgressAsOfToday'), '%'), ('Variance', kpi.get('otjhDeltaHours'), 'hours')],
+                note=f"Status: {label(kpi.get('otjhRagStatus'))}."))
         lines.append('Accepted hours exclude hours still awaiting review. Ask about monthly hours for the submitted and pending breakdown.')
         return '\n'.join(lines)
 
     def ksb(self):
         self.go('learning-record')
         data = self.totals.get('ksb') or {}
+        self.blocks.append(progress_block('Accepted KSB evidence', data.get('completed'), data.get('total'), data.get('percent'),
+            unit='evidence items', note='Recorded evidence, not a separate assessment of competence.'))
         lines = [f"Your accepted KSB evidence progress is {value(data.get('completed'))} of {value(data.get('total'))} ({value(data.get('percent'), '%')}). This measures recorded evidence, not a separate assessment of competence."]
         for code in (data.get('codes') or [])[:8]:
             lines.append(f"{str(code.get('code', 'KSB'))[:80]}: {value(code.get('completed'))}/{value(code.get('total'))} ({value(code.get('percent'), '%')}).")
+        if len(lines) > 1:
+            self.blocks.append(dict(kind='markdown', text='\n'.join('- ' + line for line in lines[1:])))
         if len(data.get('codes') or []) > 8:
             lines.append('Open Learning Record for the remaining KSB evidence.')
+            self.blocks.append(dict(kind='markdown', text=lines[-1]))
         return '\n'.join(lines)
 
     def monthly(self):
@@ -168,6 +196,14 @@ class Reader:
         if month is None:
             return f'No Monthly Log data is available for {self.month}. No hours or target have been inferred.'
         noun = 'OTJ' if self.kind == 'apprenticeship' else 'learning'
+        self.blocks.append(metric_block(f'{self.month} · {noun} hours', [
+            ('Training Plan target', month.get('training_plan_target'), 'hours'), ('Planned activities', month.get('planned_hours'), 'hours'),
+            ('Recorded actual', month.get('total_actual_hours'), 'hours'), ('Accepted', month.get('actual_hours'), 'hours'),
+            ('Not accepted', month.get('not_accepted_hours'), 'hours'), ('Submitted for review', month.get('submitted_hours'), 'hours'),
+            ('Awaiting verification', month.get('verification_hours'), 'hours')], note='Review states are separate from accepted hours.'))
+        self.blocks.append(dict(kind='items', title='Monthly Log', variant='status', items=[dict(id=self.month, title=self.month,
+            status=label(month.get('status')), detail=f"Month state: {label(month.get('month_status'))}. Learner signature: {'recorded' if month.get('student_signature') else 'not recorded'}; coach signature: {'recorded' if month.get('coach_signature') else 'not recorded'}.")],
+            note='Open Monthly Logs to review its existing requirements; nothing has been signed or submitted.'))
         return (f"For {self.month}, your {noun} target is {value(month.get('training_plan_target'))} hours; planned activity hours: {value(month.get('planned_hours'))}.\n"
             f"Recorded actual hours: {value(month.get('total_actual_hours'))}; accepted: {value(month.get('actual_hours'))}; not accepted: {value(month.get('not_accepted_hours'))}.\n"
             f"Submitted for review: {value(month.get('submitted_hours'))}; awaiting verification: {value(month.get('verification_hours'))}. These review states are separate from accepted hours.\n"
@@ -194,13 +230,17 @@ class Reader:
         if not data:
             return 'No upcoming coaching meeting or Progress Review was found.' if upcoming else f'No coaching meeting or Progress Review was found for {self.month}.'
         lines = ['Upcoming coaching and reviews:' if upcoming else f'Coaching and reviews for {self.month}:']
+        items = []
         for row in data[:5]:
             date = row.get('scheduledDate') or row.get('targetDate') or row.get('date') or 'date unavailable'
             # Retained reviews can carry a date while still not scheduled.
             # Show the canonical status; a date alone is not booking proof.
             when = 'Recorded date' if row.get('scheduledDate') else 'Target'
             lines.append(f"{str(row.get('title') or 'Meeting')[:180]}: {label(row.get('status'))}. {when}: {str(date)[:40]} {str(row.get('scheduledTime') or '')[:12]} (UK time).")
+            items.append(dict(id=str(row.get('eventKey') or row.get('id') or f'result-{len(items)}'), title=str(row.get('title') or 'Meeting')[:180],
+                status=label(row.get('status')), detail=f"{when}: {str(date)[:40]} {str(row.get('scheduledTime') or '')[:12]} (UK time)."))
         lines.append('Open Calendar and select the meeting to see its current details or booking options. No booking has been made.')
+        self.blocks.append(dict(kind='items', title=lines[0].rstrip(':'), variant='meeting', items=items, note=lines[-1]))
         return '\n'.join(lines)
 
     def module(self):
@@ -229,6 +269,8 @@ class Reader:
         if data.get('moduleId') != mid:
             raise ServiceError('The assigned module identity needs review.', 'identity_review_required', 409)
         self.go('learning-record')
+        self.blocks.extend([progress_block(str(data.get('title') or 'Selected module')[:180], data.get('done'), data.get('activityCount'), data.get('progress')),
+            metric_block('Module learning hours', [('Accepted actual', data.get('actual'), 'hours')], note='Existing Training Plan module totals.')])
         return (f"{str(data.get('title') or 'Selected module')[:180]}: {value(data.get('done'))} of {value(data.get('activityCount'))} activities complete ({value(data.get('progress'), '%')}). "
                 f"Accepted actual hours: {value(data.get('actual'))}. These are the existing Training Plan module totals.")
 
@@ -243,8 +285,10 @@ class Reader:
             wanted = sorted((row for row in rows if row['status'] != 'completed' and row['available']), key=lambda row: not row['required'])[:1]
         lines = [f"{context['weekTitle']} — {'suggested next activity' if next_question else 'completed activities' if completed and not incomplete else 'activity status'}:"]
         progress = context.get('_weekProgress') or {}
+        self.blocks.append(progress_block(context['weekTitle'], progress.get('completedActivities'), progress.get('totalActivities'), progress.get('progress')))
         lines.insert(0, f"Selected week progress: {value(progress.get('completedActivities'))}/{value(progress.get('totalActivities'))} activities ({value(progress.get('progress'), '%')}).")
         if not wanted:
+            self.blocks.append(dict(kind='markdown', text='No matching activities are currently available. This does not independently establish certificate eligibility.'))
             return '\n'.join(lines) + ' No matching activities are currently available. This does not independently establish certificate eligibility.'
         for row in wanted[:8]:
             lines.append(f"{row['title']}: {label(row['status'])}{'' if row['available'] else ' (content unavailable)' }.")
@@ -255,6 +299,9 @@ class Reader:
             self.actions.append(action)
         if next_question:
             lines.append('This is the first available unfinished required activity, where one exists; it is a suggestion, not a new completion requirement.')
+        self.blocks.append(dict(kind='items', title='Suggested next activity' if next_question else 'Activity status', variant='status',
+            items=[dict(id=row['id'], title=row['title'], status=label(row['status']), detail='' if row['available'] else 'Content unavailable') for row in wanted[:8]],
+            note=lines[-1] if next_question else 'Showing the first eight. Open the week for all activity statuses.' if len(wanted) > 8 else ''))
         return '\n'.join(lines)
 
     def certificate(self):
@@ -272,6 +319,9 @@ class Reader:
         data = certificates._module_eligibility(self.kind, self.pk, ref, template)
         self.controls.append('weekly-certificate')
         self.go('learning-record')
+        self.blocks.append(dict(kind='certificate', title=context['weekTitle'], status='Eligible' if data.get('eligible') is True else 'Not yet eligible',
+            completed=numeric(data.get('trackableDone')), total=numeric(data.get('trackableTotal')), percent=numeric(data.get('progressPercent')),
+            missing=[str(v)[:240] for v in data.get('missing', [])], issued=bool(issued)))
         return (f"{context['weekTitle']}: {'eligible' if data.get('eligible') is True else 'not yet eligible'} for the weekly certificate. "
             f"Required Point activities: {value(data.get('trackableDone'))}/{value(data.get('trackableTotal'))}; progress: {value(data.get('progressPercent'), '%')}.\n"
             + ('Outstanding: ' + '; '.join(str(v)[:240] for v in data.get('missing', [])) + '.\n' if data.get('missing') else '')
@@ -312,11 +362,18 @@ def answer(request, account, kind, pk, selection, messages):
         if len(topics) > 4:
             paragraphs = ['Please choose up to four areas to check together, such as hours, KSB evidence, monthly logs or coaching.']
         else:
-            paragraphs = [getattr(reader, 'outstanding_actions' if topic == 'actions' else topic)() for topic in topics]
+            paragraphs = []
+            for topic in topics:
+                before = len(reader.blocks)
+                paragraph = getattr(reader, 'outstanding_actions' if topic == 'actions' else topic)()
+                paragraphs.append(paragraph)
+                if len(reader.blocks) == before:
+                    reader.blocks.append(dict(kind='markdown', text=paragraph))
     elapsed = round((perf_counter() - started) * 1000, 3)
     return [dict(type='delta', text='\n\n'.join(paragraphs)),
         dict(type='done', actions=reader.actions[:4], sources=[], privateFacts=True,
             destinations=reader.destinations, controls=reader.controls,
+            blocks=reader.blocks,
             metrics=dict(providerRequests=0, inputTokens=0, outputTokens=0, databaseQueries=queries,
                 databaseMs=round(db_seconds * 1000, 3), retrievalMs=elapsed, completionMs=elapsed,
                 firstTextMs=elapsed))]

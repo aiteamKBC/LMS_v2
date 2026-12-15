@@ -2,6 +2,18 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { askStudioAI, isAISource } from './api';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('accepts typed blocks from deterministic facts and rejects untrusted or malformed blocks', async () => {
+  const block = { kind: 'progress', title: 'Progress', completed: 2, total: 4, percent: 50 };
+  for (const event of [{ type: 'done', actions: [], blocks: [block] }, { type: 'done', actions: [], privateFacts: true, blocks: [{ ...block, percent: '50' }] }]) {
+    fetchStream([JSON.stringify(event) + '\n']);
+    await expect(askStudioAI('commercial', '42', selection, [], new AbortController().signal, vi.fn())).rejects.toThrow('invalid');
+  }
+  fetchStream([JSON.stringify({ type: 'done', actions: [], privateFacts: true, blocks: [block] }) + '\n']);
+  const receive = vi.fn();
+  await askStudioAI('commercial', '42', selection, [], new AbortController().signal, receive);
+  expect(receive).toHaveBeenCalledWith(expect.objectContaining({ blocks: [block] }));
+});
 const selection = { moduleId: 'M1', weekId: 'slot:M1:2' };
 function fetchStream(chunks: string[]) {
   const encoder = new TextEncoder();

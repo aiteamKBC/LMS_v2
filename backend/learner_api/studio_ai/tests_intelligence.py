@@ -61,7 +61,20 @@ class IntelligenceTests(SimpleTestCase):
             self.assertEqual(result[-1]['metrics']['providerRequests'], 0)
             self.assertEqual(result[-1]['metrics']['databaseQueries'], 0)
             self.assertTrue(result[-1]['privateFacts'])
+            blocks = result[-1]['blocks']
+            programme = next(block for block in blocks if block.get('title') == 'Programme progress')
+            hours = next(block for block in blocks if block['kind'] == 'metrics')
+            self.assertEqual(programme['completed'], expected['programme']['completed'])
+            self.assertEqual(programme['percent'], expected['programme']['percent'])
+            self.assertEqual(hours['items'][0]['value'], expected['otjh']['completed_actual'])
         self.provider.assert_not_called()
+
+    def test_presentation_never_turns_missing_or_invalid_numbers_into_zero(self):
+        with patch.object(subject.canonical, 'metrics', return_value={'programme': {'percent': float('nan')}, 'otjh': {}}):
+            blocks = self.reply('What are my progress and hours?')[-1]['blocks']
+        self.assertIsNone(blocks[0]['percent'])
+        self.assertIsNone(blocks[0]['total'])
+        self.assertIsNone(blocks[1]['items'][0]['value'])
 
     def test_variance_is_existing_coach_calculation_and_null_is_unavailable(self):
         from coach_api.views import apply_otjh_to_date_metrics

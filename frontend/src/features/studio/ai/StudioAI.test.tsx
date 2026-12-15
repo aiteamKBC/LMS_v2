@@ -56,6 +56,16 @@ it('answers platform questions and follow-ups without a week or provider request
   expect(screen.getByTestId('location')).not.toHaveTextContent('activity=');
 });
 
+it('treats an explicit Monthly Submission opening request as navigation without loading facts', () => {
+  view(); open(); submit('Please open Monthly Submission');
+  expect(mocks.ask).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Studio AI response')).toHaveTextContent('Use the button below');
+  expect(screen.queryByText('Monthly Submission for')).not.toBeInTheDocument();
+  expect(screen.getByTestId('location')).toHaveTextContent('/studio/week/');
+  fireEvent.click(screen.getByRole('button', { name: 'Open Assignments' }));
+  expect(screen.getByTestId('location').textContent).toBe('/studio/assignments');
+});
+
 it('loads factual hours without a selected week and navigates only after explicit click', async () => {
   mocks.state = { ...state(), weekly: { real: null, loadError: null } };
   mocks.ask.mockImplementation(async (_kind, _id, _selection, _messages, _signal, receive) => {
