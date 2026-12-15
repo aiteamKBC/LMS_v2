@@ -1,6 +1,7 @@
 """SQL pieces of the marking queue, and reading marking rows from the Aptem extract database."""
 
 from coach_api.shared.infrastructure.connections import get_aptem_connection_string
+from learner_api.submission_audit import SUBMISSION_AUDIT_COLUMNS
 from psycopg.rows import dict_row
 import psycopg
 
@@ -53,21 +54,23 @@ def fetch_marking_rows(case_owner: str, case_owner_id: int | None = None) -> lis
             return list(cur.fetchall())
 
 
-MARKING_QUEUE_LEARNER_NAME_SQL = """
-    (SELECT owner.full_name FROM "Learner".learners owner
-      WHERE owner.id=learning_reflection_submissions.learner_id
-        AND owner.learner_type=learning_reflection_submissions.learner_kind)
-"""
-
-
-MARKING_QUEUE_PROGRAMME_NAME_SQL = """
-    (SELECT programme.name
-       FROM "Learner".learners owner
-       LEFT JOIN curriculum.programmes programme
-         ON programme.programme_id=owner.programme_id
-      WHERE owner.id=learning_reflection_submissions.learner_id
-        AND owner.learner_type=learning_reflection_submissions.learner_kind)
-"""
+# Display labels belong to the canonical profile/programme, not to copied
+# columns on learning_reflection_submissions. Use the same projection for
+# list/detail, AI readers and the coach decision's audit RETURNING clause.
+MARKING_LEARNER_NAME_SQL = """(SELECT owner.full_name FROM "Learner".learners owner
+    WHERE owner.id=learning_reflection_submissions.learner_id
+      AND owner.learner_type=learning_reflection_submissions.learner_kind)"""
+MARKING_PROGRAMME_NAME_SQL = """(SELECT programme.name FROM "Learner".learners owner
+    LEFT JOIN curriculum.programmes programme ON programme.programme_id=owner.programme_id
+    WHERE owner.id=learning_reflection_submissions.learner_id
+      AND owner.learner_type=learning_reflection_submissions.learner_kind)"""
+MARKING_AUDIT_SQL = ', '.join({
+    'learner_name': f'{MARKING_LEARNER_NAME_SQL} AS learner_name',
+    'programme_name': f'{MARKING_PROGRAMME_NAME_SQL} AS programme_name',
+}.get(column, column) for column in SUBMISSION_AUDIT_COLUMNS)
+# Compatibility names for importers of the split modules.
+MARKING_QUEUE_LEARNER_NAME_SQL = MARKING_LEARNER_NAME_SQL
+MARKING_QUEUE_PROGRAMME_NAME_SQL = MARKING_PROGRAMME_NAME_SQL
 
 
 MARKING_QUEUE_COLUMNS = f"""
@@ -75,8 +78,8 @@ MARKING_QUEUE_COLUMNS = f"""
     (SELECT owner.enrolment_id FROM "Learner".learners owner
       WHERE owner.id=learning_reflection_submissions.learner_id
         AND owner.learner_type=learning_reflection_submissions.learner_kind) AS learner_id,
-    {MARKING_QUEUE_LEARNER_NAME_SQL} AS learner_name,
-    {MARKING_QUEUE_PROGRAMME_NAME_SQL} AS programme_name,
+    {MARKING_LEARNER_NAME_SQL} AS learner_name,
+    {MARKING_PROGRAMME_NAME_SQL} AS programme_name,
     activity_type, activity_id, activity_title, module_title,
     week_title, planned_otjh, status, learning_reflection,
     ksb_codes, ksb_weights, ksb_explanations, confidence_before, confidence_after,

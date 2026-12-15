@@ -1,5 +1,6 @@
 """Caseload and learner case-file HTTP endpoints."""
 
+from coach_api.withdrawn_visibility import visible_coach_profiles
 from coach_api.auth import authenticated_coach_email
 from coach_api.auth import coach_access_required
 from coach_api.cache.learners import acquire_caseload_lock
@@ -81,8 +82,8 @@ def coach_imported_review_history(request):
     """Imported Aptem reviews and their sections for this coach's caseload."""
     owner_email = authenticated_coach_email(request)
     try:
-        rows = fetch_caseload_dashboard_profiles(owner_email)
-        history = dashboard_review_history(rows)
+        rows = visible_coach_profiles(fetch_caseload_dashboard_profiles(owner_email))
+        history = dashboard_review_history(rows, absent_only=request.GET.get("visibility") == "absent")
     except Exception:
         logger.exception("coach_imported_review_history_failed coach_account_id=%s", owner_email)
         return coach_error(
@@ -301,7 +302,9 @@ def coach_caseload(request):
             requested_owner = normalize_email(owner_email)
             queryset = LearnerProfile.objects.annotate(coach_email_key=Lower(Trim("coach_email"))).filter(
                 coach_email_key=requested_owner,
-            ).exclude(full_name__regex=r"^\s*$")
+            ).exclude(full_name__regex=r"^\s*$").exclude(
+                programme_status__iregex=r"^[^a-zA-Z0-9]*withdrawn[^a-zA-Z0-9]*$",
+            )
             option_queryset = queryset
             # Programme/cohort/group names are LearnerProfile properties, not
             # columns: read them once from the profiles' own placement ids and
@@ -338,13 +341,13 @@ def coach_caseload(request):
                 "employer": [],
             }
         elif summary_only:
-            rows = fetch_caseload_dashboard_profiles(owner_email)
+            rows = visible_coach_profiles(fetch_caseload_dashboard_profiles(owner_email))
             learners = [
                 apply_otjh_to_date_metrics(serialize_caseload_dashboard_learner(row))
                 for row in rows
             ]
         else:
-            rows = fetch_caseload_learner_profiles(owner_email)
+            rows = visible_coach_profiles(fetch_caseload_learner_profiles(owner_email))
             learners = [
                 serialize_caseload_learner(row, refresh_live_snapshots=refresh_live_snapshots)
                 for row in rows
@@ -376,7 +379,7 @@ def coach_caseload(request):
             enrichments["latest"] = caseload_latest_learning_activities
         else:
             enrichments["ksb"] = caseload_evidenced_ksb_counts
-            enrichments["reviews"] = dashboard_review_history
+            enrichments["reviews"] = lambda selected: dashboard_review_history(selected, current_only=True)
         with ThreadPoolExecutor(max_workers=min(4, len(enrichments))) as pool:
             futures = {
                 name: pool.submit(run_optional, reader)

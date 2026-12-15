@@ -169,15 +169,23 @@ def caseload_completed_ksb_codes(rows) -> dict[int, set[str]]:
     with connections[alias].cursor() as cursor:
         # Same statement; each learner's rows come from the shared progress
         # cache when their version is current (learner_api.progress_cache).
+        # The caseload's own progress is scoped first (the relation's
+        # ``canonical`` form): joining the unscoped relation planned it over
+        # every learner and ran past the statement timeout for full caseloads.
         by_learner = rows_by_learner(
             cursor,
-            '''SELECT p.learner_id,k.ksb_code
-               FROM "Learner".learner_progress_entries p
-               JOIN ''' + official_progress_relation() + ''' k ON k.progress_id=p.id
-               WHERE p.learner_id=ANY(%s) AND p.deleted_at IS NULL
-                 AND p.passed IS NOT FALSE
-                 AND btrim(lower(coalesce(p.kind,''))) <> 'activity_event'
-                 AND (btrim(lower(coalesce(p.kind,''))) <> 'quiz' OR p.passed IS TRUE)''' + and_not_excluded('k', connections[alias]),
+            '''WITH canonical AS MATERIALIZED (
+                 SELECT p.id,p.learner_id,p.free_course_ref,p.free_component_ref
+                 FROM "Learner".learner_progress_entries p
+                 WHERE p.learner_id=ANY(%s) AND p.deleted_at IS NULL
+                   AND p.passed IS NOT FALSE
+                   AND btrim(lower(coalesce(p.kind,''))) <> 'activity_event'
+                   AND (btrim(lower(coalesce(p.kind,''))) <> 'quiz' OR p.passed IS TRUE)
+               )
+               SELECT p.learner_id,k.ksb_code
+               FROM canonical p
+               JOIN ''' + official_progress_relation(progress_relation='canonical') + ''' k ON k.progress_id=p.id
+               WHERE TRUE''' + and_not_excluded('k', connections[alias]),
             learner_ids, 0,
         )
         for learner_rows in by_learner.values():

@@ -68,7 +68,7 @@ def _sign_and_complete(overlay, role, *, account, signature):
     """
     sign(overlay, role, account=account, signature=signature)
     signed = set(overlay.migrated_signatures.values_list("role", flat=True))
-    from .progress_review_completion import completion_ready
+    from coach_api.progress_review_completion import completion_ready
     if not (set(required_roles(overlay)) - signed) and completion_ready(overlay):
         complete(overlay)
         _mirror_status(overlay)
@@ -385,8 +385,8 @@ def migrated_review_complete(request, review_id):
 @require_POST
 def progress_review_summary_save(request, review_id):
     """Save only the coach's PR summary; drafts never complete the review."""
-    from .progress_review_completion import pending_summary, summary_field, accept_summary, saved_state
-    from .migrated_reviews import validate_answers
+    from coach_api.progress_review_completion import pending_summary, summary_field, accept_summary, saved_state
+    from coach_api.migrated_reviews import validate_answers
     owner, definition = _coach_review(request, review_id)
     account = request.login_account
     if account.role != 'staff' or account.email.strip().casefold() != (owner or ''):

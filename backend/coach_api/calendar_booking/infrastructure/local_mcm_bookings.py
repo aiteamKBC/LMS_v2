@@ -4,12 +4,8 @@ from collections import defaultdict
 from django.db import connections, router
 
 from learner_api.models import LearnerProfile
-<<<<<<< HEAD:backend/coach_api/calendar_booking/infrastructure/local_mcm_bookings.py
-from coach_api.models import CoachCalendarEvent
-=======
 from learner_api.aptem_review_visibility import confirmed_absent_sql
-from .models import CoachCalendarEvent
->>>>>>> 0dfd3406ad55ddced22b09809a80ee36cd89a32a:backend/coach_api/local_mcm_bookings.py
+from coach_api.models import CoachCalendarEvent
 
 
 MONTHLY_TYPES = ("monthly coaching meeting", "monthly coaching", "mcm")

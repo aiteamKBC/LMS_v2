@@ -54,7 +54,7 @@ def _staff(account):
 
 
 def _coaches(*, active_only=False):
-    from .identities import coach_identities
+    from coach_api.identities import coach_identities
     from curriculum_api.recording_identities import policy
 
     excluded = set(policy().get('excluded_staff_ids', []))

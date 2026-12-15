@@ -262,15 +262,9 @@ def linked_booking(event, records, overlay=None, *, reconciliations=None):
     return matches[0] if matches else None
 
 
-<<<<<<< HEAD:backend/coach_api/reviews/infrastructure/review_sources.py
-def load_imported_links(events, *, records=None, compact=False):
+def load_imported_links(events, *, records=None, compact=False, bounded=False):
     from coach_api.models import CoachCalendarEvent, ImportedReviewInstance, MigratedReviewRevision
     from coach_api.migrated_reviews import completed_lms_revisions
-=======
-def load_imported_links(events, *, records=None, compact=False, bounded=False):
-    from .models import CoachCalendarEvent, ImportedReviewInstance, MigratedReviewRevision
-    from .migrated_reviews import completed_lms_revisions
->>>>>>> 0dfd3406ad55ddced22b09809a80ee36cd89a32a:backend/coach_api/review_sources.py
 
     if not events:
         return {}, {}
@@ -324,21 +318,13 @@ def load_imported_links(events, *, records=None, compact=False, bounded=False):
             'overlay__progress_snapshot', 'overlay__meeting_intelligence')
     reconciliations = list(reconciliation_query)
     if records is None and bounded:
-        from .calendar_review_window import bounded_booking_query
+        from coach_api.calendar_review_window import bounded_booking_query
         records = list(bounded_booking_query(events, overlays, reconciliations))
     if records is None:
         enrolment_ids = {int(event["enrolmentId"]) for event in events if str(event.get("enrolmentId", "")).isdigit()}
         records = list(CoachCalendarEvent.objects.filter(
             Q(event_key__in=keys) | Q(learner_profile_id__in=profile_ids | enrolment_ids,
                                      event_type__in={event["source"] for event in events})))
-<<<<<<< HEAD:backend/coach_api/reviews/infrastructure/review_sources.py
-    from coach_api.reconciliation_links import active_links
-    reconciliations = list(
-        active_links(source_review_id__in=review_ids)
-        .select_related("overlay")
-        .defer("overlay__owner_email")
-    )
-=======
     from collections import defaultdict
     overlays_by_learner, records_by_learner, records_by_key = defaultdict(list), defaultdict(set), defaultdict(set)
     for overlay in overlays:
@@ -351,7 +337,6 @@ def load_imported_links(events, *, records=None, compact=False, bounded=False):
         records_by_key[record.event_key].add(position)
         if record.pk in reconciled_ids:
             reconciled_positions.add(position)
->>>>>>> 0dfd3406ad55ddced22b09809a80ee36cd89a32a:backend/coach_api/review_sources.py
     booking_map, overlay_map = {}, {}
     for event in events:
         overlay = linked_overlay(event, overlays_by_learner[str(event.get('learnerId'))])
@@ -437,13 +422,8 @@ def booking_for_overlay(overlay, *, lock=False):
     return matches[0] if matches else None
 
 
-<<<<<<< HEAD:backend/coach_api/reviews/infrastructure/review_sources.py
-def enrich_imported_events(events):
-    from coach_api.views import overlay_calendar_record
-=======
 def enrich_imported_events(events, *, bounded=False):
-    from .views import overlay_calendar_record
->>>>>>> 0dfd3406ad55ddced22b09809a80ee36cd89a32a:backend/coach_api/review_sources.py
+    from coach_api.views import overlay_calendar_record
 
     # Calendar state needs proof of a form/history, not its answers, signatures
     # or template body. The loader annotates both verdicts in bounded reads.

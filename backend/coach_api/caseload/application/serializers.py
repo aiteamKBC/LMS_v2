@@ -257,7 +257,7 @@ def serialize_caseload_learner(
     }, latest_activity)
 
 
-def serialize_caseload_dashboard_learner(row: LearnerProfile | SimpleNamespace) -> dict:
+def serialize_caseload_dashboard_learner(row: LearnerProfile | SimpleNamespace, *, include_plan=True) -> dict:
     """Serialize only the fields the coach dashboard needs immediately."""
     schedule_planned, schedule_start, schedule_end = caseload_schedule_values(row)
     profile_start = caseload_profile_start_date(row)
@@ -303,8 +303,8 @@ def serialize_caseload_dashboard_learner(row: LearnerProfile | SimpleNamespace) 
     # Reading these values from LearnerProfile would lazy-load the full
     # training-plan relation once per learner after the lean `.only()` query.
     schedule_source = getattr(row, "_caseload_source", None) or row
-    current_week = current_week_label(schedule_source)
-    components_target = components_target_to_date(schedule_source)
+    current_week = current_week_label(schedule_source) if include_plan else None
+    components_target = components_target_to_date(schedule_source) if include_plan else None
 
     return {
         "id": str(row.id),

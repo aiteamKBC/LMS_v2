@@ -586,7 +586,10 @@ class EmployerPortalDocumentsTests(SimpleTestCase):
 
         def filter_learners(**kwargs):
             self.queried.append(kwargs)
-            return SimpleNamespace(order_by=lambda *fields: learners)
+            queryset = SimpleNamespace(order_by=lambda *fields: learners)
+            # The list skips the legacy plan blobs; deferring keeps the same rows.
+            queryset.defer = lambda *fields: queryset
+            return queryset
 
         model = SimpleNamespace(all_learners=SimpleNamespace(filter=filter_learners))
         reviews = {101: [{"kind": "review", "eventKey": "e1", "label": "Progress Review", "signable": True, "signed": False}]}

@@ -25,14 +25,9 @@ from old_otjh.repository import request_read_scope
 from learner_api.models import LearnerProfile, EnrolmentUser
 from learner_api import canonical_learning
 from learner_api.projection_performance import measure_projection
-<<<<<<< HEAD:backend/coach_api/caseload/api/case_file.py
 from coach_api.auth import authenticated_coach_email, coach_access_required
+from coach_api.withdrawn_visibility import is_withdrawn_programme_status
 from coach_api.selectors.otjh import SOURCE_WINDOW_FIELDS
-=======
-from .auth import authenticated_coach_email, coach_access_required
-from .withdrawn_visibility import is_withdrawn_programme_status
-from .selectors.otjh import SOURCE_WINDOW_FIELDS
->>>>>>> 0dfd3406ad55ddced22b09809a80ee36cd89a32a:backend/coach_api/case_file.py
 
 log = logging.getLogger("coach_api.case_file")
 

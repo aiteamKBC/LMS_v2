@@ -266,7 +266,7 @@ def _check_basis(overlay, record):
 def _check_writable(overlay, record, definition, *, allow_submitted_evidence=False):
     if not overlay or not record:
         return JsonResponse({'detail': 'Review ownership or meeting association changed. Reload the review.', 'code': 'MEETING_NOT_FOUND'}, status=409)
-    from .progress_review_completion import pending_summary
+    from coach_api.progress_review_completion import pending_summary
     deferred_summary = pending_summary(overlay)
     submitted = deferred_summary or (allow_submitted_evidence and overlay.status in {'awaiting-signature', 'completed'})
     if submitted and (record.status not in SCHEDULED_WORK_STATUSES | {'awaiting-signature', 'completed'}

@@ -1,6 +1,6 @@
 """Narrow, read-only KSB point facts for the My Learning subject cards."""
 from django.db import connections
-from curriculum_api.canonical_read_sql import component_ksb_codes_sql
+from curriculum_api.canonical_read_sql import standard_ksb_join_sql
 from curriculum_api.catalogue.infrastructure.course_storage_reads import read_sql
 from curriculum_api.source_activity_ksbs import relation as source_activity_ksbs_relation
 from curriculum_api.week_visibility import visible_child_sql
@@ -74,11 +74,33 @@ def read_card_ksb_mappings(owner, native, record_ids):
     component_ids = sorted({str(c['componentId']) for c in components if c.get('componentId')})
     connection = connections['enrolment']
     if component_ids:
+        # Same codes, order and empty-list rows as component_ksb_codes_sql, but
+        # grouped once over this learner's eligible definitions: a per-component
+        # subquery made Postgres probe every definition of the standard for
+        # every component (~565k index probes for an 8k-component plan).
         rows = canonical.query(read_sql(f'''
-            SELECT c.id AS component_id,
-                {component_ksb_codes_sql('c', eligibility_sql=learner_definition_condition('standard_ksb','%s'))} AS normalized_mappings
-            FROM curriculum.components c
-            WHERE c.id=ANY(%s) AND {visible_child_sql('c')}
+            WITH eligible AS MATERIALIZED (
+                SELECT standard_ksb.id FROM curriculum.ksb_standard_definitions standard_ksb
+                WHERE {learner_definition_condition('standard_ksb','%s')}
+            ), visible AS MATERIALIZED (
+                SELECT c.id FROM curriculum.components c
+                WHERE c.id=ANY(%s) AND {visible_child_sql('c')}
+            ), mapped AS (
+                SELECT mapping.component_id,
+                    jsonb_agg(jsonb_build_object(
+                        'code',standard_ksb.ksb_code
+                    ) ORDER BY standard_ksb.ksb_code,mapping.id) AS codes
+                FROM visible
+                JOIN curriculum.ksb_component_mappings mapping ON mapping.component_id=visible.id
+                {standard_ksb_join_sql('mapping', 'standard_ksb')}
+                WHERE mapping.status='active'
+                  AND standard_ksb.id IN (SELECT id FROM eligible)
+                  AND nullif(btrim(standard_ksb.ksb_code),'') IS NOT NULL
+                GROUP BY mapping.component_id
+            )
+            SELECT visible.id AS component_id,
+                coalesce(mapped.codes,'[]'::jsonb) AS normalized_mappings
+            FROM visible LEFT JOIN mapped ON mapped.component_id=visible.id
         ''', connection), [owner['id'],component_ids])
         for row in rows:
             facts.setdefault(row['component_id'], point_codes(row['normalized_mappings']))

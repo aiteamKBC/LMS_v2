@@ -35,6 +35,11 @@ TEAMS_SYNC_LINK_MISSING_MESSAGE = (
 )
 
 
+PROGRESS_REVIEW_REFRESH_WARNING = (
+    "The meeting time was updated, but its attendees and details could not be refreshed. "
+    "Try saving the booking again, or ask an admin to check Microsoft permissions."
+)
+
 def public_graph_sync_warning(raw_message: str | None) -> str:
     """Convert low-level Microsoft Graph errors into safe coach-facing copy."""
     message = clean_text(raw_message)
@@ -43,6 +48,7 @@ def public_graph_sync_warning(raw_message: str | None) -> str:
     if message in {
         TEAMS_SYNC_PERMISSION_MESSAGE, TEAMS_SYNC_NOT_CONFIGURED_MESSAGE,
         TEAMS_SYNC_TEMPORARY_MESSAGE, TEAMS_SYNC_LINK_MISSING_MESSAGE,
+        PROGRESS_REVIEW_REFRESH_WARNING,
     }:
         return message
     lowered = message.casefold()

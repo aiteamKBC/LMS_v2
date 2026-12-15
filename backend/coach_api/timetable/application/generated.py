@@ -1,5 +1,7 @@
 """Assemble a coach's whole timetable and find events in it."""
 
+from coach_api.withdrawn_visibility import is_withdrawn_programme_status, visible_coach_events, visible_coach_profiles
+from learner_api.models import LearnerProfile
 from coach_api.caseload.infrastructure.profiles import build_learner_profile_map
 from coach_api.caseload.infrastructure.profiles import fetch_caseload_timetable_profiles
 from coach_api.caseload.infrastructure.profiles import fetch_owner_active_learner_profiles
@@ -44,7 +46,12 @@ def collect_generated_timetable(
     from curriculum_api.delivery_calendar import CalendarUnavailable
 
     active_rows = fetch_owner_active_learner_profiles(owner_email)
-    review_rows = fetch_caseload_timetable_profiles(owner_email)
+    all_review_rows = fetch_caseload_timetable_profiles(owner_email)
+    withdrawn_learner_ids = {
+        str(row.id) for row in all_review_rows
+        if is_withdrawn_programme_status(row.programme_status)
+    }
+    review_rows = visible_coach_profiles(all_review_rows)
     learner_profile_map = build_learner_profile_map(review_rows)
     staff_owner_name = coach_staff_display_name(owner_email)
     owner_name = staff_owner_name or next(
@@ -108,7 +115,21 @@ def collect_generated_timetable(
     aptem_events = [event for event in generated_events if event.get("reviewSource") == "aptem"]
     aptem_record_map, aptem_overlay_map = load_imported_links(aptem_events)
     generated_keys.update(record.event_key for record in aptem_record_map.values() if record)
-    saved_records = fetch_standalone_event_records(owner_email)
+    all_saved_records = fetch_standalone_event_records(owner_email)
+    # An older booking can still belong to this coach after the learner was
+    # reassigned. Check those profiles too before projecting any saved row.
+    uncached_learner_ids = {record.learner_id for record in all_saved_records} - {
+        row.id for row in all_review_rows
+    }
+    if uncached_learner_ids:
+        withdrawn_learner_ids.update(
+            str(profile_id) for profile_id, status in LearnerProfile.objects.filter(
+                pk__in=uncached_learner_ids,
+            ).values_list("id", "programme_status")
+            if is_withdrawn_programme_status(status)
+        )
+    saved_records = [record for record in all_saved_records
+                     if str(record.learner_id) not in withdrawn_learner_ids]
     persisted_standalone_records = standalone_review_records(
         saved_records, review_rows, aptem_profile_ids, linked_keys=generated_keys)
     curriculum_events = [event for event in generated_events if event.get("reviewSource") == "curriculum"]
@@ -187,6 +208,10 @@ def collect_generated_timetable(
             events.append(booking_only_projection(build_catchup_calendar_event(
                 record, owner_name=owner_name, learner=profile,
                 review_type_fields=booking_review_types, review_titles=booking_review_titles), record))
+
+    events = visible_coach_events(events, withdrawn_learner_ids)
+    scheduler_catchups = visible_coach_events(scheduler_catchups, withdrawn_learner_ids)
+    source_counts["liveSessionRows"] = len(visible_coach_events(live_session_events, withdrawn_learner_ids))
 
     if start_date or end_date:
         filtered_events = []

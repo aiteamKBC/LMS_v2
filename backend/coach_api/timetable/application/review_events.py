@@ -1,5 +1,7 @@
 """Review events due for a coach's caseload."""
 
+from learner_api.aptem_review_visibility import ABSENT, UNKNOWN, modern_review_state
+from django.conf import settings
 from coach_api.caseload.infrastructure.aptem_ids import ReviewEnrolmentIdentityUnavailable
 from coach_api.caseload.infrastructure.aptem_ids import resolve_effective_aptem_ids
 from coach_api.caseload.infrastructure.profiles import fetch_source_schedule_rows
@@ -185,6 +187,7 @@ def fetch_aptem_review_events(
     projection_month: str | None = None,
     projection_review_ids: list | None = None,
     projection_event_keys: list | None = None,
+    calendar_window: tuple[date, date] | None = None,
 ) -> tuple[list[dict], set[int]]:
     """Shape verified Aptem rows as the common coach calendar event contract."""
     from coach_api.review_sources import imported_identity, imported_learner_identity, number_imported_events
@@ -208,20 +211,34 @@ def fetch_aptem_review_events(
         return [], set()
 
     profile_ids = sorted(int(row.id) for row in profiles_by_aptem.values())
+    window = None
+    if calendar_window is not None:
+        from coach_api.calendar_review_window import imported_review_window
+        window = imported_review_window(list(profiles_by_aptem.values()),
+            {pk: aptem_by_profile[pk] for pk in profile_ids},
+            start=calendar_window[0], end=calendar_window[1], using=get_learner_db_alias())
+        if not window.sequences:
+            return [], window.contributors
     source_identities = {row.id: imported_learner_identity(row) for row in profiles_by_aptem.values()}
     query_params: list = [profile_ids]
+    monthly_types = {clean_text(value).casefold() for value in REVIEW_TYPES["monthly-coaching"]}
     # Number the complete imported plan before applying a role's display window.
     query = f"""
         SELECT lr.learner_id, lr.id, lr.aptem_review_id, lr.review_name,
                lr.review_type, lr.reviewer_name, lr.learner_name,
                lr.planned_scheduled_date, lr.completed_date, lr.status,
                jsonb_build_object(
+                   'aptem_learner_id', lr.review_data ->> 'aptem_learner_id',
                    'source_metadata', jsonb_build_object(
                        'Planned / Scheduled Date', lr.review_data #>> '{{source_metadata,Planned / Scheduled Date}}',
                        'Completed Date', lr.review_data #>> '{{source_metadata,Completed Date}}',
                        'Reviewer', lr.review_data #>> '{{source_metadata,Reviewer}}',
                        'Status', lr.review_data #>> '{{source_metadata,Status}}'
-                   )
+                   ),
+                    'aptem_modern', lr.review_data -> 'aptem_modern',
+                    'live_odata', jsonb_build_object(
+                        'PlannedDate', lr.review_data #>> '{{live_odata,PlannedDate}}'
+                    )
                ) AS review_data,
                lr.extraction_status, lr.last_error,
                (
@@ -257,6 +274,10 @@ def fetch_aptem_review_events(
           AND NULLIF(BTRIM(lr.review_type), '') IS NOT NULL
         ORDER BY COALESCE(lr.completed_date, lr.planned_scheduled_date), lr.id
     """
+    if window is not None:
+        query, ordering = query.rsplit('ORDER BY', 1)
+        query += ' AND lr.id=ANY(%s) ORDER BY' + ordering
+        query_params.append(sorted(window.sequences))
     if projection_month:
         # Monthly Focus does not render sequence numbers. Keep legacy raw date
         # formats as candidates for the shared parser; indexed ISO rows and
@@ -269,8 +290,20 @@ def fetch_aptem_review_events(
             OR left({completed},7)=%s
             OR ({planned}<>'' AND {planned} !~ '^[0-9]{{4}}-[0-9]{{2}}-')
             OR ({completed}<>'' AND {completed} !~ '^[0-9]{{4}}-[0-9]{{2}}-')
+            OR (LOWER(BTRIM(lr.review_type)) = ANY(%s)
+                AND (
+                    TO_CHAR((lr.review_data #>> '{{live_odata,PlannedDate}}')::timestamptz
+                        AT TIME ZONE %s, 'YYYY-MM') = %s
+                    OR (LOWER(BTRIM(lr.status)) IN ('scheduled', 'in progress', 'in-progress')
+                        AND lr.review_data #>> '{{aptem_modern,current}}' = 'true'
+                        AND lr.review_data #>> '{{aptem_modern,verified}}' = 'true'
+                        AND lr.review_data #>> '{{aptem_modern,date_semantics}}' = 'source_wall_clock'
+                        AND LEFT(lr.review_data #>> '{{aptem_modern,planned_at}}', 7) = %s)
+                ))
             OR lr.id=ANY(%s) OR ('imported-review:' || lr.aptem_review_id)=ANY(%s))'''
-        query_params.extend([projection_month, projection_month, projection_review_ids or [], projection_event_keys or []])
+        query_params.extend([projection_month, projection_month, sorted(monthly_types), settings.TIME_ZONE,
+                             projection_month, projection_month,
+                             projection_review_ids or [], projection_event_keys or []])
         query += ' ORDER BY' + ordering
     connection = connections[get_learner_db_alias()]
     with connection.cursor() as cursor:
@@ -278,10 +311,10 @@ def fetch_aptem_review_events(
         columns = [column[0] for column in cursor.description]
         rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
 
-    monthly_types = {clean_text(value).casefold() for value in REVIEW_TYPES["monthly-coaching"]}
     events: list[dict] = []
     contributing_profiles: set[int] = set()
     seen_review_ids: set[str] = set()
+    unknown_visibility = 0
     for row in rows:
         try:
             profile_id = int(row.get("learner_id"))
@@ -299,17 +332,28 @@ def fetch_aptem_review_events(
         # Learner.reviews.learner_id -> profile -> effective Aptem bridge.
         if source_learner_id and source_learner_id != str(effective_aptem_id):
             continue
+        visibility = modern_review_state(row)
+        if visibility == ABSENT:
+            continue
+        if visibility == UNKNOWN:
+            unknown_visibility += 1
         review = _serialize_review(row, {})
+        review_type = clean_text(review.get("type"))
+        event_type = "mcr" if review_type.casefold() in monthly_types else "progress-review"
         planned_date = parse_schedule_date(review.get("plannedDate"))
         completed_date = parse_schedule_date(review.get("completedDate"))
-        display_date = completed_date or planned_date
+        source_status = clean_text(review.get("status"))
+        source_scheduled = event_type == "mcr" and source_status in {
+            CoachCalendarEvent.STATUS_SCHEDULED, CoachCalendarEvent.STATUS_IN_PROGRESS
+        } and completed_date is None and review.get("aptemDateVerified") is True
+        target_date = (parse_schedule_date(review.get("targetDate")) if event_type == "mcr" else None)
+        target_date = target_date or planned_date or completed_date
+        display_date = completed_date or (planned_date if source_scheduled else target_date)
         if display_date is None:
             continue
         seen_review_ids.add(aptem_review_id)
         contributing_profiles.add(profile_id)
-        review_type = clean_text(review.get("type"))
-        event_type = "mcr" if review_type.casefold() in monthly_types else "progress-review"
-        status = clean_text(review.get("status"))
+        status = source_status
         if completed_date is not None:
             status = CoachCalendarEvent.STATUS_COMPLETED
         if status not in {
@@ -323,15 +367,20 @@ def fetch_aptem_review_events(
             "pending",
         }:
             status = CoachCalendarEvent.STATUS_NOT_SCHEDULED
+        has_source_appointment = event_type != "mcr" or source_scheduled or status in {
+            CoachCalendarEvent.STATUS_COMPLETED, CoachCalendarEvent.STATUS_AWAITING_SIGNATURE,
+            CoachCalendarEvent.STATUS_CANCELLED,
+        }
         event_key = f"imported-review:{aptem_review_id}"
-        target_date = planned_date or completed_date
         planned_time = clean_text(review.get("plannedTime"))
+        raw_planned = target_date if event_type == "mcr" else planned_date
         start_hour = 9
         if planned_time and re.match(r"^\d{2}:\d{2}$", planned_time):
             hour, minute = (int(part) for part in planned_time.split(":"))
             start_hour = hour + (minute / 60)
         events.append({
             **imported_identity(review, profile_id),
+            "sourcePlannedDate": target_date.isoformat() if event_type == "mcr" else review.get("plannedDate"),
             "eventKey": event_key,
             "id": event_key,
             "ownerEmail": owner_email,
@@ -369,18 +418,24 @@ def fetch_aptem_review_events(
             "priority": generated_event_priority(status, target_date, display_date),
             "status": status,
             "sourceStatus": review.get("status"),
-            "rawPlanned": planned_date.isoformat() if planned_date else None,
+            "rawPlanned": raw_planned.isoformat() if raw_planned else None,
             "rawStatus": clean_text(row.get("status")),
             "notes": f"Reviewer: {clean_text(review.get('reviewerName'))}" if clean_text(review.get("reviewerName")) else "",
-            "scheduledDate": planned_date.isoformat() if planned_date else None,
-            "scheduledTime": planned_time or None,
+            "scheduledDate": planned_date.isoformat() if planned_date and has_source_appointment else None,
+            "scheduledTime": (planned_time or None) if has_source_appointment else None,
             "meetingProvider": "",
             "meetingLink": "",
             "graphWebLink": "",
             "platform": "--",
             "location": "--",
         })
+    if unknown_visibility:
+        logger.info("aptem_modern_visibility_unknown source=calendar count=%s", unknown_visibility)
     numbered = number_imported_events(events)
+    if window is not None:
+        for event in numbered:
+            event['sequence'] = window.sequences[int(event['reviewId'])]
+        contributing_profiles = window.contributors
     return [event for event in numbered
             if (not start_date or event["date"] >= start_date.isoformat())
             and (not end_date or event["date"] <= end_date.isoformat())], contributing_profiles
@@ -420,6 +475,7 @@ def resolve_coach_review_events(
     start_date: date | None = None,
     end_date: date | None = None,
     source_schedule_rows: tuple[dict, dict] | None = None,
+    imported_window: tuple[date, date] | None = None,
 ) -> dict:
     """An Aptem identity always owns its imported Review source, even if empty."""
     unavailable_profiles: frozenset[int] = frozenset()
@@ -442,6 +498,7 @@ def resolve_coach_review_events(
             # Window filtering follows local booking enrichment in the timetable.
             start_date=None,
             end_date=None,
+            **({'calendar_window': imported_window} if imported_window is not None else {}),
         )
     except DatabaseError as exc:
         # Imported reviews are one source in a mixed timetable. A slow or
@@ -458,9 +515,15 @@ def resolve_coach_review_events(
             learner, commercial_rows=commercial_rows, enrolment_rows=enrolment_rows,
         ) for learner in learners
     }
+    native_learners = [
+        learner for learner in learners
+        if int(learner.id) not in aptem_by_profile and int(learner.id) not in identity_conflicts
+    ]
+    contact_profiles = {str(row.id) for row in native_learners} | {
+        str(event.get('learnerId')) for event in aptem_events if review_event_category(event) == 'progress-review'}
     employer_sources = [
         sources_by_learner[str(learner.id)] or getattr(learner, "_caseload_source", None)
-        for learner in learners
+        for learner in learners if str(learner.id) in contact_profiles
     ]
     employer_ids = {parse_int(row_value(source, "employer_id", "Employer_id", "employerId", "EmployerId"), 0)
                     for source in employer_sources}
@@ -472,11 +535,8 @@ def resolve_coach_review_events(
     except DatabaseError:
         # Preserve the contact adapter's best-effort fallback without retrying
         # an unavailable employer table separately for every learner.
+        logger.warning('Review employer contacts could not be loaded; using linked source contacts.')
         employers_by_id = {}
-    native_learners = [
-        learner for learner in learners
-        if int(learner.id) not in aptem_by_profile and int(learner.id) not in identity_conflicts
-    ]
     events: list[dict] = list(aptem_events)
     # Imported PRs use the same linked employer as native PR invitations.
     # Resolve once per learner, using the already loaded source identities.
@@ -524,10 +584,14 @@ def resolve_coach_review_events(
         "curriculumLearners": len(native_learners),
         "curriculumMcmFallbackLearners": 0,
     }
-    review_template_cache: dict[str, list[dict]] = {}
+    review_template_cache = review_application_learner_occurrences.ReviewTemplateCache()
+    programme_cache = {}
 
     for learner in native_learners:
-        programme_id = resolve_curriculum_programme_id(getattr(learner, "programme_id", None) or getattr(learner, "programme", None))
+        programme_key = getattr(learner, "programme_id", None) or getattr(learner, "programme", None)
+        if programme_key not in programme_cache:
+            programme_cache[programme_key] = resolve_curriculum_programme_id(programme_key)
+        programme_id = programme_cache[programme_key]
         template_identifiers = review_application_learner_occurrences.programme_review_template_identifiers(
             programme_id, template_cache=review_template_cache,
         )

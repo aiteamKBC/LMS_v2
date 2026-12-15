@@ -12,8 +12,8 @@ describe('Coach meeting URL state', () => {
   });
   it('rejects invalid dates/options and drops the tab when the meeting closes', () => {
     const state = readLocation(new URLSearchParams('date=2026-02-30&view=bad&zone=bad&status=bad&type=LECTURE&tab=bad'));
-    expect(state.date).not.toBe('2026-02-30'); expect(state.period).toBe('day'); expect(state.phase).toBe('ready'); expect(state.family).toBe('LECTURE');
-    expect(state.lectures).toBe(true);
+    expect(state.date).not.toBe('2026-02-30'); expect(state.period).toBe('day'); expect(state.phase).toBe('all'); expect(state.family).toBe('all');
+    expect(state.lectures).toBe(false);
     const closed = writeLocation({ ...state, meeting: '', tab: 'analysis' });
     expect(closed.has('tab')).toBe(false); expect(closed.has('on')).toBe(false);
   });

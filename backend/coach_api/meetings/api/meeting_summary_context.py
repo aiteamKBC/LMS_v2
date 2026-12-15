@@ -161,11 +161,7 @@ def context_for_calendar_record(record):
         from coach_api.models import ImportedReviewInstance
         from coach_api.migrated_reviews import render_sections
         overlay = ImportedReviewInstance.objects.filter(event_key=event_key,
-<<<<<<< HEAD:backend/coach_api/meetings/api/meeting_summary_context.py
-            learner_profile_id=record.learner_id, owner_email__iexact=record.owner_email).first()
-=======
             learner_profile_id=record.learner_profile_id, owner_email__iexact=record.owner_email).first()
->>>>>>> 0dfd3406ad55ddced22b09809a80ee36cd89a32a:backend/coach_api/meeting_summary_context.py
         if overlay and overlay.template_snapshot:
             sections, _warnings = render_sections(overlay.template_snapshot, overlay.answers or {})
             return build_review_context({'sections': sections})

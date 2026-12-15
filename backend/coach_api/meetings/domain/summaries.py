@@ -95,10 +95,10 @@ def _brief_summary_text(parts: list, summary: dict, layout) -> str:
     for heading, key in layout:
         values = summary.get(key) or []
         if key == "agreedTargets" and not values:
-            # Saying a target was not "found" reads as a gap in the review. The
-            # commitments are above; only a separate development target is absent.
+            # Empty targets must not imply agreement: actions may also be empty
+            # or contain proposals that neither party has accepted.
             parts.extend(("", heading,
-                          "The commitments agreed in this meeting are listed in the action plan above."))
+                          "No agreed target found in the available transcript."))
             continue
         if not values:
             continue

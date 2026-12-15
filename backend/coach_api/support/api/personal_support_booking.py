@@ -5,16 +5,10 @@ written here. Keep the existing imported event key and Graph update/retry path.
 """
 from django.db import IntegrityError, transaction
 
-<<<<<<< HEAD:backend/coach_api/support/api/personal_support_booking.py
 from coach_api.models import CoachCalendarEvent, ImportedReviewInstance
-from coach_api.reviews.domain.migrated_reviews import initial_local_status
+from coach_api.migrated_reviews import initial_local_status
 from coach_api.review_sources import booking_for_imported_review, ReviewIdentityConflict
-=======
-from .models import CoachCalendarEvent, ImportedReviewInstance
-from .migrated_reviews import initial_local_status
-from .review_sources import booking_for_imported_review, ReviewIdentityConflict
 from learner_api.aptem_review_visibility import ABSENT
->>>>>>> 0dfd3406ad55ddced22b09809a80ee36cd89a32a:backend/coach_api/personal_support_booking.py
 
 
 def is_personal_support_plan(review_type):

@@ -1,5 +1,6 @@
 """Attendance rows, review history and latest review dates for the caseload dashboard."""
 
+from learner_api.aptem_review_visibility import ABSENT, UNKNOWN, confirmed_absent_sql, modern_review_state
 from coach_api.caseload.application.metrics import caseload_canonical_attendance
 from coach_api.caseload.infrastructure.aptem_ids import caseload_aptem_ids
 from coach_api.caseload.infrastructure.aptem_ids import resolve_effective_aptem_ids
@@ -74,6 +75,8 @@ def dashboard_review_history(
     rows,
     *,
     aptem_by_profile: dict[int, int] | None = None,
+    current_only: bool = False,
+    absent_only: bool = False,
 ) -> dict[int, dict]:
     """Read imported Aptem reviews for the dashboard caseload in one query.
 
@@ -88,13 +91,15 @@ def dashboard_review_history(
 
     profile_ids = sorted(aptem_by_profile)
     placeholders = ", ".join(["%s"] * len(profile_ids))
+    absent_condition = f"AND COALESCE({confirmed_absent_sql('reviews')}, FALSE)" if absent_only else ""
     query = f"""
         SELECT learner_id, id, aptem_review_id, review_name, review_type,
                reviewer_name, learner_name, planned_scheduled_date,
                completed_date, status, review_data, extraction_status, last_error
-        FROM "Learner".reviews
+        FROM "Learner".reviews reviews
         WHERE learner_id IN ({placeholders})
           AND NULLIF(BTRIM(review_type), '') IS NOT NULL
+          {absent_condition}
         ORDER BY COALESCE(completed_date, planned_scheduled_date) DESC NULLS LAST,
                  id DESC
     """
@@ -124,6 +129,7 @@ def dashboard_review_history(
         }
         for profile_id in profile_ids
     }
+    unknown_visibility = 0
     for row in raw_rows:
         try:
             profile_id = int(row.get("learner_id"))
@@ -132,6 +138,12 @@ def dashboard_review_history(
         learner_history = grouped.get(profile_id)
         if learner_history is None:
             continue
+        if current_only:
+            visibility = modern_review_state(row)
+            if visibility == ABSENT:
+                continue
+            if visibility == UNKNOWN:
+                unknown_visibility += 1
 
         review = _serialize_review(row, {})
         category = (
@@ -141,6 +153,8 @@ def dashboard_review_history(
         )
         learner_history[category].append(review)
 
+    if unknown_visibility:
+        logger.info("aptem_modern_visibility_unknown source=coach_dashboard count=%s", unknown_visibility)
     return {
         profile_id: history
         for profile_id, history in grouped.items()
@@ -202,8 +216,9 @@ def dashboard_imported_completed_review_dates(profile_ids, *, owner_email, owner
         coach_email_key=Lower(Trim("coach_email")),
     ).filter(coach_email_key=normalize_email(owner_email), pk__in=profile_ids).only(
         "id", "aptem_id", "enrolment_id", "full_name", "email", "learner_type",
-        "programme_id", "cohort_id", "group_id",
-    ))
+        "programme_id", "cohort_id", "group_id", "programme_record__name",
+        "cohort_record__cohort_name", "group_record__group_name",
+    ).select_related("programme_record", "cohort_record", "group_record"))
     aptem_by_profile, _conflicts = resolve_effective_aptem_ids(profiles)
     if not aptem_by_profile:
         return {}

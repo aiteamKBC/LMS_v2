@@ -33,13 +33,8 @@ def _previous_source_types(family):
     return [key for key, value in FAMILY_BY_SOURCE_TYPE.items() if value in families]
 
 
-<<<<<<< HEAD:backend/coach_api/reviews/api/migrated_previous.py
-def _sources(profile_id, family):
-    from coach_api.views import get_learner_db_alias
-=======
 def _sources(profile_id, family, *, include_progress_family=False):
-    from .views import get_learner_db_alias
->>>>>>> 0dfd3406ad55ddced22b09809a80ee36cd89a32a:backend/coach_api/migrated_previous.py
+    from coach_api.views import get_learner_db_alias
 
     # Skills Radar carry-forward also calls this reader and must retain its
     # exact-family lookup. Only target follow-up combines both PR variants.
@@ -90,13 +85,8 @@ def _historical_summary(review):
     return "\n\n".join(values) if values else _text(section.get("rawText"))
 
 
-<<<<<<< HEAD:backend/coach_api/reviews/api/migrated_previous.py
-def previous_review(owner, event_key):
-    from coach_api import views
-=======
 def previous_review(owner, event_key, *, profile_id=None):
-    from . import views
->>>>>>> 0dfd3406ad55ddced22b09809a80ee36cd89a32a:backend/coach_api/migrated_previous.py
+    from coach_api import views
 
     owner = owner.strip().casefold()
     # This read only needs owned profile and Aptem identity. The dashboard

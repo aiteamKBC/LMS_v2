@@ -1,5 +1,6 @@
 """Review instance lifecycle HTTP endpoints."""
 
+from learner_api.aptem_review_visibility import ABSENT
 from coach_api import imported_booking_state
 from coach_api.auth import attributed_write_view
 from coach_api.auth import authenticated_coach_email
@@ -253,6 +254,8 @@ def coach_review_instance_book(request, instance_id):
     definition = _imported_review_definition(owner_email, instance_id)
     if not definition:
         return coach_error(request, code="UNAUTHORIZED", message="Imported review not found for this coach.", status=404)
+    if (definition.get("historicalReview") or {}).get("modernVisibility") == ABSENT:
+        return coach_error(request, code="BOOKING_CONFLICT", message="This review is no longer in Aptem's current reviews.", status=409)
     from coach_api.personal_support_booking import is_personal_support_plan, book
     if is_personal_support_plan((definition.get("historicalReview") or {}).get("type")):
         return book(request, instance_id, definition)
@@ -475,8 +478,7 @@ def coach_review_instance_answers(request, instance_id):
                     if synchronize_definition_locked(imported, definition):
                         return JsonResponse({"detail": "The review template changed. Reopen the review to check its latest questions before saving. Your unsaved answers have been kept on screen.", "code": "template_sync_changed"}, status=409)
                     validate_migrated_answers(imported.template_snapshot, answers)
-                    planning = _validated_imported_review_planning(
-                        imported, payload, owner_email, completing=False)
+                    planning = _validated_imported_review_planning(imported, payload, owner_email, completing=False)
                     from coach_api.migrated_skills_radar import check_role_edits
                     check_role_edits(imported.template_snapshot, imported.answers or {}, answers, 'advisor')
                 except TemplateSyncConflict as exc:
@@ -648,8 +650,7 @@ def coach_review_instance_complete(request, instance_id):
                 try:
                     from coach_api.migrated_completion import submit
                     check_answer_version(imported, payload)
-                    planning = _validated_imported_review_planning(
-                        imported, payload, owner_email, completing=True)
+                    planning = _validated_imported_review_planning(imported, payload, owner_email, completing=True)
                     record_answer_edit(imported, final_answers, actor=owner_email,
                                        edited_fields=payload.get("editedFields") if isinstance(payload.get("editedFields"), list) else ())
                     submit(imported, final_answers)

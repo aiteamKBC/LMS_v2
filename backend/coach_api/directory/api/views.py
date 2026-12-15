@@ -1,5 +1,6 @@
 """Coach directory HTTP endpoints."""
 
+from coach_api.shared.infrastructure.databases import get_learner_db_alias
 from coach_api.directory.application.performance import caseload_counts_by_coach
 from coach_api.directory.application.performance import coach_performance_metrics_by_coach
 from coach_api.errors import coach_error
@@ -27,15 +28,11 @@ import json
 @require_access(ACCESS_SUPER_ADMIN)
 @require_GET
 def coach_directory_calendar(request):
-    """Read the overview preview, filling bookings outside its stored window.
-
-    The overview used to call the full timetable endpoint once per coach. Each
-    call rebuilds live sessions and review schedules from Curriculum, so the
-    page waited for the slowest of twenty-plus expensive requests. The shared
-    read models hold a bounded preview; filter their JSON in PostgreSQL, then
-    use the normal timetable read only for coaches with missing bookings.
-    """
+    """Read current reviews, bookings and curriculum occurrences for this window."""
     validator = ObjectValidator(request.GET)
+    requested_coaches = request.GET.getlist('coach')
+    if len(requested_coaches) > 10 or any(not email.strip() or len(email) > 320 for email in requested_coaches):
+        validator.error('coach', 'Select at most ten valid coaches.')
     start_date = validator.iso_date("start")
     end_date = validator.iso_date("end")
     if start_date is None:
@@ -53,62 +50,23 @@ def coach_directory_calendar(request):
         return validation_error_response(exc)
 
     try:
-        coach_emails = {
-            clean_text(value).casefold()
-            for value in StaffUser.objects.annotate(
-                staff_access_key=Lower(Trim("access")),
-            )
-            .filter(staff_access_key=ACCESS_COACH)
-            .values_list("email", flat=True)
-            if clean_text(value)
-        }
+        from coach_api.identities import coach_identities
+        directory = coach_identities(directory_only=True)
+        coach_emails = {row.email for row in directory}
+        if requested_coaches:
+            selected = {email.strip().lower() for email in requested_coaches}
+            if not selected.issubset(coach_emails):
+                return JsonResponse({'message': 'Coach selection is unavailable.'}, status=403)
+            coach_emails = selected
+            directory = [row for row in directory if row.email in selected]
         if not coach_emails:
             return JsonResponse({"calendars": [], "missingCoaches": []})
 
-        from coach_api.read_model import MODEL_KEY, SCOPE_TYPE
-        from coach_api.services.dashboard.service import CoachDashboardService
-        from read_models.models import ReadModel
-
-        table = '"platform_read_models"'
-        database = router.db_for_read(ReadModel)
-        sql = f"""
-            WITH selected AS (
-                SELECT lower(trim(scope_id)) AS email, payload, refreshed_at
-                  FROM {table}
-                 WHERE model_key = %s AND scope_type = %s AND schema_version = %s
-                   AND status = 'ready' AND lower(trim(scope_id)) = ANY(%s)
-            ), event_rows AS (
-                SELECT selected.email,
-                       selected.refreshed_at,
-                       event,
-                       CASE
-                         WHEN coalesce(
-                             event->>'scheduledDate', event->>'date', event->>'targetDate', ''
-                         ) ~ '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}'
-                         THEN substring(coalesce(
-                             event->>'scheduledDate', event->>'date', event->>'targetDate'
-                         ) FROM 1 FOR 10)::date
-                       END AS event_date
-                  FROM selected
-                  LEFT JOIN LATERAL jsonb_array_elements(
-                      coalesce(selected.payload->'meetings'->'events', '[]'::jsonb)
-                  ) AS event ON TRUE
-            )
-            SELECT email, refreshed_at, event
-              FROM event_rows
-             WHERE event IS NULL OR event_date BETWEEN %s AND %s
-             ORDER BY email, event_date,
-                      coalesce(event->>'scheduledTime', '99:99'),
-                      coalesce(event->>'learner', event->>'title', '')
-        """
-        with connections[database].cursor() as cursor:
-            cursor.execute(sql, [
-                MODEL_KEY, SCOPE_TYPE, CoachDashboardService.SCHEMA_VERSION,
-                sorted(coach_emails), start_date, end_date,
-            ])
-            rows = cursor.fetchall()
-        from coach_api.directory_calendar import read_missing_bookings
-        current_bookings = read_missing_bookings(coach_emails, rows, start_date, end_date)
+        from coach_api.services.dashboard.current import load_profiles
+        from coach_api.services.dashboard.calendar import calendars
+        profiles = load_profiles(coach_emails, plans=False)
+        names = {row.email: row.username for row in directory}
+        current = calendars(names, profiles, start=start_date, end=end_date, bounded_imports=True)
     except DatabaseError:
         logger.exception("coach_directory_calendar_failed")
         return coach_error(
@@ -118,61 +76,13 @@ def coach_directory_calendar(request):
             status=503,
         )
 
-    events_by_email: dict[str, list[dict]] = {email: [] for email in coach_emails}
-    refreshed_by_email: dict[str, datetime] = {}
-    for email, refreshed_at, event in rows:
-        if event is None:
-            refreshed_by_email[email] = refreshed_at
-            continue
-        if isinstance(event, str):
-            try:
-                event = json.loads(event)
-            except (TypeError, ValueError):
-                continue
-        if not isinstance(event, dict):
-            continue
-        events_by_email.setdefault(email, []).append(event)
-        refreshed_by_email[email] = refreshed_at
-
-    # The LEFT LATERAL row above also represents a ready model with no events,
-    # so a second read-model query is unnecessary.
-    read_model_emails = set(refreshed_by_email)
-    for email, events in current_bookings.items():
-        # The bulk fallback contains only identities absent from the preview,
-        # so merge it rather than replacing the other coaching/review rows.
-        # Identity-based replacement also protects callers/tests passing a
-        # stale preview row with the same key as the fresher durable booking.
-        merged: dict[str, dict] = {}
-        anonymous: list[dict] = []
-        for event in [*events_by_email[email], *events]:
-            identity = clean_text(
-                event.get('eventKey') or event.get('calendarEventKey')
-                or event.get('calendarEventId') or event.get('operationId')
-            )
-            if identity:
-                merged[identity] = event
-            else:
-                anonymous.append(event)
-        events_by_email[email] = sorted([*merged.values(), *anonymous], key=lambda event: (
-            event.get('scheduledDate') or event.get('date') or event.get('targetDate') or '',
-            event.get('scheduledTime') or '', event.get('eventKey') or '',
-        ))
-        refreshed_by_email[email] = timezone.now()
-        read_model_emails.add(email)
+    refreshed = timezone.now().isoformat()
     return JsonResponse({
-        "calendars": [
-            {
-                "email": email,
-                "events": events_by_email[email],
-                "refreshedAt": (
-                    refreshed_by_email[email].isoformat()
-                    if email in refreshed_by_email else None
-                ),
-            }
-            for email in sorted(coach_emails)
-            if email in read_model_emails
-        ],
-        "missingCoaches": sorted(coach_emails - read_model_emails),
+        'calendars': [{'email': email, 'events': current[email]['events'], 'refreshedAt': refreshed}
+                      for email in sorted(coach_emails)],
+        'missingCoaches': sorted(email for email, data in current.items()
+                                if any(issue.get('code') == 'aptem_reviews_unavailable'
+                                       for issue in data['reviewGenerationIssues'])),
     })
 
 
@@ -185,16 +95,19 @@ def coach_directory(request):
     the one coach route where that grant is the requirement and not a bypass: a
     coach has no reason to enumerate their colleagues' caseloads.
     """
+    include_performance = request.GET.get('includePerformance', '1')
+    performance_section = request.GET.get('performanceSection', 'all')
+    requested_coaches = request.GET.getlist('coach')
+    if include_performance not in {'0', '1'} or performance_section not in {'all', 'reviews', 'otjh', 'attendance'} or (
+        performance_section != 'all' and (include_performance == '0' or not requested_coaches)
+    ) or len(requested_coaches) > 10 or any(
+        not email.strip() or len(email) > 320 for email in requested_coaches
+    ):
+        return JsonResponse({'message': 'Invalid coach directory selection.'}, status=400)
+
     try:
-        staff_rows = list(
-            StaffUser.objects.annotate(
-                staff_email_key=Lower(Trim("email")),
-                staff_access_key=Lower(Trim("access")),
-            )
-            .filter(staff_access_key=ACCESS_COACH)
-            .values("id", "username", "email", "staff_email_key")
-            .order_by("username", "id")
-        )
+        from coach_api.directory_roster import directory_staff_rows
+        staff_rows = directory_staff_rows(get_learner_db_alias())
     except DatabaseError:
         logger.exception("coach_directory_staff_lookup_failed")
         return coach_error(
@@ -205,6 +118,12 @@ def coach_directory(request):
         )
 
     emails = {row["staff_email_key"] for row in staff_rows if row["staff_email_key"]}
+    if requested_coaches:
+        selected = {email.strip().lower() for email in requested_coaches}
+        if not selected.issubset(emails):
+            return JsonResponse({'message': 'Coach selection is unavailable.'}, status=403)
+        emails = selected
+        staff_rows = [row for row in staff_rows if row['staff_email_key'] in selected]
     counts_available = True
     try:
         counts = caseload_counts_by_coach(emails)
@@ -216,10 +135,13 @@ def coach_directory(request):
         counts = {}
 
     try:
-        performance = coach_performance_metrics_by_coach(emails)
+        performance = (coach_performance_metrics_by_coach(emails) if performance_section == 'all'
+                       else coach_performance_metrics_by_coach(emails, metric=performance_section)) if include_performance == '1' else {}
+        performance_available = include_performance == '1'
     except DatabaseError:
         logger.exception("coach_directory_performance_metrics_failed")
         performance = {}
+        performance_available = False
 
     coaches: list[dict] = []
     seen: set[str] = set()
@@ -248,5 +170,6 @@ def coach_directory(request):
             "coaches": coaches,
             "count": len(coaches),
             "caseloadCountsAvailable": counts_available,
+            "performanceAvailable": performance_available,
         }
     )

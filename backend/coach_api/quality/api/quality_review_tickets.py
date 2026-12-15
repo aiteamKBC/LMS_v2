@@ -29,11 +29,7 @@ from learner_api.constants import ACCESS_CURRICULUM
 from login.models import LoginAccount
 from login.permissions import authenticate_request, require_access
 
-<<<<<<< HEAD:backend/coach_api/quality/api/quality_review_tickets.py
-from coach_api.quality.infrastructure.quality_review_store import ReviewUnavailable, connect
-=======
-from .quality_review_store import ReviewConflict, ReviewUnavailable, connect, save_evidence
->>>>>>> 0dfd3406ad55ddced22b09809a80ee36cd89a32a:backend/coach_api/quality_review_tickets.py
+from coach_api.quality_review_store import ReviewConflict, ReviewUnavailable, connect, save_evidence
 
 logger = logging.getLogger("coach_api.quality_review_tickets")
 

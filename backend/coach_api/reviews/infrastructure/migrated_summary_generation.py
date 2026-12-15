@@ -89,12 +89,8 @@ def apply_suggestion(overlay, state, summary, provenance):
 
 def summary_binding_response(overlay):
     """Coach-only presentation; party detail already removes summaryBinding."""
-<<<<<<< HEAD:backend/coach_api/reviews/infrastructure/migrated_summary_generation.py
     from coach_api.views import meeting_summary_plain_text
-=======
-    from .views import meeting_summary_plain_text
-    from .progress_review_completion import pending_summary
->>>>>>> 0dfd3406ad55ddced22b09809a80ee36cd89a32a:backend/coach_api/migrated_summary_generation.py
+    from coach_api.progress_review_completion import pending_summary
 
     result = binding_state(overlay)
     if not result.get("fieldKey"):
@@ -121,7 +117,7 @@ def summary_binding_response(overlay):
         result["generationError"] = generation["error"]
     if result.get('suggestionText') and provenance.get('source') == 'quality_transcript':
         from django.db import DatabaseError
-        from .review_quality_transcripts import verify_suggestion
+        from coach_api.review_quality_transcripts import verify_suggestion
         try:
             verified = verify_suggestion(overlay, provenance)
         except (ValueError, DatabaseError):

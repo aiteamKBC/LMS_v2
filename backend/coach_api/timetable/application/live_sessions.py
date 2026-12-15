@@ -136,28 +136,11 @@ def build_live_session_calendar_event(
 
 
 def coach_has_live_session_access(owner_email: str) -> bool:
-    """Use the enrolment staff access grant as the coach authority.
-
-    Curriculum staff profiles used to gate live sessions through
-    ``assigned_group_ids``. Staff identity and workspace access now live in
-    enrolment."Staff_users", so the dashboard admits only the staff row whose
-    email matches the requested owner and whose Access grant is ``coach``.
-    """
-    requested_owner = normalize_email(owner_email)
-    if not requested_owner:
-        return False
+    """Keep the primary-Coach live-session rule using the Coach profile grant."""
+    from coach_api.identities import coach_for_email
     try:
-        return (
-            StaffUser.objects.annotate(
-                staff_email_key=Lower(Trim("email")),
-                staff_access_key=Lower(Trim("access")),
-            )
-            .filter(
-                staff_email_key=requested_owner,
-                staff_access_key=ACCESS_COACH,
-            )
-            .exists()
-        )
+        coach = coach_for_email(owner_email) if normalize_email(owner_email) else None
+        return bool(coach and coach.directory_visible)
     except DatabaseError:
         return False
 

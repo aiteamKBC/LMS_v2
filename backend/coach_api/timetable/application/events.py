@@ -50,7 +50,7 @@ def build_timetable_event_key(learner_id: int, event_type: str, sequence: int, t
 def learner_employer_attendee(
     learner: LearnerProfile | SimpleNamespace,
     source_row: CommercialUser | EnrolmentUser | SimpleNamespace | dict | None = None,
-    *, employers_by_id: dict | None = None,
+    *, employers_by_id: dict | None = None, employers=None,
 ) -> dict[str, str]:
     """Best effort employer contact for Progress Review invites.
 
@@ -67,9 +67,12 @@ def learner_employer_attendee(
     employer_id = row_value(source, "employer_id", "Employer_id", "employerId", "EmployerId")
     if employer_id not in (None, ""):
         try:
-            employer = employers_by_id.get(int(employer_id)) if employers_by_id is not None else (
-                Employer.objects.filter(pk=employer_id).only("first_name", "surname", "email").first()
-            )
+            if employers_by_id is not None:
+                employer = employers_by_id.get(int(employer_id))
+            elif employers is not None:
+                employer = employers.get(str(int(employer_id)))
+            else:
+                employer = Employer.objects.filter(pk=employer_id).only("first_name", "surname", "email").first()
         except (DatabaseError, ValueError, TypeError):
             employer = None
         if employer is not None:
@@ -671,6 +674,13 @@ def overlay_calendar_record(base_event: dict, record: CoachCalendarEvent | None,
 
     if record and record.scheduled_date:
         display_date = record.scheduled_date
+    elif (aptem_review and base_event.get("source") == "mcr"
+          and clean_text(base_event.get("status")) in {
+              CoachCalendarEvent.STATUS_SCHEDULED, CoachCalendarEvent.STATUS_IN_PROGRESS
+          }):
+        display_date = parse_date_value(base_event.get("scheduledDate")) or target_date
+        if isinstance(display_date, datetime):
+            display_date = display_date.date()
     else:
         display_date = target_date
 

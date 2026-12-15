@@ -127,17 +127,17 @@ def _validated_imported_review_planning(overlay, payload, owner_email, *, comple
         saved = stored_planning(overlay)
         if not completing or not saved:
             if completing:
-                raise ValueError('Add a target with focus, expected evidence and deadline before submitting this review.')
+                raise ValueError('Add a target with focus, expected evidence and target month before submitting this review.')
             return None
         value = {'targets': saved.get('targets'), 'previousOutcomes': {
             'previousInstanceId': (saved.get('previous') or {}).get('previousInstanceId'),
             'statuses': (saved.get('previous') or {}).get('statuses', {}),
         }}
     from coach_api.migrated_previous import previous_review
-    previous_response = previous_review(owner_email, overlay.event_key)
+    previous_response = previous_review(owner_email, overlay.event_key, profile_id=overlay.learner_profile_id)
     if previous_response.status_code != 200:
         raise ValueError('The previous review could not be verified. Reload before saving targets.')
     previous = json.loads(previous_response.content)
     previous_id = previous['instance']['id'] if previous.get('available') and previous.get('instance') else None
-    return validate_planning(value, previous_id=previous_id,
+    return validate_planning(value, family=family, previous_id=previous_id,
                              previous_targets=previous.get('planningTargets') or [], completing=completing)

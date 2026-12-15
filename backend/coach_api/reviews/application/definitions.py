@@ -1,5 +1,6 @@
 """The review definition (native or imported) behind a review instance."""
 
+from learner_api.aptem_review_visibility import ABSENT
 from coach_api.caseload.infrastructure.aptem_ids import resolve_effective_aptem_ids
 from coach_api.caseload.infrastructure.profiles import fetch_caseload_timetable_profiles
 from coach_api.migrated_reviews import EDITABLE_STATUSES as MIGRATED_EDITABLE_STATUSES
@@ -165,6 +166,7 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
     # Keep completed LMS forms and their archived correction cycles accessible.
     # Source-only history and drafts without LMS completion remain historical.
     historical_completed = source_completed and not has_lms_completion_history(saved_instance)
+    archived_source_only = review.get("modernVisibility") == ABSENT and not saved_instance
     migrated_form = not historical_completed and isinstance(snapshot, dict) and bool(snapshot.get("sections"))
     if migrated_form and not getattr(saved_instance, "source_review_id", None):
         return None
@@ -188,7 +190,8 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
         getattr(learner, "programme_id", None), getattr(learner, "programme", None),
     )
     eligible_for_template = bool(
-        not saved_instance and not historical_completed and (not form_available or family == "PSP")
+        review.get("modernVisibility") != ABSENT
+        and not saved_instance and not historical_completed and (not form_available or family == "PSP")
         and family and (initial_local_status(review.get("status")) or psp_initial_status)
     )
     approved_template = None
@@ -325,18 +328,18 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
         signatures = signature_states(saved_instance)
     instance_status = (
         clean_text(review.get("status")) or CoachCalendarEvent.STATUS_NOT_SCHEDULED
-        if summary_only or historical_completed or is_template_preview
+        if summary_only or historical_completed or is_template_preview or archived_source_only
         else saved_instance.status if saved_instance else ImportedReviewInstance.STATUS_IN_PROGRESS
     )
     instance_completed_at = (
         review.get("completedDate")
-        if summary_only or historical_completed or is_template_preview
+        if summary_only or historical_completed or is_template_preview or archived_source_only
         else saved_instance.completed_at.isoformat() if saved_instance and saved_instance.completed_at else None
     )
     definition = {
         **_review_learner_identity(learner),
         **({"programme": review["historicalProgramme"]} if historical_completed and review.get("historicalProgramme") else {}),
-        "readOnly": preview_only or summary_only or historical_completed or (family == "PSP" and not migrated_form) or (
+        "readOnly": preview_only or summary_only or historical_completed or archived_source_only or (family == "PSP" and not migrated_form) or (
             migrated_form and saved_instance.status not in MIGRATED_EDITABLE_STATUSES
         ),
         "source": "aptem",
@@ -415,6 +418,8 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
             saved_instance, family, local_programme_key,
         )
         definition["summaryBinding"] = summary_binding_response(saved_instance)
+        from coach_api.progress_review_completion import presentation as progress_completion_presentation
+        definition['progressReviewCompletion'] = progress_completion_presentation(saved_instance)
         from coach_api.migrated_template_sync import snapshot_state
         definition["templateSync"] = snapshot_state(saved_instance)
         definition["answerVersion"] = answer_version(saved_instance)
@@ -462,7 +467,8 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
             "booked": booked,
             "conflict": booking_conflict or bool(calendar and not association_valid),
             "canReschedule": bool(
-                association_valid and not booking_conflict and not preview_only
+                review.get("modernVisibility") != ABSENT
+                and association_valid and not booking_conflict and not preview_only
                 and migrated_form and booking_template
                 and snapshot_assignment_valid(saved_instance, family, local_programme_key)
                 and can_reschedule(saved_instance, calendar, family=family)
@@ -474,7 +480,8 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
                 and not preview_only
             ),
             "canBook": bool(
-                migrated_form and saved_instance and booking_template
+                review.get("modernVisibility") != ABSENT
+                and migrated_form and saved_instance and booking_template
                 and snapshot_assignment_valid(saved_instance, family, local_programme_key)
                 and saved_instance.status in {
                     ImportedReviewInstance.STATUS_NOT_SCHEDULED,

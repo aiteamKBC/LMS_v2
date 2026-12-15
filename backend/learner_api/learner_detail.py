@@ -1672,7 +1672,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                          resolved_metadata=None, routing_only=False, compact_content=False, catalogue_facts=False,
                          schedule_metadata=False, monthly_content=False,
                          selected_component_ids=None, plan_owned_only=False, batch_modules=False, include_presentation=True,
-                         batch_ksb_mappings=False, quiz_otjh_values=None):
+                         batch_ksb_mappings=False, quiz_otjh_values=None, progress_counts=False):
     """Rebuild the module -> week -> component tree LIVE from the master
     authoring tables (curriculum.modules/weeks/components) so coach edits in the
     Module Builder show up immediately for already-enrolled learners.
@@ -1785,6 +1785,19 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                 omitted_settings += (
                     ",'componentFiles','shortDescription','completionRule',"
                     "'learningBrief','contentStatus','listeningFocus'"
+                )
+            if progress_counts:
+                # Module progress counts read only identity, type, quiz links,
+                # playable URLs, live-session and recording keys. These authored
+                # bodies and display-only lists (~6 MB for a large plan) never
+                # reach the count; the URL keys and source type order stay.
+                omitted_settings += (
+                    ",'legacySettings','componentFiles','reflectionPrompt',"
+                    "'podcastReflectionQuestion','readingReflectionPrompts','learnerGuidance',"
+                    "'shortDescription','learningBrief','completionRule','assignmentTopics',"
+                    "'assignmentBrief','assignmentContent','submissionInstructions',"
+                    "'listeningFocus','contentStatus','teamsAttendees','teamsCoOrganizers',"
+                    "'ksbEvidenceNotes','evidenceRequired','uploadedFileContentType','uploadedFileName'"
                 )
             settings_sql = (
                 "CASE WHEN jsonb_typeof(settings_json::jsonb) = 'object' "
@@ -1932,6 +1945,9 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                     f"WHEN {normalised_type}='video' THEN jsonb_build_object('_monthlyPlayable',({playable})) "
                     "ELSE '{}'::jsonb END")
 
+            if progress_counts:
+                # Counts never read the description text or KSB mappings.
+                description_sql = "''"
             # Material/week readers keep display metadata. Catalogue counts
             # explicitly opt out so legacy lesson bodies are not transferred
             # merely to decode a point label or an alternative audio URL.
@@ -1939,7 +1955,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
             # The canonical Python readers already resolve its Point/audio
             # fallbacks. Re-appending copies can triple large imported bodies;
             # narrow projections still need the SQL-carried fallback fields.
-            if include_presentation and not monthly_content and not full_quiz_settings:
+            if include_presentation and not monthly_content and not full_quiz_settings and not progress_counts:
                 settings_sql = f"({settings_sql}) || {POINT_SETTINGS_SQL} || {AUDIO_ALTERNATIVE_SETTINGS_SQL}"
             if not monthly_content and not full_quiz_settings:
                 settings_sql = f"({settings_sql}) || {LINKED_RECORDING_SETTINGS_SQL}"
@@ -1954,7 +1970,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                               "false AS reflection_required, NULL AS \"Reflection_Question\", false AS tutor_validation_required") if identities_only else (
                               "live_sessions_link, display_order, NULL AS ksb_mappings, "
                               "reflection_required, \"Reflection_Question\", tutor_validation_required") if monthly_content else (
-                              f"live_sessions_link, display_order, {'NULL' if batch_ksb_mappings else component_ksb_mappings_sql('components')} AS ksb_mappings, "
+                              f"live_sessions_link, display_order, {'NULL' if batch_ksb_mappings or progress_counts else component_ksb_mappings_sql('components')} AS ksb_mappings, "
                               "reflection_required, \"Reflection_Question\", tutor_validation_required")
             schedule_column = ''
             if (catalogue_facts or schedule_metadata) and resolved_metadata is not None and 'schedule_components' in resolved_metadata:

@@ -110,7 +110,8 @@ def progress_consumption_rows(
     # relevant KSB, but not another pass through the standards joins. Return
     # those remaining entries once, with the same resolved activity fields and
     # an empty KSB, so the canonical Python completion/deduplication rule below
-    # remains the only rule.
+    # remains the only rule. Its only reader is the activity trace, which never
+    # reads the reflection text (``feedback``): ~4.7 MB of 48k rows, left behind.
     if activity_only:
         scope_sql, scope_params = (
             (f' and {scope_predicate[0]}', list(scope_predicate[1]))
@@ -125,7 +126,7 @@ def progress_consumption_rows(
                        ''' + progress_component_sql('p') + ''' as component_ref,
                        p.curriculum_component_fk as component_fk,
                        p.component_type, p.quiz_ref, p.submitted_at,
-                       p.reported_time, p.feedback, p.passed,
+                       p.reported_time, ''::text as feedback, p.passed,
                        p.programme_ref, p.cohort_ref, p.group_ref,
                        p.module_ref, p.week_ref,
                        p.expected_otjh as progress_expected_otjh,

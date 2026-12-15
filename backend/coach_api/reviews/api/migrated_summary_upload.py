@@ -6,28 +6,16 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-<<<<<<< HEAD:backend/coach_api/reviews/api/migrated_summary_upload.py
 from coach_api.auth import coach_access_required
 from coach_api.migrated_completion_views import _coach_review
-from coach_api.reviews.domain.migrated_reviews import meeting_summary_field
-from coach_api.reviews.infrastructure.migrated_summary_binding import answer_version
-from coach_api.reviews.infrastructure.migrated_summary_generation import apply_suggestion, parse_upload, summary_binding_response
-from coach_api.reviews.application.migrated_summary_errors import summary_generation_error
-from coach_api.reviews.infrastructure.migrated_template_sync import active_answers, snapshot_fingerprint
-from coach_api.reviews.infrastructure.migrated_summary_attempts import claim, owns, release, SummaryInProgress
-from coach_api.meetings.api.meeting_summary_context import build_review_context, request_answers
-=======
-from .auth import coach_access_required
-from .migrated_completion_views import _coach_review
-from .migrated_reviews import meeting_summary_field
-from .migrated_summary_binding import answer_version
-from .migrated_summary_generation import apply_suggestion, parse_upload, summary_binding_response
-from .migrated_summary_errors import summary_generation_error
-from .migrated_template_sync import active_answers, snapshot_fingerprint
-from .migrated_summary_attempts import claim, owns, release, SummaryInProgress
-from .meeting_summary_context import build_review_context, request_answers
-from .progress_review_completion import pending_summary
->>>>>>> 0dfd3406ad55ddced22b09809a80ee36cd89a32a:backend/coach_api/migrated_summary_upload.py
+from coach_api.migrated_reviews import meeting_summary_field
+from coach_api.migrated_summary_binding import answer_version
+from coach_api.migrated_summary_generation import apply_suggestion, parse_upload, summary_binding_response
+from coach_api.migrated_summary_errors import summary_generation_error
+from coach_api.migrated_template_sync import active_answers, snapshot_fingerprint
+from coach_api.migrated_summary_attempts import claim, owns, release, SummaryInProgress
+from coach_api.meeting_summary_context import build_review_context, request_answers
+from coach_api.progress_review_completion import pending_summary
 
 EDITABLE = {"scheduled", "in-progress"}
 
@@ -97,13 +85,8 @@ def migrated_review_summary_upload(request, review_id):
         release(overlay.pk, owner, token)
 
 
-<<<<<<< HEAD:backend/coach_api/reviews/api/migrated_summary_upload.py
-def _generate_upload(request, review_id, overlay, owner, context, transcript, provenance, original_fingerprint, token):
-    from coach_api.views import _owned_migrated_overlay, openai_meeting_summary
-=======
 def _generate_upload(request, review_id, overlay, owner, context, transcript, provenance, original_fingerprint, token, *, revalidate=None):
-    from .views import _owned_migrated_overlay, openai_meeting_summary
->>>>>>> 0dfd3406ad55ddced22b09809a80ee36cd89a32a:backend/coach_api/migrated_summary_upload.py
+    from coach_api.views import _owned_migrated_overlay, openai_meeting_summary
 
     summary, model = None, None
     generation_error = None

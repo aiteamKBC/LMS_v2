@@ -1,5 +1,6 @@
 """Learner profile reads for a coach's caseload and their Aptem schedule source rows."""
 
+from coach_api.withdrawn_visibility import is_withdrawn_programme_status
 from coach_api.attendance.domain.metrics import ATTENDANCE_INCLUDED_STATUSES
 from coach_api.caseload.domain.learner_rows import profile_prefers_apprenticeship_source
 from coach_api.caseload.domain.status import get_lms_row_program_status
@@ -326,7 +327,7 @@ def fetch_case_file_shell(owner_email: str, learner_id: int):
         )
         .first()
     )
-    if profile is None:
+    if profile is None or is_withdrawn_programme_status(profile.programme_status):
         return None, None
     source = None
     if profile.enrolment_id:

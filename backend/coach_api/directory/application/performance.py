@@ -1,5 +1,7 @@
 """Per-coach caseload counts and performance metrics for the coach directory."""
 
+from learner_api.aptem_review_visibility import confirmed_absent_sql
+from coach_api.shared.infrastructure.databases import get_learner_db_alias
 from coach_api.caseload.domain.status import normalize_program_status
 from coach_api.marking.domain.activity_types import ASSIGNMENT_ACTIVITY_TYPES
 from coach_api.shared.domain.values import clean_text
@@ -48,14 +50,11 @@ def caseload_counts_by_coach(coach_emails: set[str]) -> dict[str, dict[str, int]
 
 
 def coach_performance_metrics_by_coach(
-    coach_emails: set[str], *, today: date | None = None,
+    coach_emails: set[str], *, today: date | None = None, metric='all',
 ) -> dict[str, dict]:
     """Summarise coach performance from the authoritative learner sources.
 
-    Attendance and OTJH remain compact values in the shared dashboard read
-    model. PR and MCM figures come from ``Learner.reviews`` and pending work
-    comes from the assignment marking table; neither may be inferred from
-    generated calendar events in a read-model payload.
+    Figures combine current accepted hours, attendance, reviews and marking.
     """
     if not coach_emails:
         return {}
@@ -63,61 +62,43 @@ def coach_performance_metrics_by_coach(
     today = today or timezone.localdate()
     pr_start = today - timedelta(weeks=12)
     mcm_start = today - timedelta(weeks=4)
-    # Production model names use Django's schema-qualified ``Schema\".\"table``
-    # convention and therefore need the same outer quotes Django adds.
-    from coach_api.read_model import MODEL_KEY, SCOPE_TYPE
-    from coach_api.services.dashboard.service import CoachDashboardService
-    from read_models.models import ReadModel
+    from learner_api.learner_coach_columns import learner_coach_sql
+    from coach_api.services.dashboard.current import performance_learner_metrics
+    database = get_learner_db_alias()
+    coach_email_sql = learner_coach_sql('learners', using=database)
+    if metric == 'all':
+        current_metrics = performance_learner_metrics(coach_emails, today=today)
+    elif metric in {'otjh', 'attendance'}:
+        current_metrics = performance_learner_metrics(coach_emails, today=today, metric=metric)
+        return {email: {'available': True, 'reviewsAvailable': False,
+            **({'otjhAvailable': value['otjhAvailable'],
+                'otjh': {key: value[key] for key in ('onTrack', 'needAttention', 'atRisk', 'unavailable')}}
+               if metric == 'otjh' else {'otjhAvailable': False, 'attendanceRate': value['attendanceRate']})}
+            for email, value in current_metrics.items()}
+    elif metric == 'reviews':
+        current_metrics = {}
+    else:
+        raise ValueError('Unknown performance metric')
 
-    table = '"platform_read_models"'
-    database = router.db_for_read(ReadModel)
-
-    # Do not select ``payload`` into Python. A single projection can contain
-    # hundreds of full review-event objects; transferring and decoding all
-    # projections made this directory request hit the 60-second DB timeout. Let
-    # Postgres expand the JSONB and return only the small aggregate row.
     sql = f"""
-        WITH selected AS (
-            SELECT lower(trim(scope_id)) AS email, payload
-              FROM {table}
-             WHERE model_key = %s AND scope_type = %s AND schema_version = %s
-               AND status = 'ready' AND lower(trim(scope_id)) = ANY(%s)
+        WITH coaches AS (
+            SELECT unnest(%s::text[]) AS email
         ), coach_profiles AS (
-            SELECT lower(trim(coaches.email)) AS email,
-                   learners.id AS profile_id,
-                   learners.enrolment_id,
-                   learners.learner_type,
-                   learners.full_name,
-                   learners.programme_status
+            SELECT lower(trim({coach_email_sql})) AS email,
+                   id AS profile_id,
+                   enrolment_id,
+                   learner_type,
+                   full_name,
+                   programme_status
               FROM "Learner".learners AS learners
-              JOIN curriculum.coaches AS coaches
-                ON coaches.id = learners.coach_id
-             WHERE lower(trim(coaches.email)) = ANY(%s)
-               AND nullif(trim(learners.full_name), '') IS NOT NULL
+             WHERE lower(trim({coach_email_sql})) = ANY(%s)
+               AND nullif(trim(full_name), '') IS NOT NULL
         ), learner_profiles AS (
             SELECT email, profile_id, enrolment_id, learner_type
               FROM coach_profiles
-             WHERE enrolment_id IS NOT NULL
-               AND regexp_replace(
+             WHERE regexp_replace(
                    lower(coalesce(programme_status, '')), '[^a-z0-9]', '', 'g'
                ) IN ('active', 'delivery')
-        ), learner_metrics AS (
-            SELECT selected.email,
-                   round(avg((learner->>'attendanceRate')::numeric)
-                       FILTER (WHERE learner->>'enrollmentStatus' = 'active'
-                               AND learner->>'attendanceRateAvailable' = 'true'
-                               AND learner->>'attendanceRate' IS NOT NULL))::int AS attendance_rate,
-                   count(*) FILTER (WHERE learner->>'enrollmentStatus' = 'active'
-                                     AND learner->>'otjhRagStatus' = 'on-track')::int AS on_track,
-                   count(*) FILTER (WHERE learner->>'enrollmentStatus' = 'active'
-                                     AND learner->>'otjhRagStatus' = 'need-attention')::int AS need_attention,
-                   count(*) FILTER (WHERE learner->>'enrollmentStatus' = 'active'
-                                     AND learner->>'otjhRagStatus' = 'at-risk')::int AS at_risk
-              FROM selected
-              CROSS JOIN LATERAL jsonb_array_elements(
-                  coalesce(selected.payload->'learners', '[]'::jsonb)
-              ) AS learner
-             GROUP BY selected.email
         ), review_rows AS (
             SELECT profiles.email,
                    CASE
@@ -131,8 +112,9 @@ def coach_performance_metrics_by_coach(
               FROM learner_profiles AS profiles
               JOIN "Learner".reviews AS reviews
                 ON reviews.learner_id = profiles.profile_id
-             WHERE lower(trim(reviews.review_type)) = ANY(%s)
-                OR lower(trim(reviews.review_type)) = ANY(%s)
+             WHERE (lower(trim(reviews.review_type)) = ANY(%s)
+                OR lower(trim(reviews.review_type)) = ANY(%s))
+               AND NOT COALESCE({confirmed_absent_sql('reviews')}, FALSE)
         ), review_metrics AS (
             SELECT email,
                    count(*) FILTER (WHERE is_completed)::int AS completed_reviews,
@@ -157,38 +139,36 @@ def coach_performance_metrics_by_coach(
                 ON assignments.learner_id = profiles.profile_id
                AND assignments.learner_kind = profiles.learner_type
              WHERE assignments.status IN ('submitted_for_tutor_review', 'escalated')
-               AND lower(trim(assignments.activity_type)) = ANY(%s)
+               AND assignments.activity_type <> 'extra_activity'
              GROUP BY profiles.email
         )
-        SELECT selected.email,
-               learner_metrics.attendance_rate,
+        SELECT coaches.email,
+               NULL::int,
                coalesce(pending_assignment_metrics.pending_assignments, 0),
-               coalesce(learner_metrics.on_track, 0),
-               coalesce(learner_metrics.need_attention, 0),
-               coalesce(learner_metrics.at_risk, 0),
+               0,
+               0,
+               0,
                coalesce(review_metrics.completed_reviews, 0),
                coalesce(review_metrics.pr_required, 0),
                coalesce(review_metrics.pr_completed, 0),
                coalesce(review_metrics.pr_overdue, 0),
                coalesce(review_metrics.mcm_required, 0),
                coalesce(review_metrics.mcm_completed, 0),
-               coalesce(review_metrics.mcm_overdue, 0)
-          FROM selected
-          LEFT JOIN learner_metrics USING (email)
+               coalesce(review_metrics.mcm_overdue, 0),
+               TRUE AS projection_available
+          FROM coaches
           LEFT JOIN review_metrics USING (email)
           LEFT JOIN pending_assignment_metrics USING (email)
     """
     progress_review_types = [value.casefold() for value in REVIEW_TYPES["progress-review"]]
     monthly_review_types = [value.casefold() for value in REVIEW_TYPES["monthly-coaching"]]
     params = [
-        MODEL_KEY, SCOPE_TYPE, CoachDashboardService.SCHEMA_VERSION,
         sorted(coach_emails),
         sorted(coach_emails),
         progress_review_types, monthly_review_types,
         progress_review_types, monthly_review_types,
         pr_start, today, pr_start, today, pr_start, today, today,
         mcm_start, today, mcm_start, today, mcm_start, today, today,
-        list(ASSIGNMENT_ACTIVITY_TYPES),
     ]
     with connections[database].cursor() as cursor:
         cursor.execute(sql, params)
@@ -200,8 +180,12 @@ def coach_performance_metrics_by_coach(
             email, attendance_rate, pending_marking,
             on_track, need_attention, at_risk, completed_reviews,
             pr_required, pr_completed, pr_overdue,
-            mcm_required, mcm_completed, mcm_overdue,
+            mcm_required, mcm_completed, mcm_overdue, projection_available,
         ) = row
+        live = current_metrics.get(email, {})
+        attendance_rate = live.get('attendanceRate')
+        projection_available = live.get('otjhAvailable', False)
+        on_track, need_attention, at_risk = (live.get(key, 0) for key in ('onTrack', 'needAttention', 'atRisk'))
         progress_reviews = {
             "required": pr_required,
             "completed": pr_completed,
@@ -209,6 +193,7 @@ def coach_performance_metrics_by_coach(
         }
         result[email] = {
             "available": True,
+            "otjhAvailable": projection_available,
             "attendanceRate": attendance_rate,
             "progressReviewRate": (
                 round(pr_completed / pr_required * 100) if pr_required else None
@@ -219,6 +204,7 @@ def coach_performance_metrics_by_coach(
                 "onTrack": on_track,
                 "needAttention": need_attention,
                 "atRisk": at_risk,
+                "unavailable": live.get('unavailable', 0),
             },
             "progressReviews": progress_reviews,
             "monthlyCoaching": {

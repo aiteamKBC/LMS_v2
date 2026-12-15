@@ -48,7 +48,7 @@ def coach_absence_reports(request):
             return validation_error_response(exc)
         report = CoachAbsenceReport.objects.filter(
             id=report_id,
-            coach_id=owner_id,
+            owner_coach_id=owner_id,
             learner_profile_id__in=active_ids,
         ).first()
         if not report:
@@ -134,7 +134,7 @@ def coach_absence_reports(request):
         return JsonResponse({"detail": "Method not allowed."}, status=405)
 
     records = list(CoachAbsenceReport.objects.filter(
-        coach_id=owner_id,
+        owner_coach_id=owner_id,
         learner_profile_id__in=active_ids,
     ).order_by("-session_date", "learner_name"))
     report_profile_ids = {report.learner_profile_id for report in records}

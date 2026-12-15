@@ -10,28 +10,16 @@ from django.views.decorators.http import require_GET
 
 from config.observability import metric_event
 
-<<<<<<< HEAD:backend/coach_api/dashboard/api/dashboard_view.py
-from coach_api.shared.api.auth import authenticated_coach_email, coach_access_required
-from coach_api.dashboard.infrastructure import dashboard_cache
-from coach_api.dashboard.infrastructure.dashboard_refresh import annotate_snapshot_freshness, schedule_coach_dashboard_refresh, snapshot_needs_refresh
-from coach_api.shared.api.errors import coach_error
+from coach_api.auth import authenticated_coach_email, coach_access_required
+from coach_api import dashboard_cache
+# Compatibility patch points for existing consumers; GETs never invoke them.
+from coach_api.dashboard_refresh import schedule_coach_dashboard_refresh, snapshot_needs_refresh
+from coach_api.errors import coach_error
 from coach_api.services.dashboard.service import CoachDashboardService
 from coach_api.services.dashboard.sections import load_section, normalize_otjh_contract, paginate_learners, all_learners, summarize_meetings
-from coach_api.shared.api.validation import ObjectValidator, ValidationError, validation_error_response
+from coach_api.validation import ObjectValidator, ValidationError, validation_error_response
 from coach_api.services.dashboard.upcoming import next_work_week, upcoming_meetings
 from coach_api.services.dashboard.timing import dashboard_stage
-=======
-from .auth import authenticated_coach_email, coach_access_required
-from . import dashboard_cache
-# Compatibility patch points for existing consumers; GETs never invoke them.
-from .dashboard_refresh import schedule_coach_dashboard_refresh, snapshot_needs_refresh
-from .errors import coach_error
-from .services.dashboard.service import CoachDashboardService
-from .services.dashboard.sections import load_section, normalize_otjh_contract, paginate_learners, all_learners, summarize_meetings
-from .validation import ObjectValidator, ValidationError, validation_error_response
-from .services.dashboard.upcoming import next_work_week, upcoming_meetings
-from .services.dashboard.timing import dashboard_stage
->>>>>>> 0dfd3406ad55ddced22b09809a80ee36cd89a32a:backend/coach_api/dashboard_view.py
 
 
 def _dashboard_perf(stage, started, *, learner_count=None):
@@ -56,20 +44,6 @@ def coach_dashboard(request):
     if cached_dashboard is not None and (cached_dashboard.get('readModel') or {}).get('source') != 'current-tables':
         cached_dashboard = None
     if cached_dashboard is not None:
-<<<<<<< HEAD:backend/coach_api/dashboard/api/dashboard_view.py
-        try:
-            cached_dashboard = CoachDashboardService(owner_email).normalize_start_dates(cached_dashboard, refresh_otjh=True)
-            normalize_otjh_contract(cached_dashboard)
-        except Exception:
-            logging.getLogger("coach_api.dashboard_view").exception("coach_dashboard_start_date_read_failed")
-            # Use the normal guarded loader/error response if source reads fail.
-            cached_dashboard = None
-    if cached_dashboard is not None:
-        annotate_snapshot_freshness(cached_dashboard)
-        if snapshot_needs_refresh(cached_dashboard):
-            schedule_coach_dashboard_refresh(owner_email, reason="stale-cache-hit")
-=======
->>>>>>> 0dfd3406ad55ddced22b09809a80ee36cd89a32a:backend/coach_api/dashboard_view.py
         _dashboard_perf(
             "cache_hit", endpoint_started,
             learner_count=len(cached_dashboard.get("learners", [])),
@@ -164,14 +138,8 @@ def coach_dashboard_section(request, section):
             payload = CoachDashboardService(owner_email).normalize_start_dates(payload, refresh_otjh=True)
             normalize_otjh_contract(payload)
         if section == 'learners':
-<<<<<<< HEAD:backend/coach_api/dashboard/api/dashboard_view.py
             from coach_api.activity_plan_snapshots import attach_snapshots
-            # Overlay fresh, learner-scoped summaries even when the rest of the
-            # dashboard came from its older hourly snapshot/response cache.
-=======
-            from .activity_plan_snapshots import attach_snapshots
             # Plan counts have their own entity-scoped projection and freshness state.
->>>>>>> 0dfd3406ad55ddced22b09809a80ee36cd89a32a:backend/coach_api/dashboard_view.py
             payload = deepcopy(payload)
             attach_snapshots(owner_email, payload)
         with dashboard_stage("serialization"):

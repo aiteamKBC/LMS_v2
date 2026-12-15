@@ -38,10 +38,7 @@ def review_pdf_data(overlay, signatures, *, learner_name, learner_email,
     snapshot = overlay.template_snapshot
     family = pdf_family(overlay, source_family)
     sections, _warnings = render_sections(snapshot, active_answers(snapshot, overlay.answers))
-<<<<<<< HEAD:backend/coach_api/reviews/api/migrated_review_pdf.py
-    from coach_api.migrated_skills_radar import rating_status
-=======
-    from .progress_review_completion import saved_state, summary_field
+    from coach_api.progress_review_completion import saved_state, summary_field
     completion = saved_state(overlay)
     if completion:
         summary_key = summary_field(overlay)['key']
@@ -53,8 +50,7 @@ def review_pdf_data(overlay, signatures, *, learner_name, learner_email,
                         + str(completion.get('summarySavedBy') or coach_name) + ' at '
                         + str(completion.get('summarySavedAt') or 'Not recorded') + '.'
                     )
-    from .migrated_skills_radar import rating_status
->>>>>>> 0dfd3406ad55ddced22b09809a80ee36cd89a32a:backend/coach_api/migrated_review_pdf.py
+    from coach_api.migrated_skills_radar import rating_status
     for section in sections:
         for field in section['fields']:
             metadata = field['configuration'].get('skillsRadar') or {}

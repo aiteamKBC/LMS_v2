@@ -3369,10 +3369,14 @@ export function fetchCurriculumModules(signal?: AbortSignal, options: {
 
 // `omitContent` leaves each component's authored long text out of `settings`
 // and names what was left out in `settingsOmitted`; see CurriculumComponent.
-export function fetchCurriculumComponents(signal?: AbortSignal, options: { moduleCatalogueIds?: string[]; page?: number; pageSize?: number; omitContent?: boolean; programmeView?: boolean; types?: string[]; skipCache?: boolean; revalidate?: boolean } = {}): Promise<CurriculumComponent[]> {
+export function fetchCurriculumComponents(signal?: AbortSignal, options: { moduleCatalogueIds?: string[]; componentIds?: string[]; page?: number; pageSize?: number; omitContent?: boolean; programmeView?: boolean; types?: string[]; skipCache?: boolean; revalidate?: boolean } = {}): Promise<CurriculumComponent[]> {
   const query = new URLSearchParams();
   const moduleCatalogueIds = (options.moduleCatalogueIds || []).filter(Boolean);
   if (moduleCatalogueIds.length) query.set('module_catalogue_ids', moduleCatalogueIds.join(','));
+  // Only these components of those modules, each in full: one row's detail
+  // without reading its whole module. Ignored without `moduleCatalogueIds`.
+  const componentIds = (options.componentIds || []).filter(Boolean);
+  if (moduleCatalogueIds.length && componentIds.length) query.set('component_ids', componentIds.join(','));
   if (options.omitContent) query.set('omit', 'content');
   // Only the settings and fields the programme page reads; a trimmed row names
   // what it lacks in `settingsOmitted` (see useCompleteComponent).

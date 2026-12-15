@@ -123,7 +123,7 @@ def coach_manual_attendance(request, record_id=None):
             return JsonResponse(serialize_manual_attendance(existing), status=200)
         record = CoachManualAttendance.objects.create(
             owner_email=owner_email,
-            coach_id=profile.coach_id,
+            owner_coach_id=profile.coach_id,
             learner_profile_id=int(learner["id"]),
             learner_name=learner["name"],
             learner_email=learner.get("email") or "",
@@ -168,7 +168,7 @@ def coach_source_attendance(request):
         return JsonResponse({"detail": "Attendance source does not belong to this learner register."}, status=404)
 
     lookup = {
-        "coach_id": profile.coach_id,
+        "owner_coach_id": profile.coach_id,
         "learner_profile_id": int(learner_id),
         "source": source_name,
         "source_id": source_id,

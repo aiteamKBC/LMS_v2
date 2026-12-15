@@ -41,6 +41,9 @@ def load_profiles(owner_emails, *, plans=True):
         'learner_start_date', 'learner_end_date', 'apprenticeship_end_date',
         'practical_period_end_date', 'employer_id', 'line_manager', 'employer',
         'organization', 'contacts',
+        # The learner list's current week/target read this row's stored plan;
+        # load it with the batch instead of one deferred-field query per learner.
+        *(('training_plan',) if plans else ()),
     ))
     for row in rows:
         row._caseload_source = domain.resolve_caseload_source_row(

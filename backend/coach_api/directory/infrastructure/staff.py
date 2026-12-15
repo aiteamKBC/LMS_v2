@@ -3,6 +3,7 @@
 from coach_api.shared.domain.values import clean_text
 from coach_api.shared.domain.values import normalize_email
 from curriculum_api.views import group_authoring_detail_rows
+from django.db import DatabaseError
 from django.db.models.functions import Lower
 from django.db.models.functions import Trim
 from learner_api.constants import ACCESS_COACH
@@ -11,28 +12,12 @@ import re
 
 
 def coach_staff_display_name(owner_email: str) -> str:
-    requested_owner = normalize_email(owner_email)
-    if not requested_owner:
-        return ""
+    from coach_api.identities import coach_for_email
     try:
-        row = (
-            StaffUser.objects.annotate(
-                staff_email_key=Lower(Trim("email")),
-                staff_access_key=Lower(Trim("access")),
-            )
-            .filter(
-                staff_email_key=requested_owner,
-                staff_access_key=ACCESS_COACH,
-            )
-            .only("username")
-            .first()
-        )
-    except Exception:
-        # Display-name lookup is optional; coach data must remain available when
-        # the staff database is offline, unavailable in tests, or still on a
-        # legacy schema.
-        return ""
-    return clean_text(getattr(row, "username", None))
+        coach = coach_for_email(owner_email) if normalize_email(owner_email) else None
+        return coach.username if coach and coach.directory_visible else ''
+    except DatabaseError:
+        return ''
 
 
 def staff_assignment_match_key(value: str | None) -> str:

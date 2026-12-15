@@ -536,7 +536,9 @@ class EmployerLearnerListProgressTests(SimpleTestCase):
             'id', 'enrolment_id', 'start_date', 'end_date', 'email', 'aptem_id', 'otjh_status',
             'programme_id', 'programme_record__name',
         )
-        home_reader.assert_called_once_with(learners[2], home_kind='apprenticeship', home_summary=True)
+        # Only the plan is missing: Student Home reads the same programme plan
+        # value, so it is not rebuilt; the learner plan reader fills the gap.
+        home_reader.assert_not_called()
         plan_reader.assert_called_once_with(learners[2], {
             'id': 1119, 'enrolment_id': 1528, 'email': learners[2].email, 'aptem_id': None,
             'start_date': None, 'end_date': None, 'programme_id': 'P1',

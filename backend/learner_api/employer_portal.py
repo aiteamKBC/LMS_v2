@@ -491,15 +491,30 @@ def _employer_or_404(employer_id):
         return None, _error(f"Database error: {exc}", 502)
 
 
+# Legacy plan/catalogue copies on Created_users. Each is megabytes per learner;
+# neither the cards, the signing lists nor the OTJ readers use them (plans are
+# read from the canonical stores). Deferred, any later access still loads it.
+_EMPLOYER_LIST_DEFERRED_FIELDS = (
+    "learning_plan", "training_plan", "free_courses", "modules", "weeks", "components",
+)
+
+
+def _employer_learners(employer_id):
+    """This employer's learners (both kinds), without the legacy plan blobs."""
+    return list(
+        SOURCE_MODELS["apprenticeship"].all_learners.filter(employer_id=employer_id)
+        .defer(*_EMPLOYER_LIST_DEFERRED_FIELDS).order_by("username", "id")
+    )
+
+
 def _learner_cards(employer_id):
     """One card per learner belonging to this employer, across both kinds.
 
     Both learner kinds share one table, so a single query covers them; the row's
     own "Learner_type" decides which `kind` its links use.
     """
-    model = SOURCE_MODELS["apprenticeship"]
     try:
-        learners = list(model.all_learners.filter(employer_id=employer_id).order_by("username", "id"))
+        learners = _employer_learners(employer_id)
     except DatabaseError:
         logger.exception("_learner_cards: lookup failed for employer %s", employer_id)
         return []
@@ -589,10 +604,13 @@ def _attach_learner_otjh_progress(cards, learners):
             })
         metric = metrics_by_learner.get(learner.pk)
         otjh = (metric or {}).get('otjh')
-        if owner is not None and (otjh is None or otjh.get('planned') is None
+        if owner is not None and (otjh is None
                                   or otjh.get('completed_actual', otjh.get('actual')) is None):
             # Match dashboard summary reads when the bulk projection is incomplete.
             # Read Student Home's canonical values, never legacy hour snapshots.
+            # A missing plan alone does not qualify: Student Home reads the
+            # same programme_planned_hours column, so it would be missing there
+            # too. plan_planned_hours below fills it, as the summary does.
             try:
                 # This reader closes its connections; keep it off the request thread.
                 with ThreadPoolExecutor(max_workers=1) as executor:
@@ -952,9 +970,8 @@ def employer_portal_documents(request, employer_id):
     if err:
         return err
 
-    model = SOURCE_MODELS["apprenticeship"]
     try:
-        learners = list(model.all_learners.filter(employer_id=employer.pk).order_by("username", "id"))
+        learners = _employer_learners(employer.pk)
     except DatabaseError:
         logger.exception("employer_portal_documents: lookup failed for employer %s", employer.pk)
         return _error("Could not load documents. Please try again.", 503)

@@ -17,6 +17,8 @@ from coach_api.marking.domain.rules import MARKING_OVERDUE_DAYS
 from coach_api.marking.infrastructure.queue_sql import MARKING_QUEUE_CANONICAL_OWNER_SQL
 from coach_api.marking.infrastructure.queue_sql import MARKING_QUEUE_COLUMNS
 from coach_api.marking.infrastructure.queue_sql import MARKING_QUEUE_EXCLUDE_DRAFTS_SQL
+from coach_api.marking.infrastructure.queue_sql import MARKING_AUDIT_SQL
+from coach_api.marking.infrastructure.queue_sql import MARKING_LEARNER_NAME_SQL
 from coach_api.marking.infrastructure.queue_sql import MARKING_QUEUE_LEARNER_NAME_SQL
 from coach_api.shared.api.requests import parse_json_body
 from coach_api.shared.domain.values import clean_text
@@ -154,7 +156,7 @@ def coach_marking_queue(request, submission_id=None):
                       and """ + MARKING_QUEUE_CANONICAL_OWNER_SQL + """
                       and not (""" + PENDING_KSB_REVIEW_SQL + """)
                       and """ + MARKING_QUEUE_EXCLUDE_DRAFTS_SQL + """
-                    returning """ + SUBMISSION_AUDIT_SQL + """
+                    returning """ + MARKING_AUDIT_SQL + """
                     """,
                     [decision, feedback, reviewed_by, timezone.now(), str(submission_id), allowed_learner_ids],
                 )
@@ -225,6 +227,9 @@ def coach_marking_queue(request, submission_id=None):
     if date_from and date_to and date_from > date_to:
         query_validator.error("date_to", "Must be on or after date_from.")
     learner_filter = query_validator.text("learner", max_length=128)
+    # Dashboard links use the canonical profile ID. Keep the separately named
+    # legacy enrolment filter for existing API callers; never guess namespaces.
+    learner_profile_filter = query_validator.integer("learnerId", minimum=1)
     search_filter = query_validator.text("search", max_length=200)
     try:
         query_validator.check()
@@ -233,10 +238,15 @@ def coach_marking_queue(request, submission_id=None):
     page_size = min(requested_page_size, 100)
     if not allowed_learner_ids:
         return empty_marking_queue_response(owner_email, page=page, page_size=page_size)
+    if learner_profile_filter is not None and learner_profile_filter not in allowed_learner_ids:
+        return empty_marking_queue_response(owner_email, page=page, page_size=page_size)
 
     base_clauses = ["learner_id = any(%s)", MARKING_QUEUE_CANONICAL_OWNER_SQL,
                     MARKING_QUEUE_EXCLUDE_DRAFTS_SQL]
     base_params = [allowed_learner_ids]
+    if learner_profile_filter is not None:
+        base_clauses.append("learner_id = %s")
+        base_params.append(learner_profile_filter)
     if learner_filter:
         selected = [owner for owner in allowed_owners if str(owner[1]) == learner_filter]
         if len(selected) != 1:
@@ -252,8 +262,7 @@ def coach_marking_queue(request, submission_id=None):
         base_params.append(date_to + timedelta(days=1))
     if search_filter:
         base_clauses.append(
-            f"({MARKING_QUEUE_LEARNER_NAME_SQL} ilike %s or activity_title ilike %s "
-            "or module_title ilike %s or week_title ilike %s)"
+            f"({MARKING_LEARNER_NAME_SQL} ilike %s or activity_title ilike %s or module_title ilike %s or week_title ilike %s)"
         )
         search_pattern = f"%{search_filter}%"
         base_params.extend([search_pattern] * 4)

@@ -518,7 +518,7 @@ def coach_timetable_book_event(request):
             return None
         report = CoachAbsenceReport.objects.filter(
             pk=absence_report_id,
-            coach_id=owner_id,
+            owner_coach_id=owner_id,
             learner_profile_id=learner.id,
         ).first()
         if not report:
@@ -583,7 +583,7 @@ def coach_timetable_book_event(request):
             try:
                 report = linked_report(replay.event_key)
                 if report:
-                    from learner_api.session_recovery import _record_linked_catchup
+                    from learner_api.session_recovery import record_linked_catchup_for_profile
                     with transaction.atomic():
                         report = CoachAbsenceReport.objects.select_for_update().get(pk=report.pk)
                         if report.catchup_event_key and report.catchup_event_key != replay.event_key:
@@ -593,7 +593,7 @@ def coach_timetable_book_event(request):
                             report.recovery_method = "catch-up"
                             report.status = CoachAbsenceReport.STATUS_APPROVED
                             report.save(update_fields=["catchup_event_key", "recovery_method", "status", "updated_at"])
-                            _record_linked_catchup(learner.enrolment_id, report.attendance_id, replay.event_key)
+                            record_linked_catchup_for_profile(learner_id, report.attendance_id, replay.event_key)
             except LearnerCalendarConflict as exc:
                 return JsonResponse({"detail": str(exc)}, status=409)
         event = build_catchup_calendar_event(replay, owner_name=owner_name, learner=learner)
@@ -680,12 +680,12 @@ def coach_timetable_book_event(request):
 
     if absence_report_id:
         try:
-            from learner_api.session_recovery import _record_linked_catchup
+            from learner_api.session_recovery import record_linked_catchup_for_profile
             with transaction.atomic():
                 # learner_id is the canonical Learner.learners profile pk.
                 report = CoachAbsenceReport.objects.select_for_update().filter(
                     pk=absence_report_id,
-                    coach_id=owner_id,
+                    owner_coach_id=owner_id,
                     learner_profile_id=learner.id,
                 ).first()
                 if not report:
@@ -700,7 +700,7 @@ def coach_timetable_book_event(request):
                 report.recovery_method = "catch-up"
                 report.status = CoachAbsenceReport.STATUS_APPROVED
                 report.save(update_fields=["catchup_event_key", "recovery_method", "status", "updated_at"])
-                _record_linked_catchup(learner.enrolment_id, report.attendance_id, record.event_key)
+                record_linked_catchup_for_profile(learner_id, report.attendance_id, record.event_key)
         except LearnerCalendarConflict as exc:
             try:
                 cancel_reserved_calendar_event(record)

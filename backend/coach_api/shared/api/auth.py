@@ -26,7 +26,7 @@ from learner_api.models import PlacementCoach, StaffUser
 from login.permissions import require_access
 from login.security import normalize_email
 from login.workspace_grants import staff_actor
-from .identities import coach_for_email
+from coach_api.identities import coach_for_email
 
 
 logger = logging.getLogger("coach_api.auth")
