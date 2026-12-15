@@ -2,6 +2,7 @@
 import re
 from urllib.parse import urlsplit
 from .presentation_json import presentation_object
+from .risk_studio import risk_poster_url_matches
 
 # Owner-verified physical mapping. Never substitute a source/copy ID.
 REVIEWED_POSTERS = {
@@ -13,13 +14,18 @@ REVIEWED_POSTERS = {
 
 def poster_fields(module_id, week_id, component_id, metadata, resources):
     role = metadata.get('sourceContentType')
-    if role != 'poster' and (role or (module_id, week_id, component_id) not in REVIEWED_POSTERS):
+    reviewed = (module_id, week_id, component_id) in REVIEWED_POSTERS
+    risk = metadata.get('studio', {}).get('weeklyRole') == 'poster' and not role
+    if role != 'poster' and (role or not reviewed) and not risk:
         return {}
     if (metadata.get('pointNumber') or 0) > 0 or metadata.get('sourceReadingComponentIds'):
         return {}
     # Resolve the same author-selected resource as the canonical activity.
     from .learner_detail import _component_resource_url
     url = _component_resource_url(presentation_object(resources))
+    if role != 'poster' and (role or not reviewed):
+        if not risk_poster_url_matches(module_id, metadata, url):
+            return {}
     return _document_fields(url)
 
 

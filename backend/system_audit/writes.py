@@ -359,6 +359,8 @@ def register_model(
     href='',
     record_href='',
     timestamps=(),
+    snapshot_manager=None,
+    snapshot_fields=(),
 ):
     """Audit every ORM save and delete of this model.
 
@@ -375,6 +377,10 @@ def register_model(
     Connected with ``dispatch_uid`` so registering twice (a module imported
     under two names, a test reloading the app) connects one handler rather than
     recording every save twice.
+
+    ``snapshot_manager`` opts a model into its canonical identity projections;
+    ``snapshot_fields`` includes backing IDs for registered compatibility
+    properties. Neither changes the recorded fields or redaction policy.
     """
     table = table or model._meta.db_table
     alias = using or DEFAULT_DB_ALIAS
@@ -419,7 +425,8 @@ def register_model(
     projection = tuple(name for name in (*fields, *stamps) if name in concrete)
 
     def snapshot_query(sender, using):
-        return sender._base_manager.using(using or alias).only(sender._meta.pk.name, *projection)
+        manager = getattr(sender, snapshot_manager) if snapshot_manager else sender._base_manager
+        return manager.using(using or alias).only(sender._meta.pk.name, *projection, *snapshot_fields)
 
     def before_save(sender, instance, raw=False, using=None, **kwargs):
         instance._audit_before_row = None

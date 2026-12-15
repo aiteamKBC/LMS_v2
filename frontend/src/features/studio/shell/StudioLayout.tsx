@@ -20,6 +20,7 @@ import '../lovable/reference.css';
 import '../lovable/integration.css';
 import { StudioPenCursor } from '../cursor/StudioPenCursor';
 import '../assessment/completionRecovery.css';
+import { StudioAI } from '../ai/StudioAI';
 
 export default function StudioLayout() {
   const { auth } = useAuth();
@@ -65,5 +66,6 @@ function StudioWorkspace() {
     </header>
     <Content id="studio-main-content" tabIndex={-1} className={learningRoute ? '' : 'studio-other-page'}><StudioRouteContent /></Content>
     {menuOpen && <StudioWeekMenu onClose={() => setMenuOpen(false)} />}
+    <StudioAI />
   </div>;
 }

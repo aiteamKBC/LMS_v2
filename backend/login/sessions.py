@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 
+from config.performance import stage as performance_stage
 from django.conf import settings
 from django.utils import timezone
 
@@ -418,6 +419,7 @@ def revoke_all_for_account(account, *, except_session_id=None):
     return revoked
 
 
+@performance_stage('authentication')
 def authenticate_request(request):
     """Attach ``request.login_session`` / ``request.login_account``; return the account.
 

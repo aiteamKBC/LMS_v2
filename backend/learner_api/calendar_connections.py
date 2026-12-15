@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
 from lxml import etree
+from config.performance import stage as performance_stage
 from django.core import signing
 from django.core.cache import cache
 from django.db import connections, transaction
@@ -675,6 +676,7 @@ def availability(request, kind, learner_id):
     return JsonResponse({"busy": busy, "errors": errors, "connectedProviders": providers})
 
 
+@performance_stage('personal_calendar')
 def booking_conflicts(
     kind,
     learner_id,

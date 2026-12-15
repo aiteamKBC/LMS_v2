@@ -1,8 +1,9 @@
 import type { CanonicalSelectedWeek, CanonicalWeek } from '@/api/weeklyLearning';
 import type { WebPointPlan } from '@/api/webWeekPoints';
 import { studioWeekGroups } from '../learning/model';
-import { isStakeholderModule, isStudioNavigationOnly, studioMetadata, weeklyContainer, weeklyResourceRole, type WeeklyResourceRole } from '../week/presentation';
+import { isEditorialModule, isRiskModule, isStudioNavigationOnly, studioMetadata, weeklyContainer, weeklyResourceRole, type WeeklyResourceRole } from '../week/presentation';
 import { assignedWeeklyPoster } from './weeklyPoster';
+import { riskPointPlan } from './riskPointGroups';
 
 /** Only assigned weekly roles participate; Point content and title guesses do not. */
 export function weeklyCompanionResources(resources: Record<WeeklyResourceRole, CanonicalSelectedWeek['activities']>, currentId: string) {
@@ -13,8 +14,8 @@ export function weeklyCompanionResources(resources: Record<WeeklyResourceRole, C
 }
 
 export function partitionHomeResources(week: CanonicalWeek, selected: CanonicalSelectedWeek, points: WebPointPlan | null) {
-  const groups = studioWeekGroups(week, selected, points);
-  const editorial = isStakeholderModule(week.moduleId);
+  const groups = studioWeekGroups(week, selected, riskPointPlan(week, selected, points));
+  const editorial = isEditorialModule(week.moduleId);
   const container = (title: string) => weeklyContainer(title, editorial);
   const pointGroups = groups.filter(group => group.point && !container(group.point.title));
   const caseGroups = groups.filter(group => group.point && container(group.point.title) === 'case-study');
@@ -40,8 +41,10 @@ export function partitionHomeResources(week: CanonicalWeek, selected: CanonicalS
     changed = pointIds.size !== size;
   }
   const resources: Record<WeeklyResourceRole, CanonicalSelectedWeek['activities']> = { song: [], podcast: [], chapter_reading: [], teaching_slides: [] };
+  const verifiedRoles = new Set(selected.activities.map(activity => studioMetadata(activity).weeklyRole).filter(Boolean));
   for (const activity of selected.activities) {
     const role = weeklyResourceRole(week, activity, points);
+    if (role && isRiskModule(week.moduleId) && !studioMetadata(activity).weeklyRole && verifiedRoles.has(role)) continue;
     // Verified weekly parent + no Point number wins over an oversized saved
     // overview group or its companion-reading links. Point audio stays put.
     if (role && (studioMetadata(activity).weeklyRole || !pointIds.has(activity.id))) {
@@ -70,7 +73,7 @@ export function partitionHomeResources(week: CanonicalWeek, selected: CanonicalS
   const guidanceOwners = new Map<string, typeof uniqueGroups[number]>();
   for (const guide of guides) {
     const members = uniqueGroups.filter(group => group.activities.length && group.point?.componentIds.includes(guide.id));
-    const numbered = uniqueGroups.filter(group => group.activities.length && (guide.pointNumber ?? 0) > 0
+    const numbered = uniqueGroups.filter(group => !isRiskModule(week.moduleId) && group.activities.length && (guide.pointNumber ?? 0) > 0
       && group.activities.some(activity => activity.pointNumber === guide.pointNumber));
     const owner = members[0] ?? (numbered.length === 1 ? numbered[0] : undefined);
     if (owner) guidanceOwners.set(guide.id, owner);

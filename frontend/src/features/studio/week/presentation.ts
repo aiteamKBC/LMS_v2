@@ -13,6 +13,11 @@ const studioWeeklyRole = (value: unknown): value is StudioWeeklyRole =>
 export const isStakeholderModule = (moduleId: string) => [
   'MOD-KBC-PMP-M01-SMR', 'MOD-202610042359447369635E44A6808359', 'MOD-202612032207125533093DC31D46D67A',
 ].includes(moduleId);
+export const isRiskModule = (moduleId: string) => [
+  'MOD-20260912133526796221', 'MOD-20260916132543446957B40D238B7516',
+  'MOD-20261001110237531696ACBE5C3BB08E', 'MOD-20261205191403789707342B16AD810F',
+].includes(moduleId);
+export const isEditorialModule = (moduleId: string) => isStakeholderModule(moduleId) || isRiskModule(moduleId);
 
 // Optional metadata is emitted only by the Studio projection. Legacy Tab
 // payloads/types and canonical sourceContentType are not changed by this map.
@@ -25,6 +30,9 @@ export function studioMetadata(activity: Activity) {
     guideTitle: 'guideTitle' in value && typeof value.guideTitle === 'string' ? value.guideTitle : undefined,
     sourceSectionTitle: 'sourceSectionTitle' in value && typeof value.sourceSectionTitle === 'string' ? value.sourceSectionTitle : undefined,
     sourceMaterialId: 'sourceMaterialId' in value && typeof value.sourceMaterialId === 'number' ? value.sourceMaterialId : undefined,
+    sectionId: 'sectionId' in value && typeof value.sectionId === 'string' ? value.sectionId : undefined,
+    sectionTitle: 'sectionTitle' in value && typeof value.sectionTitle === 'string' ? value.sectionTitle : undefined,
+    sectionKind: 'sectionKind' in value && (value.sectionKind === 'point' || value.sectionKind === 'case-study' || value.sectionKind === 'overview') ? value.sectionKind : undefined,
   };
 }
 
@@ -42,7 +50,8 @@ export function studioActionableCounts(activities: Activity[]) {
 export function weeklyResourceRole(week: CanonicalWeek, activity: Activity, points: WebPointPlan | null): WeeklyResourceRole | null {
   if (isStudioNavigationOnly(activity)) return null;
   const verified = studioMetadata(activity).weeklyRole;
-  if (isStakeholderModule(week.moduleId)) return weeklyRole(verified) || verified === 'teaching_slides' ? verified : null;
+  if (isStakeholderModule(week.moduleId) || isRiskModule(week.moduleId) && verified)
+    return weeklyRole(verified) || verified === 'teaching_slides' ? verified : null;
   // An authored role always wins, including a non-weekly role.
   if (activity.sourceContentType) return weeklyRole(activity.sourceContentType) ? activity.sourceContentType : null;
   const row = reviewed.find(entry => entry.moduleId === week.moduleId && entry.weekId === week.weekId && entry.componentId === activity.id);

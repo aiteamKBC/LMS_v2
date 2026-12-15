@@ -1,0 +1,1974 @@
+{
+  "courseId": 121603,
+  "modules": [
+    "MOD-20260912133526796221",
+    "MOD-20260916132543446957B40D238B7516",
+    "MOD-20261001110237531696ACBE5C3BB08E",
+    "MOD-20261205191403789707342B16AD810F"
+  ],
+  "weekly": {
+    "34762": {
+      "sectionId": 3342,
+      "teachingWeek": 1,
+      "role": "poster",
+      "filename": "R26-MAT-007-Week-01-poster.pdf"
+    },
+    "34763": {
+      "sectionId": 3342,
+      "teachingWeek": 1,
+      "role": "song"
+    },
+    "34764": {
+      "sectionId": 3342,
+      "teachingWeek": 1,
+      "role": "teaching_slides"
+    },
+    "34765": {
+      "sectionId": 3342,
+      "teachingWeek": 1,
+      "role": "chapter_reading"
+    },
+    "34767": {
+      "sectionId": 3342,
+      "teachingWeek": 1,
+      "role": "podcast"
+    },
+    "34797": {
+      "sectionId": 3353,
+      "teachingWeek": 2,
+      "role": "poster",
+      "filename": "R26-MAT-019-Week-02-poster.pdf"
+    },
+    "34798": {
+      "sectionId": 3353,
+      "teachingWeek": 2,
+      "role": "song"
+    },
+    "34799": {
+      "sectionId": 3353,
+      "teachingWeek": 2,
+      "role": "teaching_slides"
+    },
+    "34800": {
+      "sectionId": 3353,
+      "teachingWeek": 2,
+      "role": "chapter_reading"
+    },
+    "34802": {
+      "sectionId": 3353,
+      "teachingWeek": 2,
+      "role": "podcast"
+    },
+    "34835": {
+      "sectionId": 3361,
+      "teachingWeek": 3,
+      "role": "poster",
+      "filename": "R26-MAT-031-Week-03-poster.pdf"
+    },
+    "34836": {
+      "sectionId": 3361,
+      "teachingWeek": 3,
+      "role": "song"
+    },
+    "34837": {
+      "sectionId": 3361,
+      "teachingWeek": 3,
+      "role": "teaching_slides"
+    },
+    "34838": {
+      "sectionId": 3361,
+      "teachingWeek": 3,
+      "role": "chapter_reading"
+    },
+    "34840": {
+      "sectionId": 3361,
+      "teachingWeek": 3,
+      "role": "podcast"
+    },
+    "34873": {
+      "sectionId": 3369,
+      "teachingWeek": 4,
+      "role": "poster",
+      "filename": "R26-MAT-043-Week-04-poster.pdf"
+    },
+    "34874": {
+      "sectionId": 3369,
+      "teachingWeek": 4,
+      "role": "song"
+    },
+    "34875": {
+      "sectionId": 3369,
+      "teachingWeek": 4,
+      "role": "teaching_slides"
+    },
+    "34876": {
+      "sectionId": 3369,
+      "teachingWeek": 4,
+      "role": "chapter_reading"
+    },
+    "34878": {
+      "sectionId": 3369,
+      "teachingWeek": 4,
+      "role": "podcast"
+    },
+    "34916": {
+      "sectionId": 3378,
+      "teachingWeek": 5,
+      "role": "poster",
+      "filename": "R26-MAT-056-Week-05-poster.pdf"
+    },
+    "34917": {
+      "sectionId": 3378,
+      "teachingWeek": 5,
+      "role": "song"
+    },
+    "34918": {
+      "sectionId": 3378,
+      "teachingWeek": 5,
+      "role": "teaching_slides"
+    },
+    "34919": {
+      "sectionId": 3378,
+      "teachingWeek": 5,
+      "role": "chapter_reading"
+    },
+    "34921": {
+      "sectionId": 3378,
+      "teachingWeek": 5,
+      "role": "podcast"
+    },
+    "34954": {
+      "sectionId": 3386,
+      "teachingWeek": 6,
+      "role": "poster",
+      "filename": "R26-MAT-068-Week-06-poster.pdf"
+    },
+    "34955": {
+      "sectionId": 3386,
+      "teachingWeek": 6,
+      "role": "song"
+    },
+    "34956": {
+      "sectionId": 3386,
+      "teachingWeek": 6,
+      "role": "teaching_slides"
+    },
+    "34957": {
+      "sectionId": 3386,
+      "teachingWeek": 6,
+      "role": "chapter_reading"
+    },
+    "34959": {
+      "sectionId": 3386,
+      "teachingWeek": 6,
+      "role": "podcast"
+    },
+    "34992": {
+      "sectionId": 3394,
+      "teachingWeek": 7,
+      "role": "poster",
+      "filename": "R26-MAT-080-Week-07-poster.pdf"
+    },
+    "34993": {
+      "sectionId": 3394,
+      "teachingWeek": 7,
+      "role": "song"
+    },
+    "34994": {
+      "sectionId": 3394,
+      "teachingWeek": 7,
+      "role": "teaching_slides"
+    },
+    "34995": {
+      "sectionId": 3394,
+      "teachingWeek": 7,
+      "role": "chapter_reading"
+    },
+    "34997": {
+      "sectionId": 3394,
+      "teachingWeek": 7,
+      "role": "podcast"
+    },
+    "35044": {
+      "sectionId": 3404,
+      "teachingWeek": 8,
+      "role": "poster",
+      "filename": "R26-MAT-094-Week-08-poster.pdf"
+    },
+    "35045": {
+      "sectionId": 3404,
+      "teachingWeek": 8,
+      "role": "song"
+    },
+    "35046": {
+      "sectionId": 3404,
+      "teachingWeek": 8,
+      "role": "teaching_slides"
+    },
+    "35047": {
+      "sectionId": 3404,
+      "teachingWeek": 8,
+      "role": "chapter_reading"
+    },
+    "35049": {
+      "sectionId": 3404,
+      "teachingWeek": 8,
+      "role": "podcast"
+    },
+    "35087": {
+      "sectionId": 3413,
+      "teachingWeek": 9,
+      "role": "poster",
+      "filename": "R26-MAT-108-Week-09-poster.pdf"
+    },
+    "35088": {
+      "sectionId": 3413,
+      "teachingWeek": 9,
+      "role": "song"
+    },
+    "35089": {
+      "sectionId": 3413,
+      "teachingWeek": 9,
+      "role": "teaching_slides"
+    },
+    "35090": {
+      "sectionId": 3413,
+      "teachingWeek": 9,
+      "role": "chapter_reading"
+    },
+    "35092": {
+      "sectionId": 3413,
+      "teachingWeek": 9,
+      "role": "podcast"
+    },
+    "35132": {
+      "sectionId": 3422,
+      "teachingWeek": 10,
+      "role": "poster",
+      "filename": "R26-MAT-122-Week-10-poster.pdf"
+    },
+    "35133": {
+      "sectionId": 3422,
+      "teachingWeek": 10,
+      "role": "song"
+    },
+    "35134": {
+      "sectionId": 3422,
+      "teachingWeek": 10,
+      "role": "teaching_slides"
+    },
+    "35135": {
+      "sectionId": 3422,
+      "teachingWeek": 10,
+      "role": "chapter_reading"
+    },
+    "35137": {
+      "sectionId": 3422,
+      "teachingWeek": 10,
+      "role": "podcast"
+    },
+    "35171": {
+      "sectionId": 3430,
+      "teachingWeek": 11,
+      "role": "poster",
+      "filename": "R26-MAT-135-Week-11-poster.pdf"
+    },
+    "35172": {
+      "sectionId": 3430,
+      "teachingWeek": 11,
+      "role": "song"
+    },
+    "35173": {
+      "sectionId": 3430,
+      "teachingWeek": 11,
+      "role": "teaching_slides"
+    },
+    "35174": {
+      "sectionId": 3430,
+      "teachingWeek": 11,
+      "role": "chapter_reading"
+    },
+    "35176": {
+      "sectionId": 3430,
+      "teachingWeek": 11,
+      "role": "podcast"
+    },
+    "35219": {
+      "sectionId": 3440,
+      "teachingWeek": 12,
+      "role": "poster",
+      "filename": "R26-MAT-149-Week-12-poster.pdf"
+    },
+    "35220": {
+      "sectionId": 3440,
+      "teachingWeek": 12,
+      "role": "song"
+    },
+    "35221": {
+      "sectionId": 3440,
+      "teachingWeek": 12,
+      "role": "teaching_slides"
+    },
+    "35222": {
+      "sectionId": 3440,
+      "teachingWeek": 12,
+      "role": "chapter_reading"
+    },
+    "35224": {
+      "sectionId": 3440,
+      "teachingWeek": 12,
+      "role": "podcast"
+    },
+    "35261": {
+      "sectionId": 3449,
+      "teachingWeek": 13,
+      "role": "poster",
+      "filename": "R26-MAT-163-Week-13-poster.pdf"
+    },
+    "35262": {
+      "sectionId": 3449,
+      "teachingWeek": 13,
+      "role": "song"
+    },
+    "35263": {
+      "sectionId": 3449,
+      "teachingWeek": 13,
+      "role": "teaching_slides"
+    },
+    "35264": {
+      "sectionId": 3449,
+      "teachingWeek": 13,
+      "role": "chapter_reading"
+    },
+    "35266": {
+      "sectionId": 3449,
+      "teachingWeek": 13,
+      "role": "podcast"
+    },
+    "35304": {
+      "sectionId": 3458,
+      "teachingWeek": 14,
+      "role": "poster",
+      "filename": "R26-MAT-175-Week-14-poster.pdf"
+    },
+    "35305": {
+      "sectionId": 3458,
+      "teachingWeek": 14,
+      "role": "song"
+    },
+    "35306": {
+      "sectionId": 3458,
+      "teachingWeek": 14,
+      "role": "teaching_slides"
+    },
+    "35307": {
+      "sectionId": 3458,
+      "teachingWeek": 14,
+      "role": "chapter_reading"
+    },
+    "35309": {
+      "sectionId": 3458,
+      "teachingWeek": 14,
+      "role": "podcast"
+    }
+  },
+  "sections": {
+    "3342": {
+      "teachingWeek": 1,
+      "title": "Week 01 | 00 - Week overview",
+      "kind": "overview",
+      "number": null
+    },
+    "3343": {
+      "teachingWeek": 1,
+      "title": "Week 01 | 01 - Risk and objectives",
+      "kind": "point",
+      "number": 1
+    },
+    "3344": {
+      "teachingWeek": 1,
+      "title": "Week 01 | 02 - Risks, issues and assumptions",
+      "kind": "point",
+      "number": 2
+    },
+    "3348": {
+      "teachingWeek": 1,
+      "title": "Week 01 | 03 - Exposure and overall uncertainty",
+      "kind": "point",
+      "number": 3
+    },
+    "3349": {
+      "teachingWeek": 1,
+      "title": "Week 01 | 04 - Benefits and barriers",
+      "kind": "point",
+      "number": 4
+    },
+    "3350": {
+      "teachingWeek": 1,
+      "title": "Week 01 | 05 - Risk and project performance",
+      "kind": "point",
+      "number": 5
+    },
+    "3351": {
+      "teachingWeek": 1,
+      "title": "Week 01 | 06 - Accountable controls judgement",
+      "kind": "point",
+      "number": 6
+    },
+    "3352": {
+      "teachingWeek": 1,
+      "title": "Week 01 | 99 - Case study",
+      "kind": "case-study",
+      "number": null
+    },
+    "3353": {
+      "teachingWeek": 2,
+      "title": "Week 02 | 00 - Week overview",
+      "kind": "overview",
+      "number": null
+    },
+    "3354": {
+      "teachingWeek": 2,
+      "title": "Week 02 | 01 - The connected PRAM process",
+      "kind": "point",
+      "number": 1
+    },
+    "3355": {
+      "teachingWeek": 2,
+      "title": "Week 02 | 02 - Objectives and stakeholders",
+      "kind": "point",
+      "number": 2
+    },
+    "3356": {
+      "teachingWeek": 2,
+      "title": "Week 02 | 03 - Context and proportionality",
+      "kind": "point",
+      "number": 3
+    },
+    "3357": {
+      "teachingWeek": 2,
+      "title": "Week 02 | 04 - Frameworks and improvement",
+      "kind": "point",
+      "number": 4
+    },
+    "3358": {
+      "teachingWeek": 2,
+      "title": "Week 02 | 05 - Risk through the life cycle",
+      "kind": "point",
+      "number": 5
+    },
+    "3359": {
+      "teachingWeek": 2,
+      "title": "Week 02 | 06 - Controls and programme interfaces",
+      "kind": "point",
+      "number": 6
+    },
+    "3360": {
+      "teachingWeek": 2,
+      "title": "Week 02 | 99 - Case study",
+      "kind": "case-study",
+      "number": null
+    },
+    "3361": {
+      "teachingWeek": 3,
+      "title": "Week 03 | 00 - Week overview",
+      "kind": "overview",
+      "number": null
+    },
+    "3362": {
+      "teachingWeek": 3,
+      "title": "Week 03 | 01 - Governance documents and records",
+      "kind": "point",
+      "number": 1
+    },
+    "3363": {
+      "teachingWeek": 3,
+      "title": "Week 03 | 02 - Roles and authority",
+      "kind": "point",
+      "number": 2
+    },
+    "3364": {
+      "teachingWeek": 3,
+      "title": "Week 03 | 03 - Appetite, thresholds and reserves",
+      "kind": "point",
+      "number": 3
+    },
+    "3365": {
+      "teachingWeek": 3,
+      "title": "Week 03 | 04 - Governance, risk and assurance",
+      "kind": "point",
+      "number": 4
+    },
+    "3366": {
+      "teachingWeek": 3,
+      "title": "Week 03 | 05 - Oversight and independent assurance",
+      "kind": "point",
+      "number": 5
+    },
+    "3367": {
+      "teachingWeek": 3,
+      "title": "Week 03 | 06 - Ethical recommendations",
+      "kind": "point",
+      "number": 6
+    },
+    "3368": {
+      "teachingWeek": 3,
+      "title": "Week 03 | 99 - Case study",
+      "kind": "case-study",
+      "number": null
+    },
+    "3369": {
+      "teachingWeek": 4,
+      "title": "Week 04 | 00 - Week overview",
+      "kind": "overview",
+      "number": null
+    },
+    "3370": {
+      "teachingWeek": 4,
+      "title": "Week 04 | 01 - Attitudes and perceptions",
+      "kind": "point",
+      "number": 1
+    },
+    "3371": {
+      "teachingWeek": 4,
+      "title": "Week 04 | 02 - The triple strand model",
+      "kind": "point",
+      "number": 2
+    },
+    "3372": {
+      "teachingWeek": 4,
+      "title": "Week 04 | 03 - Individual biases and expertise",
+      "kind": "point",
+      "number": 3
+    },
+    "3373": {
+      "teachingWeek": 4,
+      "title": "Week 04 | 04 - Group and cultural influences",
+      "kind": "point",
+      "number": 4
+    },
+    "3374": {
+      "teachingWeek": 4,
+      "title": "Week 04 | 05 - Challenge and the facilitator",
+      "kind": "point",
+      "number": 5
+    },
+    "3375": {
+      "teachingWeek": 4,
+      "title": "Week 04 | 06 - Preparing an intervention",
+      "kind": "point",
+      "number": 6
+    },
+    "3376": {
+      "teachingWeek": 4,
+      "title": "Week 04 | 07 - Facilitation through to action",
+      "kind": "point",
+      "number": 7
+    },
+    "3377": {
+      "teachingWeek": 4,
+      "title": "Week 04 | 99 - Case study",
+      "kind": "case-study",
+      "number": null
+    },
+    "3378": {
+      "teachingWeek": 5,
+      "title": "Week 05 | 00 - Week overview",
+      "kind": "overview",
+      "number": null
+    },
+    "3379": {
+      "teachingWeek": 5,
+      "title": "Week 05 | 01 - Search strategy and interfaces",
+      "kind": "point",
+      "number": 1
+    },
+    "3380": {
+      "teachingWeek": 5,
+      "title": "Week 05 | 02 - Risk statements and assumptions",
+      "kind": "point",
+      "number": 2
+    },
+    "3381": {
+      "teachingWeek": 5,
+      "title": "Week 05 | 03 - Identification methods",
+      "kind": "point",
+      "number": 3
+    },
+    "3382": {
+      "teachingWeek": 5,
+      "title": "Week 05 | 04 - Causes, consequences and controls",
+      "kind": "point",
+      "number": 4
+    },
+    "3383": {
+      "teachingWeek": 5,
+      "title": "Week 05 | 05 - A coded and connected register",
+      "kind": "point",
+      "number": 5
+    },
+    "3384": {
+      "teachingWeek": 5,
+      "title": "Week 05 | 06 - Combining identification methods",
+      "kind": "point",
+      "number": 6
+    },
+    "3385": {
+      "teachingWeek": 5,
+      "title": "Week 05 | 99 - Case study",
+      "kind": "case-study",
+      "number": null
+    },
+    "3386": {
+      "teachingWeek": 6,
+      "title": "Week 06 | 00 - Week overview",
+      "kind": "overview",
+      "number": null
+    },
+    "3387": {
+      "teachingWeek": 6,
+      "title": "Week 06 | 01 - Assessment purposes and criteria",
+      "kind": "point",
+      "number": 1
+    },
+    "3388": {
+      "teachingWeek": 6,
+      "title": "Week 06 | 02 - Matrices and risk maps",
+      "kind": "point",
+      "number": 2
+    },
+    "3389": {
+      "teachingWeek": 6,
+      "title": "Week 06 | 03 - Timing and escalation",
+      "kind": "point",
+      "number": 3
+    },
+    "3390": {
+      "teachingWeek": 6,
+      "title": "Week 06 | 04 - Defensible priorities",
+      "kind": "point",
+      "number": 4
+    },
+    "3391": {
+      "teachingWeek": 6,
+      "title": "Week 06 | 05 - Risk states and effective controls",
+      "kind": "point",
+      "number": 5
+    },
+    "3392": {
+      "teachingWeek": 6,
+      "title": "Week 06 | 06 - Rationale and analytical limits",
+      "kind": "point",
+      "number": 6
+    },
+    "3393": {
+      "teachingWeek": 6,
+      "title": "Week 06 | 99 - Case study",
+      "kind": "case-study",
+      "number": null
+    },
+    "3394": {
+      "teachingWeek": 7,
+      "title": "Week 07 | 00 - Week overview",
+      "kind": "overview",
+      "number": null
+    },
+    "3395": {
+      "teachingWeek": 7,
+      "title": "Week 07 | 01 - Model purpose and inputs",
+      "kind": "point",
+      "number": 1
+    },
+    "3396": {
+      "teachingWeek": 7,
+      "title": "Week 07 | 02 - Probability and dependence",
+      "kind": "point",
+      "number": 2
+    },
+    "3397": {
+      "teachingWeek": 7,
+      "title": "Week 07 | 03 - Distributions and outputs",
+      "kind": "point",
+      "number": 3
+    },
+    "3398": {
+      "teachingWeek": 7,
+      "title": "Week 07 | 04 - Sampling and numerical stability",
+      "kind": "point",
+      "number": 4
+    },
+    "3399": {
+      "teachingWeek": 7,
+      "title": "Week 07 | 05 - Decision trees and sensitivity",
+      "kind": "point",
+      "number": 5
+    },
+    "3400": {
+      "teachingWeek": 7,
+      "title": "Week 07 | 06 - Scenarios and responses",
+      "kind": "point",
+      "number": 6
+    },
+    "3401": {
+      "teachingWeek": 7,
+      "title": "Week 07 | 07 - Verification and model boundaries",
+      "kind": "point",
+      "number": 7
+    },
+    "3402": {
+      "teachingWeek": 7,
+      "title": "Week 07 | 99 - Case study",
+      "kind": "case-study",
+      "number": null
+    },
+    "3404": {
+      "teachingWeek": 8,
+      "title": "Week 08 | 00 - Week overview",
+      "kind": "overview",
+      "number": null
+    },
+    "3405": {
+      "teachingWeek": 8,
+      "title": "Week 08 | 01 - Estimate and schedule foundations",
+      "kind": "point",
+      "number": 1
+    },
+    "3406": {
+      "teachingWeek": 8,
+      "title": "Week 08 | 02 - Integrated model and dependencies",
+      "kind": "point",
+      "number": 2
+    },
+    "3407": {
+      "teachingWeek": 8,
+      "title": "Week 08 | 03 - Cost, schedule and delay",
+      "kind": "point",
+      "number": 3
+    },
+    "3408": {
+      "teachingWeek": 8,
+      "title": "Week 08 | 04 - Branches, activities and calendars",
+      "kind": "point",
+      "number": 4
+    },
+    "3409": {
+      "teachingWeek": 8,
+      "title": "Week 08 | 05 - Confidence and sensitivity",
+      "kind": "point",
+      "number": 5
+    },
+    "3410": {
+      "teachingWeek": 8,
+      "title": "Week 08 | 06 - Contingency governance",
+      "kind": "point",
+      "number": 6
+    },
+    "3411": {
+      "teachingWeek": 8,
+      "title": "Week 08 | 07 - Remaining exposure and advice",
+      "kind": "point",
+      "number": 7
+    },
+    "3412": {
+      "teachingWeek": 8,
+      "title": "Week 08 | 99 - Case study",
+      "kind": "case-study",
+      "number": null
+    },
+    "3413": {
+      "teachingWeek": 9,
+      "title": "Week 09 | 00 - Week overview",
+      "kind": "overview",
+      "number": null
+    },
+    "3414": {
+      "teachingWeek": 9,
+      "title": "Week 09 | 01 - Framing the decision",
+      "kind": "point",
+      "number": 1
+    },
+    "3415": {
+      "teachingWeek": 9,
+      "title": "Week 09 | 02 - Preferences and value",
+      "kind": "point",
+      "number": 2
+    },
+    "3416": {
+      "teachingWeek": 9,
+      "title": "Week 09 | 03 - Information, timing and action",
+      "kind": "point",
+      "number": 3
+    },
+    "3417": {
+      "teachingWeek": 9,
+      "title": "Week 09 | 04 - Outside-view evidence",
+      "kind": "point",
+      "number": 4
+    },
+    "3418": {
+      "teachingWeek": 9,
+      "title": "Week 09 | 05 - Responsible risk analytics",
+      "kind": "point",
+      "number": 5
+    },
+    "3419": {
+      "teachingWeek": 9,
+      "title": "Week 09 | 06 - Accountable human challenge",
+      "kind": "point",
+      "number": 6
+    },
+    "3420": {
+      "teachingWeek": 9,
+      "title": "Week 09 | 07 - Comparing project options",
+      "kind": "point",
+      "number": 7
+    },
+    "3421": {
+      "teachingWeek": 9,
+      "title": "Week 09 | 99 - Case study",
+      "kind": "case-study",
+      "number": null
+    },
+    "3422": {
+      "teachingWeek": 10,
+      "title": "Week 10 | 00 - Week overview",
+      "kind": "overview",
+      "number": null
+    },
+    "3423": {
+      "teachingWeek": 10,
+      "title": "Week 10 | 01 - Threat and opportunity responses",
+      "kind": "point",
+      "number": 1
+    },
+    "3424": {
+      "teachingWeek": 10,
+      "title": "Week 10 | 02 - Transfer, escalation and terminology",
+      "kind": "point",
+      "number": 2
+    },
+    "3425": {
+      "teachingWeek": 10,
+      "title": "Week 10 | 03 - Actions in the causal pathway",
+      "kind": "point",
+      "number": 3
+    },
+    "3426": {
+      "teachingWeek": 10,
+      "title": "Week 10 | 04 - Whole response packages",
+      "kind": "point",
+      "number": 4
+    },
+    "3427": {
+      "teachingWeek": 10,
+      "title": "Week 10 | 05 - Owners, triggers and commitments",
+      "kind": "point",
+      "number": 5
+    },
+    "3428": {
+      "teachingWeek": 10,
+      "title": "Week 10 | 06 - Reassessment and controls integration",
+      "kind": "point",
+      "number": 6
+    },
+    "3429": {
+      "teachingWeek": 10,
+      "title": "Week 10 | 99 - Case study",
+      "kind": "case-study",
+      "number": null
+    },
+    "3430": {
+      "teachingWeek": 11,
+      "title": "Week 11 | 00 - Week overview",
+      "kind": "overview",
+      "number": null
+    },
+    "3431": {
+      "teachingWeek": 11,
+      "title": "Week 11 | 01 - Decision-focused reviews",
+      "kind": "point",
+      "number": 1
+    },
+    "3432": {
+      "teachingWeek": 11,
+      "title": "Week 11 | 02 - Connected records and changes",
+      "kind": "point",
+      "number": 2
+    },
+    "3433": {
+      "teachingWeek": 11,
+      "title": "Week 11 | 03 - Reporting for decisions",
+      "kind": "point",
+      "number": 3
+    },
+    "3434": {
+      "teachingWeek": 11,
+      "title": "Week 11 | 04 - Trends and action effectiveness",
+      "kind": "point",
+      "number": 4
+    },
+    "3435": {
+      "teachingWeek": 11,
+      "title": "Week 11 | 05 - Realisation and baseline integrity",
+      "kind": "point",
+      "number": 5
+    },
+    "3436": {
+      "teachingWeek": 11,
+      "title": "Week 11 | 06 - Forecasts and wider performance",
+      "kind": "point",
+      "number": 6
+    },
+    "3437": {
+      "teachingWeek": 11,
+      "title": "Week 11 | 07 - Learning and presentation",
+      "kind": "point",
+      "number": 7
+    },
+    "3438": {
+      "teachingWeek": 11,
+      "title": "Week 11 | 99 - Case study",
+      "kind": "case-study",
+      "number": null
+    },
+    "3440": {
+      "teachingWeek": 12,
+      "title": "Week 12 | 00 - Week overview",
+      "kind": "overview",
+      "number": null
+    },
+    "3441": {
+      "teachingWeek": 12,
+      "title": "Week 12 | 01 - Commercial allocation",
+      "kind": "point",
+      "number": 1
+    },
+    "3442": {
+      "teachingWeek": 12,
+      "title": "Week 12 | 02 - Pricing, incentives and supply chain",
+      "kind": "point",
+      "number": 2
+    },
+    "3443": {
+      "teachingWeek": 12,
+      "title": "Week 12 | 03 - Infrastructure and buildings",
+      "kind": "point",
+      "number": 3
+    },
+    "3444": {
+      "teachingWeek": 12,
+      "title": "Week 12 | 04 - Oil and gas context",
+      "kind": "point",
+      "number": 4
+    },
+    "3445": {
+      "teachingWeek": 12,
+      "title": "Week 12 | 05 - Nuclear context",
+      "kind": "point",
+      "number": 5
+    },
+    "3446": {
+      "teachingWeek": 12,
+      "title": "Week 12 | 06 - Defence and aviation interfaces",
+      "kind": "point",
+      "number": 6
+    },
+    "3447": {
+      "teachingWeek": 12,
+      "title": "Week 12 | 07 - Sector comparison and recommendation",
+      "kind": "point",
+      "number": 7
+    },
+    "3448": {
+      "teachingWeek": 12,
+      "title": "Week 12 | 99 - Case study",
+      "kind": "case-study",
+      "number": null
+    },
+    "3449": {
+      "teachingWeek": 13,
+      "title": "Week 13 | 00 - Week overview",
+      "kind": "overview",
+      "number": null
+    },
+    "3450": {
+      "teachingWeek": 13,
+      "title": "Week 13 | 01 - Diagnosing complexity",
+      "kind": "point",
+      "number": 1
+    },
+    "3451": {
+      "teachingWeek": 13,
+      "title": "Week 13 | 02 - People, capacity and connections",
+      "kind": "point",
+      "number": 2
+    },
+    "3452": {
+      "teachingWeek": 13,
+      "title": "Week 13 | 03 - Learning under severe uncertainty",
+      "kind": "point",
+      "number": 3
+    },
+    "3453": {
+      "teachingWeek": 13,
+      "title": "Week 13 | 04 - Delivery approach and accountability",
+      "kind": "point",
+      "number": 4
+    },
+    "3454": {
+      "teachingWeek": 13,
+      "title": "Week 13 | 05 - Events and connected risk records",
+      "kind": "point",
+      "number": 5
+    },
+    "3455": {
+      "teachingWeek": 13,
+      "title": "Week 13 | 06 - Discipline while adapting",
+      "kind": "point",
+      "number": 6
+    },
+    "3456": {
+      "teachingWeek": 13,
+      "title": "Week 13 | 07 - Iterative delivery and controls",
+      "kind": "point",
+      "number": 7
+    },
+    "3457": {
+      "teachingWeek": 13,
+      "title": "Week 13 | 99 - Case study",
+      "kind": "case-study",
+      "number": null
+    },
+    "3458": {
+      "teachingWeek": 14,
+      "title": "Week 14 | 00 - Week overview",
+      "kind": "overview",
+      "number": null
+    },
+    "3459": {
+      "teachingWeek": 14,
+      "title": "Week 14 | 01 - Introducing and embedding practice",
+      "kind": "point",
+      "number": 1
+    },
+    "3460": {
+      "teachingWeek": 14,
+      "title": "Week 14 | 02 - Maturity and improvement",
+      "kind": "point",
+      "number": 2
+    },
+    "3461": {
+      "teachingWeek": 14,
+      "title": "Week 14 | 03 - Defending the professional case",
+      "kind": "point",
+      "number": 3
+    },
+    "3462": {
+      "teachingWeek": 14,
+      "title": "Week 14 | 04 - Concepts and method selection",
+      "kind": "point",
+      "number": 4
+    },
+    "3463": {
+      "teachingWeek": 14,
+      "title": "Week 14 | 05 - Misconceptions and learning gaps",
+      "kind": "point",
+      "number": 5
+    },
+    "3464": {
+      "teachingWeek": 14,
+      "title": "Week 14 | 06 - Exam technique and readiness",
+      "kind": "point",
+      "number": 6
+    },
+    "3465": {
+      "teachingWeek": 14,
+      "title": "Week 14 | 07 - Uncertainty before investment",
+      "kind": "point",
+      "number": 7
+    },
+    "3466": {
+      "teachingWeek": 14,
+      "title": "Week 14 | 99 - Case study",
+      "kind": "case-study",
+      "number": null
+    }
+  },
+  "readingAliases": {
+    "COMP-2026092712341208566749175776CF97": [
+      3343,
+      34768,
+      1
+    ],
+    "COMP-20260927123412085950C6F14F979879": [
+      3344,
+      34772,
+      1
+    ],
+    "COMP-20260927123412086261E6C6D2D34190": [
+      3348,
+      34777,
+      1
+    ],
+    "COMP-20260927123412086561E9EDB1E6FA44": [
+      3349,
+      34782,
+      1
+    ],
+    "COMP-20260927123412086845567C1D69F092": [
+      3350,
+      34787,
+      1
+    ],
+    "COMP-20260927123412087124E9AB36FC292F": [
+      3351,
+      34792,
+      1
+    ],
+    "COMP-20261001082509212769EE523D7C58B4": [
+      3351,
+      34793,
+      1
+    ],
+    "COMP-202610010825092500403773407C1AB7": [
+      3413,
+      35090,
+      9
+    ],
+    "COMP-20261001082509250063B7B86A002B51": [
+      3413,
+      35091,
+      9
+    ],
+    "COMP-2026100108250925016868F4E93BED8D": [
+      3414,
+      35095,
+      9
+    ],
+    "COMP-202610010825092502168CFCA8601364": [
+      3414,
+      35096,
+      9
+    ],
+    "COMP-202610010825092503370AF8AD0F2D11": [
+      3415,
+      35100,
+      9
+    ],
+    "COMP-202610010825092503597AD9D20EF5FF": [
+      3415,
+      35101,
+      9
+    ],
+    "COMP-2026100108250925046100DB655DC2AE": [
+      3416,
+      35105,
+      9
+    ],
+    "COMP-202610010825092506503BBAFEAAD842": [
+      3417,
+      35110,
+      9
+    ],
+    "COMP-202610010825092506754725913AF6F8": [
+      3417,
+      35111,
+      9
+    ],
+    "COMP-20261001082509250804045133B78F7B": [
+      3418,
+      35115,
+      9
+    ],
+    "COMP-20261001082509250827C7636170A83B": [
+      3418,
+      35116,
+      9
+    ],
+    "COMP-2026100108250925092718BA36B85F01": [
+      3419,
+      35120,
+      9
+    ],
+    "COMP-20261001082509250951367D5716B1D9": [
+      3419,
+      35121,
+      9
+    ],
+    "COMP-20261001082509251047DB3907675547": [
+      3420,
+      35125,
+      9
+    ],
+    "COMP-20261001082509251070BE435745C0B9": [
+      3420,
+      35126,
+      9
+    ],
+    "COMP-20260927123412102807AE5DD32F4D5B": [
+      3361,
+      34838,
+      3
+    ],
+    "COMP-20261001082509221573C9D600125D16": [
+      3361,
+      34839,
+      3
+    ],
+    "COMP-20260927123412097673737BD17D291B": [
+      3362,
+      34843,
+      3
+    ],
+    "COMP-20261001082509222187BF7329841115": [
+      3362,
+      34844,
+      3
+    ],
+    "COMP-20260927123412098119E09BEE70AA0C": [
+      3363,
+      34848,
+      3
+    ],
+    "COMP-2026100108250922273145EB2C7F47F2": [
+      3363,
+      34849,
+      3
+    ],
+    "COMP-202609271234120987569E486F120734": [
+      3364,
+      34853,
+      3
+    ],
+    "COMP-202610010825092233536B61DA9A1DCE": [
+      3364,
+      34854,
+      3
+    ],
+    "COMP-2026092712341209943055B2B227B65A": [
+      3365,
+      34858,
+      3
+    ],
+    "COMP-2026100108250922409139B0A97C8D96": [
+      3365,
+      34859,
+      3
+    ],
+    "COMP-202609271234120999001EFE9B225A48": [
+      3366,
+      34863,
+      3
+    ],
+    "COMP-20260927123412100544777ABB29B3AB": [
+      3367,
+      34868,
+      3
+    ],
+    "COMP-2026100108250925185814DEC5DDF435": [
+      3422,
+      35135,
+      10
+    ],
+    "COMP-20261001082509251883F0964C57BD3C": [
+      3422,
+      35136,
+      10
+    ],
+    "COMP-202610010825092519883882A5150090": [
+      3423,
+      35140,
+      10
+    ],
+    "COMP-202610010825092521205FD94A574190": [
+      3424,
+      35145,
+      10
+    ],
+    "COMP-202610010825092521437F2390FBC474": [
+      3424,
+      35146,
+      10
+    ],
+    "COMP-2026100108250925227470317FBB825F": [
+      3425,
+      35150,
+      10
+    ],
+    "COMP-20261001082509252302F1FB1369B627": [
+      3425,
+      35151,
+      10
+    ],
+    "COMP-20261001082509252404D87707AAF9BF": [
+      3426,
+      35155,
+      10
+    ],
+    "COMP-202610010825092525397D50686D57CB": [
+      3427,
+      35160,
+      10
+    ],
+    "COMP-2026100108250925256384FEF73A57C1": [
+      3427,
+      35161,
+      10
+    ],
+    "COMP-20261001082509252666E62DBBC9AFA2": [
+      3428,
+      35165,
+      10
+    ],
+    "COMP-202610010825092453732FC853BFA400": [
+      3394,
+      34995,
+      7
+    ],
+    "COMP-202610010825092454079A2AB1C82184": [
+      3394,
+      34996,
+      7
+    ],
+    "COMP-20261001082509245559280C194CABDF": [
+      3395,
+      35000,
+      7
+    ],
+    "COMP-20261001082509245591EB8DFABFEBA1": [
+      3395,
+      35001,
+      7
+    ],
+    "COMP-20261001082509245737B5F2CAB2F28A": [
+      3396,
+      35005,
+      7
+    ],
+    "COMP-20261001082509245768381C7A812335": [
+      3396,
+      35006,
+      7
+    ],
+    "COMP-202610010825092459090B59F02ACD2F": [
+      3397,
+      35010,
+      7
+    ],
+    "COMP-202610010825092459406CB6F6546911": [
+      3397,
+      35011,
+      7
+    ],
+    "COMP-2026100108250924608551F5903718B0": [
+      3398,
+      35015,
+      7
+    ],
+    "COMP-2026100108250924627886F23B949B95": [
+      3399,
+      35020,
+      7
+    ],
+    "COMP-2026100108250924631186E430F8CB78": [
+      3399,
+      35021,
+      7
+    ],
+    "COMP-2026100108250924644927DA8472507B": [
+      3400,
+      35025,
+      7
+    ],
+    "COMP-202610010825092464803FD04F7F5185": [
+      3400,
+      35026,
+      7
+    ],
+    "COMP-202610010825092466825E3346953E35": [
+      3401,
+      35030,
+      7
+    ],
+    "COMP-202610010825092467172A3B15E29854": [
+      3401,
+      35031,
+      7
+    ],
+    "COMP-20261001082509253533CE6568B85D3B": [
+      3430,
+      35174,
+      11
+    ],
+    "COMP-20261001082509253577D9893B4855F5": [
+      3430,
+      35175,
+      11
+    ],
+    "COMP-20261001082509253735309BB49895D8": [
+      3431,
+      35179,
+      11
+    ],
+    "COMP-2026100108250925375956CAF4E22268": [
+      3431,
+      35180,
+      11
+    ],
+    "COMP-2026100108250925386427259C267875": [
+      3432,
+      35184,
+      11
+    ],
+    "COMP-20261001082509253987DE5202FF1044": [
+      3433,
+      35189,
+      11
+    ],
+    "COMP-202610010825092541107A2928DBEF09": [
+      3434,
+      35194,
+      11
+    ],
+    "COMP-202610010825092543158A6680A3B3E8": [
+      3435,
+      35199,
+      11
+    ],
+    "COMP-202610010825092545461CD109858715": [
+      3436,
+      35204,
+      11
+    ],
+    "COMP-20261001082509254757D14567AF7EB9": [
+      3437,
+      35209,
+      11
+    ],
+    "COMP-202609271234121281147CD2D04F4FBF": [
+      3386,
+      34957,
+      6
+    ],
+    "COMP-2026100108250923958819A243716162": [
+      3386,
+      34958,
+      6
+    ],
+    "COMP-202609271234121231175A7D8C6F1601": [
+      3387,
+      34962,
+      6
+    ],
+    "COMP-2026100108250924025984C4AA6DFEAF": [
+      3387,
+      34963,
+      6
+    ],
+    "COMP-202609271234121237385B97B4133C3B": [
+      3388,
+      34967,
+      6
+    ],
+    "COMP-202610010825092408227A7718D068C5": [
+      3388,
+      34968,
+      6
+    ],
+    "COMP-2026092712341212611571D28398A60A": [
+      3389,
+      34972,
+      6
+    ],
+    "COMP-202610010825092414193E89F5D474B6": [
+      3389,
+      34973,
+      6
+    ],
+    "COMP-2026092712341212682863A660DC12A5": [
+      3390,
+      34977,
+      6
+    ],
+    "COMP-202610010825092419952FDA737CBE61": [
+      3390,
+      34978,
+      6
+    ],
+    "COMP-2026092712341212726986AE7D82BCA7": [
+      3391,
+      34982,
+      6
+    ],
+    "COMP-20261001082509242569A60F63633B80": [
+      3391,
+      34983,
+      6
+    ],
+    "COMP-202609271234121276001B0FF3E8555D": [
+      3392,
+      34987,
+      6
+    ],
+    "COMP-202610010825092431467F43AA2472AB": [
+      3392,
+      34988,
+      6
+    ],
+    "COMP-20261001082509258362946F0AD4F810": [
+      3449,
+      35264,
+      13
+    ],
+    "COMP-202610010825092583875FBC72E6F300": [
+      3449,
+      35265,
+      13
+    ],
+    "COMP-20261001082509258540BF9443BDB170": [
+      3450,
+      35269,
+      13
+    ],
+    "COMP-20261001082509258589836B9FECADAA": [
+      3450,
+      35270,
+      13
+    ],
+    "COMP-20261001082509258715B1F942DE04BB": [
+      3451,
+      35274,
+      13
+    ],
+    "COMP-20261001082509258914578E75241F09": [
+      3452,
+      35279,
+      13
+    ],
+    "COMP-20261001082509259097D6D469D14D8D": [
+      3453,
+      35284,
+      13
+    ],
+    "COMP-20261001082509259149FEDA99C47258": [
+      3453,
+      35285,
+      13
+    ],
+    "COMP-202610010825092593521E98484F441F": [
+      3454,
+      35289,
+      13
+    ],
+    "COMP-202610010825092593752F296106F57A": [
+      3454,
+      35290,
+      13
+    ],
+    "COMP-202610010825092594728DED8DEE6107": [
+      3455,
+      35294,
+      13
+    ],
+    "COMP-2026100108250925952746EA9F7F9788": [
+      3455,
+      35295,
+      13
+    ],
+    "COMP-20261001082509259631C8E7C28EBA6B": [
+      3456,
+      35299,
+      13
+    ],
+    "COMP-20260927123412113251A8D11F5C91DA": [
+      3369,
+      34876,
+      4
+    ],
+    "COMP-20261001082509227457833440C9E5FE": [
+      3369,
+      34877,
+      4
+    ],
+    "COMP-2026092712341210951375CA7F1DA287": [
+      3370,
+      34881,
+      4
+    ],
+    "COMP-20261001082509228155C89FE526DC4A": [
+      3370,
+      34882,
+      4
+    ],
+    "COMP-2026092712341211001639B898436AB1": [
+      3371,
+      34886,
+      4
+    ],
+    "COMP-2026100108250922880580A5BDCBDF44": [
+      3371,
+      34887,
+      4
+    ],
+    "COMP-2026092712341211053697B933002C5F": [
+      3372,
+      34891,
+      4
+    ],
+    "COMP-20261001082509229420663860D3C300": [
+      3372,
+      34892,
+      4
+    ],
+    "COMP-20260927123412110959606B805BEB2D": [
+      3373,
+      34896,
+      4
+    ],
+    "COMP-20260927123412111554B30D4D97AD53": [
+      3374,
+      34901,
+      4
+    ],
+    "COMP-202610010825092305524F5178CE161D": [
+      3374,
+      34902,
+      4
+    ],
+    "COMP-202609271234121118649B995FDBCCA2": [
+      3375,
+      34906,
+      4
+    ],
+    "COMP-20261001082509231070B640C8120F72": [
+      3375,
+      34907,
+      4
+    ],
+    "COMP-202609271234121124819A823D82893A": [
+      3376,
+      34911,
+      4
+    ],
+    "COMP-20261001082509231601442D6B8934B1": [
+      3376,
+      34912,
+      4
+    ],
+    "COMP-2026100108250926035606E3CFD76D8A": [
+      3458,
+      35307,
+      14
+    ],
+    "COMP-2026100108250926037957C6D581F939": [
+      3458,
+      35308,
+      14
+    ],
+    "COMP-202610010825092604413F3134A6BA0A": [
+      3459,
+      35310,
+      14
+    ],
+    "COMP-202610010825092605307D8B400B6021": [
+      3460,
+      35313,
+      14
+    ],
+    "COMP-20261001082509260553D09A62434097": [
+      3460,
+      35314,
+      14
+    ],
+    "COMP-202610010825092606182DB975A03F60": [
+      3461,
+      35316,
+      14
+    ],
+    "COMP-202610010825092607407BF4B97331E5": [
+      3462,
+      35319,
+      14
+    ],
+    "COMP-202610010825092608250892738DB714": [
+      3463,
+      35322,
+      14
+    ],
+    "COMP-2026100108250926093282F0AE0C6C80": [
+      3464,
+      35325,
+      14
+    ],
+    "COMP-20261001082509260955A762A9262620": [
+      3464,
+      35326,
+      14
+    ],
+    "COMP-2026100108250926101440AC8C873282": [
+      3465,
+      35328,
+      14
+    ],
+    "COMP-2026100108250926103535F074659362": [
+      3465,
+      35329,
+      14
+    ],
+    "COMP-20261001082509248220EB44BC1822DD": [
+      3405,
+      35052,
+      8
+    ],
+    "COMP-202610010825092482535A2C35DC1D90": [
+      3405,
+      35053,
+      8
+    ],
+    "COMP-20261001082509248407591BEAA95EF1": [
+      3406,
+      35057,
+      8
+    ],
+    "COMP-20261001082509248435097350822BCE": [
+      3406,
+      35058,
+      8
+    ],
+    "COMP-2026100108250924858046290A4D79E9": [
+      3407,
+      35062,
+      8
+    ],
+    "COMP-20261001082509248618CD3156CAD6FB": [
+      3407,
+      35063,
+      8
+    ],
+    "COMP-202610010825092487749A3BB7EB7FCF": [
+      3408,
+      35067,
+      8
+    ],
+    "COMP-20261001082509248941DB962CCFA6B6": [
+      3409,
+      35072,
+      8
+    ],
+    "COMP-202610010825092489663E2CF2752438": [
+      3409,
+      35073,
+      8
+    ],
+    "COMP-202610010825092490718B61B4BF8A29": [
+      3410,
+      35077,
+      8
+    ],
+    "COMP-20261001082509249096D32A7CB4C660": [
+      3410,
+      35078,
+      8
+    ],
+    "COMP-20261001082509249225A164383C404A": [
+      3411,
+      35082,
+      8
+    ],
+    "COMP-20260927123412120711ADB9E725B86B": [
+      3378,
+      34919,
+      5
+    ],
+    "COMP-202610010825092335670EBDACB8F9A9": [
+      3378,
+      34920,
+      5
+    ],
+    "COMP-20260927123412116964C280789979D4": [
+      3379,
+      34924,
+      5
+    ],
+    "COMP-20261001082509234284701BF5C6B515": [
+      3379,
+      34925,
+      5
+    ],
+    "COMP-20260927123412117628357DA361D4C5": [
+      3380,
+      34929,
+      5
+    ],
+    "COMP-20261001082509234842619E32193FB0": [
+      3380,
+      34930,
+      5
+    ],
+    "COMP-202609271234121181001E7EF27A0E6C": [
+      3381,
+      34934,
+      5
+    ],
+    "COMP-202610010825092353947BC162C21BAB": [
+      3381,
+      34935,
+      5
+    ],
+    "COMP-202609271234121189760A4F0D1C123E": [
+      3382,
+      34939,
+      5
+    ],
+    "COMP-20261001082509235936B95B28572304": [
+      3382,
+      34940,
+      5
+    ],
+    "COMP-20260927123412119625E5DD688693A4": [
+      3383,
+      34944,
+      5
+    ],
+    "COMP-20261001082509236494088B4AC8C4F9": [
+      3383,
+      34945,
+      5
+    ],
+    "COMP-20260927123412120045B4D317B57642": [
+      3384,
+      34949,
+      5
+    ],
+    "COMP-20261001082509255940815586438E41": [
+      3440,
+      35222,
+      12
+    ],
+    "COMP-20261001082509255965F77450612DF4": [
+      3440,
+      35223,
+      12
+    ],
+    "COMP-20261001082509256231FDC74B135D51": [
+      3441,
+      35227,
+      12
+    ],
+    "COMP-202610010825092564656C7919FB9089": [
+      3442,
+      35232,
+      12
+    ],
+    "COMP-20261001082509256838553D0DA57459": [
+      3443,
+      35237,
+      12
+    ],
+    "COMP-202610010825092568648EB636E2762C": [
+      3443,
+      35238,
+      12
+    ],
+    "COMP-2026100108250925697184E0E45E4ED6": [
+      3444,
+      35242,
+      12
+    ],
+    "COMP-2026100108250925702461D49320FE48": [
+      3444,
+      35243,
+      12
+    ],
+    "COMP-2026100108250925714545FD4F44B1A2": [
+      3445,
+      35247,
+      12
+    ],
+    "COMP-2026100108250925716754D352821123": [
+      3445,
+      35248,
+      12
+    ],
+    "COMP-2026100108250925732771A04E79F343": [
+      3446,
+      35252,
+      12
+    ],
+    "COMP-20261001082509257348AD0A116697A9": [
+      3446,
+      35253,
+      12
+    ],
+    "COMP-20261001082509257424BB3A78BF2307": [
+      3447,
+      35256,
+      12
+    ],
+    "COMP-20260927123412094328A8365C24C476": [
+      3353,
+      34800,
+      2
+    ],
+    "COMP-202610010825092154972199759B84F2": [
+      3353,
+      34801,
+      2
+    ],
+    "COMP-20261001082509216186D2990FCC1878": [
+      3354,
+      34806,
+      2
+    ],
+    "COMP-2026092712341208988088BD6E56DB6C": [
+      3354,
+      34805,
+      2
+    ],
+    "COMP-20261001082509216826FF220DF44840": [
+      3355,
+      34811,
+      2
+    ],
+    "COMP-2026092712341209069253B38065C10F": [
+      3355,
+      34810,
+      2
+    ],
+    "COMP-2026100108250921746985D1A942A92E": [
+      3356,
+      34816,
+      2
+    ],
+    "COMP-202609271234120911820FFB297EA841": [
+      3356,
+      34815,
+      2
+    ],
+    "COMP-20261001082509218070924699092C55": [
+      3357,
+      34821,
+      2
+    ],
+    "COMP-202609271234120917808D6B24A3C99E": [
+      3357,
+      34820,
+      2
+    ],
+    "COMP-2026100108250921871496780E50D6E5": [
+      3358,
+      34826,
+      2
+    ],
+    "COMP-202609271234120922630F2F4B425209": [
+      3358,
+      34825,
+      2
+    ],
+    "COMP-20260927123412092984DFED7A3F744E": [
+      3359,
+      34830,
+      2
+    ]
+  }
+}

@@ -35,6 +35,15 @@
 .dialog input, .dialog select, .dialog textarea { display: block; box-sizing: border-box; width: 100%; min-width: 0; margin-top: 7px; padding: 0 12px; border: 1px solid var(--studio-booking-border, #ccd8e7); border-radius: var(--lms-radius, 16px); color: var(--studio-booking-text, #19314e); background: var(--studio-booking-surface, #fff); font-size: 16px; font-weight: 400; color-scheme: light; }
 .dialog input, .dialog select { height: 44px; }
 .dialog select { height: 50px; font-size: 17px; }
+/* Customizable selects need a flex row to centre their text and picker icon.
+   Keep this override inside Studio; other workspaces retain their presentation. */
+@supports (appearance: base-select) {
+  :global(:root:has([data-studio-shell])) .dialog select:not([multiple]):not([size]),
+  :global(:root:has([data-studio-shell])) .dialog select:not([multiple])[size='1'] {
+    display: flex;
+    align-items: center;
+  }
+}
 .fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; margin-top: 22px; }
 .timeControl { position: relative; display: block; margin-top: 7px; }
 .dialog .timeControl select { margin-top: 0; }
