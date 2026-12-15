@@ -14,7 +14,10 @@
 .viewToggle button[aria-pressed='true'] { background: #6836a2; color: #fff; }
 .viewToggle button:focus-visible { outline: 3px solid #b28dd5; outline-offset: 2px; }
 .curriculum .grid[data-view='list'] { grid-template-columns: minmax(0, 1fr); }
-.curriculum .grid[data-view='list'] .card { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) minmax(210px, 1.3fr); align-items: center; gap: 12px 20px; }
+.curriculum .grid[data-view='list'] .card { position: relative; display: grid; grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) minmax(210px, 1.3fr) auto; align-items: center; gap: 12px 20px; }
+.cardLink { position: absolute; inset: 0; border-radius: inherit; }
+.cardLink:focus-visible { outline: 3px solid #8b5db1; outline-offset: 2px; }
+.curriculum .grid[data-view='list'] .bookingActions { position: relative; z-index: 1; margin: 0; justify-self: end; }
 .curriculum .grid[data-view='list'] .pageAddress, .curriculum .grid[data-view='list'] .sessions { margin: 0; }
 .curriculum .grid[data-view='list'] .openPage { margin: 0; }
 .curriculum .grid[data-view='list'] .cardActions { grid-column: 2 / 4; margin: 0; padding: 0; border: 0; }
@@ -39,6 +42,14 @@
 .primary { background: #662bad; color: white !important; border-color: #662bad; box-shadow: 0 3px 9px #662bad15; }
 .primary:hover:not(:disabled) { background: #512087; border-color: #512087; }
 .openPage { margin-top: auto; min-height: 44px; justify-content: space-between; padding: 11px 15px; }
+.bookingActions { display: flex; align-items: stretch; gap: 8px; margin-top: auto; }
+.bookingActions .openPage { flex: 1; min-width: 0; margin: 0; justify-content: center; }
+.menuTrigger { flex-shrink: 0; min-width: 44px; }
+.actionMenu button { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 8px 10px; border-radius: 10px; color: #5d2e88; font-size: 12px; text-align: left; cursor: pointer; }
+.actionMenu button:last-child { color: #b94850; }
+.actionMenu button:hover:not(:disabled) { background: #f6effb; }
+.actionMenu button:disabled { opacity: .5; cursor: not-allowed; }
+.actionMenu button:focus-visible { outline: 3px solid #8b5db1; outline-offset: 1px; }
 .cardActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid #eee8f5; }
 .cardActions .button { flex: 1 0 auto; box-shadow: none; }
 .button.remove { color: #b94850; border-color: #edc9cc; background: #fff0f0; }
@@ -70,4 +81,4 @@
 @container delivery (max-width: 620px) { .heroActions { grid-column: 1; grid-row: auto; justify-self: start; } }
 @media (max-width: 1200px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) { .grid { grid-template-columns: minmax(0, 1fr); } .panel, .editor { padding: 18px; } .card { padding: 20px; } .search { width: 100%; } .sectionTitle { align-items: flex-start; } }
-@media (max-width: 900px) { .curriculum .grid[data-view='list'] .card { grid-template-columns: minmax(0, 1fr); } .curriculum .grid[data-view='list'] .cardActions { grid-column: auto; } }
+@media (max-width: 900px) { .curriculum .grid[data-view='list'] .card { grid-template-columns: minmax(0, 1fr) auto; } .curriculum .grid[data-view='list'] .cardHeading, .curriculum .grid[data-view='list'] .pageAddress, .curriculum .grid[data-view='list'] .sessions { grid-column: 1; } .curriculum .grid[data-view='list'] .bookingActions { grid-column: 2; grid-row: 1; } .curriculum .grid[data-view='list'] .cardActions { grid-column: auto; } }
