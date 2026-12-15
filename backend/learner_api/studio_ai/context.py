@@ -9,6 +9,7 @@ from learner_api.dashboard_weekly import read_dashboard_weekly, WEEKLY_SOURCE_FI
 from learner_api.learner_detail import SOURCE_MODELS
 from learner_api.web_week_points import project_points
 from curriculum_api.catalogue.api.web_week_points import read_configurations
+from .recommendations import semantic_role
 
 
 def authorize(account, kind, pk):
@@ -58,6 +59,7 @@ def project(kind, plan, week, rows, points, active_id=None):
         if studio.get('navigationOnly') is True:
             continue
         activities.append(dict(id=str(row['id']), title=str(row['title'])[:240],
+            semanticRole=semantic_role(row),
             type=row['type'], status=row['status'], available=row.get('contentAvailable') is True,
             required=has_required_hours(row.get('expectedHours')), pointNumber=row.get('pointNumber'),
             isQuiz=bool(row.get('isQuiz') or row['type'] == 'quiz'),
@@ -65,7 +67,8 @@ def project(kind, plan, week, rows, points, active_id=None):
             sectionId=studio.get('sectionId'), sectionTitle=studio.get('sectionTitle'),
             sectionKind=studio.get('sectionKind')))
     ids = {a['id'] for a in activities}
-    readings = {a['id'] for a in activities if a['type'] == 'reading' and a['available']}
+    readings = {a['id'] for a in activities if a['type'] == 'reading' and a['available']
+                and a['semanticRole'] not in ('poster', 'overview')}
     original = {str(row['id']): row for row in rows}
     for a in activities:
         row = original[a['id']]

@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 from .context import authorize
 from .navigation import destination
+from .recommendations import is_learning
 
 # One code-owned registry shared with the actual frontend, never request content.
 REGISTRY = json.loads((Path(__file__).resolve().parents[3] /
@@ -69,6 +70,9 @@ def prepare(tools, messages):
         matches = [a for a in rows if a['available'] and (normalized(a['title']) and normalized(a['title']) in normalized(text)
             or re.search(r'\bid\s*[:=]?\s*' + re.escape(a['id']) + r'(?!\w)', text, re.I))]
         if len(matches) == 1:
+            if not is_learning(matches[0]):
+                add_action(tools, context['weekId'], 'week')
+                return f"{matches[0]['title']} belongs to the week overview. Open the selected week to view it; it is not a Reading Room activity."
             add_action(tools, matches[0]['id'])
             return f"Use the button below to open {matches[0]['title']} in {context['weekTitle']}."
         if point and re.search(r'\b(open|find|where|show|navigate)\b', text, re.I):
