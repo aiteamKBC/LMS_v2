@@ -1,13 +1,15 @@
 import { GuidanceScreenRegistration } from '../ai/GuidanceProvider';
 import { StudioLoading } from '../shared/StudioLoading';
 import { lazy, Suspense } from 'react';
+import { ArrowLeft } from 'lucide-react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { AssignmentDetailsCard } from '@/pages/learner/monthly-submission/AssignmentDetailsCard';
 import { assignmentToday, groupMonthlyAssignments, monthName } from '@/pages/learner/monthly-submission/model';
 import { useMonthlySubmission } from '@/pages/learner/monthly-submission/useMonthlySubmission';
 import { useStudioIdentity, type StudioLearnerIdentity } from '../learning/useStudioLearning';
-import { studioBasePath } from '../learning/model';
+import { studioBasePath, studioSelectedWeek, studioWeekHref } from '../learning/model';
+import { useReferenceStudio } from '../lovable/context';
 import { useStudioAssignmentPlan } from './useStudioAssignmentPlan';
 import styles from './studioAssignments.module.css';
 
@@ -17,8 +19,16 @@ const AssignmentExperience = lazy(() => import('@/pages/learner/video-watch/page
 export default function StudioAssignmentsPage() {
   const identity = useStudioIdentity();
   const { auth } = useAuth();
+  const { componentId } = useParams<{ componentId?: string }>();
+  const { weekly } = useReferenceStudio();
+  const selectedWeek = studioSelectedWeek(weekly.real);
   if (!identity) return <p role="alert">We could not verify the learner linked to this account.</p>;
   return <div className={styles.assignments} data-studio-assignment>
+    {!componentId && <nav aria-label="Assignment navigation" className="mb-4">
+      <Link to={selectedWeek ? studioWeekHref(selectedWeek) : studioBasePath()} aria-label="Back to Week" className="studio-reading-back">
+        <ArrowLeft size={16} aria-hidden="true" /><span>Back to Week</span>
+      </Link>
+    </nav>}
     <MonthlyAssignment key={`${auth.account?.id}:${auth.account?.role}:${identity.kind}:${identity.id}`} identity={identity} />
   </div>;
 }
