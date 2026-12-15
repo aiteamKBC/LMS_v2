@@ -2,8 +2,9 @@ import { useEffect, useRef } from 'react';
 import { useStudioReminders } from '../reminders/context';
 import { useStudioCoaching } from '../coaching/context';
 import type { IntelligenceDestination } from './intelligence';
+import type { ResponseBlock } from './responseTypes';
 
-type Reply = { text: string; destinations: IntelligenceDestination[] };
+type Reply = { text: string; destinations: IntelligenceDestination[]; blocks: ResponseBlock[] };
 /** Ask existing providers to refresh; present their canonical action decisions.
  * Never mark reminders read, book a meeting or recompute a due/overdue rule.
  */
@@ -21,7 +22,10 @@ export function useReminderAnswer() {
     if (reminders.errors.length) lines.push(...reminders.errors);
     lines.push('Open Reminders to review the existing actions. Nothing has been marked read or completed.');
     pending.cleanup(); waiting.current = null;
-    pending.resolve({ text: lines.join('\n'), destinations: ['reminders'] });
+    pending.resolve({ text: lines.join('\n'), destinations: ['reminders'], blocks: active.length ? [
+      { kind: 'items', title: 'Outstanding actions', variant: 'status', items: active.slice(0, 8).map(row => ({ id: row.id, title: row.title, status: row.statusLabel, detail: row.detail })) },
+      { kind: 'markdown', text: lines.slice(Math.min(active.length, 8)).join('\n') },
+    ] : [{ kind: 'markdown', text: lines.join('\n') }] });
   }, [reminders]);
   useEffect(() => () => { waiting.current?.cleanup(); waiting.current?.reject(new Error('Answer stopped.')); waiting.current = null; }, []);
   return (signal: AbortSignal): Promise<Reply> => new Promise((resolve, reject) => {

@@ -11,5 +11,10 @@
 }
 .studio-ai-target { outline: 3px solid var(--studio-accent-ink, #22644c) !important; outline-offset: 5px; }
 
+/* Global dashboard table rules otherwise override the Studio palette in this portal. */
+.studio-ai-root [aria-label="Response table"] table { background: var(--card) !important; box-shadow: none !important; border-color: var(--border) !important; }
+.studio-ai-root [aria-label="Response table"] th { background: var(--muted) !important; color: var(--foreground) !important; border-color: var(--border) !important; }
+.studio-ai-root [aria-label="Response table"] td { background: var(--card) !important; color: var(--foreground) !important; border-color: var(--border) !important; }
+
 .studio-ai-guide { position: fixed; z-index: 134; right: 1rem; top: 5rem; width: min(24rem, calc(100vw - 2rem)); max-height: 35dvh; overflow-y: auto; }
 @media (max-width: 639px) { .studio-ai-guide { top: 5rem; max-height: 28dvh; } }

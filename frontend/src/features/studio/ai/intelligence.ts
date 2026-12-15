@@ -6,6 +6,16 @@ import { fetchMonthlySubmission, fetchMonthlySubmissionDates } from '@/api/month
 import { readStatuses } from '../assignments/useStudioAssignmentPlan';
 import { assignmentToday, groupMonthlyAssignments, statusLabels } from '@/pages/learner/monthly-submission/model';
 import type { LearnerKind } from '@/api/learnerDetail';
+import type { ResponseBlock } from './responseTypes';
+
+/** Explicit navigation only; mixed/status questions stay on the information path. */
+export function navigationRequest(text: string): IntelligenceDestination | null {
+  const match = text.trim().match(/^(?:(?:please|can you|could you)\s+)?(?:open|go to|take me to|navigate to|show me)\s+(?:my |the )?(monthly submissions?|assignments?|calendar|learning record|monthly logs?|reminders|home)(?:\s+please)?[.!?]*$/i);
+  if (!match) return null;
+  const target = match[1].toLowerCase();
+  return /monthly submission|assignment/.test(target) ? 'assignments' : /monthly log/.test(target) ? 'monthly-logs'
+    : target === 'learning record' ? 'learning-record' : target === 'calendar' ? 'calendar' : target === 'reminders' ? 'reminders' : 'home';
+}
 
 // The backend makes the final routing and permission decision. This only
 // prevents general platform guidance from swallowing a personal question.
@@ -15,7 +25,10 @@ export function intelligenceTopics(text: string): string[] {
   if (/\b(?:how (?:do|can|to)|where (?:is|are|can|do)|what is (?:a|the) monthly)\b/i.test(text)
     && !/\b(?:many|much|eligible|status|remaining|missing|achieved)\b/i.test(text)) return [];
   if (!/\b(?:my|me|i|have|am|current|this|last|next|status|eligible|achieved|completed|incomplete|remaining|outstanding|assigned|upcoming|target|targets|progress|variance|hours|how many|how much|recommend|monthly|\d{4})\b/i.test(text)) return [];
-  return registry.filter(row => new RegExp(row.pattern, 'i').test(text)).map(row => row.id);
+  const topics = registry.filter(row => new RegExp(row.pattern, 'i').test(text)).map(row => row.id);
+  if (/\bassignments?\b/i.test(text) && /\b(?:my|status|outstanding|remaining|pending|assigned|submitted)\b/i.test(text)
+    && !/\b(?:week|weekly)\b/i.test(text) && !topics.includes('submission')) topics.unshift('submission');
+  return topics;
 }
 
 export const intelligenceDestinations = ['home', 'calendar', 'reminders', 'learning-record', 'assignments', 'monthly-logs'] as const;
@@ -58,6 +71,13 @@ export async function monthlySubmissionAnswer(identity: { kind: string; id: stri
   if (groups.some(row => !row.month)) lines.push('Some assignments have no verified reporting month. Check Monthly Submission for these.');
   if ((group?.assignments.length ?? 0) > 8) lines.push('Showing the first eight assignments.');
   lines.push(month === current ? 'Open Assignments to review or continue. I have not changed or submitted any work.' : 'Studio Assignments opens the current month; use Monthly Submission in Tab View to review other months.');
-  return { text: lines.join('\n'), destinations: ['assignments'] as IntelligenceDestination[],
+  const blocks: ResponseBlock[] = group ? [{ kind: 'items', variant: 'assignment', title: `Monthly Submission · ${group.label}`,
+    items: group.assignments.slice(0, 8).map(row => ({ id: row.id, title: row.title,
+      context: [row.module, row.week, group.assignments.some(other => other.id !== row.id && other.title === row.title && other.module === row.module && other.week === row.week)
+        ? `Reference: ${row.id}` : null].filter(Boolean).join(' · ') || `Assignment reference: ${row.id}`,
+      status: statusLabels[row.status] || 'Status unavailable', detail: row.awaitingBrief ? 'Awaiting assignment brief.' : row.action + '.',
+    })) }, { kind: 'markdown', text: lines.slice(1 + Math.min(group.assignments.length, 8)).join('\n') }]
+    : [{ kind: 'markdown', text: lines.join('\n') }];
+  return { text: lines.join('\n'), blocks, destinations: ['assignments'] as IntelligenceDestination[],
     metrics: { providerRequests: 0, inputTokens: 0, outputTokens: 0, httpReads: 3, completionMs: performance.now() - started } };
 }

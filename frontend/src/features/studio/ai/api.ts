@@ -2,9 +2,10 @@ export type AIAction = { kind: 'activity' | 'point' | 'week'; componentId: strin
 export type AISource = { id: string; title: string; pointId: string | null; pointTitle: string | null; pointNumber: number | null;
   reference: string; moduleId: string; weekId: string; physicalWeekId: string | null; componentId: string | null; action: AIAction };
 export type AIMessage = { role: 'user' | 'assistant'; content: string };
+import { isResponseBlock, type ResponseBlock } from './responseTypes';
 export type AISelection = { moduleId: string; weekId: string; activityId?: string };
 export type AIEvent = { type: 'delta'; text: string } | { type: 'done'; actions: AIAction[]; sources?: AISource[];
-  privateFacts?: boolean; destinations?: IntelligenceDestination[]; controls?: string[] } | { type: 'status'; text: string };
+  privateFacts?: boolean; destinations?: IntelligenceDestination[]; controls?: string[]; blocks?: ResponseBlock[] } | { type: 'status'; text: string };
 
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -53,12 +54,14 @@ export async function askStudioAI(kind: string, id: string, selection: AISelecti
     else if (event.type === 'done' && Array.isArray(event.actions) && event.actions.length <= 4 && event.actions.every(isAIAction)
       && (event.sources === undefined || (Array.isArray(event.sources) && event.sources.length <= 4 && event.sources.every(isAISource)))
       && (event.privateFacts === undefined || typeof event.privateFacts === 'boolean')
+      && (event.blocks === undefined || (event.privateFacts === true && Array.isArray(event.blocks) && event.blocks.length <= 40 && event.blocks.every(isResponseBlock)))
       && (event.destinations === undefined || (Array.isArray(event.destinations) && event.destinations.length <= 6
         && event.destinations.every(id => intelligenceDestinations.includes(id as IntelligenceDestination))))
       && (event.controls === undefined || (Array.isArray(event.controls) && event.controls.every(id => id === 'weekly-certificate')))) {
       finished = true; onEvent({ type: 'done', actions: event.actions,
         ...(event.sources ? { sources: event.sources as AISource[] } : {}),
         ...(event.privateFacts ? { privateFacts: true } : {}),
+        ...(event.blocks ? { blocks: event.blocks as ResponseBlock[] } : {}),
         ...(event.destinations ? { destinations: event.destinations as IntelligenceDestination[] } : {}),
         ...(event.controls ? { controls: event.controls as string[] } : {}) });
     } else throw new Error('Studio AI returned an invalid response.');

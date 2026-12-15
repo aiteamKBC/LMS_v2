@@ -58,7 +58,7 @@ function StudioWorkspace() {
   return <div data-studio-shell data-studio-page={page.id} className={`${tokens.theme} studio-lovable studio-workspace`}>
     <StudioPenCursor />
     <a className="studio-skip-link" href="#studio-main-content">Skip to Studio content</a>
-    <header aria-label="Studio workspace" className="studio-workspace-heading sticky top-0 z-30 border-b border-border/60 bg-background/80 backdrop-blur-md">
+    <header aria-label="Studio workspace" className="studio-workspace-heading sticky top-0 z-40 border-b border-border/60 bg-background/80 backdrop-blur-md">
       <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-3 sm:px-6">
         <button className="grid h-10 w-10 shrink-0 place-items-center rounded-full border bg-card" aria-label="Open Studio navigation" aria-haspopup="dialog" aria-expanded={menuOpen} onClick={openMenu}><Menu size={20} /></button>
         <div className="min-w-0 flex-1"><p className="truncate font-display text-lg font-semibold leading-tight">LMS Studio</p><p className="truncate text-xs text-muted-foreground">{learningRoute ? selected ? `${moduleTitle ?? ''} · Week ${String(selected.weekNumber).padStart(2, '0')}` : 'Your learning week' : page.label}</p></div>

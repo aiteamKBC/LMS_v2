@@ -15,6 +15,7 @@ import { intelligenceDestination, destinationLabel, type IntelligenceDestination
 import './studioAI.css';
 import { guidanceTarget, highlightGuidanceTarget, useScreenGuidance } from './guidance';
 import { ScreenGuidance } from './ScreenGuidance';
+import { ResponseContent } from './ResponseContent';
 
 const suggestions = ['What am I studying this week?', 'Where can I find the weekly podcast?', 'How do I open Learning Point 2?',
   'Where is my KBC Book Reading?', 'How can I access Tutor Conversation?', 'Which activities have I completed?', 'What should I study next?'];
@@ -166,7 +167,8 @@ function StudioAIConversation({ open, onOpen }: { open: boolean; onOpen: (open: 
         {chat.messages.map(message => <article key={message.id} aria-label={message.role === 'user' ? 'Your message' : 'Studio AI response'}
           className={message.role === 'user' ? 'ml-8 rounded-2xl bg-primary p-4 text-sm text-primary-foreground' : 'mr-3 rounded-2xl border border-border bg-card p-4 text-sm'}>
           <p className="mb-2 text-xs font-semibold opacity-70">{message.role === 'user' ? 'You' : 'Studio AI'}</p>
-          <p className="whitespace-pre-wrap break-words leading-relaxed">{message.content || (chat.pending ? 'Finding your learning context…' : 'No answer received.')}</p>
+          {message.role === 'assistant' ? <ResponseContent content={message.content || (chat.pending ? 'Finding your learning context…' : 'No answer received.')}
+            blocks={message.incomplete ? undefined : message.blocks} /> : <p className="whitespace-pre-wrap break-words leading-relaxed">{message.content}</p>}
           {!message.incomplete && message.actions?.map((action, index) => <button type="button" key={index} className="mt-3 flex items-center gap-2 rounded-lg border border-primary/25 px-3 py-2 text-left font-semibold text-primary" onClick={() => navigateAction(action)}>{action.label}<ArrowUpRight size={16} className="shrink-0" /></button>)}
           {!message.incomplete && message.destinations?.map(id => <button type="button" key={id} className="mt-3 flex items-center gap-2 rounded-lg border border-primary/25 px-3 py-2 text-left font-semibold text-primary" onClick={() => navigateWorkspace(id)}>Open {destinationLabel(id)}<ArrowUpRight size={16} /></button>)}
           {!message.incomplete && message.controls?.map(id => <button key={id} type="button" className="mt-3 block rounded-lg border border-primary/25 px-3 py-2 text-left font-semibold text-primary" onClick={() => showControl(id)}>Show {platformCapabilities.find(f => f.id === id)?.title}</button>)}

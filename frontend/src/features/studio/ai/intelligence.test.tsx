@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { intelligenceTopics, intelligenceDestination, monthlySubmissionAnswer } from './intelligence';
+import { intelligenceTopics, intelligenceDestination, monthlySubmissionAnswer, navigationRequest } from './intelligence';
 import { fetchMonthlySubmission, fetchMonthlySubmissionDates } from '@/api/monthlySubmission';
 import { readStatuses } from '../assignments/useStudioAssignmentPlan';
 import { groupMonthlyAssignments, statusLabels } from '@/pages/learner/monthly-submission/model';
@@ -10,6 +10,14 @@ import { StudioReminderContext, type ReminderContext } from '../reminders/contex
 vi.mock('@/api/monthlySubmission', () => ({ fetchMonthlySubmission: vi.fn(), fetchMonthlySubmissionDates: vi.fn() }));
 vi.mock('../assignments/useStudioAssignmentPlan', () => ({ readStatuses: vi.fn() }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+it('distinguishes exact navigation from information, combined requests and assessment actions', () => {
+  expect(navigationRequest('Please open Monthly Submission')).toBe('assignments');
+  expect(navigationRequest('Can you open my calendar?')).toBe('calendar');
+  expect(intelligenceTopics('Show me my outstanding assignments')).toContain('submission');
+  expect(intelligenceTopics('Which assignments have I completed this week?')).not.toContain('submission');
+  for (const text of ['Show me my outstanding assignments', 'What is my Monthly Submission status?', 'Open calendar and tell me my hours', 'Submit my assignment', 'Issue my certificate']) expect(navigationRequest(text)).toBeNull();
+});
 
 it('does not load programme statistics for a Progress Review question', () => {
   expect(intelligenceTopics('What is my Progress Review status?')).toEqual(['meetings']);
@@ -41,6 +49,9 @@ it.each(['commercial', 'apprenticeship'])('reuses canonical assignment grouping 
     expect(result.text).toContain(`${row.title}: ${statusLabels[row.status]}`);
     expect(result.text).toContain(row.action);
   }
+  const list = result.blocks[0];
+  expect(list.kind).toBe('items');
+  if (list.kind === 'items') expect(list.items.map(row => row.id)).toEqual(expected.assignments.map(row => row.id));
   expect(result.text).not.toContain('Previous month');
   expect(result.metrics.providerRequests).toBe(0);
   expect(result.metrics.httpReads).toBe(3);
