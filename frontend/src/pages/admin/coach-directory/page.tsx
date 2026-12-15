@@ -1,5 +1,5 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowUpRight, ArrowDownAZ, CalendarDays, Check, Copy, Info, LayoutGrid, Link2, List, Pencil, Plus, Search, Trash2, Users } from 'lucide-react';
 import baseStyles from './directory.module.css';
@@ -8,6 +8,10 @@ import motion from '@/pages/users/presentation/EnrolmentMotion.module.css';
 import { EnrolmentPage } from '@/pages/users/presentation/EnrolmentPage';
 import { EnrolmentDrawer } from '@/pages/users/presentation/EnrolmentDrawer';
 import { AdminPage } from '../_shared/AdminPage';
+import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
+import { useAuth } from '@/hooks/useAuth';
+import { roleNavMap } from '@/mocks/navigation';
+import deliveryStyles from '@/pages/curriculum/hubs/DeliveryWorkspace.module.css';
 import { EnrolmentCoachCard } from './EnrolmentCoachCard';
 import { bookingTypes, coachPagePath, deleteCoach, emptyLinks, listCoaches, saveCoach, type BookingLinks, type DirectoryCoach } from '@/api/coachBookingDirectory';
 
@@ -15,12 +19,38 @@ function CoachEditorFrame({ enrolment, onClose, returnFocusTo, children }: { enr
   return enrolment ? <EnrolmentDrawer onClose={onClose} returnFocusTo={returnFocusTo}>{children}</EnrolmentDrawer> : children;
 }
 
+function CurriculumDirectoryPage({ title, subtitle, heroTitle, heroBlurb, stats, actions, children }: ComponentProps<typeof AdminPage>) {
+  const { auth } = useAuth();
+  const nav = roleNavMap.curriculum;
+  return <WorkspaceShell role="curriculum" roleLabel={nav.label} navItems={nav.items} workspaceLabel={nav.workspaceLabel}
+    pageTitle={title} pageSubtitle={subtitle} userName={auth.account?.displayName || auth.user?.fullName || 'Platform Admin'} userRole={nav.label}>
+    <main className={deliveryStyles.page}>
+      <div className={deliveryStyles.watermark} aria-hidden="true" />
+      <div className={deliveryStyles.content}>
+        <section className={`${deliveryStyles.hero} ${deliveryStyles.glassHero}`} aria-labelledby="coach-directory-title">
+          <div className={deliveryStyles.campusPhoto} aria-hidden="true" />
+          <svg className={deliveryStyles.campusWaves} viewBox="0 0 1440 150" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M250 150 C650 -30 960 210 1440 30 L1440 150Z" fill="#b69af4" opacity=".15" />
+            <path d="M0 146 C500 165 810 130 1440 146 L1440 150 L0 150Z" fill="#eee8fa" opacity=".8" />
+            <path d="M0 144 C500 163 810 128 1440 144" fill="none" stroke="#ddb86b" strokeWidth="1.6" />
+          </svg>
+          <div className={deliveryStyles.heroHeading}><span className={deliveryStyles.heroIcon}><Users size={25} aria-hidden="true" /></span><div><p className={deliveryStyles.eyebrow}>Delivery workspace</p><h1 id="coach-directory-title">{heroTitle}</h1></div></div>
+          <p className={deliveryStyles.heroDescription}>{heroBlurb}</p>
+          <div className={baseStyles.curriculumSummary}>{stats?.map(stat => <div key={stat.label}><Users size={16} aria-hidden="true" /><strong>{stat.value}</strong><span>{stat.label}</span></div>)}</div>
+          <div className={baseStyles.heroActions}>{actions}</div>
+        </section>
+        {children}
+      </div>
+    </main>
+  </WorkspaceShell>;
+}
+
 export default function CoachDirectoryPage({ workspaceRole = "admin" }: { workspaceRole?: "admin" | "compliance" | "curriculum" }) {
   const enrolment = workspaceRole === 'compliance';
   const styles = workspaceRole === 'compliance' ? enrolmentStyles : baseStyles;
   const button = styles.button;
   const primary = `${styles.button} ${styles.primary}`;
-  const Page = workspaceRole === 'compliance' ? EnrolmentPage : AdminPage;
+  const Page = workspaceRole === 'compliance' ? EnrolmentPage : workspaceRole === 'curriculum' ? CurriculumDirectoryPage : AdminPage;
   const [view, setView] = useState<'list' | 'cards'>('list');
   const [coaches, setCoaches] = useState<DirectoryCoach[]>([]);
   const [version, setVersion] = useState(0);
@@ -76,7 +106,7 @@ export default function CoachDirectoryPage({ workspaceRole = "admin" }: { worksp
     heroBlurb={enrolment ? 'Public booking links and bookable session types for every coach.' : 'Manage public booking links for each coach. Super admins, enrolment and curriculum staff can add, edit or remove coaches.'}
     stats={[{ label: 'Coaches', value: enrolment && (loading || error) ? '—' : coaches.length }]}
     actions={<button className={primary} disabled={Boolean(editing) || busy} onClick={event => { editorTrigger.current = event.currentTarget; setEditing({ name: '', links: emptyLinks() }); }}><Plus size={18} aria-hidden="true" />Add coach</button>}>
-    <div className={styles.directory}>
+    <div className={`${styles.directory} ${workspaceRole === 'curriculum' ? baseStyles.curriculum : ''}`}>
     {error && workspaceRole !== 'compliance' && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-800">{error}<button className={`${button} ml-4`} disabled={busy} onClick={() => setVersion(value => value + 1)}>Reload directory</button></div>}
     {notice && <p role="status" className="rounded-xl bg-green-50 p-4 text-green-900">{notice}</p>}
     {editing && <CoachEditorFrame enrolment={workspaceRole === 'compliance'} returnFocusTo={editorTrigger.current} onClose={() => { if (!busy && window.confirm('Discard changes to this coach?')) setEditing(null); }}><form aria-label="Coach editor" onSubmit={submit} className={styles.editor}>

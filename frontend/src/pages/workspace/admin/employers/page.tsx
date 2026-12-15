@@ -125,7 +125,7 @@ export default function EmployerWorkspacePage() {
       userName={auth.account?.displayName || auth.user?.fullName || 'Platform Admin'}
       userRole="Super Administrator"
     >
-      <div className="p-6 max-w-6xl mx-auto space-y-6">
+      <div className="w-full min-w-0 p-6 space-y-6">
         <div className="animate-fade-in-up">
           <Hero
             icon="ri-briefcase-line"

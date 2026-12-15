@@ -10,8 +10,10 @@ import type { ReactNode } from 'react';
 import { curriculumNavItems } from '@/mocks/navigation';
 import DeliveryHubContent from './DeliveryHubContent';
 import { useDeliveryOverview } from './useDeliveryData';
+import deliveryStyles from './DeliveryWorkspace.module.css';
 
 type HubKind = 'library' | 'delivery' | 'quality';
+const isLibraryHub = (kind: HubKind): boolean => kind === 'library';
 type HubCard = {
   title: string;
   description: string;
@@ -167,10 +169,60 @@ function CurriculumHubView({ kind, programmes, programmesLoading = false, progra
     issues: programmesWithoutKsb.length + modulesWithoutKsb.length + unassignedTutors.length + unassignedCoaches.length,
   });
 
+  if (isLibraryHub(kind)) {
+    const accents = ['violet', 'sky', 'gold', 'green'] as const;
+    return (
+      <HubShell kind="library">
+        <main className={deliveryStyles.page}>
+          <div className={deliveryStyles.watermark} aria-hidden="true" />
+          <div className={deliveryStyles.content}>
+            <section className={`${deliveryStyles.hero} ${deliveryStyles.glassHero}`} aria-labelledby="library-title">
+              <div className={deliveryStyles.campusPhoto} aria-hidden="true" />
+              <div className={deliveryStyles.heroHeading}>
+                <span className={deliveryStyles.heroIcon}><AppIcon className="ri-folder-open-line" size={25} /></span>
+                <div><p className={deliveryStyles.eyebrow}>Learning resources</p><h1 id="library-title">{copy.title}</h1></div>
+              </div>
+              <p className={deliveryStyles.heroDescription}>{copy.description}</p>
+              <Link className={deliveryStyles.primaryAction} to={primary.href}>
+                <AppIcon className={primary.icon} size={17} /> Open {primary.title}<AppIcon className="ri-arrow-right-line" size={16} />
+              </Link>
+            </section>
+            {error && <div className={deliveryStyles.error} role="alert">Some live curriculum counts could not be loaded: {error}</div>}
+            <section className={deliveryStyles.stats} aria-label="Library numbers" aria-busy={loading}>
+              {summaryStats.map((stat, index) => (
+                <article key={stat.label} className={deliveryStyles.stat} data-accent={accents[index]}>
+                  <div className={deliveryStyles.statHeading}>
+                    <div><h2>{stat.label}</h2><p className={deliveryStyles.value}>{stat.value}</p></div>
+                    <span className={deliveryStyles.icon}><AppIcon className={stat.icon} size={20} /></span>
+                  </div>
+                </article>
+              ))}
+            </section>
+            <section aria-labelledby="library-workspaces-title">
+              <div className={deliveryStyles.sectionHeading}>
+                <div><p className={deliveryStyles.eyebrow}>Workspaces</p><h2 id="library-workspaces-title">Choose what you want to do</h2><p>Each destination owns one job, so you always know where a change will be saved.</p></div>
+                <span className={deliveryStyles.workspaceCount}><span aria-hidden="true" />{cards.length} workspaces</span>
+              </div>
+              <div className={deliveryStyles.grid}>
+                {cards.map((card, index) => (
+                  <Link to={card.href} key={card.href} className={deliveryStyles.card} data-accent={accents[index % accents.length]}>
+                    <div className={deliveryStyles.cardTop}><span className={deliveryStyles.icon}><AppIcon className={card.icon} size={23} /></span></div>
+                    <h3>{card.title}</h3><p>{card.description}</p>
+                    <span className={deliveryStyles.cardAction}>Open workspace <AppIcon className="ri-arrow-right-line" size={16} /></span>
+                  </Link>
+                ))}
+              </div>
+            </section>
+          </div>
+        </main>
+      </HubShell>
+    );
+  }
+
   return (
     <HubShell kind={kind}>
       <main className={`min-h-full bg-background-100 p-4 sm:p-5 lg:p-6 ${kind === 'library' ? 'curriculum-library-page' : ''}`}>
-        <div className="mx-auto max-w-[1560px] space-y-4">
+        <div className="w-full min-w-0 space-y-4">
           <WorkspaceHeroBanner
             className={kind === 'library' ? 'curriculum-library-hero' : undefined}
             decorative={kind === 'library'}

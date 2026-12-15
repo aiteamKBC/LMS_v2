@@ -1,4 +1,5 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
+import styles from './programmes.module.css';
 import { LearnerDirectoryProvider } from '../shared/entities/AssignedLearners';
 import { LearnerStatusCounts } from '../shared/entities/LearnerStatusCounts';
 import { type CSSProperties, type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -990,23 +991,22 @@ function CurriculumProgrammesContent() {
 
   return (
     <WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems} workspaceLabel="Curriculum Studio" pageTitle="Programmes" pageSubtitle={pageSubtitle} userName="Rachel Myers" userRole="Curriculum Designer">
-      <div className="programmes-page min-h-full bg-background-50 p-4 sm:p-5 lg:p-6 space-y-4">
-        <section className="curriculum-department-hero overflow-hidden rounded-2xl border border-white/10 bg-primary-950 text-white shadow-xl">
-          <div className="curriculum-programme-hero-body relative p-5 sm:p-7">
-            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_20%_0%,rgba(255,255,255,0.18),transparent_34%),linear-gradient(135deg,rgba(109,40,217,0.35),rgba(15,23,42,0))]" />
-            <div className="curriculum-programme-hero-content relative z-10 flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
-              <span className="curriculum-programme-hero-icon flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-white/20 ring-1 ring-white/30 backdrop-blur-sm">
-                <AppIcon className="ri-stack-line text-2xl text-white" />
+      <div className={`programmes-page ${styles.page} min-h-full p-4 sm:p-5 lg:p-6 space-y-4`}>
+        <section className={styles.hero}>
+          <div className={styles.heroBody}>
+            <div className={styles.heroContent}>
+              <span className={styles.heroIcon}>
+                <AppIcon className="ri-stack-line text-2xl" />
               </span>
-              <div className="curriculum-programme-hero-copy max-w-3xl">
-                <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-white/60">Curriculum Studio</p>
-                <h2 className="mt-2 text-2xl font-heading font-bold text-white sm:text-3xl">Programme planning workspace</h2>
-                <p className="mt-2 max-w-2xl text-[13px] leading-6 text-white/75">
+              <div className={styles.heroCopy}>
+                <p className={styles.eyebrow}>Curriculum Studio</p>
+                <h2 className={styles.heroTitle}>Programme planning workspace</h2>
+                <p className={styles.heroDescription}>
                   Build programme structures, manage cohorts and groups, and keep module delivery plans connected to live LMS records.
                 </p>
-                <p className="mt-2 text-[12px] font-semibold text-white/70">{loading ? <LoadingSkeleton label="Loading live LMS programmes..." variant="text" /> : heroSummary}</p>
+                <p className={styles.heroSummary}>{loading ? <LoadingSkeleton label="Loading live LMS programmes..." variant="text" /> : heroSummary}</p>
               </div>
-              <div className="curriculum-programme-hero-actions flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className={styles.heroActions}>
                 {/* A programme is independently saveable: this creates one from
                     programme-level details alone. Its cohorts, groups and modules
                     are then added from their own pages, each through the one form
@@ -1014,7 +1014,7 @@ function CurriculumProgrammesContent() {
                 <button
                   type="button"
                   onClick={() => { setProgrammeDrawerTarget(null); setProgrammeDrawerOpen(true); }}
-                  className="primary-action inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-xl bg-white px-4 text-[12px] font-bold text-primary-900 shadow-lg shadow-black/10 transition-smooth hover:bg-primary-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2"
+                  className={styles.primaryAction}
                 >
                   <AppIcon className="ri-add-line text-base"></AppIcon>
                   Add Programme
@@ -1026,7 +1026,7 @@ function CurriculumProgrammesContent() {
                 <button
                   type="button"
                   onClick={() => setWizardRun({ from: 'programme' })}
-                  className="inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border border-white bg-white px-4 text-[12px] font-bold text-foreground-950 shadow-lg shadow-black/10 transition-smooth hover:bg-primary-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2"
+                  className={styles.secondaryAction}
                 >
                   <AppIcon className="ri-route-line text-base"></AppIcon>
                   Guided setup
@@ -1034,28 +1034,29 @@ function CurriculumProgrammesContent() {
                 <button
                   type="button"
                   onClick={() => reload()}
-                  className="inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border border-white bg-white px-4 text-[12px] font-bold text-foreground-950 shadow-lg shadow-black/10 transition-smooth hover:bg-primary-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2"
+                  className={styles.secondaryAction}
                 >
                   <AppIcon className="ri-refresh-line text-base"></AppIcon>
                   Refresh
                 </button>
               </div>
             </div>
-            <div className="curriculum-programme-hero-stats relative mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <DashboardStat icon="ri-layout-masonry-line" label="Actual programmes" value={String(totalProgrammes)} detail={`${totalModules} modules connected`} />
-              <DashboardStat icon="ri-calendar-event-line" label="Cohorts" value={String(totalCohorts)} detail={`${totalLearners} learners allocated`} />
-              <DashboardStat icon="ri-stack-line" label="Modules" value={String(totalModules)} detail={`${totalWeeks} planned weeks`} />
-              <DashboardStat
-                icon="ri-node-tree"
-                label="KSB progress"
-                value={`${averageLearnerKsbProgress}%`}
-                detail={learnerKsbTotals.expected > 0
-                  ? `Learner-evidenced · ${averageKsbCoverage}% mapped`
-                  : programmesWithKsb.length ? `${averageKsbCoverage}% mapped, no learner progress yet` : 'No mapped KSBs yet'}
-              />
-            </div>
           </div>
         </section>
+
+        <div className={styles.stats}>
+          <DashboardStat icon="ri-layout-masonry-line" label="Actual programmes" value={String(totalProgrammes)} detail={`${totalModules} modules connected`} />
+          <DashboardStat icon="ri-calendar-event-line" label="Cohorts" value={String(totalCohorts)} detail={`${totalLearners} learners allocated`} />
+          <DashboardStat icon="ri-stack-line" label="Modules" value={String(totalModules)} detail={`${totalWeeks} planned weeks`} />
+          <DashboardStat
+            icon="ri-node-tree"
+            label="KSB progress"
+            value={`${averageLearnerKsbProgress}%`}
+            detail={learnerKsbTotals.expected > 0
+              ? `Learner-evidenced · ${averageKsbCoverage}% mapped`
+              : programmesWithKsb.length ? `${averageKsbCoverage}% mapped, no learner progress yet` : 'No mapped KSBs yet'}
+          />
+        </div>
 
         {error && (
           <div className="rounded-xl border border-red-200/60 bg-red-50 px-4 py-3 text-[12px] font-medium text-red-700">
@@ -1335,7 +1336,7 @@ function CurriculumProgrammesContent() {
                   </div>
                 </button>
                 {appliedSource.standard && (
-                  <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
+                  <div className={`${styles.standardDetails} mb-2.5 flex flex-wrap items-center gap-1.5`}>
                     {appliedSource.standard.minimumHours && (
                       <span className="inline-flex items-center gap-1 rounded-full border border-cyan-200 bg-cyan-50 px-2 py-0.5 text-[10px] font-bold text-cyan-800" title="Minimum hours for funding compliance">
                         <AppIcon className="ri-time-line text-[11px]"></AppIcon>
@@ -1405,24 +1406,24 @@ function CurriculumProgrammesContent() {
                     type="button"
                     onClick={openTab('coverage', 'mapping')}
                     title={`Open KSB coverage for ${prog.name}`}
-                    className="col-span-2 rounded-lg px-1 py-0.5 text-left transition-smooth hover:bg-primary-100/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-300 sm:col-span-5"
+                    className={`${styles.progress} col-span-2 text-left transition-smooth focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-300 sm:col-span-5`}
                   >
-                    <div className="flex items-baseline justify-between gap-2">
-                      <p className="text-[9px] text-foreground-400 uppercase">KSB Progress</p>
-                      <p className="text-[9px] font-semibold text-foreground-400">
+                    <div className={styles.progressHeading}>
+                      <p className={styles.progressLabel}>KSB Progress</p>
+                      <p className={styles.progressDetail}>
                         {hasLearnerKsbDenominator
                           ? `${prog.learnerKsbCodesStarted || 0}/${prog.learnerKsbCodesTotal || 0} KSBs · ${learnerKsbLearnerCount} learner${learnerKsbLearnerCount === 1 ? '' : 's'}`
                           : `Mapping ${hasAppliedKsbSource ? `${mappingCoverage}%` : 'not applied'}`}
                       </p>
                     </div>
-                    <div className="flex items-center gap-1.5 mt-0.5">
-                      <div className="flex-1 h-1.5 bg-background-200 rounded-full overflow-hidden">
+                    <div className={styles.progressRow}>
+                      <div className={styles.progressTrack}>
                         <div
                           className={`h-full rounded-full ${!hasLearnerKsbDenominator ? 'bg-background-300' : learnerKsbProgress >= 100 ? 'bg-emerald-500' : learnerKsbProgress >= 70 ? 'bg-primary-500' : learnerKsbProgress > 0 ? 'bg-amber-500' : 'bg-background-300'}`}
                           style={{ width: `${hasLearnerKsbDenominator ? learnerKsbProgress : 0}%` }}
                         ></div>
                       </div>
-                      <span className="text-[10px] font-semibold">
+                      <span className={styles.progressStatus}>
                         {hasLearnerKsbDenominator
                           ? `${learnerKsbProgress}%`
                           : learnerKsbLearnerCount === 0 ? 'No learners' : 'Needs mapping'}
@@ -2383,13 +2384,13 @@ function ProgrammeKsbEmptyState({ icon, title, message }: { icon: string; title:
 
 function DashboardStat({ icon, label, value, detail }: { icon: string; label: string; value: string; detail: string }) {
   return (
-    <div className="coach-metric-card">
-      <div className="flex items-center gap-2 text-primary-900/70">
+    <div className={styles.stat}>
+      <div className={styles.statHeading}>
         <AppIcon className={`${icon} text-sm`}></AppIcon>
         <span className="truncate text-[10px] font-bold uppercase tracking-wide">{label}</span>
       </div>
-      <p className="mt-2 text-2xl font-heading font-bold text-foreground-950">{value}</p>
-      <p className="mt-0.5 truncate text-[11px] font-semibold text-foreground-600">{detail}</p>
+      <p className={styles.statValue}>{value}</p>
+      <p className={styles.statDetail}>{detail}</p>
     </div>
   );
 }

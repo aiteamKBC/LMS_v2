@@ -1,0 +1,103 @@
+.page {
+  min-height: 100vh;
+  background: #fbfafc;
+  color: #241c31;
+  padding: clamp(18px, 2vw, 32px);
+}
+
+.content { width: 100%; min-width: 0; }
+.hero {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  min-width: 0;
+  padding: 24px 26px 24px 240px;
+  border: 1px solid #ded4eb;
+  border-radius: var(--lms-radius, 16px);
+  background: linear-gradient(112deg, #ffffffc9, #faf7ffdd 64%, #f0eaf8d9);
+  box-shadow: 0 5px 24px -18px #8352b647;
+}
+.hero::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 26px;
+  right: 26px;
+  height: 2px;
+  background: linear-gradient(90deg, #7541b6, #ad8ad6 60%, #d9b574);
+}
+.heroPhoto {
+  position: absolute;
+  z-index: -1;
+  inset: 0 auto 0 0;
+  width: 225px;
+  opacity: .21;
+  background: url('/assets/patterns/delivery-campus-banner.webp') center 34% / cover no-repeat;
+  mask-image: linear-gradient(90deg, #000 15%, #000b 50%, transparent 100%);
+  pointer-events: none;
+}
+.heroHeading { display: flex; align-items: center; gap: 14px; }
+.heroIcon {
+  display: grid;
+  place-items: center;
+  width: 49px;
+  height: 49px;
+  flex-shrink: 0;
+  border: 1px solid #e3d7f0;
+  border-radius: var(--lms-radius, 16px);
+  background: #f1eafaad;
+  color: #6b36a9;
+  font-size: 24px;
+}
+.eyebrow { margin: 0; color: #63349b; font-size: 10px; font-weight: 700; letter-spacing: .15em; text-transform: uppercase; }
+.heroTitle { margin: 3px 0 0; color: #4c2675; font-size: clamp(24px, 2.3vw, 32px); font-weight: 700; letter-spacing: -.035em; line-height: 1.2; }
+.heroActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.heroActions > label { border-color: #ded4eb; border-radius: 12px; background: #ffffffd9; }
+:global(.dashboard-theme[data-workspace-role="curriculum"] .workspace-main) .heroActions > label > input[type="date"] {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent !important;
+  box-shadow: none;
+}
+:global(.dashboard-theme[data-workspace-role="curriculum"] .workspace-main) .heroActions > label > input[type="date"]:focus {
+  box-shadow: none !important;
+}
+.heroActions > label:focus-within { outline: 2px solid #8b5cf6; outline-offset: 2px; }
+.heroActions > button { border-radius: 12px; background: #6836a2; }
+.heroActions > button:hover { background: #542781; }
+.filters {
+  position: relative;
+  z-index: 2;
+  margin-top: 20px;
+  padding: 20px;
+  border: 1px solid #e7dfed;
+  border-radius: var(--lms-radius, 16px);
+  background: #ffffffed;
+  box-shadow: 0 3px 12px -11px #47205b40;
+}
+.sectionHeading { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 8px 16px; margin-bottom: 15px; }
+.sectionHeading h3 { margin: 5px 0 0; font-size: 17px; font-weight: 700; letter-spacing: -.02em; }
+.sectionHeading > p { margin: 0; color: #6c6575; font-size: 12px; }
+.filters button { border-color: #e5dced; }
+.filters button:hover { border-color: #b992db; }
+.registerToolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; }
+.registerToolbar > div { max-width: 100%; overflow-x: auto; border-color: #e3d9eb; background: #f3eef8; }
+.registerToolbar > button { border-color: #ddcfec; border-radius: 12px; color: #63349b; background: #fff; }
+.learnerCard, .searchToolbar { border: 1px solid #e7dfed; border-radius: var(--lms-radius, 16px); background: #ffffffed; box-shadow: 0 3px 12px -11px #47205b40; }
+.learnerCard { background: linear-gradient(155deg, #fff 40%, #f8f4ffed); }
+.learnerCard:hover { border-color: #b992db; box-shadow: 0 6px 22px -15px #7541b6; }
+@media (max-width: 900px) {
+  .hero { padding-left: 26px; flex-wrap: wrap; }
+  .heroPhoto { opacity: .1; }
+}
+@media (max-width: 480px) {
+  .hero { padding: 20px; }
+  .heroActions { width: 100%; }
+  .heroActions > label, .heroActions > button { width: 100%; }
+  .filters { padding: 16px; }
+}

@@ -3636,7 +3636,7 @@ function ModuleBuilderContent() {
       <EditScope kind="module" id={workingModule.catalogueId}>
       <WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems} workspaceLabel="Curriculum Studio" pageTitle="Module Builder" pageSubtitle={`${workingModule.title} - authoring workspace`} userName="Rachel Myers" userRole="Curriculum Designer">
         <div className="min-h-[calc(100vh-96px)] bg-background-100 px-3 py-4 sm:px-5 lg:px-6">
-          <div className="mx-auto flex w-full max-w-[1840px] flex-col gap-4">
+          <div className="flex w-full min-w-0 flex-col gap-4">
           <WorkspaceHeader
             module={workingModule}
             programmeOptions={programmeOptions.filter(option => option !== 'All')}
@@ -4800,7 +4800,7 @@ function WorkspaceActionFooter({ saving, saved, status, autoSave, onToggleAutoSa
 
   return (
     <div className="sticky bottom-0 z-20 -mx-3 mt-2 border-t border-background-200/80 bg-background-50/95 px-3 py-3 shadow-[0_-12px_30px_rgba(15,23,42,0.08)] backdrop-blur sm:-mx-5 sm:px-5 lg:-mx-6 lg:px-6">
-      <div className="mx-auto flex w-full max-w-[1840px] flex-wrap items-center justify-between gap-3 pr-0 lg:pr-44">
+      <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-3 pr-0 lg:pr-44">
         <div className={`flex items-center gap-2 text-[12px] font-semibold ${stateTone}`}>
           <AppIcon className={stateIcon}></AppIcon>
           <span data-testid="module-builder-save-state">{stateText}</span>

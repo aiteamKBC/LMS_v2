@@ -292,7 +292,7 @@ function TemplateListView({
   const totalOtjh = Math.round(templates.reduce((sum, t) => sum + t.totalOtjh, 0) * 10) / 10;
 
   return (
-    <div className="curriculum-library-page mx-auto max-w-[1400px] space-y-4 p-4 sm:p-5 lg:p-6">
+    <div className="curriculum-library-page w-full min-w-0 space-y-4 p-4 sm:p-5 lg:p-6">
       {/* Masthead */}
       <header className="hidden">
         <div>

@@ -3,9 +3,7 @@
   --learning-accent-ink: var(--learner-purple, #673ab7);
   --learning-success-ink: var(--learner-success, #167853);
   width: 100%;
-  max-width: 1840px;
   min-width: 0;
-  margin-inline: auto;
   display: flex;
   flex-direction: column;
   gap: 20px;
