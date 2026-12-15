@@ -11,7 +11,6 @@ export function ScreenGuidance({ onShow, compact = false }: { onShow: (target: s
     </div>
     <p className="mt-2 font-semibold">{currentScreen?.page ?? context.page}{currentScreen?.dialog ? ` · ${currentScreen.dialog}` : ''}</p>
     <p className="mt-1 text-xs text-muted-foreground">{currentScreen?.step ?? 'Choose an available workflow'}{currentScreen ? ` · ${currentScreen.state}` : ''}</p>
-    {!compact && <p className="mt-1 break-all text-xs text-muted-foreground">{context.route}</p>}
     {context.workflow && <>
       {!context.screens.some(screen => screen.workflow === context.workflow) && !currentScreen?.dialog && context.externalAllowed && (context.workflow === 'monthly-logs' || context.workflow === 'progress-reviews') && <Link
         className="mt-3 inline-block rounded-lg border px-3 py-2 font-semibold text-primary" to={`/learner/${context.workflow}`}>Open {title}</Link>}

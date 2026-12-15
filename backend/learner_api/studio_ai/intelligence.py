@@ -20,6 +20,7 @@ from old_otjh.service import ServiceError
 from learner_api import canonical_learning as canonical
 from .context import authorize, resolve
 from .navigation import destination
+from .recommendations import recommend
 
 REGISTRY = json.loads((Path(__file__).resolve().parents[3] /
     'frontend/src/features/studio/ai/intelligenceIntents.json').read_text(encoding='utf-8'))
@@ -282,23 +283,26 @@ class Reader:
         incomplete = bool(re.search(r'incomplete|remaining|unfinished|outstanding', self.text, re.I))
         wanted = [row for row in rows if (row['status'] == 'completed') == completed] if completed != incomplete else rows
         if next_question:
-            wanted = sorted((row for row in rows if row['status'] != 'completed' and row['available']), key=lambda row: not row['required'])[:1]
+            recommended, reason = recommend(context)
+            wanted = [recommended] if recommended else []
         lines = [f"{context['weekTitle']} — {'suggested next activity' if next_question else 'completed activities' if completed and not incomplete else 'activity status'}:"]
         progress = context.get('_weekProgress') or {}
         self.blocks.append(progress_block(context['weekTitle'], progress.get('completedActivities'), progress.get('totalActivities'), progress.get('progress')))
         lines.insert(0, f"Selected week progress: {value(progress.get('completedActivities'))}/{value(progress.get('totalActivities'))} activities ({value(progress.get('progress'), '%')}).")
         if not wanted:
-            self.blocks.append(dict(kind='markdown', text='No matching activities are currently available. This does not independently establish certificate eligibility.'))
-            return '\n'.join(lines) + ' No matching activities are currently available. This does not independently establish certificate eligibility.'
+            empty = reason if next_question else 'No matching activities are currently available. This does not independently establish certificate eligibility.'
+            self.blocks.append(dict(kind='markdown', text=empty))
+            return '\n'.join(lines) + ' ' + empty
         for row in wanted[:8]:
             lines.append(f"{row['title']}: {label(row['status'])}{'' if row['available'] else ' (content unavailable)' }.")
         if len(wanted) > 8:
             lines.append('Showing the first eight. Open the week for all activity statuses.')
-        action = next((destination(context, 'activity', row['id']) for row in wanted if row['available']), None)
+        action = next((action for row in wanted if row['available']
+                       if (action := destination(context, 'activity', row['id']))), None)
         if action:
             self.actions.append(action)
         if next_question:
-            lines.append('This is the first available unfinished required activity, where one exists; it is a suggestion, not a new completion requirement.')
+            lines.append(reason)
         self.blocks.append(dict(kind='items', title='Suggested next activity' if next_question else 'Activity status', variant='status',
             items=[dict(id=row['id'], title=row['title'], status=label(row['status']), detail='' if row['available'] else 'Content unavailable') for row in wanted[:8]],
             note=lines[-1] if next_question else 'Showing the first eight. Open the week for all activity statuses.' if len(wanted) > 8 else ''))
