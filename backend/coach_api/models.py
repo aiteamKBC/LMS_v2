@@ -133,6 +133,15 @@ class CoachCalendarEvent(models.Model):
                 raise ValueError('The original calendar owner cannot be changed.')
         if kwargs.get('update_fields') is not None:
             kwargs['update_fields'] = set(kwargs['update_fields']) - set(ALIASES)
+        # The canonical calendar stores optional Review FKs as SQL NULL.
+        # Legacy CharField defaults/callers use '', which is not a valid FK
+        # and breaks the initial reservation before the engine can link it.
+        # Only prepare fields participating in this save; a partial/deferred
+        # update must neither fetch nor clear an existing Review association.
+        update_fields = kwargs.get('update_fields')
+        for field in ('review_template_id', 'review_instance_id'):
+            if (update_fields is None or field in update_fields) and self.__dict__.get(field) == '':
+                setattr(self, field, None)
         result = super().save(*args, **kwargs)
         self._original_owner_coach_id = self.owner_coach_id
         return result

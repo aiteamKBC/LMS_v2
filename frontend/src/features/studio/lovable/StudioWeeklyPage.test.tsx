@@ -7,8 +7,10 @@ import StudioWeeklyPage from './StudioWeeklyPage';
 import { referenceActivity, weekMatches } from './model';
 
 const mocks = vi.hoisted(() => ({ state: {} as Record<string, unknown>, mounted: vi.fn(), unmounted: vi.fn(), details: vi.fn() }));
+const account = vi.hoisted(() => ({ id: 'timer-test-account', role: 'staff', subjectId: 42, learnerType: 'commercial' }));
 vi.mock('./context', () => ({ useReferenceStudio: () => mocks.state }));
-vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account: { id: 'timer-test-account' } } }) }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account } }) }));
+vi.mock('./StudioWeeklyReadingTimer', () => ({ StudioWeeklyReadingTimer: () => null }));
 vi.mock('./PointGuidance', () => ({ PointGuidance: () => null }));
 vi.mock('../home/posterPreview', () => ({ posterPreview: vi.fn().mockResolvedValue('data:image/png;base64,Y292ZXI='), peekPosterPreview: vi.fn() }));
 vi.mock('./StudioWeekCompletion', () => ({ StudioWeekCompletion: () => null }));
@@ -30,8 +32,27 @@ const plan: WeeklyLearningDetail = { id: '42', modules: [{ id: 'M1', title: 'Ass
 function state() { return { identity: { kind: 'commercial', id: '42' }, weekly: { real: plan, loading: false, loadError: null, refresh: vi.fn() }, points: { data: { weeks: { W2: { moduleId: 'M1', points: [{ id: 'P1', title: 'First Point', componentIds: ['R1','Q1'] }] } } }, loading: false, error: '', refresh: vi.fn() }, moduleId: 'M1', weekId: 'slot:M1:2', scrollPositions: { current: {} }, pageTimes: { current: new Map<string, number>() } }; }
 function Location() { const l = useLocation(); return <output data-testid="location">{l.pathname}{l.search}</output>; }
 function view(path = '/studio/week/M1/slot%3AM1%3A2') { return render(<MemoryRouter initialEntries={[path]}><Location /><Routes><Route path="/studio/week/:moduleId/:weekId" element={<StudioWeeklyPage />} /><Route path="/studio/week/:moduleId/:weekId/point/:pointId" element={<StudioWeeklyPage />} /><Route path="/studio/week/:moduleId/:weekId/activity/:activityId" element={<StudioWeeklyPage />} /><Route path="/studio/week/:moduleId/:weekId/point/:pointId/activity/:activityId" element={<StudioWeeklyPage />} /></Routes></MemoryRouter>); }
-beforeEach(() => { localStorage.clear(); mocks.state = state(); vi.clearAllMocks(); mocks.details.mockResolvedValue({ components: [] }); vi.stubGlobal('scrollTo', vi.fn()); });
+beforeEach(() => { localStorage.clear(); account.role = 'staff'; account.learnerType = 'commercial'; mocks.state = state(); vi.clearAllMocks(); mocks.details.mockResolvedValue({ components: [] }); vi.stubGlobal('scrollTo', vi.fn()); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+it.each(['commercial', 'apprenticeship'])('keeps the monthly shortcuts at the page end even without a certificate (%s)', kind => {
+  account.role = 'learner'; account.learnerType = kind;
+  mocks.state = { ...state(), identity: { kind, id: '42' } };
+  const page = view();
+  const submission = screen.getByRole('link', { name: 'Monthly Submission' });
+  expect(submission).toHaveAttribute('href', '/studio/assignments');
+  expect(submission.closest('.studio-week-content')).toBeNull();
+  expect(page.container.querySelector('main')?.lastElementChild).toContainElement(submission);
+  expect(screen.getByRole('button', { name: 'Book MCM' })).toBeVisible();
+  fireEvent.click(within(page.container.querySelector('[data-component-id="R1"]')!).getByRole('button', { name: 'Read' }));
+  expect(screen.queryByRole('button', { name: 'Book MCM' })).toBeNull();
+});
+
+it('keeps monthly actions out of staff preview', () => {
+  view();
+  expect(screen.queryByRole('link', { name: 'Monthly Submission' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Book MCM' })).toBeNull();
+});
 
 it('shows the assigned-week loader while pending and a retry action for an actual failure', () => {
   const current = state();
@@ -96,6 +117,41 @@ it.each(['commercial', 'apprenticeship'])('shows Reading Week cover without hidi
   fireEvent.click(screen.getByRole('button', { name: 'View poster' }));
   expect(within(screen.getByRole('dialog')).getByRole('link', { name: 'Open original poster' })).toHaveAttribute('href', cover.url);
   expect(JSON.stringify(assigned)).toBe(before);
+});
+
+it.each([
+  ['commercial', 'Week 00'], ['apprenticeship', 'Week 00'],
+  ['commercial', 'London Master Class'], ['apprenticeship', 'London Master Class'],
+])('shows an assigned Risk cover without replacing its learning activity (%s, %s)', async (kind, title) => {
+  const current = state();
+  const moduleId = 'MOD-20260916132543446957B40D238B7516';
+  const cover = { title, url: '/curriculum_api/curriculum/uploads/risk-cover.pdf', version: null };
+  const assigned: WeeklyLearningDetail = { ...plan,
+    weeks: [{ ...plan.weeks[0], moduleId, title }],
+    selectedWeek: { ...plan.selectedWeek!, activities: [
+      { ...activity, id: 'U1', title: 'Existing learning material', contentAvailable: false, ...{ studio: { weeklyCover: cover } } },
+    ] } };
+  const before = JSON.stringify(assigned);
+  mocks.state = { ...current, moduleId, identity: { kind, id: '42' },
+    weekly: { ...current.weekly, real: assigned }, points: { ...current.points, data: null } };
+  const page = view(`/studio/week/${moduleId}/slot%3AM1%3A2`);
+  expect(await screen.findByRole('img', { name: title })).toBeVisible();
+  expect(within(page.container.querySelector('figure')!).getByText(title)).toBeVisible();
+  expect(screen.getByText('Existing learning material')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Unavailable' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'View poster' }));
+  expect(within(screen.getByRole('dialog')).getByRole('link', { name: 'Open original poster' })).toHaveAttribute('href', cover.url);
+  expect(JSON.stringify(assigned)).toBe(before);
+});
+
+it('does not enable decorative covers for unrelated ordinary weeks', () => {
+  const current = state();
+  mocks.state = { ...current, weekly: { ...current.weekly, real: { ...plan,
+    selectedWeek: { ...plan.selectedWeek!, activities: [{ ...activity, ...{ studio: { weeklyCover: {
+      title: 'Unrelated cover', url: '/curriculum_api/curriculum/uploads/other.pdf', version: null,
+    } } } }] } } }, points: { ...current.points, data: null } };
+  view();
+  expect(screen.queryByRole('button', { name: 'View poster' })).toBeNull();
 });
 
 it.each(['commercial', 'apprenticeship'])('filters the whole week without changing progress or assigned data (%s)', kind => {

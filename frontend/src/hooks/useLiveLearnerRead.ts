@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LearnerKind } from '@/api/learnerDetail';
-import { subscribeLearnerReadInvalidation } from '@/api/learnerRead';
+import { subscribeLearnerReadInvalidation, subscribeLearnerCalendarInvalidation } from '@/api/learnerRead';
 
 type Reader<T> = (kind: LearnerKind, id: string, signal?: AbortSignal, fresh?: boolean) => Promise<T>;
 type Peek<T> = (kind: LearnerKind, id: string) => T | undefined;
@@ -21,6 +21,7 @@ export function useLiveLearnerRead<T>(
   read: Reader<T>,
   peek: Peek<T>,
   active = true,
+  invalidation: 'learner' | 'calendar' = 'learner',
 ): LiveLearnerReadResult<T> {
   const key = `${kind}:${id}`;
   const [revision, setRevision] = useState(0);
@@ -69,10 +70,14 @@ export function useLiveLearnerRead<T>(
         }
       });
     };
-    const unsubscribe = subscribeLearnerReadInvalidation(() => {
+    const onInvalidate = () => {
       // A pre-save request may finish last. Replace its caller and ignore it.
       load(true, true);
-    });
+    };
+    const unsubscribe = invalidation === 'calendar'
+      ? subscribeLearnerCalendarInvalidation(scope => {
+        if (!scope || (scope.kind === kind && scope.id === id)) onInvalidate();
+      }) : subscribeLearnerReadInvalidation(onInvalidate);
     const fresh = consumedRevision.current.key === key && consumedRevision.current.revision !== revision;
     consumedRevision.current = { key, revision };
     load(fresh);
@@ -83,7 +88,7 @@ export function useLiveLearnerRead<T>(
       controller?.abort();
       unsubscribe();
     };
-  }, [key, kind, id, enabled, active, read, peek, revision]);
+  }, [key, kind, id, enabled, active, read, peek, revision, invalidation]);
 
   const current = enabled && state?.key === key ? state : null;
   const data = enabled && kind && id

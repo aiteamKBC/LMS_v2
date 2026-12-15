@@ -232,7 +232,13 @@ def coach_available_slots(request, kind, pk):
             )
     else:
         profile = learner_profile_for_source(learner, pk, active_only=True, heal=False)
-        owner_email = (getattr(learner, 'coach_email', getattr(profile, 'coach_email', '')) or '').strip()
+        from coach_api.review_sources import source_for_learner
+        # Match native programme-cycle booking and calendar generation. A stale
+        # enrolment contact must not offer slots from another coach's calendar.
+        native_review = (request.GET.get('purpose') == 'review'
+                         and source_for_learner(learner, profile).kind == 'curriculum')
+        booking_owner = profile if native_review else learner
+        owner_email = (getattr(booking_owner, 'coach_email', getattr(profile, 'coach_email', '')) or '').strip()
         if not profile or not owner_email:
             return JsonResponse({'error': 'No coach has been assigned to you yet.'}, status=400)
     try:

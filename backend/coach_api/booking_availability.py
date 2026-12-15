@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
 
+from config.performance import stage as performance_stage
 from django.db import connections
 
 from .models import CoachCalendarEvent
@@ -16,6 +17,7 @@ class CoachAvailabilityUnavailable(Exception):
     pass
 
 
+@performance_stage('coach_lock')
 def lock_coach_calendar(owner_email):
     """All individual booking writers take this after the learner lock.
 
@@ -51,6 +53,7 @@ def ensure_coach_calendar_available(owner_email, day, start, duration, *, exclud
             raise LearnerCalendarConflict(BUSY_MESSAGE)
 
 
+@performance_stage('booking_availability')
 def ensure_coach_review_slot_available(owner_email, day, start, duration, *, record=None):
     """Recheck the exact Review slot against Outlook hours/free-busy and LMS bookings.
 

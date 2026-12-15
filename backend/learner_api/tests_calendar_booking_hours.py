@@ -86,6 +86,7 @@ class LearnerSlotHoursTests(SimpleTestCase):
 
     def test_availability_endpoint_applies_support_rule_to_both_learner_kinds(self):
         model = MagicMock()
+        model.all_learners.filter.return_value.defer.return_value = model.all_learners.filter.return_value
         model.all_learners.filter.return_value.first.return_value = SimpleNamespace(coach_email=self.owner)
         for kind in ("commercial", "apprenticeship"):
             for session_type, first_time in (("student-support", "09:00"), ("other", "08:00")):
@@ -107,6 +108,7 @@ class LearnerBookingHoursTests(SimpleTestCase):
                     learner = SimpleNamespace(id=7, username="Example Learner", email="learner@example.invalid",
                                               coach_email="coach@example.invalid", coach_name="Example Coach")
                     model = MagicMock()
+                    model.all_learners.filter.return_value.defer.return_value = model.all_learners.filter.return_value
                     model.all_learners.filter.return_value.first.return_value = learner
                     stack.enter_context(patch.dict(calendar.SOURCE_MODELS, {kind: model}))
                     stack.enter_context(patch.object(calendar, "_calendar_profile", return_value=learner))

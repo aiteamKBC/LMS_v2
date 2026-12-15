@@ -1,0 +1,12 @@
+/* Fixed geometry and stacking stay local; theme and controls use Studio utilities. */
+.studio-ai-root.studio-lovable { min-height: 0; }
+.studio-ai-launcher { position: fixed; right: 1.25rem; bottom: calc(5rem + env(safe-area-inset-bottom)); z-index: 135; }
+.studio-ai-launcher[hidden] { display: none; }
+.studio-ai-panel { position: fixed; z-index: 140; right: 1rem; bottom: calc(1rem + env(safe-area-inset-bottom)); width: min(27rem, calc(100vw - 2rem)); height: min(46rem, calc(100dvh - 2rem)); }
+.studio-ai-root button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.studio-ai-log { overscroll-behavior: contain; overflow-wrap: anywhere; }
+@media (max-width: 639px) {
+  .studio-ai-panel { right: .5rem; bottom: calc(.5rem + env(safe-area-inset-bottom)); width: calc(100vw - 1rem); height: calc(100dvh - 1rem - env(safe-area-inset-bottom)); }
+  .studio-ai-panel textarea { font-size: 16px; }
+}
+.studio-ai-target { outline: 3px solid var(--studio-accent-ink, #22644c) !important; outline-offset: 5px; }

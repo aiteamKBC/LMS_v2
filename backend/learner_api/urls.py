@@ -57,7 +57,10 @@ from . import user_archive
 from curriculum_api import session_results
 from .session_recovery import link_catchup
 
+from .studio_ai.views import chat as studio_ai_chat
+
 urlpatterns = [
+    path('studio/<str:kind>/<int:pk>/ai/', studio_ai_chat, name='studio-ai-chat'),
     path('web-points/<str:kind>/<int:pk>/', web_points, name='learner-web-points'),
     path('reading/ocr/csrf/', reading_ocr.reading_ocr_csrf),
     path('reading/ocr/', reading_ocr.reading_ocr),

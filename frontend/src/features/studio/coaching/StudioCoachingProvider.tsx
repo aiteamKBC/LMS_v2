@@ -44,8 +44,8 @@ function AccountCoaching({ identity, preview, children }: { identity: StudioLear
   // Once a Studio page needs these shared sources, keep their subscriptions
   // alive until the account/learner changes or the shell is left.
   useEffect(() => { if (active) requestLoad(); }, [active, requestLoad]);
-  const calendar = useLiveLearnerRead(identity.kind, identity.id, true, readCalendar, noSnapshot, active);
-  const reviews = useLiveLearnerRead(identity.kind, identity.id, true, readReviews, noSnapshot, active);
+  const calendar = useLiveLearnerRead(identity.kind, identity.id, true, readCalendar, noSnapshot, active, 'calendar');
+  const reviews = useLiveLearnerRead(identity.kind, identity.id, true, readReviews, noSnapshot, active, 'calendar');
   const combined = combineMeetingSources(calendar.error ? null : calendar.data, reviews.error ? null : reviews.data);
   const now = useLectureClock(noLectures);
   const meetings = studioMeetings(combined, now);
@@ -69,7 +69,8 @@ function AccountCoaching({ identity, preview, children }: { identity: StudioLear
       <MeetingBookingDialog session={selected.session} title={selected.session.title} learner={identity} rules={combined?.bookingCalendar ?? null}
         coachName={combined?.currentCoach?.name || selected.session.coachName} calendarHref={`${basePath}/calendar?connect=calendar`}
         onClose={() => setSelection(null)} onBooked={response => {
-          setSelection(null); refresh();
+          // The confirmed mutation already invalidates these calendar reads.
+          setSelection(null);
           setNotice(response.warning || 'Your booking has been updated.');
         }} />
     </Suspense>}
