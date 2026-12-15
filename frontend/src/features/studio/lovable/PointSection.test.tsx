@@ -80,15 +80,44 @@ it('preserves the default for other assigned sections using the shared component
   expect(screen.getByRole('button', { name: 'Collapse Decision-focused reviews' })).toHaveAttribute('aria-expanded', 'true');
 });
 
-it('retains the assigned sequence across presentation, reading, quiz, audio and video formats', () => {
+it('groups Point categories in first-seen order with quizzes after materials and stable order within each category', () => {
   const p = point(['not-started']);
   const types = ['powerpoint', 'reading', 'quiz', 'podcast', 'video', 'powerpoint', 'reading'];
   p.activities = types.map((type, index) => referenceActivity({ ...p.activities[0].canonical, id: `C${index}`, title: `Material ${index}`, type }));
   const page = render(<PointSection point={p} handlers={handlers} />);
-  expect([...page.container.querySelectorAll('[data-component-id]')].map(node => node.getAttribute('data-component-id'))).toEqual(types.map((_, index) => `C${index}`));
+  expect([...page.container.querySelectorAll('[data-component-id]')].map(node => node.getAttribute('data-component-id'))).toEqual(['C0', 'C5', 'C1', 'C6', 'C3', 'C4', 'C2']);
+  expect(screen.getAllByRole('heading', { level: 3 }).map(node => node.textContent)).toEqual(['PowerPoint presentations2', 'Readings2', 'Audio1', 'Videos1', 'Quizzes1']);
   expect(screen.getAllByText('PowerPoint presentation')).toHaveLength(2);
   fireEvent.click(screen.getAllByRole('button', { name: 'View slides' })[0]);
   expect(handlers.onOther).toHaveBeenCalledWith(p.activities[0]);
+});
+
+it('keeps a late Topic Explainer in the same Videos section without changing canonical values or filtered progress', () => {
+  const p = point(['completed']);
+  const rows = [
+    ['narrated-video', 'Narrated PowerPoint Video', 'video'],
+    ['pram', 'PRAM Reading', 'reading'],
+    ['book', 'KBC Book Reading', 'reading'],
+    ['quiz', 'Quiz', 'quiz'],
+    ['explainer', 'Topic Explainer Video', 'video'],
+  ]; // Stored display orders: 14, 15, 16, 19, 20. No database changes.
+  p.activities = rows.map(([id, title, type], index) => referenceActivity({ ...p.activities[0].canonical,
+    id, title, type, pointNumber: 1, status: index === 0 ? 'completed' : 'not-started', expectedHours: .5, actualHours: index === 0 ? .5 : 0 }));
+  const before = JSON.stringify(p);
+  const page = render(<PointSection point={p} handlers={handlers} />);
+  const ids = () => [...page.container.querySelectorAll('[data-component-id]')].map(node => node.getAttribute('data-component-id'));
+  expect(ids()).toEqual(['narrated-video', 'explainer', 'pram', 'book', 'quiz']);
+  expect(screen.getAllByRole('heading', { level: 3 }).map(node => node.textContent)).toEqual(['Videos2', 'Readings2', 'Quizzes1']);
+  fireEvent.click(screen.getByRole('button', { name: 'Watch Topic Explainer Video' }));
+  expect(handlers.onVideo).toHaveBeenCalledWith(p.activities[4]);
+  fireEvent.click(screen.getAllByRole('button', { name: /^Read$/ })[1]);
+  expect(handlers.onReading).toHaveBeenCalledWith(p.activities[2], p.id);
+  page.rerender(<PointSection point={p} handlers={handlers} visibleActivityIds={new Set(['explainer', 'quiz'])} />);
+  expect(ids()).toEqual(['explainer', 'quiz']);
+  expect(screen.queryByRole('heading', { name: /^Readings/ })).toBeNull();
+  expect(screen.getByText('1/5')).toBeVisible();
+  expect(screen.getByText('20%')).toBeVisible();
+  expect(JSON.stringify(p)).toBe(before);
 });
 
 it('keeps unmatched narration reachable without creating a standalone audio card or hiding it', () => {

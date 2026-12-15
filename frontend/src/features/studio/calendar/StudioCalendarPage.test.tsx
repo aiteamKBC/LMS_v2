@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Suspense } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { matchRoutes, MemoryRouter, Route, Routes, type RouteObject } from 'react-router-dom';
+import { Link, matchRoutes, MemoryRouter, Route, Routes, useLocation, type RouteObject } from 'react-router-dom';
 import routes from '@/router/config';
 import { rememberSignedInLearner } from '@/hooks/useMyLearner';
 import { fetchLearnerCalendarEvents, bookLearnerCalendarSession } from '@/api/learnerCalendar';
@@ -35,14 +35,21 @@ vi.mock('@/api/reviewHistory', () => ({ fetchReviewHistory: vi.fn(async () => ({
 vi.mock('@/api/reviewSessions', () => ({ fetchLearnerReviewSessions: vi.fn() }));
 vi.mock('@/api/meetingAttendance', () => ({ fetchMeetingAttendance: vi.fn(async () => ({ sessions: [] })) }));
 
-function view(path = '/studio/calendar?date=2026-09-23') {
+function WeekDestination({ calendarPath }: { calendarPath: string }) {
+  const { pathname } = useLocation();
+  return <><h1>Week destination</h1><p role="status">{pathname}</p><Link to={calendarPath}>Open calendar</Link></>;
+}
+
+function view(path = '/studio/calendar?date=2026-09-23', initialPath = path) {
   window.history.replaceState({}, '', path);
   const matches = matchRoutes<RouteObject>(routes, path);
   const parent = matches?.at(-2)?.route;
   const calendar = matches?.at(-1)?.route;
   expect(calendar?.path).toBe('calendar');
-  return render(<MemoryRouter initialEntries={[path]}><Suspense fallback={<p>Loading route</p>}><Routes>
+  return render(<MemoryRouter initialEntries={[initialPath]}><Suspense fallback={<p>Loading route</p>}><Routes>
     <Route path={parent?.path} element={parent?.element}>
+      <Route index element={<WeekDestination calendarPath={path} />} />
+      <Route path="week/:moduleId/:weekId" element={<WeekDestination calendarPath={path} />} />
       <Route path="calendar" element={calendar?.element} />
     </Route>
   </Routes></Suspense></MemoryRouter>);
@@ -79,6 +86,38 @@ afterEach(() => {
 });
 
 describe('Studio calendar parity with Tab View', () => {
+  it.each(['/studio', '/studio/commercial/456', '/studio/apprenticeship/456'])(
+    'returns to the current week after opening %s/calendar directly', async base => {
+      if (base !== '/studio') {
+        session.account.role = 'staff';
+        session.account.subjectId = null;
+        rememberSignedInLearner('staff', undefined, undefined, 'staff-42');
+      }
+      view(`${base}/calendar?date=2026-09-23`);
+      fireEvent.click(await screen.findByRole('button', { name: 'Back to Week' }));
+      expect(await screen.findByRole('heading', { name: 'Week destination' })).toBeVisible();
+      expect(screen.getByRole('status')).toHaveTextContent(base);
+      expect(bookLearnerCalendarSession).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['/studio', '/studio/commercial/456', '/studio/apprenticeship/456'])(
+    'returns to the last selected week within %s', async base => {
+      if (base !== '/studio') {
+        session.account.role = 'staff';
+        session.account.subjectId = null;
+        rememberSignedInLearner('staff', undefined, undefined, 'staff-42');
+      }
+      const weekPath = `${base}/week/Module%20One/slot%3AModule%20One%3A2`;
+      view(`${base}/calendar?date=2026-09-23`, weekPath);
+      fireEvent.click(await screen.findByRole('link', { name: 'Open calendar' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Back to Week' }));
+      expect(await screen.findByRole('heading', { name: 'Week destination' })).toBeVisible();
+      expect(screen.getByRole('status')).toHaveTextContent(weekPath);
+      expect(bookLearnerCalendarSession).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(['mcr', 'progress-review'])('uses the shared Studio action for an ended %s occurrence', async source => {
     const original = vi.mocked(fetchLearnerCalendarEvents).getMockImplementation()!;
     vi.mocked(fetchLearnerCalendarEvents).mockImplementation(async (...args) => {
