@@ -94,7 +94,9 @@ _EVIDENCE_DRAFTING = re.compile(r'^/learner_api/evidence/[^/]+/\d+/(?:upload/|[0
 
 def requires_started_programme(path, method='GET'):
     if path.startswith(('/learner_api/time-tracking/', '/learner_api/quizzes/',
-                        '/learner_api/videos/', '/learner_api/components/')):
+                        '/learner_api/videos/', '/learner_api/components/',
+                        # spoken quiz answers: open when the quiz is
+                        '/learner_api/voice/')):
         return True
     if re.match(r'^/learner_api/student-activity/[^/]+/\d+/\d+/\d+/', path):
         return True
