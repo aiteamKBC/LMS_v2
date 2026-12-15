@@ -7,6 +7,7 @@ from . import presentation_design
 from . import personal_learning
 from . import learner_import
 from . import monthly_reflection_ai
+from . import voice_answer
 from .assignment_ai_check import assignment_ai_check
 from . import ksb_generation
 from django.urls import include, path
@@ -344,6 +345,8 @@ urlpatterns = [
     path("components/<str:component_id>/complete/", components.submit_component_progress, name="component-complete"),
     # British-English voice reflection transcription, moderation and learning-scope check
     path("reflection/transcribe/", reflection_ai.transcribe_reflection, name="reflection-transcribe"),
+    # The learner app's hands-free quiz: a short spoken answer as text (one transcription call)
+    path("voice/answer/", voice_answer.transcribe_voice_answer, name="voice-answer"),
     path("reflection/proofread/", reflection_ai.proofread_reflection, name="reflection-proofread"),
     path("reflection/ksb-explanations/", ksb_generation.generate_ksb_explanations, name="ksb-explanations"),
     path("reflection/monthly-reflections/", monthly_reflection_ai.generate_monthly_reflections, name="monthly-reflections"),
