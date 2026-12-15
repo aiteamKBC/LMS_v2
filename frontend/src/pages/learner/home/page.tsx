@@ -23,6 +23,7 @@ import { useLectureProgress } from '@/hooks/useLectureProgress';
 import { ShieldAction, ShieldCrest } from './ShieldArtwork';
 import { ContinueLearning } from './ContinueLearning';
 import { StudentHomeHeader } from './StudentHomeHeader';
+import { freeCourseProgress } from './freeCourseHours';
 import styles from './studentHome.module.css';
 
 function LearningShield({ link, children }: { link: (href: string) => string; children: ReactNode }) {
@@ -111,6 +112,7 @@ function LearnerHome({ kind, id, preview = false }: { kind?: LearnerKind; id?: s
   const loadFeedbackCount = feedbackEnabled && ready && (preview || kind === 'commercial' || (!onboarding && !fresh));
   const schedule = useLiveLearnerRead(kind, id, loadCards, upcomingSchedule.read, upcomingSchedule.peek);
   const week = useLiveLearnerRead(kind, id, loadCards, homeSummary.read, homeSummary.peek);
+  const freeProgress = useLiveLearnerRead(kind, id, loadCards, freeCourseProgress.read, freeCourseProgress.peek);
   const lectureRead = useLectureProgress(kind, id, loadCards);
   const [feedbackPendingCount, setFeedbackPendingCount] = useState(0);
   useEffect(() => {
@@ -156,7 +158,7 @@ function LearnerHome({ kind, id, preview = false }: { kind?: LearnerKind; id?: s
       <LearningShield link={link}>
         <ContinueLearning kind={kind} learnerId={id} enabled={loadCards} linkIdentity={preview}/>
       </LearningShield>
-      <ProgressCard data={week.data?.homeProgress} loading={week.loading} error={week.error} refresh={week.refresh} dashboardHref={dashboardHref} link={link} lectureRead={lectureRead}/>
+      <ProgressCard data={week.data?.homeProgress} loading={week.loading} error={week.error} refresh={week.refresh} dashboardHref={dashboardHref} link={link} lectureRead={lectureRead} freeProgress={freeProgress}/>
       <div className={styles.kent} aria-hidden="true"><span>Kent</span><p>Always a step ahead</p></div>
       <div className={styles.sideActions}>
         <a className={styles.safeguarding} href={import.meta.env.VITE_SAFEGUARDING_URL || (import.meta.env.DEV ? 'http://127.0.0.1:5173/' : 'https://safeguarding.kentbusinesscollege.net/')}>

@@ -13,7 +13,12 @@ START, END = date(2026, 9, 3), date(2026, 9, 13)
 
 
 class HomeLiveHoursTests(SimpleTestCase):
-    def test_home_does_not_add_live_credit_outside_canonical_metrics(self):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch('learner_api.home_free_courses.actual_hours', return_value=0))
+        self.enterContext(patch('learner_api.home_free_courses.connections', {'enrolment': MagicMock()}))
+
+    def test_home_does_not_repeat_already_credited_manual_attendance(self):
         credit = {'componentId': 'LIVE-1', 'moduleId': 'M1', 'hours': 2.5,
                   'timeTrackingSource': 'manual_attendance'}
         records = [{'component_ref': 'LIVE-1', 'accepted': True, 'actual_seconds': 9000}]
@@ -44,12 +49,15 @@ class HomeLiveHoursTests(SimpleTestCase):
              patch('learner_api.home_progress.canonical_learning.entries_for', return_value=list(records)) as entries, \
              patch('learner_api.training_plan_dashboard.plan_planned_hours', return_value=175):
             result = read_home_progress(source, 'commercial', [], [], [], [('M1', 'Synthetic')], END,
-                                       canonical_metrics=metrics)
+                                       canonical_metrics=metrics, canonical_records=records)
         register.assert_called_once()
         self.assertEqual(catalogue.call_args.args[0], source)
         self.assertEqual(catalogue.call_args.args[1].enrolment_id, source.pk)
         self.assertEqual(catalogue.call_args.args[1].pk, 70)
-        read.assert_not_called()
+        if unavailable or actual is None:
+            read.assert_not_called()
+        else:
+            read.assert_called_once_with(source, module_ids=['M1'], register=lectures)
         self.assertEqual(metrics['otjh']['actual'], actual)
         return result, entries
 
@@ -60,20 +68,34 @@ class HomeLiveHoursTests(SimpleTestCase):
         self.assertEqual(result['otjh']['submitted'], 0)
         entries.assert_not_called()
 
-    def test_existing_canonical_hours_are_preserved(self):
+    def test_only_the_uncredited_balance_is_added(self):
         records = [{'component_ref': 'LIVE-1', 'accepted': True, 'actual_seconds': 1800},
                    {'component_ref': 'LIVE-2', 'accepted': True, 'actual_seconds': 7200},
                    {'component_ref': 'READING', 'accepted': True, 'actual_seconds': 10800}]
         first, _ = self.read(actual=5.5, records=records)
         second, _ = self.read(actual=5.5, records=records)
-        self.assertEqual(first['otjh']['actual'], 5.5)
+        self.assertEqual(first['otjh']['actual'], 7)
+        self.assertEqual(first['otjh']['percent'], 4)
         self.assertEqual(first, second)
 
     def test_staff_zero_override_is_not_replaced_by_home(self):
         records = [{'component_ref': 'LIVE-1', 'accepted': True, 'actual_seconds': 0,
                     'actual_basis': 'staff:module-progress'}]
-        result, _ = self.read(records=records)
+        result, _ = self.read(records=records, credits=[
+            {'componentId': 'LIVE-1', 'moduleId': 'M1', 'hours': 2}])
         self.assertEqual(result['otjh']['actual'], 0)
+
+    def test_another_link_to_the_same_projected_occurrence_cannot_add_time(self):
+        credit = {'componentId': 'LIVE-2', 'moduleId': 'M1', 'hours': 2.5, 'occurrenceId': 'A'}
+        record = {'component_ref': 'LIVE-1', 'module_ref': 'M1', 'attendance_occurrence_id': 'A',
+                  'accepted': True, 'actual_seconds': 9000}
+        result, _ = self.read(actual=2.5, records=[record], credits=[credit, credit])
+        self.assertEqual(result['otjh']['actual'], 2.5)
+
+    def test_duplicate_credit_only_fills_one_gap(self):
+        credit = {'componentId': 'LIVE-1', 'moduleId': 'M1', 'hours': 2.5}
+        result, _ = self.read(actual=5, records=[], credits=[credit, credit])
+        self.assertEqual(result['otjh']['actual'], 7.5)
 
     def test_missing_metrics_or_attendance_does_not_fabricate_hours(self):
         result, entries = self.read(actual=None)
@@ -101,6 +123,11 @@ class HomeLiveHoursTests(SimpleTestCase):
 
 
 class HomeProgressTests(SimpleTestCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch('learner_api.home_free_courses.actual_hours', return_value=0))
+        self.enterContext(patch('learner_api.home_free_courses.connections', {'enrolment': MagicMock()}))
+
     def summary(self, current=(), historical=(), progress=(), submissions=(), assigned=(),
                 start=START, lectures=(), links=None, historical_hours=0):
         return summarise_home(merged_activities(list(historical), list(current), list(progress), set(), links or {}),
@@ -298,6 +325,7 @@ class HomeProgressTests(SimpleTestCase):
         self.assertEqual(result['modules'], {'completed': 1, 'total': 3})
 
     def test_repository_filters_submission_identity_and_tolerates_attendance_failure(self):
+        self.enterContext(patch('learner_api.monthly_actuals.monthly_snapshot', return_value=None))
         connection = MagicMock()
         cursor = connection.cursor.return_value.__enter__.return_value
         source = SimpleNamespace(pk=499, aptem_id=None, _canonical_profile={'id': 499})
@@ -318,6 +346,7 @@ class HomeProgressTests(SimpleTestCase):
         self.assertEqual(result['otjh']['planned'], 0)
 
     def test_home_actual_uses_the_canonical_ssot_total_when_available(self):
+        self.enterContext(patch('learner_api.monthly_actuals.monthly_snapshot', return_value=None))
         connection = MagicMock()
         source = SimpleNamespace(pk=499, aptem_id=None, _canonical_profile={'id': 499})
         canonical = {'otjh': {'actual': 12.5}}

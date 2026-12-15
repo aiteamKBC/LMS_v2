@@ -324,3 +324,6 @@ $RECYCLE.BIN/
 
 # performance diagnostics — local only
 /backend/perf/
+
+# Local QA checkpoints and temporary PostgreSQL clusters
+/backend/.qa-tmp/

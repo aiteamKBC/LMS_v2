@@ -34,7 +34,7 @@ export type OverviewWeek = {
 export type HomeProgressCount = { completed: number; total: number };
 export type HomeProgress = {
   period: { start: string | null; end: string };
-  otjh: { actual: number | null; submitted: number | null; planned: number | null; percent: number | null; includesHistorical?: boolean; missingPlannedActivities: number };
+  otjh: { actual: number | null; submitted: number | null; planned: number | null; percent: number | null; includesHistorical?: boolean; missingPlannedActivities: number; freeCourseActual?: number | null };
   activities: HomeProgressCount | null; assignments: HomeProgressCount | null;
   lectures: HomeProgressCount | null; modules: HomeProgressCount;
   undatedActivities: number;
