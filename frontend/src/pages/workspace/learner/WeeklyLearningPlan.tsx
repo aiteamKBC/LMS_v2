@@ -28,6 +28,8 @@ import {
 } from './weeklyPlanHelpers';
 import planLayout from '@/pages/learner/training-plan-timeline/TrainingPlanDetails.module.css';
 import { canonicalActivityRows, canonicalWeekRow } from './weeklyPlanPresentation';
+import { STUDIO_PREVIEW_ENABLED } from '@/features/learner-studio/studioModel';
+import { studioHref } from '@/features/learner-studio/studioContext';
 
 type SessionRow = Extract<CurriculumRow, { kind: 'session' }>;
 type ReadingWeekRow = Extract<CurriculumRow, { kind: 'reading-week' }>;
@@ -280,6 +282,7 @@ function WeeklyLearningPlanView({ kind, learnerId, canOpenActivities = true, act
                 : null}
             {<div hidden={!weekRead.data || !!weekRead.error}>
               <ActivitiesTableModern components={components} completedIds={completedIds} kind={kind} learnerId={learnerId}
+                comfortableReading={STUDIO_PREVIEW_ENABLED}
                 reflectionKsbs={Object.fromEntries(canonicalDetail?.activities.map(activity => [activity.id, activity.reflectionKsbs ?? []]) ?? [])}
                 recordedKsbs={Object.fromEntries(canonicalDetail?.activities.map(activity => [activity.id, activity.recordedKsbCodes ?? []]) ?? [])}
                 week={selectedWeek.weekTitle} canOpenActivities={canOpenActivities} actualHours={actualHours} />
@@ -500,9 +503,10 @@ export function ActivityKsbs({ mapped, reflections = [], recorded = [] }: {
   </div>;
 }
 
-export const ActivitiesTableModern = memo(function ActivitiesTableModern({ components, completedIds, kind, learnerId, week, canOpenActivities, summaries, actualHours, reflectionKsbs, recordedKsbs }: {
+export const ActivitiesTableModern = memo(function ActivitiesTableModern({ components, completedIds, kind, learnerId, week, canOpenActivities, summaries, actualHours, reflectionKsbs, recordedKsbs, comfortableReading = false }: {
   components: JourneyComponent[]; completedIds: Set<string>; kind: LearnerKind; learnerId: string; week?: string;
   canOpenActivities: boolean;
+  comfortableReading?: boolean;
   actualHours?: Record<string, number | null>;
   reflectionKsbs?: Record<string, ReflectionKsbSelection[]>;
   recordedKsbs?: Record<string, string[]>;
@@ -619,7 +623,7 @@ export const ActivitiesTableModern = memo(function ActivitiesTableModern({ compo
                 ? <LiveSessionLearningStatus learning={component.liveSessionLearning} />
                 : <StatusBadge tone={STATUS_TONE[status]} label={STATUS_LABEL[status]} size="sm" showIcon={status === 'completed'} className="whitespace-nowrap text-[10px]" />}</td>
               {canOpenActivities && <td className="px-2 py-2 text-center align-middle">
-                {href ? <Link to={href} className={cn(
+                {href ? <Link to={comfortableReading ? studioHref(href) : href} className={cn(
                   'inline-flex min-h-7 min-w-[64px] items-center justify-center whitespace-nowrap rounded-lg px-1.5 text-[10px] font-bold leading-none transition',
                   status === 'in-progress' ? 'bg-primary-600 text-white shadow-sm hover:bg-primary-700' : 'border border-primary-200 bg-background-50 text-primary-700 hover:border-primary-300 hover:bg-primary-50',
                 )}>{activityActionLabel(status)}</Link> : <span className="inline-block whitespace-nowrap text-[10px] text-foreground-400">Not available</span>}

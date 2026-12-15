@@ -7,6 +7,7 @@ import { lazyRoute } from "./lazyRoute";
 import { LearnerDashboardRedirect } from "./LearnerDashboardRedirect";
 import { LearnerFeedbackFormRoute } from "./LearnerFeedbackFormRoute";
 import { studentWorkspaceRoutes } from "./studentWorkspaceRoutes";
+import { STUDIO_PREVIEW_ENABLED } from "@/features/learner-studio/studioModel";
 
 // Route components are code-split: each page becomes its own chunk, fetched on
 // first navigation instead of shipping in the entry bundle. router/index.ts
@@ -1961,6 +1962,7 @@ const routes: RouteObject[] = [
  * with no session at all.
  */
 const PUBLIC_PATHS = new Set([
+  ...(STUDIO_PREVIEW_ENABLED ? ["/learner/studio-preview/*"] : []),
   "/coach-booking/:slug",
   "/lms-introduction",
   "/unsubscribe/monthly-learner-resources",

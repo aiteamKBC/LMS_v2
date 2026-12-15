@@ -23,6 +23,10 @@ export interface ReadingPreferences {
   lineHeight: number;
   letterSpacing: number;
   ruler: boolean;
+  focusParagraph?: boolean;
+  textColour?: 'ink' | 'navy' | 'teal';
+  speechRate?: number;
+  voiceURI?: string;
 }
 export const DEFAULT_READING_PREFERENCES: ReadingPreferences = {
   colourMode: 'paper', font: 'default', highlightColour: 'yellow', fontSize: 16, lineHeight: 1.7, letterSpacing: 0, ruler: false,
@@ -50,6 +54,8 @@ export function readingSurfaceStyle(preferences: ReadingPreferences): CSSPropert
   };
   return {
     ...colours[preferences.colourMode],
+    ...(preferences.colourMode !== 'dark' && preferences.colourMode !== 'monochrome' && preferences.textColour
+      ? { color: { ink: '#1f2937', navy: '#183b54', teal: '#18594f' }[preferences.textColour] } : {}),
     fontFamily: preferences.font === 'dyslexia' ? '"OpenDyslexic", "Comic Sans MS", "Trebuchet MS", sans-serif'
       : preferences.font === 'sans' ? 'Arial, Helvetica, sans-serif' : 'inherit',
     fontSize: `${preferences.fontSize}px`, lineHeight: preferences.lineHeight,
@@ -68,6 +74,7 @@ export const ReadingToolsContext = createContext<{
   register: (id: string, actions: ReadingAnnotations | null) => void;
   onDirty: () => void;
   highlightColour: ReadingHighlightColour;
+  onNarrationStart?: () => void;
 } | null>(null);
 
 /** Mark individual text nodes, preserving paragraphs, links and table structure. */

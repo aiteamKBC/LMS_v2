@@ -955,7 +955,8 @@ def read_module(source, kind, owner, subject_id):
 @local_catalogue_trace
 @learner_self_or_staff(kwarg='pk')
 @learner_journal_view
-@cached_learner_read('my-learning')
+# Retire cached catalogues that predate the saved endDate projection.
+@cached_learner_read('my-learning-delivery-dates-v2')
 def my_learning(request,kind,pk,subject_id=None,resource=None):
     model=SOURCE_MODELS.get(kind)
     if model is None:

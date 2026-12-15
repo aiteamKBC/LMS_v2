@@ -393,6 +393,14 @@ def learner_request(request, account, identity):
         from .personal_learning_quiz_reading import reading_request
         return reading_request(request, context, detail, reading_match[1], query, payload)
     if request.method == 'GET':
+        if path == f'/learner_api/web-points/commercial/{identity}/':
+            from curriculum_api.web_week_points import read_configurations
+            from .web_week_points import project_points
+            members = [(str(component['componentId']), str(component['weekId']), str(component['moduleId']))
+                       for component in detail['components']
+                       if component.get('componentId') and component.get('weekId')
+                       and str(component.get('moduleId')) == str(context['module_id'])]
+            return JsonResponse(project_points(members, read_configurations({row[1] for row in members})))
         from .personal_learning_my_learning import my_learning_read
         my_learning = my_learning_read(context, detail, module, path, query)
         if my_learning is not None:
@@ -444,15 +452,18 @@ def learner_request(request, account, identity):
                 component_for(detail, payload.get('activityId'), payload.get('activityKind'))
             return JsonResponse(issue_tracking_session(activity_kind=payload.get('activityKind'), activity_id=payload.get('activityId'),
                 learner_kind='personal', learner_id=identity, counting_mode=payload.get('countingMode'),
-                persistent=payload.get('persistent') is True))
+                persistent=context['mode'] == 'study' and payload.get('persistent') is True))
         if path == '/learner_api/time-tracking/checkpoint/':
-            from .timing_drafts import checkpoint
             ensure_open(detail, context)
             if str(payload.get('activityId') or '').startswith('quiz-reading:') and payload.get('activityKind') == 'component':
                 from .personal_learning_quiz_reading import reading_record
                 reading_record(context, payload['activityId'])
             else:
                 component_for(detail, payload.get('activityId'), payload.get('activityKind'))
+            if context['mode'] != 'study':
+                from .personal_learning_preview_timing import checkpoint as preview_checkpoint
+                return JsonResponse(preview_checkpoint(context, payload))
+            from .timing_drafts import checkpoint
             return JsonResponse(checkpoint(payload.get('trackingToken'), activity_kind=payload.get('activityKind'),
                 activity_id=payload.get('activityId'), learner_kind='personal', learner_id=identity,
                 seconds=payload.get('elapsedSeconds', 0)))

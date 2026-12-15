@@ -34,6 +34,23 @@ function fixture(actual: number | null, planned: number): WeeklyLearningDetail {
   };
 }
 
+it.each(['commercial', 'apprenticeship'] as const)('keeps the %s Weeks rail and canonical records when opening comfortable reading', kind => {
+  const real = fixture(null, 8);
+  vi.mocked(useWeeklyLearning).mockReturnValue({ real, loading: false, loadError: null, refresh: vi.fn() });
+  vi.mocked(useWeeklyLearningWeek).mockReturnValue({ data: { ...real, weekId: 'W1', moduleId: 'M1' }, loading: false, error: null, refresh: vi.fn() });
+  render(<MemoryRouter><WeeklyLearningPlan kind={kind} learnerId="101" /></MemoryRouter>);
+  expect(screen.getByRole('heading', { name: 'Weeks' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Try Studio view' })).not.toBeInTheDocument();
+  expect(screen.getAllByRole('link', { name: /^View$/ })).toHaveLength(2);
+  for (const link of screen.getAllByRole('link', { name: /^View$/ })) {
+    expect(link).toHaveAttribute('href', expect.stringContaining(`/${kind}/101/`));
+    expect(link).toHaveAttribute('href', expect.stringContaining('studio=1'));
+  }
+  expect(screen.getByText('Recorded hours unavailable')).toBeVisible();
+  expect(screen.getByRole('heading', { name: real.weeks[0].title })).toBeVisible();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 describe.each(['learner', 'coach'] as const)('%s weekly OTJ hours', role => {
   it.each([
     { actual: 8.1, planned: 0, value: '8h 6m', caption: 'Recorded · No expected time set · 1 untimed', percent: null },

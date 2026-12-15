@@ -1,9 +1,10 @@
-import { learningFetch } from '@/lib/personalLearning';
+import { learningFetch, parsePersonalLearning } from '@/lib/personalLearning';
 import { synchronizeTrackingClock } from '@/lib/trackingClock';
 export type TrackingActivityKind = 'quiz' | 'video' | 'component';
 export type TrackingCountingMode = 'active_quiz' | 'active_playback' | 'visible_page';
 
 export interface TimeTrackingSession {
+  preview?: boolean;
   persistent?: boolean;
   savedSeconds?: number;
   rewardTracking?: boolean;
@@ -20,12 +21,13 @@ export async function startTimeTracking(
   learnerId: string,
   countingMode: TrackingCountingMode,
 ): Promise<TimeTrackingSession> {
+  const personal = parsePersonalLearning(learnerId);
   const response = await learningFetch(
     `/learner_api/time-tracking/start/?kind=${kind}&learnerId=${encodeURIComponent(learnerId)}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-      body: JSON.stringify({ activityKind, activityId: String(activityId), countingMode, persistent: true }),
+      body: JSON.stringify({ activityKind, activityId: String(activityId), countingMode, persistent: !personal || personal.mode === 'study' }),
     },
   );
   const text = await response.text();
@@ -57,13 +59,16 @@ export async function checkpointTimeTracking(session: TimeTrackingSession, activ
     });
     const data = await response.json();
     if (!response.ok) throw Object.assign(new Error(data.error || 'Your time could not sync. Your draft is kept; retry when connected.'), { code: data.code });
+    const preview = parsePersonalLearning(learnerId);
+    const unsavedPreview = !!preview && preview.mode !== 'study' && data.preview === true && data.persistent === false;
     if (data.sessionId !== session.sessionId || data.trackingToken !== session.trackingToken
         || data.startedAt !== session.startedAt || data.countingMode !== session.countingMode
         || !Number.isSafeInteger(data.savedSeconds) || data.savedSeconds < 0
-        || !Number.isSafeInteger(data.elapsedMilliseconds) || data.elapsedMilliseconds < 0 || data.persistent !== true) {
+        || !Number.isSafeInteger(data.elapsedMilliseconds) || data.elapsedMilliseconds < 0
+        || (preview && preview.mode !== 'study' ? !unsavedPreview : data.persistent !== true)) {
       throw new Error('The LMS did not confirm your saved time. Your draft is kept.');
     }
-    const restored = { ...session, persistent: true, savedSeconds: data.savedSeconds };
+    const restored = { ...session, persistent: !unsavedPreview, preview: unsavedPreview, savedSeconds: data.savedSeconds };
     if (restored.rewardTracking) synchronizeTrackingClock(restored, data.elapsedMilliseconds);
     return restored;
   })();

@@ -25,6 +25,9 @@ import { completedComponentIds } from '@/utils/learnerJourney';
 import { PreviousLearningNotice } from '@/pages/learner/my-learning/PreviousLearningNotice';
 import { placeActivity } from '@/pages/learner/video-watch/weekPreview';
 import { ActivitySidebar } from '@/pages/learner/video-watch/ActivitySidebar';
+import { STUDIO_PREVIEW_ENABLED } from '@/features/learner-studio/studioModel';
+import { studioHref } from '@/features/learner-studio/studioContext';
+import studioStyles from '@/features/learner-studio/StudioActivity.module.css';
 import { ActivityPlanDetails } from '@/pages/learner/video-watch/ActivityPlanDetails';
 import { componentRoute } from '@/pages/learner/video-watch/componentRoute';
 import { ReflectionWindow } from '@/components/feature/ReflectionWindow';
@@ -153,6 +156,7 @@ export default function QuizTakePage() {
   // Keep sidebar self-view pointing at this learner after the quiz.
   useEffect(() => { rememberLearner(kind, id); }, [kind, id]);
   const [searchParams] = useSearchParams();
+  const studio = STUDIO_PREVIEW_ENABLED && searchParams.get('studio') === '1';
   const [detail, setDetail] = useState<LearnerDetail | null>(null);
   const navigate = useNavigate();
   // A staff viewer can reach this URL directly (pasted, or from history) even
@@ -517,9 +521,9 @@ export default function QuizTakePage() {
       userName="Learner"
       userRole="Learner"
     >
-      <div className={`p-3 md:p-6 ${phase === 'reflect' ? 'max-w-none' : showSidebar ? 'max-w-7xl' : 'max-w-5xl'} mx-auto`}>
-        <div className={showSidebar ? 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6 items-start' : ''}>
-        <div className="min-w-0">
+      <div className={`p-3 md:p-6 ${phase === 'reflect' ? 'max-w-none' : showSidebar ? 'max-w-7xl' : 'max-w-5xl'} mx-auto ${studio ? studioStyles.activityRoot : ''}`}>
+        <div className={showSidebar ? studio ? studioStyles.consumeGrid : 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6 items-start' : ''}>
+        <div className={showSidebar && studio ? studioStyles.activityMain : 'min-w-0'}>
         {expiredTiming && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4">
           <p>Your time needs to sync before you finish. Your previous time and answers are kept.</p>
           <button type="button" disabled={recoveringTiming} onClick={restartTiming} className="mt-2 font-semibold underline">{recoveringTiming ? 'Restoring...' : 'Restore saved time'}</button>
@@ -607,6 +611,7 @@ export default function QuizTakePage() {
 
         {showSidebar && placement && (
           <ActivitySidebar
+            weeksFirst={studio} scrollWithinViewport={studio}
             weekComponents={placement.weekComponents}
             weekTitle={placement.weekTitle}
             moduleTitle={placement.moduleTitle}
@@ -615,9 +620,10 @@ export default function QuizTakePage() {
             kind={kind}
             id={id}
             currentQuizId={Number(quizId)}
-            routeFor={(component, week) => componentRoute(
-              kind, id, component, placement.moduleTitle, week,
-            )}
+            routeFor={(component, week) => {
+              const href = componentRoute(kind, id, component, placement.moduleTitle, week);
+              return studio ? studioHref(href) : href;
+            }}
             accessOpen={componentAccess.open}
           />
         )}

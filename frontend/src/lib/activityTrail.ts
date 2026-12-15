@@ -67,6 +67,8 @@ const EXCLUDED_PREFIXES = [
   '/unsubscribe/monthly-learner-resources',
   // Neither must the public apprenticeship application.
   '/apprenticeship_application',
+  // Curated public Studio sample; it has no learner account or learning record.
+  '/learner/studio-preview',
   '/learner/quiz/',
   '/learner/video/',
   '/learner/component/',

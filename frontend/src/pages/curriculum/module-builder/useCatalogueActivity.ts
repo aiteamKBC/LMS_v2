@@ -47,7 +47,4 @@ export function useCatalogueActivity(refreshKey: string, accountScope = '', { re
     error: result.key === key ? result.error : '', today, reload };
 }
 
-export function catalogueModuleActive(activity: ModuleCatalogueActivities[string] | undefined, today: string) {
-  return Boolean(activity?.startDate && activity.lastLiveDate
-    && activity.startDate <= today && today <= activity.lastLiveDate);
-}
+export { moduleActiveOn as catalogueModuleActive } from '@/lib/moduleActivity';

@@ -1,6 +1,7 @@
-export interface ModuleCatalogueActivity {
+import type { ModuleActivityDates } from '@/lib/moduleActivity';
+
+export interface ModuleCatalogueActivity extends ModuleActivityDates {
   source: 'old_lms' | 'new_lms' | 'unknown';
-  startDate: string;
   lastLiveDate: string;
 }
 

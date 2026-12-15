@@ -15,18 +15,18 @@ def card_teaching_activity(cards):
     # authoring flags may be absent, as in Curriculum's schema-aware reader.
     for offset in range(0, len(wanted), 400):
         modules.extend(canonical.query('''WITH RECURSIVE delivery AS (
-            SELECT m.module_catalogue_id,m.start_date,m.source_type,m.teams_shared_source_module_id,
+            SELECT m.module_catalogue_id,m.start_date,m.end_date,m.source_type,m.teams_shared_source_module_id,
                 m.deleted_at,m.is_programme_deleted,to_jsonb(m)->>'status' AS status,
                 to_jsonb(m)->>'library_state' AS library_state,ARRAY[m.module_catalogue_id]::text[] AS path
             FROM curriculum.modules m WHERE m.module_catalogue_id=ANY(%s)
             UNION ALL
-            SELECT m.module_catalogue_id,m.start_date,m.source_type,m.teams_shared_source_module_id,
+            SELECT m.module_catalogue_id,m.start_date,m.end_date,m.source_type,m.teams_shared_source_module_id,
                 m.deleted_at,m.is_programme_deleted,to_jsonb(m)->>'status' AS status,
                 to_jsonb(m)->>'library_state' AS library_state,delivery.path || m.module_catalogue_id
             FROM delivery JOIN curriculum.modules m
               ON m.module_catalogue_id=delivery.teams_shared_source_module_id
             WHERE NOT m.module_catalogue_id=ANY(delivery.path) AND cardinality(delivery.path)<8
-        ) SELECT DISTINCT module_catalogue_id,start_date,source_type,teams_shared_source_module_id
+        ) SELECT DISTINCT module_catalogue_id,start_date,end_date,source_type,teams_shared_source_module_id
           FROM delivery WHERE deleted_at IS NULL AND is_programme_deleted IS NOT TRUE
             AND lower(trim(coalesce(status,'')))<>'archived'
             AND lower(trim(coalesce(library_state,'')))<>'library' ''', [wanted[offset:offset+400]]))
@@ -47,5 +47,5 @@ def card_teaching_activity(cards):
                    OR trim(coalesce(s.join_url,''))<>'')
             GROUP BY s.id,s.module_catalogue_id,s.status,s.start_datetime,s.duration_minutes''', [ids[offset:offset+400]]))
     facts = catalogue_facts(modules, series)
-    return {ref: {key: facts[mid][key] for key in ('startDate','lastLiveDate')}
+    return {ref: {key: facts[mid][key] for key in ('startDate','endDate','lastLiveDate')}
             for ref, mid in identities.items() if mid in facts}

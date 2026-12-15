@@ -24,6 +24,8 @@ import type { PlanModule, PlanModuleProgress, PlanSession } from '@/api/training
 import { buildUnifiedLearningSummary, type SubjectEntry, type Subject, type CoverMetadata } from './learningSummary';
 import { PreviousLearningNotice } from './PreviousLearningNotice';
 import { SubjectActivityWorkspace } from './SubjectActivityWorkspace';
+import { STUDIO_PREVIEW_ENABLED } from '@/features/learner-studio/studioModel';
+import { studioHref } from '@/features/learner-studio/studioContext';
 import { nextIncompleteActivity } from './resumeLearning';
 import { resolveSubjectWeek } from './subjectLearning';
 import { subjectActivityHours } from '@/utils/activityPlan';
@@ -467,7 +469,8 @@ export function StudentActivityPanel({ data: incomingData, loading, error, onRet
   const openingActivity = !resume && !requestedActivity && active && !active.replacementCourseRef && view === 'catalogue' && (!selectedWeek || activeWeek)
     ? subjectOpeningActivity(active, activeWeek) : undefined;
   const openingHref = openingActivity ? nativeHref(openingActivity, kind, learnerId) : null;
-  if (openingHref) return <Navigate to={openingHref} replace />;
+  const studio = STUDIO_PREVIEW_ENABLED && routeParams.get('studio') === '1';
+  if (openingHref) return <Navigate to={studio ? studioHref(openingHref) : openingHref} replace />;
   return <section className={`${styles.workspace} space-y-5`} aria-label="Your subjects" aria-busy={!ready && !error && !imageError}>
     {view === 'map' && <LearningMapHero subject={active} weeks={weeks} kind={kind} learnerId={learnerId} planModule={activePlan} planLabel={activePlan ? planLabel : 'Selected module'} />}
     {view === 'catalogue' && data?.learner_name && <p className="text-sm text-foreground-500">{data.learner_name}</p>}
