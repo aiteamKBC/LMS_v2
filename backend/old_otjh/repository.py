@@ -103,8 +103,8 @@ def source_connection():
 
 def student(learner_id):
     rows = query('SELECT id, "Email" AS email, "Username" AS name, '
-                 '"Programme" AS programme, aptem_id '
-                 'FROM enrolment."Created_users" WHERE id=%s', [learner_id])
+                 "to_jsonb(u)->>'Programme' AS programme, aptem_id "
+                 'FROM enrolment."Created_users" u WHERE id=%s', [learner_id])
     return rows[0] if rows else None
 
 

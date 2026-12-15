@@ -37,6 +37,17 @@ def counts(items, predicate):
     return {'completed': sum(bool(predicate(item)) for item in items), 'total': len(items)}
 
 
+def programme_start(source, owner):
+    """Use the verified learner's programme date before the enrolment fallback.
+
+    Imported enrolment dates can differ from the canonical learner record.
+    Home already verifies this owner for hours and must use the same record
+    for its reporting period. Cohort fallback remains available when absent.
+    """
+    start = as_date(owner.get('start_date'))
+    return start if start is not None else _group_dates(source)[0]
+
+
 def apply_canonical_home_metrics(home, metrics):
     """Overlay the learner/coach shared metrics without replacing home-only data."""
     if not metrics:
@@ -55,6 +66,28 @@ def apply_canonical_home_metrics(home, metrics):
                              'total': programme.get('total')}
                             if programme.get('status') in {'ready', 'empty'} else None)
     return result
+
+
+def _assigned_home_hours(home, source, owner, module_ids, register, records):
+    """Reconcile assigned live credit against the same ledger used for Home."""
+    from .live_session_progress import read_live_credits, supplement_module_hours
+
+    actual = home['otjh']['actual']
+    if actual is None or register is None or not module_ids:
+        return home
+    credits = read_live_credits(source, module_ids=module_ids, register=register)
+    if not credits:
+        return home
+    if records is None:
+        records = canonical_learning.entries_for(owner, training_summary=True)
+    # A monthly snapshot has no per-occurrence lineage. Adding credits to it
+    # would make it impossible to tell which sessions were already included.
+    extra = supplement_module_hours(
+        {module: {'hours': {'actual': 0}} for module in module_ids}, records, credits)
+    actual = round(actual + sum(item['hours']['actual'] for item in extra.values()), 4)
+    planned = home['otjh']['planned']
+    return {**home, 'otjh': {**home['otjh'], 'actual': actual,
+                             'percent': round(actual / planned * 100, 2) if planned else None}}
 
 
 def apply_monthly_home_hours(home, owner, *, records=None, canonical_metrics=None):
@@ -206,7 +239,7 @@ def read_home_progress(
 ):
     owner = getattr(source, '_canonical_profile', None) or canonical_learning.require_profile(source.pk)
     with projection_stage('programme_dates'):
-        start, _, _ = _group_dates(source)
+        start = programme_start(source, owner)
     with projection_stage('submissions'), connections['enrolment'].cursor() as cur:
         cur.execute('''SELECT activity_type, activity_id, component_ref, status, actual_time_hours,
             full_submission->>'submissionOrigin' = 'imported_legacy' AS imported
@@ -248,10 +281,12 @@ def read_home_progress(
     with projection_stage('canonical_hours'):
         metrics = canonical_metrics if canonical_metrics is not None else canonical_learning.metrics(source.pk)
     result = apply_canonical_home_metrics(home, metrics)
+    modules = []
     # The activity denominator is the complete assigned catalogue, exactly as
     # in My Learning, not the number of saved progress entries. Reuse its final
     # calculation (including retained quizzes and live attendance).
-    if metrics and (metrics.get('programme') or {}).get('status') in {'ready', 'empty'}:
+    count_catalogue = metrics and (metrics.get('programme') or {}).get('status') in {'ready', 'empty'}
+    if count_catalogue:
         from .models import LearnerProfile
         from .module_progress import canonical_module_progress, progress_projection_from_rows
         from .student_activity_access import student_activity_available
@@ -276,14 +311,27 @@ def read_home_progress(
         modules = canonical_module_progress(source, profile, read_projection=read_projection,
                                             register=lectures,
                                             register_module_ids=attendance_module_ids)
+    from .home_free_courses import training_modules
+    # Some assigned modules have no visible cards. Resolve their Free Course
+    # identities in the same query without including them in the card counts.
+    assigned_ids = {f'current:{key}': key for key, _ in assigned} if metrics else {}
+    missing = assigned_ids.keys() - {m['id'] for m in modules}
+    training = training_modules([*modules, *({'id': key} for key in missing)], owner['id'])
+    training_ids = {m['id'] for m in training}
+    if count_catalogue:
+        modules = [m for m in modules if m['id'] in training_ids]
         result['activities'] = {'completed': sum(module['completed'] for module in modules),
                                 'total': sum(module['total'] for module in modules)}
         result['modules'] = counts(modules, lambda module: module['total'] > 0
                                    and module['completed'] == module['total'])
-    # Prefer the persisted Monthly Logs total. If unavailable, keep the shared
-    # canonical metrics above, including attendance once and staff corrections.
     with projection_stage('monthly_actuals'):
-        result = apply_monthly_home_hours(result, owner, records=canonical_records, canonical_metrics=metrics)
+        if assigned and metrics:
+            scope = [key for identity, key in assigned_ids.items() if identity in training_ids]
+            result = _assigned_home_hours(result, source, owner, scope, lectures, canonical_records)
+        else:
+            result = apply_monthly_home_hours(result, owner, records=canonical_records, canonical_metrics=metrics)
     planned = (metrics.get('otjh') or {}).get('planned') if metrics else None
     result['otjh']['missingPlannedActivities'] = 0 if planned is not None else None
+    from .home_free_courses import actual_hours
+    result['otjh']['freeCourseActual'] = actual_hours(owner, canonical_records)
     return result

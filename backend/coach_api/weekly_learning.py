@@ -206,7 +206,13 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
             from learner_api.placement_links import placement_ids
             policies = display_policies(modules, placement_ids(source)['cohort_id'])
         if canonical_only:
-            cur.execute('''SELECT plan_week.curriculum_week_id AS id,
+            # Current navigation must use the same visibility rule as the
+            # catalogue reader. Otherwise an earlier inactive placeholder wins
+            # setdefault below over its assigned, authored active sibling.
+            # Explicit physical-week consumers retain their historical scope.
+            week_visibility = (f"AND {visible_week_sql('authored')}"
+                               if physical_week_id is None else '')
+            cur.execute(f'''SELECT plan_week.curriculum_week_id AS id,
                 module.curriculum_module_id AS module_catalogue_id,
                 coalesce(authored.week_number,plan_week.position) AS week_number,
                 authored.title,authored.summary,authored.learning_outcomes,
@@ -217,6 +223,7 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
                   ON plan_week.plan_module_id=module.id
                 JOIN curriculum.weeks authored ON authored.id=plan_week.curriculum_week_id
                 WHERE module.learner_id=%s AND module.curriculum_module_id=ANY(%s)
+                {week_visibility}
                 ORDER BY module.position,module.id,plan_week.position,plan_week.id''',
                 [owner['id'], schedule_ids])
         else:

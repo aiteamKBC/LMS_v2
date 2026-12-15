@@ -10,6 +10,11 @@ from . import canonical_learning as canonical, home_progress, journal_sources, l
 
 
 class HomeProgressReuseTests(SimpleTestCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch('learner_api.home_free_courses.actual_hours', return_value=0))
+        self.enterContext(patch('learner_api.home_free_courses.connections', {'enrolment': MagicMock()}))
+
     def test_metrics_reuses_even_an_empty_ledger_without_changing_planned_or_actual(self):
         owner = {'id': 10, 'enrolment_id': 20, 'programme_planned_hours': 100}
         for records in ([], [{'id': 1, 'accepted': True, 'actual_seconds': 1800, 'ksbs': ['K1']},
@@ -89,7 +94,8 @@ class HomeProgressReuseTests(SimpleTestCase):
         native.assert_called_once_with([], [], [('M1', 'Current')])
         self.assertEqual(count_modules.call_args.args[1].enrolment_id, enrolment)
         self.assertEqual(count_modules.call_args.args[1].id, owner['id'])
-        self.assertEqual(live.call_count, 1)  # Module completion only; no programme top-up.
+        self.assertEqual(live.call_count, 2)  # Catalogue and assigned programme scopes.
+        self.assertEqual(live.call_args.kwargs['module_ids'], ['M1'])
         self.assertTrue(all(call.kwargs['register'] is lectures for call in live.call_args_list))
         self.assertEqual((records, lectures, detail, native_progress, metrics), before)
         return result
@@ -100,7 +106,7 @@ class HomeProgressReuseTests(SimpleTestCase):
                 result = self.read(kind, enrolment)
                 self.assertEqual(result['activities'], {'completed': 4, 'total': 6})
                 self.assertEqual(result['modules'], {'completed': 0, 'total': 2})
-                self.assertEqual(result['otjh']['actual'], .5)  # Accepted canonical time owns the total.
+                self.assertEqual(result['otjh']['actual'], 2.5)  # Includes the existing half hour once.
 
     def test_coach_perspective_never_reuses_coach_records_for_student_catalogue(self):
         result = self.read('commercial', 22, student=False)

@@ -224,6 +224,10 @@ class AttemptsRelationMemoTests(SimpleTestCase):
 
 
 class HomeAttendanceProfileTests(SimpleTestCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch('learner_api.home_free_courses.actual_hours', return_value=0))
+
     def run_home(self, learner):
         with patch.object(home_progress, "connections") as connections, \
              patch.object(home_progress, "rows", return_value=[]), \

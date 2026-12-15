@@ -11,6 +11,8 @@ from . import canonical_learning as canonical, home_progress, monthly_actuals
 
 class HomeMonthlyActualsTests(SimpleTestCase):
     def setUp(self):
+        self.enterContext(patch('learner_api.home_free_courses.actual_hours', return_value=0))
+        self.enterContext(patch('learner_api.home_free_courses.connections', {'enrolment': MagicMock()}))
         self.owner = {'id': 70, 'enrolment_id': 7, 'programme_id': 'P'}
         self.home = {'otjh': {'actual': 12, 'planned': 20, 'submitted': 1.25,
                              'percent': 60, 'missingPlannedActivities': 0},
@@ -100,6 +102,30 @@ class HomeMonthlyActualsTests(SimpleTestCase):
             home_progress.apply_monthly_home_hours(self.home, self.owner, records=[])
         self.refresh.assert_not_called()
 
+    def test_assigned_live_hours_use_ledger_and_exclude_free_even_without_catalogue_cards(self):
+        source = SimpleNamespace(pk=7, _canonical_profile=self.owner)
+        metrics = {'otjh': {'completed_actual': 12, 'planned': 20},
+                   'programme': {'status': 'ready'}}
+        credits = [{'componentId': 'A', 'moduleId': 'M1', 'hours': 2.5}]
+        with patch.object(home_progress, 'connections', {'enrolment': MagicMock()}), \
+             patch.object(home_progress, 'rows', return_value=[]), \
+             patch.object(home_progress, '_group_dates', return_value=(date(2026, 1, 1), None, 'learner')), \
+             patch.object(home_progress, 'lecture_register', return_value=[]), \
+             patch('learner_api.module_progress.canonical_module_progress', return_value=[]), \
+             patch('learner_api.home_free_courses.free_course_exclusions', return_value=({'FREE'}, set())), \
+             patch('learner_api.home_free_courses.actual_hours', return_value=1.5), \
+             patch('learner_api.live_session_progress.read_live_credits', return_value=credits) as live:
+            result = home_progress.read_home_progress(
+                source, 'commercial', [], [], [], [('M1', 'Plan'), ('FREE', 'Free')], date(2026, 11, 22),
+                canonical_metrics=metrics, canonical_records=[])
+        live.assert_called_once_with(source, module_ids=['M1'], register=[])
+        self.snapshot.assert_not_called()
+        self.entries.assert_not_called()
+        self.assertEqual(result['otjh']['actual'], 14.5)
+        self.assertEqual(result['otjh']['freeCourseActual'], 1.5)
+        self.assertEqual(result['otjh']['planned'], 20)
+        self.assertEqual(result['modules'], {'completed': 0, 'total': 0})
+
     def test_home_both_learner_types_use_snapshot_without_separate_live_credit_top_up(self):
         for kind in ('commercial', 'apprenticeship'):
             with self.subTest(kind=kind):
@@ -110,7 +136,7 @@ class HomeMonthlyActualsTests(SimpleTestCase):
                      patch.object(home_progress, 'rows', return_value=[]), \
                      patch.object(home_progress, '_group_dates', return_value=(date(2026, 1, 1), None, 'learner')), \
                      patch.object(home_progress, 'lecture_register', return_value=[]), \
-                     patch('learner_api.module_progress.canonical_module_progress', return_value=[{'completed': 2, 'total': 3}]), \
+                     patch('learner_api.module_progress.canonical_module_progress', return_value=[{'id': 'current:M1', 'completed': 2, 'total': 3}]), \
                      patch('learner_api.live_session_progress.read_live_credits', side_effect=AssertionError('No programme top-up')):
                     result = home_progress.read_home_progress(source, kind, [], [], [], [], date(2026, 11, 22),
                                                              canonical_metrics=metrics, canonical_records=[])
