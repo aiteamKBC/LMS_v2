@@ -1,16 +1,17 @@
 import type { ReactNode } from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { feedbackApi, type FeedbackForm, type FeedbackRecipient, type FeedbackResponse } from '@/api/feedback';
 import { buildFeedbackResponsePdf } from '@/features/feedback/feedbackResponsePdf';
 import FeedbackPage from './page';
 
 vi.mock('@/api/feedback', () => ({ feedbackApi: {
-  listForms: vi.fn(), responses: vi.fn(), response: vi.fn(), qrResponse: vi.fn(), analytics: vi.fn(), recipients: vi.fn(),
+  insightsDashboard: vi.fn(), qualityTickets: vi.fn(), listForms: vi.fn(), responses: vi.fn(), response: vi.fn(), qrResponse: vi.fn(), analytics: vi.fn(), recipients: vi.fn(),
   recipientsByCoach: vi.fn(), recipientsByDay: vi.fn(),
   attendees: vi.fn(), attendeeEmail: vi.fn(), importAttendees: vi.fn(), retryAttendeeInvitations: vi.fn(),
 } }));
+vi.mock('@/features/feedback/FeedbackInsightCharts', () => ({ Plot: () => null }));
 vi.mock('@/components/feature/WorkspaceShell', () => ({ WorkspaceShell: ({ children }: { children: ReactNode }) => <main>{children}</main> }));
 vi.mock('@/hooks/useOperatorIdentity', () => ({ useOperatorIdentity: () => ({ name: 'Synthetic reviewer', role: 'staff' }) }));
 
@@ -228,4 +229,87 @@ it.each([
   const output = doc.output();
   expect(output).toContain(`(${label}) Tj`);
   if (label === 'Guest') expect(output).not.toContain('(Learner) Tj');
+});
+
+function HistoryControls() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  return <><output data-testid="url">{location.search}</output>
+    <button onClick={() => navigate(-1)}>History back</button>
+    <button onClick={() => navigate(1)}>History forward</button></>;
+}
+
+it('opens a direct response without loading any list or report, and closes to its parent', async () => {
+  vi.mocked(feedbackApi.response).mockResolvedValue({ response: response({ id: 91 }) });
+  vi.mocked(feedbackApi.listForms).mockResolvedValue({ forms: [], summary: {} } as never);
+  vi.mocked(feedbackApi.responses).mockResolvedValue({ responses: [] });
+  render(<MemoryRouter initialEntries={['/engagement/reports/feedback?tab=responses&formId=5&response=91']}>
+    <HistoryControls /><FeedbackPage />
+  </MemoryRouter>);
+  const dialog = await screen.findByRole('dialog');
+  expect(feedbackApi.response).toHaveBeenCalledWith(91);
+  expect(feedbackApi.responses).not.toHaveBeenCalled();
+  expect(feedbackApi.listForms).not.toHaveBeenCalled();
+  expect(feedbackApi.analytics).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Back' }));
+  await screen.findByRole('table', { name: 'Feedback responses' });
+  expect(screen.getByTestId('url')).toHaveTextContent('?tab=responses&formId=5');
+  expect(feedbackApi.responses).toHaveBeenCalledWith({ formId: 5, includeVersions: true, includeQrResponses: true });
+});
+
+it('returns from a review to the same filtered Analytics page without repeating list reads', async () => {
+  const answers = Array.from({ length: 6 }, (_, index) => ({
+    responseId: index + 1, formTitle: 'Synthetic employer feedback', version: 1, classification: 'neutral',
+    scoredQuestions: 3, score: 62.5, submittedAt: '2026-12-10T10:00:00Z',
+  }));
+  vi.mocked(feedbackApi.insightsDashboard).mockResolvedValue({ analytics: {
+    groups: [], modules: [], questionMetrics: [], coverage: { rate: 10, assigned: 60, submitted: 6 },
+    insights: { categories: [], classification: {
+      responses: answers, total: 6, positive: 0, neutral: 6, negative: 0, unscored: 0, byType: [],
+    } },
+  } } as never);
+  vi.mocked(feedbackApi.qualityTickets).mockResolvedValue({ tickets: {}, automationReady: true });
+  vi.mocked(feedbackApi.response).mockResolvedValue({ response: response({ id: 6 }) });
+  render(<MemoryRouter initialEntries={['/engagement/reports/feedback?tab=analytics&type=post_progress_review_employer&weeks=4&reviewPage=2']}>
+    <HistoryControls /><FeedbackPage />
+  </MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Review response 6' }));
+  await screen.findByRole('dialog');
+  expect(screen.getByTestId('url')).toHaveTextContent('reviewPage=2&response=6');
+  fireEvent.click(screen.getByText('History back'));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.getByText('2 / 2')).toBeInTheDocument();
+  expect(screen.getByLabelText('Analytics feedback type')).toHaveValue('post_progress_review_employer');
+  expect(screen.getByLabelText('Analytics date range')).toHaveValue('4');
+  fireEvent.click(screen.getByText('History forward'));
+  expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Back' }));
+  expect(screen.getByTestId('url')).not.toHaveTextContent('response=6');
+  expect(feedbackApi.response).toHaveBeenCalledTimes(1);
+  expect(feedbackApi.insightsDashboard).toHaveBeenCalledTimes(1);
+  expect(feedbackApi.qualityTickets).toHaveBeenCalledTimes(1);
+  expect(feedbackApi.qualityTickets).toHaveBeenCalledWith([6]);
+  expect(feedbackApi.listForms).not.toHaveBeenCalled();
+  expect(feedbackApi.responses).not.toHaveBeenCalled();
+});
+
+it('returns to the saved Forms filter and scroll position after opening that form’s responses', async () => {
+  const form = { id: 5, title: 'Workshop feedback', status: 'published', formType: 'general' } as FeedbackForm;
+  vi.mocked(feedbackApi.listForms).mockResolvedValue({ forms: [form], summary: {} } as never);
+  vi.mocked(feedbackApi.responses).mockResolvedValue({ responses: [response()] });
+  render(<MemoryRouter initialEntries={['/engagement/reports/feedback?tab=forms']}>
+    <HistoryControls /><FeedbackPage />
+  </MemoryRouter>);
+  const list = await screen.findByRole('region', { name: 'Scroll feedback forms' });
+  fireEvent.change(screen.getByLabelText('Search forms'), { target: { value: 'Workshop' } });
+  list.scrollTop = 180;
+  fireEvent.click(within(list).getByRole('button', { name: 'Responses' }));
+  await screen.findByRole('table', { name: 'Feedback responses' });
+  expect(screen.getByTestId('url')).toHaveTextContent('tab=responses&formId=5');
+  expect(screen.getByTestId('url')).not.toHaveTextContent('Workshop');
+  fireEvent.click(screen.getByText('History back'));
+  expect(screen.getByLabelText('Search forms')).toHaveValue('Workshop');
+  expect(screen.getByRole('region', { name: 'Scroll feedback forms' }).scrollTop).toBe(180);
+  expect(feedbackApi.listForms).toHaveBeenCalledTimes(1);
+  expect(feedbackApi.analytics).not.toHaveBeenCalled();
 });

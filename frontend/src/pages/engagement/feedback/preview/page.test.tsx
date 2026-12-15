@@ -44,3 +44,13 @@ it('lets staff try the conditional link without saving a response', async () => 
   expect(screen.queryByRole('link')).not.toBeInTheDocument();
   expect(feedbackApi.saveResponse).not.toHaveBeenCalled();
 });
+
+it('returns to Forms when a preview is opened from a pasted URL', async () => {
+  vi.mocked(feedbackApi.getForm).mockResolvedValue({ form: { id: 5, title: 'Direct preview', sections: [] } as unknown as FeedbackForm });
+  render(<MemoryRouter initialEntries={['/engagement/reports/feedback/forms/5/preview']}><Routes>
+    <Route path="/engagement/reports/feedback/forms/:formId/preview" element={<FeedbackPreviewPage />} />
+    <Route path="/engagement/reports/feedback" element={<p>Feedback forms list</p>} />
+  </Routes></MemoryRouter>);
+  await userEvent.click(await screen.findByRole('button', { name: /Back/ }));
+  expect(screen.getByText('Feedback forms list')).toBeInTheDocument();
+});
