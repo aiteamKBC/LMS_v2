@@ -51,7 +51,7 @@ export default function CoachDirectoryPage({ workspaceRole = "admin" }: { worksp
   const button = styles.button;
   const primary = `${styles.button} ${styles.primary}`;
   const Page = workspaceRole === 'compliance' ? EnrolmentPage : workspaceRole === 'curriculum' ? CurriculumDirectoryPage : AdminPage;
-  const [view, setView] = useState<'list' | 'cards'>('list');
+  const [view, setView] = useState<'list' | 'cards'>(workspaceRole === 'curriculum' ? 'cards' : 'list');
   const [coaches, setCoaches] = useState<DirectoryCoach[]>([]);
   const [version, setVersion] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -124,14 +124,14 @@ export default function CoachDirectoryPage({ workspaceRole = "admin" }: { worksp
           <label className={enrolmentStyles.selectControl}><CalendarDays size={15} aria-hidden="true" /><select aria-label="Filter booking types" value={bookingType} onChange={event => setBookingType(event.target.value)}><option value="">All booking types</option>{bookingTypes.map(type => <option key={type.key} value={type.key}>{type.label}</option>)}</select></label>
           <p className={enrolmentStyles.resultCount} aria-live="polite">{loading ? <LoadingSkeleton label="Loading coaches…" variant="text" /> : error && !coaches.length ? 'Directory unavailable' : `Showing ${shown.length} of ${coaches.length} coaches`}</p>
         </>}
-        {workspaceRole === 'compliance' && <div className={enrolmentStyles.viewToggle} role="group" aria-label="Coach directory layout">
+        {(workspaceRole === 'compliance' || workspaceRole === 'curriculum') && <div className={enrolment ? enrolmentStyles.viewToggle : baseStyles.viewToggle} role="group" aria-label="Coach directory layout">
           <button type="button" aria-pressed={view === 'list'} onClick={() => setView('list')}><List size={15} aria-hidden="true" />List</button>
           <button type="button" aria-pressed={view === 'cards'} onClick={() => setView('cards')}><LayoutGrid size={15} aria-hidden="true" />Cards</button>
         </div>}
       </div>
       {workspaceRole === 'compliance' && <p className={enrolmentStyles.infoStrip}><Info size={14} aria-hidden="true" />A public page means the link is live. It does not confirm appointment slots — check the coach’s availability before promising a learner a time.</p>}
       {error && workspaceRole === 'compliance' && !editing && <div role="alert" className={enrolmentStyles.errorState}><span className={styles.headingIcon}><Users size={22} aria-hidden="true" /></span><h3>{coaches.length ? 'The directory action could not be completed' : 'The coach directory could not be read'}</h3><p>{error}</p><button className={primary} disabled={busy} onClick={() => setVersion(value => value + 1)}>Reload directory</button></div>}
-      {loading ? <p  className={styles.empty}><LoadingSkeleton label="Loading coaches..." variant="rows" /></p> : <div className={`${styles.grid} ${enrolment ? view === 'cards' ? motion.staggerCards : motion.staggerRows : ''}`} data-view={workspaceRole === 'compliance' ? view : undefined}>{shown.map(coach => enrolment ? <EnrolmentCoachCard key={coach.id} coach={coach} busy={busy || Boolean(editing)} onCopy={() => void copy(coach.slug)} onRemove={() => void remove(coach)} onEdit={trigger => { editorTrigger.current = trigger; setEditing({ ...coach, links: { ...emptyLinks(), ...coach.links } }); setNotice(''); }} /> : <article key={coach.id} className={styles.card}>
+      {loading ? <p  className={styles.empty}><LoadingSkeleton label="Loading coaches..." variant="rows" /></p> : <div className={`${styles.grid} ${enrolment ? view === 'cards' ? motion.staggerCards : motion.staggerRows : ''}`} data-view={workspaceRole === 'compliance' || workspaceRole === 'curriculum' ? view : undefined}>{shown.map(coach => enrolment ? <EnrolmentCoachCard key={coach.id} coach={coach} busy={busy || Boolean(editing)} onCopy={() => void copy(coach.slug)} onRemove={() => void remove(coach)} onEdit={trigger => { editorTrigger.current = trigger; setEditing({ ...coach, links: { ...emptyLinks(), ...coach.links } }); setNotice(''); }} /> : <article key={coach.id} className={styles.card}>
         <div className={styles.cardHeading}><span className={styles.avatar} aria-hidden="true">{coach.name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('')}</span><div><h3>{coach.name}</h3><p>{bookingTypes.filter(type => coach.links[type.key]).length} booking options</p></div><span className={styles.publicBadge}>Public page</span></div>
         <div className={styles.pageAddress}><Link2 size={15} aria-hidden="true" /><span>{coachPagePath(coach.slug)}</span></div>
         <ul className={styles.sessions} aria-label={`Booking options for ${coach.name}`}>{bookingTypes.map(type => <li key={type.key} data-available={Boolean(coach.links[type.key])}><span>{coach.links[type.key] ? <Check size={13} aria-hidden="true" /> : <span aria-hidden="true">–</span>}</span>{type.label}<span className={styles.srOnly}>{coach.links[type.key] ? ': Available' : ': Not available'}</span></li>)}</ul>

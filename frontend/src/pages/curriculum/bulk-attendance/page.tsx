@@ -1117,7 +1117,7 @@ export default function AttendancePage() {
         {/* Compact filter toolbar — shared by the register and the archive. */}
         <section className={styles.filters} aria-label="Attendance filters">
           <div className={styles.sectionHeading}><div><p className={styles.eyebrow}>Refine your view</p><h3>Attendance filters</h3></div><p>Choose the learners and sessions to display.</p></div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+          <div className={styles.filterGrid}>
             <FilterCard
               variant="compact"
               icon="ri-stack-line"

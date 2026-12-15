@@ -9,6 +9,15 @@
 .search input { min-width: 0; width: 100%; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; padding: 13px 0; font-size: 13px; outline: none; }
 .search:focus-within { outline: 3px solid #decdf1; border-color: #895ab6; }
 .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.viewToggle { display: inline-flex; gap: 4px; padding: 4px; border: 1px solid #ded4ea; border-radius: 12px; background: #faf8fd; }
+.viewToggle button { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border: 0; border-radius: 8px; background: transparent; color: #6b3f8f; font-size: 12px; font-weight: 650; cursor: pointer; }
+.viewToggle button[aria-pressed='true'] { background: #6836a2; color: #fff; }
+.viewToggle button:focus-visible { outline: 3px solid #b28dd5; outline-offset: 2px; }
+.curriculum .grid[data-view='list'] { grid-template-columns: minmax(0, 1fr); }
+.curriculum .grid[data-view='list'] .card { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) minmax(210px, 1.3fr); align-items: center; gap: 12px 20px; }
+.curriculum .grid[data-view='list'] .pageAddress, .curriculum .grid[data-view='list'] .sessions { margin: 0; }
+.curriculum .grid[data-view='list'] .openPage { margin: 0; }
+.curriculum .grid[data-view='list'] .cardActions { grid-column: 2 / 4; margin: 0; padding: 0; border: 0; }
 .card { display: flex; flex-direction: column; min-width: 0; padding: 24px; border: 1px solid #e6ddef; border-radius: var(--lms-radius, 16px); background: linear-gradient(160deg, #fff, #fcfaff); box-shadow: 0 3px 12px #38205c04; }
 .cardHeading { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .avatar { width: 48px; height: 48px; display: grid; place-items: center; flex-shrink: 0; border-radius: var(--lms-radius, 16px); background: #ece1fa; color: #673399; font-size: 17px; font-weight: 750; }
@@ -61,3 +70,4 @@
 @container delivery (max-width: 620px) { .heroActions { grid-column: 1; grid-row: auto; justify-self: start; } }
 @media (max-width: 1200px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) { .grid { grid-template-columns: minmax(0, 1fr); } .panel, .editor { padding: 18px; } .card { padding: 20px; } .search { width: 100%; } .sectionTitle { align-items: flex-start; } }
+@media (max-width: 900px) { .curriculum .grid[data-view='list'] .card { grid-template-columns: minmax(0, 1fr); } .curriculum .grid[data-view='list'] .cardActions { grid-column: auto; } }

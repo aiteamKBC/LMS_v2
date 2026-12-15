@@ -1,5 +1,6 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import styles from './programmes.module.css';
+import { ProgrammeActionMenu } from './ProgrammeActionMenu';
 import { LearnerDirectoryProvider } from '../shared/entities/AssignedLearners';
 import { LearnerStatusCounts } from '../shared/entities/LearnerStatusCounts';
 import { type CSSProperties, type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -1135,7 +1136,7 @@ function CurriculumProgrammesContent() {
             fact about one card: a programme with no KSB source is unfinished,
             and the button that finishes it is right here. */}
         {!loading && programmesMissingKsbSource.length > 0 && (
-          <div className="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className={`${styles.warning} flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 sm:flex-row sm:items-start sm:justify-between`}>
             <div className="flex items-start gap-2.5">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-200 text-amber-700 shadow-sm shadow-amber-900/10">
                 <AppIcon className="ri-error-warning-fill text-lg"></AppIcon>
@@ -1252,7 +1253,7 @@ function CurriculumProgrammesContent() {
                       <AppIcon className="ri-book-2-line text-base"></AppIcon>
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate text-[15px] font-heading font-bold text-foreground-950">{prog.name}</p>
+                      <p className={styles.programmeName}>{prog.name}</p>
                       <p className="text-[11px] text-foreground-400">{formatProgrammeLevel(prog.level)}</p>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
                         <span className="programme-type-badge inline-flex items-center gap-1 rounded-full bg-primary-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-primary-700 ring-1 ring-primary-100">
@@ -1311,11 +1312,11 @@ function CurriculumProgrammesContent() {
                       <p className={`programme-source-label text-[9px] font-black uppercase tracking-wide ${hasAppliedKsbSource && !ksbSourceIsEmpty ? 'text-primary-700' : 'text-amber-800'}`}>
                         {!hasAppliedKsbSource ? 'KSB Source required' : ksbSourceIsEmpty ? 'Applied KSB Source · empty' : 'Applied KSB Source'}
                       </p>
-                      <p className="mt-0.5 truncate text-[12px] font-heading font-bold text-foreground-950">{appliedSource.title}</p>
+                      <p className={`${styles.sourceTitle} mt-0.5 text-[12px] font-heading font-bold text-foreground-950`}>{appliedSource.title}</p>
                       {/* Reported by what it costs, not by the word "none":
                           "not applied" and "0 K / 0 S / 0 B" both read as a
                           value left at its default rather than as work to do. */}
-                      <p className={`mt-0.5 text-[10px] font-semibold ${hasAppliedKsbSource && !ksbSourceIsEmpty ? 'truncate text-foreground-500' : 'text-amber-800'}`}>
+                      <p className={`mt-0.5 text-[10px] font-semibold ${hasAppliedKsbSource && !ksbSourceIsEmpty ? 'text-foreground-500' : 'text-amber-800'}`}>
                         {!hasAppliedKsbSource
                           ? 'Modules cannot map KSBs and coverage cannot be measured until one is applied.'
                           : ksbSourceIsEmpty
@@ -1431,13 +1432,9 @@ function CurriculumProgrammesContent() {
                     </div>
                   </button>
                 </div>
-                {prog.description && <p className="mb-2.5 line-clamp-2 text-[12px] leading-5 text-foreground-500">{prog.description}</p>}
-                {/* Two tiers, because six equal chips gave the reader nothing to
-                    aim at. The top row is what a curriculum designer came to the
-                    card to do - open the programme, or build the next piece of
-                    it. The bottom row is upkeep on the record itself. */}
-                <div className="mt-auto space-y-1.5 border-t border-primary-100/70 pt-2.5">
-                  <div className="flex items-center gap-1.5">
+                {prog.description && <p className={styles.description}>{prog.description}</p>}
+                <div className="mt-auto border-t border-primary-100/70 pt-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={e => { e.stopPropagation(); openCard(); }}
@@ -1449,35 +1446,18 @@ function CurriculumProgrammesContent() {
                     </button>
                     <button
                       type="button"
-                      onClick={e => { e.stopPropagation(); openWizardForCard(); }}
-                      title={`Guided setup for ${prog.name} — its next cohort, group and module in one run`}
-                      className="programme-action-button programme-action-structure inline-flex items-center justify-center gap-1.5 rounded-lg border border-primary-200 bg-primary-50 px-2 py-1.5 text-[11px] font-bold text-primary-700 transition-smooth hover:bg-primary-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-300"
+                      className="programme-action-button programme-action-learners inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1.5 text-[11px] font-bold text-emerald-700 transition-smooth hover:bg-emerald-100"
+                      onClick={e => { e.stopPropagation(); void openProgrammeLearnerImpact(prog); }}
                     >
-                      <AppIcon className="ri-route-line text-sm"></AppIcon>
-                      Add structure
+                      <AppIcon className="ri-user-follow-line text-sm"></AppIcon>
+                      Learners
                     </button>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1">
-                    <button className="programme-action-button programme-action-source inline-flex items-center justify-center gap-1 rounded-lg border border-primary-200 bg-primary-50 px-1.5 py-1 text-[10px] font-bold text-primary-700 transition-smooth hover:bg-primary-100" onClick={e => { e.stopPropagation(); setApplyProgramme(prog); }}>
-                      <AppIcon className="ri-node-tree text-sm"></AppIcon>KSB Source
-                    </button>
-                    <button className="programme-action-button programme-action-learners inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-1.5 py-1 text-[10px] font-bold text-emerald-700 transition-smooth hover:bg-emerald-100" onClick={e => { e.stopPropagation(); void openProgrammeLearnerImpact(prog); }}>
-                      <AppIcon className="ri-user-follow-line text-sm"></AppIcon>Learners
-                    </button>
-                    <button className="programme-action-button programme-action-edit inline-flex items-center justify-center gap-1 rounded-lg border border-background-200 bg-background-50 px-1.5 py-1 text-[10px] font-bold text-foreground-700 transition-smooth hover:bg-background-100" onClick={e => { e.stopPropagation(); openEdit(prog); }}>
-                      <AppIcon className="ri-pencil-line text-sm"></AppIcon>Edit
-                    </button>
-                    <button
-                      className="programme-action-button programme-action-delete inline-flex items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-1.5 py-1 text-[10px] font-bold text-red-600 transition-smooth hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60"
-                      disabled={deletingProgrammeId === (prog.sourceId || prog.id)}
-                      onClick={e => { e.stopPropagation(); void archiveProgramme(prog); }}
-                      title="Archive this programme; it can be restored or deleted permanently from Curriculum > Archive"
-                    >
-                      <AppIcon className={deletingProgrammeId === (prog.sourceId || prog.id)
-                        ? 'ri-loader-4-line animate-spin text-sm'
-                        : 'ri-archive-line text-sm'}></AppIcon>
-                      Archive
-                    </button>
+                    <ProgrammeActionMenu programmeName={prog.name} actions={[
+                      { label: 'Add structure', icon: 'ri-route-line', title: `Guided setup for ${prog.name} — its next cohort, group and module in one run`, onSelect: openWizardForCard },
+                      { label: 'KSB Source', icon: 'ri-node-tree', onSelect: () => setApplyProgramme(prog) },
+                      { label: 'Edit', icon: 'ri-pencil-line', onSelect: () => openEdit(prog) },
+                      { label: 'Archive', icon: deletingProgrammeId === (prog.sourceId || prog.id) ? 'ri-loader-4-line animate-spin' : 'ri-archive-line', disabled: deletingProgrammeId === (prog.sourceId || prog.id), title: 'Archive this programme; it can be restored or deleted permanently from Curriculum > Archive', destructive: true, onSelect: () => { void archiveProgramme(prog); } },
+                    ]} />
                   </div>
                 </div>
               </article>
@@ -2401,7 +2381,7 @@ function ProgrammePagination({ currentPage, totalPages, onPageChange }: {
   onPageChange: (page: number) => void;
 }) {
   return (
-    <nav aria-label="Programme pages" className="flex flex-col gap-3 rounded-2xl border border-foreground-200/70 bg-background-50 p-3 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+    <nav aria-label="Programme pages" className={`${styles.pagination} flex flex-col gap-3 rounded-2xl border border-foreground-200/70 bg-background-50 p-3 shadow-sm sm:flex-row sm:items-center sm:justify-between`}>
       <span className="text-xs font-semibold text-foreground-500">
         Page {currentPage} of {totalPages}
       </span>
