@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { StudioAI } from './StudioAI';
 import { GuidanceScreenRegistration, StudioGuidanceProvider } from './GuidanceProvider';
+import type { GuidanceScreen } from './guidance';
 import { guidanceTarget, workflowIntent, useScreenGuidance } from './guidance';
 import { AssignmentGuidance } from './AssignmentGuidance';
 
@@ -70,6 +71,37 @@ it('cleans registrations on unmount and prevents stale, hidden, disabled and sel
   result.rerender(<button data-studio-guide="target">Available</button>);
   expect(guidanceTarget('target')).toBe(screen.getByRole('button'));
   result.unmount(); expect(guidanceTarget('target')).toBeNull();
+});
+
+it.each([
+  { state: 'complete' as const }, { next: 'second' }, { step: 'Next step' },
+])('clears the spotlight when the current step changes: %j', async change => {
+  const ui = (props: Partial<GuidanceScreen> = {}) => <MemoryRouter initialEntries={['/studio/assignments']}><StudioGuidanceProvider>
+    <GuidanceScreenRegistration workflow="assignment" page="Monthly Assignment" step="Instructions" state="available" next="first"
+      actions={[{ target: 'first', label: 'First', instruction: 'Read instructions.' }, { target: 'second', label: 'Second', instruction: 'Continue.' }]} {...props} />
+    <button data-studio-guide="first">First target</button><button data-studio-guide="second">Second target</button><StudioAI />
+  </StudioGuidanceProvider></MemoryRouter>;
+  const view = render(ui()); open(); ask('How do I submit my assignment?');
+  fireEvent.click(await screen.findByRole('button', { name: 'Show Me: First' }));
+  expect(screen.getByRole('button', { name: 'First target' })).toHaveClass('studio-ai-target');
+  view.rerender(ui({ state: 'loading', next: undefined }));
+  expect(screen.getByRole('button', { name: 'First target' })).toHaveClass('studio-ai-target');
+  view.rerender(ui());
+  expect(screen.getByRole('button', { name: 'First target' })).toHaveClass('studio-ai-target');
+  view.rerender(ui(change));
+  await waitFor(() => expect(document.querySelector('.studio-ai-spotlight')).toBeNull());
+  expect(screen.getByRole('button', { name: 'First target' })).not.toHaveClass('studio-ai-target');
+  expect(mocks.ask).not.toHaveBeenCalled();
+});
+
+it('removes the active spotlight when guidance ends', async () => {
+  render(<MemoryRouter initialEntries={['/studio/assignments']}><StudioGuidanceProvider><Harness /></StudioGuidanceProvider></MemoryRouter>);
+  open(); ask('How do I submit my assignment?');
+  fireEvent.click(await screen.findByRole('button', { name: 'Show Me: Next' }));
+  expect(document.querySelector('.studio-ai-spotlight')).not.toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'End guidance' }));
+  await waitFor(() => expect(document.querySelector('.studio-ai-spotlight')).toBeNull());
+  expect(mocks.ask).not.toHaveBeenCalled(); expect(mocks.write).not.toHaveBeenCalled();
 });
 
 it('does not activate a workflow for requests for protected answers', () => {

@@ -9,7 +9,30 @@
   .studio-ai-panel { right: .5rem; bottom: calc(.5rem + env(safe-area-inset-bottom)); width: calc(100vw - 1rem); height: calc(100dvh - 1rem - env(safe-area-inset-bottom)); }
   .studio-ai-panel textarea { font-size: 16px; }
 }
-.studio-ai-target { outline: 3px solid var(--studio-accent-ink, #22644c) !important; outline-offset: 5px; }
+/* Decorative top-layer frame: no control transforms, layout changes or hit area. */
+.studio-ai-spotlight {
+  position: fixed; inset: auto; margin: 0; padding: 0; border: 0;
+  box-sizing: border-box; overflow: visible; background: transparent;
+  pointer-events: none !important; user-select: none; z-index: 141;
+  outline: 2px solid var(--studio-spotlight-green, #245C46); outline-offset: 4px;
+  box-shadow: 0 0 0 7px color-mix(in srgb, var(--studio-spotlight-green, #245C46) 14%, transparent),
+    0 0 24px 8px color-mix(in srgb, var(--studio-spotlight-green, #245C46) 28%, transparent),
+    0 12px 30px -8px color-mix(in srgb, var(--studio-spotlight-green, #245C46) 32%, transparent);
+}
+.studio-ai-spotlight::backdrop { background: transparent; pointer-events: none; }
+.studio-ai-spotlight::after {
+  content: ''; position: absolute; inset: -5px; border-radius: inherit; pointer-events: none;
+  box-shadow: 0 0 22px 9px color-mix(in srgb, var(--studio-spotlight-green, #245C46) 30%, transparent);
+  animation: studio-ai-spotlight-pulse 2.8s ease-in-out infinite;
+}
+@keyframes studio-ai-spotlight-pulse { 0%, 100% { opacity: .3; } 50% { opacity: .85; } }
+@media (prefers-reduced-motion: reduce) {
+  .studio-ai-spotlight::after { animation: none; opacity: .45; }
+}
+@media (forced-colors: active) {
+  .studio-ai-spotlight { outline-color: Highlight; }
+  .studio-ai-spotlight::after { animation: none; }
+}
 
 /* Global dashboard table rules otherwise override the Studio palette in this portal. */
 .studio-ai-root [aria-label="Response table"] table { background: var(--card) !important; box-shadow: none !important; border-color: var(--border) !important; }

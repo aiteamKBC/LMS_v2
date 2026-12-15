@@ -1,5 +1,6 @@
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef } from 'react';
 import type { PlatformReply } from './platformKnowledge';
+export { highlightGuidanceTarget } from './spotlight';
 
 export type GuidanceWorkflow = 'assignment' | 'monthly-logs' | 'book-mcm' | 'progress-reviews' | 'reading' | 'conversation' | 'quiz' | 'certificate';
 export type GuidanceAction = { target: string; label: string; instruction: string; enabled?: boolean; required?: boolean };
@@ -29,51 +30,6 @@ export function guidanceTarget(id: string): HTMLElement | null {
     }
     return true;
   }) ?? null;
-}
-
-/** Geometry only. Keep the guide clear of the target without activating it. */
-export function highlightGuidanceTarget(target: HTMLElement): () => void {
-  const original = target.getAttribute('tabindex');
-  const launcher = document.querySelector<HTMLElement>('.studio-ai-launcher');
-  const launcherPosition = launcher ? { left: launcher.style.left, right: launcher.style.right, top: launcher.style.top, bottom: launcher.style.bottom } : null;
-  target.classList.add('studio-ai-target'); target.setAttribute('tabindex', '-1');
-  const position = () => {
-    const guide = document.querySelector<HTMLElement>('.studio-ai-guide');
-    if (!guide || !target.isConnected) return;
-    const box = target.getBoundingClientRect(), width = guide.offsetWidth, height = guide.offsetHeight;
-    const positions = [[window.innerWidth - width - 16, 80], [16, 80], [16, window.innerHeight - height - 16], [window.innerWidth - width - 16, window.innerHeight - height - 116]];
-    const choice = positions.find(([x, y]) => x + width + 12 < box.left || x - 12 > box.right || y + height + 12 < box.top || y - 12 > box.bottom);
-    if (choice) { guide.style.left = `${choice[0]}px`; guide.style.top = `${choice[1]}px`; guide.style.right = 'auto'; guide.style.bottom = 'auto'; }
-    if (launcher && launcherPosition) {
-      Object.assign(launcher.style, launcherPosition);
-      const button = launcher.getBoundingClientRect(), panel = guide.getBoundingClientRect();
-      const clearOf = (x: number, y: number, rect: DOMRect) => x + button.width + 12 < rect.left || x - 12 > rect.right || y + button.height + 12 < rect.top || y - 12 > rect.bottom;
-      if (!clearOf(button.left, button.top, box)) {
-        const corners = [[16, window.innerHeight - button.height - 20], [16, 80], [window.innerWidth - button.width - 20, 80]];
-        const corner = corners.find(([x, y]) => clearOf(x, y, box) && clearOf(x, y, panel));
-        if (corner) Object.assign(launcher.style, { left: `${corner[0]}px`, top: `${corner[1]}px`, right: 'auto', bottom: 'auto' });
-      }
-    }
-  };
-  const frame = requestAnimationFrame(() => {
-    target.focus({ preventScroll: true }); target.scrollIntoView({ behavior: 'instant', block: 'center' }); position();
-  });
-  // Existing lazy sections can move a footer control after the first frame.
-  // Settle once; never keep dragging the learner back as they continue working.
-  const settle = window.setTimeout(() => {
-    if (!target.isConnected) return;
-    const box = target.getBoundingClientRect();
-    if (box.top < 0 || box.bottom > window.innerHeight) target.scrollIntoView({ behavior: 'instant', block: 'center' });
-    position();
-  }, 450);
-  window.addEventListener('scroll', position, { passive: true }); window.addEventListener('resize', position);
-  const clear = () => {
-    cancelAnimationFrame(frame); window.clearTimeout(settle); window.removeEventListener('scroll', position); window.removeEventListener('resize', position);
-    target.classList.remove('studio-ai-target'); if (original === null) target.removeAttribute('tabindex'); else target.setAttribute('tabindex', original);
-    if (launcher && launcherPosition) Object.assign(launcher.style, launcherPosition);
-  };
-  const timer = window.setTimeout(clear, 10000);
-  return () => { window.clearTimeout(timer); clear(); };
 }
 
 const names: Record<GuidanceWorkflow, string> = {
@@ -113,6 +69,22 @@ export function useScreenGuidance() {
       actions: [], controls: [], platformFeatures: [], screenGuidance: true };
   };
   return { context, currentScreen, active, next, request, title: workflow ? names[workflow] : '' };
+}
+
+/** A pending check may temporarily omit next; it does not complete the step. */
+export function useGuidanceHighlight(guide: ReturnType<typeof useScreenGuidance>) {
+  const cleanup = useRef<(() => void) | null>(null);
+  const previousTarget = useRef<string | undefined>(undefined);
+  const complete = guide.active?.state === 'complete';
+  useLayoutEffect(() => () => cleanup.current?.(), [guide.active?.step, guide.active?.page,
+    guide.active?.dialog, complete, guide.context?.workflow, guide.context?.routeKey]);
+  useLayoutEffect(() => {
+    const next = guide.next?.target;
+    if (!next) return;
+    if (previousTarget.current && previousTarget.current !== next) cleanup.current?.();
+    previousTarget.current = next;
+  }, [guide.next?.target]);
+  return cleanup;
 }
 
 /** Canonical audio uses the generic noun "activity"; the registered Studio host supplies its identity. */
