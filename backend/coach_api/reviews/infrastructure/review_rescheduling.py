@@ -121,7 +121,7 @@ def require_started_reschedule(record, status, *, overlay=None):
 
 def require_imported_in_progress_reschedule(record, *, overlay):
     """Protect a started import even when its newly booked meeting is still Scheduled."""
-    from .views import LearnerCalendarConflict
+    from coach_api.views import LearnerCalendarConflict
 
     if record.status == 'in-progress':
         require_started_reschedule(record, overlay.status, overlay=overlay)

@@ -6,7 +6,7 @@ from coach_api.caseload.infrastructure.profiles import fetch_caseload_timetable_
 from coach_api.migrated_reviews import EDITABLE_STATUSES as MIGRATED_EDITABLE_STATUSES
 from coach_api.migrated_reviews import booking_event_type as migrated_booking_event_type
 from coach_api.migrated_reviews import has_lms_completion_history
-from coach_api.migrated_reviews import initial_local_status
+from coach_api.migrated_reviews import bookable_source_status
 from coach_api.migrated_reviews import programme_key as migrated_programme_key
 from coach_api.migrated_reviews import render_sections as render_migrated_sections
 from coach_api.migrated_reviews import review_family as migrated_review_family
@@ -184,15 +184,13 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
             "historicalReview": review,
         }
     family = migrated_review_family(review.get("type"))
-    psp_initial_status = (clean_text(review.get("status")) if family == "PSP"
-                          and review.get("status") in MIGRATED_EDITABLE_STATUSES else None)
     local_programme_key = migrated_programme_key(
         getattr(learner, "programme_id", None), getattr(learner, "programme", None),
     )
     eligible_for_template = bool(
         review.get("modernVisibility") != ABSENT
         and not saved_instance and not historical_completed and (not form_available or family == "PSP")
-        and family and (initial_local_status(review.get("status")) or psp_initial_status)
+        and family and bookable_source_status(review.get("status")) and not source_completed
     )
     approved_template = None
     if eligible_for_template:
@@ -468,24 +466,30 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
             "conflict": booking_conflict or bool(calendar and not association_valid),
             "canReschedule": bool(
                 review.get("modernVisibility") != ABSENT
+                and bookable_source_status(review.get("status"))
                 and association_valid and not booking_conflict and not preview_only
                 and migrated_form and booking_template
                 and snapshot_assignment_valid(saved_instance, family, local_programme_key)
-                and can_reschedule(saved_instance, calendar, family=family)
+                and can_reschedule(saved_instance, calendar, family=family,
+                                   source_status=review.get("status"))
             ),
             "canAttach": bool(
-                booked and migrated_form and saved_instance and booking_template
+                booked and bookable_source_status(review.get("status"))
+                and migrated_form and saved_instance and booking_template
                 and snapshot_assignment_valid(saved_instance, family, local_programme_key)
-                and saved_instance.status == ImportedReviewInstance.STATUS_NOT_SCHEDULED
+                and (saved_instance.status == ImportedReviewInstance.STATUS_NOT_SCHEDULED
+                     or (saved_instance.status == ImportedReviewInstance.STATUS_IN_PROGRESS
+                         and calendar.event_key != canonical_event_key))
                 and not preview_only
             ),
             "canBook": bool(
-                review.get("modernVisibility") != ABSENT
+                review.get("modernVisibility") != ABSENT and bookable_source_status(review.get("status"))
                 and migrated_form and saved_instance and booking_template
                 and snapshot_assignment_valid(saved_instance, family, local_programme_key)
                 and saved_instance.status in {
                     ImportedReviewInstance.STATUS_NOT_SCHEDULED,
                     ImportedReviewInstance.STATUS_SCHEDULED,
+                    ImportedReviewInstance.STATUS_IN_PROGRESS,
                 } and not booked and not preview_only and not booking_conflict and (not calendar or association_valid)
             ),
             "eventKey": calendar.event_key if association_valid else None,

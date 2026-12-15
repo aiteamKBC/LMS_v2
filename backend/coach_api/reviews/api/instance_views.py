@@ -18,8 +18,9 @@ from coach_api.caseload.infrastructure.profiles import fetch_source_schedule_row
 from coach_api.errors import coach_error
 from coach_api.migrated_reviews import EDITABLE_STATUSES as MIGRATED_EDITABLE_STATUSES
 from coach_api.migrated_reviews import booking_event_type as migrated_booking_event_type
-from coach_api.migrated_reviews import initial_local_status
+from coach_api.migrated_reviews import bookable_source_status
 from coach_api.migrated_reviews import review_family as migrated_review_family
+from coach_api.migrated_reviews import source_is_completed as migrated_source_is_completed
 from coach_api.migrated_reviews import validate_answers as validate_migrated_answers
 from coach_api.migrated_templates import snapshot_assignment_valid
 from coach_api.models import CoachCalendarEvent
@@ -178,10 +179,10 @@ def coach_review_instance_adopt_booking(request, instance_id):
 
     def source_allows_adoption(review):
         source_status = str(review.get("sourceStatus") or "").strip().casefold().replace(" ", "-")
-        # An initialized MCM can have saved work and a confirmed LMS meeting
-        # after Aptem advances to In Progress. Reuse that meeting; the stricter
-        # source gates for initialization and new bookings remain unchanged.
-        return bool(initial_local_status(source_status) or (family == "MCM" and source_status == "in-progress"))
+        # Keep a verified existing meeting when an active imported review has
+        # progressed in Aptem; adoption never creates another appointment.
+        return bool(bookable_source_status(source_status)
+                    and not migrated_source_is_completed(review.get("historicalReview") or {}))
 
     if (family not in {"MCM", "PR", "PR_SKILLS_RADAR"}
             or not definition.get("migratedForm") or definition.get("readOnly")
@@ -262,7 +263,8 @@ def coach_review_instance_book(request, instance_id):
     if request.method == "PATCH":
         from coach_api.migrated_rescheduling import reschedule
         return reschedule(request, instance_id)
-    if not initial_local_status(definition.get("sourceStatus")):
+    if (not bookable_source_status(definition.get("sourceStatus"))
+            or migrated_source_is_completed(definition.get("historicalReview") or {})):
         return coach_error(request, code="BOOKING_CONFLICT", message="Historical or unsupported Aptem reviews cannot be booked.", status=409)
     if not definition.get("migratedForm") or definition.get("readOnly"):
         return coach_error(request, code="NO_APPROVED_TEMPLATE", message="An approved migrated form is required before booking.", status=409)
@@ -270,11 +272,11 @@ def coach_review_instance_book(request, instance_id):
     family = migrated_review_family((definition.get("historicalReview") or {}).get("type"))
     # A Global snapshot has no programme assignment. Programme snapshots still
     # require their exact key through snapshot_assignment_valid below.
-    if (not overlay or not family or not initial_local_status(definition.get("sourceStatus"))
+    if (not overlay or not family or not bookable_source_status(definition.get("sourceStatus"))
         or not snapshot_assignment_valid(overlay, family, definition.get("migratedProgrammeKey"))):
         return coach_error(request, code="NO_APPROVED_TEMPLATE", message="An approved migrated form is required before booking.", status=409)
-    if overlay.status not in {ImportedReviewInstance.STATUS_NOT_SCHEDULED, ImportedReviewInstance.STATUS_SCHEDULED}:
-        return coach_error(request, code="BOOKING_CONFLICT", message="Only an unstarted migrated review can be booked.", status=409)
+    if overlay.status not in MIGRATED_EDITABLE_STATUSES:
+        return coach_error(request, code="BOOKING_CONFLICT", message="Only an active migrated review can be booked.", status=409)
     if definition.get("booking", {}).get("conflict"):
         return coach_error(request, code="BOOKING_CONFLICT", message="This imported review has an inconsistent calendar link.", status=409)
     try:
@@ -401,9 +403,9 @@ def coach_review_instance_book(request, instance_id):
         return coach_error(request, code="GRAPH_CREATE_FAILED", message="The Teams meeting could not be confirmed. The booking is safe to retry with the same details.", status=502)
     with transaction.atomic():
         saved = _owned_migrated_overlay(owner_email, definition, lock=True)
-        if not saved or saved.status not in {ImportedReviewInstance.STATUS_NOT_SCHEDULED, ImportedReviewInstance.STATUS_SCHEDULED}:
+        if not saved or saved.status not in MIGRATED_EDITABLE_STATUSES:
             return coach_error(request, code="BOOKING_CONFLICT", message="The review changed during booking. Reload it.", status=409)
-        if saved.status != ImportedReviewInstance.STATUS_SCHEDULED:
+        if saved.status == ImportedReviewInstance.STATUS_NOT_SCHEDULED:
             saved.status = ImportedReviewInstance.STATUS_SCHEDULED
             saved.save(update_fields=["status", "updated_at"])
     return JsonResponse(_imported_review_definition(owner_email, instance_id))
