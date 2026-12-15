@@ -2577,6 +2577,9 @@ def learner_calendar_reschedule(request, kind, pk):
         record = _learner_booking_record(kind, pk, event_key)
         if record is None:
             return _error("Booking not found.", 404)
+        from coach_api.outlook_review_links import guest_booking, ORGANIZER_NOTICE
+        if guest_booking(record):
+            return _error(ORGANIZER_NOTICE, 409)
         pending_direct_booking = (record.event_type in DIRECT_COACH_BOOKING_TYPES
                                   and record.status == CoachCalendarEvent.STATUS_NOT_SCHEDULED)
         if record.status != CoachCalendarEvent.STATUS_SCHEDULED and not pending_direct_booking:

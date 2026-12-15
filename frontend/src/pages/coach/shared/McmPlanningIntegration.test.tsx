@@ -11,20 +11,22 @@ import { ReviewInstanceModal } from './ReviewInstanceModal';
 import { fetchCoachCalendarEvents, scheduleCoachCalendarEvent, type CoachCalendarEvent } from './calendarEvents';
 import { NEXT_MCM_DELAY_REASON, NEXT_MEETING_QUESTION, NEXT_REVIEW_DELAY_REASON } from '@/pages/shared/nextReviewBooking';
 
+const coachViewAs = vi.hoisted(() => ({ enabled: false }));
+
 vi.mock('@/api/reviewInstances', async original => ({
   ...await original<typeof import('@/api/reviewInstances')>(),
   cancelMigratedReviewMeeting: vi.fn(), completeReviewInstance: vi.fn(), fetchReviewInstanceForm: vi.fn(), saveReviewInstanceAnswers: vi.fn(), submitMigratedReview: vi.fn(),
   fetchPreviousReviewSession: vi.fn(),
 }));
 vi.mock('@/hooks/useCoachIdentity', () => ({ useCoachIdentity: () => ({
-  email: 'coach@example.test', name: 'Example Coach', isInitialized: true, isViewingAsCoach: false,
+  email: 'coach@example.test', name: 'Example Coach', isInitialized: true, isViewingAsCoach: coachViewAs.enabled,
 }) }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: {} }) }));
 vi.mock('./calendarEvents', async original => ({
   ...await original<typeof import('./calendarEvents')>(), fetchCoachCalendarEvents: vi.fn(), scheduleCoachCalendarEvent: vi.fn(),
 }));
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); coachViewAs.enabled = false; vi.clearAllMocks(); vi.restoreAllMocks(); });
 
 const definition: ReviewInstanceFormDefinition = {
   source: 'curriculum',
@@ -139,6 +141,27 @@ it('cancels an imported meeting without changing the review status', async () =>
   expect(screen.getByText('Meeting cancelled in LMS and Outlook/Teams.')).toBeVisible();
   expect(screen.queryByText('Meeting booked in LMS')).not.toBeInTheDocument();
   confirmation.mockRestore();
+});
+
+it('shows the imported meeting cancellation disabled in admin view-as', async () => {
+  coachViewAs.enabled = true;
+  vi.mocked(fetchReviewInstanceForm).mockResolvedValue({
+    ...definition, source: 'aptem', migratedForm: true, canCancelMeeting: true,
+    instance: { ...definition.instance, id: 'imported-review:synthetic' },
+    template: { ...definition.template, reviewTypeCode: 'aptem_progress_review' },
+    booking: { booked: true, conflict: false, canBook: false, canReschedule: false,
+      eventKey: 'imported-review:synthetic', scheduledDate: '2027-01-15', scheduledTime: '11:00',
+      durationMinutes: 60, meetingLink: 'https://example.invalid/join', syncState: 'synced' },
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter><ReviewInstanceModal
+    instanceId="imported-review:synthetic" onClose={vi.fn()} presentation="page" />
+  </MemoryRouter></QueryClientProvider>);
+
+  const button = await screen.findByRole('button', { name: 'Cancel Meeting' });
+  expect(button).toBeDisabled();
+  fireEvent.click(button);
+  expect(cancelMigratedReviewMeeting).not.toHaveBeenCalled();
 });
 
 it('shows completed cancellation when the follow-up refresh fails', async () => {

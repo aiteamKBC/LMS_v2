@@ -1438,10 +1438,11 @@ function ReviewInstanceContent({
                 {definition.booking.meetingLink ? <a href={definition.booking.meetingLink} onClick={joinImportedBooking} onAuxClick={e => { if (e.button === 1) joinImportedBooking(); }} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block font-semibold text-primary-700 underline">Join Teams</a> : null}
               </section>
             ) : null}
-            {definition.source === 'aptem' && definition.canCancelMeeting && !isViewingAsCoach ? (
+            {definition.source === 'aptem' && definition.canCancelMeeting ? (
               <section aria-label="Cancel imported review meeting" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm">
                 <p className="text-red-800">Cancel the calendar meeting while keeping the review record and saved work.</p>
-                <button type="button" onClick={() => { void cancelImportedMeeting(); }} disabled={saving}
+                <button type="button" onClick={() => { void cancelImportedMeeting(); }} disabled={saving || isViewingAsCoach}
+                  title={isViewingAsCoach ? 'Read-only while viewing another coach workspace' : undefined}
                   className="mt-2 rounded-lg border border-red-300 bg-white px-4 py-2 font-semibold text-red-700 disabled:opacity-60">Cancel Meeting</button>
               </section>
             ) : null}

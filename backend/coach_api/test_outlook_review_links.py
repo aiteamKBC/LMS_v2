@@ -1,0 +1,359 @@
+"""Calendar association against disposable SQLite with Microsoft and caseload fixtures."""
+from copy import deepcopy
+from datetime import time
+from inspect import unwrap
+import json
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import patch
+
+from django.db import connections
+from django.db.backends.sqlite3.base import DatabaseWrapper
+from django.test import RequestFactory
+
+from . import outlook_review_links as links, views
+from .models import CoachCalendarEvent, CoachCalendarSequence, CoachingRecordingJob, ImportedReviewInstance, MigratedReviewTemplate, ReviewBookingReschedule
+
+
+class OutlookReviewLinkTests(TestCase):
+    owner = 'coach@example.invalid'
+    key = 'planned-review-2'
+
+    def setUp(self):
+        config = deepcopy(connections['default'].settings_dict)
+        self.assertEqual(config['ENGINE'], 'django.db.backends.sqlite3')
+        config['NAME'] = ':memory:'
+        db = DatabaseWrapper(config, 'default')
+        # Django keeps in-memory SQLite connections alive on DatabaseWrapper.close().
+        self.addCleanup(lambda: db.connection.close() if db.connection is not None else None)
+        self.enterContext(patch.object(connections._connections, 'default', db))
+        with db.schema_editor() as editor:
+            for model in (CoachCalendarEvent, CoachCalendarSequence, CoachingRecordingJob, MigratedReviewTemplate, ImportedReviewInstance, ReviewBookingReschedule):
+                editor.create_model(model)
+        self.enterContext(patch('socket.socket', side_effect=AssertionError('Unexpected network access')))
+        self.graph = self.enterContext(patch.object(views, 'microsoft_graph_request'))
+        self.enterContext(patch('coach_api.recordings_jobs.start_workers', return_value=False))
+        self.enterContext(patch.object(links, 'lecture_occurrences', return_value=[]))
+        self.enterContext(patch.object(views, 'require_native_review_creation'))
+        self.enterContext(patch('coach_api.imported_meeting_ownership.enabled_for', return_value=False))
+        self.profile = SimpleNamespace(pk=7, id=7, full_name='Jamie H (Test)', email='learner@example.invalid', enrolment_id=None, aptem_id=None)
+        profiles = self.enterContext(patch('learner_api.models.LearnerProfile.objects'))
+        profiles.using.return_value.select_for_update.return_value.filter.return_value.first.return_value = self.profile
+        self.base = dict(eventKey=self.key, learnerId='7', source='progress-review', status='not-scheduled',
+                         reviewTemplateId='template-1', occurrenceNumber=2, sequence=2, targetDate='2099-04-08')
+        self.enterContext(patch.object(views, 'find_generated_timetable_event', return_value=(self.base, 'Test coach')))
+        def attach(record, _base):
+            record.review_instance_id = 'review-instance'
+            record.save(update_fields=['review_instance_id'])
+        self.enterContext(patch.object(views, 'ensure_review_instance_for_calendar_record', side_effect=attach))
+        def instance(*args, **kwargs):
+            return dict(id='review-instance', calendar_event_id=CoachCalendarEvent.objects.get().pk, learner_id=7,
+                        coach_email=self.owner, review_template_id='template-1', status='scheduled')
+        self.enterContext(patch.object(views.curriculum_review_instances, 'get_review_instance', side_effect=instance))
+        self.event = dict(id='immutable', iCalUId='occurrence-uid', subject='Progress review - Jamie H (Test)',
+                          start={'dateTime': '2099-04-08T09:00:00Z'}, end={'dateTime': '2099-04-08T10:00:00Z'},
+                          organizer={'emailAddress': {'address': 'bookings@example.invalid'}}, isOrganizer=False,
+                          attendees=[{'emailAddress': {'address': self.profile.email}}],
+                          onlineMeeting={'joinUrl': 'https://teams.microsoft.com/l/meetup-join/synthetic'})
+        self.context = links.event_context(self.owner, {**self.event, 'id': 'regular'})
+        self.graph.return_value = self.event
+
+    def link(self):
+        links.link_review(self.owner, 7, self.key, self.context, self.event, self.owner)
+
+    def manage(self, version, action='release', **changes):
+        body = dict(action=action, reviewKey=self.key, learnerId=7, bookingVersion=version, **changes)
+        request = RequestFactory().post('/coach_api/coach/timetable/booking/manage', body, content_type='application/json')
+        with patch.object(links, 'authenticated_coach_email', return_value=self.owner), \
+             patch.object(views.curriculum_review_instances, 'mark_review_instance_not_scheduled', return_value=True):
+            return unwrap(links.manage_booking)(request)
+
+    def test_guest_can_release_only_the_local_booking_and_old_version_cannot_release_a_new_booking(self):
+        self.link()
+        row = CoachCalendarEvent.objects.get()
+        version = views.booking_version(row)
+        self.assertEqual(self.manage('old-version').status_code, 409)
+        self.assertFalse(ReviewBookingReschedule.objects.exists())
+        self.assertEqual(self.manage(version).status_code, 200)
+        row.refresh_from_db()
+        self.assertIsNone(row.scheduled_time)
+        self.assertEqual(row.review_instance_id, 'review-instance')
+        self.assertEqual(ReviewBookingReschedule.objects.get().graph_event_id, 'regular')
+        self.graph.assert_not_called()
+        self.link()
+        self.assertEqual(self.manage(version).status_code, 409)
+        self.assertEqual(CoachCalendarEvent.objects.get().scheduled_time, time(10))
+
+    def test_replacement_rolls_back_on_conflict_then_adopts_only_the_verified_occurrence(self):
+        self.link()
+        record = CoachCalendarEvent.objects.get()
+        version = views.booking_version(record)
+        new_event = {**self.event, 'id': 'new-immutable', 'iCalUId': 'uid-2',
+                     'start': {'dateTime': '2099-04-08T14:00:00Z'}, 'end': {'dateTime': '2099-04-08T14:30:00Z'}}
+        token = links.calendar_reference(links.event_context(self.owner, {**new_event, 'id': 'new-regular'}))
+        self.graph.return_value = new_event
+        self.enterContext(patch('coach_api.booking_availability.coach_outlook_busy_intervals', return_value=[]))
+        with patch.object(views, 'ensure_coach_booking_available', side_effect=views.LearnerCalendarConflict('Busy')):
+            self.assertEqual(self.manage(version, 'replace', reference=token).status_code, 409)
+        record.refresh_from_db()
+        self.assertEqual((record.graph_event_id, record.scheduled_time), ('regular', time(10)))
+        self.assertFalse(ReviewBookingReschedule.objects.exists())
+        response = self.manage(version, 'replace', reference=token)
+        self.assertEqual(response.status_code, 200, response.content)
+        record.refresh_from_db()
+        self.assertEqual((record.graph_event_id, record.scheduled_time), ('new-regular', time(15)))
+        from .review_rescheduling import historical_record, evidence_manifests
+        from .migrated_session_scope import booking_fingerprint
+        archived = ReviewBookingReschedule.objects.get()
+        self.assertEqual(booking_fingerprint(historical_record(record, archived)), archived.booking_fingerprint)
+        self.assertEqual(evidence_manifests(record, [archived]), [])
+        self.assertEqual([call.args[0] for call in self.graph.call_args_list], ['GET', 'GET'])
+
+    def test_relink_disputed_personal_support_plan_keeps_started_form_and_same_review(self):
+        self.key = 'imported-review:psp-test'
+        self.base.update(eventKey=self.key, source='progress-review', reviewSource='aptem',
+                         importedReviewType='Personal Support Plan', reviewTemplateId=None)
+        source = dict(id='100', aptemReviewId='psp-test', type='Personal Support Plan', status='In Progress')
+        definition = dict(instance={'id': self.key, 'learnerId': 7}, historicalReview=source,
+                          readOnly=True, booking={'canBook': True})
+        self.enterContext(patch.object(views, '_imported_review_definition', return_value=definition))
+        self.enterContext(patch.object(views, 'fetch_caseload_dashboard_profiles', return_value=[self.profile]))
+        overlay = ImportedReviewInstance.objects.create(event_key=self.key, learner_id=7, owner_email=self.owner,
+            source_review_id=100, status='in-progress', answers={'saved': 'answer'})
+        row = CoachCalendarEvent.objects.create(event_key=self.key, target_date='2099-04-08', learner_id=7,
+            owner_email=self.owner, event_type='progress-review', status='scheduled', sync_state='reconciliation',
+            graph_event_id='old-regular', scheduled_date='2020-01-15', scheduled_time='11:00', duration_minutes=30)
+        row.refresh_from_db()
+        self.enterContext(patch('coach_api.booking_availability.coach_outlook_busy_intervals', return_value=[]))
+        response = self.manage(views.booking_version(row), 'replace', reference=links.calendar_reference(self.context))
+        self.assertEqual(response.status_code, 200, response.content)
+        row.refresh_from_db()
+        overlay.refresh_from_db()
+        self.assertEqual((row.graph_event_id, row.scheduled_time, row.review_instance_id), ('regular', time(10), ''))
+        self.assertEqual((overlay.status, overlay.answers), ('in-progress', {'saved': 'answer'}))
+        self.assertEqual(ReviewBookingReschedule.objects.get().graph_event_id, 'old-regular')
+
+    def post_as_staff(self, access, *, selected_coach=None, staff_id=21, learner_id=7, context=None, release_version=None):
+        actor_email = self.owner if access == 'coach' else 'staff@example.invalid'
+        actor = SimpleNamespace(id=staff_id, email=actor_email, access=access, access_extra='')
+        coach = SimpleNamespace(id=31, email=self.owner, access='coach', access_extra='')
+        body = {'reference': links.calendar_reference(context or self.context), 'learnerId': learner_id,
+                'reviewKey': self.key, 'linkedByAdminStaffId': 999}
+        if selected_coach:
+            body['viewAsCoach'] = selected_coach
+        if release_version is not None:
+            body.update(action='release', bookingVersion=release_version)
+        path = '/booking/manage' if release_version is not None else '/outlook/link'
+        request = RequestFactory().post('/coach_api/coach/timetable' + path, body, content_type='application/json')
+        request.login_account = SimpleNamespace(subject_type='staff', subject_id=actor.id,
+                                                role='admin' if access == 'super-admin' else 'staff')
+        with patch('login.permissions.authenticate_request', return_value=request.login_account), \
+             patch('learner_api.models.StaffUser.objects') as staff, \
+             patch('coach_api.dashboard_cache.invalidate_coach_dashboard_cache'), \
+             patch('coach_api.dashboard_refresh.schedule_coach_dashboard_refresh'):
+            staff.filter.return_value.only.return_value.first.return_value = actor
+            staff.annotate.return_value.filter.return_value.only.return_value = [coach] if selected_coach == self.owner else []
+            return links.manage_booking(request) if release_version is not None else links.link(request)
+
+    def test_view_as_and_different_learner_cannot_release_the_coachs_reservation(self):
+        self.link()
+        version = views.booking_version(CoachCalendarEvent.objects.get())
+        self.assertEqual(self.post_as_staff('super-admin', selected_coach=self.owner, release_version=version).status_code, 403)
+        self.assertEqual(self.post_as_staff('coach', learner_id=8, release_version=version).status_code, 409)
+        self.assertFalse(ReviewBookingReschedule.objects.exists())
+        self.assertEqual(CoachCalendarEvent.objects.get().scheduled_time, time(10))
+
+    def test_super_admin_links_in_selected_workspace_and_retry_keeps_the_original_actor(self):
+        for admin_id in (21, 22):
+            response = self.post_as_staff('super-admin', selected_coach=self.owner, staff_id=admin_id)
+            self.assertEqual(response.status_code, 200, response.content)
+        booking = CoachCalendarEvent.objects.get()
+        operation = CoachingRecordingJob.objects.get().context
+        self.assertEqual((booking.owner_email, booking.learner_id), (self.owner, 7))
+        self.assertEqual((operation['record'], operation['linkedByAdminStaffId']), (booking.pk, 21))
+        self.assertEqual([call.args[0] for call in self.graph.call_args_list], ['GET', 'GET'])
+
+    def test_coach_links_their_own_meeting_without_accepting_a_supplied_admin_identity(self):
+        response = self.post_as_staff('coach')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(CoachCalendarEvent.objects.get().owner_email, self.owner)
+        self.assertNotIn('linkedByAdminStaffId', CoachingRecordingJob.objects.get().context)
+
+    def test_attributed_link_requires_authorized_role_selected_coach_and_matching_occurrence(self):
+        for role, selected, status in [('curriculum', self.owner, 403), ('tenant-admin', self.owner, 403),
+                                       ('coach', 'other-coach@example.invalid', 403), ('super-admin', None, 403),
+                                       ('super-admin', 'unknown@example.invalid', 403)]:
+            with self.subTest(role=role, selected=selected):
+                self.assertEqual(self.post_as_staff(role, selected_coach=selected).status_code, status)
+        other_meeting = {**self.context, 'owner': 'different@example.invalid'}
+        self.assertEqual(self.post_as_staff('super-admin', selected_coach=self.owner, context=other_meeting).status_code, 404)
+        self.graph.assert_not_called()
+        self.assertFalse(CoachCalendarEvent.objects.exists())
+        self.assertFalse(CoachingRecordingJob.objects.exists())
+
+    def test_super_admin_cannot_link_a_learner_outside_the_selected_caseload(self):
+        from learner_api.models import LearnerProfile
+        assigned = LearnerProfile.objects.using.return_value.select_for_update.return_value.filter
+        assigned.return_value.first.return_value = None
+        self.assertEqual(self.post_as_staff('super-admin', selected_coach=self.owner, learner_id=92).status_code, 409)
+        assigned.assert_called_with(pk=92, coach_email__iexact=self.owner, lifecycle_status='active')
+        self.assertFalse(CoachCalendarEvent.objects.exists())
+        self.assertFalse(CoachingRecordingJob.objects.exists())
+
+    def test_guest_occurrence_is_linked_once_and_keeps_original_meeting(self):
+        self.link()
+        self.link()
+        row = CoachCalendarEvent.objects.get()
+        self.assertTrue(links.guest_booking(row))
+        self.assertEqual((row.learner_id, row.sequence, row.scheduled_time, row.status), (7, 2, time(10), 'scheduled'))
+        self.assertEqual(row.meeting_link, self.event['onlineMeeting']['joinUrl'])
+        self.assertEqual(row.graph_event_id, 'regular')
+        self.assertEqual(CoachingRecordingJob.objects.count(), 1)
+        from learner_api.calendar import _serialize_event, _verified_native_review_booking
+        instance = views.curriculum_review_instances.get_review_instance(row.review_instance_id)
+        learner = SimpleNamespace(pk=70)
+        self.assertTrue(_verified_native_review_booking(learner, self.profile, row, instance, {self.profile.email}))
+        self.assertFalse(_verified_native_review_booking(learner, SimpleNamespace(id=8), row, instance, {self.profile.email}))
+        projection = _serialize_event(row, review_types_by_template={'template-1': {'code': 'progress_review'}},
+            templates_by_id={'template-1': {'name': 'Progress review'}}, compact=True, include_meeting_link=True)
+        self.assertEqual((projection['id'], projection['status'], projection['scheduledTime'], projection['meetingLink']),
+                         (self.key, 'scheduled', '10:00', row.meeting_link))
+        with self.assertRaisesRegex(ValueError, 'managed by its Outlook organizer'):
+            views.persist_calendar_sync_reservation(row)
+        self.graph.assert_not_called()
+
+    def test_new_outlook_time_updates_exact_record_and_preserves_original_target(self):
+        self.link()
+        context = CoachingRecordingJob.objects.get().context
+        self.event.update(start={'dateTime': '2099-04-09T14:00:00Z'}, end={'dateTime': '2099-04-09T14:30:00Z'})
+        links.refresh_booking(context)
+        row = CoachCalendarEvent.objects.get()
+        self.assertEqual((row.scheduled_date.isoformat(), row.scheduled_time, row.duration_minutes),
+                         ('2099-04-09', time(15), 30))
+        self.assertEqual(row.target_date.isoformat(), '2099-04-08')
+        self.assertEqual([call.args[0] for call in self.graph.call_args_list], ['GET'])
+
+    def test_verified_external_cancellation_releases_only_the_booking(self):
+        self.link()
+        self.event['isCancelled'] = True
+        with patch.object(views.curriculum_review_instances, 'mark_review_instance_not_scheduled', return_value=True), \
+             patch('coach_api.reconciliation_links.for_calendar', return_value=None), \
+             patch('coach_api.imported_meeting_ownership.required_for_record', return_value=False):
+            links.refresh_booking(CoachingRecordingJob.objects.get().context)
+        row = CoachCalendarEvent.objects.get()
+        self.assertEqual((row.status, row.review_instance_id, row.scheduled_date), ('not-scheduled', 'review-instance', None))
+        self.assertEqual([call.args[0] for call in self.graph.call_args_list], ['GET'])
+
+    def test_different_learner_or_private_meeting_never_creates_a_booking(self):
+        self.base['learnerId'] = '8'
+        with self.assertRaisesRegex(ValueError, 'unbooked'):
+            self.link()
+        self.base['learnerId'] = '7'
+        self.event['sensitivity'] = 'private'
+        with self.assertRaisesRegex(ValueError, 'unavailable'):
+            self.link()
+        self.assertFalse(CoachCalendarEvent.objects.exists())
+
+    def test_imported_monthly_review_uses_existing_form_and_organizer_event(self):
+        self.key = 'imported-review:monthly-test'
+        self.base.update(eventKey=self.key, source='mcr', reviewSource='aptem')
+        self.event['isOrganizer'] = True
+        self.event['organizer']['emailAddress']['address'] = self.owner
+        overlay = ImportedReviewInstance.objects.create(event_key=self.key, learner_id=7, owner_email=self.owner,
+            source_review_id=100, template_snapshot={'sections': [{'name': 'agenda'}]}, status='not-scheduled')
+        source = dict(id='100', aptemReviewId='monthly-test', type='Monthly Coaching Meeting', status='Planned')
+        definition = dict(instance={'id': self.key, 'learnerId': 7}, historicalReview=source, readOnly=False)
+        with patch.object(views, '_imported_review_definition', return_value=definition):
+            self.link()
+        overlay.refresh_from_db()
+        row = CoachCalendarEvent.objects.get()
+        self.assertEqual((row.event_key, row.event_type, overlay.status), (self.key, 'mcr', 'scheduled'))
+        self.assertFalse(links.guest_booking(row))
+        self.graph.assert_not_called()
+
+    def test_other_coach_cannot_consume_a_signed_occurrence(self):
+        request = RequestFactory().post('/link', {'learnerId': 7, 'reviewKey': self.key,
+            'reference': links.calendar_reference(self.context)}, content_type='application/json')
+        request.coach_email = 'another-coach@example.invalid'
+        self.assertEqual(unwrap(links.link)(request).status_code, 404)
+        self.graph.assert_not_called()
+
+    def test_existing_lms_booking_tracks_the_proven_organizer_event_without_adopting_a_new_key(self):
+        self.link()
+        row = CoachCalendarEvent.objects.get()
+        row.idempotency_key, row.graph_organizer_email = 'existing-booking-request', self.owner
+        row.save()
+        self.event['organizer']['emailAddress']['address'] = self.owner
+        request = RequestFactory().get('/outlook', {'start': '2099-04-08', 'end': '2099-04-08'})
+        request.coach_email = self.owner
+        with patch.object(links, 'load_coach_calendar', return_value=[{**self.event, 'id': row.graph_event_id}]):
+            response = unwrap(links.calendar_feed)(request)
+        self.assertEqual(json.loads(response.content)['events'][0]['eventKey'], self.key)
+        job = CoachingRecordingJob.objects.get(context__existing='immutable')
+        self.event.update(start={'dateTime': '2099-04-09T15:00:00Z'}, end={'dateTime': '2099-04-09T16:00:00Z'})
+        links.refresh_booking(job.context)
+        row.refresh_from_db()
+        self.assertEqual((row.scheduled_time, row.idempotency_key), (time(16), 'existing-booking-request'))
+
+    def test_outlook_conflict_preserves_existing_time_and_submitted_answers(self):
+        self.link()
+        CoachCalendarEvent.objects.update(review_responses={'saved': 'answer'})
+        self.event.update(start={'dateTime': '2099-04-09T14:00:00Z'}, end={'dateTime': '2099-04-09T14:30:00Z'})
+        links.refresh_booking(CoachingRecordingJob.objects.get().context)
+        row = CoachCalendarEvent.objects.get()
+        self.assertEqual((row.scheduled_time, row.sync_state, row.review_responses), (time(10), 'reconciliation', {'saved': 'answer'}))
+
+    def test_inviting_a_different_caseload_learner_requires_manual_review(self):
+        self.link()
+        self.event['attendees'] = [{'emailAddress': {'address': 'other-learner@example.invalid'}}]
+        from learner_api.models import LearnerProfile
+        lookup = LearnerProfile.objects.using.return_value.filter.return_value.annotate.return_value
+        lookup.filter.return_value.exists.return_value = True
+        links.refresh_booking(CoachingRecordingJob.objects.get().context)
+        row = CoachCalendarEvent.objects.get()
+        self.assertEqual((row.learner_id, row.sync_state), (7, 'reconciliation'))
+
+    def test_feed_shows_private_and_subminute_events_without_exposing_private_details(self):
+        private = {**self.event, 'sensitivity': 'private', 'start': {'dateTime': '2099-04-08T09:00:30Z'}}
+        request = RequestFactory().get('/outlook', {'start': '2099-04-08', 'end': '2099-04-08'})
+        request.coach_email = self.owner
+        with patch.object(links, 'load_coach_calendar', return_value=[self.event, private]):
+            response = unwrap(links.calendar_feed)(request)
+        public, hidden = json.loads(response.content)['events']
+        self.assertTrue(public['reference'])
+        self.assertEqual((hidden['title'], hidden['reference'], hidden['meetingLink']), ('Busy', None, ''))
+
+    def test_feed_classifies_catchups_without_linking_a_learner_or_matching_staff_meetings(self):
+        from learner_api.models import LearnerProfile
+        def event(key, subject, address, sensitivity='normal'):
+            return {**self.event, 'id': key, 'iCalUId': key, 'subject': subject, 'sensitivity': sensitivity,
+                    'attendees': [{'emailAddress': {'address': address}}]}
+        events = [
+            event('learner', 'Catch-up session', self.profile.email.upper()),
+            event('staff', 'Team catch-up', 'staff@example.invalid'),
+            event('private', 'Learner catch-up', self.profile.email, 'private'),
+            event('admin', '4-PR report preparation', self.profile.email),
+            event('pr', 'Progress Review Meeting', self.profile.email),
+            event('support', 'Learner support session', self.profile.email),
+        ]
+        roster = LearnerProfile.objects.using.return_value.filter.return_value.annotate.return_value.filter.return_value
+        roster.values_list.return_value = [self.profile.email]
+        request = RequestFactory().get('/outlook', {'start': '2099-04-08', 'end': '2099-04-08'})
+        request.coach_email = self.owner
+        with patch.object(links, 'load_coach_calendar', return_value=events):
+            result = json.loads(unwrap(links.calendar_feed)(request).content)['events']
+        self.assertEqual([row['category'] for row in result], ['CATCH_UP', 'OTHER', 'OTHER', 'OTHER', 'PR', 'SUPPORT'])
+        self.assertTrue(all(row['eventKey'] is None for row in result))
+        LearnerProfile.objects.using.return_value.filter.assert_called_with(coach_email__iexact=self.owner, lifecycle_status='active')
+        roster.values_list.assert_called_once()
+        self.assertFalse(CoachCalendarEvent.objects.exists())
+
+    def test_matched_booking_supplies_its_type_even_if_outlook_has_a_different_title(self):
+        self.link()
+        booking = CoachCalendarEvent.objects.get()
+        CoachCalendarEvent.objects.update(event_type='catch-up')
+        request = RequestFactory().get('/outlook', {'start': '2099-04-08', 'end': '2099-04-08'})
+        request.coach_email = self.owner
+        with patch.object(links, 'load_coach_calendar', return_value=[{**self.event, 'id': booking.graph_event_id}]):
+            row, = json.loads(unwrap(links.calendar_feed)(request).content)['events']
+        self.assertEqual((row['eventKey'], row['category']), (self.key, 'CATCH_UP'))

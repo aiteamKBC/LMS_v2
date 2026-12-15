@@ -48,8 +48,8 @@ def _delete_verified_outlook_event(record):
         ) from exc
 
 
-def cancel(owner_email, event_key):
-    """Remove only the selected appointment after its Graph cancellation succeeds.
+def cancel(owner_email, event_key, *, release_version=None, expected_learner_id=None):
+    """Cancel the invitation, or release only the version explicitly selected in the LMS.
 
     The learner, calendar, and overlay locks match the booking/reschedule order.
     A failed or uncertain Graph call rolls back the local release. A later retry
@@ -71,6 +71,8 @@ def cancel(owner_email, event_key):
     if family not in {"MCM", "PR", "PR_SKILLS_RADAR", "PSP"}:
         raise ImportedMeetingCancelConflict("This imported review has no supported meeting.")
     learner_id = definition["instance"]["learnerId"]
+    if expected_learner_id is not None and str(learner_id) != str(expected_learner_id):
+        raise ImportedMeetingCancelConflict("The learner association changed. Refresh the calendar.")
     learner = next((row for row in v.fetch_caseload_dashboard_profiles(owner)
                     if int(getattr(row, "id", 0) or 0) == learner_id), None)
     if learner is None:
@@ -80,6 +82,9 @@ def cancel(owner_email, event_key):
         with transaction.atomic():
             v.lock_learner_calendar(learner_id)
             record = booking_for_imported_review(learner, source, lock=True)
+            from .outlook_review_links import clear_link_marker, guest_booking, ORGANIZER_NOTICE
+            if release_version is None and guest_booking(record):
+                raise ImportedMeetingCancelConflict(ORGANIZER_NOTICE)
             allowed_ids = {learner_id}
             if str(getattr(learner, "enrolment_id", "") or "").isdigit():
                 allowed_ids.add(int(learner.enrolment_id))
@@ -89,15 +94,19 @@ def cancel(owner_email, event_key):
             expected_type = "progress-review" if is_personal_support_plan(source.get("type")) else v.migrated_booking_event_type(family)
             if record.event_type != expected_type or record.review_instance_id or record.review_template_id or for_calendar(record):
                 raise ImportedMeetingCancelConflict("This meeting has a conflicting Review association.")
+            if release_version is not None:
+                from .booking_reservations import booking_version
+                if not release_version or release_version != booking_version(record):
+                    raise ImportedMeetingCancelConflict("The booking changed. Refresh the calendar before releasing it.")
             if record.sync_state == CoachCalendarEvent.SYNC_CANCELLED and not record.scheduled_date:
                 return record
-            if (record.sync_state not in {CoachCalendarEvent.SYNC_SYNCED, CoachCalendarEvent.SYNC_FAILED}
+            if release_version is None and (record.sync_state not in {CoachCalendarEvent.SYNC_SYNCED, CoachCalendarEvent.SYNC_FAILED}
                     or not record.graph_event_id or not record.scheduled_date or not record.scheduled_time):
                 raise ImportedMeetingCancelConflict("This meeting is not confirmed in Outlook. Reload or reconcile it first.")
             overlay = ImportedReviewInstance.objects.select_for_update().filter(
                 owner_email__iexact=owner, event_key=event_key, learner_id=learner_id,
             ).first()
-            if overlay and overlay.source_review_id != source.get("id"):
+            if overlay and str(overlay.source_review_id) != str(source.get("id")):
                 raise ImportedMeetingCancelConflict("The imported Review source association changed.")
             if ownership.required_for_record(record):
                 ownership.require_activation_ready()
@@ -114,8 +123,9 @@ def cancel(owner_email, event_key):
                 ((snapshot.get("storage") or {}).get("stored") or
                  (overlay.meeting_intelligence or {}).get("actualSession"))) else None
             archive_booking(record, SimpleNamespace(scheduled_date=None,
-                scheduled_time=None, duration_minutes=0), overlay=archive_overlay)
-            _delete_verified_outlook_event(record)
+                scheduled_time=None, duration_minutes=0), overlay=archive_overlay, retain_provider=release_version is not None)
+            if release_version is None:
+                _delete_verified_outlook_event(record)
             if has_ownership:
                 ownership.retire_after_cancel(record)
             if overlay and overlay.status == ImportedReviewInstance.STATUS_SCHEDULED:
@@ -135,7 +145,7 @@ def cancel(owner_email, event_key):
             record.save(update_fields=[
                 "status", "scheduled_date", "scheduled_time", "pending_previous_date",
                 "pending_previous_time", "pending_previous_duration_minutes", "sync_state",
-                "last_graph_sync_error", "updated_at",
+                "last_graph_sync_error", *clear_link_marker(record), "updated_at",
             ])
             return record
     except (ReviewIdentityConflict, ownership.MeetingOwnershipError) as exc:
