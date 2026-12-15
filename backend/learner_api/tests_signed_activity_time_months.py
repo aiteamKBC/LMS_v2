@@ -2,6 +2,7 @@
 from copy import deepcopy
 import json
 import sqlite3
+from types import SimpleNamespace
 
 from django.test import SimpleTestCase
 from old_otjh.service import ServiceError
@@ -32,6 +33,19 @@ class SignedActivityTimeMonthsTests(SimpleTestCase):
         self.owner = {'id': 70, 'enrolment_id': 7, 'aptem_id': 42}
         self.statements = []
         self.enterContext(patch.object(guards.repository, 'query', side_effect=self.query))
+        self.enterContext(patch.object(guards, 'connections', {'enrolment': SimpleNamespace(vendor='sqlite')}))
+        # This consumer suite uses SQLite for retained-capture assertions. The
+        # canonical PostgreSQL status selector has its own real-PG coverage.
+        self.enterContext(patch.object(monthly_logs, '_canonical_status_rows', side_effect=self.status_rows))
+
+    def status_rows(self, owner, months, *, query=None):
+        result = []
+        for month in months:
+            target = self.db.execute('SELECT month_status FROM Learner.learner_monthly_targets WHERE learner_id=? AND report_month=?', [owner['id'], month]).fetchone()
+            roles = {r[0] for r in self.db.execute('SELECT signer_role FROM Learner.learner_monthly_signatures WHERE learner_id=? AND report_month=? AND review_confirmed=1', [owner['id'], month])}
+            result.append({'report_month': month, 'month_status': target[0] if target else None,
+                           'learner_signed': 'learner' in roles, 'coach_signed': 'coach' in roles})
+        return result
 
     def query(self, sql, params=()):
         self.statements.append(sql)

@@ -7,7 +7,7 @@ from . import canonical_learning
 from .module_placement_sql import current_module_sql
 from .point_structure import point_projection
 from .presentation_json import presentation_object
-from .weekly_poster import poster_fields
+from .weekly_poster import poster_fields, weekly_cover_fields
 
 STAKEHOLDER_MODULES = frozenset({
     'MOD-KBC-PMP-M01-SMR',
@@ -175,7 +175,7 @@ def weekly_presentation(module_id, week_id, activity_ids, *, studio=False):
         'uploadSource', c.settings_json->'uploadSource') AS poster_resources,''' if studio else ''
     extra_settings = "'sourceMaterialKey',c.settings_json->'sourceMaterialKey','canonical_component_id',c.settings_json->'canonical_component_id','canonical_activity_id',c.settings_json->'canonical_activity_id','bookNarrationAssetId',c.settings_json->'bookNarrationAssetId','publicationBatch',c.settings_json->'publicationBatch','parent_activity_id',c.settings_json->'parent_activity_id','teachingWeek',c.settings_json->'teachingWeek','navigationOnly',c.settings_json->'navigationOnly','sourceSectionTitle',c.settings_json->'sourceSectionTitle','masterstudyMaterialId',c.settings_json->'masterstudyMaterialId'," if studio else ''
     if studio:
-        extra_settings += "'readingSourceId',c.settings_json->'readingSourceId',"
+        extra_settings += "'readingSourceId',c.settings_json->'readingSourceId','studioWeekCover',c.settings_json->'studioWeekCover',"
     rows = canonical_learning.query(f'''SELECT c.id, {extra_select}jsonb_build_object(
         {extra_settings}
         'source_content_type', c.settings_json->'source_content_type',
@@ -206,5 +206,8 @@ def weekly_presentation(module_id, week_id, activity_ids, *, studio=False):
                       if module_id not in STAKEHOLDER_MODULES or fields.get('studio', {}).get('weeklyRole') == 'poster' else {})
             if poster:
                 fields.setdefault('studio', {})['poster'] = poster
+            cover = weekly_cover_fields(module_id, week_id, row['presentation'])
+            if cover:
+                fields.setdefault('studio', {})['weeklyCover'] = cover
         result[row['id']] = fields
     return result

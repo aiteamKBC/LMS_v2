@@ -7,7 +7,28 @@ const mock = vi.hoisted(() => ({ load: vi.fn(), events: new Map<string, () => vo
 vi.mock('lottie-web', () => ({ default: { loadAnimation: mock.load } }));
 let fine = true, reduced = false, contrast = false;
 let frame: ((time: number) => void) | undefined;
+let restorePopover: (() => void) | undefined;
 const listeners = new Set<() => void>();
+function popoverSupport() {
+  const shown = new WeakSet<Element>();
+  const showDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'showPopover');
+  const hideDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'hidePopover');
+  const show = vi.fn(function (this: HTMLElement) { shown.add(this); });
+  const hide = vi.fn(function (this: HTMLElement) { shown.delete(this); });
+  Object.defineProperty(HTMLElement.prototype, 'showPopover', { configurable: true, value: show });
+  Object.defineProperty(HTMLElement.prototype, 'hidePopover', { configurable: true, value: hide });
+  const matches = Element.prototype.matches;
+  vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, selector: string) {
+    return selector === ':popover-open' ? shown.has(this) : matches.call(this, selector);
+  });
+  restorePopover = () => {
+    if (showDescriptor) Object.defineProperty(HTMLElement.prototype, 'showPopover', showDescriptor);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'showPopover');
+    if (hideDescriptor) Object.defineProperty(HTMLElement.prototype, 'hidePopover', hideDescriptor);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'hidePopover');
+  };
+  return { show, hide };
+}
 const move = (x = 100, y = 200, pointerType = 'mouse') => {
   fireEvent(document.body, Object.assign(new Event('pointermove', { bubbles: true }), { clientX: x, clientY: y, pointerType }));
   act(() => { const next = frame; frame = undefined; next?.(0); });
@@ -36,7 +57,74 @@ beforeEach(() => {
       pause: mock.pause, setSegment: mock.segment, goToAndStop: mock.stop, playSegments: mock.play, destroy: mock.destroy };
   });
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); restorePopover?.(); restorePopover = undefined; vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+it('raises the pen above select options without intercepting selection or reopening on every move', async () => {
+  const { show, hide } = popoverSupport();
+  const changed = vi.fn();
+  const view = render(<><StudioPenCursor /><select aria-label="Recording" onChange={changed}>
+    <optgroup label="Linked"><option value="one">First</option><option value="two">Second</option></optgroup>
+  </select></>);
+  await ready(); move();
+  const overlay = document.querySelector('[data-studio-pen-overlay]')!;
+  expect(overlay).toHaveAttribute('popover', 'manual');
+  expect(show).toHaveBeenCalledOnce();
+  const select = document.querySelector('select')!;
+  fireEvent.click(select, { detail: 1 });
+  expect(show).toHaveBeenCalledTimes(2);
+  expect(hide).toHaveBeenCalledOnce();
+  const option = select.options[1];
+  for (let i = 0; i < 5; i++) {
+    fireEvent(option, Object.assign(new Event('pointermove', { bubbles: true }), { pointerType: 'mouse', clientX: 150, clientY: 250 }));
+    act(() => { const next = frame; frame = undefined; next?.(0); });
+  }
+  expect(show).toHaveBeenCalledTimes(3);
+  expect(overlay).toHaveStyle({ visibility: 'visible', transform: 'translate3d(150px, 250px, 0)' });
+  fireEvent.change(select, { target: { value: 'two' } });
+  expect(changed).toHaveBeenCalledOnce();
+  expect(select).toHaveValue('two');
+  fireEvent.keyDown(select, { key: 'Escape' });
+  expect(document.body).not.toHaveAttribute('data-studio-pen-cursor');
+  expect(overlay.matches(':popover-open')).toBe(false);
+  move(); expect(overlay.matches(':popover-open')).toBe(true);
+  view.unmount();
+  expect(overlay).not.toHaveAttribute('popover');
+  expect(document.body).not.toHaveAttribute('data-studio-pen-cursor');
+});
+
+it('raises the same decorative pen when entering a custom popover menu', async () => {
+  const { show } = popoverSupport();
+  render(<><StudioPenCursor /><div popover="manual"><button>Menu item</button></div></>);
+  await ready(); move();
+  fireEvent(document.querySelector('button')!, Object.assign(new Event('pointerover', { bubbles: true }), { pointerType: 'mouse', clientX: 12, clientY: 24 }));
+  act(() => frame?.(0));
+  expect(show).toHaveBeenCalledTimes(2);
+  expect(document.querySelector('[data-studio-pen-overlay]')).toHaveStyle({ visibility: 'visible' });
+});
+
+it('anchors the nib after opening a previously display-none popover', async () => {
+  popoverSupport();
+  render(<StudioPenCursor />);
+  await waitFor(() => expect(mock.load).toHaveBeenCalledOnce());
+  const overlay = document.querySelector('[data-studio-pen-overlay]')!;
+  const pen = overlay.querySelector('image')!;
+  Object.assign(pen, { getCTM: () => overlay.matches(':popover-open')
+    ? { a: 1, b: 0, c: 0, d: 1, e: 10, f: 20 }
+    : { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 } });
+  await ready(); move();
+  expect(overlay.firstElementChild).toHaveStyle({ transform: 'translate(-14.933px, -940.311px)' });
+  fireEvent.keyDown(document, { key: 'Tab' });
+  move();
+  expect(overlay.firstElementChild).toHaveStyle({ transform: 'translate(-14.933px, -940.311px)' });
+});
+
+it('restores the native pointer if promotion to the top layer fails', async () => {
+  const { show } = popoverSupport();
+  show.mockImplementation(() => { throw new DOMException('Unavailable', 'InvalidStateError'); });
+  render(<StudioPenCursor />); await ready(); move();
+  expect(document.body).not.toHaveAttribute('data-studio-pen-cursor');
+  expect(document.querySelector('[data-studio-pen-overlay]')).toHaveStyle({ visibility: 'hidden' });
+});
 
 it('keeps the native pointer while loading, coalesces movement and anchors the original nib', async () => {
   render(<StudioPenCursor />);

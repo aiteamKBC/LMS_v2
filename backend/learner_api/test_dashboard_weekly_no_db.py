@@ -275,6 +275,37 @@ class DashboardWeeklyTests(SimpleTestCase):
         slots = [{'slotNumber': n, 'weekId': 'W1', 'type': 'live-session'} for n in (1, 2)]
         self.assertEqual([weekly.slot_id('M1', slot) for slot in slots], ['slot:M1:1', 'slot:M1:2'])
 
+    def test_studio_keeps_resolved_occurrence_metadata_without_changing_tab_contract(self):
+        from . import live_session_access
+        identity = dict(occurrenceId='O4', seriesId='S1', sessionNumber=4, recordingReady=True)
+        module = {'moduleId': 'M1', 'weeks': [{'weekId': 'W1', 'components': [{'componentId': 'C1'}]}]}
+        for studio in (False, True):
+            source = SimpleNamespace(pk=265, programme='P', _canonical_training_plan=[module])
+            navigation = dict(id='M1:1', moduleId='M1', weekId='W1', kind='live-session', slotNumber=1)
+            selected = dict(weekId='M1:1', activities=[dict(id='C1', expectedHours=2, status='not-started')])
+            with self.subTest(studio=studio), \
+                    patch.object(weekly.canonical_learning, 'require_profile', return_value={'id': 17}), \
+                    patch.object(weekly, 'learner_profile_for_source', return_value=SimpleNamespace(pk=17, enrolment_id=265)), \
+                    patch.object(weekly, 'install_canonical_training_plan_module_ids'), \
+                    patch.object(weekly, 'install_canonical_training_plan_modules', return_value=[module]), \
+                    patch.object(weekly, 'read_weekly_learning', return_value={'weeks': [navigation], 'selectedWeek': selected}), \
+                    patch.object(weekly, '_resolve_from_master', return_value=([], [], [{'componentId': 'C1', 'type': 'live_session'}])) as resolve, \
+                    patch.object(weekly, '_apply_programme_assignment_template', side_effect=lambda rows, programme: rows), \
+                    patch.object(live_session_access, 'annotate_access', return_value=[{'componentId': 'C1', 'type': 'live_session', '_studioLiveSession': identity}]) as access, \
+                    patch.object(weekly, 'reflection_ksbs', return_value={}), \
+                    patch.object(weekly, 'recorded_ksbs', return_value={}), \
+                    patch.object(weekly, 'weekly_presentation', return_value={'C1': {'studio': {'weeklyRole': 'live'}}} if studio else {}):
+                result = weekly.read_dashboard_weekly(source, 265, module_id='M1', week_id='slot:M1:1', home_projection=studio)
+            self.assertEqual(resolve.call_args.kwargs['live_session_ids'], studio)
+            self.assertEqual(resolve.call_args.kwargs['week_ids'], ['W1'])
+            self.assertEqual(access.call_args.kwargs, {'include_identity': True} if studio else {})
+            activity = result['selectedWeek']['activities'][0]
+            self.assertEqual(activity['expectedHours'], 2)
+            if studio:
+                self.assertEqual(activity['studio'], dict(weeklyRole='live', liveSession=identity))
+            else:
+                self.assertNotIn('studio', activity)
+
     def test_invalid_module_or_slot_fails_closed(self):
         with patch.object(weekly.canonical_learning, 'require_profile', return_value={'id': 17}), \
              patch.object(weekly, 'learner_profile_for_source', return_value=SimpleNamespace(pk=17, enrolment_id=265)), \

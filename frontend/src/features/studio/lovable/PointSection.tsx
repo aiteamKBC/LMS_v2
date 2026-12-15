@@ -71,7 +71,7 @@ export function PointSection({ point, label, handlers, index = 0, feature = fals
       <header className={cn("relative overflow-hidden", feature ? "bg-brand-deep text-primary-foreground" : accents[index % accents.length])}>
         <div className={cn("absolute inset-0", feature ? "pattern-grid-light" : patterns[index % patterns.length], "[mask-image:linear-gradient(to_left,black,transparent_75%)]")} aria-hidden />
         <Deco className="absolute -right-24 -top-24 h-80 w-80" stroke={feature ? "var(--paper)" : "var(--forest)"} opacity={feature ? 0.2 : 0.22} />
-        <div className="relative grid grid-cols-[minmax(0,1fr)_auto] items-start gap-4 p-6 sm:p-8">
+        <div className="studio-point-heading relative grid grid-cols-[minmax(0,1fr)_auto] items-start gap-4 p-6 sm:p-8">
           <div className="min-w-0">
             <div className="flex items-baseline gap-4">
               <span className={cn("font-display text-6xl font-light leading-none sm:text-7xl", feature ? "text-quiz" : "text-primary/80")}>{num}</span>
@@ -97,7 +97,7 @@ export function PointSection({ point, label, handlers, index = 0, feature = fals
       </header>
 
       {!collapsed && (
-        <div className="space-y-9 px-4 py-7 sm:px-8 sm:py-8">
+        <div className="studio-point-content space-y-9 px-4 py-7 sm:px-8 sm:py-8">
           <PointGuidance point={point} />
 
           {sections.map(({ group: g, items }) => {

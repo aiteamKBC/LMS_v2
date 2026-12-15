@@ -68,14 +68,11 @@ def require_open_month(owner, month, *, query=None):
     query = query or repository.query
     from .finalization_locks import lock_query
     lock_query(query, [(owner['id'], month)], vendor=connections[repository._query_alias.get() or 'enrolment'].vendor)
-    targets = query('''SELECT month_status FROM "Learner".learner_monthly_targets
-        WHERE learner_id=%s AND report_month=%s AND month_status IN ('partially_signed','locked')''', [owner['id'], month])
-    if targets:
+    from .monthly_logs import canonical_lock_state
+    state = canonical_lock_state(owner, month, query=query)
+    if state['month_status'] in {'partially_signed', 'locked'}:
         raise ServiceError('This monthly log is signed or locked. No time was changed.',
-                           'month_locked' if targets[0]['month_status'] == 'locked' else 'month_signed', 409)
-    if query('''SELECT report_month FROM "Learner".learner_monthly_signatures
-        WHERE learner_id=%s AND report_month=%s AND review_confirmed IS TRUE''', [owner['id'], month]):
-        raise ServiceError('This monthly log is signed. No time was changed.', 'month_signed', 409)
+                           'month_locked' if state['month_status'] == 'locked' else 'month_signed', 409)
     events = query('''SELECT event_type FROM "Learner".manual_month_finalization_events
         WHERE learner_id=%s AND report_month=%s ORDER BY id DESC LIMIT 1''', [owner['id'], month])
     if events and events[0]['event_type'] == 'finalized':

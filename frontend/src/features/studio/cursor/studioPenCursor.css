@@ -6,6 +6,12 @@ body[data-studio-pen-cursor], body[data-studio-pen-cursor] * { cursor: none !imp
   left: 0;
   width: 0;
   height: 0;
+  /* Reset UA popover layout without adding a focusable or clickable surface. */
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: transparent;
   z-index: 2147483647;
   visibility: hidden;
   pointer-events: none !important;
@@ -13,4 +19,5 @@ body[data-studio-pen-cursor], body[data-studio-pen-cursor] * { cursor: none !imp
   will-change: transform;
 }
 .studio-pen-overlay * { pointer-events: none !important; }
+.studio-pen-overlay::backdrop { pointer-events: none; background: transparent; }
 @media print { .studio-pen-overlay { display: none; } }
