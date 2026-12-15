@@ -10,3 +10,6 @@
   .studio-ai-panel textarea { font-size: 16px; }
 }
 .studio-ai-target { outline: 3px solid var(--studio-accent-ink, #22644c) !important; outline-offset: 5px; }
+
+.studio-ai-guide { position: fixed; z-index: 134; right: 1rem; top: 5rem; width: min(24rem, calc(100vw - 2rem)); max-height: 35dvh; overflow-y: auto; }
+@media (max-width: 639px) { .studio-ai-guide { top: 5rem; max-height: 28dvh; } }

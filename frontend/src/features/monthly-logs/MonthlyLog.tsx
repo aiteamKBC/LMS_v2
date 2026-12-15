@@ -1,3 +1,4 @@
+import { GuidanceScreenRegistration } from '@/features/studio/ai/GuidanceProvider';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -144,12 +145,16 @@ export function MonthlyLog({ id, month, summary, base, perspective, workflow, em
     ? [{ role: 'Learner', signature: data.student_signature, own: false }]
     : [{ role: 'Learner', signature: data.student_signature, own: canActAsStudent }, { role: 'Coach', signature: data.coach_signature, own: !canActAsStudent && perspective === 'coach' }];
   return <div className={`${design.reportPage} ${journal.page}`}>
+    <GuidanceScreenRegistration workflow="monthly-logs" page="Monthly Logs" step={data.student_signature ? 'Learner signature saved' : readOnly ? 'Review monthly record' : 'Review and sign monthly record'} priority={30}
+      state={readOnly ? 'readonly' : data.student_signature ? 'complete' : 'available'} next={readOnly || data.student_signature ? 'log-report-month' : 'log-sign'}
+      actions={[{ target: 'log-report-month', label: 'Report month', instruction: 'Review the monthly hours and activities. Signing is controlled by the existing month and signature rules.' },
+        { target: 'log-sign', label: 'Sign as learner', instruction: 'Review the monthly record, then open the existing signature control if you are ready to sign.' }]} />
     {message && <p role="status" className={styles.savedMessage}>{message}</p>}
     {query.error && <p role="alert">Updates are temporarily unavailable. <button onClick={() => void query.refetch()}>Try again</button></p>}
     {!embedded && <nav className={`${journal.card} ${journal.filters}`} aria-label="Monthly report navigation">
       <div className={journal.filterField}><span className={journal.label}>Learner</span><div className={journal.learnerField}><AppIcon className="ri-user-line" />{summary.learner?.name}</div></div>
       <div className={journal.filterField}><label htmlFor="monthly-log-month" className={journal.label}>Report month</label><div className={journal.monthControl}>
-        <select id="monthly-log-month" className={journal.monthSelect} value={month} disabled={signing.isPending} onChange={e => selectMonth(e.target.value)}>
+        <select data-studio-guide="log-report-month" id="monthly-log-month" className={journal.monthSelect} value={month} disabled={signing.isPending} onChange={e => selectMonth(e.target.value)}>
           {summary.months.map(item => <option key={item.month} value={item.month}>{monthLabel(item.month)} · {item.is_open ? 'In progress' : monthStatus(item)}</option>)}</select>
         <button className={journal.secondaryButton} disabled={!previous || signing.isPending} onClick={() => selectMonth(previous.month)} aria-label="Previous month"><AppIcon className="ri-arrow-left-s-line" /></button>
         <button className={journal.secondaryButton} disabled={!next || signing.isPending} onClick={() => selectMonth(next.month)} aria-label="Next month"><AppIcon className="ri-arrow-right-s-line" /></button>

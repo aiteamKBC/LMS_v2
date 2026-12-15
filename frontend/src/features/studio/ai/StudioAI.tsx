@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowUpRight, Minus, Send, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowUpRight, Minus, Send, Trash2, X } from 'lucide-react';
+import studioAgentLogo from '@/assets/studio-ai-agent.svg';
 import { studentWeekId } from '@/api/weeklyLearning';
 import { useReferenceStudio } from '../lovable/context';
 import { studioSelectedWeek } from '../learning/model';
@@ -12,6 +13,8 @@ import type { AIAction } from './api';
 import { platformGuidance, platformControl, platformCapabilities } from './platformKnowledge';
 import { intelligenceDestination, destinationLabel, type IntelligenceDestination } from './intelligence';
 import './studioAI.css';
+import { guidanceTarget, highlightGuidanceTarget, useScreenGuidance } from './guidance';
+import { ScreenGuidance } from './ScreenGuidance';
 
 const suggestions = ['What am I studying this week?', 'Where can I find the weekly podcast?', 'How do I open Learning Point 2?',
   'Where is my KBC Book Reading?', 'How can I access Tutor Conversation?', 'Which activities have I completed?', 'What should I study next?'];
@@ -35,10 +38,18 @@ function StudioAIConversation({ open, onOpen }: { open: boolean; onOpen: (open: 
   const activityId = new URLSearchParams(location.search).get('activity') ?? undefined;
   const ready = !!week && !!weekly.real?.selectedWeek && !weekly.loadError && weekMatches(week, moduleId, weekId);
   const selection = ready ? { moduleId: week.moduleId, weekId: studentWeekId(week), ...(activityId ? { activityId } : {}) } : null;
+  const guidance = useScreenGuidance();
+  // Conversation state belongs to this learning context, outside the panel
+  // section that mounts/unmounts when visibility changes.
   const chat = useStudioChat(identity ?? { kind: '', id: '' }, selection, (text, previous) =>
-    platformGuidance(text, ready ? week : null, ready ? weekly.real?.selectedWeek ?? null : null, points.data, activityId, previous));
+    platformGuidance(text, ready ? week : null, ready ? weekly.real?.selectedWeek ?? null : null, points.data, activityId, previous), text => {
+      const reply = guidance.request(text);
+      if (!reply) return null;
+      const fallback = platformGuidance(text, ready ? week : null, ready ? weekly.real?.selectedWeek ?? null : null, points.data, activityId);
+      return { ...reply, actions: fallback?.actions ?? [] };
+    });
   const highlightCleanup = useRef<(() => void) | null>(null);
-  useEffect(() => () => highlightCleanup.current?.(), []);
+  useEffect(() => () => highlightCleanup.current?.(), [guidance.active?.step, guidance.context?.routeKey]);
   const [draft, setDraft] = useState('');
   const [navigationError, setNavigationError] = useState('');
   const input = useRef<HTMLTextAreaElement>(null), launcher = useRef<HTMLButtonElement>(null), log = useRef<HTMLDivElement>(null);
@@ -52,9 +63,8 @@ function StudioAIConversation({ open, onOpen }: { open: boolean; onOpen: (open: 
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
   }, [open, onOpen]);
-  useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [chat.messages, chat.pending]);
-  const dismiss = (clear = false) => {
-    if (clear) { chat.clear(); setDraft(''); setNavigationError(''); }
+  useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [open, chat.messages, chat.pending]);
+  const dismiss = () => {
     onOpen(false); requestAnimationFrame(() => launcher.current?.focus());
   };
   const navigateAction = (action: AIAction) => {
@@ -119,25 +129,37 @@ function StudioAIConversation({ open, onOpen }: { open: boolean; onOpen: (open: 
     const timer = window.setTimeout(clear, 6000);
     highlightCleanup.current = () => { cancelAnimationFrame(frame); window.clearTimeout(timer); clear(); };
   };
+  const showGuidance = (id: string) => {
+    const registered = guidance.active?.actions.find(action => action.target === id && action.enabled !== false);
+    const target = registered && guidanceTarget(id);
+    if (!target) { setNavigationError('This control is no longer available. Check the current screen and try again.'); return; }
+    setNavigationError(''); highlightCleanup.current?.();
+    onOpen(false);
+    highlightCleanup.current = highlightGuidanceTarget(target);
+  };
+  // Native modal dialogs make the body inert. Keep the assistant inside the registered dialog.
+  const portalHost = guidance.currentScreen?.host ? guidanceTarget(guidance.currentScreen.host) : null;
   return createPortal(<div className="studio-lovable studio-ai-root">
-    <button ref={launcher} hidden={open} type="button" className="studio-ai-launcher flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground shadow-lg"
-      aria-expanded={open} aria-controls="studio-ai-panel" onClick={() => onOpen(true)}><Sparkles size={18} />Ask Studio AI</button>
+    {!open && guidance.context?.workflow && <div className="studio-ai-guide"><ScreenGuidance compact onShow={showGuidance} /></div>}
+    <button ref={launcher} hidden={open} type="button" className="studio-ai-launcher flex items-center justify-center rounded-full bg-primary p-3 text-primary-foreground shadow-lg"
+      aria-label="Ask Studio AI" aria-expanded={open} aria-controls="studio-ai-panel" onClick={() => onOpen(true)}><img src={studioAgentLogo} alt="" width={48} height={48} className="h-12 w-12 shrink-0 rounded-full bg-white object-contain" /></button>
     {open && <section id="studio-ai-panel" role="dialog" aria-modal="false" aria-label="Studio AI conversation" className="studio-ai-panel flex flex-col overflow-hidden rounded-2xl border border-border bg-background shadow-2xl"
       onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); dismiss(); } }}>
       <header className="flex items-center gap-3 border-b border-border bg-primary px-5 py-4 text-primary-foreground">
-        <div className="rounded-xl border border-white/20 p-2"><Sparkles size={22} /></div>
+        <img src={studioAgentLogo} alt="" width={56} height={56} className="h-14 w-14 shrink-0 rounded-xl bg-white object-contain" />
         <div className="min-w-0 flex-1"><h2 className="font-display text-xl">Studio AI</h2><p className="text-xs opacity-80">Your learning companion</p></div>
         <button type="button" className="rounded-full p-2 hover:bg-white/10" aria-label="Minimize Studio AI" onClick={() => dismiss()}><Minus size={18} /></button>
-        <button type="button" className="rounded-full p-2 hover:bg-white/10" aria-label="Close Studio AI and clear conversation" onClick={() => dismiss(true)}><X size={18} /></button>
+        <button type="button" className="rounded-full p-2 hover:bg-white/10" aria-label="Close Studio AI" onClick={() => dismiss()}><X size={18} /></button>
       </header>
       <div className="flex items-center gap-3 border-b border-border px-5 py-3">
         <div className="min-w-0 flex-1"><p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Selected learning context</p>
           <p className="truncate text-sm font-semibold">{ready ? moduleTitle : 'Choose an assigned learning week'}</p>
           {ready && <p className="truncate text-xs text-muted-foreground">{week.title}{activityId ? ' · Activity open' : ''}</p>}</div>
-        <button type="button" className="rounded-full p-2 text-muted-foreground hover:bg-muted" aria-label="Clear conversation" onClick={() => { chat.clear(); setNavigationError(''); }}><Trash2 size={17} /></button>
+        <button type="button" className="rounded-full p-2 text-muted-foreground hover:bg-muted" aria-label="Clear conversation" onClick={() => { chat.clear(); guidance.context?.stop(); setNavigationError(''); }}><Trash2 size={17} /></button>
       </div>
       <div ref={log} role="log" aria-label="Conversation" aria-live="polite" aria-relevant="additions" className="studio-ai-log min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
-        {!chat.messages.length && <><div className="rounded-2xl border border-border bg-card p-4"><div className="mb-3 text-primary"><Sparkles size={25} /></div>
+        <ScreenGuidance onShow={showGuidance} />
+        {!chat.messages.length && <><div className="rounded-2xl border border-border bg-card p-4"><img src={studioAgentLogo} alt="KBC Agent" width={80} height={80} className="mb-3 h-20 w-20 rounded-xl bg-white object-contain" />
           <h3 className="font-display text-2xl">A little guidance,<br />right when you need it.</h3><p className="mt-3 text-sm leading-relaxed text-muted-foreground">Explore your selected week, find an activity or decide what to study next.</p></div>
           <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Try asking</p>
           <div className="flex flex-wrap gap-2">{suggestions.map(text => <button type="button" key={text} className="rounded-xl border border-border bg-card px-3 py-2 text-left text-sm hover:border-primary disabled:opacity-50" onClick={() => void chat.send(text)}>{text}</button>)}</div></>}
@@ -174,5 +196,5 @@ function StudioAIConversation({ open, onOpen }: { open: boolean; onOpen: (open: 
         </div><p className="mt-2 text-center text-xs text-muted-foreground">AI can make mistakes. Chat is temporary. Avoid personal details.</p>
       </form>
     </section>}
-  </div>, document.body);
+  </div>, portalHost ?? document.body);
 }

@@ -192,8 +192,67 @@ it('minimizes without losing conversation, clears, and closes with focus recover
   expect(screen.getByText('Your assigned reading is complete.')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Clear conversation' }));
   expect(screen.queryByText('Your assigned reading is complete.')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Close Studio AI and clear conversation' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Close Studio AI/ }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Ask Studio AI' })).toHaveFocus());
+});
+
+it.each(['commercial', 'apprenticeship'])('retains messages, sources, actions and follow-up history through repeated panel unmounts (%s)', async kind => {
+  mocks.state = state(kind);
+  mocks.ask.mockImplementation(async (_kind, _id, _selection, _messages, _signal, receive) => {
+    receive({ type: 'delta', text: 'Residual risk remains after controls [S1].' });
+    receive({ type: 'done', actions: [action], sources: [citation] });
+  });
+  view(); open(); submit('Explain residual risk.');
+  await screen.findByRole('button', { name: 'Open Resource: KBC Book Reading' });
+  for (let cycle = 0; cycle < 3; cycle++) {
+    for (const name of [/^Close Studio AI/, /^Minimize Studio AI$/]) {
+      fireEvent.click(screen.getByRole('button', { name }));
+      expect(screen.queryByRole('dialog', { name: 'Studio AI conversation' })).toBeNull();
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Ask Studio AI' })).toHaveFocus());
+      open();
+      expect(screen.getByText('Explain residual risk.')).toBeVisible();
+      expect(screen.getByText('Residual risk remains after controls [S1].')).toBeVisible();
+      expect(screen.getByText('[S1] KBC Book Reading')).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Open Reading Room' })).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Open Resource: KBC Book Reading' })).toBeVisible();
+      expect(mocks.ask).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('location')).not.toHaveTextContent('activity=');
+    }
+  }
+  submit('Give me a practical example.');
+  await waitFor(() => expect(mocks.ask).toHaveBeenCalledTimes(2));
+  expect(mocks.ask.mock.calls[1][3]).toEqual([
+    { role: 'user', content: 'Explain residual risk.' },
+    { role: 'assistant', content: 'Residual risk remains after controls [S1].' },
+    { role: 'user', content: 'Give me a practical example.' },
+  ]);
+  fireEvent.click(screen.getByRole('button', { name: 'Clear conversation' }));
+  expect(screen.queryByRole('article', { name: 'Studio AI response' })).toBeNull();
+  expect(screen.queryByLabelText('Sources')).toBeNull();
+  expect(screen.getByText('Try asking')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: /^Close Studio AI/ })); open();
+  expect(screen.getByText('Try asking')).toBeVisible();
+});
+
+it.each([/^Close Studio AI/, /^Minimize Studio AI$/])('keeps the active stream when hiding the panel with %s', async name => {
+  let receive!: Parameters<typeof askStudioAI>[5]; let signal!: AbortSignal; let finish!: () => void;
+  mocks.ask.mockImplementation((_kind, _id, _selection, _messages, currentSignal, onEvent) => {
+    signal = currentSignal; receive = onEvent; return new Promise<void>(resolve => { finish = resolve; });
+  });
+  view(); open(); submit('Explain residual risk.');
+  act(() => receive({ type: 'delta', text: 'Residual risk ' }));
+  fireEvent.click(screen.getByRole('button', { name }));
+  expect(screen.queryByRole('dialog')).toBeNull(); expect(signal.aborted).toBe(false);
+  act(() => receive({ type: 'delta', text: 'remains after controls.' }));
+  open();
+  expect(screen.getByText('Residual risk remains after controls.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Stop' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name }));
+  await act(async () => { receive({ type: 'done', actions: [action], sources: [citation] }); finish(); });
+  open();
+  expect(screen.getByRole('button', { name: 'Open Resource: KBC Book Reading' })).toBeVisible();
+  expect(screen.getByRole('textbox')).toBeEnabled(); expect(signal.aborted).toBe(false);
+  expect(mocks.ask).toHaveBeenCalledTimes(1);
 });
 
 it('shows API errors and retries without duplicating the question', async () => {

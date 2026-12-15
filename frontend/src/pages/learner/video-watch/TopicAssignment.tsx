@@ -1,3 +1,4 @@
+import { GuidanceScreenRegistration } from '@/features/studio/ai/GuidanceProvider';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { loadAssignmentTopicStates, selectAssignmentTopic, type AssignmentTopicState } from '@/api/assignmentTopics';
@@ -99,8 +100,10 @@ export function TopicAssignment({ topics, ...props }: FormProps & { topics: Assi
     {activeTopic && activeShown ? <div>
       {topicHeading(activeTopic) && <p className="mb-3 text-sm font-semibold text-primary-700">{topicHeading(activeTopic)}</p>}
       {!timer.running && !readonly && <div className="mb-3 rounded-xl border border-primary-200 bg-primary-50 p-4"><p>Your draft is saved. Resume when you are ready to continue.</p>
+        <GuidanceScreenRegistration workflow="assignment" page="Monthly Assignment" step="Draft saved; resume when ready" state="available" priority={50} next="assignment-resume"
+          actions={[{ target: 'assignment-resume', label: 'Resume', instruction: 'Your draft is saved and paused. Select Resume yourself to continue editing.' }]} />
         <div className="mt-2 flex flex-wrap gap-2">
-          <button type="button" onClick={timer.resume} className="rounded-lg bg-primary-600 px-4 py-2 text-white">Resume</button>
+          <button data-studio-guide="assignment-resume" type="button" onClick={timer.resume} className="rounded-lg bg-primary-600 px-4 py-2 text-white">Resume</button>
           <button type="button" onClick={() => setOpened('')} className="rounded-lg border border-primary-200 bg-white px-4 py-2 text-primary-700">View instructions</button>
         </div></div>}
       <fieldset disabled={!timer.running && !readonly} className="min-w-0">
@@ -121,6 +124,12 @@ export function TopicAssignment({ topics, ...props }: FormProps & { topics: Assi
           }} />
       </fieldset>
     </div> : <div className="overflow-hidden rounded-2xl border border-background-200 bg-white">
+      <GuidanceScreenRegistration workflow="assignment" page="Monthly Assignment" step={complete && !draft ? 'Submitted topic' : 'Instructions and topic'} priority={20}
+        state={error ? 'blocked' : starting ? 'loading' : complete && !draft ? 'complete' : 'available'}
+        next={complete && !draft ? undefined : chosen ? 'assignment-begin' : 'assignment-topic'}
+        errors={error ? ['The topic could not be loaded or saved. Review the page error before continuing.'] : []}
+        actions={[{ target: 'assignment-topic', label: 'Assignment topic', instruction: 'Choose an available topic and read its question and instructions.', required: showPicker },
+          { target: 'assignment-begin', label: draft ? 'Resume' : 'Next', instruction: 'Read the instructions, then select this button yourself to start or resume the assignment.', enabled: !!chosen && !starting && !chosenLocked && canOpen(chosen) }]} />
       <div className="border-b bg-primary-50/40 p-5">
         <h2 className="font-heading text-lg font-bold">{props.title}</h2>
         <p className="mt-3 text-sm">Step 1 of 9 - Instructions</p>
@@ -134,7 +143,7 @@ export function TopicAssignment({ topics, ...props }: FormProps & { topics: Assi
           const state = states.find(row => row.topicId === topic.id);
           const locked = submitted(state?.status);
           return <div key={topic.id} className="space-y-2">
-            <button type="button" disabled={locked || starting || Boolean(draft && draft.topicId !== topic.id) || !canOpen(topic)}
+            <button data-studio-guide="assignment-topic" type="button" disabled={locked || starting || Boolean(draft && draft.topicId !== topic.id) || !canOpen(topic)}
               aria-pressed={selected === topic.id} onClick={() => setSelected(topic.id)}
               className={`w-full rounded-xl border p-4 text-left disabled:cursor-not-allowed disabled:opacity-40 ${selected === topic.id ? 'border-primary-600 bg-primary-50' : 'border-background-200'}`}>
               <strong className="block">{topicLabel(topic)}</strong>
@@ -160,7 +169,7 @@ export function TopicAssignment({ topics, ...props }: FormProps & { topics: Assi
         </article>}
         {chosen && chosenLocked && !showPicker && <button type="button" className="text-sm font-semibold text-primary-700" onClick={() => { timer.pause(); setOpened(chosen.id); }}>Preview your submission</button>}
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-        <button type="button" disabled={!chosen || starting || chosenLocked || !canOpen(chosen)} onClick={() => void begin()} className="rounded-xl bg-primary-600 px-5 py-2.5 font-bold text-white disabled:opacity-40">{starting ? 'Saving topic...' : draft ? 'Resume' : 'Next'}</button>
+        <button data-studio-guide="assignment-begin" type="button" disabled={!chosen || starting || chosenLocked || !canOpen(chosen)} onClick={() => void begin()} className="rounded-xl bg-primary-600 px-5 py-2.5 font-bold text-white disabled:opacity-40">{starting ? 'Saving topic...' : draft ? 'Resume' : 'Next'}</button>
       </div>
     </div>}
   </section>;

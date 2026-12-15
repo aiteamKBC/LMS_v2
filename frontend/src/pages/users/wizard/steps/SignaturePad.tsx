@@ -1,3 +1,4 @@
+import { GuidanceScreenRegistration } from '@/features/studio/ai/GuidanceProvider';
 import { useEffect, useRef, useState } from 'react';
 import SignaturePadLib from 'signature_pad';
 import { LoaderCircle } from 'lucide-react';
@@ -72,6 +73,7 @@ export function SignaturePad({
   signatoryName,
   /** @deprecated Use `signatoryName`. Kept so older call sites keep compiling. */
   defaultName,
+  studioReviewGuidance = false,
 }: {
   /** Return the save's promise to keep "Signing..." up until it finishes. */
   onCommit: (dataUrl: string) => void | Promise<unknown>;
@@ -79,6 +81,7 @@ export function SignaturePad({
   /** Who is signing. Falls back to the signed-in account when omitted. */
   signatoryName?: string;
   defaultName?: string;
+  studioReviewGuidance?: boolean;
 }) {
   const { auth } = useAuth();
   const given = (signatoryName || defaultName || '').trim();
@@ -241,6 +244,11 @@ export function SignaturePad({
 
   return (
     <div className="border border-foreground-200 rounded-xl p-3 max-w-md space-y-3">
+      {studioReviewGuidance && <GuidanceScreenRegistration workflow="progress-reviews" page="Progress Review" step={saving ? 'Saving your signature' : 'Provide and confirm your signature'} priority={100}
+        state={saving ? 'loading' : err ? 'blocked' : 'available'} next={mode === 'saved' || (mode === 'draw' ? hasInk : !!uploaded) ? 'review-sign' : 'review-signature-input'}
+        errors={err ? ['Review the signature validation message before retrying.'] : []}
+        actions={[{target:'review-signature-input',label:'Your signature',instruction:'Draw or choose your own signature. Guidance does not capture or submit it.',required:true},
+          {target:'review-sign',label:'Sign',instruction:'Review the signature and select Sign yourself only when ready.',enabled:!saving && !!name && (mode === 'saved' || (mode === 'draw' ? hasInk : !!uploaded))}]} />}
       <div>
         <p className="text-[12px] text-foreground-700 mb-1">Signing as</p>
         <p className="text-[13px] font-medium text-foreground-900">
@@ -268,7 +276,7 @@ export function SignaturePad({
           {mode === 'draw' ? (
             <div className="space-y-2">
               <canvas
-                ref={canvasRef}
+                data-studio-guide={studioReviewGuidance ? "review-signature-input" : undefined} ref={canvasRef}
                 aria-label="Draw your signature"
                 className="h-40 w-full touch-none rounded-lg border border-foreground-200 bg-white shadow-sm"
               />
@@ -292,7 +300,7 @@ export function SignaturePad({
                 <i className="ri-upload-2-line" />
                 {uploaded ? 'Choose a different image' : 'Choose an image'}
                 <input
-                  type="file"
+                  data-studio-guide={studioReviewGuidance ? "review-signature-input" : undefined} type="file"
                   accept="image/png,image/jpeg"
                   aria-label="Upload your signature"
                   className="sr-only"
@@ -322,7 +330,7 @@ export function SignaturePad({
       <div className="flex flex-wrap items-center gap-2">
         {mode === 'saved' ? (
           <>
-            <button type="button" className={btnPrimary} onClick={() => sign(saved)} disabled={saving || !name}>
+            <button data-studio-guide={studioReviewGuidance ? "review-sign" : undefined} type="button" className={btnPrimary} onClick={() => sign(saved)} disabled={saving || !name}>
               {saving
                 ? <LoaderCircle data-testid="signature-action-spinner" aria-hidden="true" className="h-4 w-4 animate-spin" />
                 : <i className="ri-check-line" aria-hidden="true" />}
@@ -333,14 +341,14 @@ export function SignaturePad({
             </button>
           </>
         ) : mode === 'draw' ? (
-          <button type="button" className={btnPrimary} onClick={commitDrawn} disabled={saving || !name || !hasInk}>
+          <button data-studio-guide={studioReviewGuidance ? "review-sign" : undefined} type="button" className={btnPrimary} onClick={commitDrawn} disabled={saving || !name || !hasInk}>
             {saving
               ? <LoaderCircle data-testid="signature-action-spinner" aria-hidden="true" className="h-4 w-4 animate-spin" />
               : <i className="ri-check-line" aria-hidden="true" />}
             {saving ? 'Signing...' : 'Sign'}
           </button>
         ) : (
-          <button type="button" className={btnPrimary} onClick={() => sign(uploaded)} disabled={saving || !name || !uploaded}>
+          <button data-studio-guide={studioReviewGuidance ? "review-sign" : undefined} type="button" className={btnPrimary} onClick={() => sign(uploaded)} disabled={saving || !name || !uploaded}>
             {saving
               ? <LoaderCircle data-testid="signature-action-spinner" aria-hidden="true" className="h-4 w-4 animate-spin" />
               : <i className="ri-check-line" aria-hidden="true" />}

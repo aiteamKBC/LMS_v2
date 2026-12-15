@@ -1,3 +1,4 @@
+import { GuidanceScreenRegistration } from '@/features/studio/ai/GuidanceProvider';
 import { useId } from 'react';
 import { Link } from 'react-router-dom';
 import type { LearnerCalendarEvent } from '@/api/learnerCalendar';
@@ -43,6 +44,8 @@ export default function FeaturedMeeting({ sessions, source, learner, learnerQuer
   const detailsHref = `/learner/${path}/${encodeURIComponent(meeting.id)}?${learnerQuery}`;
   const duration = meeting.durationMinutes > 0 && (!meeting.importedReview || state?.durationMinutes) ? `${meeting.durationMinutes} minutes` : 'To be confirmed';
   return <section aria-labelledby={headingId} className={styles.card}>
+    {review && <GuidanceScreenRegistration workflow="progress-reviews" page="Progress Reviews" step="Open assigned review" priority={20} state="available" next="review-open"
+      actions={[{ target: 'review-open', label: 'View review', instruction: 'Open the assigned review to inspect its notes, questions and signature state.' }]} />}
     <div className={styles.heading}>
       <div className={styles.identity}><span className={styles.icon}><AppIcon className={review ? 'ri-file-chart-line' : 'ri-team-line'} /></span>
         <div><p className={styles.eyebrow}>{isToday ? `Today's ${label}` : booked ? `Your next ${label}` : `${review ? 'Review' : 'Coaching meeting'} to schedule`}</p>
@@ -69,7 +72,7 @@ export default function FeaturedMeeting({ sessions, source, learner, learnerQuer
         {booked && <MeetingAttendanceActions featured session={state} busy={Boolean(busy)} canAct={canAct} onAttend={() => onAttend(meeting.id)} onReport={() => state && onReport(state)} onReschedule={() => onSchedule(meeting)} />}
         <button type="button" disabled={!canAct || Boolean(busy)} onClick={() => onSchedule(meeting)} className={booked ? styles.view : styles.schedule}><AppIcon className="ri-calendar-event-line" />{booked ? 'Reschedule' : 'Schedule meeting'}</button>
         {joinUrl && <a href={joinUrl} target="_blank" rel="noopener noreferrer" className={styles.join}><AppIcon className="ri-video-chat-line" />Join meeting</a>}
-        <Link to={detailsHref} className={styles.view}>View {review ? 'review' : 'meeting'}<AppIcon className="ri-arrow-right-line" /></Link>
+        <Link data-studio-guide={review ? "review-open" : undefined} to={detailsHref} className={styles.view}>View {review ? 'review' : 'meeting'}<AppIcon className="ri-arrow-right-line" /></Link>
         {booked && (!meeting.importedReview || state?.calendarEventKey) && <Link to={`/learner/calendar?${learnerQuery}&event=${encodeURIComponent(meeting.eventKey || meeting.id)}&date=${date}`} className={styles.view}>View in calendar<AppIcon className="ri-calendar-line" /></Link>}
       </div>
     </div>

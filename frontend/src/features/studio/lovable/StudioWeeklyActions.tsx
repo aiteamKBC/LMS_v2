@@ -1,3 +1,4 @@
+import { GuidanceScreenRegistration } from '../ai/GuidanceProvider';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CalendarDays, Upload } from 'lucide-react';
@@ -28,9 +29,14 @@ export function StudioWeeklyActions() {
 
   if (coaching?.preview) return null;
   return <>
+    <GuidanceScreenRegistration workflow="assignment" page="Week Overview" step="Open Monthly Submission" priority={-20} state="available" next="monthly-submission"
+      actions={[{ target: 'monthly-submission', label: 'Monthly Submission', instruction: 'Select Monthly Submission to open your current-month assignment brief.' }]} />
+    <GuidanceScreenRegistration workflow="book-mcm" page="Week Overview" step="Open assigned coaching meeting" priority={-20} state={requested ? 'loading' : message ? 'blocked' : 'available'} next="book-mcm"
+      errors={message ? ['Meeting information is unavailable. Use the message or calendar retry on the page.'] : []}
+      actions={[{ target: 'book-mcm', label: 'Book MCM', instruction: 'Select Book MCM to load your assigned meeting. This does not confirm a booking.', enabled: !requested }]} />
     <div className="flex flex-wrap items-start gap-2">
-      <Link to={`${studioHomeHref()}/assignments`} className={action}><Upload size={14} aria-hidden="true" />Monthly Submission</Link>
-      <button type="button" className={action} disabled={requested} aria-busy={requested || undefined} onClick={() => {
+      <Link data-studio-guide="monthly-submission" to={`${studioHomeHref()}/assignments`} className={action}><Upload size={14} aria-hidden="true" />Monthly Submission</Link>
+      <button data-studio-guide="book-mcm" type="button" className={action} disabled={requested} aria-busy={requested || undefined} onClick={() => {
         setMessage('');
         coaching?.requestLoad();
         setRequested(true);

@@ -111,7 +111,7 @@ export function AssignmentTimeEntries({ month, entries, onChange, disabled, kind
     {rows.map((row, index) => {
       const dateRestriction = row.date && rules ? assignmentDateRestriction(row.date, rules) : '';
       return <div key={index} className="grid gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-[2fr_1fr_1.5fr_auto]">
-      <label className="text-sm">Topic {index + 1}<input className={input} value={row.topic} maxLength={300} onChange={e => update(index, 'topic', e.target.value)} placeholder="e.g. Research and analysis" required /></label>
+      <label className="text-sm">Topic {index + 1}<input data-studio-guide={index === 0 ? "assignment-hours" : undefined} className={input} value={row.topic} maxLength={300} onChange={e => update(index, 'topic', e.target.value)} placeholder="e.g. Research and analysis" required /></label>
       <HoursInput label={`Hours ${index + 1}`} value={row.hours}
         maximum={dailyLimit && row.date ? Math.max(0, Number((8 - (dailyTotals[row.date] || 0) + (Number(row.hours) > 0 && Number.isFinite(Number(row.hours)) ? Number(row.hours) : 0)).toFixed(10))) : 8}
         onChange={value => update(index, 'hours', value)} />

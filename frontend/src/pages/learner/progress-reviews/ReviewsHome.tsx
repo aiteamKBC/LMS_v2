@@ -1,3 +1,4 @@
+import { GuidanceScreenRegistration } from '@/features/studio/ai/GuidanceProvider';
 import { ReviewTopic } from '@/components/feature/ReviewTopic';
 import { reviewDisplayTopic } from '@/lib/reviewDisplay';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
@@ -117,8 +118,8 @@ export default function ReviewsHome(props: ReviewsHomeProps) {
   }
   function reviewLink(state: ReviewPresentation, children: ReactNode, className?: string) {
     return props.onOpenReview
-      ? <button type="button" className={className} onClick={() => props.onOpenReview?.(state.session)}>{children}</button>
-      : <Link className={className} to={detailHref(state)}>{children}</Link>;
+      ? <button data-studio-guide="review-open" type="button" className={className} onClick={() => props.onOpenReview?.(state.session)}>{children}</button>
+      : <Link data-studio-guide="review-open" className={className} to={detailHref(state)}>{children}</Link>;
   }
 
   function status(state: ReviewPresentation) {
@@ -177,6 +178,9 @@ export default function ReviewsHome(props: ReviewsHomeProps) {
   }
 
   return <section className={styles.home} aria-label="Reviews sessions">
+    {!employer && <GuidanceScreenRegistration workflow="progress-reviews" page="Progress Reviews" step={props.loading ? 'Loading assigned reviews' : current ? 'Open assigned review' : 'No assigned review'} state={props.loading ? 'loading' : props.error || !current ? 'blocked' : 'available'} priority={20} next={current && !props.loading ? 'review-open' : undefined}
+      errors={props.error ? ['The review list could not be refreshed. Review the page message.'] : []}
+      actions={[{target:'review-open',label:'View review',instruction:'Use the existing Read & sign or View review control to inspect the review and its current signature state.'}]} />}
     <header className={styles.header}><div><h1 ref={heading} tabIndex={-1}>{allView ? 'All reviews' : employer ? 'Reviews' : 'My reviews'}</h1><p className={styles.intro}>{allView ? 'Find a review, check its status or read a previous record.' : employer ? 'This learner’s reviews and anything that needs your employer signature.' : 'Your next review and anything that needs your attention.'}</p></div>
       <div className={styles.headerLinks}>{allView ? listLink(false, <><ArrowLeft size={19} aria-hidden="true"/>Back to current review</>, styles.secondaryButton) : listLink(true, <><List size={19} aria-hidden="true"/>View all reviews{sessions.length || (!props.loading && !props.error) ? ` (${sessions.length})` : ''}</>, styles.secondaryButton)}</div>
     </header>

@@ -1,3 +1,4 @@
+import { StudioGuidanceProvider } from '../ai/GuidanceProvider';
 ﻿import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Menu } from 'lucide-react';
@@ -26,9 +27,9 @@ export default function StudioLayout() {
   const { auth } = useAuth();
   const { kind, learnerId } = useParams();
   const scope = `${auth.account?.id}:${kind ?? ''}:${learnerId ?? ''}`;
-  return <ActivityDialogPresentation.Provider value="studio"><ExplicitDialogDismissal.Provider value={true}><StudioCommunityProvider key={scope}><StudioCoachingProvider><StudioRemindersProvider>
+  return <ActivityDialogPresentation.Provider value="studio"><ExplicitDialogDismissal.Provider value={true}><StudioGuidanceProvider key={scope}><StudioCommunityProvider key={scope}><StudioCoachingProvider><StudioRemindersProvider>
     <StudioLearningProvider><StudioWorkspace /></StudioLearningProvider>
-  </StudioRemindersProvider></StudioCoachingProvider></StudioCommunityProvider></ExplicitDialogDismissal.Provider></ActivityDialogPresentation.Provider>;
+  </StudioRemindersProvider></StudioCoachingProvider></StudioCommunityProvider></StudioGuidanceProvider></ExplicitDialogDismissal.Provider></ActivityDialogPresentation.Provider>;
 }
 
 function StudioWorkspace() {
