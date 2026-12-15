@@ -4,8 +4,11 @@ No provider requests and no changes to Review answers, signatures or lifecycle.
 Writers must hold the calendar row lock before checking evidence or archiving.
 """
 from copy import copy
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from django.db import ProgrammingError, OperationalError, transaction
+from django.utils import timezone
 
 from coach_api.models import ReviewBookingReschedule
 from coach_api.reviews.infrastructure.migrated_session_scope import booking_fingerprint, session_context_from_claim
@@ -113,6 +116,21 @@ def require_started_reschedule(record, status, *, overlay=None):
     if not started_booking(record, status):
         raise LearnerCalendarConflict('Only an existing editable Review meeting can be rescheduled.')
     if learner_attended(record, overlay=overlay):
+        raise LearnerCalendarConflict('The learner attended this meeting. It cannot be rescheduled.')
+
+
+def require_imported_in_progress_reschedule(record, *, overlay):
+    """Protect a started import even when its newly booked meeting is still Scheduled."""
+    from .views import LearnerCalendarConflict
+
+    if record.status == 'in-progress':
+        require_started_reschedule(record, overlay.status, overlay=overlay)
+        return
+    if record.status != 'scheduled' or not record.scheduled_date or not record.scheduled_time:
+        raise LearnerCalendarConflict('Only an existing editable Review meeting can be rescheduled.')
+    meeting_start = datetime.combine(record.scheduled_date, record.scheduled_time,
+                                     tzinfo=ZoneInfo('Europe/London'))
+    if (meeting_start <= timezone.now() or previous_bookings(record)) and learner_attended(record, overlay=overlay):
         raise LearnerCalendarConflict('The learner attended this meeting. It cannot be rescheduled.')
 
 

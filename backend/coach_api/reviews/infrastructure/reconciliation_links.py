@@ -54,16 +54,19 @@ def require_schedulable(record, *, allow_started=False):
         from coach_api.models import ImportedReviewInstance
         from coach_api.views import LearnerCalendarConflict
         from coach_api.review_reconciliation import read_source
-        from coach_api.migrated_reviews import initial_local_status, review_family
+        from coach_api.migrated_reviews import bookable_source_status, initial_local_status, review_family
         overlay = ImportedReviewInstance.objects.select_for_update().get(pk=link.overlay_id)
         source = read_source(link.source_review_id)
         allowed = {"scheduled", "not-scheduled"}
-        if allow_started and overlay.status == 'in-progress':
-            from coach_api.review_rescheduling import require_started_reschedule
-            require_started_reschedule(record, overlay.status, overlay=overlay)
-            allowed.add('in-progress')
+        if allow_started and (overlay.status == 'in-progress'
+                              or bookable_source_status(source.get('status')) == 'in-progress'):
+            from coach_api.review_rescheduling import require_imported_in_progress_reschedule
+            require_imported_in_progress_reschedule(record, overlay=overlay)
+            if overlay.status == 'in-progress':
+                allowed.add('in-progress')
         if (overlay.status not in allowed or source.get("completed_date")
-                or not initial_local_status(source.get("status"))
+                or not (bookable_source_status(source.get("status")) if allow_started
+                        else initial_local_status(source.get("status")))
                 or source.get("learner_id") != link.learner_id
                 or str(source.get("aptem_review_id")) != link.aptem_review_id
                 or review_family(source.get("review_type")) != "MCM"):

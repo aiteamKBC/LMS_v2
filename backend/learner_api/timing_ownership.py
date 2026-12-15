@@ -7,6 +7,7 @@ workers by an advisory transaction lock and the existing draft primary key.
 """
 import hashlib
 import json
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 LEASE_MS = 90_000
@@ -72,6 +73,31 @@ def _key(owner, day):
     return f'ownership:v1:{owner}:{day}'
 
 
+@contextmanager
+def checkpoint(cursor):
+    """Reuse locked rows only within this one existing database transaction.
+
+    No process lock or cross-request cache: the advisory transaction lock and
+    row locks remain authoritative. Ordinary standalone calls are unchanged.
+    """
+    if getattr(cursor, '_ownership_checkpoint', None) is not None:
+        raise OwnershipError('Nested ownership checkpoint.')
+    cursor._ownership_checkpoint = {'locked': set(), 'rows': {}, 'dirty': {}}
+    try:
+        yield
+        _flush(cursor)
+    finally:
+        del cursor._ownership_checkpoint
+
+
+def _flush(cursor):
+    batch = getattr(cursor, '_ownership_checkpoint', None)
+    if batch:
+        for (owner, day), (state, now) in batch['dirty'].items():
+            _write(cursor, owner, day, state, now)
+        batch['dirty'].clear()
+
+
 def _lock(cursor, owner):
     connection = cursor.connection
     status = getattr(getattr(connection, 'info', None), 'transaction_status', None)
@@ -81,14 +107,22 @@ def _lock(cursor, owner):
     # the evidence read/write and silently lose cross-worker protection.
     if connection.autocommit and status != 2:  # psycopg/psycopg2 INTRANS
         raise OwnershipError('Timing ownership requires a transaction.')
+    batch = getattr(cursor, '_ownership_checkpoint', None)
+    if batch is not None and owner in batch['locked']:
+        return  # PostgreSQL retains this lock until the surrounding transaction ends.
     cursor.execute("SELECT current_setting('transaction_isolation')")
     if cursor.fetchone()[0] != 'read committed':
         raise OwnershipError('Timing ownership requires READ COMMITTED.')
     cursor.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', ['timing:' + owner])
+    if batch is not None:
+        batch['locked'].add(owner)
 
 
 def _load(cursor, owner, day, now, create=True):
     key = _key(owner, day)
+    batch = getattr(cursor, '_ownership_checkpoint', None)
+    if batch is not None and key in batch['rows']:
+        return batch['rows'][key]
     if create:
         cursor.execute('''INSERT INTO learner_activity_timing_drafts
             (session_id,token_hash,started_at,windows,elapsed_seconds,updated_at)
@@ -102,10 +136,20 @@ def _load(cursor, owner, day, now, create=True):
     value = json.loads(row[1]) if isinstance(row[1], str) else row[1]
     if row[0] != owner or not isinstance(value, dict) or value.get('version') != 1:
         raise OwnershipError('Timing ownership evidence needs review.')
+    if batch is not None:
+        batch['rows'][key] = value
     return value
 
 
 def _save(cursor, owner, day, state, now):
+    batch = getattr(cursor, '_ownership_checkpoint', None)
+    if batch is not None:
+        batch['dirty'][owner, day] = (state, now)
+        return
+    _write(cursor, owner, day, state, now)
+
+
+def _write(cursor, owner, day, state, now):
     cursor.execute('UPDATE learner_activity_timing_drafts SET windows=%s::jsonb,updated_at=%s WHERE session_id=%s',
                    [json.dumps(state, separators=(',', ':')), now, _key(owner, day)])
 
@@ -194,6 +238,7 @@ def verified_intervals(cursor, *, kind, learner_id, session_id, token_hash, star
     """Read the same immutable owned intervals used by observation receipts."""
     owner = identity(kind, learner_id)
     _lock(cursor, owner)
+    _flush(cursor)  # The receipt reads the same persisted evidence as every other caller.
     cursor.execute('SELECT windows FROM learner_activity_timing_drafts WHERE session_id LIKE %s ORDER BY session_id',
                    [f'ownership:v1:{owner}:%'])
     result = []

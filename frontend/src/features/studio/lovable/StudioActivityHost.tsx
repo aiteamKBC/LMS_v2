@@ -27,6 +27,7 @@ export function StudioActivityHost({ activity, week, onClose, roomActivities, on
   const [confirmExit, setConfirmExit] = useState(false);
   if (!identity || isStudioNavigationOnly(activity.canonical)) return null;
   const slides = activity.canonical.type.trim().toLowerCase() === 'powerpoint';
+  const liveSession = activity.canonical.type.trim().toLowerCase().replace(/-/g, '_') === 'live_session';
   const owner = auth.account?.role === 'learner' && auth.account.subjectType === 'learner'
     && String(auth.account.subjectId) === identity.id && auth.account.learnerType === identity.kind;
   if (activity.type === 'reading' || isReadingRoomAudio(activity)) {
@@ -41,10 +42,10 @@ export function StudioActivityHost({ activity, week, onClose, roomActivities, on
     : activity.type === 'quiz' ? <Quiz {...props} presentation="reference" quizId={activity.quizId} onBack={onClose} onPhaseChange={phase => setBusyQuiz(phase === 'quiz' || phase === 'reflect')} />
     : activity.type === 'reflection' ? <Reflection {...props} />
     : activity.type === 'video' || activity.type === 'podcast' || activity.type === 'narrated' ? <Media {...props} presentation="reference" />
-    : slides ? <Slides studio={{ ...identity, componentId: activity.id, readOnly: !owner, backHref: studioWeekHref(week) }} />
+    : slides || liveSession ? <Slides studio={{ ...identity, componentId: activity.id, readOnly: !owner, backHref: studioWeekHref(week) }} />
     : <div className="p-6"><h2 className="font-display text-2xl">{activity.title}</h2><p className="mt-4">Open this assigned activity using its existing learner workflow.</p>{href && <Link to={href} target="_blank" rel="noopener noreferrer" className="mt-5 inline-flex bg-primary px-4 py-2 text-primary-foreground">Open activity</Link>}</div>;
   if (inline) return <div className="studio-inline-audio"><Suspense fallback={<StudioLoading compact label="Loading recording…" />}>{body}</Suspense><button onClick={onClose} className="mt-3 text-xs underline">Close player</button></div>;
-  return <StudioDialog title={activity.title} onClose={close} wide={slides}>
+  return <StudioDialog title={activity.title} onClose={close} wide={slides || liveSession}>
     <div className={`studio-reference-engine studio-reference-${activity.type}`}><Suspense fallback={<StudioLoading label="Loading assigned activity…" />}>{body}</Suspense></div>
     {confirmExit && <section role="alertdialog" aria-modal="true" aria-label="Leave this quiz?" className="studio-exit-confirm" onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); }

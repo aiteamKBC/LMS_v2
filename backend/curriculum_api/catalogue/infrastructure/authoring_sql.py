@@ -112,12 +112,19 @@ def authoring_select_sql(table, where_sql='', order_sql='', *, columns=None, exc
         relation = f'(select {projection} from {authoring_table_name(table)}) as {quote_ident(table)}'
         available.update(derived)
     if columns:
-        wanted = [column for column in columns if column in available]
+        binding_projection = None
+        if table == 'components' and 'live_session_settings' in columns and 'settings_json' in available:
+            from curriculum_api.live_session_delivery import BINDING_FIELDS
+            fields = ', '.join(f"'{key}', settings_json->'{key}'" for key in BINDING_FIELDS)
+            binding_projection = f'jsonb_build_object({fields}) AS live_session_settings'
+        wanted = [column for column in columns if column in available
+                  or (column == 'live_session_settings' and binding_projection)]
         if (table == AUTHORING_KSB_MAPPINGS_TABLE and 'ksb_description' in columns
                 and 'standard_ksb_id' in available and 'standard_ksb_id' not in wanted):
             # The description is looked up by this key.
             wanted.append('standard_ksb_id')
-        select_list = ', '.join(quote_ident(column) for column in wanted) if wanted else '*'
+        select_list = ', '.join(binding_projection if column == 'live_session_settings' and binding_projection
+                                else quote_ident(column) for column in wanted) if wanted else '*'
     elif exclude_columns:
         # Everything but the named columns. Safer than an allow-list for a
         # caller that reads most of the row: a column added later is included

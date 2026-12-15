@@ -114,8 +114,14 @@ export function SessionResults({ seriesId, sessionNumber, moduleId, displayTitle
     setUnmatchedOpen(false); setAliasChoices({}); setAliasBusy('');
     setEditingLink(undefined); setCorrectionLearner('');
   }, [seriesId, sessionNumber, moduleId, kind, learnerId]);
+  // A live card can retain its old authored date after a move. Its saved
+  // occurrence supplies the delivery date; standalone recorded events retain
+  // their explicitly selected historical recording day.
+  const sessionRecordingDate = recordingDate && !recordingsOnly
+    ? recordingDay(session?.actualStartsAt || session?.startsAt) || recordingDate
+    : recordingDate;
   const files = session?.artifacts?.filter(file => ((!learner && !preview) || !file.hiddenFromLearners)
-    && (file.type === 'attachment' || !recordingDate || recordingDay(file.createdAt) === recordingDate)) || [];
+    && (file.type === 'attachment' || !sessionRecordingDate || recordingDay(file.createdAt) === sessionRecordingDate)) || [];
   const recordings = files.filter(file => file.type === 'recording');
   const transcripts = files.filter(file => file.type === 'transcript');
   const attachments = files.filter(file => file.type === 'attachment');

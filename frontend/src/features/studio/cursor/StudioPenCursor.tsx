@@ -21,13 +21,31 @@ export function StudioPenCursor() {
     let animation: AnimationItem | undefined, pen: SVGImageElement | null = null;
     let disposed = false, failed = false, ready = false, loading = false, inside = false, dragging = false;
     let x = 0, y = 0, frame = 0, timeout = 0;
+    const topLayer = typeof overlay.showPopover === 'function';
+    if (topLayer) overlay.setAttribute('popover', 'manual');
+    let surface: Element | null = null, raisePending = false;
     const supported = () => fine.matches && !contrast.matches && navigator.maxTouchPoints === 0;
     const hide = () => {
       overlay.style.visibility = 'hidden';
       document.body.removeAttribute('data-studio-pen-cursor');
+      if (topLayer && overlay.matches(':popover-open')) overlay.hidePopover();
     };
     const show = () => {
       if (!ready || failed || !inside || dragging || !supported() || document.hidden || document.fullscreenElement) return hide();
+      if (topLayer) {
+        try {
+          // A select picker or another popover can open above an existing pen.
+          // Reinsert only at that boundary, never on every pointer movement.
+          if (raisePending && overlay.matches(':popover-open')) overlay.hidePopover();
+          if (!overlay.matches(':popover-open')) {
+            overlay.showPopover();
+            // A closed popover is display:none; SVG matrices become valid only
+            // after it is shown. Re-anchor before revealing the pen.
+            if (!alignNib()) return fallback();
+          }
+          raisePending = false;
+        } catch { return fallback(); }
+      }
       overlay.style.visibility = 'visible';
       document.body.setAttribute('data-studio-pen-cursor', '');
     };
@@ -98,6 +116,8 @@ export function StudioPenCursor() {
       const target = event.target instanceof Element ? event.target : null;
       // Native top-layer dialogs/embedded documents own their own cursor surface.
       inside = !target?.closest('iframe, object, embed, dialog[open]');
+      const nextSurface = target?.closest('option, optgroup')?.closest('select') ?? target?.closest('[popover]') ?? null;
+      if (nextSurface !== surface) { surface = nextSurface; raisePending = !!surface; }
       x = event.clientX; y = event.clientY;
       if (!frame) frame = requestAnimationFrame(() => {
         frame = 0;
@@ -106,13 +126,17 @@ export function StudioPenCursor() {
       });
     };
     const click = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest('select, [popovertarget]')) {
+        raisePending = true;
+        show();
+      }
       if (!ready || failed || !inside || !supported() || event.detail === 0 || event.button !== 0 || reduced.matches) return;
       // Use the click's exact coordinates even if a move is still queued.
       x = event.clientX; y = event.clientY;
       overlay.style.transform = `translate3d(${x}px, ${y}px, 0)`;
       animation?.playSegments([0, 38], true);
     };
-    const leave = () => { inside = false; rest(); hide(); };
+    const leave = () => { inside = false; surface = null; rest(); hide(); };
     const out = (event: PointerEvent) => { if (!event.relatedTarget) leave(); };
     const dragStart = () => { dragging = true; leave(); };
     const dragEnd = () => { dragging = false; };
@@ -137,6 +161,7 @@ export function StudioPenCursor() {
       cancelAnimationFrame(frame);
       window.clearTimeout(timeout);
       hide();
+      overlay.removeAttribute('popover');
       document.removeEventListener('pointermove', move, options);
       document.removeEventListener('pointerover', move, options);
       document.removeEventListener('pointerout', out, options);

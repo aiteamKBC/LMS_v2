@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { CanonicalWeek } from '@/api/weeklyLearning';
@@ -37,4 +37,18 @@ it.each(['staff', 'different-owner', 'different-kind'])('preserves read-only sco
   render(<MemoryRouter><StudioActivityHost activity={activity} week={week} readings={[]} onOpen={vi.fn()} onClose={vi.fn()} /></MemoryRouter>);
   await screen.findByText('Canonical slides workspace');
   expect(state.engine).toHaveBeenCalledWith(expect.objectContaining({ studio: expect.objectContaining({ readOnly: true, componentId: 'DECK' }) }));
+});
+
+it('opens the canonical live activity in a wide dialog with unchanged identity and closes it', async () => {
+  const close = vi.fn();
+  const activity = referenceActivity({ id: 'LIVE', title: 'Session activity', type: 'live_session', isQuiz: false,
+    status: 'not-started', expectedHours: 2, actualHours: null, durationMinutes: 120, quizDuration: null,
+    quizTimeUnit: null, ksbCodes: [], contentAvailable: true });
+  render(<MemoryRouter><StudioActivityHost activity={activity} week={{ moduleId: 'M', slotNumber: 4, kind: 'live-session', title: 'Week 4' } as CanonicalWeek}
+    onClose={close} readings={[]} onOpen={vi.fn()} /></MemoryRouter>);
+  const dialog = await screen.findByRole('dialog', { name: 'Session activity' });
+  expect(await within(dialog).findByText('Canonical slides workspace')).toBeVisible();
+  expect(state.engine).toHaveBeenCalledWith({ studio: { kind: 'commercial', id: '42', componentId: 'LIVE', readOnly: false, backHref: '/studio/week/M/slot%3AM%3A4' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Close Session activity' }));
+  expect(close).toHaveBeenCalledOnce();
 });

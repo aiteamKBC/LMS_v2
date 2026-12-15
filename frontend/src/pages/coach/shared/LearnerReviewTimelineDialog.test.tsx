@@ -278,6 +278,22 @@ describe('coach review timeline dialog', () => {
     expect(screen.getByRole('button', { name: 'Book review' })).toBeDisabled();
   });
 
+  it('offers the first booking for an in-progress imported Progress Review without an LMS meeting', async () => {
+    const imported = { ...event('in-progress'), id: 'imported-review:active-pr',
+      eventKey: 'imported-review:active-pr', source: 'progress-review' as const,
+      type: 'review' as const, reviewSource: 'aptem' as const, aptemReviewId: 'active-pr',
+      importedReviewType: 'Progress Review', scheduledDate: undefined, scheduledTime: undefined,
+      meetingLink: undefined, graphWebLink: undefined };
+    fetchCoachCalendarEvents.mockResolvedValue({ events: [imported] });
+    render(<LearnerReviewTimelineDialog learnerId="learner-1" learnerName="Example Learner"
+      initialCategory="progress-review" initialEventId={imported.id} viewingAsCoach={false}
+      onEventUpdated={() => undefined} onClose={() => undefined} />);
+
+    await screen.findByText('No LMS booking recorded');
+    await userEvent.click(screen.getByRole('button', { name: 'Book review' }));
+    expect(screen.getByRole('dialog', { name: 'Imported review booking' })).toHaveTextContent(imported.id);
+  });
+
   it('shows an unlinked Aptem support plan as in progress and offers its first booking to the coach', async () => {
     const supportPlan = { ...event('in-progress'), id: 'imported-review:support',
       eventKey: 'imported-review:support', source: 'progress-review' as const, type: 'review' as const,

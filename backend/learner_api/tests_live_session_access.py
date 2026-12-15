@@ -20,6 +20,26 @@ COMPONENT = {'componentId': 'C1', 'moduleId': 'M1', 'type': 'live_session',
 
 
 class LiveSessionAccessTests(SimpleTestCase):
+    def test_studio_identity_reuses_exact_match_and_does_not_change_default_contract(self):
+        for ready in (False, True):
+            for kind in ('commercial', 'apprenticeship'):
+                with self.subTest(ready=ready, kind=kind), patch.object(access, '_read', return_value=[SESSION]) as read, \
+                        patch.object(access.timezone, 'now', return_value=NOW), \
+                        patch('curriculum_api.recording_views.recording_completion_evidence', return_value={'O1': {'ready': ready}}):
+                    source = SimpleNamespace(pk=7, learner_type=kind)
+                    normal = access.annotate_access(source, [COMPONENT])[0]
+                    studio = access.annotate_access(source, [COMPONENT], include_identity=True)[0]
+                    self.assertNotIn('_studioLiveSession', normal)
+                    identity = studio.pop('_studioLiveSession')
+                    self.assertEqual(studio, normal)
+                    self.assertEqual(identity, dict(occurrenceId='O1', seriesId='S1', sessionNumber=1, recordingReady=ready))
+                    self.assertEqual(read.call_count, 2)  # one existing read per request
+
+    def test_studio_identity_never_fabricates_an_unresolved_occurrence(self):
+        with patch.object(access, '_read', return_value=[]):
+            result = access.annotate_access(SimpleNamespace(pk=7), [COMPONENT], include_identity=True)
+        self.assertNotIn('_studioLiveSession', result[0])
+
     def setUp(self):
         self.profile = SimpleNamespace(id=248, pk=248, enrolment_id=7)
         self.enterContext(patch(
