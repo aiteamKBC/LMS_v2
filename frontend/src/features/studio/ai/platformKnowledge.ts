@@ -9,7 +9,7 @@ import { isStudioNavigationOnly } from '../week/presentation';
 import type { AIAction } from './api';
 
 export const platformCapabilities = catalogue;
-export type PlatformReply = { text: string; actions: AIAction[]; platformFeatures: string[]; controls: string[] };
+export type PlatformReply = { text: string; actions: AIAction[]; platformFeatures: string[]; controls: string[]; screenGuidance?: boolean };
 const normalized = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 export function platformMatches(text: string): typeof catalogue {
   const intent = text.replace(/\bexplain\s+how(?=\s+(?:to\b|(?:do|can|should) i\b))/gi, 'how');

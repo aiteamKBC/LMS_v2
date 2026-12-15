@@ -1,3 +1,4 @@
+import { GuidanceScreenRegistration } from '@/features/studio/ai/GuidanceProvider';
 import { LoadingLabel, LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -60,6 +61,11 @@ export function AssignmentDetailsCard({ assignment: row, group, kind, learnerId,
     notes: `Assignment support: ${assignment.title}\n${group.label}${group.topics.length ? ` — ${group.topics.join(' · ')}` : ''}\n${[assignment.module, assignment.week].filter(Boolean).join(' · ')}`.slice(0, 500) });
   const ksbs = [...new Map((assignment.ksbMappings || []).map(mapping => [mapping.code, mapping])).values()];
   return <section className={styles.hero} aria-labelledby="assignment-details-title">
+    <GuidanceScreenRegistration workflow="assignment" page="Monthly Assignment" step="Assignment brief" priority={10}
+      state={readOnly ? 'readonly' : briefPending ? 'loading' : assignment.awaitingBrief ? 'blocked' : 'available'}
+      next={readOnly || briefPending || assignment.awaitingBrief ? undefined : 'assignment-open'}
+      actions={readOnly ? [] : [{ target: 'assignment-open', label: 'Open assignment', enabled: !briefPending && !assignment.awaitingBrief,
+        instruction: 'Read your assignment brief, then use this existing assignment button to open your work.' }]} />
     <div className={styles.heroHeader}>
       <div className={styles.heroHeading}><span className={styles.heroIcon}><FileText size={24} aria-hidden="true" /></span><div>
         <p className={styles.eyebrow}>Your monthly assignment</p>
@@ -134,7 +140,7 @@ export function AssignmentDetailsCard({ assignment: row, group, kind, learnerId,
       <div className={styles.actions}>
         {readOnly ? <span>Read-only learner preview</span> : <>
           {assignment.awaitingBrief ? <button type="button" className={styles.primary} disabled>{assignment.action}</button>
-            : <Link className={styles.primary} data-status={assignment.status} to={navigation?.assignmentHref ?? href}>{assignment.action}<ArrowRight size={17} aria-hidden="true" /></Link>}
+            : <Link data-studio-guide="assignment-open" className={styles.primary} data-status={assignment.status} to={navigation?.assignmentHref ?? href}>{assignment.action}<ArrowRight size={17} aria-hidden="true" /></Link>}
           <Link className={styles.secondary} to={`${navigation?.calendarHref ?? '/learner/calendar'}?${supportParams}`}><MessageCircle size={17} aria-hidden="true" />Book 1:1 coach support</Link>
         </>}
       </div>

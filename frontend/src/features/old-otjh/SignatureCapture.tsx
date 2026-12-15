@@ -1,3 +1,4 @@
+import { GuidanceScreenRegistration } from '@/features/studio/ai/GuidanceProvider';
 import { useEffect, useRef, useState } from 'react';
 import SignaturePad from 'signature_pad';
 import { inputClass } from '@/pages/users/components/ui';
@@ -138,6 +139,11 @@ export function SignatureCapture({ name, busy, onSave, onDraftStart, onDraftRese
       </button>
     </div>;
   const controls = <fieldset disabled={locked} className={`${styles.capture} space-y-3`}>
+    {dialogRole === 'learner' && open && <GuidanceScreenRegistration workflow="monthly-logs" page="Monthly Logs" dialog="Learner signature" step={confirmed ? 'Confirm and save signature' : hasSignature ? 'Review signature declaration' : 'Provide your signature'} priority={100}
+      state={locked ? 'loading' : 'available'} next={!hasSignature ? 'log-signature' : !confirmed ? 'log-confirm' : 'log-save-signature'}
+      actions={[{ target: 'log-signature', label: 'Your signature', instruction: 'Draw or upload your own signature. The guide never creates or imports one for you.', required: true },
+        { target: 'log-confirm', label: 'Signature declaration', instruction: 'Read the declaration and confirm it yourself only if it is true.', required: true },
+        { target: 'log-save-signature', label: 'Confirm and save signature', instruction: 'Select Confirm and save signature yourself when ready.', enabled: confirmed && hasSignature && !locked }]} />}
     <legend className="mb-3 text-sm font-semibold text-foreground-900">Your signature</legend>
     <p className="text-sm text-foreground-600">Signing as <strong>{name}</strong></p>
     <div className={styles.captureModes}>
@@ -146,24 +152,24 @@ export function SignatureCapture({ name, busy, onSave, onDraftStart, onDraftRese
     </div>
     {mode === 'draw' ? <div className="space-y-3">
       <p className="text-sm text-foreground-500">Draw using your mouse, pen or finger.</p>
-      <canvas ref={canvas} onPointerDown={onDraftStart} aria-label="Draw your signature" className={`h-[180px] w-full touch-none rounded-xl border border-foreground-200 bg-white ${locked ? 'pointer-events-none' : ''}`} />
+      <canvas data-studio-guide="log-signature" ref={canvas} onPointerDown={onDraftStart} aria-label="Draw your signature" className={`h-[180px] w-full touch-none rounded-xl border border-foreground-200 bg-white ${locked ? 'pointer-events-none' : ''}`} />
       <button type="button" className={btnSecondary} onClick={reset}>Clear</button>
     </div> : mode === 'upload' ? <label className="block space-y-2 text-sm">PNG or JPEG, up to 2 MB
-      <input aria-label="Upload signature image" type="file" accept="image/png,image/jpeg" className={inputClass} onChange={e => void upload(e.target.files?.[0])} />
+      <input data-studio-guide="log-signature" aria-label="Upload signature image" type="file" accept="image/png,image/jpeg" className={inputClass} onChange={e => void upload(e.target.files?.[0])} />
     </label> : null}
     {importOption}
     {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
     {saveError && dialogRole && <p role="alert" className="text-sm text-red-600">{saveError}</p>}
     {preview && <img src={preview} alt="Your signature preview" className="max-h-36 max-w-full rounded-lg border border-foreground-100 bg-white" />}
     <div className="space-y-3 border-t border-foreground-100 pt-4">
-      <label className="flex items-start gap-2 text-sm text-foreground-700"><input type="checkbox" checked={confirmed} disabled={!hasSignature} onChange={e => setConfirmed(e.target.checked)} className="mt-1 accent-primary-500" />
+      <label className="flex items-start gap-2 text-sm text-foreground-700"><input data-studio-guide="log-confirm" type="checkbox" checked={confirmed} disabled={!hasSignature} onChange={e => setConfirmed(e.target.checked)} className="mt-1 accent-primary-500" />
         {confirmationText || "I have reviewed this month's record and confirm this is my signature."}</label>
-      <button type="button" className={btnPrimary} disabled={!confirmed || !hasSignature || locked} onClick={() => void save()}>{busy || preparing ? 'Saving…' : 'Confirm and save signature'}</button>
+      <button type="button" className={btnPrimary} disabled={!confirmed || !hasSignature || locked} data-studio-guide="log-save-signature" onClick={() => void save()}>{busy || preparing ? 'Saving…' : 'Confirm and save signature'}</button>
     </div>
   </fieldset>;
   if (!dialogRole) return controls;
   return <>
-    <button ref={trigger} type="button" className={btnSecondary} disabled={locked} onClick={() => setOpen(true)}>
+    <button data-studio-guide="log-sign" ref={trigger} type="button" className={btnSecondary} disabled={locked} onClick={() => setOpen(true)}>
       <AppIcon className="ri-edit-line" />{hasSavedSignature ? 'Update your signature' : `Sign as ${dialogRole}`}
     </button>
     {!open && importOption}

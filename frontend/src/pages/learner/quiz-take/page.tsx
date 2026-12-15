@@ -1,3 +1,4 @@
+import { GuidanceScreenRegistration } from '@/features/studio/ai/GuidanceProvider';
 import { flushOwnedTiming, ownedClockLease } from '@/lib/ownedTiming';
 import { startActivityClock } from '@/lib/activityClock';
 import { resolveQuizResultSnapshot } from '@/lib/quizResultSnapshot';
@@ -533,6 +534,9 @@ export function QuizActivity({ scope, frame, onBack, requirementsLoader, present
 
   const content = (
       <div data-quiz-presentation={presentation} data-quiz-phase={phase} className={`p-3 md:p-6 ${phase === 'reflect' ? 'max-w-none' : showSidebar ? 'max-w-7xl' : 'max-w-5xl'} mx-auto`}>
+        <GuidanceScreenRegistration workflow="quiz" page="Quiz" step={phase === 'intro' ? 'Quiz introduction' : phase === 'results' ? 'Quiz results' : phase === 'reflect' ? 'Quiz reflection' : 'Answer questions'} priority={30}
+          state={loading || detailLoading ? 'loading' : !canProgress ? 'readonly' : loadError || detailError || !componentAccess.open ? 'blocked' : phase === 'results' ? 'complete' : 'available'}
+          next={phase === 'intro' ? 'quiz-start' : undefined} actions={phase === 'intro' ? [{ target: 'quiz-start', label: 'Start Quiz', instruction: 'Read the quiz instructions, then select Start Quiz yourself. I can explain the controls but cannot provide assessment answers.', enabled: !loading && !detailLoading && canProgress && componentAccess.open && !!quiz?.questions.length && !quiz?.unavailableReason }] : []} />
         <div className={showSidebar ? 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6 items-start' : ''}>
         <div className="min-w-0">
         {expiredTiming && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4">
@@ -783,7 +787,7 @@ function IntroScreen({ quiz, allocatedHours, totalPoints, latestAttempt, onStart
             <p className="text-[11px] font-semibold uppercase tracking-wider text-primary-700">Another attempt</p>
             <p className="mt-1 text-base font-heading font-bold text-foreground-900">Ready to try again?</p>
             <p className="mt-1 text-xs leading-5 text-foreground-500">Your previous result will stay saved when you start a new attempt.</p>
-            <button type="button" onClick={onStart} disabled={quiz.questions.length === 0 || Boolean(quiz.unavailableReason)} className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-50">
+            <button type="button" data-studio-guide="quiz-start" onClick={onStart} disabled={quiz.questions.length === 0 || Boolean(quiz.unavailableReason)} className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-50">
               <AppIcon className="ri-refresh-line" /> Retake Quiz
             </button>
           </div>
@@ -797,7 +801,7 @@ function IntroScreen({ quiz, allocatedHours, totalPoints, latestAttempt, onStart
           Back
         </button>}
         {!latestAttempt && <button
-          onClick={onStart}
+          data-studio-guide="quiz-start" onClick={onStart}
           disabled={quiz.questions.length === 0 || Boolean(quiz.unavailableReason)}
           className="flex-1 px-4 py-2.5 rounded-xl text-sm font-semibold bg-primary-600 text-white hover:bg-primary-700 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2"
         >
@@ -909,6 +913,11 @@ function QuizScreen({
         <div className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-sm text-red-700">{submitError}</div>
       )}
 
+      <GuidanceScreenRegistration workflow="quiz" page="Quiz" step={`Question ${current + 1} of ${quiz.questions.length}`} priority={40}
+        state={submitting ? 'loading' : submitError ? 'blocked' : 'available'} next={isLast ? 'quiz-finish' : 'quiz-next'}
+        errors={submitError ? ['The quiz could not be submitted. Review its validation message.'] : []}
+        actions={[{ target: 'quiz-next', label: 'Next question', instruction: 'Answer this question yourself, then select Next. I do not read or supply your answers.' },
+          { target: 'quiz-finish', label: 'Finish Quiz', instruction: 'Review your own answers. Select Finish Quiz yourself when ready, then follow the existing completion or reflection dialog.' }]} />
       {/* Nav buttons */}
       <div className="flex items-center gap-3">
         <button
@@ -920,14 +929,14 @@ function QuizScreen({
         </button>
         {isLast ? (
           <button
-            onClick={onSubmit}
+            data-studio-guide="quiz-finish" onClick={onSubmit}
             className="flex-1 px-4 py-2.5 rounded-xl text-sm font-semibold bg-emerald-600 text-white hover:bg-emerald-700 transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
           >
             <AppIcon className="ri-check-line" /> Finish Quiz
           </button>
         ) : (
           <button
-            onClick={onNext}
+            data-studio-guide="quiz-next" onClick={onNext}
             className="flex-1 px-4 py-2.5 rounded-xl text-sm font-semibold bg-primary-600 text-white hover:bg-primary-700 transition-colors cursor-pointer"
           >
             Next

@@ -1,3 +1,4 @@
+import { GuidanceScreenRegistration } from '@/features/studio/ai/GuidanceProvider';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AppIcon } from '@/components/feature/AppIcon';
@@ -59,6 +60,8 @@ function LearnerMonthList({ summary, base, perspective, onMonthSelect }: { summa
   const planTotals = summary.training_plan_totals;
 
   return <div className={styles.index}>
+    <GuidanceScreenRegistration workflow="monthly-logs" page="Monthly Logs" step="Choose a reporting month" priority={20} state={visible.length ? 'available' : 'blocked'} next={visible.length ? 'log-month' : undefined}
+      actions={[{ target: 'log-month', label: 'View report', instruction: 'Choose the reporting month you want to review using its View report or View current log control.' }]} />
     <header className={`${styles.indexHeader} ${perspective === 'learner' ? styles.learnerIndexHeader : ''}`}>
       <div className={styles.identity}><p className={styles.eyebrow}>Monthly learning record</p>
         <h1>{summary.learner?.name}</h1>
@@ -101,8 +104,8 @@ function LearnerMonthList({ summary, base, perspective, onMonthSelect }: { summa
             <div className={styles.signatures}>{item.is_open ? <span className={styles.unsigned}><AppIcon className="ri-time-line" />Month in progress</span> : <><SignatureState role="Learner" signed={!!item.student_signature} /><SignatureState role="Coach" signed={!!item.coach_signature} /></>}</div>
             <span className={`${styles.status} ${item.month_status === 'locked' || item.status === 'complete' ? styles.complete : ''}`}><AppIcon className={item.month_status === 'locked' || item.status === 'complete' ? 'ri-check-line' : 'ri-time-line'} />{item.is_open ? 'In progress' : canonicalMonthStatus(item)}</span>
             {onMonthSelect
-              ? <button type="button" className={styles.openMonth} onClick={() => onMonthSelect(item.month)} aria-label={`Review month: ${monthLabel(item.month)}`}><span>{item.is_open ? 'View current log' : 'View report'}</span><AppIcon className="ri-arrow-right-line" /></button>
-              : <Link className={styles.openMonth} to={`${base}/${item.month}`} aria-label={`Review month: ${monthLabel(item.month)}`}><span>{item.is_open ? 'View current log' : 'View report'}</span><AppIcon className="ri-arrow-right-line" /></Link>}
+              ? <button data-studio-guide="log-month" type="button" className={styles.openMonth} onClick={() => onMonthSelect(item.month)} aria-label={`Review month: ${monthLabel(item.month)}`}><span>{item.is_open ? 'View current log' : 'View report'}</span><AppIcon className="ri-arrow-right-line" /></button>
+              : <Link data-studio-guide="log-month" className={styles.openMonth} to={`${base}/${item.month}`} aria-label={`Review month: ${monthLabel(item.month)}`}><span>{item.is_open ? 'View current log' : 'View report'}</span><AppIcon className="ri-arrow-right-line" /></Link>}
           </article>)}</div>
         </section>)}</div>}
     </>}

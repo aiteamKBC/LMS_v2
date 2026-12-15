@@ -1,3 +1,5 @@
+import { useActivityGuidanceWorkflow } from '@/features/studio/ai/guidance';
+import { GuidanceScreenRegistration } from '@/features/studio/ai/GuidanceProvider';
 import { useExplicitDialogDismissal } from '@/components/feature/DialogDismissalPolicy';
 import { useComponentActivityLifecycle, completionTimeFor, decodeInlineText, type TimeSource } from './useComponentActivityLifecycle';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
@@ -216,9 +218,11 @@ export default function ComponentViewPage({ studio }: { studio?: { kind: Learner
 
   const content = (
       <div className="mx-auto page-container min-w-0 w-full space-y-3 p-3 md:space-y-4 md:p-6">
+        {isAssignment && expiredTiming && <GuidanceScreenRegistration workflow="assignment" page="Monthly Assignment" priority={80} step="Restore saved activity time" state={recoveringTiming ? 'loading' : 'blocked'} next="assignment-restore-time"
+          errors={['Activity time must be restored before submission can finish.']} actions={[{target:'assignment-restore-time',label:'Restore saved time',instruction:'Use Restore saved time to synchronize the existing timer, then retry submission yourself.',enabled:!recoveringTiming}]} />}
         {expiredTiming && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4">
           <p>Your time needs to sync before you finish. Your previous time and answers are kept.</p>
-          <button type="button" disabled={recoveringTiming} onClick={restartTiming} className="mt-2 font-semibold underline">{recoveringTiming ? 'Restoring...' : 'Restore saved time'}</button>
+          <button data-studio-guide="assignment-restore-time" type="button" disabled={recoveringTiming} onClick={restartTiming} className="mt-2 font-semibold underline">{recoveringTiming ? 'Restoring...' : 'Restore saved time'}</button>
         </div>}
         {timingSyncError && <p role="status" className="rounded-xl border border-amber-300 p-3">{timingSyncError}</p>}
         {timingNotice && <p role="status" className="rounded-xl border p-3">{timingNotice}</p>}
@@ -655,6 +659,7 @@ function CompletionConfirmPopup({
   onSelectSource: (source: TimeSource) => void; onCancel: () => void; onConfirm: () => void;
   onRecoverTiming?: () => void; recoveringTiming?: boolean;
 }) {
+  const guidanceWorkflow = useActivityGuidanceWorkflow(noun);
   const titleId = useId();
   const explicitDismissal = useExplicitDialogDismissal();
   const timeReviewId = useId();
@@ -683,6 +688,11 @@ function CompletionConfirmPopup({
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-foreground-950/35 px-4 py-6 backdrop-blur-[2px]">
+      {guidanceWorkflow && <GuidanceScreenRegistration workflow={guidanceWorkflow} page="Reading Room" dialog="Completion confirmation" priority={100} leave="activity-confirm-close"
+        step={reviewingManualTime ? 'Review entered time' : 'Confirm activity completion'} state={submitting ? 'loading' : error || timeIssue ? 'blocked' : 'available'} next="activity-confirm"
+        errors={error || timeIssue ? ['Review the completion or time validation message before continuing.'] : []}
+        actions={[{target:'activity-confirm',label:reviewingManualTime ? 'Confirm time' : continueToReflection ? 'Continue' : 'Confirm',instruction:'Review the recorded time and completion details. Confirm yourself only when ready.',enabled:!submitting && !((manualTimeOnly || selectedSource === 'input') && (inputSeconds == null || inputSeconds <= 0))},
+          {target:'activity-confirm-close',label:'Close confirmation',instruction:'Close this confirmation to return to the activity.',enabled:!submitting}]} />}
       <div ref={panelRef} role={reviewingManualTime ? 'alertdialog' : 'dialog'} aria-modal="true" aria-labelledby={titleId}
         aria-describedby={reviewingManualTime ? timeReviewId : undefined}
         onKeyDownCapture={(event) => {
@@ -786,7 +796,7 @@ function CompletionConfirmPopup({
           <button
             type="button"
             aria-label={explicitDismissal && !reviewingManualTime ? "Close completion confirmation" : undefined}
-            onClick={() => reviewingManualTime ? setReviewingManualTime(false) : onCancel()}
+            data-studio-guide="activity-confirm-close" onClick={() => reviewingManualTime ? setReviewingManualTime(false) : onCancel()}
             disabled={submitting}
             className="inline-flex items-center justify-center rounded-xl border border-background-300 bg-white px-4 py-3 text-sm font-semibold text-foreground-700 shadow-sm transition-colors hover:bg-background-50 disabled:cursor-not-allowed disabled:opacity-60"
           >
@@ -794,7 +804,7 @@ function CompletionConfirmPopup({
           </button>
           <button
             type="button"
-            onClick={confirmSelectedTime}
+            data-studio-guide="activity-confirm" onClick={confirmSelectedTime}
             disabled={submitting || ((manualTimeOnly || selectedSource === 'input') && (inputSeconds == null || inputSeconds <= 0))}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
           >

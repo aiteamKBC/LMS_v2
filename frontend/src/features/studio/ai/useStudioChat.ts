@@ -9,7 +9,8 @@ export type ChatMessage = AIMessage & { id: number; actions?: AIAction[]; source
 
 /** Memory only, owned by the mounted learner/week/activity scope. */
 export function useStudioChat(identity: { kind: string; id: string }, selection: AISelection | null,
-  localReply?: (text: string, previousFeatures: string[]) => PlatformReply | null) {
+  localReply?: (text: string, previousFeatures: string[]) => PlatformReply | null,
+  screenReply?: (text: string) => PlatformReply | null) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -36,11 +37,11 @@ export function useStudioChat(identity: { kind: string; id: string }, selection:
     const resolvedText = previousFact && /^(?:and |what about )?(?:last month|this month|next month|\d{4}-\d{2})[?.! ]*$/i.test(text)
       ? (previousFact.privateQuestion ?? previousFact.content).replace(/\b(?:\d{4}-\d{2}|(?:last|this|next) month)\b/gi, '') + ' ' + text : text;
     const topics = intelligenceTopics(resolvedText);
-    const local = !topics.length ? localReply?.(text, prior.at(-1)?.platformFeatures ?? []) : null;
+    const local = screenReply?.(text) ?? (!topics.length ? localReply?.(text, prior.at(-1)?.platformFeatures ?? []) : null);
     if (local) {
-      const pair: ChatMessage[] = [{ id: ++counter.current, role: 'user', content: text },
+      const pair: ChatMessage[] = [{ id: ++counter.current, role: 'user', content: text, privateFacts: local.screenGuidance },
         { id: ++counter.current, role: 'assistant', content: local.text, actions: local.actions,
-          platformFeatures: local.platformFeatures, controls: local.controls }];
+          platformFeatures: local.platformFeatures, controls: local.controls, privateFacts: local.screenGuidance }];
       setMessages([...prior, ...pair].slice(-40)); setError(''); setStatus(''); retryText.current = ''; return;
     }
     if (!selection && (!topics.length || topics.some(topic => ['week', 'module', 'certificate'].includes(topic))
