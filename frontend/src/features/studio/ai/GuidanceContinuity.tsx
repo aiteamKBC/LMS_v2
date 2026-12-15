@@ -1,9 +1,9 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { StudioGuidanceProvider } from './GuidanceProvider';
-import { guidanceTarget, highlightGuidanceTarget, useScreenGuidance } from './guidance';
+import { guidanceTarget, highlightGuidanceTarget, useGuidanceHighlight, useScreenGuidance } from './guidance';
 import { ScreenGuidance } from './ScreenGuidance';
 import './studioAI.css';
 
@@ -22,8 +22,7 @@ function ContinuedGuide() {
   const { pathname } = useLocation();
   const { auth } = useAuth();
   const guide = useScreenGuidance();
-  const cleanup = useRef<(() => void) | null>(null);
-  useEffect(() => () => cleanup.current?.(), [guide.active?.step, guide.context?.routeKey]);
+  const cleanup = useGuidanceHighlight(guide);
   if (auth.account?.role !== 'learner' || !guide.context?.workflow || !/^\/learner\/(monthly-logs|progress-reviews)(?:\/|$)/.test(pathname)) return null;
   const show = (id: string) => {
     if (!guide.active?.actions.some(action => action.target === id && action.enabled !== false)) return;

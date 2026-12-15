@@ -13,7 +13,7 @@ import type { AIAction } from './api';
 import { platformGuidance, platformControl, platformCapabilities } from './platformKnowledge';
 import { intelligenceDestination, destinationLabel, type IntelligenceDestination } from './intelligence';
 import './studioAI.css';
-import { guidanceTarget, highlightGuidanceTarget, useScreenGuidance } from './guidance';
+import { guidanceTarget, highlightGuidanceTarget, useGuidanceHighlight, useScreenGuidance } from './guidance';
 import { ScreenGuidance } from './ScreenGuidance';
 import { ResponseContent } from './ResponseContent';
 
@@ -49,8 +49,7 @@ function StudioAIConversation({ open, onOpen }: { open: boolean; onOpen: (open: 
       const fallback = platformGuidance(text, ready ? week : null, ready ? weekly.real?.selectedWeek ?? null : null, points.data, activityId);
       return { ...reply, actions: fallback?.actions ?? [] };
     });
-  const highlightCleanup = useRef<(() => void) | null>(null);
-  useEffect(() => () => highlightCleanup.current?.(), [guidance.active?.step, guidance.context?.routeKey]);
+  const highlightCleanup = useGuidanceHighlight(guidance);
   const [draft, setDraft] = useState('');
   const [navigationError, setNavigationError] = useState('');
   const input = useRef<HTMLTextAreaElement>(null), launcher = useRef<HTMLButtonElement>(null), log = useRef<HTMLDivElement>(null);
@@ -108,27 +107,10 @@ function StudioAIConversation({ open, onOpen }: { open: boolean; onOpen: (open: 
     const target = platformControl(id);
     if (!target) { setNavigationError('This control is not available on the current screen. Follow the platform steps or return to your selected week.'); return; }
     highlightCleanup.current?.();
-    const original = target.getAttribute('tabindex');
-    target.classList.add('studio-ai-target'); target.setAttribute('tabindex', '-1');
-    target.focus({ preventScroll: true });
     // Close the chat before starting the scroll. Focusing and removing the
     // clicked chat control during an active smooth scroll can cancel it.
     onOpen(false);
-    const settle = () => {
-      const box = target.getBoundingClientRect();
-      // Lazy content can grow the week during the initial scroll. Recheck its
-      // final position once, without keeping the learner's scroll locked.
-      if (target.isConnected && (box.top < 0 || box.bottom > window.innerHeight)) {
-        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    };
-    window.addEventListener('scrollend', settle, { once: true });
-    const frame = requestAnimationFrame(() => {
-      if (target.isConnected) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    });
-    const clear = () => { window.removeEventListener('scrollend', settle); target.classList.remove('studio-ai-target'); if (original === null) target.removeAttribute('tabindex'); else target.setAttribute('tabindex', original); };
-    const timer = window.setTimeout(clear, 6000);
-    highlightCleanup.current = () => { cancelAnimationFrame(frame); window.clearTimeout(timer); clear(); };
+    highlightCleanup.current = highlightGuidanceTarget(target, 'smooth');
   };
   const showGuidance = (id: string) => {
     const registered = guidance.active?.actions.find(action => action.target === id && action.enabled !== false);
