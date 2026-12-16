@@ -27,7 +27,7 @@ export function isUnlinkedOutlookMeeting(event: TimetableEvent | null): event is
 
 export function useOutlookCalendar(owner: string, start: string, end: string, revision: number) {
   const scope = JSON.stringify([owner, start, end, revision]);
-  const [result, setResult] = useState<{ scope: string; events: OutlookMeeting[]; error?: string }>();
+  const [result, setResult] = useState<{ scope: string; events: OutlookMeeting[]; reviewBookingRevision?: string; error?: string }>();
   useEffect(() => {
     if (!owner) return;
     const controller = new AbortController();
@@ -41,7 +41,7 @@ export function useOutlookCalendar(owner: string, start: string, end: string, re
         if (!response.ok) throw new Error('Outlook meetings could not be loaded.');
         const data = await response.json();
         if (!Array.isArray(data.events)) throw new Error('Outlook returned an incomplete calendar.');
-        if (!controller.signal.aborted) setResult({ scope, events: data.events });
+        if (!controller.signal.aborted) setResult({ scope, events: data.events, reviewBookingRevision: data.reviewBookingRevision });
       } catch {
         if (!controller.signal.aborted) setResult(previous => ({
           scope, events: previous?.scope === scope ? previous.events : [],

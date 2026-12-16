@@ -205,6 +205,7 @@ interface TimetableSummary extends TimetableSummaryMetrics {
 }
 
 interface TimetableResponse {
+  reviewBookingRevision?: string;
   owner?: {
     name?: string;
     email?: string;
@@ -913,6 +914,7 @@ export default function CoachTimetablePage() {
   const [expandedMonthDays, setExpandedMonthDays] = useState<Set<string>>(() => new Set());
   const [selectedEvent, setSelectedEvent] = useState<TimetableEvent | null>(null);
   const [calendarRevision, setCalendarRevision] = useState(0);
+  const [loadedReviewRevision, setLoadedReviewRevision] = useState<{ owner: string; value: string }>();
   const [timetableRetry, setTimetableRetry] = useState(0);
   const [onlyUnlinked, setOnlyUnlinked] = useState(false);
   const unlinkedToggle = useRef<HTMLButtonElement>(null);
@@ -1076,7 +1078,7 @@ export default function CoachTimetablePage() {
     }
     let responseStatus: number | undefined;
     try {
-      const response = await coachFetch(API_ENDPOINT, { signal });
+      const response = await coachFetch(API_ENDPOINT, { signal, headers: { 'X-Review-Booking-Revision': '1' } });
       responseStatus = response.status;
       if (!response.ok) throw new Error(`Could not load the LMS timetable (HTTP ${response.status}).`);
 
@@ -1092,6 +1094,9 @@ export default function CoachTimetablePage() {
       setEvents(nextEvents);
       setSchedulerCatchUpEvents(nextSchedulerCatchUpEvents);
       setSummary(nextSummary);
+      if (typeof data.reviewBookingRevision === 'string') {
+        setLoadedReviewRevision({ owner: coach.email, value: data.reviewBookingRevision });
+      }
       setSelectedEvent(currentSelectedEvent => {
         if (!currentSelectedEvent) return null;
         if (currentSelectedEvent.outlook) return currentSelectedEvent;
@@ -1449,12 +1454,28 @@ export default function CoachTimetablePage() {
   };
   const outlookStart = boundary(false), outlookEnd = boundary(true);
   const outlook = useOutlookCalendar(coach.email || '', outlookStart, outlookEnd, calendarRevision);
+  const lastRevalidatedFeed = useRef<typeof outlook>(undefined);
+  useEffect(() => {
+    if (!outlook?.reviewBookingRevision || !loadedReviewRevision || loadedReviewRevision.owner !== coach.email
+      || outlook.reviewBookingRevision <= loadedReviewRevision.value
+      || lastRevalidatedFeed.current === outlook) return;
+    lastRevalidatedFeed.current = outlook;
+    setTimetableRetry(value => value + 1);
+    setCreateReviewAvailabilityRevision(value => value + 1);
+    setScheduleReviewAvailabilityRevision(value => value + 1);
+  }, [coach.email, outlook, loadedReviewRevision]);
   const recovery = error && error.recoverReviewsFor === coach.email && reviewRecovery?.failure === error ? reviewRecovery : null;
   const calendarLmsEvents = recovery?.events ?? events;
   const calendarEvents = useMemo(
     () => mergeOutlookCalendar(calendarLmsEvents.filter(shouldRenderCalendarEvent), outlook?.events || [], outlookStart, outlookEnd),
     [calendarLmsEvents, outlook, outlookStart, outlookEnd],
   );
+  useEffect(() => {
+    setSelectedEvent(current => {
+      if (!current?.outlook?.eventKey) return current;
+      return calendarEvents.find(event => event.id === current.id) ?? null;
+    });
+  }, [calendarEvents]);
   const visibleRangeEvents = useMemo(() => {
     if (viewMode === 'day') {
       return calendarEvents.filter(event => event.dayOfMonth === selectedDay && event.month === viewMonth && event.year === viewYear);
@@ -1593,6 +1614,35 @@ export default function CoachTimetablePage() {
     setCalendarDate(event.year, event.month, event.dayOfMonth);
     setSelectedEvent(event);
   }, [setCalendarDate]);
+
+  // A reserved slot is a display hint for the linked meeting, never another event in the totals.
+  const reservedSlots = useMemo(() => {
+    const slots = new Map<string, { event: TimetableEvent; day: string; clock: string }>();
+    for (const event of calendarEvents) {
+      if (onlyUnlinked || !event.outlook?.eventKey || !event.bookingReserved || !event.scheduledDate || !event.scheduledTime
+        || !['mcr', 'progress-review'].includes(event.source)
+        || !matchesSearchTerm(event, normalizedSearchTerm)
+        || (filterSource !== 'all' && !eventMatchesSourceFilter(event, filterSource, reviewTypeLookup))
+        || (filterStatus !== 'all' && eventStatusFilter(event) !== filterStatus)) continue;
+      const clock = event.scheduledTime.slice(0, 5);
+      if ((event.outlook.cancelled || event.scheduledDate !== event.outlook.day || clock !== event.outlook.clock)
+        && !slots.has(event.outlook.eventKey)) {
+        slots.set(event.outlook.eventKey, { event, day: event.scheduledDate, clock });
+      }
+    }
+    return [...slots.values()].sort((a, b) => a.clock.localeCompare(b.clock));
+  }, [calendarEvents, filterSource, filterStatus, normalizedSearchTerm, onlyUnlinked, reviewTypeLookup]);
+
+  function reservedSlotButtons(day: string, hour?: number) {
+    return reservedSlots.filter(slot => slot.day === day
+      && (hour === undefined || Number(slot.clock.slice(0, 2)) === hour)).map(({ event, clock }) => (
+      <button key={event.id} type="button" aria-haspopup="dialog"
+        className="w-full rounded border border-amber-300 bg-amber-50 px-2 py-1 text-left text-xs text-amber-900"
+        onClick={e => { e.stopPropagation(); focusEventOnCalendar(event, e.currentTarget); }}>
+        {clock} · Reserved in LMS · {event.title}
+      </button>
+    ));
+  }
 
   function closeReviewLink(linked = false) {
     const trigger = linkTrigger.current;
@@ -2592,6 +2642,7 @@ export default function CoachTimetablePage() {
                           )}
                         </div>
                         <div id={dayEventsId} className="flex w-full flex-1 flex-col gap-1.5 overflow-hidden">
+                          {reservedSlotButtons(dayKey)}
                           {(isExpanded ? eventsForDay : eventsForDay.slice(0, 3)).map(ev => {
                             const meetingType = calendarColors.meetingTypes[getMeetingTypeKey(ev)];
                             const eventStatusKey = meetingStatusKey(ev);
@@ -2698,6 +2749,7 @@ export default function CoachTimetablePage() {
                               className={`p-1 border-r border-background-100/50 cursor-pointer transition-smooth hover:bg-primary-50/15 ${isSel ? 'bg-primary-50/30' : ''}`}
                               onClick={() => { setSelectedDay(wd.day); setViewMonth(wd.month); setViewYear(wd.year); }}
                             >
+                              {reservedSlotButtons(formatDateInputValue(wd.year, wd.month, wd.day), hour)}
                               {eventsInSlot.map(ev => {
                                 const meetingType = calendarColors.meetingTypes[getMeetingTypeKey(ev)];
                                 const eventStatusKey = meetingStatusKey(ev);
@@ -2765,6 +2817,7 @@ export default function CoachTimetablePage() {
                         <div className="flex-1 py-2 px-3 relative">
                           {isCurrentRow && <div className="absolute left-0 top-0 bottom-0 w-0.5 bg-primary-400 rounded-full" />}
                           <div className="space-y-1.5">
+                            {reservedSlotButtons(datePickerValue, hour)}
                             {eventsInSlot.map(ev => {
                               const meetingType = calendarColors.meetingTypes[getMeetingTypeKey(ev)];
                               const eventStatusKey = meetingStatusKey(ev);
@@ -2956,7 +3009,7 @@ export default function CoachTimetablePage() {
                   {selectedEvent.outlook && <p className="mb-2 text-sm text-foreground-500">From Outlook calendar</p>}
                   {selectedEvent.outlook && selectedEvent.scheduledTime && (selectedEvent.scheduledDate !== selectedEvent.outlook.day
                     || selectedEvent.scheduledTime.slice(0, 5) !== selectedEvent.outlook.clock || selectedEvent.outlook.cancelled)
-                    && <p role="status" className="mb-3 text-sm">Outlook has updated this meeting. The LMS review currently records {selectedEvent.scheduledDate} at {selectedEvent.scheduledTime.slice(0, 5)} UK time.</p>}
+                    && <p role="status" className="mb-3 text-sm">Outlook has updated this meeting. The LMS review currently records {selectedEvent.scheduledDate} at {selectedEvent.scheduledTime.slice(0, 5)} UK time.{selectedEvent.bookingReserved && ' This time stays reserved until the change is confirmed.'}</p>}
                   <div className="mb-4 overflow-hidden rounded-2xl border border-background-200 bg-white">
                     <div className="grid grid-cols-2 gap-2">
                         <EventDetailTile icon="ri-calendar-line" label="Date" value={formatEventDateLabel(selectedEvent)} />

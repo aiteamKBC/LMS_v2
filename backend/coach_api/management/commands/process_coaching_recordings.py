@@ -16,6 +16,9 @@ class Command(BaseCommand):
         if options['kind'] == 'archive':
             raise CommandError('Coach calendar recordings use SharePoint only; Azure copying is disabled.')
         kinds = ('review-link',) if options['kind'] == 'review-links' else ('calendar', 'evidence', 'attendance')
+        if options['kind'] == 'review-links':
+            from coach_api.outlook_review_links import register_lms_review_bookings
+            register_lms_review_bookings(owner=options['coach_email'].strip())
         count = failures = 0
         while count < options['limit']:
             claim = {'owner': options['coach_email'].strip().casefold() or None}

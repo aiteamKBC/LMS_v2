@@ -1,5 +1,6 @@
 from .review_sources import native_review_creation_policy, require_native_review_creation, ReviewCreationBlocked
-from .outlook_review_links import clear_link_marker, guest_booking, event_mailbox, ORGANIZER_NOTICE
+from .outlook_review_links import (clear_link_marker, guest_booking, event_mailbox, ORGANIZER_NOTICE,
+                                  register_lms_review_bookings, review_booking_revision)
 from .booking_reservations import booking_version
 import json
 import logging
@@ -12386,6 +12387,12 @@ def synchronize_reserved_calendar_event(
             )
         raise
 
+    if record.event_type in {"mcr", "progress-review"}:
+        # A queue outage must not compensate/delete an already confirmed Graph meeting.
+        # The coach worker also discovers committed bookings independently of this request.
+        def register_review():
+            register_lms_review_bookings(record_id=record.pk)
+        transaction.on_commit(register_review, robust=True)
     logger.info(
         "coach_calendar_graph_sync_completed",
         extra={
@@ -14102,6 +14109,9 @@ def coach_timetable(request):
     sync_catchup_outcomes(owner_email=owner_email)
 
     try:
+        # Read before projection: a concurrent booking change will trigger revalidation.
+        revision = (review_booking_revision(owner_email)
+                    if request.headers.get('X-Review-Booking-Revision') == '1' else None)
         timetable_payload = collect_generated_timetable(
             owner_email,
             start_date=start_date,
@@ -14132,6 +14142,7 @@ def coach_timetable(request):
             "events": timetable_payload["events"],
             "reviewGenerationIssues": timetable_payload.get("reviewGenerationIssues", []),
             "schedulerQueues": timetable_payload.get("schedulerQueues", {}),
+            **({"reviewBookingRevision": revision} if revision is not None else {}),
         }
     )
 

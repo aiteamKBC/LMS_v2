@@ -1,14 +1,16 @@
 """Explicitly associate one Outlook occurrence with one planned LMS review."""
 import hashlib
+import logging
 import re
 from datetime import date, datetime, time, timedelta, timezone
+from types import SimpleNamespace
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from django.core import signing
 from django.db import IntegrityError, connection, transaction
-from django.db.models import Q
+from django.db.models import Max, Q
 from django.db.models.functions import Lower, Trim
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET, require_POST
@@ -19,10 +21,12 @@ from .models import CoachCalendarEvent, ImportedReviewInstance
 from .recordings_calendar import FAMILIES, _event_instant, load_coach_calendar
 from .recordings_calendar_media import calendar_reference, event_context, read_reference
 from .recordings_categories import category, lecture_occurrences
-from .review_sources import ReviewCreationBlocked, ReviewIdentityConflict, booking_for_imported_review
+from .review_sources import (ReviewCreationBlocked, ReviewIdentityConflict, booking_for_imported_review,
+                             imported_learner_identity, meeting_profile)
 
 UK = ZoneInfo('Europe/London')
 PREFIX = 'outlook-review:'
+log = logging.getLogger(__name__)
 ORGANIZER_NOTICE = 'This meeting is managed by its Outlook organizer. Change or cancel it in the original calendar.'
 
 
@@ -76,18 +80,140 @@ def learner_catchup_ids(owner, events):
     return {key for key, invited in candidates.items() if invited & roster}
 
 
+def review_booking_revision(owner):
+    latest = CoachCalendarEvent.objects.filter(owner_email__iexact=owner,
+        event_type__in=('mcr', 'progress-review')).aggregate(latest=Max('updated_at'))['latest']
+    return latest.astimezone(timezone.utc).isoformat(timespec='microseconds') if latest else ''
+
+
+def register_lms_review_bookings(*, record_id=None, owner=None):
+    """Register confirmed bookings in the same durable queue used by manually linked reviews."""
+    from .recordings_jobs import ensure_jobs
+    from .outlook_review_reconciliation import REVIEW_REQUIRED
+    records = CoachCalendarEvent.objects.filter(
+        Q(sync_state='synced') | Q(sync_state='reconciliation', last_graph_sync_error=REVIEW_REQUIRED),
+        event_type__in=('mcr', 'progress-review'), status='scheduled',
+        scheduled_date__gte=datetime.now(UK).date(), scheduled_time__isnull=False,
+    ).exclude(graph_event_id='').exclude(graph_organizer_email='').exclude(idempotency_key__startswith=PREFIX)
+    if record_id is not None:
+        records = records.filter(pk=record_id)
+    if owner:
+        records = records.filter(owner_email__iexact=owner)
+    # Keyset pages work with transaction-pooled connections, without a server-side cursor.
+    last_pk = 0
+    fields = ('pk', 'owner_email', 'operation_id', 'graph_organizer_email', 'graph_immutable_event_id', 'graph_event_id')
+    while True:
+        page = list(records.filter(pk__gt=last_pk).order_by('pk').values(*fields)[:200])
+        jobs = []
+        for row in page:
+            coach = row['owner_email'].strip().casefold()
+            mailbox = row['graph_organizer_email'].strip().casefold()
+            if mailbox != coach:
+                from curriculum_api.recording_identities import microsoft_user
+                try:
+                    verified_mailbox = microsoft_user(coach).casefold()
+                except ValueError:
+                    log.warning('Skipping review booking with an unverified coach mailbox (record %s)', row['pk'])
+                    continue
+                if mailbox != verified_mailbox:
+                    continue
+            identity = ({'existing': row['graph_immutable_event_id']} if row['graph_immutable_event_id']
+                        else {'legacyEvent': row['graph_event_id']})
+            jobs.append(('review-link', {'record': row['pk'], 'operation': str(row['operation_id']),
+                                         'owner': coach, 'mailbox': mailbox, **identity}))
+        if jobs:
+            ensure_jobs(jobs, include_result=False, background=True)
+        if len(page) < 200:
+            return
+        last_pk = page[-1]['pk']
+
+
+def check_outlook_review_slot(mailbox, event, profile, day, clock, duration):
+    from .views import england_non_delivery_reason
+    from .booking_availability import ensure_coach_outlook_available
+    from learner_api.calendar_connections import booking_conflicts
+    from learner_api.models import EnrolmentUser
+
+    validate_review_interval(day, clock, duration)
+    reason = england_non_delivery_reason(day)
+    if reason:
+        raise ValueError(reason)
+    ensure_coach_outlook_available(mailbox, day, clock, duration, immutable_event_id=event['id'])
+    identity = imported_learner_identity(profile)
+    if not identity['enrolmentId']:
+        raise ValueError("The learner's calendar account could not be verified.")
+    enrolment_id = int(identity['enrolmentId'])
+    source = EnrolmentUser.all_learners.using('default').filter(
+        pk=enrolment_id, coach_email__iexact=profile.coach_email).values_list('pk', 'learner_type').first()
+    if source is None:
+        raise ValueError("The learner's calendar account could not be verified.")
+    learner_type = source[1] or 'apprenticeship'
+    if learner_type not in ('apprenticeship', 'commercial'):
+        raise ValueError("The learner's calendar account could not be verified.")
+    if booking_conflicts(learner_type, enrolment_id, day, clock, duration,
+                         outlook_uid=event['iCalUId']):
+        raise ValueError("The learner has a conflicting calendar booking.")
+
+
+def imported_move_overlay(record, profile):
+    """Verify the Aptem source under lock, including bookings made before a form existed."""
+    from learner_api.aptem_review_visibility import modern_review_state, ABSENT
+    from learner_api.review_history import _normalise_status
+    from .review_reconciliation import read_source
+    from .migrated_reviews import initial_local_status
+
+    if record.event_key.startswith('imported-review:'):
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT id FROM "Learner".reviews WHERE learner_id=%s AND aptem_review_id=%s LIMIT 2',
+                           [profile.pk, record.event_key.removeprefix('imported-review:')])
+            ids = cursor.fetchall()
+        if len(ids) != 1:
+            raise ValueError('The Aptem review could not be identified.')
+        source_id = ids[0][0]
+    else:
+        parts = (record.idempotency_key or '').split(':')
+        if len(parts) != 6 or parts[0] != 'learner-book' or not parts[-1].isdigit():
+            raise ValueError('The original review could not be identified.')
+        source_id = int(parts[-1])
+    source = read_source(source_id, lock=True)
+    key = f"imported-review:{source['aptem_review_id']}"
+    if (source['learner_id'] != profile.pk or source.get('completed_date') or modern_review_state(source) == ABSENT
+            or not initial_local_status(_normalise_status(source['status']))
+            or (record.event_key.startswith('imported-review:') and record.event_key != key)):
+        raise ValueError('The Aptem review is no longer eligible for rescheduling.')
+    overlays = list(ImportedReviewInstance.objects.select_for_update().filter(
+        learner_id=profile.pk).filter(Q(source_review_id=source_id) | Q(event_key=key))[:2])
+    overlay = overlays[0] if overlays else None
+    if overlay and (len(overlays) != 1 or overlay.event_key != key or overlay.source_review_id != source_id
+                    or overlay.owner_email.casefold() != record.owner_email.casefold()
+                    or overlay.status not in ('scheduled', 'not-scheduled') or overlay.completed_at or overlay.answers):
+        raise ValueError('The imported review form has changed.')
+    review = dict(id=source_id, aptemReviewId=source['aptem_review_id'], type=source['review_type'], status=source['status'])
+    linked = booking_for_imported_review(profile, review, overlay, lock=True)
+    if not linked or linked.pk != record.pk:
+        raise ValueError('The imported review booking has changed.')
+    return overlay
+
+
 def refresh_booking(context):
     """Recheck the same immutable occurrence, even after it moves outside its original week."""
     from . import views as v
     from learner_api.models import LearnerProfile
-    from .booking_availability import lock_coach_calendar
+    from .booking_availability import CoachAvailabilityUnavailable, lock_coach_calendar
+    from . import imported_meeting_ownership as ownership
+    from .migrated_session_scope import booking_fingerprint
+    from .review_rescheduling import archive_booking
     from .graph_transport import GraphRequestError
     from .outlook_review_reconciliation import _release_removed_review, _mark_conflict, REVIEW_REQUIRED
     query = CoachCalendarEvent.objects.filter(pk=context['record'], operation_id=context['operation'],
         owner_email__iexact=context['owner'], event_type__in=('mcr', 'progress-review'), status='scheduled')
     # An ordinary LMS booking already identifies the organizer's event. A manual
     # link may instead identify the coach's attendee copy in a Bookings meeting.
-    if context.get('existing'):
+    legacy_id = context.get('legacyEvent')
+    if legacy_id:
+        query = query.filter(graph_organizer_email__iexact=context['mailbox'], graph_event_id=legacy_id,
+                             graph_immutable_event_id='').exclude(idempotency_key__startswith=PREFIX)
+    elif context.get('existing'):
         query = query.filter(graph_organizer_email__iexact=context['mailbox'],
                              graph_immutable_event_id=context['existing']).exclude(idempotency_key__startswith=PREFIX)
     else:
@@ -95,14 +221,50 @@ def refresh_booking(context):
     snapshot = query.first()
     if not snapshot:
         return None
+    profile_id = snapshot.learner_id
+    if not snapshot.review_instance_id and (snapshot.idempotency_key or '').startswith('learner-book:'):
+        try:
+            profile = meeting_profile(snapshot)
+        except ReviewIdentityConflict:
+            _mark_conflict(snapshot)
+            return 300
+        if not profile:
+            return 300
+        profile_id = profile.pk
     assigned = LearnerProfile.objects.using('default').filter(
-        pk=snapshot.learner_id, coach_email__iexact=snapshot.owner_email, lifecycle_status='active')
-    if not assigned.exists():
-        return None
+        pk=profile_id, coach_email__iexact=snapshot.owner_email, lifecycle_status='active')
+    profile = assigned.first()
+    if not profile:
+        return 300
     if snapshot.sync_state != 'synced' and not (snapshot.sync_state == 'reconciliation'
                                                 and snapshot.last_graph_sync_error == REVIEW_REQUIRED):
         return 300
     mailbox = context['mailbox']
+    if legacy_id:
+        # Establish the immutable identity before a missing event can ever release a slot.
+        try:
+            try:
+                event = read_occurrence(mailbox, legacy_id)
+            except GraphRequestError as exc:
+                if exc.status_code not in (404, 410):
+                    raise
+                event = None
+            if event is None or event['id'] == legacy_id:
+                stable_id = v.translate_outlook_event_id(mailbox, legacy_id, 'restId', 'restImmutableEntryId')
+                event = read_occurrence(mailbox, stable_id)
+                if event['id'] != stable_id:
+                    raise ValueError('The immutable event identity could not be confirmed.')
+        except (RuntimeError, ValueError, TimeoutError):
+            _mark_conflict(snapshot)
+            raise
+        if (not linkable(event) or organizer(event) != mailbox or teams_url(event) != snapshot.meeting_link):
+            _mark_conflict(snapshot)
+            return 300
+        with transaction.atomic():
+            if not query.filter(updated_at=snapshot.updated_at).update(graph_immutable_event_id=event['id']):
+                return 300
+            register_lms_review_bookings(record_id=snapshot.pk)
+        return None
     try:
         event = read_occurrence(mailbox, snapshot.graph_immutable_event_id)
     except GraphRequestError as exc:
@@ -126,9 +288,9 @@ def refresh_booking(context):
     if event is None or event.get('isCancelled'):
         try:
             with transaction.atomic():
-                v.lock_learner_calendar(snapshot.learner_id)
+                v.lock_learner_calendar(profile_id)
                 if not assigned.select_for_update().exists():
-                    return None
+                    return 300
                 return None if _release_removed_review(snapshot) else 300
         except (ValueError, ReviewIdentityConflict):
             _mark_conflict(snapshot)
@@ -139,35 +301,48 @@ def refresh_booking(context):
         return 300
     try:
         day, clock, duration = slot(event)
+        if (day, clock, duration) != (snapshot.scheduled_date, snapshot.scheduled_time, snapshot.duration_minutes):
+            # Outlook permits overlaps. Check other occurrences outside the DB transaction.
+            check_outlook_review_slot(mailbox, event, profile, day, clock, duration)
         with transaction.atomic():
-            v.lock_learner_calendar(snapshot.learner_id)
+            v.lock_learner_calendar(profile_id)
             lock_coach_calendar(snapshot.owner_email)
-            if not assigned.select_for_update().exists():
-                return None
+            locked_profile = assigned.select_for_update().first()
+            if (not locked_profile or locked_profile.enrolment_id != profile.enrolment_id
+                    or locked_profile.aptem_id != profile.aptem_id or locked_profile.learner_type != profile.learner_type):
+                return 300
             current = query.select_for_update().filter(updated_at=snapshot.updated_at).first()
             if not current:
                 return 300
             if (day, clock, duration) != (current.scheduled_date, current.scheduled_time, current.duration_minutes):
-                validate_review_interval(day, clock, duration)
                 if current.manager_signed_at or current.review_completed_at or current.review_responses:
                     raise ValueError('Review work has already started.')
+                overlay = None
                 if current.review_instance_id:
                     v.sync_scheduled_review_instance(current)
-                elif not ImportedReviewInstance.objects.select_for_update().filter(
-                    learner_id=current.learner_id, owner_email__iexact=current.owner_email,
-                    event_key=current.event_key, status='scheduled', completed_at__isnull=True,
-                ).exists():
-                    raise ValueError('The imported review has changed.')
+                else:
+                    overlay = imported_move_overlay(current, locked_profile)
                 v.ensure_coach_booking_available(current.owner_email, day, clock, duration, exclude_record_id=current.pk)
-                v.ensure_learner_calendar_available(learner_id=current.learner_id, learner_email=current.learner_email,
+                v.ensure_learner_calendar_available(learner_id=profile_id, learner_email=current.learner_email,
                     scheduled_date=day, scheduled_time=clock, duration_minutes=duration, exclude_record_id=current.pk)
+                owned = ownership.require_cancel_owner(current) if ownership.required_for_record(current) else None
+                if owned and owned.booking_fingerprint != booking_fingerprint(current):
+                    raise ValueError('The imported meeting association changed.')
+                archive_booking(current, SimpleNamespace(scheduled_date=day, scheduled_time=clock, duration_minutes=duration),
+                                overlay=overlay)
                 current.scheduled_date, current.scheduled_time, current.duration_minutes = day, clock, duration
+                if owned:
+                    owned.booking_fingerprint = booking_fingerprint(current)
+                    owned.save(update_fields=['booking_fingerprint'])
             elif current.sync_state == 'synced':
                 return 300 if _event_instant(event['end']) >= datetime.now(timezone.utc) else 86400
             current.sync_state, current.last_graph_sync_error = 'synced', ''
             current.save(update_fields=['scheduled_date','scheduled_time','duration_minutes','sync_state','last_graph_sync_error','updated_at'])
-    except ValueError:
+    except (ValueError, ownership.MeetingOwnershipError, ReviewIdentityConflict):
         _mark_conflict(snapshot)
+    except (CoachAvailabilityUnavailable, RuntimeError, TimeoutError):
+        _mark_conflict(snapshot)
+        raise
     return 300
 
 
@@ -299,16 +474,19 @@ def calendar_feed(request):
             })
         if jobs:
             ensure_jobs(jobs, include_result=False, background=True)
-        response = JsonResponse({'events': result})
+        response = JsonResponse({'events': result, 'reviewBookingRevision': review_booking_revision(owner)})
         response['Cache-Control'] = 'private, no-store'
         return response
     except (RuntimeError, TimeoutError, ValueError, KeyError):
         return JsonResponse({'detail': 'Could not verify the Outlook calendar. Retry to load its meetings.'}, status=503)
 
 
-def assigned_profile(owner, learner_id):
+def assigned_profile(owner, learner_id, *, lock=True):
     from learner_api.models import LearnerProfile, EnrolmentUser
-    profile = LearnerProfile.objects.using('default').select_for_update().filter(
+    profiles = LearnerProfile.objects.using('default')
+    if lock:
+        profiles = profiles.select_for_update()
+    profile = profiles.filter(
         pk=learner_id, coach_email__iexact=owner, lifecycle_status='active').first()
     if not profile or (profile.enrolment_id and not EnrolmentUser.all_learners.using('default').filter(
             pk=profile.enrolment_id, coach_email__iexact=owner).exists()):
@@ -317,7 +495,7 @@ def assigned_profile(owner, learner_id):
 
 
 def link_review(owner, learner_id, review_key, context, event, mailbox, *, linked_by_admin_id=None,
-                released_record=None):
+                released_record=None, checked_profile=None):
     from . import views as v, imported_meeting_ownership as ownership
     from .migrated_initialization import initialize_imported_review
     from .booking_availability import lock_coach_calendar
@@ -331,6 +509,12 @@ def link_review(owner, learner_id, review_key, context, event, mailbox, *, linke
     day, clock, duration = slot(event)
     keys = occurrence_keys(event)
     key = keys[0] if event.get('isOrganizer', organizer(event) == mailbox.casefold()) else keys[1]
+    if checked_profile is None:
+        checked_profile = assigned_profile(owner, learner_id, lock=False)
+        if CoachCalendarEvent.objects.filter(owner_email__iexact=owner, learner_id=learner_id, event_key=review_key,
+                idempotency_key=key, graph_immutable_event_id=event['id'], sync_state='synced').exists():
+            return
+        check_outlook_review_slot(mailbox, event, checked_profile, day, clock, duration)
     with transaction.atomic():
         v.lock_learner_calendar(learner_id)
         lock_coach_calendar(owner)
@@ -338,6 +522,9 @@ def link_review(owner, learner_id, review_key, context, event, mailbox, *, linke
             with connection.cursor() as cursor:
                 cursor.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', [keys[0]])
         profile = assigned_profile(owner, learner_id)
+        if (profile.enrolment_id != checked_profile.enrolment_id or profile.aptem_id != checked_profile.aptem_id
+                or profile.learner_type != checked_profile.learner_type):
+            raise ValueError('The learner account changed. Refresh the calendar.')
         if invites_another_learner(owner, profile.email, event):
             raise ValueError('The invitation names another learner on your caseload.')
         same = CoachCalendarEvent.objects.filter(Q(idempotency_key__in=keys)
@@ -350,7 +537,6 @@ def link_review(owner, learner_id, review_key, context, event, mailbox, *, linke
                                                  learner_id=learner_id, idempotency_key=key, sync_state='synced').exists():
                 return
             raise ValueError('This Outlook meeting already belongs to another booking.')
-        validate_review_interval(day, clock, duration)
         base, owner_name = v.find_generated_timetable_event(owner, review_key)
         from .personal_support_booking import is_personal_support_plan
         support_plan = bool(base and base.get('reviewSource') == 'aptem' and
@@ -441,6 +627,7 @@ def link_review(owner, learner_id, review_key, context, event, mailbox, *, linke
 @require_POST
 def link(request):
     from curriculum_api.recording_identities import microsoft_user
+    from .booking_availability import CoachAvailabilityUnavailable
     from . import views as v
     from .imported_meeting_ownership import MeetingOwnershipError
     owner = authenticated_coach_email(request).strip().casefold()
@@ -465,7 +652,7 @@ def link(request):
         return JsonResponse({'detail': 'The meeting association could not be confirmed. Refresh the timeline.'}, status=409)
     except (ValueError, v.LearnerCalendarConflict, ReviewCreationBlocked, v.ReviewTemplateUnavailableError) as exc:
         return JsonResponse({'detail': str(exc)}, status=409)
-    except (RuntimeError, TimeoutError):
+    except (CoachAvailabilityUnavailable, RuntimeError, TimeoutError):
         return JsonResponse({'detail': 'Outlook could not verify this meeting. Retry after refreshing.'}, status=503)
     return JsonResponse({'linked': True})
 
@@ -476,8 +663,7 @@ def manage_booking(request):
     """Release the selected LMS appointment, optionally relinking it in the same transaction."""
     from curriculum_api.recording_identities import microsoft_user
     from . import views as v
-    from types import SimpleNamespace
-    from .booking_availability import CoachAvailabilityUnavailable, ensure_coach_outlook_available, lock_coach_calendar
+    from .booking_availability import CoachAvailabilityUnavailable, lock_coach_calendar
     from .imported_meeting_ownership import MeetingOwnershipError
     from .imported_review_cancellation import cancel
 
@@ -499,10 +685,10 @@ def manage_booking(request):
         if context:
             mailbox = microsoft_user(owner)
             event = read_occurrence(mailbox, context['event'])
-            # The signed event ID is the occurrence in this mailbox, including
-            # its attendee copy. Only that occurrence can occupy the new slot.
-            ensure_coach_outlook_available(mailbox, *slot(event), record=SimpleNamespace(
-                graph_event_id=context['event'], graph_organizer_email=mailbox))
+            if not linkable(event):
+                raise ValueError('Choose an available Outlook meeting.')
+            checked_profile = assigned_profile(owner, learner_id, lock=False)
+            check_outlook_review_slot(mailbox, event, checked_profile, *slot(event))
         with transaction.atomic():
             v.lock_learner_calendar(learner_id)
             lock_coach_calendar(owner)
@@ -519,7 +705,8 @@ def manage_booking(request):
             if context:
                 if record.graph_event_id == context['event'] or record.graph_immutable_event_id == event['id']:
                     raise ValueError('Choose a different Outlook meeting to replace this booking.')
-                link_review(owner, learner_id, key, context, event, mailbox, released_record=record)
+                link_review(owner, learner_id, key, context, event, mailbox, released_record=record,
+                            checked_profile=checked_profile)
     except (ReviewIdentityConflict, IntegrityError, MeetingOwnershipError):
         return JsonResponse({'detail': 'The meeting association could not be verified. The original booking was kept.'}, status=409)
     except (ValueError, v.LearnerCalendarConflict, ReviewCreationBlocked, v.ReviewTemplateUnavailableError) as exc:

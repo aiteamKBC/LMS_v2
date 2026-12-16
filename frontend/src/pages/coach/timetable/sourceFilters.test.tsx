@@ -80,6 +80,36 @@ it.each(['release', 'replace'])('manages a disputed support plan directly on the
   await waitFor(() => expect(screen.queryByTitle(appointment.title)).toBeNull());
 });
 
+it('shows the reserved LMS slot until a successful background move is read, and counts the review once', async () => {
+  const booked = { ...review, scheduledDate: review.date, scheduledTime: '11:00', durationMinutes: 60,
+    startHour: 11, endHour: 12, bookingReserved: true };
+  const moved = { ...progress, eventKey: review.eventKey, clock: '14:00', endClock: '15:00' };
+  let synced = false;
+  let timetableReads = 0;
+  fetchCoach.mockImplementation((url: string) => {
+    const reviewBookingRevision = synced ? '2026-12-15T10:05:00' : '2026-12-15T10:00:00';
+    if (url.includes('/outlook?')) return Promise.resolve(Response.json({ events: [moved], reviewBookingRevision }));
+    timetableReads++;
+    return Promise.resolve(Response.json({ events: [synced
+      ? { ...booked, scheduledTime: '14:00', startHour: 14, endHour: 15 } : booked], reviewBookingRevision }));
+  });
+  render(<MemoryRouter><CoachTimetablePage /></MemoryRouter>);
+  const held = await screen.findByRole('button', { name: /11:00 · Reserved in LMS/ });
+  const cell = within(document.getElementById('coach-day-events-2026-12-15')!);
+  expect(cell.getByTitle(review.title)).toHaveTextContent('14:00');
+  expect(screen.getByRole('button', { name: /All Sources/ })).toHaveTextContent('1');
+  fireEvent.click(held);
+  expect(within(screen.getByRole('dialog')).getByText(/LMS review currently records/)).toHaveTextContent('11:00');
+  const readsBeforeMove = timetableReads;
+  synced = true;
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  await waitFor(() => expect(screen.queryByRole('button', { name: /Reserved in LMS/ })).toBeNull());
+  expect(screen.queryByText(/LMS review currently records/)).toBeNull();
+  expect(timetableReads).toBe(readsBeforeMove + 1);
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(timetableReads).toBe(readsBeforeMove + 1);
+});
+
 it('shows the earliest three month cards and keeps mixed calendar events in time order when expanded', async () => {
   const local = [
     { ...review, title: 'Team review', startHour: 11, endHour: 12 },
