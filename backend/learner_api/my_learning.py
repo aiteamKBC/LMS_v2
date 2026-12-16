@@ -28,7 +28,7 @@ from .journal_sources import learner_journal_view, enabled as journal_enabled
 from .learner_detail import SOURCE_MODELS
 from .learning_plan import effective_training_plan, request_preset_cache
 from .progress_rules import progress_counts_as_achieved
-from .activity_requirements import has_required_hours
+from .activity_requirements import has_required_hours, required_counts
 from .legacy_planned_hours import is_imported_module, planned_hours
 from .planned_module_metadata import with_legacy_targets
 from .projection_performance import projection_stage, local_catalogue_trace
@@ -375,8 +375,7 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
             cards.append({'id':subject['id'], '_matches':any(search in i['title'].lower() for i in items)})
             continue
         count, complete = len(items), sum(i['completed'] for i in items)
-        required_items = [item for item in items if item.get('required') is True
-                          or has_required_hours((item.get('component') or {}).get('expectedOtjh'))]
+        required_total, required_done = required_counts(items)
         module = modules.get(subject.get('moduleId'))
         imported = subject['source'] == 'legacy' and subject['id'] in metadata['imported_courses'].values()
         if imported:
@@ -392,8 +391,8 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
         if historical is not None:
             subject['legacyProgressReference'] = historical
         subject.update(activityCount=count, completedActivityCount=complete, progress=percent(complete, count),
-            requiredActivityCount=len(required_items),
-            completedRequiredActivityCount=sum(item['completed'] for item in required_items),
+            requiredActivityCount=required_total,
+            completedRequiredActivityCount=required_done,
             status='Completed' if count and complete == count else 'In progress' if any(i['completed'] or i.get('started') for i in items) else 'Upcoming',
             nextTitle=next_title(items, today),
             finalTestPassed=any(i.get('component', {}).get('isQuiz') and 'final' in i['title'].lower() and native_done({k:v for k,v in i['component'].items() if k not in ('previousLearning','attendanceCompleted')}, native) for i in items),
