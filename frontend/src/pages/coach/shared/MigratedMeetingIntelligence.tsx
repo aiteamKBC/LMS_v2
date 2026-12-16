@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { fetchMigratedReviewIntelligence, saveMigratedMeetingSummary } from '@/api/reviewInstances';
+import { fetchMigratedReviewIntelligence, saveMigratedMeetingSummary, type AutomaticReviewSession } from '@/api/reviewInstances';
 import type { CoachMeetingArtifactsResponse } from './calendarEvents';
 import { coachMeetingArtifactContentUrl } from './calendarEvents';
 import { CoachMeetingArtifactsPanel } from './CoachMeetingArtifactsPanel';
@@ -43,6 +43,7 @@ function MigratedMeetingIntelligenceContent({
   onAttendanceLinkChange,
   savedBinding,
   showBoundSummary = false,
+  automaticSession,
 }: {
   instanceId: string;
   family: string;
@@ -59,6 +60,7 @@ function MigratedMeetingIntelligenceContent({
   savedBinding?: CoachMeetingArtifactsResponse['summaryBinding'];
   showBoundSummary?: boolean;
   resourceContextKey?: string;
+  automaticSession?: AutomaticReviewSession | null;
 }) {
   const [intelligence, setIntelligence] = useState<CoachMeetingArtifactsResponse['intelligence']>();
   const [attendance, setAttendance] = useState<CoachMeetingArtifactsResponse['attendance']>();
@@ -114,6 +116,9 @@ function MigratedMeetingIntelligenceContent({
     setAppointment(result.event);
   }, []);
   const mapped = bound || Boolean(binding?.fieldKey);
+  const automaticResources = automaticSession?.resources;
+  const resourceStatus = (automaticResources?.lastCheckedAt || '') > (intelligence?.lastCheckedAt || '')
+    ? automaticResources : intelligence;
   const canCheck = !viewAs && !readOnly && !checkBlocked
     && ['scheduled', 'in-progress', 'awaiting-signature', 'completed'].includes(status);
   const canEdit = !mapped && !viewAs && !readOnly && (status === 'scheduled' || status === 'in-progress');
@@ -128,18 +133,19 @@ function MigratedMeetingIntelligenceContent({
         <p className="mt-1 text-xs text-foreground-500">Attendance, recordings and transcripts may become available at different times. Generate from Teams can use readable saved transcript text without waiting for attendance or call-end confirmation.</p>
       </div>
       <div className="flex flex-wrap gap-2 text-xs" aria-label="Meeting intelligence status">
-        <span>Attendance: <strong>{statusLabel[intelligence?.attendanceStatus || 'not-checked']}</strong></span>
-        <span>Recording metadata: <strong>{statusLabel[intelligence?.recordingStatus || 'unknown']}</strong></span>
-        <span>Transcript: <strong>{statusLabel[intelligence?.transcriptStatus || 'not-checked']}</strong></span>
-        <span>AI Summary: <strong>{statusLabel[intelligence?.summaryStatus === 'pending' ? 'pending' : binding?.generationStatus || intelligence?.summaryStatus || 'not-generated']}</strong></span>
+        <span>Attendance: <strong>{statusLabel[resourceStatus?.attendanceStatus || 'not-checked']}</strong></span>
+        <span>Recording metadata: <strong>{statusLabel[resourceStatus?.recordingStatus || 'unknown']}</strong></span>
+        <span>Transcript: <strong>{statusLabel[resourceStatus?.transcriptStatus || 'not-checked']}</strong></span>
+        <span>AI Summary: <strong>{automaticSession?.draft ? 'Draft ready'
+          : statusLabel[intelligence?.summaryStatus === 'pending' ? 'pending' : binding?.generationStatus || intelligence?.summaryStatus || 'not-generated']}</strong></span>
       </div>
       {appointment?.scheduledDate && appointment.scheduledTime ? (
         <p className="text-xs text-foreground-600">Planned appointment: {appointment.scheduledDate} at {appointment.scheduledTime}</p>
       ) : null}
-      {intelligence?.meetingEndStatus === 'pending' && intelligence.lastCheckedAt ? (
+      {resourceStatus?.meetingEndStatus === 'pending' && resourceStatus.lastCheckedAt ? (
         <p role="status" className="text-xs text-foreground-600">Teams resources were checked. Call-end confirmation is still pending; a summary generated from readable saved transcript text will be provisional.</p>
       ) : null}
-      {intelligence?.meetingEndStatus === 'scheduled-end-reached' ? (
+      {resourceStatus?.meetingEndStatus === 'scheduled-end-reached' ? (
         <p className="text-xs text-foreground-500">The planned appointment end has passed. It does not confirm when the Teams call ended.</p>
       ) : null}
       {viewAs ? <p className="text-xs text-amber-800">Admin view-as is read-only. Session checks and summary edits are unavailable.</p> : null}
@@ -168,8 +174,8 @@ function MigratedMeetingIntelligenceContent({
         <textarea aria-label="Full AI suggestion" readOnly value={binding.suggestionText} className="mt-2 min-h-48 w-full rounded border p-2" />
       </details>}
       {status === 'completed' || status === 'awaiting-signature' ? <p className="text-xs text-foreground-500">Review answers and signatures are read-only. Check Session can still refresh attendance, recordings and transcripts.</p> : null}
-      {intelligence?.errorCodes?.length ? (
-        <p role="status" className="text-xs text-amber-800">{intelligence.errorCodes.join(', ')}</p>
+      {resourceStatus?.errorCodes?.length ? (
+        <p role="status" className="text-xs text-amber-800">{resourceStatus.errorCodes.join(', ')}</p>
       ) : null}
       {attendance?.reports?.length ? (
         <div aria-label="Meeting Attendance" className="rounded-lg bg-background-50 p-3 text-xs">
@@ -203,6 +209,7 @@ function MigratedMeetingIntelligenceContent({
         hasTeamsMeeting
         allowContentAccess={!viewAs}
         onArtifactsLoaded={onArtifactsLoaded}
+        savedEvidenceVersion={automaticSession?.evidenceVersion}
         preserveResourcesOnRefreshError
         attendanceLinkKey={!viewAs && !checkBlocked && !attendanceLinkBlocked ? instanceId : undefined}
         onAttendanceLinkChange={onAttendanceLinkChange}

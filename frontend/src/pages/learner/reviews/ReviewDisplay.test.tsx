@@ -87,23 +87,26 @@ const zeroSnapshot: ReviewProgressSnapshot = {
   weeksElapsed: 1, programmeProgress: metric, requiredProgrammeProgress: { ...metric, formulaVersion: 'required', unresolvedActivities: 0 }, offTheJobHours: metric,
 };
 
-it('shows ten PR steps and submits without a summary while preserving the original answers', async () => {
+it('shows the PR summary and Skills Radar steps and lets the coach submit without summary or progress', async () => {
   const data = deferredProgressReview();
   const original = JSON.stringify(data);
   vi.mocked(submitMigratedReview).mockResolvedValue({ ...awaitingSignatures(data),
-    progressReviewCompletion: { ...data.progressReviewCompletion!, stage: 'awaiting-summary' } });
+    progressReviewCompletion: { ...data.progressReviewCompletion!, stage: 'awaiting-signatures' } });
   renderCoachReview(data);
   const nav = await screen.findByRole('navigation', { name: 'Review steps' });
-  expect(nav.querySelectorAll('button')).toHaveLength(10);
-  expect(nav).not.toHaveTextContent('Meeting Summary');
+  expect(nav.querySelectorAll('button')).toHaveLength(11);
+  expect(nav).toHaveTextContent('Meeting Summary');
   expect(nav).toHaveTextContent('Skills Radar');
-  fireEvent.click(screen.getByRole('button', { name: /Step 10\s*Skills Radar/ }));
-  expect(screen.getByText('Step 10 of 10')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: /Step 11\s*Skills Radar/ }));
+  expect(screen.getByText('Step 11 of 11')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Submit Review' }));
   const reminder = await screen.findByRole('alertdialog');
   expect(within(reminder).getByText(/Calculation is unavailable/)).toBeVisible();
   expect(submitMigratedReview).not.toHaveBeenCalled();
-  fireEvent.click(within(reminder).getByRole('button', { name: 'Submit without progress' }));
+  fireEvent.click(within(reminder).getByRole('button', { name: 'Go to Meeting Summary' }));
+  expect(screen.getByRole('textbox', { name: 'Meeting Summary' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Submit Review' }));
+  fireEvent.click(within(reminder).getByRole('button', { name: 'Submit without progress or summary' }));
   await waitFor(() => expect(submitMigratedReview).toHaveBeenCalledOnce());
   expect(calculateMigratedReviewProgress).not.toHaveBeenCalled();
   expect(vi.mocked(submitMigratedReview).mock.calls[0][1]).toEqual(Object.fromEntries(data.sections.flatMap(section => section.fields).map(field => [field.id, field.answer])));
@@ -127,13 +130,14 @@ it('keeps the progress reminder actionable after a calculation error and submits
   fireEvent.click(reminder.getByRole('button', { name: 'Calculate' }));
   expect(await reminder.findByRole('alert')).toHaveTextContent('The programme start date is missing.');
   expect(submitMigratedReview).not.toHaveBeenCalled();
-  fireEvent.click(reminder.getByRole('button', { name: 'Submit without progress' }));
+  fireEvent.click(reminder.getByRole('button', { name: 'Submit without progress or summary' }));
   await waitFor(() => expect(submitMigratedReview).toHaveBeenCalledExactlyOnceWith(data.instance.id,
     expect.objectContaining({ 'answer-0': 'Draft from this meeting' }), expect.objectContaining({ answerVersion: 'v1', editedFields: ['answer-0'] })));
 });
 
 it('shows the calculated figures for review and submits a saved 0% snapshot without prompting again', async () => {
   const data = { ...deferredProgressReview(), canCalculateProgress: true };
+  data.sections[9].fields[0].answer = 'Meeting summary ready.';
   const calculated = { ...data, answerVersion: 'v2', progressSnapshot: zeroSnapshot };
   vi.mocked(calculateMigratedReviewProgress).mockResolvedValueOnce(calculated);
   vi.mocked(submitMigratedReview).mockResolvedValueOnce(awaitingSignatures(calculated));
@@ -193,18 +197,19 @@ it('checks required answers before the reminder and allows a draft with missing 
   expect(submitMigratedReview).not.toHaveBeenCalled();
 });
 
-it.each(['participant', 'employer'] as const)('shows the %s a saved summary separately from the ten signing steps', viewerRole => {
+it.each(['participant', 'employer'] as const)('shows the %s the signed summary and approved addition in the form', viewerRole => {
   const data = deferredProgressReview();
   data.localStatus = data.instance.status = 'awaiting-signature';
   data.readOnly = true;
-  data.progressReviewCompletion = { ...data.progressReviewCompletion!, stage: 'awaiting-signatures', summarySavedAt: '2026-12-08T10:00:00Z' };
-  data.sections[9].fields[0].answer = 'Separately saved summary';
+  data.progressReviewCompletion = { ...data.progressReviewCompletion!, stage: 'awaiting-signatures',
+    addendum: { text: 'Dated addition to the summary', savedAt: '2026-12-08T10:00:00Z', savedBy: 'coach@example.test' } };
+  data.sections[9].fields[0].answer = 'Summary included at submission';
   render(<MemoryRouter><LearnerReviewInstanceForm definition={data} viewerRole={viewerRole} /></MemoryRouter>);
-  expect(screen.getAllByText(/^Section \d+ of 10$/)).toHaveLength(10);
-  expect(screen.queryByRole('button', { name: 'Meeting Summary' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByText('Saved Meeting Summary'));
-  expect(screen.getByText('Separately saved summary')).toBeVisible();
-  expect(screen.queryByRole('textbox', { name: 'Meeting Summary answer' })).not.toBeInTheDocument();
+  expect(screen.getAllByText(/^Section \d+ of 11$/)).toHaveLength(11);
+  fireEvent.click(screen.getByRole('button', { name: 'Meeting Summary' }));
+  expect(screen.getByText('Summary included at submission')).toBeVisible();
+  expect(screen.getByRole('region', { name: 'Approved Meeting Summary addition' })).toHaveTextContent('Dated addition to the summary');
+  expect(screen.queryByRole('textbox', { name: 'Meeting Summary addition' })).not.toBeInTheDocument();
 });
 
 it.each(['MCM', 'PR_SKILLS_RADAR'])('preserves the inline summary for the original %s completion workflow', family => {
@@ -221,12 +226,13 @@ it.each(['MCM', 'PR_SKILLS_RADAR'])('preserves the inline summary for the origin
 
 it('keeps additional custom questions when the summary shares their section', () => {
   const data = deferredProgressReview();
+  data.sections[9].fields[0].answer = 'Agreed actions from this meeting';
   data.sections[9].fields.push({ id: 'custom-note', title: 'Additional review note', fieldType: 'text_multiline',
     required: false, displayOrder: 1, configuration: {}, answer: 'Keep this custom answer' });
   render(<MemoryRouter><LearnerReviewInstanceForm definition={data} /></MemoryRouter>);
   fireEvent.click(screen.getByRole('button', { name: 'Meeting Summary' }));
   expect(screen.getByText('Keep this custom answer')).toBeVisible();
-  expect(screen.queryByText('Meeting Summary answer')).not.toBeInTheDocument();
+  expect(screen.getByText('Agreed actions from this meeting')).toBeVisible();
   expect(data.sections[9].fields).toHaveLength(2);
 });
 

@@ -287,7 +287,8 @@ def persist_imported_snapshot(record, snapshot, *, expected_version, revalidate=
         from .imported_review_start import has_start_evidence, start_locked
         # Evaluate the unfiltered fresh collection: discarding a failed segment
         # before this check would make an incomplete transcript appear complete.
-        start_evidence = has_start_evidence(current, snapshot, session=session, meeting_id=meeting_id)
+        start_evidence = start_review is not False and has_start_evidence(
+            current, snapshot, session=session, meeting_id=meeting_id)
         if meeting_id:
             fresh_reports, report_error = meeting_reports(snapshot, meeting_id=meeting_id,
                 graph_event_id=current.graph_event_id, require_verified=True)
@@ -328,7 +329,7 @@ def persist_imported_snapshot(record, snapshot, *, expected_version, revalidate=
             safe_diagnostics=True, calendar_locked=True)
         # Manual Check Session can defer Start until it evaluates the original,
         # unfiltered collection under its already-held parent/overlay locks.
-        if result.get('stored') and start_evidence and start_review is not False:
+        if result.get('stored') and start_evidence:
             if start_review is not None:
                 owned, family, completed = start_review
             else:

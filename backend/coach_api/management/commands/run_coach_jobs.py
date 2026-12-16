@@ -31,7 +31,7 @@ CHECK_SECONDS = 30
 
 
 class Command(BaseCommand):
-    help = 'Run the coaching-recording and Activities snapshot workers in this process until stopped.'
+    help = 'Run the coaching-recording, review session and Activities snapshot workers until stopped.'
 
     def add_arguments(self, parser):
         parser.add_argument('--check-seconds', type=float, default=CHECK_SECONDS,
@@ -39,6 +39,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         from coach_api import activity_plan_snapshots, recordings_jobs
+        from coach_api.automatic_review_sessions import register_due_reviews, SCAN_SECONDS
         from coach_api.outlook_review_links import register_lms_review_bookings
 
         if os.environ.get('COACH_RECORDINGS_AUTOMATIC', 'true').lower() in ('false', '0', 'off'):
@@ -57,8 +58,17 @@ class Command(BaseCommand):
         self.stdout.write('Coach jobs running: coaching recordings and Activities snapshots.')
 
         next_review_scan = 0
+        next_session_scan = 0
         try:
             while not stop.is_set():
+                if monotonic() >= next_session_scan:
+                    try:
+                        register_due_reviews()
+                    except Exception as error:
+                        log.warning('Could not register automatic review session checks (%s)', type(error).__name__)
+                        next_session_scan = monotonic() + 60
+                    else:
+                        next_session_scan = monotonic() + SCAN_SECONDS
                 if monotonic() >= next_review_scan:
                     try:
                         register_lms_review_bookings()
