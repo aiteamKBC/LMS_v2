@@ -4,7 +4,7 @@ import inspect
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 
 from curriculum_api.review_management.domain.occurrence_identity import review_calendar_event_key
 
@@ -330,7 +330,30 @@ class StoredRowOwnershipTests(SimpleTestCase):
 class CalendarResponseTests(CurriculumCycleFixture, SimpleTestCase):
     """The endpoint hands the page one calendar in date order."""
 
-    def _call(self, records, mirror, live_events=None, module_ids=None, learner=None, kind='commercial'):
+    def test_occurrence_exclusions_are_calendar_only_exact_and_reversible(self):
+        import copy
+        events = [dict(id=f'live-session-M-#{i}', title='Legitimate Test lecture',
+                       source='live-session', date='2026-09-14', startHour=10,
+                       durationMinutes=60, occurrenceId=occurrence,
+                       meetingLink='https://teams.example.test/preserved')
+                  for i, occurrence in enumerate(['EXPERIMENT', 'EXPERIMENT-2', None])]
+        original = copy.deepcopy(events)
+        for kind in ('commercial', 'apprenticeship'):
+            for excluded, expected in [(frozenset(), 3), (frozenset({'EXPERIMENT'}), 2), (frozenset(), 3)]:
+                with self.subTest(kind=kind, excluded=excluded), override_settings(
+                        LEARNER_CALENDAR_EXCLUDED_OCCURRENCE_IDS=excluded), \
+                        patch('coach_api.live_session_outcomes._present_occurrences', return_value=set()), \
+                        patch('curriculum_api.recording_views.fully_watched_occurrences', return_value=set()):
+                    body, collector = self._call([], _mirror(), live_events=events, kind=kind)
+                    live = [e for e in body['events'] if e['source'] == 'live-session']
+                    self.assertEqual(len(live), expected)
+                    self.assertEqual({e['occurrenceId'] for e in live},
+                                     {e['occurrenceId'] for e in events if e['occurrenceId'] not in excluded})
+                    self.assertTrue(all(e['meetingLink'] == original[0]['meetingLink'] for e in live))
+                    self.assertEqual(events, original)
+                    collector.assert_called_once()
+
+    def _call(self, records, mirror, live_events=None, module_ids=None, learner=None, kind='commercial', retired=False):
         from django.test import RequestFactory
 
         from . import calendar as module
@@ -341,6 +364,7 @@ class CalendarResponseTests(CurriculumCycleFixture, SimpleTestCase):
                 patch.object(module, 'alternative_recovery_events_for_learner', return_value=[]), \
                 patch.object(module, 'assigned_curriculum_module_ids',
                              return_value=module_ids if module_ids is not None else ['MOD-1']), \
+                patch.object(module, '_has_retired_plan_assignments', return_value=retired), \
                 patch.object(module.CoachCalendarEvent.objects, 'filter', return_value=queryset), \
                 patch('coach_api.review_attendance_display.read_evidence',
                       return_value=({record.event_key: record for record in records}, {}, {})), \
@@ -355,6 +379,14 @@ class CalendarResponseTests(CurriculumCycleFixture, SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         import json
         return json.loads(response.content), collect_live
+
+    def test_retired_assignment_cannot_reappear_through_group_fallback(self):
+        for kind in ('commercial', 'apprenticeship'):
+            with self.subTest(kind=kind):
+                body, collector = self._call([], _mirror(group_id='GROUP', group_name='Group'),
+                    module_ids=[], retired=True, kind=kind)
+                collector.assert_not_called()
+                self.assertFalse(any(e['source']=='live-session' for e in body['events']))
 
     def test_legacy_cycle_keeps_saved_teams_booking_without_review_template_fields(self):
         from .tests_booking_calendar import RescheduleEndpointTests
@@ -571,11 +603,12 @@ class AssignedModuleLiveSessionTests(SimpleTestCase):
             ],
         ]
         components = [
-            {'type': 'live_session', 'module_catalogue_id': 'MOD-1', 'week_id': week_id,
+            {'id': f'LIVE-{week_id}', 'type': 'live_session', 'module_catalogue_id': 'MOD-1', 'week_id': week_id,
              'live_sessions_link': 'https://teams.microsoft.com/meet/one'}
             for week_id in ('W1', 'W2', 'W4')
         ]
         components.append({
+            'id': 'LIVE-W3-ARCHIVED',
             'type': 'live_session', 'module_catalogue_id': 'MOD-1', 'week_id': 'W3',
             'live_sessions_link': 'https://teams.microsoft.com/meet/old',
             'status': 'Inactive',
@@ -615,6 +648,7 @@ class AssignedModuleLiveSessionTests(SimpleTestCase):
              patch.object(views, 'fetch_cohort_selected_holidays', return_value=[]), \
              patch.object(views, 'delivery_days_per_week', return_value=1), \
              patch('curriculum_api.delivery_calendar.module_session_plan_for_count', return_value=plan), \
+             patch('learner_api.calendar_shared_delivery.read_shared_calendar_slots', return_value={}), \
              patch.object(views, 'build_live_session_calendar_event', side_effect=lambda _row, session, **kwargs: {
                  'date': session['date'],
                  'sessionNumber': session['sessionNumber'],

@@ -42,7 +42,7 @@ def learner_facts(module_ids, profile_ids=None, *, connection, table_exists, col
             LEFT JOIN LATERAL (
                 SELECT count(*) > 0 AS explicit,
                        coalesce(array_agg(DISTINCT plan.curriculum_module_id)
-                           FILTER (WHERE plan.curriculum_module_id = ANY(%s)), ARRAY[]::text[]) AS module_ids
+                           FILTER (WHERE plan.retired_at IS NULL AND plan.curriculum_module_id = ANY(%s)), ARRAY[]::text[]) AS module_ids
                 FROM "Learner".learner_training_plan_modules plan
                 WHERE plan.learner_id=p.id
             ) membership ON true

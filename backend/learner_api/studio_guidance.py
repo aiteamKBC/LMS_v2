@@ -41,7 +41,7 @@ def read_guidance(kind, pk, module_id, week_id, component_ids):
         FROM "Learner".learner_training_plan_modules pm
         JOIN "Learner".learner_training_plan_weeks pw ON pw.plan_module_id=pm.id
         JOIN "Learner".learner_training_plan_components pc ON pc.plan_week_id=pw.id
-        WHERE pm.learner_id=%s GROUP BY pc.curriculum_component_id HAVING count(*)=1
+        WHERE pm.learner_id=%s AND pm.retired_at IS NULL GROUP BY pc.curriculum_component_id HAVING count(*)=1
     ) SELECT c.id,c.type,c.title,
         CASE WHEN c.id=ANY(%s) THEN c.description ELSE NULL END AS description,
         CASE WHEN c.id=ANY(%s) THEN c.settings_json

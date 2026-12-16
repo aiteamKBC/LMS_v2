@@ -33,7 +33,7 @@ def roster_sources(alias='enrolment'):
     sources = list(EnrolmentUser.all_learners.using(alias).values('id', 'username', 'email'))
     memberships = {}
     rows = LearnerTrainingPlanModule.objects.using(alias).filter(
-        learner__enrolment_id__isnull=False
+        learner__enrolment_id__isnull=False, retired_at__isnull=True,
     ).values_list('learner__enrolment_id', 'curriculum_module_id').order_by(
         'learner__enrolment_id', 'position', 'id'
     )

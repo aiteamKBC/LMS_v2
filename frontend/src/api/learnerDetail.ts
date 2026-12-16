@@ -33,6 +33,9 @@ export interface LearnerWeekEntry {
   week: string;
   moduleId?: string | null;
   weekId?: string | null;
+  /** Curriculum delivery window; null means unresolved, not programme elapsed time. */
+  startDate?: string | null;
+  endDate?: string | null;
 }
 /** A KSB authored against a component, with the weight it contributes. */
 export interface ComponentKsbMapping {

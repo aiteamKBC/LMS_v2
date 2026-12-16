@@ -189,7 +189,7 @@ def _commercial_training_plans(profile_ids, *, using="enrolment"):
             FROM "Learner".learner_training_plan_modules plan_module
             LEFT JOIN "Learner".learner_training_plan_weeks plan_week
               ON plan_week.plan_module_id=plan_module.id
-            WHERE plan_module.learner_id=ANY(%s)
+            WHERE plan_module.learner_id=ANY(%s) AND plan_module.retired_at IS NULL
             ORDER BY plan_module.learner_id,
                      plan_module.position,plan_module.id,
                      plan_week.position,plan_week.id
@@ -202,7 +202,7 @@ def _commercial_training_plans(profile_ids, *, using="enrolment"):
                 FROM "Learner".learner_training_plan_weeks plan_week
                 JOIN "Learner".learner_training_plan_modules plan_module
                   ON plan_module.id=plan_week.plan_module_id
-                WHERE plan_module.learner_id=ANY(%s)
+                WHERE plan_module.learner_id=ANY(%s) AND plan_module.retired_at IS NULL
             ), week_components AS MATERIALIZED (
                 SELECT plan_component.plan_week_id,
                        array_agg(plan_component.curriculum_component_id
@@ -228,7 +228,7 @@ def _commercial_training_plans(profile_ids, *, using="enrolment"):
             JOIN (
                 SELECT DISTINCT plan_module.curriculum_module_id AS id
                 FROM "Learner".learner_training_plan_modules plan_module
-                WHERE plan_module.learner_id=ANY(%s)
+                WHERE plan_module.learner_id=ANY(%s) AND plan_module.retired_at IS NULL
             ) selected ON selected.id=module.module_catalogue_id
             UNION ALL
             SELECT 'week',week.id,week.title
@@ -238,7 +238,7 @@ def _commercial_training_plans(profile_ids, *, using="enrolment"):
                 FROM "Learner".learner_training_plan_weeks plan_week
                 JOIN "Learner".learner_training_plan_modules plan_module
                   ON plan_module.id=plan_week.plan_module_id
-                WHERE plan_module.learner_id=ANY(%s)
+                WHERE plan_module.learner_id=ANY(%s) AND plan_module.retired_at IS NULL
             ) selected ON selected.id=week.id
         ''', [profile_ids, profile_ids])
         titles = {(kind, str(ref)): str(title or '')

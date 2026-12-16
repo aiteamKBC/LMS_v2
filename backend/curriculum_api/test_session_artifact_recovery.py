@@ -108,7 +108,7 @@ class ArtifactOccurrenceRecoveryTests(CurriculumTeamsRequestTestCase):
         views.remove_artifact_from_wrong_occurrences([self.current, self.future], self.future,
                                                      'transcript', {'id': 'old-transcript'})
         rows = self.discover(transcript_id='new-transcript')
-        from .session_media_policy import active_artifacts
+        from .meetings.domain.session_media_policy import active_artifacts
         transcripts = [row for row in active_artifacts(rows) if row['artifact_type'] == 'transcript']
         self.assertEqual(len(transcripts), 1)
         self.assertEqual(transcripts[0]['occurrence_id'], self.future['id'])
@@ -128,7 +128,7 @@ class ArtifactOccurrenceRecoveryTests(CurriculumTeamsRequestTestCase):
                                [row['id'], row['occurrence_id'], row['id'] + '.vtt'])
             self.addCleanup(self.clear_archive, row['id'])
         rows = self.discover()
-        from .session_media_policy import active_artifacts, retained_occurrence_copy
+        from .meetings.domain.session_media_policy import active_artifacts, retained_occurrence_copy
         current = [row for row in active_artifacts(rows) if row['artifact_type'] == 'transcript']
         retained = [row for row in rows if retained_occurrence_copy(row)]
         self.assertEqual(len(current), 1)

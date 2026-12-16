@@ -1677,9 +1677,10 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
     authoring tables (curriculum.modules/weeks/components) so coach edits in the
     Module Builder show up immediately for already-enrolled learners.
 
-    With ``plan_owned_only``, normalized Training Plan rows determine exact
-    module/week/component membership and each component's saved placement;
-    Curriculum supplies current content and metadata only. Otherwise,
+    With ``plan_owned_only``, normalized Training Plan rows determine module
+    and component ownership. Active Curriculum weeks determine display order
+    and placement within the owned module; saved ownership is never changed.
+    Otherwise,
     membership at the MODULE level comes from the learner's source assignments
     (including modules with no children yet). Within each of those modules, the
     weeks + components — their titles, order, and set — come live from master,
@@ -1689,8 +1690,8 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
     Only structured-plan (id-bearing) modules are resolved. Legacy id-less
     entries pass through unchanged and rely on the existing title-matching
     fallbacks (_otjh_by_legacy_title / _resolve_week_ids). Mixed plans are
-    handled module-by-module. On any DB error the snapshot tree is returned
-    unchanged — never 500 the page because master is unreachable.
+    handled module-by-module. Legacy non-strict readers retain their snapshot
+    fallback; owned current-content reads fail rather than expose inactive weeks.
     """
     # Read membership from the source assignments even when an assigned module
     # has no weeks/components yet. Flattening its snapshot loses that module id.
@@ -1712,7 +1713,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
     if not module_ids:
         return modules, weeks, components  # fully legacy plan — nothing to resolve
 
-    owned_placements, owned_plan_weeks = (
+    owned_placements, _owned_plan_weeks = (
         _plan_owned_placements(assigned_modules) if plan_owned_only else ({}, [])
     )
     if plan_owned_only:
@@ -1755,16 +1756,6 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                 else:
                     cur.execute(week_sql, [module_ids])
                     master_weeks = cur.fetchall()  # [(week_id, module_id, title, week_number, display_order)]
-
-            if plan_owned_only:
-                current_week_titles = {str(row[0]): row[2] for row in master_weeks}
-                master_weeks = [
-                    (week_id, module_id, saved_title or _s(current_week_titles.get(week_id)),
-                     week_position, module_position)
-                    for week_id, module_id, saved_title, week_position, module_position
-                    in owned_plan_weeks
-                    if module_id in master_module_title
-                ]
 
             # Transcript text is authoring-only here: no field in this response
             # consumes it. Large plans otherwise transfer every podcast's full
@@ -1980,7 +1971,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                     + (f"AND (week_id IS NULL OR EXISTS (SELECT 1 FROM curriculum.weeks visible_parent "
                        f"WHERE visible_parent.id=components.week_id "
                        f"AND visible_parent.module_catalogue_id=components.module_catalogue_id "
-                       f"AND {visible_week_sql('visible_parent')})) " if catalogue_facts else '') +
+                       f"AND {visible_week_sql('visible_parent')})) " if catalogue_facts and not plan_owned_only else '') +
                     "ORDER BY week_id, display_order, id", connections['enrolment']
                 )
 
@@ -2033,10 +2024,18 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                 module_order = {mid: index for index, mid in enumerate(module_ids)}
                 master_components.sort(key=lambda row: module_order[row[2]])
             if plan_owned_only:
+                active_placements = {(_s(row[1]), _s(row[0])) for row in master_weeks}
                 rebound = []
                 for row in master_components:
                     placement = owned_placements.get(_s(row[0]))
                     if placement is None:
+                        continue
+                    current = (_s(row[2]), _s(row[1]))
+                    # A current parent is a display placement, not permission
+                    # to move an owned activity into another module/group.
+                    if current[0] == placement[0] and current in active_placements:
+                        placement = current
+                    elif placement not in active_placements:
                         continue
                     saved = list(row)
                     saved[1], saved[2] = placement[1], placement[0]
@@ -2363,7 +2362,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                 live_session_fallbacks = _live_session_occurrence_fallbacks(cur.fetchall())
     except DatabaseError as exc:
         logger.warning("Could not live-resolve training plan from master: %s", exc)
-        if strict:
+        if strict or plan_owned_only:
             raise
         return modules, weeks, components
 
@@ -2748,7 +2747,7 @@ def _activity_plan_assignments(source, learner_profile, component_id):
                   ON plan_week.plan_module_id=plan_module.id
                 JOIN "Learner".learner_training_plan_components plan_component
                   ON plan_component.plan_week_id=plan_week.id
-                WHERE plan_module.learner_id=%s
+                WHERE plan_module.learner_id=%s AND plan_module.retired_at IS NULL
                   AND plan_component.curriculum_component_id=%s
             )
             SELECT plan_module.id,plan_module.curriculum_module_id,
@@ -2762,7 +2761,7 @@ def _activity_plan_assignments(source, learner_profile, component_id):
              AND owner.plan_module_id IS NOT NULL
             LEFT JOIN "Learner".learner_training_plan_components plan_component
               ON plan_component.plan_week_id=plan_week.id
-            WHERE plan_module.learner_id=%s
+            WHERE plan_module.learner_id=%s AND plan_module.retired_at IS NULL
             ORDER BY plan_module.position,plan_module.id,
                      plan_week.position,plan_week.id,
                      plan_component.position,plan_component.id
@@ -2795,7 +2794,7 @@ def _activity_plan_assignments(source, learner_profile, component_id):
                 FROM "Learner".learner_training_plan_modules plan_module
                 JOIN curriculum.components component
                   ON component.module_catalogue_id=plan_module.curriculum_module_id
-                WHERE plan_module.learner_id=%s AND component.id=%s
+                WHERE plan_module.learner_id=%s AND plan_module.retired_at IS NULL AND component.id=%s
                 ORDER BY plan_module.id
             ''', [learner_profile.pk, component_id])
             current_owners = cursor.fetchall()
@@ -2980,6 +2979,9 @@ def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_vie
             persist_live_otjh_snapshot(learner_profile, snapshot)
         except DatabaseError as exc:
             logger.warning("Could not persist hours columns for learner %s: %s", pk, exc)
+    if compact and not quiz_view and not activity_component_id:
+        from .visible_week_schedule import annotate_visible_week_schedule
+        annotate_visible_week_schedule(detail)
     # After the hours snapshot so OTJH persistence is unaffected; this only
     # re-attaches earned quiz results to slots an author has since re-linked
     # or removed.

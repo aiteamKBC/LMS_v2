@@ -79,6 +79,34 @@ afterEach(() => {
 });
 
 describe('Studio calendar parity with Tab View', () => {
+  it.each([
+    ['2026-10-24', 'Saturday, 24 October 2026', '11:00'],
+    ['2026-10-25', 'Sunday, 25 October 2026', '12:00'],
+  ])('shows the same booked occurrence date in both views on %s', async (day, label, utcClock) => {
+    const { LearnerCalendarContent } = await import('@/pages/learner/calendar/page');
+    const { default: StudioCalendarPage } = await import('./StudioCalendarPage');
+    vi.mocked(fetchLearnerCalendarEvents).mockImplementation(async (kind, id) => ({
+      learner: { kind, id: Number(id) }, events: [{
+        id: 'occurrence-parity', eventKey: 'live-session-synthetic-1', occurrenceId: 'synthetic-occurrence',
+        title: 'Occurrence parity lesson', source: 'live-session', type: 'live-session', status: 'scheduled',
+        sequence: 1, date: day, scheduledDate: day, targetDate: '2026-10-01', scheduledTime: '12:00',
+        timeZone: 'Europe/London', startsAt: `${day}T${utcClock}:00+00:00`,
+        endsAt: `${day}T${Number(utcClock.slice(0, 2)) + 1}:00:00+00:00`,
+        durationMinutes: 60, meetingLink: 'https://teams.example.test/occurrence',
+        coachName: '', coachEmail: '', meetingProvider: 'Microsoft Teams', notes: '',
+      }],
+    }));
+    for (const Calendar of [LearnerCalendarContent, StudioCalendarPage]) {
+      const path = `/learner/calendar?date=${day}`;
+      window.history.replaceState({}, '', path);
+      render(<MemoryRouter initialEntries={[path]}><Calendar /></MemoryRouter>);
+      fireEvent.click((await screen.findAllByRole('button', { name: /Occurrence parity lesson/ }))[0]);
+      expect(await screen.findByText(label)).toBeVisible();
+      expect(screen.getAllByText(/12:00.*13:00/).length).toBeGreaterThan(0);
+      cleanup();
+    }
+  });
+
   it.each(['mcr', 'progress-review'])('uses the shared Studio action for an ended %s occurrence', async source => {
     const original = vi.mocked(fetchLearnerCalendarEvents).getMockImplementation()!;
     vi.mocked(fetchLearnerCalendarEvents).mockImplementation(async (...args) => {

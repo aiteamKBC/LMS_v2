@@ -13,4 +13,4 @@ def has_plan_rows(profile, *, LearnerTrainingPlanModule):
 
 def has_module_row(profile, module_id, *, LearnerTrainingPlanModule):
     return profile is not None and LearnerTrainingPlanModule.objects.filter(
-        learner=profile, curriculum_module_id=module_id).exists()
+        learner=profile, curriculum_module_id=module_id, retired_at__isnull=True).exists()

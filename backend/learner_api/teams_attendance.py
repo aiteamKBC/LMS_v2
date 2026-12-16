@@ -360,6 +360,7 @@ def fetch_verified_teams_attendance_rows(
         # entire selected module roster before resolving ambiguous identities.
         assigned_refs = LearnerTrainingPlanModule.objects.using(database).filter(
             learner__email_normalized__in=list(identity_learners_by_email),
+            retired_at__isnull=True,
         ).values('curriculum_module_id')
         guest_ids = [key for key, guests in approved_guests.items()
                      if set(guests) & identity_learners_by_email.keys()]

@@ -55,6 +55,12 @@ def load_env_file(path):
 
 load_env_file(BASE_DIR / '.env')
 
+# Deployment-local presentation policy; never changes occurrence storage or access.
+LEARNER_CALENDAR_EXCLUDED_OCCURRENCE_IDS = frozenset(
+    value.strip() for value in os.environ.get('LEARNER_CALENDAR_EXCLUDED_OCCURRENCE_IDS', '').split(',')
+    if value.strip()
+)
+
 # New LMS mobile pilot: explicit default-off release gates.
 KBC_MOBILE_API_ENABLED = os.environ.get("KBC_MOBILE_API_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 KBC_MOBILE_COMMS_ENABLED = os.environ.get("KBC_MOBILE_COMMS_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}

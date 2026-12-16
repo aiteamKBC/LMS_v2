@@ -30,6 +30,7 @@ def read_scope(cursor, learner_id, *, active_only):
           AND c.week_id=w.id AND c.module_catalogue_id=m.module_catalogue_id
           {'AND ' + current_status_sql('c') if active_only else ''}
         WHERE pm.learner_id=%s
+          {'AND pm.retired_at IS NULL' if active_only else ''}
           {'AND ' + current_status_sql('m') if active_only else ''}
         ORDER BY pm.position,pm.id,pw.position,pw.id,pc.position,pc.id''', [learner_id])
     return cursor.fetchall()

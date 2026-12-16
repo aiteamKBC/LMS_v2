@@ -10,6 +10,7 @@ import logging
 import hashlib
 from datetime import date, datetime
 
+from django.conf import settings
 from django.db import DatabaseError, connection, connections
 from django.db.models import Q
 from django.http import JsonResponse
@@ -108,6 +109,14 @@ def assigned_curriculum_module_ids(learner):
     except DatabaseError:
         logger.warning("learner_calendar: module assignment lookup failed", exc_info=True)
         return []
+
+
+def _has_retired_plan_assignments(learner):
+    """A retired explicit plan must not regain lectures via placement fallback."""
+    from .models import LearnerTrainingPlanModule
+    return LearnerTrainingPlanModule.objects.using('enrolment').filter(
+        learner__enrolment_id=learner.pk, retired_at__isnull=False,
+    ).exists()
 
 # What a learner can book for themselves. Monthly coaching and progress reviews
 # must be booked against a generated programme-cycle eventKey so the learner and
@@ -1721,7 +1730,8 @@ def learner_calendar(request, kind, pk):
             )
             for event in live_events:
                 events.append(_serialize_live_session_event(event))
-        elif mirror is not None and (_s(getattr(mirror, "group_id", "")) or _s(mirror.group_name)):
+        elif (mirror is not None and (_s(getattr(mirror, "group_id", "")) or _s(mirror.group_name))
+              and not _has_retired_plan_assignments(learner)):
             from coach_api.views import collect_live_session_events
 
             live_events = collect_live_session_events(
@@ -1740,6 +1750,14 @@ def learner_calendar(request, kind, pk):
             )
             for event in live_events:
                 events.append(_serialize_live_session_event(event))
+
+        # Presentation-only exclusions are deployment configuration, not a
+        # change to attendance, learning access, stored dates or Teams meetings.
+        excluded_occurrences = settings.LEARNER_CALENDAR_EXCLUDED_OCCURRENCE_IDS
+        events = [event for event in events if not (
+            event.get('source') == 'live-session'
+            and str(event.get('occurrenceId') or '') in excluded_occurrences
+        )]
 
         # A curriculum event can be reachable through more than one legacy
         # source. Keep one stable calendar item per event key.

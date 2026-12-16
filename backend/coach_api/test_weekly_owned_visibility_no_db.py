@@ -35,6 +35,10 @@ class OwnedWeekVisibilityTests(SimpleTestCase):
             INSERT INTO Learner.learner_training_plan_weeks VALUES
                 (1,1,'EMPTY',12),(2,1,'CONTENT',12),(3,1,'NULL_STATUS',13),
                 (4,2,'OTHER_OWNER',14),(5,3,'OTHER_MODULE',15);
+            ALTER TABLE curriculum.weeks ADD COLUMN module_catalogue_id TEXT DEFAULT 'M1';
+            ALTER TABLE curriculum.weeks ADD COLUMN display_order INTEGER;
+            UPDATE curriculum.weeks SET display_order=week_number;
+            UPDATE curriculum.weeks SET module_catalogue_id='M2' WHERE id='OTHER_MODULE';
         ''')
 
     def selected_authored(self, kind, *, physical_week_id=None):
@@ -51,6 +55,9 @@ class OwnedWeekVisibilityTests(SimpleTestCase):
                 sql = sql.replace('=ANY(%s)', ' IN (' + ','.join('?' for _ in params[1]) + ')')
                 captured['rows'] = [dict(row) for row in self.db.execute(
                     sql.replace('%s', '?'), [params[0], *params[1]])]
+            elif 'FROM curriculum.weeks WHERE module_catalogue_id=ANY(%s)' in sql:
+                sql = sql.replace('=ANY(%s)', ' IN (' + ','.join('?' for _ in params[0]) + ')')
+                captured['rows'] = [dict(row) for row in self.db.execute(sql, params[0])]
 
         cursor.execute.side_effect = execute
         def rows(_cursor):
@@ -73,14 +80,17 @@ class OwnedWeekVisibilityTests(SimpleTestCase):
                 read_weekly_learning(SimpleNamespace(source=source), physical_week_id=physical_week_id)
         return captured
 
-    def test_current_selection_uses_active_assigned_sibling_for_both_learner_types(self):
+    def test_current_selection_keeps_all_active_curriculum_weeks_without_reassigning_ownership(self):
         for kind in ('commercial', 'apprenticeship'):
             with self.subTest(kind=kind):
                 result = self.selected_authored(kind)
                 self.assertEqual(result['authored'][('M1', 12)]['id'], 'CONTENT')
                 self.assertEqual(result['authored'][('M1', 12)]['learningOutcomes'], ['Outcome'])
-                self.assertEqual(result['counts'], {'M1': 2})
-                self.assertEqual({row['id'] for row in result['rows']}, {'CONTENT', 'NULL_STATUS'})
+                self.assertEqual(result['counts'], {'M1': 4})
+                self.assertEqual([row['id'] for row in result['rows']],
+                                 ['CONTENT', 'NULL_STATUS', 'OTHER_OWNER', 'UNASSIGNED'])
+                self.assertNotIn('OTHER_MODULE', {row['id'] for row in result['rows']})
+                self.assertNotIn('EMPTY', {row['id'] for row in result['rows']})
         self.assertEqual(self.db.execute('SELECT count(*) FROM curriculum.weeks').fetchone()[0], 6)
         self.assertEqual(self.db.execute('SELECT count(*) FROM Learner.learner_training_plan_weeks').fetchone()[0], 5)
 
