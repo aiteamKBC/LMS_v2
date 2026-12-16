@@ -128,7 +128,7 @@ class VoiceSpeakTests(unittest.TestCase):
         self.assertEqual(text({'phrase': 'retake_how', 'args': {'hours': 0, 'minutes': 25}}),
                          'Before you start: your recorded time is 25 minutes. Say another attempt to count the '
                          'longer of the two times, or add time to add this session to it.')
-        self.assertEqual(text({'phrase': 'welcome_back'}), 'Welcome back Aya. Picking up where you left off.')
+        self.assertEqual(text({'phrase': 'welcome_back'}), 'Welcome back, Aya. Picking up where you left off.')
         self.assertEqual(text({'phrase': 'week_done'}), "That's everything for this week. Well done, Aya.")
         self.assertEqual(text({'quizId': 12, 'questionId': 340}), 'Who has high power & low interest?')
         self.assertEqual(text({'quizId': 12, 'answerId': 902}), 'Manage closely')
