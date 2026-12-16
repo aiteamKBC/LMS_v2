@@ -203,9 +203,14 @@ def sync_post_lecture_feedback(occurrence, attendees, *, attendance_finalized=Fa
             from .lecture_attribution import ATTENDANCE, enqueue
             scheduled_name = str(occurrence.tutor_name or '').strip()
             use_evidence = connection.vendor == 'postgresql' and occurrence.attendance_source == ATTENDANCE
-            provisional = use_evidence and FeedbackDelivery.objects.select_for_update().filter(
-                occurrence_key=occurrence_key, attendance_source=QR_SCHEDULE_SOURCE,
-            ).first()
+            existing = FeedbackDelivery.objects.select_for_update().filter(occurrence_key=occurrence_key).first()
+            if existing and existing.status == 'cancelled':
+                # A later attendance import must not restore withdrawn assignments.
+                audit('skipped', occurrence_key=occurrence_key, form=form, starts_at=occurrence.starts_at,
+                      delivery_id=existing.pk, reason='lecture_cancelled')
+                return {'deliveryIds': [], 'formsMatched': 0, 'recipientsMatched': 0,
+                        'recipientsRevoked': 0, 'missingLearnerIds': missing}
+            provisional = existing and existing.attendance_source == QR_SCHEDULE_SOURCE
             delivery, created = FeedbackDelivery.objects.update_or_create(
                 occurrence_key=occurrence_key,
                 defaults=delivery_defaults,
@@ -215,7 +220,7 @@ def sync_post_lecture_feedback(occurrence, attendees, *, attendance_finalized=Fa
             # verified teacher or a Quality decision, or reopen historical work.
             if use_evidence and (created or provisional):
                 if provisional:
-                    scheduled_name = provisional.tutor_name or scheduled_name
+                    scheduled_name = existing.tutor_name or scheduled_name
                     delivery.tutor_name = ''
                     delivery.save(update_fields=['tutor_name'])
                 enqueue(delivery, scheduled_name)
