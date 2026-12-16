@@ -37,6 +37,7 @@ class CalendarRescheduleSyncTests(SimpleTestCase):
         stack.enter_context(patch.object(views, "has_graph_credentials", return_value=True))
         stack.enter_context(patch.object(views, "apply_teams_meeting_options", return_value=(True, {}, [])))
         stack.enter_context(patch.object(views, "logger"))
+        stack.enter_context(patch.object(views.transaction, "on_commit"))
         return stack
 
     def reservation_patches(self, record):
@@ -52,9 +53,10 @@ class CalendarRescheduleSyncTests(SimpleTestCase):
             warning = views.sync_calendar_event_to_graph(record, {"source": "mcr", "title": "Monthly coaching"})
 
         self.assertEqual(warning, "")
-        graph.assert_called_once()
-        self.assertEqual(graph.call_args.args, ("PATCH", "users/original-organizer%40example.test/events/original-event"))
-        payload = graph.call_args.kwargs["payload"]
+        self.assertEqual([call.args[0] for call in graph.call_args_list], ["PATCH", "GET"])
+        self.assertEqual(graph.call_args_list[1].kwargs["extra_headers"], {"Prefer": 'IdType="ImmutableId"'})
+        self.assertEqual(graph.call_args_list[0].args, ("PATCH", "users/original-organizer%40example.test/events/original-event"))
+        payload = graph.call_args_list[0].kwargs["payload"]
         self.assertEqual(payload["start"]["dateTime"], "2026-10-05T11:30:00")
         self.assertEqual(payload["end"]["dateTime"], "2026-10-05T13:00:00")
         for name in ("body", "attendees", "isOnlineMeeting", "onlineMeetingProvider", "transactionId"):
@@ -87,9 +89,11 @@ class CalendarRescheduleSyncTests(SimpleTestCase):
         with self.patches(record), patch.object(views, "microsoft_graph_request", return_value=response) as graph:
             warning = views.sync_calendar_event_to_graph(record, {"source": "mcr"})
         self.assertEqual(warning, "")
-        self.assertEqual(graph.call_args.args, ("POST", "users/coach%40example.test/events"))
-        self.assertTrue(graph.call_args.kwargs["payload"]["isOnlineMeeting"])
-        self.assertEqual(graph.call_args.kwargs["payload"]["transactionId"], str(record.operation_id))
+        self.assertEqual([call.args[0] for call in graph.call_args_list], ["POST", "GET"])
+        self.assertEqual(graph.call_args_list[1].kwargs["extra_headers"], {"Prefer": 'IdType="ImmutableId"'})
+        self.assertEqual(graph.call_args_list[0].args, ("POST", "users/coach%40example.test/events"))
+        self.assertTrue(graph.call_args_list[0].kwargs["payload"]["isOnlineMeeting"])
+        self.assertEqual(graph.call_args_list[0].kwargs["payload"]["transactionId"], str(record.operation_id))
         self.assertEqual(record.graph_event_id, "new-event")
 
     def test_failed_update_keeps_identity_and_link_without_creating_replacement(self):
@@ -135,7 +139,7 @@ class CalendarRescheduleSyncTests(SimpleTestCase):
         self.assertEqual(warning, "")
         self.assertTrue(attempted)
         self.assertEqual(record.sync_state, CoachCalendarEvent.SYNC_SYNCED)
-        self.assertEqual([call.args[0] for call in graph.call_args_list], ["PATCH", "PATCH"])
+        self.assertEqual([call.args[0] for call in graph.call_args_list], ["PATCH", "PATCH", "GET"])
         self.assertEqual(graph.call_args_list[0].args[1], graph.call_args_list[1].args[1])
 
     def test_failed_local_finalization_never_deletes_existing_microsoft_event(self):

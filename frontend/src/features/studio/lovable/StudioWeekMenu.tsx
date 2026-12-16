@@ -1,7 +1,7 @@
 import { StudioLoading } from '../shared/StudioLoading';
 import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useWeeklyLearning } from '@/hooks/useWeeklyLearning';
 import type { WeeklyLearningDetail } from '@/api/weeklyLearning';
 import { studioHomeResource } from '../home/studioHomeRead';
@@ -14,11 +14,16 @@ import { ProgressBar } from './common';
 export function StudioWeekMenu({ onClose }: { onClose: () => void }) {
   const { identity, navigation: currentPlan } = useReferenceStudio();
   const plan = currentPlan.real;
+  const { kind, learnerId } = useParams();
+  const calendarPath = kind && learnerId ? `/studio/${kind}/${learnerId}/calendar` : '/studio/calendar';
   return <StudioDialog title="Modules & weeks" onClose={onClose} drawer>
     <header className="relative overflow-hidden bg-brand-deep px-6 py-7 text-left text-primary-foreground">
       <div className="pattern-grid-light absolute inset-0" aria-hidden="true" /><Topo className="absolute -right-20 -top-24 h-72 w-72" stroke="var(--paper)" opacity={0.18} />
       <p className="relative text-xs font-semibold text-quiz">LMS Studio</p><h2 className="relative font-display text-3xl font-medium text-primary-foreground">Modules &amp; weeks</h2>
     </header>
+    <nav className="px-4 pt-4" aria-label="Studio pages">
+      <Link to={calendarPath} onClick={onClose} className="block rounded-md px-4 py-3 hover:bg-sage">Calendar</Link>
+    </nav>
     <nav className="space-y-3 p-4" aria-label="Assigned modules and weeks">
       {currentPlan.loading && !plan && <StudioLoading compact label="Loading modules…" />}
       {currentPlan.loadError && <p role="alert">{currentPlan.loadError} <button onClick={currentPlan.refresh}>Retry</button></p>}

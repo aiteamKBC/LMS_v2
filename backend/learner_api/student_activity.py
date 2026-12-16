@@ -66,7 +66,7 @@ CURRENT_SUBJECTS_SQL = f'''
     FROM "Learner".learners l
     JOIN "Learner".learner_training_plan_modules assigned ON assigned.learner_id=l.id
     JOIN curriculum.modules cm ON cm.module_catalogue_id=assigned.curriculum_module_id
-    WHERE l.enrolment_id=%s AND {current_module_sql('cm')}
+    WHERE l.enrolment_id=%s AND assigned.retired_at IS NULL AND {current_module_sql('cm')}
 '''
 
 def _direct_progress_records(enrolment_id, *, profile=None):
@@ -463,6 +463,8 @@ def _material_response(request, pk, aptem_id, stored, *, kind=None, group_id=Non
         try:
             definition, reading_completed = reading_part(pk, aptem_id, group_id, row['activity_id'], definition)
         except canonical_learning.ServiceError as error:
+            if error.code == 'quiz_without_reading':
+                return _private({'error': str(error), 'code': error.code}, status=error.status)
             return _error(str(error), error.status)
         except DatabaseError:
             return _error('Could not load reading progress. Please retry.', 503)
@@ -812,7 +814,7 @@ def _effective_current_subjects(cursor, learner_id):
           ON plan.learner_id=learner.id
         JOIN curriculum.modules module
           ON module.module_catalogue_id=plan.curriculum_module_id
-        WHERE learner.enrolment_id=%s
+        WHERE learner.enrolment_id=%s AND plan.retired_at IS NULL
         ORDER BY plan.position,plan.id
     ''', cursor.db), [learner_id])
     return [{'id': module_id, 'title': title} for module_id, title in cursor.fetchall()]

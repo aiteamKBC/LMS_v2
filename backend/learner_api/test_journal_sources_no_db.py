@@ -3,7 +3,6 @@ import sqlite3
 import ast
 import sys
 import unittest
-from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -115,30 +114,24 @@ class JournalSourceTests(unittest.TestCase):
 
     def test_home_card_uses_supplied_canonical_metrics_for_every_source(self):
         from datetime import date
+        from learner_api import home_progress as home
+
+        # Exercise the real orchestration, including programme dates and the
+        # separate Free Course result. Keep all database readers isolated.
+        self.enterContext(patch.object(home, 'connections', {'enrolment': MagicMock()}))
+        self.enterContext(patch.object(home, 'rows', return_value=[]))
+        self.enterContext(patch.object(home, 'lecture_register', return_value=[]))
+        self.enterContext(patch.object(home.canonical_learning, 'metrics', return_value=None))
+        self.enterContext(patch.object(home, 'summarise_home', return_value={
+            'otjh': {'actual': 999, 'planned': 999}, 'activities': {'total': 7}}))
         self.enterContext(patch('learner_api.module_progress.canonical_module_progress',
-                               return_value=[{'completed': 3, 'total': 7}]))
-        tree = ast.parse((Path(__file__).parent / 'home_progress.py').read_text())
-        functions = [n for n in tree.body if isinstance(n, ast.FunctionDef)
-                     and n.name in {'read_home_progress', 'apply_canonical_home_metrics',
-                                    'apply_monthly_home_hours'}]
-        connection = MagicMock()
-        scope = {'__package__': 'learner_api', 'journal_sources': sources,
-            'projection_stage': lambda *args: nullcontext(),
-            'counts': lambda rows, predicate: {'completed': sum(predicate(row) for row in rows), 'total': len(rows)},
-            'connections': {'enrolment': connection}, 'rows': lambda cursor: [],
-            '_group_dates': lambda source: (date(2026, 1, 1), None, None),
-            'student_activity_available': lambda _: False,
-            'canonical_learning': SimpleNamespace(metrics=lambda _: None),
-            'lecture_register': lambda source, **kwargs: [], 'SUBMITTED': {'submitted'},
-            'summarise_home': lambda *args: {'otjh': {'actual': 999, 'planned': 999}, 'activities': {'total': 7}}}
-        exec(compile(ast.Module(body=functions, type_ignores=[]), 'home_progress.py', 'exec'), scope)
-        canonical = SimpleNamespace(enabled=lambda _: True, entries=lambda _: [
-            {'accepted': True, 'actual_seconds': 7200},
-            {'accepted': False, 'activity_status': 'Submitted', 'actual_seconds': 1800}],
-            targets=lambda _: {'2026-01': 3, '2026-02': 2},
-            programme_planned_hours=lambda _: 20,
-            recorded_seconds=lambda row: row['actual_seconds'])
-        args = (SimpleNamespace(pk=1, aptem_id=None, _canonical_profile={'id': 1}), 'commercial', [], [], [], [], date(2026, 1, 31))
+                                return_value=[{'id': 'current:test', 'completed': 3, 'total': 7}]))
+        self.enterContext(patch('learner_api.home_free_courses.training_modules',
+                                side_effect=lambda modules, learner_id: modules))
+        self.enterContext(patch('learner_api.home_free_courses.actual_hours', return_value=2))
+        owner = {'id': 1, 'start_date': date(2026, 1, 1)}
+        args = (SimpleNamespace(pk=1, aptem_id=None, _canonical_profile=owner),
+                'commercial', [], [], [], [], date(2026, 1, 31))
         snapshots = [
             {'training_plan_totals': {'accepted_hours': 9}},
             None,
@@ -147,20 +140,17 @@ class JournalSourceTests(unittest.TestCase):
         monthly = patch('learner_api.monthly_actuals.monthly_snapshot', side_effect=snapshots)
         self.addCleanup(monthly.stop)
         monthly.start()
-        self.assertEqual(scope['read_home_progress'](*args)['otjh']['actual'], 9)
+        self.assertEqual(home.read_home_progress(*args)['otjh']['actual'], 9)
         metrics = {'otjh': {'actual': 8, 'planned': 10},
                    'programme': {'completed': 3, 'total': 7, 'status': 'ready'}}
-        coach = scope['read_home_progress'](*args, canonical_metrics=metrics)
+        coach = home.read_home_progress(*args, canonical_metrics=metrics)
         self.assertEqual(coach['otjh']['actual'], 8)
         self.assertEqual(coach['otjh']['planned'], 10)
         token = sources._current.set(True)
         try:
-            with patch.dict(sys.modules, {'learner_api.canonical_learning': canonical}):
-                import learner_api
-                with patch.object(learner_api, 'canonical_learning', canonical, create=True):
-                    result = scope['read_home_progress'](*args, canonical_metrics=metrics)
+            result = home.read_home_progress(*args, canonical_metrics=metrics)
             self.assertEqual(result['otjh'], {'actual': 8, 'planned': 10,
-                'percent': 80, 'missingPlannedActivities': 0})
+                'percent': 80, 'missingPlannedActivities': 0, 'freeCourseActual': 2})
             self.assertEqual(result['activities'], {'completed': 3, 'total': 7})
         finally:
             sources._current.reset(token)

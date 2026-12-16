@@ -13,6 +13,8 @@ from django.db.models import Case, When, Value, IntegerField
 from django.db.models.functions import Lower, Trim
 from django.http import JsonResponse
 from django.utils import timezone
+
+from .assignment_notices import queue_attendee_recipient
 from openpyxl import load_workbook
 
 from login import email_azure
@@ -140,6 +142,8 @@ def import_attendees(form_id, preview):
                       'invite_status': 'sent' if item['learnerId'] else 'pending'},
         )
         created += int(added)
+        if added:
+            queue_attendee_recipient(recipient)
         if not added:
             recipient.attendee_name = item['name']
             fields = ['attendee_name', 'updated_at']

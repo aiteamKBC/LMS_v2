@@ -68,7 +68,8 @@ class CurrentListTests(SimpleTestCase):
         sql = overview_week.HOME_SUBJECTS_SQL
         self.assertIn(f'bool_or(assigned.current_plan) AND bool_or({PREDICATE})', sql)
         self.assertIn("entry->>'moduleId' AS module_id, false AS current_plan", sql)
-        self.assertIn('m.curriculum_module_id, true AS current_plan', sql)
+        # Retired ownership stays in history but no longer grants current access.
+        self.assertIn('m.curriculum_module_id, m.retired_at IS NULL AS current_plan', sql)
         self.assertNotRegex(sql, r'WHERE[^)]*status')                    # every assigned row returned
         self.assertIsNone(REMOVED_MODULE_DELETION.search(sql))
         # Upcoming assignments follow the current flag.

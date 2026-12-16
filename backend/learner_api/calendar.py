@@ -10,6 +10,7 @@ import logging
 import hashlib
 from datetime import date, datetime
 
+from django.conf import settings
 from config.performance import stage as performance_stage
 from django.db import DatabaseError, connection, connections
 from django.db.models import Q
@@ -110,6 +111,14 @@ def assigned_curriculum_module_ids(learner):
     except DatabaseError:
         logger.warning("learner_calendar: module assignment lookup failed", exc_info=True)
         return []
+
+
+def _has_retired_plan_assignments(learner):
+    """A retired explicit plan must not regain lectures via placement fallback."""
+    from .models import LearnerTrainingPlanModule
+    return LearnerTrainingPlanModule.objects.using('enrolment').filter(
+        learner__enrolment_id=learner.pk, retired_at__isnull=False,
+    ).exists()
 
 # What a learner can book for themselves. Monthly coaching and progress reviews
 # must be booked against a generated programme-cycle eventKey so the learner and
@@ -458,9 +467,11 @@ def _serialize_event(record, *, review_types_by_template=None, templates_by_id=N
     if template_id and templates_by_id is None:
         template = review_infrastructure_template_rows.get_review_template_row(template_id, include_deleted=True)
     from coach_api.booking_reservations import review_occupies_slot
+    from coach_api.outlook_review_links import guest_booking
+    organizer_fields = {'organizerManaged': True} if guest_booking(record) else {}
     display_date = record.scheduled_date or record.target_date
     if compact:
-        return {'id': record.event_key, 'eventKey': record.event_key,
+        return {**organizer_fields, 'id': record.event_key, 'eventKey': record.event_key,
                 'title': (template or {}).get('name') or EVENT_TITLES.get(event_type, 'Coaching Session'),
                 'source': event_type, 'type': EVENT_JSON_TYPES.get(event_type, 'coaching'),
                 'status': record.status, 'bookingReserved': review_occupies_slot(record),
@@ -493,6 +504,7 @@ def _serialize_event(record, *, review_types_by_template=None, templates_by_id=N
                          source_review_id__isnull=False,
                      ).exists())
     return {
+        **organizer_fields,
         "id": record.event_key,
         "eventKey": record.event_key,
         "title": (template or {}).get('name') or EVENT_TITLES.get(event_type, "Coaching Session"),
@@ -1724,7 +1736,8 @@ def learner_calendar(request, kind, pk):
             )
             for event in live_events:
                 events.append(_serialize_live_session_event(event))
-        elif mirror is not None and (_s(getattr(mirror, "group_id", "")) or _s(mirror.group_name)):
+        elif (mirror is not None and (_s(getattr(mirror, "group_id", "")) or _s(mirror.group_name))
+              and not _has_retired_plan_assignments(learner)):
             from coach_api.views import collect_live_session_events
 
             live_events = collect_live_session_events(
@@ -1743,6 +1756,14 @@ def learner_calendar(request, kind, pk):
             )
             for event in live_events:
                 events.append(_serialize_live_session_event(event))
+
+        # Presentation-only exclusions are deployment configuration, not a
+        # change to attendance, learning access, stored dates or Teams meetings.
+        excluded_occurrences = settings.LEARNER_CALENDAR_EXCLUDED_OCCURRENCE_IDS
+        events = [event for event in events if not (
+            event.get('source') == 'live-session'
+            and str(event.get('occurrenceId') or '') in excluded_occurrences
+        )]
 
         # A curriculum event can be reachable through more than one legacy
         # source. Keep one stable calendar item per event key.
@@ -2625,6 +2646,9 @@ def learner_calendar_reschedule(request, kind, pk):
         record = _learner_booking_record(kind, pk, event_key)
         if record is None:
             return _error("Booking not found.", 404)
+        from coach_api.outlook_review_links import guest_booking, ORGANIZER_NOTICE
+        if guest_booking(record):
+            return _error(ORGANIZER_NOTICE, 409)
         pending_direct_booking = (record.event_type in DIRECT_COACH_BOOKING_TYPES
                                   and record.status == CoachCalendarEvent.STATUS_NOT_SCHEDULED)
         if record.status != CoachCalendarEvent.STATUS_SCHEDULED and not pending_direct_booking:

@@ -409,6 +409,27 @@ it('keeps the Aptem target separate from its later appointment when choosing the
   expect(overview.current?.date).toBe('2027-01-12');
 });
 
+describe('submitted migrated review signatures', () => {
+  const row = review({ migratedForm: true, status: 'awaiting-signature', effectiveLmsStatus: 'awaiting-signature' });
+  it('does not guess when the role-specific form is unavailable', () => {
+    expect(presentReview(row, undefined, '2026-12-17')).toMatchObject({ label: 'Check review signatures', action: 'view' });
+  });
+
+  it.each([[true, true], [false, false]])('does not request a saved or optional learner signature', (required, signed) => {
+    const definition = { instance: { status: 'awaiting-signature' }, signatures: {
+      participant: { required, signed }, employer: { required: true, signed: false },
+    } } as LearnerReviewDefinition;
+    expect(presentReview(row, undefined, '2026-12-17', definition)).toMatchObject({ label: 'Waiting for other signatures', action: 'view', needsAttention: false });
+  });
+
+  it('shows the remaining coach step when the learner and employer have signed', () => {
+    const definition = { instance: { status: 'awaiting-signature' }, signatures: {
+      participant: { required: true, signed: true }, employer: { required: true, signed: true },
+    }, progressReviewCompletion: { stage: 'awaiting-summary' } } as LearnerReviewDefinition;
+    expect(presentReview(row, undefined, '2026-12-17', definition)).toMatchObject({ label: 'Awaiting Meeting Summary', action: 'view', needsAttention: false });
+  });
+});
+
 describe('Aptem schedule presentation preserves LMS booking behavior', () => {
   it.each(['participant', 'employer'] as const)('shows the source appointment without creating a booking for %s', viewer => {
     const row = review();
@@ -424,6 +445,13 @@ describe('Aptem schedule presentation preserves LMS booking behavior', () => {
     const row = review({ calendarEventKey: 'calendar:42', scheduledDate: '2026-12-10', scheduledTime: '15:00' });
     expect(presentReview(row, undefined, '2026-12-08')).toMatchObject({
       label: 'Scheduled', date: '2026-12-10', sourceScheduled: false, booked: true, canReschedule: true,
+    });
+  });
+
+  it('shows the linked guest appointment and reserves rescheduling for its organizer', () => {
+    const row = review({ organizerManaged: true, calendarEventKey: 'calendar:42' });
+    expect(presentReview(row, undefined, '2026-12-08')).toMatchObject({
+      booked: true, canReschedule: false, date: row.scheduledDate,
     });
   });
 

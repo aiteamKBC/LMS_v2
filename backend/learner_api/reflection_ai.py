@@ -285,6 +285,14 @@ def proofread_reflection(request):
         )
 
 
+def _transcription_language_options(model):
+    # The new file-transcription API accepts plural language hints. Keep the
+    # legacy request available so a deployment/configuration rollback is safe.
+    if model.startswith("gpt-transcribe"):
+        return {"extra_body": {"languages": ["en"]}}
+    return {"language": "en"}
+
+
 @csrf_exempt
 @require_POST
 def transcribe_reflection(request):
@@ -316,11 +324,11 @@ def transcribe_reflection(request):
         transcription = client.audio.transcriptions.create(
             model=settings.OPENAI_TRANSCRIPTION_MODEL,
             file=(uploaded.name or "reflection.webm", uploaded.read(), content_type),
-            language="en",
             prompt=(
                 "The speaker is a UK apprentice giving a learning reflection in British English. "
                 "Preserve the learner's meaning and use UK spelling for recognised words."
             ),
+            **_transcription_language_options(settings.OPENAI_TRANSCRIPTION_MODEL),
         )
         transcript = (getattr(transcription, "text", "") or "").strip()
         if not transcript:

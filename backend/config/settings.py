@@ -55,6 +55,12 @@ def load_env_file(path):
 
 load_env_file(BASE_DIR / '.env')
 
+# Deployment-local presentation policy; never changes occurrence storage or access.
+LEARNER_CALENDAR_EXCLUDED_OCCURRENCE_IDS = frozenset(
+    value.strip() for value in os.environ.get('LEARNER_CALENDAR_EXCLUDED_OCCURRENCE_IDS', '').split(',')
+    if value.strip()
+)
+
 # New LMS mobile pilot: explicit default-off release gates.
 KBC_MOBILE_API_ENABLED = os.environ.get("KBC_MOBILE_API_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 KBC_MOBILE_COMMS_ENABLED = os.environ.get("KBC_MOBILE_COMMS_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
@@ -347,12 +353,12 @@ if "test" in sys.argv:
     os.environ.setdefault("ENGLAND_HOLIDAY_AUTO_SYNC", "0")
 
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
-OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4.1-mini")
+OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-6.1-terra")
 EVIDENCE_AUDIT_SERVICE_URL = os.environ.get(
     "EVIDENCE_AUDIT_SERVICE_URL", "https://fetch-evidence.kentbusinesscollege.net"
 ).rstrip("/")
-OPENAI_TRANSCRIPTION_MODEL = os.environ.get("OPENAI_TRANSCRIPTION_MODEL", "gpt-4o-mini-transcribe")
-OPENAI_REFLECTION_MODEL = os.environ.get("OPENAI_REFLECTION_MODEL", "gpt-4o-mini")
+OPENAI_TRANSCRIPTION_MODEL = os.environ.get("OPENAI_TRANSCRIPTION_MODEL", "gpt-transcribe")
+OPENAI_REFLECTION_MODEL = os.environ.get("OPENAI_REFLECTION_MODEL", "gpt-6.1-terra")
 # Assignment proofreading uses the existing OpenAI API key again. Ignore any
 # leftover local-trial environment setting when starting the application.
 PROOFREAD_PROVIDER = "openai"

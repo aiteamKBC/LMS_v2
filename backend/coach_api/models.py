@@ -66,10 +66,17 @@ class CoachCalendarEvent(models.Model):
     scheduled_date = models.DateField(null=True, blank=True)
     scheduled_time = models.TimeField(null=True, blank=True)
     duration_minutes = models.PositiveIntegerField(default=60)
+    # Keep the former PSP slot reserved until Microsoft confirms a reschedule.
+    pending_previous_date = models.DateField(null=True, blank=True)
+    pending_previous_time = models.TimeField(null=True, blank=True)
+    pending_previous_duration_minutes = models.PositiveIntegerField(null=True, blank=True)
     status = models.CharField(max_length=32, choices=STATUS_CHOICES, default=STATUS_NOT_SCHEDULED, db_index=True)
     meeting_provider = models.CharField(max_length=64, blank=True)
     meeting_link = models.URLField(max_length=1000, blank=True)
     graph_event_id = models.CharField(max_length=255, blank=True)
+    # Keep the regular ID for existing Teams/recording consumers; this second
+    # ID survives moves within the organizer's mailbox for reconciliation.
+    graph_immutable_event_id = models.CharField(max_length=255, blank=True)
     graph_web_link = models.URLField(max_length=1000, blank=True)
     # Mailbox the Graph event was created on, i.e. its organizer. Learner-booked
     # sessions organize from the learner's mailbox so the owner gets emailed, so

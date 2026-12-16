@@ -70,6 +70,8 @@ class ProgressReviewRescheduleTests(SimpleTestCase):
 
         def graph(method, path, *, payload=None, extra_headers=None):
             calls.append((method, path, payload))
+            if path.endswith('/events/event-1?$select=id') and extra_headers == {'Prefer': 'IdType="ImmutableId"'}:
+                return {'id': 'stable-event-1'}
             response = graph_responses.pop(0)
             if isinstance(response, Exception):
                 raise response
@@ -99,12 +101,16 @@ class ProgressReviewRescheduleTests(SimpleTestCase):
             ],
             "body": {"contentType": "html", "content": OLD_BODY},
         }
+        review_record = record()
         warning, calls, options = self.sync(
             [current, {"id": "event-1", "onlineMeeting": {"joinUrl": JOIN_URL}}],
+            event=review_record,
             employer_emails=["Old.Employer@example.test"],
         )
 
         self.assertEqual(warning, "")
+        self.assertEqual(review_record.graph_immutable_event_id, 'stable-event-1')
+        self.assertIn(('GET', 'users/coach%40example.test/events/event-1?$select=id', None), calls)
         self.assertEqual(calls[0][:2], ("GET", "users/coach%40example.test/events/event-1?$select=body,attendees"))
         payload = self.patch_payload(calls)
         self.assertEqual(calls[1][1], "users/coach%40example.test/events/event-1")

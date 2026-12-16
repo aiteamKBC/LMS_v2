@@ -1008,7 +1008,7 @@ def _replace_mirrored_module(profile, from_id, target):
     target_module = validated[0]
 
     matches = list(LearnerTrainingPlanModule.objects.using(TRAINING_PLAN_DATABASE).filter(
-        learner=profile, curriculum_module_id=from_id,
+        learner=profile, curriculum_module_id=from_id, retired_at__isnull=True,
     )[:2])
     if len(matches) != 1:
         return False

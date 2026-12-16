@@ -3,7 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import * as SelectPrimitive from '@radix-ui/react-select';
 import { useNavigate, useParams } from 'react-router-dom';
 import Swal from 'sweetalert2';
-import { QRCodeSVG } from 'qrcode.react';
+import { assignedFeedbackPath } from '@/lib/assignedFeedback';
+import { FeedbackQrCard } from './FeedbackQrCard';
+import { FeedbackQrPublicationSettings } from './FeedbackQrPublicationSettings';
+import { FEEDBACK_TYPE_LABELS } from './feedbackDashboardData';
 import { feedbackApi, type FeedbackCurriculumOptions, type FeedbackFormInput, type FeedbackQuestion, type FeedbackQuestionType, type FeedbackSection } from '@/api/feedback';
 import { FeedbackFormHeader, FeedbackStepProgress, FormRenderer } from './FormRenderer';
 import { FEEDBACK_SECTION_ICONS } from './formPresentation';
@@ -60,6 +63,7 @@ export function FormBuilder() {
   const [curriculumError, setCurriculumError] = useState('');
   const [curriculumLoading, setCurriculumLoading] = useState(false);
   const [locked, setLocked] = useState(false);
+  const [publishedFormType, setPublishedFormType] = useState<FeedbackFormInput['formType'] | null>(null);
   const [versionInfo, setVersionInfo] = useState<{ version: number; willCreateVersion: boolean } | null>(null);
   const [preview, setPreview] = useState(false);
   const [previewStep, setPreviewStep] = useState(0);
@@ -67,51 +71,8 @@ export function FormBuilder() {
   const [selectedQuestionIndex, setSelectedQuestionIndex] = useState(0);
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [saving, setSaving] = useState(false);
-  const [linkCopied, setLinkCopied] = useState(false);
   const questionSettingsRef = useRef<HTMLElement>(null);
-  const lectureFeedbackUrl = `${window.location.origin}/lecture-feedback`;
-
-  async function downloadLectureQr() {
-    const svg = document.getElementById('live-sessions-feedback-qr');
-    if (!(svg instanceof SVGSVGElement)) return;
-    try {
-      const qrImage = new Image();
-      await new Promise<void>((resolve, reject) => {
-        qrImage.onload = () => resolve();
-        qrImage.onerror = () => reject(new Error('QR image could not be loaded.'));
-        qrImage.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(svg))}`;
-      });
-
-      const canvas = document.createElement('canvas');
-      canvas.width = 900;
-      canvas.height = 1050;
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('QR image could not be prepared.');
-      context.fillStyle = '#e9def8';
-      context.fillRect(0, 0, 900, 1050);
-      context.fillStyle = '#ffffff';
-      context.fillRect(120, 160, 660, 660);
-      context.imageSmoothingEnabled = false;
-      context.drawImage(qrImage, 200, 240, 500, 500);
-      context.fillStyle = '#361067';
-      context.textAlign = 'center';
-      context.font = 'bold 42px Arial, sans-serif';
-      context.fillText('Live Sessions Feedback', 450, 110);
-      context.font = '24px Arial, sans-serif';
-      context.fillText(lectureFeedbackUrl, 450, 875, 760);
-      context.font = '20px Arial, sans-serif';
-      context.fillText('Kent Business College', 450, 970);
-
-      const link = document.createElement('a');
-      link.href = canvas.toDataURL('image/png');
-      link.download = 'kbc-live-sessions-feedback-qr.png';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-    } catch {
-      void Swal.fire({ icon: 'error', title: 'Could not download QR' });
-    }
-  }
+  const feedbackTypeLabel = FEEDBACK_TYPE_LABELS[model.formType];
 
   const presentationSections = useMemo(() => lecturePresentationSections(model.formType, model.sections), [model.formType, model.sections]);
   const presentationStep = Math.min(previewStep, Math.max(presentationSections.length - 1, 0));
@@ -120,6 +81,7 @@ export function FormBuilder() {
     if (!formId) return;
     feedbackApi.getForm(Number(formId)).then(({ form }) => {
       setLocked(form.structureLocked);
+      setPublishedFormType(form.status === 'published' && form.isCurrent !== false ? form.formType : null);
       setVersionInfo({ version: form.version || 1, willCreateVersion: Boolean(form.willCreateVersion) });
       setModel({
         title: form.title, formType: form.formType || 'general',
@@ -303,20 +265,17 @@ export function FormBuilder() {
             </div>
           </>}
         </div>}
-        {model.formType === 'post_lecture' && <div className="rounded-xl border border-primary-100 bg-white p-4 md:col-span-2">
-          <h3 className="text-sm font-semibold text-foreground-900">One Live Sessions Feedback QR</h3>
-          <p className="mt-1 text-xs text-foreground-500">Use this same QR for every Live Sessions form. The learner enters their Aptem or LMS email, then sees their latest available lecture and module without signing in.</p>
-          <p className="mt-1 text-xs text-amber-700">Email is not verified. Anyone who knows a learner's email could respond as them.</p>
-          <div className="mx-auto mt-4 max-w-sm rounded-xl bg-primary-50 p-5 text-center">
-            <div className="mx-auto w-fit rounded-lg bg-white p-3"><QRCodeSVG id="live-sessions-feedback-qr" value={lectureFeedbackUrl} size={200} level="M" marginSize={1} title="Live Sessions Feedback QR" /></div>
-            <p className="mt-3 break-all text-xs text-foreground-700">{lectureFeedbackUrl}</p>
-            <p className="mt-2 text-xs text-foreground-600">The same code works for every lecture.</p>
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
-              <button type="button" className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-700 underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500" onClick={() => void downloadLectureQr()}><i className="ri-download-line" aria-hidden="true" />Download QR</button>
-              <button type="button" className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-700 underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500" onClick={() => void navigator.clipboard.writeText(lectureFeedbackUrl).then(() => { setLinkCopied(true); window.setTimeout(() => setLinkCopied(false), 1600); }).catch(() => void Swal.fire({ icon: 'error', title: 'Could not copy link' }))}><i className="ri-link" aria-hidden="true" />{linkCopied ? 'Link copied' : 'Copy link'}</button>
-            </div>
-          </div>
-        </div>}
+        {model.formType === 'post_lecture' ? <FeedbackQrCard heading="One Live Sessions Feedback QR" title="Live Sessions Feedback"
+          description="Use this same QR for every Live Sessions form. The learner enters their Aptem or LMS email, then sees their latest available lecture and module without signing in."
+          warning="Email is not verified. Anyone who knows a learner's email could respond as them."
+          url={`${window.location.origin}/lecture-feedback`} filename="kbc-live-sessions-feedback-qr.png" />
+        : <FeedbackQrCard key={model.formType} heading={`${feedbackTypeLabel} QR`} title={feedbackTypeLabel}
+          description="Anyone with this QR link can open the selected form and submit feedback using their email."
+          url={`${window.location.origin}${assignedFeedbackPath(model.formType)}`}
+          filename={`kbc-${model.formType.replaceAll('_', '-')}-feedback-qr.png`}>
+          {formId ? <FeedbackQrPublicationSettings key={`${formId}:${model.formType}`} formId={Number(formId)} published={publishedFormType === model.formType} />
+            : <p className="mt-2 text-xs text-foreground-500">Save and publish the form to select it for the QR.</p>}
+        </FeedbackQrCard>}
         </div>
       </section>
 

@@ -205,13 +205,10 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
         if any(row.get('source_weekly_display') for row in modules):
             from learner_api.placement_links import placement_ids
             policies = display_policies(modules, placement_ids(source)['cohort_id'])
-        if canonical_only:
-            # Current navigation must use the same visibility rule as the
-            # catalogue reader. Otherwise an earlier inactive placeholder wins
-            # setdefault below over its assigned, authored active sibling.
+        if canonical_only and physical_week_id is not None:
             # Explicit physical-week consumers retain their historical scope.
-            week_visibility = (f"AND {visible_week_sql('authored')}"
-                               if physical_week_id is None else '')
+            # Current navigation below uses every active curriculum week;
+            # saved week ownership continues to govern historical requests.
             cur.execute(f'''SELECT plan_week.curriculum_week_id AS id,
                 module.curriculum_module_id AS module_catalogue_id,
                 coalesce(authored.week_number,plan_week.position) AS week_number,
@@ -223,14 +220,13 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
                   ON plan_week.plan_module_id=module.id
                 JOIN curriculum.weeks authored ON authored.id=plan_week.curriculum_week_id
                 WHERE module.learner_id=%s AND module.curriculum_module_id=ANY(%s)
-                {week_visibility}
                 ORDER BY module.position,module.id,plan_week.position,plan_week.id''',
                 [owner['id'], schedule_ids])
         else:
             cur.execute(f'''SELECT id,module_catalogue_id,week_number,title,summary,learning_outcomes,
                 holiday_note_enabled,holiday_note,display_order
                 FROM curriculum.weeks WHERE module_catalogue_id=ANY(%s) AND {VISIBLE_WEEK}
-                ORDER BY display_order,week_number,id''', [schedule_ids])
+                ORDER BY module_catalogue_id,display_order,week_number,id''', [schedule_ids])
         counts, authored, authored_metadata = defaultdict(int), {}, {}
         authored_rows = rows(cur)
         for row in authored_rows:
@@ -252,7 +248,7 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
         attach_curriculum_slots([row for row in modules if row['id'] in schedule_ids], spine, counts, authored,
                                 include_week_windows=True, **calendar_options)
         # Match learnerHeaderPlan's default module ordering/window selection.
-        candidates = sorted([row for row in modules if spine[row['id']].get('curriculumSlots')],
+        candidates = sorted([row for row in modules if spine[row['id']].get('curriculumSlots') or canonical_only and counts[row['id']]],
                             key=lambda row: (str(row['start_date'] or '9999'), row['title'], row['id']))
         # Source memberships retain historical navigation, while the effective
         # teaching plan owns the initial module. Explicit selections stay valid.
@@ -264,7 +260,11 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
                       key=lambda row: (str(row['end_date']), row['id']), reverse=True)
         default_module = module_id or (active or future or past or default_candidates or [{}])[0].get('id')
         weeks = week_rows([spine[row['id']] for row in modules], today)
-        if canonical_only:
+        if canonical_only and physical_week_id is None:
+            from learner_api.active_week_rail import active_week_rows
+            weeks = active_week_rows(cur, [row for row in modules if row['id'] in schedule_ids],
+                                     authored_rows, weeks, today)
+        if canonical_only and physical_week_id is not None:
             owned_week_ids = {str(row['id']) for row in authored_rows}
             weeks = [week for week in weeks if str(week.get('weekId') or '') in owned_week_ids]
         if physical_week_id is not None:
@@ -307,17 +307,25 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
               ON plan_week.plan_module_id=plan_module.id
             JOIN "Learner".learner_training_plan_components plan_component
               ON plan_component.plan_week_id=plan_week.id
-            WHERE plan_module.learner_id=%s AND plan_module.curriculum_module_id=ANY(%s)
+            WHERE plan_module.learner_id=%s AND plan_module.retired_at IS NULL
+              AND plan_module.curriculum_module_id=ANY(%s)
             GROUP BY plan_component.curriculum_component_id
             HAVING count(*)=1
         ) ''' if canonical_only else ''
         component_from = ('''FROM owned JOIN curriculum.components c ON c.id=owned.component_id
             LEFT JOIN curriculum.quiz_component_links l ON l.component_id=c.id
-            JOIN curriculum.modules cm ON cm.module_catalogue_id=owned.module_id'''
+            JOIN curriculum.modules cm ON cm.module_catalogue_id=owned.module_id
+            LEFT JOIN curriculum.weeks current_week ON current_week.id=c.week_id
+                AND current_week.module_catalogue_id=owned.module_id
+                AND c.module_catalogue_id=owned.module_id
+            LEFT JOIN curriculum.weeks saved_week ON saved_week.id=owned.week_id
+                AND saved_week.module_catalogue_id=owned.module_id'''
             if canonical_only else '''FROM curriculum.components c
             LEFT JOIN curriculum.quiz_component_links l ON l.component_id=c.id
             JOIN curriculum.modules cm ON cm.module_catalogue_id=c.module_catalogue_id''')
-        component_week = 'owned.week_id' if canonical_only else 'c.week_id'
+        from learner_api.active_week_rail import owned_component_week_sql
+        component_week = (owned_component_week_sql() if canonical_only and physical_week_id is None else
+                          'owned.week_id' if canonical_only else 'c.week_id')
         component_module = 'owned.module_id' if canonical_only else 'c.module_catalogue_id'
         detail_filter = detail_filter.replace('c.week_id=%s', f'{component_week}=%s')
         component_sql = ownership_cte + f'''SELECT c.id,{component_week} AS week_id,{component_module} AS module_catalogue_id,c.type,
@@ -444,7 +452,7 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
             ) SELECT DISTINCT ON (module_catalogue_id,day) module_catalogue_id,day,attended,start,finish,status{selected_marker_details}
               FROM dated ORDER BY module_catalogue_id,day,start''',
               [str(source.email or '').strip().lower(), schedule_ids] +
-              ([] if include_weeks else [selected['startDate'], selected['endDate']]))
+              ([] if include_weeks else [selected['startDate'] or None, selected['endDate'] or None]))
         marker_rows = rows(cur)
         markers = {}
         navigation = {}

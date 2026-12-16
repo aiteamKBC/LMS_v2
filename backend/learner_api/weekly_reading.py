@@ -66,7 +66,7 @@ def require_checkpoint_scope(cursor, claims, owner):
         JOIN "Learner".learner_training_plan_weeks pw ON pw.plan_module_id=pm.id
         JOIN curriculum.weeks w ON w.id=pw.curriculum_week_id
         JOIN curriculum.modules m ON m.module_catalogue_id=pm.curriculum_module_id
-        WHERE pm.learner_id=l.id AND pm.curriculum_module_id=%s AND pw.curriculum_week_id=%s)
+        WHERE pm.learner_id=l.id AND pm.retired_at IS NULL AND pm.curriculum_module_id=%s AND pw.curriculum_week_id=%s)
         FROM "Learner".learners l JOIN enrolment."Created_users" u ON u.id=l.enrolment_id
         WHERE l.id=%s AND l.enrolment_id=%s''', [module_id, week_id, owner['id'], int(claims['learnerId'])])
     row = cursor.fetchone()

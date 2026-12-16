@@ -1,0 +1,231 @@
+import type { ReactNode } from 'react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, expect, it, vi } from 'vitest';
+import { feedbackApi, type FeedbackForm, type FeedbackRecipient, type FeedbackResponse } from '@/api/feedback';
+import { buildFeedbackResponsePdf } from '@/features/feedback/feedbackResponsePdf';
+import FeedbackPage from './page';
+
+vi.mock('@/api/feedback', () => ({ feedbackApi: {
+  listForms: vi.fn(), responses: vi.fn(), response: vi.fn(), qrResponse: vi.fn(), analytics: vi.fn(), recipients: vi.fn(),
+  recipientsByCoach: vi.fn(), recipientsByDay: vi.fn(),
+  attendees: vi.fn(), attendeeEmail: vi.fn(), importAttendees: vi.fn(), retryAttendeeInvitations: vi.fn(),
+} }));
+vi.mock('@/components/feature/WorkspaceShell', () => ({ WorkspaceShell: ({ children }: { children: ReactNode }) => <main>{children}</main> }));
+vi.mock('@/hooks/useOperatorIdentity', () => ({ useOperatorIdentity: () => ({ name: 'Synthetic reviewer', role: 'staff' }) }));
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.resetAllMocks(); });
+
+function response(overrides: Partial<FeedbackResponse> = {}): FeedbackResponse {
+  return {
+    id: 1, formId: 5, formTitle: 'Workshop feedback', templateKey: 'workshop',
+    formType: 'attendee_feedback', learnerId: '', learnerName: 'Example guest', programme: '',
+    deliveryId: null, sessionTitle: '', sessionStartsAt: null, tutorName: '',
+    status: 'completed', startedAt: '2026-11-30T12:00:00Z', updatedAt: '2026-11-30T12:01:00Z',
+    submittedAt: '2026-11-30T12:01:00Z', sections: [], ...overrides,
+  };
+}
+
+function setupAssigned(formType: FeedbackForm['formType'] = 'attendee_feedback', recipients?: FeedbackRecipient[]) {
+  const form = {
+    id: 5, title: 'Workshop feedback', formType, status: 'published', assignedCount: 2,
+    responseCount: 1, createdAt: '2026-11-30T12:00:00Z', updatedAt: '2026-11-30T12:00:00Z',
+  } as FeedbackForm;
+  const recipient = {
+    key: 'attendee-1', learnerId: '', learnerName: 'Example guest', email: 'guest@example.test',
+    programme: '', sourceType: 'event', sourceLabel: 'Imported attendees', sourceTitle: form.title,
+    sourceSubtitle: 'Partner', assignedAt: '2026-11-30T12:00:00Z', responseStatus: 'completed', recipientType: 'guest',
+    assignmentEmail: { status: 'pending', sentAt: null },
+  } as FeedbackRecipient;
+  vi.mocked(feedbackApi.listForms).mockResolvedValue({ forms: [form], summary: { totalForms: 1, publishedForms: 1, draftForms: 0, totalResponses: 1 } });
+  vi.mocked(feedbackApi.analytics).mockResolvedValue({ analytics: null as never });
+  const assigned = recipients ?? [recipient];
+  vi.mocked(feedbackApi.recipients).mockResolvedValue({ recipients: assigned, sources: [], lectures: [], total: assigned.length, page: 1, pageSize: 50 });
+  vi.mocked(feedbackApi.attendees).mockResolvedValue({ recipients: [] });
+  vi.mocked(feedbackApi.attendeeEmail).mockResolvedValue({ setting: { subject: 'Invitation', body: 'Welcome' }, templates: [], sender: 'events@example.test', replyTo: 'events@example.test' });
+  render(<MemoryRouter><FeedbackPage /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: 'Forms' }));
+}
+
+it('lists form-link submissions in Responses and opens their answers from the usual table', async () => {
+  const form = { id: 41, title: 'Module feedback', templateKey: 'module-feedback', formType: 'end_module', status: 'published' } as FeedbackForm;
+  const assigned = response({ formType: 'end_module', formTitle: 'Assigned module feedback', formId: 41, templateKey: form.templateKey, learnerName: 'Example learner' });
+  const publicResponse = { id: 'abc-qr', formId: 40, templateKey: form.templateKey, formType: 'end_module' as const,
+    title: 'Module feedback from QR', email: 'reader@example.test', respondentName: 'Example QR Reader', submittedAt: '2026-12-01T09:00:00Z' };
+  vi.mocked(feedbackApi.listForms).mockResolvedValue({ forms: [form], summary: { totalForms: 1, publishedForms: 1, draftForms: 0, totalResponses: 1 } });
+  vi.mocked(feedbackApi.responses).mockResolvedValue({ responses: [assigned], qrResponses: [publicResponse] });
+  vi.mocked(feedbackApi.analytics).mockResolvedValue({ analytics: null as never });
+  vi.mocked(feedbackApi.qrResponse).mockResolvedValue({ response: { ...publicResponse,
+    layout: { title: publicResponse.title, description: '', instructions: '', sections: [{ title: 'Questions', description: '',
+      questions: [{ id: 1, type: 'long_text', text: 'What worked?', required: true, helpText: '', config: {} }] }] },
+    answers: { 1: 'The examples helped.' },
+  } });
+
+  render(<MemoryRouter><FeedbackPage /></MemoryRouter>);
+  expect(screen.queryByRole('button', { name: 'QR responses' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /^Responses$/ }));
+  const table = await screen.findByRole('table', { name: 'Feedback responses' });
+  expect(within(table).getByText('Example learner')).toBeInTheDocument();
+  expect(within(table).getByText(publicResponse.respondentName)).toBeInTheDocument();
+  expect(within(table).getByText(publicResponse.email)).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Filter by form'), { target: { value: String(form.id) } });
+  fireEvent.change(screen.getByLabelText('Search respondent'), { target: { value: 'reader@example' } });
+  expect(within(table).queryByText('Example learner')).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Search respondent'), { target: { value: 'Example QR Reader' } });
+  fireEvent.click(within(table).getByRole('button', { name: publicResponse.title }));
+  const details = await screen.findByRole('dialog');
+  expect(within(details).getByRole('heading', { name: 'Feedback response' })).toBeInTheDocument();
+  expect(within(details).getByText(publicResponse.respondentName)).toBeInTheDocument();
+  expect(within(details).getByText(publicResponse.email)).toBeInTheDocument();
+  expect(within(details).getByRole('textbox', { name: /What worked/ })).toHaveValue('The examples helped.');
+  expect(feedbackApi.qrResponse).toHaveBeenCalledWith(publicResponse.id);
+  expect(feedbackApi.response).not.toHaveBeenCalled();
+});
+
+it('opens a read-only attendee list from Assigned and keeps email editing and upload in Import attendees', async () => {
+  setupAssigned();
+  fireEvent.click(await screen.findByRole('button', { name: '2' }));
+  const assigned = await screen.findByRole('dialog');
+  expect(within(assigned).getByRole('heading', { name: 'Assigned attendees — Workshop feedback' })).toBeInTheDocument();
+  expect(await within(assigned).findByText('Example guest')).toBeInTheDocument();
+  expect(within(assigned).getByRole('columnheader', { name: 'Attendee' })).toBeInTheDocument();
+  expect(within(assigned).getByText('Guest', { exact: true })).toBeInTheDocument();
+  expect(within(assigned).getByText('Completed')).toBeInTheDocument();
+  expect(within(assigned).queryByText('Invitation email')).not.toBeInTheDocument();
+  expect(within(assigned).queryByLabelText('Attendance spreadsheet')).not.toBeInTheDocument();
+  expect(feedbackApi.recipients).toHaveBeenCalledWith(5, '', 1, 50, undefined);
+  expect(feedbackApi.attendees).not.toHaveBeenCalled();
+  expect(feedbackApi.attendeeEmail).not.toHaveBeenCalled();
+  fireEvent.click(within(assigned).getByRole('button', { name: 'Back' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Import attendees' }));
+  const importing = await screen.findByRole('dialog');
+  expect(await within(importing).findByText('Invitation email')).toBeInTheDocument();
+  expect(within(importing).getByLabelText('Attendance spreadsheet')).toBeInTheDocument();
+  expect(feedbackApi.attendees).toHaveBeenCalledWith(5);
+  expect(feedbackApi.attendeeEmail).toHaveBeenCalledWith(5);
+  expect(feedbackApi.importAttendees).not.toHaveBeenCalled();
+  expect(feedbackApi.retryAttendeeInvitations).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['general', 'Assigned learners — Workshop feedback', 'Learner'],
+  ['mid_module', 'Assigned learners — Workshop feedback', 'Learner'],
+  ['end_module', 'Assigned learners — Workshop feedback', 'Learner'],
+  ['post_progress_review', 'Assigned learners — Workshop feedback', 'Learner'],
+  ['post_epa_review', 'Assigned learners — Workshop feedback', 'Learner'],
+  ['post_progress_review_employer', 'Assigned employers — Workshop feedback', 'Employer / Learner'],
+  ['attendee_feedback', 'Assigned attendees — Workshop feedback', 'Attendee'],
+  ['post_event', 'Assigned attendees — Workshop feedback', 'Attendee'],
+  ['event_rsvp', 'Assigned attendees — Workshop feedback', 'Attendee'],
+] as const)('shows the email status in the Assigned list for %s forms', async (formType, title, column) => {
+  setupAssigned(formType);
+  fireEvent.click(await screen.findByRole('button', { name: '2' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByRole('heading', { name: title })).toBeInTheDocument();
+  expect(await within(dialog).findByText('Example guest')).toBeInTheDocument();
+  expect(within(dialog).getByRole('columnheader', { name: column })).toBeInTheDocument();
+  expect(within(dialog).getByRole('columnheader', { name: 'Email status' })).toBeInTheDocument();
+  expect(within(dialog).getByText('Pending', { exact: true })).toBeInTheDocument();
+});
+
+it('shows the email status and London send time for each lecture recipient', async () => {
+  const lecture = {
+    key: 'lecture-1-11', learnerId: '11', learnerName: 'Example learner A', email: 'a@example.test', programme: '',
+    source: 'attendance', deliveryId: 1, occurrenceKey: 'lecture-1', sourceKey: 'lecture:1', sourceType: 'lecture',
+    sourceLabel: 'Lecture attendance', sourceTitle: 'Week 1', sourceSubtitle: 'Workshop', sourceStartsAt: null,
+    sessionTitle: 'Week 1', sessionStartsAt: null, moduleName: '', assignedAt: null, dueDate: null,
+    responseStatus: 'not_started', formVersion: 1,
+  } as const;
+  const sentAt = '2026-07-31T19:15:00Z';
+  setupAssigned('post_lecture', [
+    { ...lecture, assignmentEmail: { status: 'sent', sentAt } },
+    { ...lecture, key: 'lecture-1-12', learnerId: '12', learnerName: 'Example learner B', assignmentEmail: { status: 'pending', sentAt: null } },
+    { ...lecture, key: 'lecture-1-13', learnerId: '13', learnerName: 'Example learner C', assignmentEmail: { status: 'uncertain', sentAt: null } },
+    { ...lecture, key: 'lecture-1-14', learnerId: '14', learnerName: 'Example learner D' },
+  ]);
+  fireEvent.click(await screen.findByRole('button', { name: '2' }));
+  const dialog = await screen.findByRole('dialog');
+  const sent = (await within(dialog).findByText('Example learner A')).closest('tr')!;
+  expect(within(dialog).getByRole('columnheader', { name: 'Email status' })).toBeInTheDocument();
+  expect(within(sent).getByText('Sent', { exact: true })).toBeInTheDocument();
+  const time = within(sent).getByText(/31 Jul 2026.*20:15 BST/);
+  expect(time).toHaveAttribute('datetime', sentAt);
+  expect(within(dialog).getByText('Pending', { exact: true })).toBeInTheDocument();
+  expect(within(dialog).getByText('Send status unknown')).toBeInTheDocument();
+  expect(within(dialog).getByText('Status unavailable')).toBeInTheDocument();
+});
+
+it('shows the same MCM email status in the coach and daily views', async () => {
+  const review: FeedbackRecipient = {
+    key: 'review-1', learnerId: '11', learnerName: 'Example learner', email: 'learner@example.test', programme: 'Synthetic',
+    deliveryId: null, occurrenceKey: 'review-1', source: 'completed_review', sourceKey: 'review:1', sourceType: 'review',
+    sourceLabel: 'Completed review', sourceTitle: 'Monthly coaching review', sourceSubtitle: '', sourceStartsAt: null,
+    sessionTitle: '', sessionStartsAt: null, moduleName: '', assignedAt: '2026-07-31T18:00:00Z', dueDate: null,
+    responseStatus: 'not_started', formVersion: 1, assignmentEmail: { status: 'sent', sentAt: '2026-07-31T19:15:00Z' },
+  };
+  const coach = { key: 'email:coach@example.test', name: 'Example coach', email: 'coach@example.test' };
+  const counts = { reviewCount: 1, completedCount: 0, remainingCount: 1 };
+  vi.mocked(feedbackApi.recipientsByCoach).mockImplementation(async (_formId, _search, key = '') => ({
+    coaches: [{ ...coach, learnerCount: 1, ...counts }], coachKey: key,
+    learners: key ? [{ ...review, ...counts, coachName: coach.name, reviews: [review] }] : [],
+    totalLearners: 1, totalReviews: 1, totalCompleted: 0, page: 1, pageSize: 25, pages: 1,
+  }));
+  const date = '2026-07-31';
+  vi.mocked(feedbackApi.recipientsByDay).mockImplementation(async (_formId, filters) => ({
+    from: date, to: date, timeZone: 'Europe/London', coaches: [coach],
+    days: [{ date, learnerCount: 1, assignmentCount: 1 }], day: filters.day,
+    dayPage: 1, dayPages: 1, totalDays: 1, totalLearners: 1, totalAssignments: 1, undatedCount: 0,
+    assignments: filters.day ? [{ ...review, coachName: coach.name, coachEmail: coach.email }] : [],
+    selectedTotal: 1, page: 1, pageSize: 25, pages: 1,
+  }));
+  setupAssigned('post_mcm_review');
+  fireEvent.click(await screen.findByRole('button', { name: '2' }));
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.click(await within(dialog).findByRole('button', { name: /Example coach/ }));
+  fireEvent.click(await within(dialog).findByText('Example learner'));
+  expect(within(dialog).getByText('Email status')).toBeVisible();
+  expect(within(dialog).getByText(/20:15 BST/)).toBeVisible();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Daily assignments' }));
+  fireEvent.click(await within(dialog).findByRole('button', { name: /31 Jul 2026.*assignment/ }));
+  const daily = await within(dialog).findByRole('table', { name: 'Assigned learners for selected day' });
+  expect(within(daily).getByRole('columnheader', { name: 'Email status' })).toBeVisible();
+  expect(within(daily).getByText(/20:15 BST/)).toBeVisible();
+});
+
+it('labels guest and learner responses separately in the table and response details', async () => {
+  const guest = response();
+  const learner = response({ id: 2, learnerId: '11', learnerName: 'Example learner' });
+  const employer = response({ id: 3, formType: 'post_progress_review_employer', learnerId: '11', learnerName: 'Example employer' });
+  vi.mocked(feedbackApi.listForms).mockResolvedValue({ forms: [], summary: { totalForms: 0, publishedForms: 0, draftForms: 0, totalResponses: 3 } });
+  vi.mocked(feedbackApi.responses).mockResolvedValue({ responses: [guest, learner, employer] });
+  vi.mocked(feedbackApi.analytics).mockResolvedValue({ analytics: {} as never });
+  vi.mocked(feedbackApi.response).mockResolvedValue({ response: guest });
+  render(<MemoryRouter><FeedbackPage /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: 'Responses' }));
+  const table = await screen.findByRole('table', { name: 'Feedback responses' });
+  const guestRow = within(table).getByText('Example guest').closest('tr')!;
+  expect(within(guestRow).getByText('Guest')).toBeInTheDocument();
+  expect(within(guestRow).queryByText('Learner')).not.toBeInTheDocument();
+  expect(within(within(table).getByText('Example learner').closest('tr')!).getByText('Learner')).toBeInTheDocument();
+  expect(within(within(table).getByText('Example employer').closest('tr')!).getByText('Employer')).toBeInTheDocument();
+  fireEvent.click(within(guestRow).getByRole('button', { name: guest.formTitle }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByText('Guest')).toBeInTheDocument();
+  expect(within(dialog).queryByText('Learner')).not.toBeInTheDocument();
+});
+
+it.each([
+  ['attendee_feedback', '', 'Guest'],
+  ['attendee_feedback', '11', 'Learner'],
+  ['attendee_feedback', null, 'Attendee'],
+  ['post_event', '', 'Guest'],
+  ['event_rsvp', '', 'Guest'],
+  ['general', null, 'Learner'],
+  ['post_progress_review_employer', '11', 'Employer'],
+] as const)('uses the same respondent label in the PDF for %s / %s', async (formType, learnerId, label) => {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: false } as Response);
+  const doc = await buildFeedbackResponsePdf(response({ formType, learnerId }));
+  const output = doc.output();
+  expect(output).toContain(`(${label}) Tj`);
+  if (label === 'Guest') expect(output).not.toContain('(Learner) Tj');
+});

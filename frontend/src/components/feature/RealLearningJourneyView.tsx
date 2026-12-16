@@ -9,7 +9,7 @@ import { roleNavMap } from '@/mocks/navigation';
 import { EmptyState } from '@/pages/users/components/ui';
 import type { LearnerDetail, LearnerKind } from '@/api/learnerDetail';
 import { fetchLearnerAttendance, type LearnerAttendance } from '@/api/learnerAttendance';
-import { buildLearnerJourney, completedComponentIds, isComponentComplete, quizAggregateStats, parseHours, formatHoursMinutes, hasComponentContent, isOpenableComponent, type JourneyModule } from '@/utils/learnerJourney';
+import { buildLearnerJourney, completedComponentIds, isComponentComplete, quizAggregateStats, parseHours, formatHoursMinutes, hasComponentContent, isOpenableComponent, isLearningWeek, type JourneyModule } from '@/utils/learnerJourney';
 import { RowsSkeleton } from '@/components/feature/Skeletons';
 
 const learnerNav = roleNavMap.learner;
@@ -647,7 +647,7 @@ function RoadCard({ station }: { station: ModuleStation }) {
     <div className={`bg-background-50 rounded-2xl border p-3.5 hover:shadow-xl hover:-translate-y-0.5 transition-all duration-300 ${s.card} ${station.status === 'upcoming' ? 'opacity-90' : 'shadow-md'}`}>
       <div className="flex items-start justify-between gap-2 mb-2">
         <p className="text-[9px] font-bold uppercase tracking-wider text-foreground-400 leading-tight">
-          Module {station.index + 1} · {station.module.weeks.length}{station.module.weeks.length === 1 ? ' week' : ' weeks'}
+          Module {station.index + 1} · {station.module.weeks.filter(isLearningWeek).length}{station.module.weeks.filter(isLearningWeek).length === 1 ? ' week' : ' weeks'}
         </p>
         <span className={`shrink-0 inline-flex items-center gap-1 text-[9px] font-bold px-2 py-0.5 rounded-full ${s.badge}`}>
           <AppIcon className={s.badgeIcon}></AppIcon>{s.badgeLabel}

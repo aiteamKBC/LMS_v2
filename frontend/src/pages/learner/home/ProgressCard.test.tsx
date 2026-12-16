@@ -102,7 +102,7 @@ describe('home progress card', () => {
     expect(screen.getByText('2 Jan 2026 – 13 Sept 2026')).toBeVisible();
     expect(screen.getByRole('link', { name: /21 of 150 Activities completed/ })).toHaveAttribute('href', '/learner/my-learning');
     expect(screen.getByRole('link', { name: /3 of 12 Assignments completed/ })).toHaveAttribute('href', '/learner/monthly-submission');
-    expect(screen.getByRole('link', { name: /8 of 10 Lecture progress/ })).toHaveAttribute('href', '/learner/attendance');
+    expect(screen.getByRole('link', { name: /8 of 10 Lectures attended/ })).toHaveAttribute('href', '/learner/attendance');
     expect(screen.getByRole('link', { name: /1 of 5 Modules completed Whole programme/ })).toBeVisible();
   });
   it('does not present missing hours or a missing start date as zero progress', () => {
@@ -131,7 +131,7 @@ describe('home progress card', () => {
   it('keeps other totals available when attendance fails', () => {
     const retry = show({ data: { ...data, lectures: null } }, 'failed');
     expect(screen.getByRole('progressbar')).toBeVisible();
-    expect(screen.getByRole('link', { name: /Lecture progress/ })).toHaveTextContent('—');
+    expect(screen.getByRole('link', { name: /Lectures attended/ })).toHaveTextContent('—');
     fireEvent.click(screen.getByRole('button', { name: 'Retry lecture attendance' }));
     expect(retry).toHaveBeenCalledOnce();
   });

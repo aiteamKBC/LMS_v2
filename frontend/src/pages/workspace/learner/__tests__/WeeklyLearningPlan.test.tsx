@@ -384,9 +384,14 @@ describe('weekly learning plan navigation', () => {
     render(<MemoryRouter><WeeklyLearningPlan kind="commercial" learnerId="125" schedule={schedule} scheduleLoading={false} /></MemoryRouter>);
 
     const weeklyPlan = within(screen.getByRole('region', { name: 'Weekly learning plan' }));
-    expect(weeklyPlan.getAllByRole('listitem')).toHaveLength(14);
-    expect(weeklyPlan.getByText('Plan week 1')).toBeVisible();
-    expect(weeklyPlan.getByText('Plan week 14')).toBeInTheDocument();
+    const weekList = within(weeklyPlan.getByRole('list'));
+    expect(weekList.getAllByRole('listitem')).toHaveLength(14);
+    // The selected week's heading also appears in the detail panel. Verify
+    // every unique navigation entry in the list, independently of selection.
+    for (let number = 1; number <= 14; number += 1) {
+      expect(weekList.getByText(`Plan week ${number}`)).toBeInTheDocument();
+    }
+    expect(weekList.getByText('Plan week 1')).toBeVisible();
     expect(weeklyPlan.queryByRole('navigation', { name: 'weeks pagination' })).not.toBeInTheDocument();
   });
 });

@@ -29,10 +29,13 @@ class Query:
 
         def match(r):
             for key, val in kw.items():
-                field = key.removesuffix('__in')
+                field = key.removesuffix('__in').removesuffix('__isnull')
                 field = 'id' if field == 'pk' else field
                 if key.endswith('__in'):
                     if getattr(r, field) not in val:
+                        return False
+                elif key.endswith('__isnull'):
+                    if (getattr(r, field) is None) != val:
                         return False
                 elif getattr(r, field) != val:
                     return False
@@ -51,7 +54,10 @@ class Query:
     def values(self, *fields):
         return QueryValues([{f: getattr(r, f) for f in fields} for r in self.rows])
 
-    def values_list(self, *fields):
+    def values_list(self, *fields, flat=False):
+        if flat:
+            assert len(fields) == 1
+            return [getattr(r, fields[0]) for r in self.rows]
         return [tuple((getattr(r, f) for f in fields)) for r in self.rows]
 
     def bulk_update(self, rows, fields):
@@ -102,6 +108,8 @@ class Model:
 
 def model(name):
     cls = type(name, (Model,), {})
+    if name == 'LearnerTrainingPlanModule':
+        cls.retired_at = None
     cls.rows = []
     cls.index = {}
     cls.nextid = 1

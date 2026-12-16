@@ -9,8 +9,22 @@ from .calendar_3d2_test_support import prepared_modules
 
 
 class BuilderActivityDatesTests(SimpleTestCase):
+    def test_marketing_active_week_11_matches_december_16_and_preserves_special_weeks(self):
+        # Same active topology and delivery dates observed read-only on Dev;
+        # synthetic identities, with no learner records or external services.
+        weeks = [(f'W{i}', 'Masterclass' if i == 1 else 'Reading Week' if i in (12, 13)
+                  else f'Lecture {i}') for i in range(1, 18)]
+        windows = {}
+        self.read(weeks, [('LIVE', 'W11', 'Lecture', 'live_session', {'sessionDate': '2026-12-16'})],
+                  start='2026-10-07', days='Wednesday', sessions=17, week_windows=windows)
+        self.assertEqual(len(windows), 17)
+        self.assertEqual(windows[('MOD-1', 'W11')]['start'], '2026-12-16')
+        self.assertIn(('MOD-1', 'W1'), windows)
+        self.assertIn(('MOD-1', 'W12'), windows)
+        self.assertIn(('MOD-1', 'W13'), windows)
+
     def read(self, weeks, components, *, start='2026-10-05', sessions=None,
-             days='Monday', holidays=None):
+             days='Monday', holidays=None, week_windows=None):
         self.cursor = MagicMock()
         self.cursor.fetchall.side_effect = [
             [('MOD-1', start, sessions or len(weeks), days, '10:00', '11:00', 'COHORT-1')],
@@ -21,7 +35,7 @@ class BuilderActivityDatesTests(SimpleTestCase):
         with patch('learner_api.weekly_calendar.prepare_weekly_calendars',
                    side_effect=lambda rows:prepared_modules(rows, holidays or [])) as read_holidays, \
              patch('curriculum_api.views.ensure_module_authoring_tables') as ensure_tables:
-            result = read_builder_activity_dates(self.cursor, ['MOD-1'])
+            result = read_builder_activity_dates(self.cursor, ['MOD-1'], week_windows=week_windows)
         read_holidays.assert_called_once()
         self.assertEqual([r['module_catalogue_id'] for r in read_holidays.call_args.args[0]], ['MOD-1'])
         ensure_tables.assert_not_called()
@@ -59,17 +73,21 @@ class BuilderActivityDatesTests(SimpleTestCase):
             self.assertEqual(call.args[1], [['MOD-1']])
 
     def test_content_only_and_empty_weeks_consume_all_delivery_days(self):
+        windows = {}
         weeks = [(f'W{i}', f'Week {i + 1}') for i in range(10)]
         dates = self.read(weeks, [
             ('LIVE-1', 'W0', 'First session', 'live_session', {}),
             ('LIVE-2', 'W0', 'Second session', 'live_session', {}),
             ('READING', 'W1', 'Reading', 'reading', {}),
             ('QUIZ', 'W9', 'Final quiz', 'quiz', {}),
-        ], days='Monday,Friday', sessions=20)
+        ], days='Monday,Friday', sessions=20, week_windows=windows)
         self.assertEqual(dates['LIVE-1']['date'], '2026-10-05')
         self.assertEqual(dates['LIVE-2']['date'], '2026-10-09')
         self.assertEqual(dates['READING']['date'], '2026-10-12')
         self.assertEqual(dates['QUIZ']['date'], '2026-12-07')
+        self.assertEqual(len(windows), 10)
+        self.assertEqual(windows[('MOD-1', 'W2')]['start'], '2026-10-19')
+        self.assertEqual(windows[('MOD-1', 'W2')]['end'], '2026-10-25')
 
     def test_authored_weeks_beyond_the_stored_session_count_keep_their_dates(self):
         weeks = [(f'W{i}', f'Week {i + 1}') for i in range(32)]

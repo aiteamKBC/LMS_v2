@@ -749,32 +749,6 @@ export function CohortFormDrawer({
           <div className="mt-2 space-y-1.5 text-[12px] text-foreground-700">
             <p><span className="font-bold">Practical:</span> {formatDateLabel(startDate)} – {formatDateLabel(practicalEndDate)}</p>
             <p><span className="font-bold">Apprenticeship:</span> {formatDateLabel(startDate)} – {formatDateLabel(apprenticeshipEndDate)}</p>
-            {weekCapacity.totalWeeks > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-bold">Weeks:</span>
-                <span className="inline-flex items-center gap-1 rounded-full border border-primary-200 bg-primary-100 px-2 py-0.5 text-[11px] font-bold text-primary-800">
-                  {weekCapacity.totalWeeks} min
-                </span>
-                {weekCapacity.holidayWeeks > 0 && (
-                  <>
-                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
-                      +{weekCapacity.holidayDays} {weekCapacity.holidayDays === 1 ? 'day' : 'days'} holiday (~{weekCapacity.holidayWeeks} {weekCapacity.holidayWeeks === 1 ? 'week' : 'weeks'})
-                    </span>
-                    <span className="inline-flex items-center gap-1 rounded-full border border-foreground-200 bg-white px-2 py-0.5 text-[11px] font-bold text-foreground-800">
-                      ~{weekCapacity.maxWeeks} max
-                    </span>
-                  </>
-                )}
-                {!weekCapacity.holidayWeeks && (
-                  <span className="text-[11px] text-foreground-500">no holidays in this period</span>
-                )}
-              </div>
-            )}
-            {holidayIds.length > 0 && (
-              <p className="text-[11px] text-foreground-500">
-                These holidays are saved for module scheduling. If a module session clashes with one, that module plan is extended; these cohort contract dates stay fixed.
-              </p>
-            )}
             {(preview?.warnings || []).map(warning => (
               <p key={warning} className="text-[11px] font-semibold text-amber-700">{warning}</p>
             ))}
