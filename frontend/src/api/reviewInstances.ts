@@ -42,6 +42,12 @@ export interface ReviewFieldDefinition {
   noFields?: ReviewFieldDefinition[];
 }
 
+export interface ReviewSummaryAddendum {
+  text: string;
+  savedAt: string;
+  savedBy: string;
+}
+
 export interface ReviewSectionDefinition {
   historicalPresentation?: boolean;
   preserveRawText?: boolean;
@@ -235,10 +241,12 @@ export interface ReviewInstanceFormDefinition {
   progressReviewCompletion?: {
     enabled: boolean;
     summaryFieldId: string;
-    stage: 'preparing' | 'awaiting-summary' | 'awaiting-signatures' | 'completed';
+    stage: 'preparing' | 'awaiting-signatures' | 'completed';
     summarySavedAt?: string | null;
     summarySavedBy?: string | null;
     signatureNotice: string;
+    canAddSummary?: boolean;
+    addendum?: ReviewSummaryAddendum | null;
   } | null;
   /** Approved template rendered for admin view-as without an LMS overlay. */
   previewOnly?: boolean;
@@ -475,6 +483,21 @@ export async function openReviewInstanceForEvent(eventKey: string) {
 export async function fetchReviewInstanceForm(instanceId: string, signal?: AbortSignal) {
   const response = await coachFetch(instanceUrl(instanceId), { signal });
   return readJsonResponse<ReviewInstanceFormDefinition>(response);
+}
+
+export interface AutomaticReviewSession {
+  state: 'waiting' | 'checked' | 'failed';
+  poll: boolean;
+  evidenceVersion?: string | null;
+  resources?: Omit<NonNullable<CoachMeetingArtifactsResponse['intelligence']>, 'summaryStatus'> | null;
+  draft?: { text: string; generatedAt: string; truncated: boolean };
+  generationFailed?: boolean;
+}
+
+export async function fetchAutomaticReviewSession(instanceId: string, signal: AbortSignal) {
+  return readJsonResponse<{ session: AutomaticReviewSession | null }>(
+    await coachFetch(`${instanceUrl(instanceId)}/automatic-session`, { signal, cache: 'no-store' }),
+  );
 }
 
 export async function initializeMigratedReview(instanceId: string) {

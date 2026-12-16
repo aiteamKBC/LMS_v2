@@ -14,7 +14,7 @@ from .migrated_summary_attempts import claim, release
 from .migrated_summary_upload import _generate_upload, _identity, _can_generate, _binding_error
 from .migrated_template_sync import snapshot_fingerprint
 from .meeting_summary_context import build_review_context, request_answers
-from .progress_review_completion import pending_summary, assert_signed_content
+from .progress_review_completion import can_add_summary, assert_signed_content
 from .review_quality_transcripts import linked_transcript, verify_suggestion
 
 
@@ -31,7 +31,7 @@ def migrated_review_teams_summary(request, review_id):
     overlay = _owned_migrated_overlay(owner, definition) if definition else None
     if not overlay:
         return JsonResponse({'detail': 'Progress Review not found.'}, status=404)
-    if (not _can_generate(overlay) or (definition.get('readOnly') and not pending_summary(overlay))
+    if (not _can_generate(overlay) or (definition.get('readOnly') and not can_add_summary(overlay))
             or definition.get('previewOnly') or (definition.get('templateSync') or {}).get('status') == 'conflict'
             or definition.get('template', {}).get('reviewTypeCode') != 'aptem_progress_review'):
         return JsonResponse({'detail': 'Meeting Summary is read-only at this review stage.'}, status=409)
@@ -46,7 +46,7 @@ def migrated_review_teams_summary(request, review_id):
             raise ValueError('Invalid summary generation options.')
         check_answer_version(overlay, payload)
         check_revision(overlay, payload)
-        if pending_summary(overlay):
+        if can_add_summary(overlay):
             assert_signed_content(overlay)
         context = MeetingSummaryContext(event_type='progress-review', learner_name=definition.get('learnerName', ''),
             owner_name=getattr(account, 'display_name', ''),
@@ -64,7 +64,7 @@ def migrated_review_teams_summary(request, review_id):
         def revalidate(locked):
             check_answer_version(locked, payload)
             check_revision(locked, payload)
-            if pending_summary(locked):
+            if can_add_summary(locked):
                 assert_signed_content(locked)
             if not verify_suggestion(locked, provenance):
                 raise ValueError('The meeting association or transcript changed during generation. Retry; your saved answer is unchanged.')

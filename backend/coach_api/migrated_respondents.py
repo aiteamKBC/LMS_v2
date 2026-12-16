@@ -1,6 +1,7 @@
 """Answer permissions for Aptem continuation snapshots, never source records."""
 from .migrated_reviews import EDITABLE_STATUSES, _visible_fields, all_fields, validate_answers
 from .migrated_template_sync import active_answers
+from .progress_review_completion import summary_field
 
 
 def writable_keys(overlay, role):
@@ -10,8 +11,10 @@ def writable_keys(overlay, role):
     family = (snapshot.get("templateSource") or {}).get("family") or getattr(getattr(overlay, "migrated_template", None), "review_family", None)
     if role == "employer" and family not in {"PR", "PR_SKILLS_RADAR"}:
         return set()
+    coach_summary = (summary_field(overlay) or {}).get('key')
     return {field["key"] for field in all_fields(snapshot)
-            if field.get("aptemType") != 11 and role in (field.get("respondentRoles") or [])}
+            if field["key"] != coach_summary and field.get("aptemType") != 11
+            and role in (field.get("respondentRoles") or [])}
 
 
 def merge_party_answers(overlay, incoming, role):

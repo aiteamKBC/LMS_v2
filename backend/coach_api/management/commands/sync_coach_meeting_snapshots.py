@@ -9,7 +9,7 @@ from coach_api.models import CoachCalendarEvent
 from coach_api.background_meeting_sync import imported_context
 from coach_api.migrated_session_scope import (meeting_artifacts, meeting_reports,
                                               snapshot_version, validate_attendance_response)
-from coach_api.migrated_intelligence_views import _graph_target_failure
+from coach_api.migrated_intelligence_views import _graph_target_failure, stamp_review_resources
 from coach_api.bound_actual_session import BoundSessionConflict, bound_session
 from coach_api.views import (
     apply_teams_attendance_status_transition,
@@ -254,11 +254,7 @@ class Command(BaseCommand):
                     trusted_fetch=True)
                 reports, report_error = meeting_reports(snapshot,
                     meeting_id=meeting_id, graph_event_id=record.graph_event_id)
-                snapshot['artifacts'] = [{**row, 'metadata': {**(row.get('metadata') or {}),
-                    '_lms_graph_event_id': record.graph_event_id,
-                    '_lms_verified_online_meeting_id': meeting_id}} for row in artifacts]
-                snapshot['attendanceReports'] = [{**row, '_lms_graph_event_id': record.graph_event_id,
-                    '_lms_verified_online_meeting_id': meeting_id} for row in reports]
+                stamp_review_resources(record, snapshot, meeting_id, artifacts, reports)
                 snapshot['partial'] = bool(snapshot.get('partial') or media_error or report_error)
                 if media_error or report_error:
                     snapshot.setdefault('errors', []).append(

@@ -17638,6 +17638,38 @@ def coach_review_instance_for_event(request):
 
 
 @coach_access_required
+@require_GET
+def coach_automatic_review_session(request, instance_id):
+    """Return the coach's saved Teams draft and evidence status for this review."""
+    from .migrated_completion_views import _coach_review
+    from .automatic_review_sessions import eligible_bookings, session_for_coach
+    from .bound_actual_session import BoundSessionConflict
+    from .review_sources import booking_for_overlay, ReviewIdentityConflict
+
+    try:
+        if instance_id.startswith('imported-review:'):
+            owner, definition = _coach_review(request, instance_id, pdf_only=True)
+            overlay = _owned_migrated_overlay(owner, definition) if definition else None
+            if not overlay:
+                return JsonResponse({'detail': 'Review not found.'}, status=404)
+            record = booking_for_overlay(overlay)
+        else:
+            instance, error = _authorized_review_instance(request, instance_id)
+            if error is not None:
+                return error
+            record = _review_instance_calendar_record(instance)
+        if record:
+            record = eligible_bookings().filter(
+                pk=record.pk, owner_email__iexact=authenticated_coach_email(request)).first()
+        session = session_for_coach(record, instance_id) if record else None
+    except (ReviewIdentityConflict, BoundSessionConflict):
+        return JsonResponse({'detail': 'This review booking could not be verified.'}, status=409)
+    response = JsonResponse({'session': session})
+    response['Cache-Control'] = 'private, no-store'
+    return response
+
+
+@coach_access_required
 def coach_review_instance_detail(request, instance_id):
     if request.method != "GET":
         return JsonResponse({"detail": "Method not allowed."}, status=405)

@@ -122,8 +122,8 @@ export function presentReview(session: LearnerCalendarEvent, attendance: Meeting
       const pending = Object.values(definition.signatures).some(item => item.required && !item.signed);
       if (pending) return result('Waiting for other signatures', definition.signatures.participant?.signed
         ? 'Your signature is saved. No further signature is needed from you.' : 'Other participants still need to sign. No signature is needed from you.', 'view', true);
-      if (migratedSigning && definition.progressReviewCompletion?.stage === 'awaiting-summary') {
-        return result('Awaiting Meeting Summary', 'All required signatures are saved. Your coach will finish the Meeting Summary.', 'view', true);
+      if (migratedSigning && definition.progressReviewCompletion?.enabled) {
+        return result('Awaiting completion', 'All required signatures are saved.', 'view', true);
       }
     }
     if (status === 'awaiting-signature' && !definition) return result('Check review signatures', 'Open the review to see which signatures are still needed.', 'view', true, true);
