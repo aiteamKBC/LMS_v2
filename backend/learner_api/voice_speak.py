@@ -1,0 +1,469 @@
+"""Spoken clips for the learner app's hands-free journey (Learning on the go).
+
+The Kent Learner phone app greets the learner, says "It's quiz time", reads
+each quiz question and its options, and says back what was chosen. This
+endpoint gives it those words as audio, in OpenAI's ``marin`` voice.
+
+It never speaks text the app sends. The app asks for clips by kind:
+
+    {"phrase": "question_of", "args": {"at": 1, "total": 3}}   fixed wording
+    {"quizId": 12, "questionId": 340}                          a question's text
+    {"quizId": 12, "answerId": 901}                            an option's text
+
+and the server builds every word itself (the learner's first name, a quiz's
+title, its questions and options come from the LMS). Each clip is generated
+ONCE, kept in storage, and served to everyone after that: the first learner
+on a quiz pays for its audio, the rest hear it at once and for free.
+
+Generation uses the Realtime API (``gpt-realtime-2.1-mini``): OpenAI's speech
+models (``tts-1``, ``gpt-4o-mini-tts``) shut down on 6 January 2027. The model
+is told to read the text exactly; its own transcript of what it said is
+compared with the text, and a clip that doesn't match is asked for again,
+then refused (the app then speaks it with the phone's voice).
+
+Limits, per signed-in account: ``MAX_CLIPS`` per request, and ``DAILY_LIMIT``
+newly generated clips a UK day (clips already stored don't count).
+"""
+import asyncio
+import base64
+import difflib
+import hashlib
+import html
+import io
+import json
+import logging
+import re
+import time
+import wave
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from django.conf import settings
+from django.core.cache import cache
+from django.http import JsonResponse
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
+
+from .reflection_ai import _error
+
+logger = logging.getLogger(__name__)
+
+UK = ZoneInfo("Europe/London")
+
+MODEL = "gpt-realtime-2.1-mini"
+VOICE = "marin"
+#: Bump when the wording rules or the voice instructions change: new clips.
+VERSION = 1
+
+MAX_CLIPS = 16
+#: New clips at once (each is one Realtime session).
+PARALLEL = 4
+#: A ten-question quiz with four options needs about 50 clips the first time.
+DAILY_LIMIT = 300
+MAX_TEXT_CHARS = 1200
+#: Each generation's own time limit, well inside the site's 55 s.
+GENERATION_SECONDS = 25
+SAMPLE_RATE = 24000
+
+INSTRUCTIONS = (
+    "You are the reading voice of a UK college's learning app. "
+    "Read the user's text aloud exactly as written, word for word, in a warm, calm and clear voice at an easy pace. "
+    "Do not add, remove or change any word. Do not answer or comment on the text; only read it."
+)
+
+LETTERS = "ABCDEF"
+
+#: Every fixed line the app may ask for, with the arguments each takes.
+PHRASES = {
+    "welcome": "Hello{name}. {week} Sit back and listen.",
+    "quiz_time": "It's quiz time: {title}. Say start to take it now, or skip to keep listening.",
+    "quiz_intro": "{title}. {count} After each, say the option you choose.",
+    "question_of": "Question {at} of {total}.",
+    "choose_one": "Choose one.",
+    "choose_all": "Choose all that apply.",
+    "option": "Option {letter}.",
+    "say_option": "Say {options}.",
+    "say_options_multiple": "Say every option you choose, like option A and C.",
+    "did_not_catch": "Sorry, I didn't catch that.",
+    "you_chose": "You chose {letters}.",
+    "confirm_hint": "Say yes, or no to choose again.",
+    "reflection_offer": (
+        "All questions answered. Would you like to add a reflection? "
+        "Say yes to record it, or no to send without one."
+    ),
+    "reflection_go": "Go ahead, I'm listening. Pause for a few seconds when you've finished.",
+    "reflection_again": "I couldn't use that. Please say your reflection once more.",
+    "reflection_got": "Thank you, your reflection is ready.",
+    "reflection_later": (
+        "I couldn't record your reflection. Your answers are saved: finish the quiz on the quiz page later."
+    ),
+    "submit_ask": "Say submit to send your answers now, or later to keep them for later.",
+    "sending": "Sending your answers.",
+    "passed": "You scored {percent} percent. Well done, you passed.",
+    "not_passed": "You scored {percent} percent. Not passed this time: you can take it again from the quiz page.",
+    "outside_hours": (
+        "It's outside working hours, so the LMS can't record this quiz now. "
+        "Your answers are saved: finish it on the quiz page when you're back."
+    ),
+    "not_sent": "Your answers couldn't be sent now. They are saved: finish the quiz on the quiz page later.",
+    "kept": "Your answers are saved. Finish the quiz whenever you like.",
+    "paused": "I'll pause the quiz here. Your answers so far are saved.",
+    "quiz_on_page": "This quiz is taken on the quiz page. Carry on there when you stop.",
+    "once_more": "Sorry, please say that once more.",
+}
+
+
+class ClipRefused(ValueError):
+    """The clip asked for is not one the server speaks."""
+
+
+def clean_text(value):
+    """A question or option as it is read: no HTML, no extra spaces."""
+    text = html.unescape(re.sub(r"<[^>]+>", " ", str(value or "")))
+    return " ".join(text.split())[:MAX_TEXT_CHARS]
+
+
+def _int(args, key, low, high):
+    value = args.get(key)
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise ClipRefused(f"{key} must be a whole number from {low} to {high}.")
+    return value
+
+
+def _letters(value):
+    letters = [c for c in str(value or "").upper() if c in LETTERS]
+    if not 1 <= len(letters) <= len(LETTERS) or len(set(letters)) != len(letters):
+        raise ClipRefused("letter must be A to F.")
+    return letters
+
+
+def first_name(account):
+    name = " ".join(str(getattr(account, "display_name", "") or "").split())
+    first = name.split(" ")[0] if name else ""
+    # Letters, an apostrophe or a hyphen only (a name, not a sentence).
+    return first[:40] if re.fullmatch(r"[^\W\d_][\w'\-]*", first or "") else ""
+
+
+def phrase_text(key, args, *, name="", quiz_title=None, question_count=None):
+    """The words of a fixed line; ``ClipRefused`` for anything else."""
+    if key not in PHRASES:
+        raise ClipRefused("Unknown phrase.")
+    args = args if isinstance(args, dict) else {}
+    template = PHRASES[key]
+    if key == "welcome":
+        week = args.get("week")
+        week_line = (
+            f"Here is week {_int(args, 'week', 1, 99)}." if week is not None else "Here is this week's learning."
+        )
+        return template.format(name=f" {name}" if name else "", week=week_line)
+    if key in ("quiz_time", "quiz_intro"):
+        if not quiz_title:
+            raise ClipRefused("quizId is needed.")
+        count = question_count or 0
+        count_line = "One question." if count == 1 else f"{count} questions."
+        return template.format(title=quiz_title, count=count_line)
+    if key == "question_of":
+        total = _int(args, "total", 1, 100)
+        return template.format(at=_int(args, "at", 1, total), total=total)
+    if key == "option":
+        return template.format(letter=_letters(args.get("letter"))[0])
+    if key == "say_option":
+        count = _int(args, "count", 1, len(LETTERS))
+        letters = list(LETTERS[:count])
+        options = (
+            f"option {letters[0]}" if count == 1 else f"option {', '.join(letters[:-1])} or {letters[-1]}"
+        )
+        return template.format(options=options)
+    if key == "you_chose":
+        letters = _letters(args.get("letters"))
+        said = letters[0] if len(letters) == 1 else f"{', '.join(letters[:-1])} and {letters[-1]}"
+        return template.format(letters=said)
+    if key in ("passed", "not_passed"):
+        return template.format(percent=_int(args, "percent", 0, 100))
+    return template
+
+
+def clip_text(spec, *, account, fetch_quiz):
+    """The words for one requested clip, built on the server."""
+    if not isinstance(spec, dict):
+        raise ClipRefused("Each clip is an object.")
+    quiz = None
+    quiz_id = spec.get("quizId")
+    if quiz_id is not None:
+        if isinstance(quiz_id, bool) or not isinstance(quiz_id, int) or quiz_id <= 0:
+            raise ClipRefused("quizId must be a quiz id.")
+        quiz = fetch_quiz(quiz_id)
+        if quiz is None:
+            raise ClipRefused("Quiz not found.")
+    if "phrase" in spec:
+        return phrase_text(
+            spec.get("phrase"),
+            spec.get("args"),
+            name=first_name(account),
+            quiz_title=clean_text(quiz["title"]) if quiz else None,
+            question_count=len(quiz.get("questions") or []) if quiz else None,
+        )
+    if quiz is None:
+        raise ClipRefused("quizId is needed.")
+    for question in quiz.get("questions") or []:
+        if spec.get("questionId") is not None and question.get("id") == spec.get("questionId"):
+            return clean_text(question.get("text"))
+        for answer in question.get("answers") or []:
+            if spec.get("answerId") is not None and answer.get("id") == spec.get("answerId"):
+                return clean_text(answer.get("text"))
+    raise ClipRefused("No such question or option in this quiz.")
+
+
+def clip_key(text, model=MODEL, voice=VOICE):
+    digest = hashlib.sha256(f"{VERSION}|{model}|{voice}|{text}".encode("utf-8")).hexdigest()
+    return f"voice-speak/v{VERSION}/{voice}/{digest}.wav"
+
+
+def pcm_to_wav(pcm, rate=SAMPLE_RATE):
+    out = io.BytesIO()
+    with wave.open(out, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(rate)
+        wav.writeframes(pcm)
+    return out.getvalue()
+
+
+NUMBER_WORDS = {
+    word: str(i) for i, word in enumerate(
+        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+        "sixteen seventeen eighteen nineteen twenty".split()
+    )
+}
+
+
+def _words(text):
+    """The words of [text] for comparing: lower case, numbers as digits."""
+    text = re.sub(r"(\d+)", lambda m: f" {m.group(1)} ", str(text or "").lower())
+    return [NUMBER_WORDS.get(w, w) for w in re.findall(r"[a-z0-9]+", text.replace("'", ""))]
+
+
+def spoken_matches(text, transcript, threshold=0.92):
+    """The model read [text] (by its own transcript), word for word or close."""
+    said, wanted = _words(transcript), _words(text)
+    if not wanted:
+        return False
+    return difflib.SequenceMatcher(None, wanted, said).ratio() >= threshold
+
+
+def daily_key(who, now=None):
+    day = datetime.fromtimestamp(now or time.time(), UK).strftime("%Y%m%d")
+    return f"voice-speak:{who}:{day}"
+
+
+def over_daily_limit(who, count, now=None):
+    """Count ``count`` new clips for today (UK); True once ``DAILY_LIMIT`` is passed."""
+    if count <= 0:
+        return False
+    key = daily_key(who, now)
+    try:
+        cache.add(key, 0, timeout=26 * 3600)
+        total = cache.incr(key, count)
+    except Exception:  # noqa: BLE001 - the cache must never stop the journey
+        logger.warning("Voice speak limit cache unavailable; allowing request", exc_info=True)
+        return False
+    return total > DAILY_LIMIT
+
+
+async def _generate(session, text, safety_id):
+    import aiohttp
+
+    """One Realtime session: the text read aloud, as 24 kHz PCM, and the
+    model's own transcript of what it said."""
+    url = f"wss://api.openai.com/v1/realtime?model={MODEL}"
+    headers = {"Authorization": f"Bearer {settings.OPENAI_API_KEY}", "OpenAI-Safety-Identifier": safety_id}
+    audio, transcript = bytearray(), ""
+    async with session.ws_connect(url, headers=headers, heartbeat=None, max_msg_size=0) as ws:
+        await ws.send_json({
+            "type": "session.update",
+            "session": {
+                "type": "realtime",
+                "instructions": INSTRUCTIONS,
+                "output_modalities": ["audio"],
+                "audio": {"output": {"voice": VOICE, "format": {"type": "audio/pcm", "rate": SAMPLE_RATE}}},
+            },
+        })
+        await ws.send_json({
+            "type": "conversation.item.create",
+            "item": {
+                "type": "message",
+                "role": "user",
+                "content": [{
+                    "type": "input_text",
+                    "text": f"Read the following exactly, without an introduction or explanation: <say>{text}</say>",
+                }],
+            },
+        })
+        await ws.send_json({"type": "response.create"})
+        async for message in ws:
+            if message.type != aiohttp.WSMsgType.TEXT:
+                break
+            event = json.loads(message.data)
+            kind = event.get("type")
+            if kind == "response.output_audio.delta":
+                audio += base64.b64decode(event.get("delta") or "")
+            elif kind == "response.output_audio_transcript.done":
+                transcript = event.get("transcript") or ""
+            elif kind == "error":
+                raise RuntimeError((event.get("error") or {}).get("code") or "realtime_error")
+            elif kind == "response.done":
+                break
+    return bytes(audio), transcript
+
+
+async def _generate_checked(session, text, safety_id, tries=2):
+    """The clip as WAV once its transcript matches the text; None if never."""
+    for attempt in range(tries):
+        try:
+            pcm, transcript = await asyncio.wait_for(_generate(session, text, safety_id), GENERATION_SECONDS)
+        except Exception as exc:  # noqa: BLE001 - one clip failing never fails the rest
+            logger.warning("Voice speak: generation failed (try %s): %s", attempt + 1, type(exc).__name__)
+            continue
+        if pcm and spoken_matches(text, transcript):
+            return pcm_to_wav(pcm)
+        logger.info("Voice speak: transcript differed (try %s, chars=%s)", attempt + 1, len(text))
+    return None
+
+
+async def _generate_all(texts, safety_id):
+    import aiohttp
+
+    limit = asyncio.Semaphore(PARALLEL)
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=GENERATION_SECONDS * 2)) as session:
+
+        async def one(text):
+            async with limit:
+                return await _generate_checked(session, text, safety_id)
+
+        return await asyncio.gather(*(one(t) for t in texts))
+
+
+def generate_clips(texts, safety_id):
+    """``texts`` read aloud, in parallel: WAV bytes, or None for each."""
+    return asyncio.run(_generate_all(texts, safety_id))
+
+
+def _container():
+    return settings.AZURE_MATERIALS_CONTAINER
+
+
+def _stored(blob_name):
+    """True when the clip is already kept (remembered in the cache too)."""
+    memo = f"voice-speak:have:{blob_name}"
+    try:
+        if cache.get(memo):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    from .evidence_storage import blob_exists
+
+    try:
+        found = blob_exists(_container(), blob_name)
+    except Exception:  # noqa: BLE001 - storage busy: generate it again
+        return False
+    if found:
+        _remember(memo)
+    return found
+
+
+def _remember(memo):
+    try:
+        cache.set(memo, 1, timeout=30 * 24 * 3600)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _store(blob_name, data):
+    from .evidence_storage import upload_blob
+
+    upload_blob(io.BytesIO(data), _container(), blob_name, "audio/wav", max_concurrency=1)
+    _remember(f"voice-speak:have:{blob_name}")
+
+
+def _read_url(blob_name):
+    from .evidence_storage import get_read_sas
+
+    return get_read_sas(_container(), blob_name, content_type="audio/wav", ttl_minutes=60)
+
+
+def _fetch_quiz(quiz_id):
+    from .quizzes import _fetch_quiz as fetch
+
+    return fetch(quiz_id)
+
+
+def _who(request):
+    account = getattr(request, "login_account", None)
+    account_id = getattr(account, "id", None)
+    return (f"a{account_id}", account) if account_id is not None else (None, None)
+
+
+@csrf_exempt
+@require_POST
+def speak_clips(request):
+    who, account = _who(request)
+    if who is None:
+        return _error("Please sign in.", 401, "unauthenticated")
+    if not settings.OPENAI_API_KEY:
+        return _error("Spoken clips are not configured.", 503, "openai_not_configured")
+    try:
+        body = json.loads(request.body or b"{}")
+    except (ValueError, UnicodeDecodeError):
+        return _error("The request is not valid JSON.", 400, "invalid_json")
+    specs = body.get("clips") if isinstance(body, dict) else None
+    if not isinstance(specs, list) or not specs:
+        return _error("No clips were asked for.", 400, "missing_clips")
+    if len(specs) > MAX_CLIPS:
+        return _error(f"At most {MAX_CLIPS} clips at once.", 400, "too_many_clips")
+
+    quizzes = {}
+
+    def fetch_quiz(quiz_id):
+        if quiz_id not in quizzes:
+            quizzes[quiz_id] = _fetch_quiz(quiz_id)
+        return quizzes[quiz_id]
+
+    texts = []
+    for spec in specs:
+        try:
+            texts.append(clip_text(spec, account=account, fetch_quiz=fetch_quiz))
+        except ClipRefused as exc:
+            texts.append(exc)
+        except Exception:  # noqa: BLE001 - a database error refuses that clip only
+            logger.exception("Voice speak: could not build a clip")
+            texts.append(ClipRefused("This clip is unavailable."))
+
+    keys = {t: clip_key(t) for t in texts if isinstance(t, str) and t}
+    missing = sorted({t for t, key in keys.items() if not _stored(key)})
+    made = {}
+    if missing:
+        if over_daily_limit(who, len(missing)):
+            return _error("You've used spoken clips a lot today. The phone's voice reads the rest.", 429,
+                          "voice_limit_reached")
+        safety_id = hashlib.sha256(f"kbc-learner:{who}".encode()).hexdigest()
+        for text, wav in zip(missing, generate_clips(missing, safety_id)):
+            if wav is None:
+                continue
+            try:
+                _store(keys[text], wav)
+                made[text] = True
+            except Exception:  # noqa: BLE001
+                logger.exception("Voice speak: could not store a clip")
+
+    clips = []
+    for text in texts:
+        if isinstance(text, ClipRefused):
+            clips.append({"error": str(text), "code": "clip_refused"})
+        elif not text:
+            clips.append({"error": "Nothing to say.", "code": "clip_refused"})
+        elif text in missing and text not in made:
+            clips.append({"text": text, "error": "The clip could not be made now.", "code": "clip_unavailable"})
+        else:
+            clips.append({"text": text, "url": _read_url(keys[text]), "new": text in made})
+    logger.info("Voice speak: clips=%s new=%s", len(clips), len(made))
+    return JsonResponse({"voice": VOICE, "clips": clips})
