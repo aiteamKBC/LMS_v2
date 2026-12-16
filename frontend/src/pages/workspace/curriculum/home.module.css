@@ -4,7 +4,7 @@
 .heroArtwork img { width: 200px; max-width: 100%; height: auto; }
 .hero > :not(.heroArtwork) { position: relative; z-index: 1; }
 .actions { grid-column: 2; grid-row: 1 / 3; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-.actions > * { min-height: 44px; }
+.hero .actions > :is(a, button) { box-sizing: border-box; height: auto; min-height: 44px; padding: 10px 16px; gap: 8px; border-radius: 12px; font-size: 12px; line-height: 20px; }
 .actions > a:first-child { grid-column: auto; grid-row: auto; }
 .watermark { position: fixed; right: 3%; top: 46%; pointer-events: none; color: #ae94c8; font-size: clamp(250px, 32vw, 520px); opacity: .07; }
 .stat { min-height: 145px; text-decoration: none; gap: 18px; }

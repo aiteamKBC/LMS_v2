@@ -1,6 +1,7 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import styles from './programmes.module.css';
 import { ProgrammeActionMenu } from './ProgrammeActionMenu';
+import { LearnerStatusScroll } from './LearnerStatusScroll';
 import { LearnerDirectoryProvider } from '../shared/entities/AssignedLearners';
 import { LearnerStatusCounts } from '../shared/entities/LearnerStatusCounts';
 import { type CSSProperties, type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -310,14 +311,9 @@ function ArrangeArrows({ id, name, position, total, columns, onMove }: {
   );
 }
 
-/**
- * How many cards the grid is fitting on a row right now. The grid is
- * `grid-cols-1 md:grid-cols-2 xl:grid-cols-3`, so the arrows have to read the
- * same breakpoints, or "up" would move a card somewhere other than the row above
- * the one the reader is looking at.
- */
+// Keep the arrangement controls aligned with the visible card grid.
 function useProgrammeGridColumns() {
-  const [columns, setColumns] = useState(3);
+  const [columns, setColumns] = useState(1);
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
     const wide = window.matchMedia('(min-width: 1280px)');
@@ -1213,7 +1209,7 @@ function CurriculumProgrammesContent() {
                 openProgramme(prog, tab, view);
               };
               return (
-              <div key={prog.id} className="relative h-full">
+              <div key={prog.id} className={`${styles.cardContainer} relative h-full`}>
               {/* While the grid is being arranged the card is a thing to move,
                   not a thing to open, so the arrows sit over it and its own
                   buttons are taken out of the way behind them. */}
@@ -1247,36 +1243,43 @@ function CurriculumProgrammesContent() {
                 title={`Open ${prog.name} — its cohorts, groups, modules, sessions and KSB coverage`}
               >
                 <div className="programme-card-accent absolute inset-x-0 top-0 h-1" />
-                <div className="mb-2.5 flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2.5">
+                <div className={styles.programmeOverview}>
+                <div className={`${styles.cardHeader} mb-2.5 flex items-start justify-between gap-2`}>
+                  <div className="flex min-w-0 items-start gap-2.5">
                     <span className="programme-card-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white shadow-sm" style={{ backgroundColor: cardColor }}>
                       <AppIcon className="ri-book-2-line text-base"></AppIcon>
                     </span>
-                    <div className="min-w-0">
+                    <div className="flex min-w-0 flex-col items-start">
                       <p className={styles.programmeName}>{prog.name}</p>
                       <p className="text-[11px] text-foreground-400">{formatProgrammeLevel(prog.level)}</p>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                        <span className="programme-type-badge inline-flex items-center gap-1 rounded-full bg-primary-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-primary-700 ring-1 ring-primary-100">
-                          <AppIcon className="ri-calendar-event-line text-[10px]"></AppIcon>
-                          Programme
-                        </span>
+                      {(isDraftProgramme || !hasAppliedKsbSource || ksbSourceIsEmpty) && <div className="mt-1 flex flex-wrap items-center gap-1.5">
                         {isDraftProgramme && (
                           <span className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[9px] font-black uppercase tracking-wide text-amber-700 ring-1 ring-amber-200">
                             Draft
                           </span>
                         )}
-                        {/* Up beside the name, because a grid of cards is read
-                            by its headings: the panel below says the same thing
-                            in full, but only once the eye has stopped here. */}
                         {(!hasAppliedKsbSource || ksbSourceIsEmpty) && (
                           <span className="programme-warning-badge inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[9px] font-black uppercase tracking-wide text-amber-800 ring-1 ring-amber-300">
                             <AppIcon className="ri-error-warning-line text-[10px]"></AppIcon>
                             {ksbSourceIsEmpty ? 'Needs KSB codes' : 'Needs KSB source'}
                           </span>
                         )}
-                      </div>
+                      </div>}
                     </div>
                   </div>
+                  <div className={styles.cardHeaderActions}>
+                    <button
+                      type="button"
+                      className={styles.ksbCounts}
+                      onClick={event => {
+                        event.stopPropagation();
+                        if (ksbSourceIsEmpty) setApplyProgramme(prog);
+                        else openAppliedKsbSourceReview(prog, appliedSource);
+                      }}
+                      aria-label={!hasAppliedKsbSource ? `Set the KSB source for ${prog.name}` : ksbSourceIsEmpty ? `Choose a real KSB source for ${prog.name}` : `View KSBs for ${appliedSource.title}`}
+                    >
+                      {!hasAppliedKsbSource ? 'Set KSB source' : ksbSourceIsEmpty ? 'Replace empty KSB source' : appliedSource.detail === 'Assigned' ? 'View KSBs' : appliedSource.detail}
+                    </button>
                   {/* The card is clickable; say so rather than leaving it to be
                       discovered. Dimmed at rest so a grid of six is not six
                       arrows competing with the programme names. */}
@@ -1286,96 +1289,42 @@ function CurriculumProgrammesContent() {
                   >
                     <AppIcon className="ri-arrow-right-line text-sm"></AppIcon>
                   </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={e => {
-                    e.stopPropagation();
-                    // An empty source has no KSBs to review. It is a placeholder
-                    // to move off rather than a profile to fill in, so the panel
-                    // offers the choice of a real source instead.
-                    if (ksbSourceIsEmpty) setApplyProgramme(prog);
-                    else openAppliedKsbSourceReview(prog, appliedSource);
-                  }}
-                  className={`programme-source-button mb-2.5 w-full rounded-xl border px-2 py-1.5 text-left transition-smooth focus:outline-none focus:ring-2 focus:ring-primary-200 ${hasAppliedKsbSource && !ksbSourceIsEmpty ? 'programme-source-applied' : 'programme-source-missing'}`}
-                  aria-label={!hasAppliedKsbSource
-                    ? `Set the KSB source for ${prog.name}`
-                    : ksbSourceIsEmpty
-                      ? `Choose a real KSB source for ${prog.name}`
-                      : `View KSBs for ${appliedSource.title}`}
-                >
-                  <div className="flex items-start gap-2">
-                    <span className={`programme-source-icon mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${hasAppliedKsbSource && !ksbSourceIsEmpty ? 'programme-source-applied' : 'programme-source-missing'}`}>
-                      <AppIcon className={hasAppliedKsbSource && !ksbSourceIsEmpty ? 'ri-checkbox-circle-line' : 'ri-error-warning-fill'}></AppIcon>
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className={`programme-source-label text-[9px] font-black uppercase tracking-wide ${hasAppliedKsbSource && !ksbSourceIsEmpty ? 'text-primary-700' : 'text-amber-800'}`}>
-                        {!hasAppliedKsbSource ? 'KSB Source required' : ksbSourceIsEmpty ? 'Applied KSB Source · empty' : 'Applied KSB Source'}
-                      </p>
-                      <p className={`${styles.sourceTitle} mt-0.5 text-[12px] font-heading font-bold text-foreground-950`}>{appliedSource.title}</p>
-                      {/* Reported by what it costs, not by the word "none":
-                          "not applied" and "0 K / 0 S / 0 B" both read as a
-                          value left at its default rather than as work to do. */}
-                      <p className={`mt-0.5 text-[10px] font-semibold ${hasAppliedKsbSource && !ksbSourceIsEmpty ? 'text-foreground-500' : 'text-amber-800'}`}>
-                        {!hasAppliedKsbSource
-                          ? 'Modules cannot map KSBs and coverage cannot be measured until one is applied.'
-                          : ksbSourceIsEmpty
-                            ? 'A placeholder with no KSB codes in it. Apply the programme’s real profile or standard to make it mappable.'
-                            : appliedSource.detail || appliedSource.subtitle}
-                      </p>
-                    </div>
-                    <span className={`programme-source-cta mt-1 flex h-6 shrink-0 items-center justify-center rounded-lg ${hasAppliedKsbSource && !ksbSourceIsEmpty ? 'w-6 text-primary-600' : 'gap-1 bg-amber-500 px-2 text-[10px] font-bold text-white'}`}>
-                      {hasAppliedKsbSource && !ksbSourceIsEmpty ? (
-                        <AppIcon className="ri-arrow-right-s-line"></AppIcon>
-                      ) : (
-                        <>
-                          <AppIcon className="ri-add-line text-[12px]"></AppIcon>
-                          {ksbSourceIsEmpty ? 'Replace' : 'Set'}
-                        </>
-                      )}
-                    </span>
                   </div>
-                </button>
+                </div>
                 {appliedSource.standard && (
                   <div className={`${styles.standardDetails} mb-2.5 flex flex-wrap items-center gap-1.5`}>
                     {appliedSource.standard.minimumHours && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-cyan-200 bg-cyan-50 px-2 py-0.5 text-[10px] font-bold text-cyan-800" title="Minimum hours for funding compliance">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-cyan-200 bg-cyan-50 px-2 py-0.5 text-[10px] font-bold text-cyan-800" data-label="Minimum hours" title="Minimum hours for funding compliance">
                         <AppIcon className="ri-time-line text-[11px]"></AppIcon>
                         {appliedSource.standard.minimumHours} hrs min
                       </span>
                     )}
                     {appliedSource.standard.maxFunding && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800" title="Maximum government funding">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800" data-label="Maximum funding" title="Maximum government funding">
                         <AppIcon className="ri-price-tag-3-line text-[11px]"></AppIcon>
                         {appliedSource.standard.maxFunding} max funding
                       </span>
                     )}
-                    {appliedSource.standard.duration && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold text-foreground-600" title="Typical duration">
-                        <AppIcon className="ri-hourglass-line text-[11px]"></AppIcon>
-                        {appliedSource.standard.duration}
-                      </span>
-                    )}
                     {appliedSource.standard.route && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold text-foreground-600" title="Route">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold text-foreground-600" data-label="Route" title="Route">
                         <AppIcon className="ri-route-line text-[11px]"></AppIcon>
                         {appliedSource.standard.route}
                       </span>
                     )}
                     {appliedSource.standard.degree && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold text-foreground-600" title="Qualification type">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold text-foreground-600" data-label="Qualification" title="Qualification type">
                         <AppIcon className="ri-graduation-cap-line text-[11px]"></AppIcon>
                         {appliedSource.standard.degree}
                       </span>
                     )}
                     {appliedSource.standard.larsCode && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold text-foreground-600" title="LARS code">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold text-foreground-600" data-label="LARS code" title="LARS code">
                         <AppIcon className="ri-barcode-line text-[11px]"></AppIcon>
                         LARS {appliedSource.standard.larsCode}
                       </span>
                     )}
                     {appliedSource.standard.eqaProvider && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold text-foreground-600" title="External quality assurance provider">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold text-foreground-600" data-label="EQA provider" title="External quality assurance provider">
                         <AppIcon className="ri-shield-check-line text-[11px]"></AppIcon>
                         {appliedSource.standard.eqaProvider}
                       </span>
@@ -1387,22 +1336,39 @@ function CurriculumProgrammesContent() {
                             ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
                             : 'border-amber-200 bg-amber-50 text-amber-800'
                         }`}
-                        title="Approved for delivery"
+                        data-label="Approved for delivery" title="Approved for delivery"
                       >
                         <AppIcon className="ri-checkbox-circle-line text-[11px]"></AppIcon>
                         {appliedSource.standard.approvedForDelivery}
                       </span>
                     )}
+                    {appliedSource.standard.duration && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold text-foreground-600" data-label="Duration" title="Typical duration">
+                        <AppIcon className="ri-hourglass-line text-[11px]"></AppIcon>
+                        <span>{appliedSource.standard.duration}</span>
+                      </span>
+                    )}
                   </div>
                 )}
+                </div>
                 {/* Every figure here is a way in, not a read-out: each opens the
                     tab of the programme workspace that owns it. */}
                 <div className="programmes-metrics mb-3 grid grid-cols-2 gap-2.5 rounded-xl border border-primary-100/70 bg-primary-50/65 p-2.5 sm:grid-cols-5">
+                  <div className={styles.structure}>
+                    <p className={styles.sectionLabel}>Structure &amp; reference</p>
+                    <div className={styles.structureCounts}>
                   <Metric label="Cohorts" value={String(prog.cohorts)} onOpen={openTab('delivery')} hint={`Open the ${prog.cohorts} cohorts of ${prog.name}`} />
                   <Metric label="Groups" value={String(prog.groups || 0)} onOpen={openTab('delivery')} hint={`Open the groups of ${prog.name}`} />
                   <Metric label="Modules" value={String(prog.modules)} onOpen={openTab('design')} hint={`Open the ${prog.modules} modules of ${prog.name}`} />
                   <Metric label="Weeks" value={`${prog.weeks}`} onOpen={openTab('design')} hint={`Open the module plan of ${prog.name}`} />
-                  <div className="col-span-2 py-1 sm:col-span-5"><p className="mb-1 text-[9px] uppercase text-foreground-400">Learners</p><LearnerStatusCounts target={{ scope: 'programme', id: prog.sourceId || prog.id, name: prog.name }} refreshKey={prog} /></div>
+                    </div>
+                  </div>
+                  <div className={`${styles.learners} col-span-2 py-1 sm:col-span-5`}>
+                    <p className="mb-1 text-[9px] uppercase text-foreground-400">Learners</p>
+                    <LearnerStatusScroll label={`${prog.name}: scroll learner statuses`}>
+                      <LearnerStatusCounts target={{ scope: 'programme', id: prog.sourceId || prog.id, name: prog.name }} refreshKey={prog} iconOverrides={{ onboarding: 'ri-user-add-line' }} />
+                    </LearnerStatusScroll>
+                  </div>
                   <button
                     type="button"
                     onClick={openTab('coverage', 'mapping')}
@@ -1433,7 +1399,7 @@ function CurriculumProgrammesContent() {
                   </button>
                 </div>
                 {prog.description && <p className={styles.description}>{prog.description}</p>}
-                <div className="mt-auto border-t border-primary-100/70 pt-2.5">
+                <div className={`${styles.cardActions} mt-auto border-t border-primary-100/70 pt-2.5`}>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
