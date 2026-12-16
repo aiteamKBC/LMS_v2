@@ -20,6 +20,7 @@ import logging
 import os
 import signal
 import threading
+from time import monotonic
 
 from django.core.management.base import BaseCommand, CommandError
 
@@ -37,6 +38,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         from coach_api import recordings_jobs
+        from coach_api.outlook_review_links import register_lms_review_bookings
 
         if os.environ.get('COACH_RECORDINGS_AUTOMATIC', 'true').lower() in ('false', '0', 'off'):
             raise CommandError('COACH_RECORDINGS_AUTOMATIC is off in this process; the coach-jobs worker needs it on.')
@@ -50,8 +52,19 @@ class Command(BaseCommand):
         log.info('coach_jobs_started recording_threads=%d', len(recordings_jobs._threads))
         self.stdout.write('Coach jobs running: coaching recordings.')
 
+        next_review_scan = 0
         try:
-            while not stop.wait(options['check_seconds']):
+            while not stop.is_set():
+                if monotonic() >= next_review_scan:
+                    try:
+                        register_lms_review_bookings()
+                    except Exception:
+                        log.exception('Could not register scheduled Outlook review bookings')
+                        next_review_scan = monotonic() + 60
+                    else:
+                        next_review_scan = monotonic() + 3600
+                if stop.wait(options['check_seconds']):
+                    break
                 dead = [t.name for t in recordings_jobs._threads if not t.is_alive()]
                 if dead:
                     log.error('coach_jobs_thread_stopped threads=%s', ','.join(dead))

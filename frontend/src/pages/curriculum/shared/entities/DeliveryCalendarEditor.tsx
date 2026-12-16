@@ -115,6 +115,10 @@ export function DeliveryCalendarEditor(props: Props) {
     ? policy.excludedHolidayIds.filter(item => item !== id) : [...policy.excludedHolidayIds, id] });
   const selectedCountry = reference.countries.find(item => item.code === policy.country);
   const label = selectedCountry?.label || policy.country;
+  // Limit the cohort checklist only. Keep the full policy and calendar for scheduling and date edits.
+  const hasPeriod = Boolean(startDate && endDate && startDate <= endDate);
+  const visibleRows = module ? rows : rows.filter(row => hasPeriod && row.startDate
+    && row.startDate <= endDate && (row.endDate || row.startDate) >= startDate);
 
   return <section aria-label="Delivery calendar" className="space-y-3 rounded-xl border border-background-200 bg-background-50 p-4">
     <div className="flex items-center justify-between gap-3">
@@ -177,14 +181,17 @@ export function DeliveryCalendarEditor(props: Props) {
       <button type="button" aria-label={`Remove ${row.label}`} onClick={() => update({ manualHolidays: policy.manualHolidays.filter(item => item.id !== row.id) })}>Remove</button></p>)}
     {!canonical && !inherited && value !== null && <>
       <fieldset className="max-h-48 space-y-2 overflow-y-auto">
-        <legend className="text-xs font-semibold">Public holidays</legend>
-        <p className="text-xs text-foreground-500">Selected dates are days off. Untick a date if teaching should go ahead.</p>
-        {rows.map(row => <label key={String(row.id)} className="flex items-start gap-2 text-xs">
-          <input type="checkbox" checked={!policy.excludedHolidayIds.includes(String(row.id)) && (policy.observePublicHolidays || row.source === 'authored')}
-            disabled={!policy.observePublicHolidays && row.source !== 'authored'} onChange={() => toggleHoliday(String(row.id))} />
-          <span>{row.startDate}{row.endDate !== row.startDate ? ` – ${row.endDate}` : ''}: {row.label} ({row.source === 'authored' ? 'Extra holiday' : 'Public holiday'})</span>
-          {row.source === 'authored' && policy.manualHolidays.some(item => item.id === row.id) && <button type="button" className="ml-auto text-red-700"
-            aria-label={`Remove ${row.label}`} onClick={() => update({ manualHolidays: policy.manualHolidays.filter(item => item.id !== row.id) })}>Remove</button>}
+        <legend className="text-xs font-semibold">{foreign ? `${label} public holidays` : 'England bank holidays'}</legend>
+        {visibleRows.length > 0 && <p className="text-xs text-foreground-500">Selected dates are days off. Untick a date if teaching should go ahead.</p>}
+        {!module && !hasPeriod && !foreign && <p className="text-xs text-foreground-500">Set the cohort dates to see public holidays.</p>}
+        {!module && hasPeriod && ready && policy.observePublicHolidays && !visibleRows.length && (
+          <p className="text-xs text-foreground-500">No public holidays to show for this cohort period.</p>
+        )}
+        {visibleRows.map(row => <label key={String(row.id)} className="flex items-start gap-2 text-xs">
+          <input type="checkbox" checked={!policy.excludedHolidayIds.includes(String(row.id)) && policy.observePublicHolidays}
+            disabled={!policy.observePublicHolidays} onChange={() => toggleHoliday(String(row.id))} />
+          <span>{row.startDate}{row.endDate !== row.startDate ? ` – ${row.endDate}` : ''}: {row.label} (Public holiday)</span>
+
         </label>)}
       </fieldset>
     </>}

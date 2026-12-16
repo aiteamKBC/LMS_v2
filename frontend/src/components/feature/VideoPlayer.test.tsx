@@ -1,0 +1,107 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { VideoPlayer, parseVideoUrl } from './VideoPlayer';
+import { EMBED_HANDSHAKE_TIMEOUT_MS } from './embeddedVideoPlayback';
+
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
+
+const BUNNY = 'https://iframe.mediadelivery.net/embed/123/0b7f6c2e-1d2a-4f8e-9c3b-5a6d7e8f9a0b?autoplay=false';
+
+function mount(url: string) {
+  const callbacks = { onPlayingChange: vi.fn(), onUnsupported: vi.fn(), onEnded: vi.fn(), onDuration: vi.fn() };
+  render(<VideoPlayer parsed={parseVideoUrl(url)} title="Lecture" {...callbacks} />);
+  const frame = screen.getByTitle('Lecture') as HTMLIFrameElement;
+  const posted = vi.spyOn(frame.contentWindow!, 'postMessage');
+  const emit = (data: unknown, options: { origin?: string; source?: Window | null } = {}) => act(() => {
+    window.dispatchEvent(new MessageEvent('message', {
+      data: JSON.stringify(data),
+      origin: options.origin ?? new URL(parseVideoUrl(url).src).origin,
+      source: options.source === undefined ? frame.contentWindow : options.source,
+    }));
+  });
+  return { ...callbacks, frame, posted, emit };
+}
+
+const playerJs = (event: string, value?: unknown) => ({ context: 'player.js', version: '0.0.11', event, value });
+
+it('links the activity timer to Bunny playback over player.js', () => {
+  const view = mount(BUNNY);
+  view.emit(playerJs('ready'));
+  const subscribed = view.posted.mock.calls.map(([message]) => JSON.parse(String(message)));
+  expect(subscribed).toEqual(expect.arrayContaining([
+    expect.objectContaining({ context: 'player.js', method: 'addEventListener', value: 'play' }),
+    expect.objectContaining({ context: 'player.js', method: 'addEventListener', value: 'pause' }),
+  ]));
+  expect(view.posted.mock.calls[0][1]).toBe('https://iframe.mediadelivery.net');
+
+  view.emit(playerJs('play'));
+  expect(view.onPlayingChange).toHaveBeenLastCalledWith(true);
+  view.emit(playerJs('timeupdate', { seconds: 12, duration: 536 }));
+  expect(view.onDuration).toHaveBeenCalledWith(536);
+  view.emit(playerJs('pause'));
+  expect(view.onPlayingChange).toHaveBeenLastCalledWith(false);
+  view.emit(playerJs('play'));
+  view.emit(playerJs('ended'));
+  expect(view.onPlayingChange).toHaveBeenLastCalledWith(false);
+  expect(view.onEnded).toHaveBeenCalledTimes(1);
+  expect(view.onUnsupported).not.toHaveBeenCalled();
+});
+
+it('does not count muted embedded playback', () => {
+  const view = mount(BUNNY);
+  view.emit(playerJs('ready'));
+  view.emit(playerJs('play'));
+  expect(view.onPlayingChange).toHaveBeenLastCalledWith(true);
+  view.emit(playerJs('getMuted', true));
+  expect(view.onPlayingChange).toHaveBeenLastCalledWith(false);
+  view.emit(playerJs('getMuted', false));
+  view.emit(playerJs('getVolume', 0));
+  expect(view.onPlayingChange).toHaveBeenLastCalledWith(false);
+  view.emit(playerJs('getVolume', 60));
+  expect(view.onPlayingChange).toHaveBeenLastCalledWith(true);
+});
+
+it('ignores playback messages from another origin or window', () => {
+  const view = mount(BUNNY);
+  view.emit(playerJs('play'), { origin: 'https://evil.example' });
+  view.emit(playerJs('play'), { source: window });
+  expect(view.onPlayingChange).not.toHaveBeenCalledWith(true);
+});
+
+it('stops counting when the player unmounts mid-playback', () => {
+  const view = mount(BUNNY);
+  view.emit(playerJs('play'));
+  cleanup();
+  expect(view.onPlayingChange).toHaveBeenLastCalledWith(false);
+});
+
+it('links Vimeo playback through the Vimeo player API', () => {
+  const view = mount('https://vimeo.com/76979871');
+  fireEvent.load(view.frame);
+  expect(JSON.parse(String(view.posted.mock.calls[0][0]))).toEqual({ method: 'ping' });
+  view.emit({ method: 'ping' });
+  expect(view.posted.mock.calls.map(([message]) => JSON.parse(String(message))))
+    .toEqual(expect.arrayContaining([{ method: 'addEventListener', value: 'play' }]));
+  view.emit({ event: 'play', data: { seconds: 0 } });
+  expect(view.onPlayingChange).toHaveBeenLastCalledWith(true);
+  view.emit({ event: 'bufferstart' });
+  expect(view.onPlayingChange).toHaveBeenLastCalledWith(false);
+  view.emit({ event: 'bufferend' });
+  expect(view.onPlayingChange).toHaveBeenLastCalledWith(true);
+  view.emit({ event: 'volumechange', data: { volume: 0 } });
+  expect(view.onPlayingChange).toHaveBeenLastCalledWith(false);
+  view.emit({ event: 'volumechange', data: { volume: 0.5 } });
+  view.emit({ event: 'pause', data: {} });
+  expect(view.onPlayingChange).toHaveBeenLastCalledWith(false);
+  expect(view.onUnsupported).not.toHaveBeenCalled();
+});
+
+it('reports an embed that never answers as unable to report playback', () => {
+  vi.useFakeTimers();
+  const view = mount('https://videos.example.com/player/42');
+  act(() => { vi.advanceTimersByTime(EMBED_HANDSHAKE_TIMEOUT_MS - 1); });
+  expect(view.onUnsupported).not.toHaveBeenCalled();
+  act(() => { vi.advanceTimersByTime(1); });
+  expect(view.onUnsupported).toHaveBeenCalledTimes(1);
+  expect(view.onPlayingChange).not.toHaveBeenCalledWith(true);
+});

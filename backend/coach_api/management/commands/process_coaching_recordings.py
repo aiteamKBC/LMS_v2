@@ -7,7 +7,7 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument('--coach-email', default='')
-        parser.add_argument('--kind', choices=('metadata', 'archive', 'all'), default='metadata')
+        parser.add_argument('--kind', choices=('metadata', 'archive', 'all', 'review-links'), default='metadata')
         parser.add_argument('--limit', type=int, default=100)
 
     def handle(self, **options):
@@ -15,7 +15,10 @@ class Command(BaseCommand):
             raise CommandError('Choose a positive job limit.')
         if options['kind'] == 'archive':
             raise CommandError('Coach calendar recordings use SharePoint only; Azure copying is disabled.')
-        kinds = ('calendar', 'evidence', 'attendance')
+        kinds = ('review-link',) if options['kind'] == 'review-links' else ('calendar', 'evidence', 'attendance')
+        if options['kind'] == 'review-links':
+            from coach_api.outlook_review_links import register_lms_review_bookings
+            register_lms_review_bookings(owner=options['coach_email'].strip())
         count = failures = 0
         while count < options['limit']:
             claim = {'owner': options['coach_email'].strip().casefold() or None}

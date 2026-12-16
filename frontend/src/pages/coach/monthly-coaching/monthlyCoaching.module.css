@@ -93,6 +93,7 @@
 .prTable col:nth-child(6) { width: 10%; }
 .prTable col:nth-child(7) { width: 20%; }
 .prTableWithPlanned { min-width: 1750px; }
+.prTableWithPlanned .status { white-space: normal; }
 .prTableWithPlanned col:nth-child(1) { width: 18%; }
 .prTableWithPlanned col:nth-child(2) { width: 12%; }
 .prTableWithPlanned col:nth-child(3) { width: 9%; }

@@ -138,6 +138,7 @@ export interface LearnerFeedbackListItem {
   deliveryId: number | null; sessionTitle: string; sessionStartsAt: string | null;
   formType: FeedbackFormType; moduleName: string;
   eventRecipientId?: number | null;
+  eventAssignment?: { assignedAt: string; confirmed: boolean };
   reviewDeliveryId?: number | null;
 }
 
@@ -156,6 +157,31 @@ export interface FeedbackResponseEmail {
   status: 'sending' | 'sent' | 'failed' | 'unknown'; error: string;
   createdAt: string; sentAt: string | null;
   qualityTicket?: { status: 'not_required' | 'pending' | 'closed' | 'failed'; error: string };
+}
+
+export interface FeedbackQrLayout {
+  title: string;
+  description: string;
+  instructions: string;
+  sections: FeedbackSection[];
+}
+
+export interface FeedbackQrPublication { formId: number; title: string; available: boolean }
+
+export interface FeedbackQrResponse {
+  id: string;
+  formType: FeedbackFormType;
+  title: string;
+  email: string;
+  respondentName?: string | null;
+  submittedAt: string;
+  formId?: number | null;
+  templateKey?: string | null;
+}
+
+export interface FeedbackQrResponseDetail extends FeedbackQrResponse {
+  layout: FeedbackQrLayout;
+  answers: Record<string, FeedbackAnswerValue>;
 }
 
 export interface FeedbackResponseEmailContext {
@@ -263,13 +289,17 @@ export interface FeedbackQuestionMetric {
 export interface FeedbackLearnerOption { id: string; name: string; email: string; programme: string; cohort: string }
 export interface FeedbackRecipient {
   key: string; learnerId: string; learnerName: string; email: string; programme: string;
-  source: 'manual' | 'attendance' | 'module_assignment' | 'event_attendance' | 'completed_review'; deliveryId: number | null; occurrenceKey: string;
+  source: 'manual' | 'attendance' | 'module_assignment' | 'event_attendance' | 'event_rsvp' | 'completed_review'; deliveryId: number | null; occurrenceKey: string;
   sourceKey: string; sourceType: 'manual' | 'lecture' | 'event' | string;
   sourceLabel: string; sourceTitle: string; sourceSubtitle: string; sourceStartsAt: string | null;
   sessionTitle: string; sessionStartsAt: string | null; moduleName: string;
   assignedAt: string | null; dueDate: string | null;
   responseStatus: LearnerFeedbackStatus | 'pending_link'; formVersion: number; recipientType?: 'learner' | 'guest' | 'employer';
   relatedLearnerName?: string; pendingReason?: string;
+  assignmentEmail?: {
+    status: 'not_sent' | 'pending' | 'retry' | 'sending' | 'sent' | 'skipped' | 'failed' | 'uncertain' | 'unavailable';
+    sentAt: string | null;
+  };
 }
 export interface FeedbackAssignmentSource {
   key: string; type: 'manual' | 'lecture' | 'event' | string; label: string;
@@ -428,6 +458,9 @@ export const feedbackApi = {
   versions: (id: number) => request<{ versions: FeedbackFormVersion[] }>(`/forms/${id}/versions/`),
   createForm: (input: FeedbackFormInput) => request<{ form: FeedbackForm }>('/forms/', { method: 'POST', body: JSON.stringify(input) }),
   updateForm: (id: number, input: Partial<FeedbackFormInput>) => request<{ form: FeedbackForm }>(`/forms/${id}/`, { method: 'PATCH', body: JSON.stringify(input) }),
+  qrPublication: (id: number) => request<{ publication: FeedbackQrPublication | null }>(`/forms/${id}/qr-publication/`),
+  setQrPublication: (id: number, enabled: boolean) => request<{ publication: FeedbackQrPublication | null }>(`/forms/${id}/qr-publication/`, { method: 'PATCH', body: JSON.stringify({ enabled }) }),
+  qrResponse: (id: string) => request<{ response: FeedbackQrResponseDetail }>(`/qr-responses/${encodeURIComponent(id)}/`),
   deleteForm: (id: number) => request<{ ok: true }>(`/forms/${id}/`, { method: 'DELETE' }),
   setStatus: (id: number, status: FeedbackFormStatus) => request<{ form: FeedbackForm }>(`/forms/${id}/status/`, { method: 'POST', body: JSON.stringify({ status }) }),
   duplicateForm: (id: number) => request<{ form: FeedbackForm }>(`/forms/${id}/duplicate/`, { method: 'POST' }),
@@ -447,14 +480,15 @@ export const feedbackApi = {
     Object.entries(filters).forEach(([key, value]) => params.set(key, String(value)));
     return request<FeedbackDailyRecipients>(`/forms/${id}/recipients/?${params}`);
   },
-  responses: (filters?: { formId?: number; status?: string; learner?: string; submittedFrom?: string; submittedTo?: string }, signal?: AbortSignal) => {
+  responses: (filters?: { formId?: number; status?: string; learner?: string; submittedFrom?: string; submittedTo?: string; includeQrResponses?: boolean }, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (filters?.formId) params.set('formId', String(filters.formId));
     if (filters?.status) params.set('status', filters.status);
     if (filters?.learner) params.set('learner', filters.learner);
     if (filters?.submittedFrom) params.set('submittedFrom', filters.submittedFrom);
     if (filters?.submittedTo) params.set('submittedTo', filters.submittedTo);
-    return reportingRead<{ responses: FeedbackResponse[] }>(`/responses/?${params}`, signal);
+    if (filters?.includeQrResponses) params.set('includeQrResponses', '1');
+    return reportingRead<{ responses: FeedbackResponse[]; qrResponses?: FeedbackQrResponse[]; qrResponsesError?: string }>(`/responses/?${params}`, signal);
   },
   response: (id: number) => request<{ response: FeedbackResponse }>(`/responses/${id}/`),
   responseEmails: (id: number) => request<FeedbackResponseEmailContext>(`/responses/${id}/emails/`),
@@ -504,6 +538,7 @@ export const feedbackApi = {
     return result.analytics.insights.classification;
   },
   myForms: (learnerId?: string | number | null) => request<{ forms: LearnerFeedbackListItem[] }>(`/my-forms/${learnerPreviewQuery(learnerId)}`),
+  latestAssignedRsvp: () => request<{ token: string | null }>('/my-rsvp/latest/'),
   myForm: (id: number, learnerId?: string | number | null) => request<{ form: FeedbackForm }>(`/my-forms/${id}/${learnerPreviewQuery(learnerId)}`),
   myDelivery: (id: number, learnerId?: string | number | null) => request<{ form: FeedbackForm }>(`/my-deliveries/${id}/${learnerPreviewQuery(learnerId)}`),
   myReviewDelivery: (id: number, learnerId?: string | number | null) => request<{ form: FeedbackForm }>(`/my-review-deliveries/${id}/${learnerPreviewQuery(learnerId)}`),

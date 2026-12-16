@@ -3,7 +3,7 @@
 Pending assignments are durable and retain their original template. Resolving
 them never creates an account, sends mail, or changes the learner's employer.
 """
-from django.db import connections
+from django.db import connections, transaction
 from django.db.models import Q
 from django.db.models.functions import Lower, Trim
 from django.http import JsonResponse
@@ -13,6 +13,7 @@ from learner_api.models import Employer, EnrolmentUser
 from login.models import LoginAccount
 from login.sessions import authenticate_request
 
+from .assignment_notices import queue_employer_delivery
 from .helpers import json_error
 from .models import FeedbackEmployerReviewDelivery, FeedbackResponse
 from .review_feedback import EMPLOYER_REVIEW_FORM_TYPE
@@ -60,17 +61,19 @@ def resolve_pending_delivery(delivery, learner):
         if valid_account:
             # A conditional update makes concurrent retries resolve once. A
             # later resolver cannot replace a recipient that already won.
-            updated = FeedbackEmployerReviewDelivery.objects.filter(pk=delivery.pk, employer_id__isnull=True).update(
-                employer_id=employer.pk, employer_name=employer.full_name[:255],
-                employer_email=(employer.email or '').strip().lower(), pending_reason='',
-            )
-            if updated:
-                delivery.employer_id = employer.pk
-                delivery.employer_name = employer.full_name[:255]
-                delivery.employer_email = (employer.email or '').strip().lower()
-                delivery.pending_reason = ''
-            else:
-                delivery.refresh_from_db()
+            with transaction.atomic():
+                updated = FeedbackEmployerReviewDelivery.objects.filter(pk=delivery.pk, employer_id__isnull=True).update(
+                    employer_id=employer.pk, employer_name=employer.full_name[:255],
+                    employer_email=(employer.email or '').strip().lower(), pending_reason='',
+                )
+                if updated:
+                    delivery.employer_id = employer.pk
+                    delivery.employer_name = employer.full_name[:255]
+                    delivery.employer_email = (employer.email or '').strip().lower()
+                    delivery.pending_reason = ''
+                    queue_employer_delivery(delivery)
+                else:
+                    delivery.refresh_from_db()
             return
     delivery.employer_name = (getattr(learner, 'employer', '') or '')[:255]
     delivery.employer_email = email

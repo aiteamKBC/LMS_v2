@@ -248,7 +248,7 @@ def queue_attendance(record):
 
 def claim_job(kinds, *, owner=None, prefer_overdue=False, not_before=None):
     # Old archive rows are retained for history but can never be claimed again.
-    kinds = tuple(kind for kind in kinds if kind in ('calendar', 'evidence', 'attendance'))
+    kinds = tuple(kind for kind in kinds if kind in ('calendar', 'evidence', 'attendance', 'review-link'))
     if not kinds:
         return None
     now = timezone.now()
@@ -271,9 +271,9 @@ def claim_job(kinds, *, owner=None, prefer_overdue=False, not_before=None):
                 cursor.execute('SELECT pg_advisory_xact_lock(%s,%s)', [1346525001, 1])
         active = CoachingRecordingJob.objects.filter(state='running', lease_until__gt=now)
         counts = dict(active.values('kind').annotate(total=Count('key')).values_list('kind', 'total'))
-        metadata = sum(counts.get(kind, 0) for kind in ('calendar', 'evidence', 'attendance'))
+        metadata = sum(counts.get(kind, 0) for kind in ('calendar', 'evidence', 'attendance', 'review-link'))
         # A slow mailbox must never occupy the two recording-discovery slots.
-        caps = {'calendar': 1, 'evidence': 2, 'attendance': 1}
+        caps = {'calendar': 1, 'evidence': 2, 'attendance': 1, 'review-link': 1}
         allowed = [kind for kind in kinds if metadata < 3 and counts.get(kind, 0) < caps[kind]]
         if not allowed:
             return None
@@ -356,6 +356,11 @@ def execute_job(row):
     context = row.context
     if context['owner'] != row.owner_email:
         raise ValueError('Invalid job owner.')
+    if row.kind == 'review-link':
+        from .outlook_review_links import refresh_booking
+        seconds = refresh_booking(context)
+        complete(row, {}, seconds=seconds)
+        return
     if row.kind == 'calendar':
         start, end = _instant(context['start']), _instant(context['end'])
         events = load_coach_calendar(row.owner_email, start, end)
@@ -424,7 +429,7 @@ def execute_job(row):
     raise ValueError('Unknown recording job kind.')
 
 
-def run_one(kinds=('calendar', 'evidence', 'attendance'), *, owner=None, prefer_overdue=False, not_before=None):
+def run_one(kinds=('calendar', 'evidence', 'attendance', 'review-link'), *, owner=None, prefer_overdue=False, not_before=None):
     options = {'owner': owner}
     if prefer_overdue:
         options['prefer_overdue'] = True
@@ -497,7 +502,7 @@ def start_workers():
     with _lock:
         if any(thread.is_alive() for thread in _threads):
             return True
-        for index, kinds in enumerate([('calendar',), ('evidence',), ('evidence',), ('attendance',)]):
+        for index, kinds in enumerate([('calendar', 'review-link'), ('evidence',), ('evidence',), ('attendance',)]):
             thread = threading.Thread(target=_loop, args=(kinds,), daemon=True, name=f'coach-recordings-{index}')
             thread.start()
             _threads.append(thread)

@@ -3,6 +3,7 @@
 Only newly submitted LMS continuations opt in. Historical signed/completed
 reviews and MCM/PSP retain their existing lifecycle. Call writes under row locks.
 """
+from collections import defaultdict
 from copy import deepcopy
 import hashlib
 import json
@@ -91,6 +92,33 @@ def summary_saved(overlay):
     value = (overlay.answers or {}).get(field['key']) if field else None
     return bool(state.get('summarySavedAt') and isinstance(value, str) and value.strip()
                 and state.get('summaryHash') == _hash(value))
+
+
+def annotate_signoff(events, overlays, owner_email):
+    """Add outstanding steps for the coach's submitted PRs in one signature query."""
+    from .migrated_completion import required_roles
+    from .models import MigratedReviewSignature
+
+    pending = []
+    for event in events:
+        overlay = overlays.get(event.get('eventKey'))
+        if (event.get('migratedForm') and event.get('status') == 'awaiting-signature'
+                and overlay and overlay.event_key == event.get('formEventKey')
+                and overlay.owner_email.strip().casefold() == owner_email.strip().casefold()
+                and pending_summary(overlay)):
+            pending.append((event, overlay))
+    if not pending:
+        return
+
+    signed = defaultdict(set)
+    signatures = MigratedReviewSignature.objects.filter(overlay_id__in={overlay.pk for _, overlay in pending})
+    for overlay_id, role in signatures.values_list('overlay_id', 'role'):
+        signed[overlay_id].add(role)
+    for event, overlay in pending:
+        event['progressReviewSignoff'] = {
+            'pendingRoles': [role for role in required_roles(overlay) if role not in signed[overlay.pk]],
+            'summaryPending': not summary_saved(overlay),
+        }
 
 
 def accept_summary(overlay, actor):

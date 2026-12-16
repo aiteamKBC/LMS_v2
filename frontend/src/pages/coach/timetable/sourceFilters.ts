@@ -1,27 +1,21 @@
 /**
- * The coach timetable's Source filter row.
- *
- * The Review buckets, their ordering and their colours come from the shared
- * helper (`@/lib/reviewTypeFilters`), which the learner calendar uses too --
- * two implementations of "which Review Type is this" would drift apart the
- * first time either was tuned, and the same Review Type would end up a
- * different colour or a different bucket on the two calendars. This module
- * only adds the coach's own non-review chips around it.
- *
- * Nothing here touches `event.source`'s other jobs: the schedule modal
- * (SCHEDULABLE_SOURCE_*), per-source card theming, the summary tiles, meeting
- * artifacts and the Progress Review / MCM actions all keep keying on it.
- * Filtering is the only thing that moved to Review Type.
+ * Coach calendar filters and meeting type presentation. Curriculum review
+ * types use the same buckets as the learner calendar. Outlook-only rows
+ * use the feed's display category for filtering, colours and icons.
+ * Scheduling and review actions use the original event and its identity.
  */
 import {
   buildReviewTypeLookup,
   isReviewFilterKey,
   reviewBucketFor,
+  reviewClassification,
   reviewTypeBuckets,
+  SYSTEM_REVIEW_TYPE_IDS,
   type ReviewFilterKey,
   type ReviewTypeClassifiedEvent,
   type ReviewTypeLookup,
 } from '@/lib/reviewTypeFilters';
+import { getMeetingTypeKey, meetingTypeLabelForEvent } from './calendarColors';
 
 /** Fixed event-domain sources. */
 export type NonReviewSourceFilter = 'all' | 'live-session' | 'catch-up' | 'student-support' | 'first-session' | 'lms-introduction' | 'gateway' | 'eligibility-review' | 'other';
@@ -31,6 +25,7 @@ export type SourceFilter = NonReviewSourceFilter | ReviewFilterKey;
  *  satisfies it structurally, so there is no import cycle. */
 export interface CoachFilterableEvent extends ReviewTypeClassifiedEvent {
   type?: string;
+  outlook?: { category: string };
 }
 
 export const NON_REVIEW_SOURCE_FILTER_ORDER: NonReviewSourceFilter[] = [
@@ -66,6 +61,7 @@ export const NON_REVIEW_SOURCE_FILTER_DOTS: Record<NonReviewSourceFilter, string
  *  SCHEDULING vocabulary, not filters: a coach schedules an "MCR" slot, and
  *  that stays true however many Review Types exist. */
 export const EVENT_SOURCE_LABELS: Record<string, string> = {
+  outlook: 'Outlook',
   'live-session': 'Live Sessions',
   mcr: 'MCR',
   'progress-review': 'Progress Reviews',
@@ -113,15 +109,33 @@ export function isSourceFilterValue(value?: string): value is SourceFilter {
   return NON_REVIEW_SOURCE_FILTER_ORDER.includes(value as NonReviewSourceFilter);
 }
 
-/**
- * Does one event belong under one filter chip.
- *
- * Review events bucket by Review Type identity alone -- never by title, never
- * by `source` -- so two templates of one type share a bucket, a renamed
- * template stays put, and a reclassified one moves.
- */
-export function eventMatchesSourceFilter(event: CoachFilterableEvent, source: SourceFilter, lookup?: ReviewTypeLookup): boolean {
+const monthlyType = { source: 'mcr', reviewTypeId: SYSTEM_REVIEW_TYPE_IDS.MCM };
+const progressType = { source: 'progress-review', reviewTypeId: SYSTEM_REVIEW_TYPE_IDS.PR };
+const outlookTypes = new Map<string, CoachFilterableEvent>([
+  ['MCM', monthlyType], ['PR', progressType], ['LECTURE', { source: 'live-session' }],
+  ['SUPPORT', { source: 'student-support' }], ['CATCH_UP', { source: 'catch-up' }],
+]);
+
+/** Filter, colour and icon use this projection. Booking actions use the original row. */
+function calendarDisplayType(event: CoachFilterableEvent): CoachFilterableEvent {
+  if (event.source === 'outlook') return outlookTypes.get(event.outlook?.category) ?? { source: 'other' };
+  const { reviewTypeId } = reviewClassification(event);
+  if (reviewTypeId === monthlyType.reviewTypeId) return monthlyType;
+  if (reviewTypeId === progressType.reviewTypeId) return progressType;
+  return event;
+}
+
+export function coachMeetingTypeKey(event: CoachFilterableEvent) {
+  return getMeetingTypeKey(calendarDisplayType(event));
+}
+
+export function coachMeetingTypeLabel(event: CoachFilterableEvent) {
+  return meetingTypeLabelForEvent(calendarDisplayType(event));
+}
+
+export function eventMatchesSourceFilter(row: CoachFilterableEvent, source: SourceFilter, lookup?: ReviewTypeLookup): boolean {
   if (source === 'all') return true;
+  const event = calendarDisplayType(row);
   if (isReviewFilterKey(source)) return reviewBucketFor(event, lookup) === source;
   if (source === 'live-session') return event.source === 'live-session' || event.type === 'live-session';
   // A review event never answers to a non-review chip, whatever its legacy
@@ -142,14 +156,15 @@ export function eventMatchesSourceFilter(event: CoachFilterableEvent, source: So
  * bucket does not vanish and reappear as the coach pages between months -- it
  * stays on screen reading 0, which is how every fixed chip already behaves.
  */
-export function buildCoachSourceChips(events: CoachFilterableEvent[]): CoachSourceChip[] {
+export function buildCoachSourceChips(events: CoachFilterableEvent[], lookup = buildReviewTypeLookup(events)): CoachSourceChip[] {
   const fixed = (value: NonReviewSourceFilter): CoachSourceChip => ({
     value,
     label: NON_REVIEW_SOURCE_FILTER_LABELS[value],
     longLabel: NON_REVIEW_SOURCE_FILTER_LABELS[value],
     dot: NON_REVIEW_SOURCE_FILTER_DOTS[value],
   });
-  const reviewChips = reviewTypeBuckets(events).map((bucket): CoachSourceChip => ({
+  const loadedBuckets = new Set(events.map(event => reviewBucketFor(calendarDisplayType(event), lookup)));
+  const reviewChips = reviewTypeBuckets(events, lookup, loadedBuckets).map((bucket): CoachSourceChip => ({
     value: bucket.key,
     label: bucket.label,
     longLabel: bucket.label,
@@ -174,7 +189,7 @@ export function buildCoachSourceOptions<T extends CoachFilterableEvent>(
   visibleEvents: T[],
 ): Array<CoachSourceChip & { count: number }> {
   const lookup = buildReviewTypeLookup(loadedEvents);
-  return buildCoachSourceChips(loadedEvents).map((chip) => ({
+  return buildCoachSourceChips(loadedEvents, lookup).map((chip) => ({
     ...chip,
     count: chip.value === 'all'
       ? visibleEvents.length

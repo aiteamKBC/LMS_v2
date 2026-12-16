@@ -8,6 +8,9 @@ from . import presentation_design
 from . import personal_learning
 from . import learner_import
 from . import monthly_reflection_ai
+from . import voice_answer
+from . import voice_speak
+from . import voice_live
 from .assignment_ai_check import assignment_ai_check
 from . import ksb_generation
 from django.urls import include, path
@@ -373,6 +376,10 @@ urlpatterns = [
          name="reading-workspace"),
     # British-English voice reflection transcription, moderation and learning-scope check
     path("reflection/transcribe/", reflection_ai.transcribe_reflection, name="reflection-transcribe"),
+    # The learner app's hands-free quiz: a short spoken answer as text (one transcription call)
+    path("voice/answer/", voice_answer.transcribe_voice_answer, name="voice-answer"),
+    path("voice/speak/", voice_speak.speak_clips, name="voice-speak"),
+    path("voice/live/", voice_live.live_session, name="voice-live"),
     path("reflection/proofread/", reflection_ai.proofread_reflection, name="reflection-proofread"),
     path("reflection/ksb-explanations/", ksb_generation.generate_ksb_explanations, name="ksb-explanations"),
     path("reflection/monthly-reflections/", monthly_reflection_ai.generate_monthly_reflections, name="monthly-reflections"),

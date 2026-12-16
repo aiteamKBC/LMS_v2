@@ -75,6 +75,7 @@ def free_slots(owner_email, day, offset, *, exclude_event_key='', exclude_record
     from coach_api.views import microsoft_graph_request
     from coach_api.models import CoachCalendarEvent
     from .outlook_working_hours import working_time_converter
+    from django.db.models import Q
     from .booking_calendar import booking_date_restriction
     from coach_api.booking_hours import (
         REVIEW_DAY_END, REVIEW_DAY_START, validate_review_duration,
@@ -126,11 +127,13 @@ def free_slots(owner_email, day, offset, *, exclude_event_key='', exclude_record
             raise ValueError('Incomplete availability')
     except Exception as exc:
         raise AvailabilityUnavailable('Could not check the coach calendar. Please retry before booking.') from exc
-    from coach_api.booking_reservations import coach_calendar_record_occupies_slot
+    from coach_api.booking_reservations import coach_calendar_record_occupies_slot, occupied_calendar_slots
     busy = []
-    records = CoachCalendarEvent.objects.filter(owner_email__iexact=owner_email,
-        scheduled_date__range=(day - timedelta(days=1), day + timedelta(days=1)),
-        scheduled_time__isnull=False)
+    records = CoachCalendarEvent.objects.filter(owner_email__iexact=owner_email).filter(
+        Q(scheduled_date__range=(day - timedelta(days=1), day + timedelta(days=1)),
+          scheduled_time__isnull=False)
+        | Q(pending_previous_date__range=(day - timedelta(days=1), day + timedelta(days=1)),
+            pending_previous_time__isnull=False))
     if hasattr(CoachCalendarEvent, 'SYNC_CANCELLED'):
         records = records.exclude(sync_state=CoachCalendarEvent.SYNC_CANCELLED)
     if exclude_event_key:
@@ -141,8 +144,9 @@ def free_slots(owner_email, day, offset, *, exclude_event_key='', exclude_record
     for record in records:
         if not coach_calendar_record_occupies_slot(record, availability_read=True):
             continue
-        at = datetime.combine(record.scheduled_date, record.scheduled_time, ZoneInfo('Europe/London')).astimezone(timezone.utc)
-        busy.append((at, at + timedelta(minutes=record.duration_minutes or 60)))
+        for slot_day, slot_time, slot_duration in occupied_calendar_slots(record, availability_read=True):
+            at = datetime.combine(slot_day, slot_time, ZoneInfo('Europe/London')).astimezone(timezone.utc)
+            busy.append((at, at + timedelta(minutes=slot_duration or 60)))
     now = datetime.now(timezone.utc)
     earliest = now + timedelta(minutes=CATCHUP_MIN_LEAD_MINUTES) if uk_working_hours else now
     slots = []

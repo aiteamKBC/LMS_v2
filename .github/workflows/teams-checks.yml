@@ -137,6 +137,9 @@ jobs:
           cache-dependency-path: backend/requirements.txt
       - name: Install the existing backend requirements
         run: pip install -r backend/requirements.txt
+      - name: AI model and transcription migration regressions (no database)
+        working-directory: backend
+        run: python -m unittest config.test_ai_model_migration_no_db -v
       - name: Live lesson identity and clock regressions (no database)
         working-directory: backend
         run: python -m unittest curriculum_api.test_live_session_delivery_no_db -v

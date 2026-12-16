@@ -327,7 +327,7 @@ export default function MonthlyCoachingPage() {
       || a.id.localeCompare(b.id)).map(session => ({
     id: session.id, title: monthlyCoachingTitle(session), topic: reviewDisplayTopic(session), date: session.targetDate || session.date || null,
     sequence: session.occurrenceNumber ?? session.sequence, status: completedReviewTimelineStatus(session),
-    selectable: ['scheduled', 'not-scheduled'].includes(session.status)
+    selectable: !session.organizerManaged && ['scheduled', 'not-scheduled'].includes(session.status)
       && !session.importedReview?.completedDate && !session.reviewCompletedAt && session.meetingOutcome !== 'completed',
   })), [sessions]);
   const bookNextMeeting = (currentId: string) => {

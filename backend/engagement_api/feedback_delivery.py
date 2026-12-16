@@ -10,6 +10,7 @@ from secrets import SystemRandom
 from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 
+from .assignment_notices import queue_delivery_recipient
 from learner_api.models import EnrolmentUser, LearnerProfile
 
 from .models import FeedbackDelivery, FeedbackDeliveryQuestion, FeedbackDeliveryRecipient, FeedbackForm, FeedbackResponse
@@ -223,7 +224,7 @@ def sync_post_lecture_feedback(occurrence, attendees, *, attendance_finalized=Fa
             ).exclude(enrolment_id__in=learners).update(revoked_at=timezone.now())
             for learner_id, learner in learners.items():
                 attendee = attendees_by_id[learner_id]
-                FeedbackDeliveryRecipient.objects.update_or_create(
+                recipient, added = FeedbackDeliveryRecipient.objects.update_or_create(
                     delivery=delivery, enrolment_id=learner_id,
                     defaults={
                         'learner_name': attendee.learner_name or (
@@ -237,6 +238,8 @@ def sync_post_lecture_feedback(occurrence, attendees, *, attendance_finalized=Fa
                         'revoked_at': None,
                     },
                 )
+                if added and delivery.attendance_source != QR_SCHEDULE_SOURCE:
+                    queue_delivery_recipient(recipient, delivery, occurrence.ends_at or occurrence.starts_at)
                 recipient_count += 1
     if forms:
         audit('created' if created else 'reconciled', occurrence_key=occurrence_key, form=form,

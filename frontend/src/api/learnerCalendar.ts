@@ -16,6 +16,7 @@ subscribeLearnerReadInvalidation(() => calendarResource.invalidate());
 subscribeLearnerCalendarInvalidation(scope => calendarResource.invalidate(scope ? `${scope.kind}:${scope.id}` : undefined));
 
 export interface LearnerCalendarEvent {
+  organizerManaged?: boolean;
   id: string;
   bookingOnly?: boolean;
   /** Server-derived once the booked time has passed: learner attended (completed) or not (ended). */

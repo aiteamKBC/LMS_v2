@@ -40,7 +40,7 @@ import { ReflectionWindow } from '@/components/feature/ReflectionWindow';
 import { ActivityKsbMappings } from '@/components/feature/ActivityKsbMappings';
 import { SavedReflection } from '@/components/feature/SavedReflection';
 import { FormattedFeedback } from '@/components/feature/FormattedFeedback';
-import { formatClock } from '@/components/feature/ReflectionWindow.helpers';
+import { formatClock, parseClockSeconds } from '@/components/feature/ReflectionWindow.helpers';
 import { ReflectionChoicePopup } from '@/components/feature/ReflectionChoicePopup';
 import { VideoPlayer, parseVideoUrl } from '@/components/feature/VideoPlayer';
 
@@ -55,6 +55,7 @@ import { CompletionTimeDialog } from '@/components/feature/CompletionTimeDialog'
 import { RowsSkeleton } from '@/components/feature/Skeletons';
 import { ActivitySidebar } from './ActivitySidebar';
 import { ActivityPlanDetails } from './ActivityPlanDetails';
+import { optionalVideoTimePrompt } from '@/utils/activityPlan';
 import { AudioYouTubeAlternative } from './AudioYouTubeAlternative';
 
 import { componentRoute } from './componentRoute';
@@ -115,7 +116,7 @@ export function ActivityCompletionDialogs({ activity }: { activity: ComponentAct
             selectedSource={timeSource}
             manualTimeOnly={usesManualTimeOnly}
             continueToReflection={phase === 'time-entry' && component?.reflectionRequired !== false}
-            timeEntryHint={isLiveSession ? 'Enter the time you spent on this session to continue.' : undefined}
+            timeEntryHint={isLiveSession ? 'Enter the time you spent on this session to continue.' : optionalVideoTimePrompt(component, submittedTimeSeconds)}
             evidenceFileName={evidenceFileLabel}
             submitting={submitting}
             error={submitError}
@@ -210,7 +211,7 @@ export default function ComponentViewPage({ studio }: { studio?: { kind: Learner
         ) : component.durationMinutes != null && (
           <span className="inline-flex items-center gap-1"><AppIcon className="ri-time-line" />{component.durationMinutes} min</span>
         )}
-        <ActivityPlanDetails hours={component.expectedOtjh} componentType={component.type} kind={kind} learnerId={id} />
+        <ActivityPlanDetails hours={component.expectedOtjh} componentType={component.type} optionalVideo={component.optionalVideo} kind={kind} learnerId={id} />
         {weekLabel && <span className="inline-flex items-center gap-1"><AppIcon className="ri-calendar-line" />{weekLabel}</span>}
       </div>
     </div>
@@ -466,6 +467,9 @@ export default function ComponentViewPage({ studio }: { studio?: { kind: Learner
                     {completedTime && <span className="font-mono">· {completedTime}</span>}
                   </p>
                   <p className="mt-1 text-xs text-emerald-800">Your completion for {weekLabel} is saved.</p>
+                  {isVideo && component.optionalVideo === true && canRecordTime && !repeating && parseClockSeconds(completedTime) === 0 && (
+                    <p className="mt-1 text-xs text-emerald-800">No time was recorded. To log study time, choose Record another attempt below.</p>
+                  )}
                   {refreshError && <p role="alert" className="mt-2 text-xs text-amber-900">{refreshError}</p>}
                   {rewardNotice && <p role="status" className="mt-2 text-xs text-amber-900">{rewardNotice}</p>}
                   <div className="mt-3 flex flex-wrap items-center gap-3">

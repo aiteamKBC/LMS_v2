@@ -78,6 +78,7 @@ export interface LearnerComponentEntry {
   week: string | null;
   component: string;
   expectedOtjh: number | null;
+  optionalVideo?: boolean;
   moduleId?: string | null;             // curriculum.modules.module_catalogue_id (null for legacy id-less modules)
   weekId?: string | null;               // curriculum.weeks.id
   ksbWeightTotal?: number | null;       // summed weight of this component's KSB mappings
