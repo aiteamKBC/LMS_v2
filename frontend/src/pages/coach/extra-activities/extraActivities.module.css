@@ -1,4 +1,4 @@
-.page { max-width: 1150px; margin: 0 auto; padding: 24px; display: grid; gap: 20px; }
+.page { padding: 24px; display: grid; gap: 20px; }
 .page h1 { font-size: 1.8rem; font-weight: 700; }
 .page h2 { font-size: 1.2rem; font-weight: 650; }
 .page h3 { font-weight: 650; }
