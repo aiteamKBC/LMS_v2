@@ -552,6 +552,70 @@ class FailureTests(LiveTestCase):
     def assert_settled(self, seconds=0):
         self.assertEqual(self.cache.values, {voice_live._day_key(7): seconds})
 
+    async def test_client_gone_before_ready_releases_the_session(self):
+        http, socket = Http(), Upstream()
+        with mock.patch.object(voice_live, "open_upstream", mock.AsyncMock(return_value=(http, socket))), \
+                mock.patch.object(voice_live.VoiceLiveConsumer, "send", side_effect=OSError("client gone")) as send:
+            client = self.connection()
+            self.assertTrue((await client.connect())[0])
+            await client.wait()
+            self.assertEqual(json.loads(send.await_args.kwargs["text_data"])["type"], "ready")
+        self.assertTrue(socket.closed and http.closed)
+        self.assert_settled()
+        retry = await self.opened()
+        await retry.disconnect()
+
+    async def test_cancel_during_configuration_closes_both_connections(self):
+        http, socket = Http(), Upstream()
+        configuring = asyncio.Event()
+
+        async def waiting(data):
+            self.assertEqual(data["type"], "session.update")
+            configuring.set()
+            await asyncio.Future()
+
+        socket.send_json = waiting
+        with mock.patch.object(voice_live, "open_upstream", mock.AsyncMock(return_value=(http, socket))):
+            client = self.connection()
+            await client.connect()
+            await asyncio.wait_for(configuring.wait(), 2)
+            client.stop()
+            await client.wait()
+            self.assertTrue(client.future.cancelled())
+        self.assertTrue(socket.closed and http.closed)
+        self.assert_settled()
+        retry = await self.opened()
+        await retry.disconnect()
+
+    async def test_cancel_during_reservation_refunds_a_late_lease(self):
+        reserved, resume = asyncio.Event(), asyncio.Event()
+        original = voice_live.sync_to_async
+
+        def defer_result(fn):
+            if fn is not voice_live.acquire:
+                return original(fn)
+
+            async def delayed(*args):
+                lease = await original(fn)(*args)
+                reserved.set()
+                await resume.wait()
+                return lease
+
+            return delayed
+
+        with mock.patch.object(voice_live, "sync_to_async", defer_result):
+            client = self.connection()
+            await client.connect()
+            await asyncio.wait_for(reserved.wait(), 2)
+            client.stop()
+            resume.set()
+            await client.wait()
+            self.assertTrue(client.future.cancelled())
+        self.assertEqual(self.openai.calls, [])
+        self.assert_settled()
+        retry = await self.opened()
+        await retry.disconnect()
+
     async def test_a_slow_connection_to_openai(self):
         async def slow(key, identifier):
             self.openai.calls.append((key, identifier))

@@ -44,6 +44,7 @@ from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 from channels.db import database_sync_to_async
+from channels.exceptions import StopConsumer
 from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.routing import URLRouter
 from channels.sessions import CookieMiddleware
@@ -436,9 +437,17 @@ class VoiceLiveConsumer(AsyncWebsocketConsumer):
             return
         await self.accept()
         try:
+            await self._start_session()
+        except BaseException:
+            # A cancelled handshake may never reach disconnect().
+            await self._finish()
+            raise
+
+    async def _start_session(self):
+        try:
             quiz_id, words = parse_request(self.scope)
             self.account_id = await database_sync_to_async(authorise)(self.scope.get("cookies") or {}, quiz_id)
-            self.lease = await sync_to_async(acquire)(self.account_id, self.token, self.rules)
+            await self._reserve()
             await self._open(words)
         except Refused as refused:
             await self._refuse(refused)
@@ -447,9 +456,27 @@ class VoiceLiveConsumer(AsyncWebsocketConsumer):
             logger.exception("Voice live session could not be opened")
             await self._refuse(Refused(CLOSE_UNAVAILABLE, "unavailable"))
             return
-        await self.send(text_data=json.dumps({"type": "ready", "maxSeconds": self.lease.seconds}))
+        try:
+            await self.send(text_data=json.dumps({"type": "ready", "maxSeconds": self.lease.seconds}))
+        except OSError:
+            # The client left while we were connecting. Do not send another frame.
+            self.reason = "client_disconnected"
+            raise StopConsumer() from None
         self.tasks.append(asyncio.ensure_future(self._pump()))
         self.tasks.append(asyncio.ensure_future(self._deadline()))
+
+    async def _reserve(self):
+        pending = asyncio.create_task(sync_to_async(acquire)(self.account_id, self.token, self.rules))
+        try:
+            self.lease = await asyncio.shield(pending)
+        except asyncio.CancelledError:
+            # The Redis worker can still finish after cancellation. Capture its
+            # lease so _finish() can refund it without opening an audio session.
+            try:
+                self.lease = await pending
+            except Refused as refused:
+                self.reason = refused.reason
+            raise
 
     async def _open(self, words):
         """Connect, configure, and wait for OpenAI's yes: one time limit for all."""
