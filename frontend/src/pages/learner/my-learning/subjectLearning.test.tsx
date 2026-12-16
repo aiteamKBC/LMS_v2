@@ -205,6 +205,18 @@ describe('shared subject and week selection', () => {
     expect(certificateEligible(subject, template)).toBe(false);
   });
 
+  it('excludes optional videos with planned hours from the certificate threshold only', () => {
+    const video = requiredEntry('V', false, 0.08);
+    video.native = { ...video.native!, type: 'video', optionalVideo: true };
+    const subject: Subject = { id: 'current:M1', title: 'Course', source: 'current', activities: [requiredEntry('R', true), video] };
+    const template = { title: 'Certificate', minimumProgress: 100, requireFinalTest: false };
+    expect(certificateEligible(subject, template)).toBe(true);
+    expect(video.native.expectedOtjh).toBe(0.08);
+    expect(video.completed).toBe(false);
+    video.native.optionalVideo = false;
+    expect(certificateEligible(subject, template)).toBe(false);
+  });
+
   it('uses only mapped planned time for imported Required components', () => {
     const required = { ...entry('R', '', true), legacy: { ...data.activities[0], planned: 0.5, planned_hours_mapped: true, completed: true } };
     const optional = { ...entry('O', ''), legacy: { ...data.activities[1], planned: 100, planned_hours_mapped: false } };

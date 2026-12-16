@@ -86,6 +86,10 @@ export function DeliveryCalendarEditor(props: Props) {
 
   const rows = useMemo(() => country === 'GB' ? englandCalendarHolidays(legacyHolidays) : loaded?.key === requestKey && !error ? loaded.rows : [],
     [country, legacyHolidays, loaded, requestKey, error]);
+  // Limit the cohort checklist only. Keep the full policy and calendar for scheduling and date edits.
+  const hasPeriod = Boolean(startDate && endDate && startDate <= endDate);
+  const visibleRows = module ? rows : rows.filter(row => hasPeriod && row.startDate
+    && row.startDate <= endDate && (row.endDate || row.startDate) >= startDate);
   const effective = useMemo(() => {
     if (canonical) return calendar ? [
       ...moduleCalendarRows(calendar, props.decisions ?? calendar.decisions).filter(row => row.effective),
@@ -178,8 +182,12 @@ export function DeliveryCalendarEditor(props: Props) {
     {!canonical && !inherited && value !== null && <>
       <fieldset className="max-h-48 space-y-2 overflow-y-auto">
         <legend className="text-xs font-semibold">Public holidays</legend>
-        <p className="text-xs text-foreground-500">Selected dates are days off. Untick a date if teaching should go ahead.</p>
-        {rows.map(row => <label key={String(row.id)} className="flex items-start gap-2 text-xs">
+        {visibleRows.length > 0 && <p className="text-xs text-foreground-500">Selected dates are days off. Untick a date if teaching should go ahead.</p>}
+        {!module && !hasPeriod && !foreign && <p className="text-xs text-foreground-500">Set the cohort dates to see public holidays.</p>}
+        {!module && hasPeriod && ready && policy.observePublicHolidays && !visibleRows.length && (
+          <p className="text-xs text-foreground-500">No public holidays to show for this cohort period.</p>
+        )}
+        {visibleRows.map(row => <label key={String(row.id)} className="flex items-start gap-2 text-xs">
           <input type="checkbox" checked={!policy.excludedHolidayIds.includes(String(row.id)) && (policy.observePublicHolidays || row.source === 'authored')}
             disabled={!policy.observePublicHolidays && row.source !== 'authored'} onChange={() => toggleHoliday(String(row.id))} />
           <span>{row.startDate}{row.endDate !== row.startDate ? ` – ${row.endDate}` : ''}: {row.label} ({row.source === 'authored' ? 'Extra holiday' : 'Public holiday'})</span>

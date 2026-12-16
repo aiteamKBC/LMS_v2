@@ -463,6 +463,8 @@ def _material_response(request, pk, aptem_id, stored, *, kind=None, group_id=Non
         try:
             definition, reading_completed = reading_part(pk, aptem_id, group_id, row['activity_id'], definition)
         except canonical_learning.ServiceError as error:
+            if error.code == 'quiz_without_reading':
+                return _private({'error': str(error), 'code': error.code}, status=error.status)
             return _error(str(error), error.status)
         except DatabaseError:
             return _error('Could not load reading progress. Please retry.', 503)

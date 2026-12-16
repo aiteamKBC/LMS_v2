@@ -15,6 +15,7 @@ import { type EvidencePreview } from '@/components/feature/EvidenceFilesButton';
 import { buildLearnerJourney, componentTypeMeta, componentContentKind, componentNoun, hasComponentContent, isOpenableComponent, formatHoursMinutes, componentCriteria, componentRequiresEvidence, completedComponentIds, isComponentComplete, isMonthlyAssignment, type JourneyComponent } from '@/utils/learnerJourney';
 import { fetchEvidence, getEvidenceDownloadUrl, deleteEvidence, type EvidenceRecord } from '@/api/evidence';
 import { formatClock, formatRecordedClock, parseClockSeconds } from '@/components/feature/ReflectionWindow.helpers';
+import { optionalVideoTimePrompt } from '@/utils/activityPlan';
 import { parseVideoUrl } from '@/components/feature/VideoPlayer';
 import { rememberLearner } from '@/hooks/useMyLearner';
 import { useLearnerWorkspaceAccess } from '@/hooks/useLearnerWorkspaceAccess';
@@ -500,6 +501,13 @@ export function useComponentActivityLifecycle(identity?: { kind: string; id: str
   const finishConsuming = () => {
     if (!recordingAttempt || !canRecordTime) return;
     timerRef.current?.stop();
+    if (optionalVideoTimePrompt(component, submittedTimeSeconds)) {
+      // Embedded players may not report playback. Offer manual entry before
+      // reflection can submit zero, without converting planned time into credit.
+      setTimeSource('input');
+      setPhase('time-entry');
+      return;
+    }
     if (isLiveSession && manualTimeMissing) {
       setPhase('time-entry');
       return;
