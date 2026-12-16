@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { CheckCircle2, Clock3 } from 'lucide-react';
 import type { ReviewParticipantRole, ReviewSignatureState } from '@/api/reviewInstances';
+import { reviewRoleLabels } from '@/lib/reviewDisplay';
 
 const roles: ReviewParticipantRole[] = ['advisor', 'participant', 'employer', 'referrer'];
-const labels: Record<ReviewParticipantRole, string> = { advisor: 'Coach', participant: 'Learner', employer: 'Employer', referrer: 'Referrer' };
 
 function signatureImage(value: string | null | undefined): string | null {
   const image = value?.trim() || '';
@@ -26,7 +26,7 @@ function SignatureCard({ role, state }: { role: ReviewParticipantRole; state: Re
   const [failedImage, setFailedImage] = useState<string | null>(null);
   const image = state.signed ? signatureImage(state.signature) : null;
   const date = state.signed ? signedDate(state.signedAt) : null;
-  const label = labels[role];
+  const label = reviewRoleLabels[role];
   return <article aria-label={`${label} signature`} className="min-w-0 rounded-xl border border-background-200 bg-background-50 p-4">
     <div className="flex items-center justify-between gap-3">
       <h4 className="text-sm font-semibold text-foreground-900">{label}</h4>

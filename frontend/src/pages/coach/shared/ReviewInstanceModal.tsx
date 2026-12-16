@@ -2,7 +2,7 @@ import { reviewDisplayTitle } from '@/lib/reviewDisplay';
 import { ReviewTopic } from '@/components/feature/ReviewTopic';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { initialReviewBookingDate, initialReviewBookingDuration } from './importedReviewBooking';
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import Swal from 'sweetalert2';
@@ -378,14 +378,20 @@ function ReviewInstanceContent({
   const answersRef = useRef<Record<string, unknown>>({});
   const savedAnswersRef = useRef<Record<string, unknown>>({});
   const editedFieldsRef = useRef(new Set<string>());
-  const progressRequestRef = useRef(false);
+  const progressRequestRef = useRef<AbortController | null>(null);
+  const progressReminderRef = useRef<HTMLDialogElement>(null);
+  const progressReminderId = useId();
+  const progressPanelRef = useRef<HTMLElement>(null);
   const [checkingSession, setCheckingSession] = useState(false);
   const [generatingMigratedSummary, setGeneratingMigratedSummary] = useState(false);
   const [migratedIntelligenceRevision, setMigratedIntelligenceRevision] = useState(0);
   const reviewActive = useRef(true);
   useEffect(() => {
     reviewActive.current = true;
-    return () => { reviewActive.current = false; };
+    return () => {
+      reviewActive.current = false;
+      progressRequestRef.current?.abort();
+    };
   }, []);
   const onMigratedCheckComplete = useCallback((result: CoachMeetingArtifactsResponse) => {
     if (!reviewActive.current) return;
@@ -712,6 +718,11 @@ function ReviewInstanceContent({
   const isSummaryOnly = Boolean(definition?.summaryOnly);
   const canInitializeMigrated = definition ? canInitializeMigratedReview(definition) : false;
   const isSignatureStage = definition ? ['awaiting-signature', 'completed'].includes(definition.instance.status) : false;
+  const isProgressReview = reviewBookingFamily(definition?.template.reviewTypeCode) === 'progress_review';
+  const missingProgress = isProgressReview && !definition?.progressSnapshot;
+  const progressVersion = definition?.answerVersion || definition?.progressVersion;
+  const canCalculateProgress = Boolean(definition && !isSignatureStage && (definition.source !== 'aptem'
+    || (definition.migratedForm && definition.canCalculateProgress && progressVersion)));
   const isHistoricalPdfAvailable = Boolean(definition?.source === 'aptem' && definition.pdf?.available);
   const advisorSignature = definition?.signatures.advisor;
   const advisorSignaturePending = Boolean(
@@ -937,8 +948,8 @@ function ReviewInstanceContent({
   const requestClose = () => leaveGuard.requestLeave(onClose);
   const saveDraftAndLeave = async () => { if (await saveDraft()) leaveGuard.confirmLeave(); };
 
-  const complete = async () => {
-    if (!definition || isViewingAsCoach) return;
+  const complete = async (submitWithoutProgress = false) => {
+    if (!definition || formReadOnly || saving) return;
     if (mcmConfirmationField && String(answers[mcmConfirmationField.id] || '').toLowerCase() === 'yes' && !confirmedMcmBooking) {
       setError('The next MCM must have a confirmed date and time in the booking system before you can confirm it.');
       return;
@@ -969,6 +980,16 @@ function ReviewInstanceContent({
       if (firstMissingSection) setOpenSectionId(firstMissingSection.id);
       setError(REQUIRED_FIELDS_WARNING);
       return;
+    }
+    if (missingProgress && !submitWithoutProgress) {
+      setError(null);
+      progressReminderRef.current?.showModal();
+      return;
+    }
+    if (submitWithoutProgress && progressRequestRef.current) {
+      progressRequestRef.current.abort();
+      progressRequestRef.current = null;
+      setCalculating(false);
     }
     setSaving(true);
     setError(null);
@@ -1161,18 +1182,16 @@ function ReviewInstanceContent({
   /** Calculating is an explicit action and never happens on load, reload or
    *  reopen -- the snapshot below is whatever the backend already stored. */
   const calculateProgress = async () => {
-    if (!definition || calculating || isSignatureStage) return;
-    const migratedVersion = definition.answerVersion || definition.progressVersion;
-    if (definition.source === 'aptem' && (progressRequestRef.current || !definition.migratedForm
-      || !definition.canCalculateProgress || !migratedVersion
-      || saving || checkingSession || generatingSummary || uploadingTranscript || reopening)) return;
-    progressRequestRef.current = true;
+    if (!definition || !canCalculateProgress || progressRequestRef.current || busy) return;
+    const request = new AbortController();
+    progressRequestRef.current = request;
     setCalculating(true);
     setError(null);
     try {
       const updated = definition.source === 'aptem'
-        ? await calculateMigratedReviewProgress(definition.instance.id, migratedVersion!)
-        : await calculateReviewInstanceProgress(definition.instance.id);
+        ? await calculateMigratedReviewProgress(definition.instance.id, progressVersion!, request.signal)
+        : await calculateReviewInstanceProgress(definition.instance.id, request.signal);
+      if (request.signal.aborted) return;
       // Progress writes never save answers. Keep local text and edited-field
       // tracking, while accepting the new overlay/answer version.
       if (definition.source === 'aptem') {
@@ -1180,12 +1199,22 @@ function ReviewInstanceContent({
       } else {
         setDefinition(updated);
       }
+      if (progressReminderRef.current?.open) {
+        if (updated.progressSnapshot) {
+          progressReminderRef.current.close();
+          progressPanelRef.current?.focus();
+        } else {
+          setError('No Learning Progress figures were returned. You can try again or submit without progress.');
+        }
+      }
     } catch (err) {
-      if (isAbortError(err)) return;
+      if (request.signal.aborted || isAbortError(err)) return;
       setError(err instanceof Error ? err.message : 'Progress could not be calculated.');
     } finally {
-      progressRequestRef.current = false;
-      setCalculating(false);
+      if (progressRequestRef.current === request) {
+        progressRequestRef.current = null;
+        setCalculating(false);
+      }
     }
   };
 
@@ -1214,7 +1243,8 @@ function ReviewInstanceContent({
     }
   };
 
-  const busy = saving || calculating || generatingSummary || uploadingTranscript || reopening || checkingSession;
+  const reviewUpdatePending = saving || generatingSummary || uploadingTranscript || reopening || checkingSession;
+  const busy = reviewUpdatePending || calculating;
   const pageMode = presentation === 'page';
   const headingLabel = definition ? reviewDisplayTitle(definition, 'Review', false) : '';
   const reviewName = definition ? reviewDisplayTitle(definition) : '';
@@ -1238,7 +1268,7 @@ function ReviewInstanceContent({
     && definition && ['not-scheduled', 'scheduled', 'in-progress'].includes(
       definition.migratedForm ? definition.localStatus || '' : definition.instance.status);
   const completionAction = canSubmitReview ? (
-    <button type="button" onClick={complete} disabled={busy || loading} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary-600 px-5 text-xs font-bold text-white shadow-sm transition hover:bg-primary-700 disabled:opacity-60">
+    <button type="button" onClick={() => void complete()} disabled={loading || reviewUpdatePending || (calculating && !missingProgress)} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary-600 px-5 text-xs font-bold text-white shadow-sm transition hover:bg-primary-700 disabled:opacity-60">
       <AppIcon className={saving ? 'ri-loader-4-line animate-spin' : 'ri-check-double-line'}></AppIcon>
       {saving ? 'Saving...' : mcmPageCompletion ? 'Complete review' : definition?.migratedForm ? 'Submit Review' : requiredSignatures.length ? 'Send for signatures' : 'Complete review'}
     </button>
@@ -1715,19 +1745,18 @@ function ReviewInstanceContent({
                 code, never by the template's name. Calculating is locked once
                 the review reaches the signature step, so the figures a party
                 signs cannot move afterwards. */}
-            {['progress_review', 'aptem_progress_review'].includes(definition.template.reviewTypeCode || '')
+            {isProgressReview
               && !(definition.source === 'aptem' && definition.readOnly && !definition.migratedForm
                 && (definition.instance.status === 'completed' || definition.sections.some(section => section.historicalPresentation))
                 && !definition.progressSnapshot && hasImportedProgress(definition.sections)) ? (
               <ReviewProgressPanel
+                ref={progressPanelRef}
                 snapshot={definition.progressSnapshot}
                 useCoachProgrammeTarget
                 requireRequiredActivities={!isSignatureStage && ['not-scheduled', 'scheduled', 'in-progress'].includes(definition.instance.status)}
                 ragHistory={definition.ragHistory}
                 showCalculateAction={showMigratedCoachActions ? true : undefined}
-                canCalculate={!isSignatureStage && (definition.source !== 'aptem'
-                  || Boolean(definition.migratedForm && definition.canCalculateProgress
-                    && (definition.answerVersion || definition.progressVersion)))}
+                canCalculate={canCalculateProgress}
                 calculating={calculating}
                 disabled={Boolean(definition.migratedForm && busy)}
                 onCalculate={() => { void calculateProgress(); }}
@@ -2103,6 +2132,27 @@ function ReviewInstanceContent({
           {completionAction}
         </div> : null}
       </footer>
+      {canSubmitReview && missingProgress && (
+        <dialog ref={progressReminderRef} role="alertdialog" aria-labelledby={progressReminderId} aria-describedby={`${progressReminderId}-help`}
+          className="m-auto max-h-[90vh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-background-200 bg-white p-6 shadow-2xl backdrop:bg-black/50">
+          <h2 id={progressReminderId} className="text-lg font-bold text-foreground-900">Learning Progress hasn't been calculated</h2>
+          <p id={`${progressReminderId}-help`} className="mt-2 text-sm leading-6 text-foreground-600">
+            {canCalculateProgress ? 'Calculate now to review the figures, or submit this review without them.'
+              : 'Calculation is unavailable for this review. You can still submit it without progress figures.'}
+          </p>
+          {error && <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+          <div className="mt-5 flex flex-wrap gap-2">
+            {canCalculateProgress && <button type="button" onClick={() => void calculateProgress()} disabled={busy}
+              className="rounded-lg bg-primary-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-60">
+              {calculating ? 'Calculating...' : 'Calculate'}
+            </button>}
+            <button type="button" onClick={() => progressReminderRef.current?.close()}
+              className="rounded-lg px-4 py-2 text-sm font-semibold text-foreground-600 hover:bg-background-100">Back to form</button>
+            <button type="button" disabled={reviewUpdatePending} onClick={() => { progressReminderRef.current?.close(); void complete(true); }}
+              className="rounded-lg border border-background-300 px-4 py-2 text-sm font-bold text-foreground-800 hover:bg-background-100 disabled:opacity-60">Submit without progress</button>
+          </div>
+        </dialog>
+      )}
     </>
   );
 
