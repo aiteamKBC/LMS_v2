@@ -6,9 +6,11 @@ timetable supplied the name. No Graph calls, media downloads or mail here.
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import timedelta
+import hashlib
 import json
 import logging
 import re
+from uuid import UUID
 
 from django.db import connection, transaction
 from django.utils import timezone
@@ -70,14 +72,15 @@ def roster(records, start, directory):
         identity = identity.get('user') or identity
         email = str(record.get('emailAddress') or '').strip().casefold()
         key = str(identity.get('id') or email).casefold()
+        tenant = str(identity.get('tenantId') or '').strip().casefold()
         label = str(identity.get('displayName') or '').strip()
         role = str(record.get('role') or '').lower()
         if not key or not label:
             continue
         row = people.setdefault(key, dict(
-            id=key, name=label, role=role, email=email, intervals=[],
+            id=key, tenant=tenant, name=label, role=role, email=email, intervals=[],
             service_account=False, trusted_staff=bool(email and email in directory)))
-        if ((row['name'], row['email'], row['role']) != (label, email, role)
+        if ((row['name'], row['email'], row['role'], row['tenant']) != (label, email, role, tenant)
                 or 'application' in str(identity.get('@odata.type', '')).lower()):
             row['service_account'] = True
         for interval in record.get('attendanceIntervals') or []:
@@ -91,7 +94,37 @@ def _label_key(label):
     return name_key(re.sub(r'^(?:dr|prof|professor|mr|ms|mrs)\.?\s+', '', label.strip(), flags=re.I))
 
 
-def decide(records, artifacts, directory):
+def speaker_digest(person):
+    """Bind a reviewed external alias to a precise attendance identity."""
+    if person['service_account'] or not person['trusted_staff'] or not person['email']:
+        return None
+    try:
+        tenant, subject = UUID(person['tenant']), UUID(person['id'])
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return None
+    if not tenant.int or not subject.int:
+        return None
+    fields = [str(tenant), str(subject), person['email'], person['name'].casefold()]
+    return hashlib.sha256(json.dumps(fields, separators=(',', ':')).encode()).hexdigest()
+
+
+def approved_speakers(group_id):
+    """An alias never grants teaching access or overrides speaker election."""
+    if not group_id:
+        return {}
+    with connection.cursor() as cursor:
+        cursor.execute(f"""SELECT a.staff_id, a.identity_digest, a.display_name
+            FROM "Feedback".lecture_speaker_aliases a
+            JOIN {TABLE} t ON t.delivery_id=a.source_delivery_id
+            JOIN "Feedback".feedback_deliveries d ON d.id=t.delivery_id
+            WHERE a.enabled AND a.group_id=%s AND d.group_id=a.group_id
+              AND d.status<>'cancelled' AND d.attendance_source=%s
+              AND t.state IN ('verified','confirmed') AND t.resolved_name=a.display_name
+              AND d.tutor_name=a.display_name""", [group_id, ATTENDANCE])
+        return {(pk, digest): name for pk, digest, name in cursor.fetchall()}
+
+
+def decide(records, artifacts, directory, *, aliases=None):
     """Never equate attendance alone, a generic admin role or a shared name with teaching."""
     if not records:
         return Decision('pending', 'awaiting_attendance')
@@ -100,6 +133,7 @@ def decide(records, artifacts, directory):
     if not recordings:
         return Decision('pending', 'awaiting_recording')
     winners = {}
+    used_alias = False
     missing = False
     for part in recordings:
         start, end = instant(part.get('created_datetime')), instant(part.get('end_datetime'))
@@ -120,13 +154,21 @@ def decide(records, artifacts, directory):
             return Decision('review', 'staff_identity_ambiguous')
         pk, label = next(iter(candidates.items()))
         if not _label_key(label) or _label_key(label) != _label_key(winner['name']):
+            digest = speaker_digest(winner)
+            approved = (aliases or {}).get((pk, digest)) if digest else None
+            if not approved or approved.casefold() != winner['name'].casefold():
+                return Decision('review', 'staff_name_mismatch')
+            label = approved
+            used_alias = True
+        if pk in winners and winners[pk] != label:
             return Decision('review', 'staff_name_mismatch')
         winners[pk] = label
     if len(winners) > 1:
         return Decision('review', 'multiple_teachers')
     if missing or not winners:
         return Decision('pending', 'awaiting_transcript')
-    return Decision('verified', ELECTION_REVISION, next(iter(winners.values())))
+    reason = 'approved_speaker_alias' if used_alias else ELECTION_REVISION
+    return Decision('verified', reason, next(iter(winners.values())))
 
 
 def evidence(occurrence):
@@ -174,7 +216,12 @@ def resolve(delivery_id, directory):
         row = cursor.fetchone()
         if not row:
             return 'skipped'
-        value = decide(*evidence(delivery.occurrence_key), directory)
+        if delivery.status == 'cancelled':
+            cursor.execute(f"""UPDATE {TABLE} SET state='review',reason='lecture_cancelled',
+                next_check_at=NULL,revision=revision+1,updated_at=now() WHERE delivery_id=%s""", [delivery_id])
+            return 'skipped'
+        value = decide(*evidence(delivery.occurrence_key), directory,
+                       aliases=approved_speakers(delivery.group_id))
         retry_at = None
         if value.state == 'pending':
             if timezone.now() - row[0] >= timedelta(hours=24):

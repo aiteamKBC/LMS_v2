@@ -1,4 +1,5 @@
 """Synthetic attendance and transcripts. Database cases use the isolated attendee runner."""
+from dataclasses import replace
 from datetime import timedelta
 import importlib
 import json
@@ -14,7 +15,7 @@ from django.utils import timezone
 
 from . import lecture_attribution as lecturers, lecture_reviews as reviews
 from .feedback_delivery import LectureOccurrence, QR_SCHEDULE_SOURCE, sync_post_lecture_feedback
-from .models import FeedbackDelivery, FeedbackForm, FeedbackQuestion, FeedbackSection
+from .models import FeedbackDelivery, FeedbackDeliveryRecipient, FeedbackForm, FeedbackQuestion, FeedbackSection
 
 
 def evidence():
@@ -33,6 +34,30 @@ def evidence():
 
 
 class LecturerTests(unittest.TestCase):
+    def test_reviewed_alias_is_bound_to_active_staff_tenant_subject_email_and_label(self):
+        register, parts, staff = evidence()
+        identity = register[1]['identity']
+        identity.update(id=str(uuid4()), tenantId=str(uuid4()))
+        staff['two@example.test'][12] = 'Directory Name'
+        person = lecturers.roster(register, timezone.now(), staff)[1]
+        digest = lecturers.speaker_digest(person)
+        self.assertTrue(digest)
+        aliases = {(12, digest): 'Teacher Two'}
+        self.assertEqual(lecturers.decide(register, parts, staff, aliases=aliases).name, 'Teacher Two')
+        self.assertEqual(lecturers.decide(register, parts, staff).state, 'review')
+        for key in ['tenantId', 'id']:
+            with patch.dict(identity, {key: str(uuid4())}):
+                self.assertEqual(lecturers.decide(register, parts, staff, aliases=aliases).state, 'review')
+        for substitute in [{}, {17: 'Directory Name'}, {12: 'Directory Name', 17: 'Other'}]:
+            with patch.dict(staff, {'two@example.test': substitute}):
+                self.assertEqual(lecturers.decide(register, parts, staff, aliases=aliases).state, 'review')
+        with patch.dict(register[1], {'emailAddress': 'alternate@example.test'}), \
+                patch.dict(staff, {'alternate@example.test': {12: 'Directory Name'}}):
+            self.assertEqual(lecturers.decide(register, parts, staff, aliases=aliases).state, 'review')
+        with patch.dict(aliases, {(12, digest): 'Other'}):
+            self.assertEqual(lecturers.decide(register, parts, staff, aliases=aliases).state, 'review')
+        self.assertEqual(lecturers.decide(register, [], staff, aliases=aliases).state, 'pending')
+
     def test_substitute_speaker_needs_both_identity_and_sustained_teaching(self):
         register, parts, staff = evidence()
         self.assertEqual(lecturers.decide(register, parts, staff).name, 'Teacher Two')
@@ -67,10 +92,11 @@ class LecturerPostgresTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         assert connection.vendor == 'postgresql' and connection.settings_dict['NAME'].startswith('lms_attendee_')
-        migration = importlib.import_module('engagement_api.migrations.0022_lecture_attribution')
-        for _ in range(2):
-            with connection.schema_editor() as editor:
-                migration.install(None, editor)
+        for name in ['0022_lecture_attribution', '0024_lecture_speaker_aliases']:
+            migration = importlib.import_module('engagement_api.migrations.' + name)
+            for _ in range(2):
+                with connection.schema_editor() as editor:
+                    migration.install(None, editor)
 
     def setUp(self):
         module = str(uuid4())
@@ -95,6 +121,44 @@ class LecturerPostgresTests(unittest.TestCase):
             self.assertEqual(lecturers.process_pending(), {'verified': 1})
             self.assertEqual(self.sync().tutor_name, 'Teacher Two')
             self.assertEqual(lecturers.process_pending(), {})
+
+    def test_approved_alias_applies_to_its_group_only_while_source_is_valid(self):
+        self.lecture = replace(self.lecture, group_id=str(uuid4()))
+        first = self.sync()
+        self.register[1]['identity'].update(id=str(uuid4()), tenantId=str(uuid4()))
+        with patch.object(lecturers, 'evidence', return_value=(self.register, self.parts)):
+            self.assertEqual(lecturers.resolve(first.pk, self.staff), 'verified')
+            self.staff['two@example.test'][12] = 'Directory Name'
+            person = lecturers.roster(self.register, timezone.now(), self.staff)[1]
+            digest = lecturers.speaker_digest(person)
+            with connection.cursor() as cursor:
+                cursor.execute("""INSERT INTO "Feedback".lecture_speaker_aliases
+                    (group_id,staff_id,identity_digest,display_name,source_delivery_id)
+                    VALUES (%s,12,%s,'Teacher Two',%s)""", [self.lecture.group_id, digest, first.pk])
+            self.assertEqual(lecturers.approved_speakers('other'), {})
+            self.lecture = replace(self.lecture, key=str(uuid4()))
+            second = self.sync()
+            self.assertEqual(lecturers.resolve(second.pk, self.staff), 'verified')
+            second.refresh_from_db()
+            self.assertEqual(second.tutor_name, 'Teacher Two')
+            FeedbackDelivery.objects.filter(pk=first.pk).update(status='cancelled')
+            self.assertFalse(lecturers.approved_speakers(self.lecture.group_id))
+
+    def test_cancelled_lecture_stays_cancelled_on_reconciliation(self):
+        delivery = self.sync()
+        revoked = timezone.now()
+        recipient = FeedbackDeliveryRecipient.objects.create(
+            delivery=delivery, learner_id='9999', learner_name='Synthetic', revoked_at=revoked)
+        FeedbackDelivery.objects.filter(pk=delivery.pk).update(status='cancelled')
+        result = sync_post_lecture_feedback(self.lecture, [], attendance_finalized=True)
+        self.assertEqual(result['deliveryIds'], [])
+        self.assertEqual(lecturers.resolve(delivery.pk, self.staff), 'skipped')
+        self.assertEqual(lecturers.process_pending(), {})
+        delivery.refresh_from_db()
+        recipient.refresh_from_db()
+        self.assertEqual(delivery.status, 'cancelled')
+        self.assertEqual(recipient.revoked_at, revoked)
+        self.assertFalse(json.loads(reviews._queue().content)['lectures'])
 
     def test_qr_conversion_missing_media_review_authorisation_and_stale_decision(self):
         FeedbackDelivery.objects.create(form=self.form, occurrence_key=self.lecture.key, tutor_name='Teacher One',
