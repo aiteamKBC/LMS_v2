@@ -21,6 +21,7 @@ export default function RegisterTabs({ active, onChange }: RegisterTabsProps) {
           <button
             key={tab.key}
             type="button"
+            data-active={isActive}
             onClick={() => onChange(tab.key)}
             className={`flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium transition-colors ${
               isActive

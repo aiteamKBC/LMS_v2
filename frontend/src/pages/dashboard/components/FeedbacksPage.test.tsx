@@ -6,7 +6,7 @@ import FeedbacksPage from './FeedbacksPage';
 
 vi.mock('@/api/feedback', () => ({ feedbackApi: {
   insightsDashboard: vi.fn(), qualityTickets: vi.fn(), qualityTicketDetail: vi.fn(), updateQualityTicket: vi.fn(),
-  response: vi.fn(), createQualityTicket: vi.fn(),
+  response: vi.fn(), createQualityTicket: vi.fn(), lectureReviews: vi.fn(), confirmLecturer: vi.fn(),
 } }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account: { id: 7 } } }) }));
 
@@ -43,6 +43,43 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('Feedbacks workspace', () => {
+  const reviews = {
+    lectures: [{ id: 5, revision: 3, session: 'Design workshop', scheduled: 'Other Tutor',
+      group: 'Group A', reason: 'multiple_teachers', startsAt: '2026-07-01T09:00:00Z' }],
+    teachers: [{ id: 17, name: 'Sample Teacher' }],
+  };
+  it('opens lecturer review on demand and returns to the cached list', async () => {
+    vi.mocked(feedbackApi.lectureReviews).mockResolvedValue(reviews);
+    show(); await loaded();
+    expect(feedbackApi.lectureReviews).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Review lecturers' }));
+    expect(await screen.findByText('Design workshop')).toBeVisible();
+    expect(screen.getByText(/confirmation can trigger feedback emails/i)).toBeVisible();
+    expect(screen.getByText(/10:00 · Group A/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Review lecturers' }));
+    await waitFor(() => expect(screen.queryByText('Design workshop')).toBeNull());
+    expect(feedbackApi.insightsDashboard).toHaveBeenCalledTimes(1);
+    expect(feedbackApi.confirmLecturer).not.toHaveBeenCalled();
+  });
+
+  it('deep links without fetching the report and keeps the selection on a failed save', async () => {
+    vi.mocked(feedbackApi.lectureReviews).mockResolvedValue(reviews);
+    vi.mocked(feedbackApi.confirmLecturer).mockRejectedValueOnce(new Error('Try again'))
+      .mockResolvedValueOnce({ confirmed: 5, teacher: 'Sample Teacher' });
+    show('/curriculum/quality-demo?view=feedbacks&lecturers=review');
+    const select = await screen.findByRole('combobox', { name: 'Lecturer' });
+    const save = screen.getByRole('button', { name: 'Confirm lecturer' });
+    expect(save).toBeDisabled();
+    fireEvent.change(select, { target: { value: '17' } });
+    fireEvent.click(save);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Try again');
+    expect(select).toHaveValue('17');
+    expect(feedbackApi.confirmLecturer).toHaveBeenCalledWith(5, 3, 17);
+    fireEvent.click(save);
+    expect(await screen.findByText('No lectures need review.')).toBeVisible();
+    expect(feedbackApi.insightsDashboard).not.toHaveBeenCalled();
+    expect(feedbackApi.qualityTickets).not.toHaveBeenCalled();
+  });
   it('counts and shows only positive responses without tickets while preserving all responses in All', async () => {
     const responses = [
       ...rows,

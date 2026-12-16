@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import styles from "../bulkAttendance.module.css";
 
 export interface FilterOption {
   value: string;
@@ -53,7 +54,7 @@ export default function FilterCard({
         disabled={disabled}
         onClick={() => setOpen((prev) => !prev)}
         className={`flex w-full items-center rounded-lg border bg-background-50 text-left transition-colors ${
-          compact ? "h-11 gap-2 px-3" : "gap-3 p-4"
+          compact ? `${styles.filterButton} min-h-[68px] gap-3 px-3 py-2.5` : "gap-3 p-4"
         } ${
           disabled
             ? "cursor-not-allowed border-background-200 opacity-60"
@@ -62,22 +63,16 @@ export default function FilterCard({
       >
         {compact ? (
           <>
-            <i
-              className={`${icon} shrink-0 text-base ${
-                isActive ? "text-primary-600" : "text-foreground-500"
-              }`}
-            />
-            <span className="hidden shrink-0 font-label text-xs uppercase tracking-wide text-foreground-400 lg:inline">
-              {label}
+            <span className={styles.filterIcon}>
+              <i className={`${icon} text-lg`} aria-hidden="true" />
             </span>
-            <span
-              className={`min-w-0 flex-1 truncate text-sm ${
-                isActive
-                  ? "font-medium text-foreground-950"
-                  : "text-foreground-500"
-              }`}
-            >
-              {selected ? selected.label : placeholder}
+            <span className="min-w-0 flex-1">
+              <span className={styles.filterLabel}>
+                {label}
+              </span>
+              <span className={styles.filterValue}>
+                {selected ? selected.label : placeholder}
+              </span>
             </span>
             <i
               className={`ri-arrow-down-s-line shrink-0 text-base text-foreground-500 transition-transform ${
@@ -118,7 +113,7 @@ export default function FilterCard({
       </button>
 
       {open && !disabled && (
-        <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-20 max-h-64 overflow-y-auto rounded-lg border border-background-300 bg-background-50 p-1.5 shadow-lg">
+        <div className={`${compact ? styles.filterMenu : ""} absolute left-0 right-0 top-[calc(100%+6px)] z-20 max-h-64 overflow-y-auto rounded-lg border border-background-300 bg-background-50 p-1.5 shadow-lg`}>
           {options.map((option) => {
             const active = option.value === value;
             return (
@@ -129,7 +124,7 @@ export default function FilterCard({
                   onChange(option.value);
                   setOpen(false);
                 }}
-                className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-sm transition-colors ${
+                className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-sm transition-colors ${compact ? `${styles.filterOption} ${active ? styles.filterOptionActive : ""}` : ""} ${
                   active
                     ? "bg-primary-100 text-primary-800"
                     : "text-foreground-700 hover:bg-background-100"
