@@ -1,0 +1,132 @@
+"""Synthetic attendance and transcripts. Database cases use the isolated attendee runner."""
+from datetime import timedelta
+import importlib
+import json
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from django.conf import settings
+from django.db import connection
+from django.test import RequestFactory
+from django.utils import timezone
+
+from . import lecture_attribution as lecturers, lecture_reviews as reviews
+from .feedback_delivery import LectureOccurrence, QR_SCHEDULE_SOURCE, sync_post_lecture_feedback
+from .models import FeedbackDelivery, FeedbackForm, FeedbackQuestion, FeedbackSection
+
+
+def evidence():
+    start, end = '2026-01-01T12:00:00Z', '2026-01-01T12:20:00Z'
+    staff = {'one@example.test': {11: 'Teacher One'}, 'two@example.test': {12: 'Teacher Two'}}
+    attendees = [
+        dict(identity={'id': address, 'displayName': next(iter(teachers.values()))},
+             emailAddress=address, role='Presenter', attendanceIntervals=[dict(joinDateTime=start, leaveDateTime=end)])
+        for address, teachers in staff.items()
+    ]
+    common = dict(occurrence_id='lecture', content_correlation_id='part', created_datetime=start, end_datetime=end)
+    timeline = dict(version=1, cues=[dict(speaker='Teacher Two', start=t, end=t + 59) for t in range(0, 1200, 60)])
+    parts = [dict(id=1, artifact_type='recording', metadata={}, **common),
+             dict(id=2, artifact_type='transcript', metadata=dict(lmsTranscriptTimeline=timeline), **common)]
+    return attendees, parts, staff
+
+
+class LecturerTests(unittest.TestCase):
+    def test_substitute_speaker_needs_both_identity_and_sustained_teaching(self):
+        register, parts, staff = evidence()
+        self.assertEqual(lecturers.decide(register, parts, staff).name, 'Teacher Two')
+        self.assertEqual(lecturers.decide(register, parts, {}).state, 'review')
+        staff['two@example.test'][12] = 'Another Person'
+        self.assertEqual(lecturers.decide(register, parts, staff).reason, 'staff_name_mismatch')
+        staff['two@example.test'][13] = 'Teacher Two'
+        self.assertEqual(lecturers.decide(register, parts, staff).state, 'review')
+
+    def test_late_evidence_is_retryable_and_handover_is_reviewed(self):
+        register, parts, staff = evidence()
+        self.assertEqual(lecturers.decide([], parts, staff).state, 'pending')
+        self.assertEqual(lecturers.decide(register, [], staff).state, 'pending')
+        self.assertEqual(lecturers.decide(register, parts[:1], staff).state, 'pending')
+        for cue in parts[1]['metadata']['lmsTranscriptTimeline']['cues'][:10]:
+            cue['speaker'] = 'Teacher One'
+        self.assertEqual(lecturers.decide(register, parts, staff).reason, 'multiple_teachers')
+
+    def test_learner_employer_and_unrelated_staff_cannot_read_or_confirm(self):
+        for role in ['learner', 'employer', 'staff']:
+            with patch('login.permissions.authenticate_request', return_value=SimpleNamespace(role=role)), \
+                    patch('login.permissions._accesses_of', return_value=set()):
+                self.assertEqual(reviews.review(RequestFactory().get('/')).status_code, 403)
+                request = RequestFactory().post('/', data={}, content_type='application/json')
+                request._dont_enforce_csrf_checks = True
+                self.assertEqual(reviews.review(request).status_code, 403)
+        self.assertEqual(reviews.review(RequestFactory().post('/')).status_code, 403)
+
+
+@unittest.skipUnless(getattr(settings, 'ATTENDEE_TEST_ISOLATED', False), 'Disposable PostgreSQL required')
+class LecturerPostgresTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        assert connection.vendor == 'postgresql' and connection.settings_dict['NAME'].startswith('lms_attendee_')
+        migration = importlib.import_module('engagement_api.migrations.0022_lecture_attribution')
+        for _ in range(2):
+            with connection.schema_editor() as editor:
+                migration.install(None, editor)
+
+    def setUp(self):
+        module = str(uuid4())
+        self.form = FeedbackForm.objects.create(title='Teaching', form_type='post_lecture', status='published',
+                                                delivery_scope='module', module_catalogue_id=module, created_by='test')
+        section = FeedbackSection.objects.create(form=self.form, title='Session')
+        FeedbackQuestion.objects.create(section=section, question_type='long_text', question_text='How was the session?')
+        self.lecture = LectureOccurrence(key=str(uuid4()), module_catalogue_id=module,
+                                         tutor_name='Teacher One', starts_at=timezone.now(),
+                                         attendance_source=lecturers.ATTENDANCE)
+        self.register, self.parts, self.staff = evidence()
+
+    def sync(self):
+        result = sync_post_lecture_feedback(self.lecture, [], attendance_finalized=True)
+        return FeedbackDelivery.objects.get(pk=result['deliveryIds'][0])
+
+    def test_automatic_verification_once_per_final_register(self):
+        delivery = self.sync()
+        self.assertEqual(delivery.tutor_name, '')
+        with patch.object(lecturers, 'evidence', return_value=(self.register, self.parts)), \
+                patch.object(lecturers, 'teaching_directory', return_value=self.staff):
+            self.assertEqual(lecturers.process_pending(), {'verified': 1})
+            self.assertEqual(self.sync().tutor_name, 'Teacher Two')
+            self.assertEqual(lecturers.process_pending(), {})
+
+    def test_qr_conversion_missing_media_review_authorisation_and_stale_decision(self):
+        FeedbackDelivery.objects.create(form=self.form, occurrence_key=self.lecture.key, tutor_name='Teacher One',
+                                        module_catalogue_id=self.lecture.module_catalogue_id, available_at=timezone.now(),
+                                        attendance_source=QR_SCHEDULE_SOURCE)
+        delivery = self.sync()
+        self.assertEqual(delivery.tutor_name, '')
+        with patch.object(lecturers, 'evidence', return_value=(self.register, [])):
+            self.assertEqual(lecturers.resolve(delivery.pk, self.staff), 'pending')
+            self.assertEqual(lecturers.resolve(delivery.pk, self.staff), 'skipped')
+            with connection.cursor() as cursor:
+                cursor.execute(f'UPDATE {lecturers.TABLE} SET created_at=%s,next_check_at=now() WHERE delivery_id=%s',
+                               [timezone.now() - timedelta(days=2), delivery.pk])
+            self.assertEqual(lecturers.resolve(delivery.pk, self.staff), 'review')
+        actor = SimpleNamespace(role='staff', pk=7)
+        with patch.object(reviews, 'teaching_directory', return_value=self.staff), \
+                patch.object(reviews, 'authenticate_request', return_value=actor), \
+                patch('login.permissions.authenticate_request', return_value=actor), \
+                patch('login.permissions._accesses_of', return_value={reviews.ACCESS_CURRICULUM}):
+            result = json.loads(reviews.review(RequestFactory().get('/')).content)
+            row = next(r for r in result['lectures'] if r['id'] == delivery.pk)
+            self.assertEqual(row['scheduled'], 'Teacher One')
+
+            def save(pk):
+                payload = dict(deliveryId=delivery.pk, staffId=pk, revision=row['revision'])
+                request = RequestFactory().post('/', data=payload, content_type='application/json')
+                request._dont_enforce_csrf_checks = True
+                return reviews.review(request).status_code
+
+            self.assertEqual(save(999), 400)
+            self.assertEqual(save(12), 200)
+            self.assertEqual(save(11), 409)
+            self.assertEqual(self.sync().tutor_name, 'Teacher Two')
+            self.assertEqual(lecturers.resolve(delivery.pk, self.staff), 'skipped')
+            self.assertFalse(json.loads(reviews.review(RequestFactory().get('/')).content)['lectures'])
