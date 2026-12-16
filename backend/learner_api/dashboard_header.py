@@ -19,7 +19,7 @@ from .learner_detail import (SOURCE_MODELS, _first_session_unlocked, _iso_date,
                              DEFAULT_PROGRAMME_STATUS, programme_status, access_gate,
                              learning_access, student_activity_available, _s)
 from .models import LearnerProfile
-from .module_placement_sql import group_coach_name_sql, module_placement_names_sql
+from .module_placement_sql import current_module_sql, group_coach_name_sql, module_placement_names_sql
 from .learning_plan import (_effective_plan_ids,
                             install_canonical_training_plan_module_ids)
 from .overview_week import upcoming_assignment_deadlines
@@ -235,6 +235,9 @@ def dashboard_modules(source, owner, *, include_coach=True, include_week_counts=
     ids = sorted(source._dashboard_assigned_ids)
     if not ids:
         return ids, []
+    # Only a second assignment can replace an undated match on the home card.
+    # Project eligibility for that choice without filtering the assigned history.
+    alternate = current_module_sql('m') if len(ids) > 1 else 'false'
     # The coach names are read through curriculum.group_coaches (curriculum.groups no longer
     # stores coach_name, and curriculum.modules has no coach column).
     coach_column = f",{group_coach_name_sql('g')} AS coach_name" if include_coach else ''
@@ -244,7 +247,7 @@ def dashboard_modules(source, owner, *, include_coach=True, include_week_counts=
     with connections['enrolment'].cursor() as cur:
         cur.execute(f'''SELECT m.module_catalogue_id AS id,m.title,m.start_date,m.end_date,
             {module_placement_names_sql('m')},m.sessions_number,
-            (m.deleted_at IS NULL AND NOT coalesce(m.is_programme_deleted,false)) AS can_be_current,
+            ({alternate}) AS can_be_current,
             {week_count} AS week_count{coach_column}
             FROM curriculum.modules m{coach_join}
             WHERE m.module_catalogue_id=ANY(%s) ORDER BY m.title''', [ids])
