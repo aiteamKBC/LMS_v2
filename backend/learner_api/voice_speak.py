@@ -19,10 +19,12 @@ Generation uses the Realtime API (``gpt-realtime-2.1-mini``): OpenAI's speech
 models (``tts-1``, ``gpt-4o-mini-tts``) shut down on 6 January 2027. The model
 is told to read the text exactly; its own transcript of what it said is
 compared with the text, and a clip that doesn't match is asked for again,
-then refused (the app then speaks it with the phone's voice).
+then refused (the app's conversation then pauses; it never mixes voices).
 
-Limits, per signed-in account: ``MAX_CLIPS`` per request, and ``DAILY_LIMIT``
-newly generated clips a UK day (clips already stored don't count).
+Limits, per signed-in account: ``MAX_CLIPS`` per request. No daily limit:
+every clip is the LMS's own content (fixed lines, quiz questions and
+options), made once and then served to everyone, so the cost is bounded by
+the content itself.
 """
 import asyncio
 import base64
@@ -33,12 +35,9 @@ import io
 import json
 import logging
 import re
-import time
 import wave
-from datetime import datetime
 
 import aiohttp
-from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.core.cache import cache
@@ -50,7 +49,6 @@ from .reflection_ai import _error
 
 logger = logging.getLogger(__name__)
 
-UK = ZoneInfo("Europe/London")
 
 MODEL = "gpt-realtime-2.1-mini"
 VOICE = "marin"
@@ -60,8 +58,6 @@ VERSION = 2
 MAX_CLIPS = 16
 #: New clips at once (each is one Realtime session).
 PARALLEL = 4
-#: A ten-question quiz with four options needs about 50 clips the first time.
-DAILY_LIMIT = 300
 MAX_TEXT_CHARS = 1200
 #: Each generation's own time limit, well inside the site's 55 s.
 GENERATION_SECONDS = 25
@@ -78,6 +74,10 @@ INSTRUCTIONS = (
 
 LETTERS = "ABCDEF"
 
+#: The word said for each option's letter: each clearly its own sound (the
+#: radio alphabet), where letters alone (B, D, E) sound alike, more so in a car.
+OPTION_WORDS = dict(zip(LETTERS, ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"]))
+
 #: Every fixed line the app may ask for, word for word as the app's own
 #: (the phone speaks the same words when a clip can't be had).
 PHRASES = {
@@ -91,13 +91,14 @@ PHRASES = {
         "It's outside working hours, so you can answer now, "
         "and I'll ask which working day and time to record it for."
     ),
+    "quiz_resume": "Let's finish {title}. You've answered {done} of {total}.",
     "quiz_intro": "{title}. {count} After each, say the option you choose.",
     "question_of": "Question {at} of {total}.",
     "choose_one": "Choose one.",
     "choose_all": "Choose all that apply.",
-    "option": "Option {letter}.",
+    "option": "{word}.",
     "say_option": "Say {options}.",
-    "say_options_multiple": "Say every option you choose, like option A and C.",
+    "say_options_multiple": "Say every option you choose, like Alpha and Charlie.",
     "did_not_catch": "Sorry, I didn't catch that.",
     "you_chose": "You chose {letters}.",
     "confirm_hint": "Say yes, or no to choose again.",
@@ -219,6 +220,11 @@ def phrase_text(key, args, *, name="", quiz_title=None, question_count=None):
             )
             return template.format(title=quiz_title, score=score)
         return template.format(title=quiz_title, count=count_line)
+    if key == "quiz_resume":
+        if not quiz_title:
+            raise ClipRefused("quizId is needed.")
+        total = _int(args, "total", 1, 100)
+        return template.format(title=quiz_title, done=_int(args, "done", 1, total), total=total)
     if key == "record_as":
         weekday = _int(args, "weekday", 1, 5)
         month = _int(args, "month", 1, 12)
@@ -232,17 +238,15 @@ def phrase_text(key, args, *, name="", quiz_title=None, question_count=None):
         total = _int(args, "total", 1, 100)
         return template.format(at=_int(args, "at", 1, total), total=total)
     if key == "option":
-        return template.format(letter=_letters(args.get("letter"))[0])
+        return template.format(word=OPTION_WORDS[_letters(args.get("letter"))[0]])
     if key == "say_option":
         count = _int(args, "count", 1, len(LETTERS))
-        letters = list(LETTERS[:count])
-        options = (
-            f"option {letters[0]}" if count == 1 else f"option {', '.join(letters[:-1])} or {letters[-1]}"
-        )
+        words = [OPTION_WORDS[c] for c in LETTERS[:count]]
+        options = words[0] if count == 1 else f"{', '.join(words[:-1])} or {words[-1]}"
         return template.format(options=options)
     if key == "you_chose":
-        letters = _letters(args.get("letters"))
-        said = letters[0] if len(letters) == 1 else f"{', '.join(letters[:-1])} and {letters[-1]}"
+        words = [OPTION_WORDS[c] for c in _letters(args.get("letters"))]
+        said = words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
         return template.format(letters=said)
     if key in ("passed", "not_passed"):
         return template.format(percent=_int(args, "percent", 0, 100))
@@ -315,25 +319,6 @@ def spoken_matches(text, transcript, threshold=0.92):
     if not wanted:
         return False
     return difflib.SequenceMatcher(None, wanted, said).ratio() >= threshold
-
-
-def daily_key(who, now=None):
-    day = datetime.fromtimestamp(now or time.time(), UK).strftime("%Y%m%d")
-    return f"voice-speak:{who}:{day}"
-
-
-def over_daily_limit(who, count, now=None):
-    """Count ``count`` new clips for today (UK); True once ``DAILY_LIMIT`` is passed."""
-    if count <= 0:
-        return False
-    key = daily_key(who, now)
-    try:
-        cache.add(key, 0, timeout=26 * 3600)
-        total = cache.incr(key, count)
-    except Exception:  # noqa: BLE001 - the cache must never stop the journey
-        logger.warning("Voice speak limit cache unavailable; allowing request", exc_info=True)
-        return False
-    return total > DAILY_LIMIT
 
 
 async def _generate(session, text, safety_id):
@@ -500,9 +485,6 @@ def speak_clips(request):
     missing = sorted({t for t, key in keys.items() if not _stored(key)})
     made = {}
     if missing:
-        if over_daily_limit(who, len(missing)):
-            return _error("You've used spoken clips a lot today. The phone's voice reads the rest.", 429,
-                          "voice_limit_reached")
         safety_id = hashlib.sha256(f"kbc-learner:{who}".encode()).hexdigest()
         for text, wav in zip(missing, generate_clips(missing, safety_id)):
             if wav is None:

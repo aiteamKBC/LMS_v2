@@ -19,8 +19,8 @@ from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).parent
 MODULE = 'voice_speak.py'
-CONSTANTS = {'UK', 'MODEL', 'VOICE', 'VERSION', 'MAX_CLIPS', 'PARALLEL', 'DAILY_LIMIT', 'MAX_TEXT_CHARS',
-             'GENERATION_SECONDS', 'SAMPLE_RATE', 'INSTRUCTIONS', 'LETTERS', 'PHRASES', 'NUMBER_WORDS',
+CONSTANTS = {'UK', 'MODEL', 'VOICE', 'VERSION', 'MAX_CLIPS', 'PARALLEL', 'MAX_TEXT_CHARS',
+             'GENERATION_SECONDS', 'SAMPLE_RATE', 'INSTRUCTIONS', 'LETTERS', 'OPTION_WORDS', 'PHRASES', 'NUMBER_WORDS',
              'WEEKDAYS', 'MONTHS'}
 QUIZ = {
     'id': 12, 'title': 'Stakeholder <b>mapping</b>',
@@ -114,8 +114,16 @@ class VoiceSpeakTests(unittest.TestCase):
         self.assertEqual(text({'phrase': 'welcome', 'args': {'week': 5}}),
                          'Hello Aya. Here is week 5. Sit back and listen.')
         self.assertEqual(text({'phrase': 'question_of', 'args': {'at': 1, 'total': 3}}), 'Question 1 of 3.')
-        self.assertEqual(text({'phrase': 'say_option', 'args': {'count': 3}}), 'Say option A, B or C.')
-        self.assertEqual(text({'phrase': 'you_chose', 'args': {'letters': 'AC'}}), 'You chose A and C.')
+        # Options are said by their own words (Alpha, Bravo…), never letters.
+        self.assertEqual(text({'phrase': 'option', 'args': {'letter': 'B'}}), 'Bravo.')
+        self.assertEqual(text({'phrase': 'say_option', 'args': {'count': 3}}), 'Say Alpha, Bravo or Charlie.')
+        self.assertEqual(text({'phrase': 'say_options_multiple'}),
+                         'Say every option you choose, like Alpha and Charlie.')
+        self.assertEqual(text({'phrase': 'you_chose', 'args': {'letters': 'AC'}}), 'You chose Alpha and Charlie.')
+        self.assertEqual(text({'phrase': 'quiz_resume', 'quizId': 12, 'args': {'done': 1, 'total': 2}}),
+                         "Let's finish Stakeholder mapping. You've answered 1 of 2.")
+        with self.assertRaises(scope['ClipRefused']):
+            text({'phrase': 'quiz_resume', 'quizId': 12, 'args': {'done': 3, 'total': 2}})
         self.assertEqual(text({'phrase': 'quiz_time', 'quizId': 12}),
                          "It's quiz time: Stakeholder mapping. 2 questions. "
                          "Say start to take it now, or skip to keep listening.")
@@ -189,7 +197,7 @@ class VoiceSpeakTests(unittest.TestCase):
         self.assertEqual(result['clips'][0]['url'], result['clips'][1]['url'])
 
     def test_one_refused_or_failed_clip_leaves_the_others(self):
-        scope, _, _ = load(made={'Option A.'})
+        scope, _, _ = load(made={'Alpha.'})
         result = scope['speak_clips'](request([
             {'phrase': 'option', 'args': {'letter': 'A'}},
             {'phrase': 'option', 'args': {'letter': 'B'}},
@@ -216,24 +224,12 @@ class VoiceSpeakTests(unittest.TestCase):
         self.assertEqual(off['speak_clips'](request([{'phrase': 'sending'}]))['status'], 503)
         self.assertEqual(calls.generated + off_calls.generated, [])
 
-    def test_the_daily_limit_counts_new_clips_only(self):
-        cache = FakeCache()
-        scope, _, _ = load(cache=cache)
-        scope['DAILY_LIMIT'] = 2
-        self.assertEqual(scope['speak_clips'](request([{'phrase': 'sending'}, {'phrase': 'kept'}]))['status'], 200)
-        # Clips already kept are free.
-        self.assertEqual(scope['speak_clips'](request([{'phrase': 'sending'}]))['status'], 200)
-        self.assertEqual(scope['speak_clips'](request([{'phrase': 'paused'}]))['code'], 'voice_limit_reached')
-
-    def test_a_cache_outage_never_stops_the_journey(self):
-        scope, _, _ = load(cache=FakeCache(broken=True))
-        self.assertFalse(scope['over_daily_limit']('a7', 5))
-
-    def test_the_limit_resets_on_the_uk_day(self):
-        scope, _, _ = load()
-        night = datetime(2026, 12, 16, 23, 30, tzinfo=ZoneInfo('Europe/London')).timestamp()
-        self.assertEqual(scope['daily_key']('a7', night), 'voice-speak:a7:20261216')
-        self.assertEqual(scope['daily_key']('a7', night + 3600), 'voice-speak:a7:20261217')
+    def test_no_daily_limit_on_new_clips(self):
+        scope, _, calls = load()
+        for n in range(1, 40):
+            result = scope['speak_clips'](request([{'phrase': 'question_of', 'args': {'at': n, 'total': 40}}]))
+            self.assertEqual(result['status'], 200)
+        self.assertEqual(len(calls.generated), 39)
 
     def test_a_clip_is_kept_only_when_the_model_read_it_exactly(self):
         scope, _, _ = load()
