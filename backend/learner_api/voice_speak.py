@@ -205,7 +205,7 @@ def phrase_text(key, args, *, name="", quiz_title=None, question_count=None):
         )
         return template.format(name=f" {name}" if name else "", week=week_line)
     if key in ("welcome_back", "week_done"):
-        return template.format(name=f", {name}" if key == "week_done" and name else f" {name}" if name else "")
+        return template.format(name=f", {name}" if name else "")
     if key in ("quiz_time", "quiz_intro", "quiz_retake_time"):
         if not quiz_title:
             raise ClipRefused("quizId is needed.")
