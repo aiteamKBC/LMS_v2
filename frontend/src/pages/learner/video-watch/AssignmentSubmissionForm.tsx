@@ -2,7 +2,7 @@ import { AssignmentGuidance as AssignmentScreenGuidance } from '@/features/studi
 import { type AssignmentResourceLink } from '@/lib/assignmentTopics';
 import { AssignmentGuidance, briefLabelClass } from './AssignmentBriefSections';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type SetStateAction } from 'react';
-import DOMPurify from 'dompurify';
+import { AssignmentRichText } from './AssignmentBriefSections';
 import type { ComponentKsbMapping, LearnerKind } from '@/api/learnerDetail';
 import { loadLearningReflectionSubmission, type LearningReflectionSubmissionInput, type HistoricalAssignmentContent } from '@/api/reflectionSubmission';
 import { getEvidenceDownloadUrl, type EvidenceRecord, type EvidenceTrainingPlanDetails } from '@/api/evidence';
@@ -246,16 +246,11 @@ export function AssignmentSubmissionForm({
     () => {
       // Older briefs can contain rich text in the plain-text API field.
       const html = locked && savedTopicQuestion !== null ? savedTopicQuestion : questionHtml || (/<[a-zA-Z][^>]*>/.test(questionText || '') ? questionText : '');
-      return html ? DOMPurify.sanitize(html) : '';
+      return html || '';
     },
     [questionHtml, questionText, locked, savedTopicQuestion],
   );
-  // Stable object identity: React 19 re-applies innerHTML whenever it changes,
-  // which would recreate an embedded <video> on every parent timer tick.
-  const questionInnerHtml = useMemo(
-    () => ({ __html: cleanQuestionHtml }),
-    [cleanQuestionHtml],
-  );
+
 
   const payload = (mode: 'draft' | 'submit'): LearningReflectionSubmissionInput => ({
     learnerKind: kind,
@@ -619,13 +614,13 @@ export function AssignmentSubmissionForm({
                 <p className={briefLabelClass}>Assignment question</p>
                 <div className="mt-2 rounded-xl border border-background-200 bg-background-50 p-4 text-sm leading-6 text-foreground-800">
                   {cleanQuestionHtml ? (
-                    <div className="max-w-none [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-5" dangerouslySetInnerHTML={questionInnerHtml} />
+                    <AssignmentRichText value={cleanQuestionHtml} documentScope={`${componentId}:${assignmentTopicId || 'brief'}`} />
                   ) : (
                     <p className="whitespace-pre-line">{questionText || (questionAttachments.length ? 'Preview the attached file for your assignment question.' : 'Your tutor has not added the assignment question yet.')}</p>
                   )}
                 </div>
               </section>
-              <AssignmentGuidance instructions={instructionsHtml} links={resourceLinks} />
+              <AssignmentGuidance instructions={instructionsHtml} links={resourceLinks} documentScope={`${componentId}:${assignmentTopicId || 'brief'}`} />
             </div>
           </details>}
 

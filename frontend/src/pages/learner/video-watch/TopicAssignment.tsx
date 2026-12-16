@@ -157,12 +157,12 @@ export function TopicAssignment({ topics, ...props }: FormProps & { topics: Assi
           <section aria-label="Assignment question">
             <p className={briefLabelClass}>Assignment question</p>
             {hasHtmlText(shown.question)
-              ? <AssignmentRichText value={shown.question} className="mt-2 text-sm leading-6 text-foreground-800" />
+              ? <AssignmentRichText value={shown.question} documentScope={`${props.componentId}:${chosen.id}`} className="mt-2 text-sm leading-6 text-foreground-800" />
               : <p className="mt-2 text-sm text-foreground-600">{instructionFiles.length || shown.instructions
                 ? 'Read the instructions and files below for this assignment.'
                 : 'Your tutor has not added the assignment question yet.'}</p>}
           </section>
-          <AssignmentGuidance instructions={shown.instructions} links={shown.links} />
+          <AssignmentGuidance instructions={shown.instructions} links={shown.links} documentScope={`${props.componentId}:${chosen.id}`} />
           {instructionFiles.map(resource => /^(video\/)/.test(shown.files.find(file => file.url === resource.url)?.contentType || '') || /\.(mp4|webm|mov|m4v)(?:$|\?)/i.test(resource.fileName || '')
             ? <div key={resource.url}><p className="mb-2 text-sm font-semibold">{resource.fileName}</p><video controls preload="metadata" src={resource.url} className="max-h-96 w-full rounded-lg bg-black" /></div>
             : <AssignmentAttachment key={resource.url} url={resource.url} fileName={resource.fileName} title={resource.label || topicLabel(chosen)} defaultExpanded pdfTools />)}

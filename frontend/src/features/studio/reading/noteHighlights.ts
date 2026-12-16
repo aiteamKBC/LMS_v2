@@ -3,19 +3,20 @@ import type { ReadingNote, ReadingNoteAnchor } from '@/api/readingWorkspaces';
 import { READING_PASSAGE_MAX_LENGTH } from '@/api/readingWorkspaces';
 import { READING_HIGHLIGHT_COLOURS } from '@/pages/learner/video-watch/readingAccessibility';
 
-function surfaces(root: HTMLElement) {
-  const elements = [...root.querySelectorAll<HTMLElement>('[data-reading-text]')];
+function surfaces(root: HTMLElement, documentUrl?: string) {
+  const elements = [...root.querySelectorAll<HTMLElement>('[data-reading-text]')]
+    .filter(element => !documentUrl || element.closest<HTMLElement>('[data-reading-document]')?.dataset.readingDocument === documentUrl);
   let textIndex = 0;
   let pdfIndex = 0;
   return elements.map(element => ({ element, key: element.hasAttribute('data-pdf-reading-text')
     ? `pdf:${pdfIndex++}:${element.dataset.readingPage}` : `text:${textIndex++}` }));
 }
 
-export function captureNoteSelection(root: HTMLElement | null): { passage: string; anchor: ReadingNoteAnchor } | null {
+export function captureNoteSelection(root: HTMLElement | null, documentUrl?: string): { passage: string; anchor: ReadingNoteAnchor } | null {
   const selection = window.getSelection();
   if (!root || !selection?.rangeCount || selection.isCollapsed) return null;
   const range = selection.getRangeAt(0);
-  const surface = surfaces(root).find(({ element }) => element.contains(range.commonAncestorContainer));
+  const surface = surfaces(root, documentUrl).find(({ element }) => element.contains(range.commonAncestorContainer));
   if (!surface) return null;
   const raw = range.toString();
   const passage = raw.trim();
@@ -31,11 +32,11 @@ export function captureNoteSelection(root: HTMLElement | null): { passage: strin
 }
 
 /** No quote searching: repeated passages, changed text and different PDF pages cannot be substituted. */
-export function noteHighlightRange(root: HTMLElement, note: ReadingNote): Range | null {
+export function noteHighlightRange(root: HTMLElement, note: ReadingNote, documentUrl?: string): Range | null {
   const anchor = note.anchor;
   if (!anchor || !note.passage) return null;
   if (!Number.isInteger(anchor.start) || !Number.isInteger(anchor.end) || anchor.start < 0 || anchor.end <= anchor.start) return null;
-  const surface = surfaces(root).find(item => item.key === anchor.surface)?.element;
+  const surface = surfaces(root, documentUrl).find(item => item.key === anchor.surface)?.element;
   if (!surface || surface.closest('[hidden]')) return null;
   const text = surface.textContent ?? '';
   if (text.slice(anchor.start, anchor.end) !== note.passage
@@ -56,7 +57,7 @@ export function noteHighlightRange(root: HTMLElement, note: ReadingNote): Range 
 }
 
 /** Paint saved private notes without changing the canonical viewer DOM or its existing highlights. */
-export function useNoteHighlights(root: RefObject<HTMLElement | null>, notes: ReadingNote[], enabled: boolean) {
+export function useNoteHighlights(root: RefObject<HTMLElement | null>, notes: ReadingNote[], enabled: boolean, documentUrl?: string) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   useEffect(() => {
     const element = root.current;
@@ -69,7 +70,7 @@ export function useNoteHighlights(root: RefObject<HTMLElement | null>, notes: Re
     const paint = () => {
       for (const [colour] of colours) {
         const ranges = notes.filter(note => note.colour === colour).flatMap(note => {
-          const range = noteHighlightRange(element, note);
+          const range = noteHighlightRange(element, note, documentUrl);
           return range ? [range] : [];
         });
         CSS.highlights.set(name(colour), new Highlight(...ranges));
@@ -79,5 +80,5 @@ export function useNoteHighlights(root: RefObject<HTMLElement | null>, notes: Re
     const observer = new MutationObserver(paint);
     observer.observe(element, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden', 'data-reading-page'] });
     return () => { observer.disconnect(); style.remove(); colours.forEach(([colour]) => CSS.highlights.delete(name(colour))); };
-  }, [root, notes, enabled, id]);
+  }, [root, notes, enabled, id, documentUrl]);
 }

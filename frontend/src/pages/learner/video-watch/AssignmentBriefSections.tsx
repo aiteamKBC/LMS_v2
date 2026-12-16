@@ -3,14 +3,18 @@ import DOMPurify from 'dompurify';
 import { hasHtmlText, presentTopic, topicLabel, type AssignmentResourceLink, type TopicPresentation } from '@/lib/assignmentTopics';
 import { AppIcon } from '@/components/feature/AppIcon';
 import type { JourneyComponent } from '@/utils/learnerJourney';
+import { EmbeddedAssignmentDocuments } from './EmbeddedAssignmentDocuments';
+import { embeddedReadingPdfs } from './embeddedReadingPdf';
 
 export const briefLabelClass = 'text-[10px] font-black uppercase tracking-[0.14em] text-primary-600';
 
 /** Authored assignment text: rich text is sanitised, plain text keeps its line
  * breaks. The innerHTML object is memoised so a parent timer tick does not
  * recreate embedded media. */
-export function AssignmentRichText({ value, className = '' }: { value: string; className?: string }) {
+export function AssignmentRichText({ value, className = '', documentScope = 'assignment' }: { value: string; className?: string; documentScope?: string }) {
   const inner = useMemo(() => /<[a-zA-Z][^>]*>/.test(value) ? { __html: DOMPurify.sanitize(value) } : null, [value]);
+  const hasDocuments = useMemo(() => embeddedReadingPdfs(value).documents.length > 0, [value]);
+  if (hasDocuments) return <EmbeddedAssignmentDocuments value={value} scope={documentScope} className={`rich-text-surface max-w-none [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 ${className}`} />;
   return inner
     ? <div className={`rich-text-surface max-w-none [&_p]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 ${className}`} dangerouslySetInnerHTML={inner} />
     : <p className={`whitespace-pre-line ${className}`}>{value}</p>;
@@ -18,13 +22,13 @@ export function AssignmentRichText({ value, className = '' }: { value: string; c
 
 /** The instructions and web resources that accompany an assignment question,
  * each under its own heading. Renders nothing when there are neither. */
-export function AssignmentGuidance({ instructions, links = [] }: {
-  instructions?: string | null; links?: readonly AssignmentResourceLink[];
+export function AssignmentGuidance({ instructions, links = [], documentScope }: {
+  instructions?: string | null; links?: readonly AssignmentResourceLink[]; documentScope?: string;
 }) {
   return <>
     {instructions && <section aria-label="Instructions">
       <p className={briefLabelClass}>Instructions</p>
-      <AssignmentRichText value={instructions} className="mt-2 text-sm leading-6 text-foreground-800" />
+      <AssignmentRichText value={instructions} documentScope={documentScope} className="mt-2 text-sm leading-6 text-foreground-800" />
     </section>}
     {links.length > 0 && <section aria-label="Resources">
       <p className={briefLabelClass}>Resources</p>
@@ -41,7 +45,7 @@ export function AssignmentGuidance({ instructions, links = [] }: {
  * is not the monthly assignment): its question(s), instructions and resources.
  * The primary attachment is already previewed by the activity itself. */
 export function AssignmentBriefPanel({ component }: {
-  component: Pick<JourneyComponent, 'assignmentTopics' | 'assignmentBrief' | 'assignmentBriefHtml' | 'resourceUrl'>;
+  component: Pick<JourneyComponent, 'componentId' | 'assignmentTopics' | 'assignmentBrief' | 'assignmentBriefHtml' | 'resourceUrl'>;
 }) {
   const topics = component.assignmentTopics || [];
   const brief = component.assignmentBriefHtml || component.assignmentBrief || '';
@@ -55,9 +59,9 @@ export function AssignmentBriefPanel({ component }: {
       {part.heading && <h3 className="font-bold text-foreground-900">{part.heading}</h3>}
       {hasHtmlText(part.question) && <section aria-label="Assignment question">
         <p className={briefLabelClass}>Assignment question</p>
-        <AssignmentRichText value={part.question} className="mt-2 text-sm leading-6 text-foreground-800" />
+        <AssignmentRichText value={part.question} documentScope={`${component.componentId}:${part.id}`} className="mt-2 text-sm leading-6 text-foreground-800" />
       </section>}
-      <AssignmentGuidance instructions={part.instructions} links={[
+      <AssignmentGuidance instructions={part.instructions} documentScope={`${component.componentId}:${part.id}`} links={[
         ...part.files.filter(file => file.url !== component.resourceUrl).map(file => ({ label: file.fileName || 'Assignment file', url: file.url })),
         ...part.links,
       ]} />

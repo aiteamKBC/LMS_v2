@@ -67,6 +67,7 @@ import { AssignmentBriefPanel } from './AssignmentBriefSections';
 
 import { absoluteDocUrl, resolveDocEmbed } from '@/lib/docEmbed';
 import { normalizeAuthoredHtml, sanitizeCurriculumHtml } from '@/lib/curriculumHtml';
+import { embeddedReadingPdfs } from './embeddedReadingPdf';
 import { AuthoredContent } from '@/components/feature/AuthoredContent';
 import { downloadReadingPdf, readingFiles } from './readingDownloads';
 import { SlideDeckViewer } from '@/components/feature/SlideDeckViewer';
@@ -1063,10 +1064,12 @@ function AccountReadingMaterial({
   // The authored HTML and a saved copy with the learner's <mark>s go through
   // the same curriculum sanitiser: scripts, event handlers and unsafe links
   // never reach the page, while embeds, tables and file links stay.
-  const [html] = useState(() => sanitizeCurriculumHtml(
+  const [storedHtml] = useState(() => sanitizeCurriculumHtml(
     savedDocument.sourceHtml === sourceHtml && savedDocument.html ? savedDocument.html : sourceHtml,
     { openLinksInNewTab: true },
   ));
+  const embedded = useMemo(() => embeddedReadingPdfs(sourceHtml), [sourceHtml]);
+  const html = useMemo(() => embeddedReadingPdfs(storedHtml).html, [storedHtml]);
   // Highlight helpers edit text nodes in place. Keep their saved snapshot apart
   // from the rendered markup so highlighting cannot replace an active player.
   const paragraphFocus = useContext(ReadingParagraphContext);
@@ -1105,8 +1108,8 @@ function AccountReadingMaterial({
   const readingBodyRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!component.resourceUrl && sourceHtml) onReady?.();
-  }, [component.resourceUrl, sourceHtml, onReady]);
+    if (!component.resourceUrl && !embedded.documents.length && sourceHtml) onReady?.();
+  }, [component.resourceUrl, embedded.documents.length, sourceHtml, onReady]);
 
 
   const highlightSelection = () => {
@@ -1272,7 +1275,7 @@ function AccountReadingMaterial({
       <div ref={readingBodyRef}>
       {!readingAfterDocument && authoredReading}
       {component.resourceUrl ? (
-        <div className={component.contentHtml && !readingAfterDocument ? 'mt-4 border-t border-background-200 pt-4' : ''}>
+        <div data-reading-document={component.resourceUrl} className={component.contentHtml && !readingAfterDocument ? 'mt-4 border-t border-background-200 pt-4' : ''}>
           <InlineAttachmentPreview
             key={component.resourceUrl}
             onReady={onReady}
@@ -1280,7 +1283,8 @@ function AccountReadingMaterial({
             title={title}
             fileName={component.fileName}
             readingPreferences={preferences}
-            annotationKey={componentId}
+            annotationKey={embedded.documents.length > 1 ? `${componentId}:embedded:${component.resourceUrl}` : componentId}
+            versionedAnnotations={embedded.documents.length > 1}
             compactDocument={compactDocument}
             allowAnnotatedDownload
           />
@@ -1288,6 +1292,14 @@ function AccountReadingMaterial({
       ) : !component.contentHtml ? (
         <p className="text-sm text-foreground-500">No reading content was set. You can still record your reflection below.</p>
       ) : null}
+      {embedded.documents.filter(file => file.url !== component.resourceUrl).map((file) => (
+        <div key={file.url} data-reading-document={file.url} className="mt-4">
+          <InlineAttachmentPreview url={file.url} title={file.title}
+            readingPreferences={preferences} compactDocument={compactDocument}
+            annotationKey={embedded.documents.length === 1 && !component.resourceUrl ? componentId : `${componentId}:embedded:${file.url}`}
+            versionedAnnotations={embedded.documents.length > 1} allowAnnotatedDownload onReady={onReady} />
+        </div>
+      ))}
       {readingAfterDocument && component.contentHtml && <details className="mt-4 rounded-xl border border-background-200 bg-white p-4">
         <summary className="cursor-pointer text-sm font-semibold">Reading guide and original links</summary>
         <div className="mt-3">{authoredReading}</div>
@@ -1473,13 +1485,14 @@ export function InlineAttachmentPreview(props: Parameters<typeof AccountAttachme
   return <AccountAttachmentPreview key={`${storage.accountId ?? 'preview'}:${props.url}`} {...props} />;
 }
 
-function AccountAttachmentPreview({ url, title, fileName, readingPreferences, annotationKey, allowAnnotatedDownload = false, pdfTools = true, compactDocument = false, onReady }: {
+function AccountAttachmentPreview({ url, title, fileName, readingPreferences, annotationKey, versionedAnnotations = false, allowAnnotatedDownload = false, pdfTools = true, compactDocument = false, onReady }: {
   onReady?: () => void;
   url: string;
   title: string;
   fileName?: string | null;
   readingPreferences?: ReadingPreferences;
   annotationKey?: string;
+  versionedAnnotations?: boolean;
   allowAnnotatedDownload?: boolean;
   /** Fit PDF pages to the available width and show the zoom percentage. */
   pdfTools?: boolean;
@@ -1566,7 +1579,7 @@ function AccountAttachmentPreview({ url, title, fileName, readingPreferences, an
   if (media) return <InlineMediaPreview url={url} title={title} fileName={fileName} onReady={onReady} />;
 
   if (isPdf) {
-    return <PdfCanvasPreview key={previewUrl} url={previewUrl} title={title} fileName={fileName} readingPreferences={readingPreferences} annotationKey={annotationKey} allowAnnotatedDownload={allowAnnotatedDownload} fitWidth={pdfTools} compactDocument={compactDocument} onReady={onReady} />;
+    return <PdfCanvasPreview key={previewUrl} url={previewUrl} title={title} fileName={fileName} readingPreferences={readingPreferences} annotationKey={annotationKey} versionedAnnotations={versionedAnnotations} allowAnnotatedDownload={allowAnnotatedDownload} fitWidth={pdfTools} compactDocument={compactDocument} onReady={onReady} />;
   }
 
   if (preview?.status === 'loading') {
@@ -1628,13 +1641,14 @@ function AccountAttachmentPreview({ url, title, fileName, readingPreferences, an
 
 type PdfHighlight = { x: number; y: number; width: number; height: number; colour?: ReadingHighlightColour };
 
-function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotationKey, allowAnnotatedDownload, fitWidth = false, compactDocument = false, onReady }: {
+function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotationKey, versionedAnnotations = false, allowAnnotatedDownload, fitWidth = false, compactDocument = false, onReady }: {
   onReady?: () => void;
   url: string;
   title: string;
   fileName?: string | null;
   readingPreferences?: ReadingPreferences;
   annotationKey?: string;
+  versionedAnnotations?: boolean;
   allowAnnotatedDownload: boolean;
   fitWidth?: boolean;
   compactDocument?: boolean;
@@ -1650,7 +1664,9 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
   const [markerActive, setMarkerActive] = useState(false);
   const [draftHighlight, setDraftHighlight] = useState<PdfHighlight | null>(null);
   const { key: readingStorageKey } = useReadingStorage();
-  const highlightStorageKey = readingStorageKey(annotationKey || url, 'pdf-highlights');
+  const [contentHash, setContentHash] = useState<string | null>(null);
+  const annotationIdentity = versionedAnnotations ? (contentHash ? `${annotationKey || url}:${contentHash}` : null) : annotationKey || url;
+  const highlightStorageKey = annotationIdentity ? readingStorageKey(annotationIdentity, 'pdf-highlights') : null;
   const [highlights, setHighlights] = useState<Record<number, PdfHighlight[]>>(() => readStoredJson(highlightStorageKey, {}));
   const [annotationsSaved, setAnnotationsSaved] = useState(true);
   const [exporting, setExporting] = useState(false);
@@ -1745,6 +1761,13 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
         const buffer = await response.arrayBuffer();
         if (!buffer.byteLength) throw new Error('The PDF response contains no file data. Please try opening the original file.');
         if (cancelled) return;
+        if (versionedAnnotations) {
+          const digest = await crypto.subtle.digest('SHA-256', buffer);
+          const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+          if (cancelled) return;
+          setContentHash(hash);
+          setHighlights(readStoredJson(readingStorageKey(`${annotationKey || url}:${hash}`, 'pdf-highlights'), {}));
+        }
         const { GlobalWorkerOptions, getDocument } = await import('pdfjs-dist');
         GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
         const document = await getDocument({ data: new Uint8Array(buffer) }).promise;
@@ -1776,7 +1799,7 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
       cancelled = true;
       void loadedPdf?.cleanup();
     };
-  }, [url]);
+  }, [url, versionedAnnotations, annotationKey, readingStorageKey]);
 
   useEffect(() => {
     if (!pdf || !canvasRef.current) return;
@@ -2019,7 +2042,7 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
       {exportError && <p role="alert" className="p-3 text-sm text-red-700">{exportError}</p>}
       {narration.speechError && <p role="alert" className="p-3 text-sm text-red-700">{narration.speechError}</p>}
       {readingPreferences && pdf && <PdfReadingText pdf={pdf} pageNumber={pageNumber} active={textView} ocrText={ocrText}
-        storageKey={readingStorageKey(`${annotationKey || url}:${url}`, 'pdf-text-highlights')} preferences={preferences} />}
+        storageKey={annotationIdentity ? readingStorageKey(`${annotationIdentity}:${url}`, 'pdf-text-highlights') : null} preferences={preferences} />}
       <div hidden={textView}>
       <ReadingSurface
         preferences={preferences}

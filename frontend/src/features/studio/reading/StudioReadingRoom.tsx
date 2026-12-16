@@ -19,6 +19,8 @@ import { StudioReadingListening, type ReadingCompanion, type TutorConversationPa
 import type { ReadingRoomDraft } from './readingRoomMemory';
 import { ReadingParagraphContext } from '@/pages/learner/video-watch/readingParagraphs';
 import { ReadingTools } from '../lovable/ReadingTools';
+import { embeddedReadingPdfs } from '@/pages/learner/video-watch/embeddedReadingPdf';
+import { DocumentNotebooks } from './DocumentNotebooks';
 
 import type { StudioActivityNavigationData } from '../shared/StudioActivityNavigation';
 export type StudioReadingNavigation = StudioActivityNavigationData;
@@ -79,8 +81,10 @@ function StudioReadingRoomContent({ kind, learnerId, componentId, title, navigat
   const readingRef = useRef<HTMLDivElement | null>(null);
 
   const preferences = useStudioReadingPreferences(componentId, isOwner);
-  const notebook = useReadingNotebook(kind, learnerId, componentId, isOwner);
-  useNoteHighlights(readingRef, notebook.notes, isOwner && ['ready', 'saved', 'saving', 'save-error'].includes(notebook.status));
+  const documents = embeddedReadingPdfs(component?.contentHtml || '').documents;
+  const multipleDocuments = documents.length > 1;
+  const notebook = useReadingNotebook(kind, learnerId, componentId, isOwner && !multipleDocuments);
+  useNoteHighlights(readingRef, notebook.notes, isOwner && !multipleDocuments && ['ready', 'saved', 'saving', 'save-error'].includes(notebook.status));
 
   const captureSelection = () => {
     const selected = captureNoteSelection(readingRef.current);
@@ -103,9 +107,13 @@ function StudioReadingRoomContent({ kind, learnerId, componentId, title, navigat
     : activity.expiredTiming ? 'Timing paused: restore your saved time below'
     : activity.phase !== 'consume' ? 'Timing paused while completing' : 'Counts while loaded and visible';
 
+  const notebookPanel = multipleDocuments
+    ? <DocumentNotebooks kind={kind} learnerId={learnerId} componentId={componentId} enabled={isOwner} root={readingRef} documents={documents} memory={draftMemory} />
+    : <ReadingNotebookPanel notebook={notebook} title={title} passage={passage} passageAnchor={passageAnchor} onUseSelection={captureSelection} onClearPassage={() => { setPassage(''); setPassageAnchor(undefined); }} memory={draftMemory} />;
+
   const panels = <>
     <Panel id={`${ids}-notebook`} icon={<NotebookPen aria-hidden="true" />} title="My Notebook" open={notebookOpen} onToggle={() => setNotebookOpen(value => !value)}>
-      <ReadingNotebookPanel notebook={notebook} title={title} passage={passage} passageAnchor={passageAnchor} onUseSelection={captureSelection} onClearPassage={() => { setPassage(''); setPassageAnchor(undefined); }} memory={draftMemory} />
+      {notebookPanel}
     </Panel>
     <Panel id={`${ids}-settings`} icon={<Settings2 aria-hidden="true" />} title="Reading settings" open={settingsOpen} onToggle={() => setSettingsOpen(value => !value)}>
       <ReadingSettingsPanel preferences={preferences.preferences} onChange={preferences.update} persisted={preferences.persisted} saveError={preferences.saveError} />
@@ -211,8 +219,7 @@ function StudioReadingRoomContent({ kind, learnerId, componentId, title, navigat
           {relatedResources && <div className="min-w-0 min-[721px]:col-span-2 min-[1181px]:col-span-1">{relatedResources}</div>}
           <Panel id={`${ids}-notebook`} icon={<NotebookPen aria-hidden="true" />} title={navigation.embedded ? 'My Notebook' : 'Reading notebook'}
             toolbarControlled={navigation.embedded} open={notebookOpen} onToggle={() => setNotebookOpen(open => !open)}>
-            <ReadingNotebookPanel notebook={notebook} title={title} passage={passage} passageAnchor={passageAnchor}
-              onUseSelection={captureSelection} onClearPassage={() => { setPassage(''); setPassageAnchor(undefined); }} />
+            {notebookPanel}
           </Panel>
           <Panel id={`${ids}-settings`} icon={<Settings2 aria-hidden="true" />} title="Reading settings"
             open>

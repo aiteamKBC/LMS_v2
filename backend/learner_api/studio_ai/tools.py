@@ -47,7 +47,8 @@ class AuthorizedTools:
         self.account, self.kind, self.pk, self.context = account, kind, pk, context
         self.actions = []
         self.calls = 0
-        self.retriever = Retriever(self)
+        from .knowledge.integration import make_retriever
+        self.retriever = make_retriever(self, Retriever)
         self.prepared_evidence = None
 
     def execute(self, name, args):
