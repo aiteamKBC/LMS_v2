@@ -61,6 +61,13 @@ describe('Aptem schedule presentation preserves LMS booking behavior', () => {
     });
   });
 
+  it('shows the linked guest appointment and reserves rescheduling for its organizer', () => {
+    const row = review({ organizerManaged: true, calendarEventKey: 'calendar:42' });
+    expect(presentReview(row, undefined, '2026-12-08')).toMatchObject({
+      booked: true, canReschedule: false, date: row.scheduledDate,
+    });
+  });
+
   it('keeps an unscheduled source as a booking reminder', () => {
     const row = review({ status: 'not-scheduled', scheduledDate: null,
       importedReview: { ...review().importedReview!, status: 'not-scheduled', plannedTime: null } });

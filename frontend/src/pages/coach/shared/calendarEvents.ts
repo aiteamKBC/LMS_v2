@@ -39,6 +39,7 @@ export interface CoachCalendarEvent {
   id: string;
   bookingOnly?: boolean;
   bookingReserved?: boolean;
+  organizerManaged?: boolean;
   eventKey?: string;
   title: string;
   type: 'coaching' | 'review' | string;

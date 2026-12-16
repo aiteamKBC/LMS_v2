@@ -80,7 +80,7 @@ export function presentReview(session: LearnerCalendarEvent, attendance: Meeting
   const joinUrl = booked ? meetingJoinUrl({ ...session, meetingLink: attendance ? attendance.meetingLink : session.meetingLink }) : null;
   const base = { session, attendance, status, date, booked, sourceScheduled, isToday, joinUrl,
     // A coach-booked PSP can be joined here; learner booking remains limited to PR.
-    canReschedule: booked && (!imported || Boolean(importedProgressReview)) && status === 'scheduled' && !attendance?.attendanceConfirmed
+    canReschedule: !session.organizerManaged && booked && (!imported || Boolean(importedProgressReview)) && status === 'scheduled' && !attendance?.attendanceConfirmed
       && ![storedStatus, submittedStatus, session.bookingStatus, importedStatus].includes('in-progress') };
   const result = (label: string, description: string, action: ReviewPresentation['action'], past = false, needsAttention = false): ReviewPresentation =>
     ({ ...base, label, description, action, past, needsAttention });

@@ -1,4 +1,7 @@
 from .review_sources import native_review_creation_policy, require_native_review_creation, ReviewCreationBlocked
+from .outlook_review_links import (clear_link_marker, guest_booking, event_mailbox, ORGANIZER_NOTICE,
+                                  register_lms_review_bookings, review_booking_revision)
+from .booking_reservations import booking_version
 import json
 import logging
 from time import perf_counter
@@ -6358,6 +6361,7 @@ def build_catchup_calendar_event(
         "isTimeEstimated": is_time_estimated,
         "priority": generated_event_priority(record.status, target_date, display_date),
         "bookingReserved": review_occupies_slot(record),
+        "bookingVersion": booking_version(record),
         "status": record.status,
         "sourceStatus": schedule_status_label(record.status),
         "rawPlanned": target_date.isoformat(),
@@ -6661,6 +6665,8 @@ def event_note_lines(base_event: dict, record: CoachCalendarEvent | None) -> lis
 
 def overlay_calendar_record(base_event: dict, record: CoachCalendarEvent | None, imported_overlay=None, *, compact=False) -> dict:
     event = dict(base_event)
+    if guest_booking(record):
+        event["organizerManaged"] = True
     # Aptem's status remains provenance. A verified LMS meeting controls the
     # calendar display status, while sourceStatus keeps the imported value.
     aptem_review = clean_text(base_event.get("reviewSource")).casefold() == "aptem"
@@ -6716,6 +6722,7 @@ def overlay_calendar_record(base_event: dict, record: CoachCalendarEvent | None,
     event.update(
         {
             "bookingReserved": review_occupies_slot(record),
+            "bookingVersion": booking_version(record),
             "id": base_event["eventKey"],
             "date": display_date.isoformat(),
             "year": display_date.year,
@@ -7080,6 +7087,8 @@ def moved_outlook_event_id(record: CoachCalendarEvent, organizer_mailbox: str) -
 
 
 def sync_calendar_event_to_graph(record: CoachCalendarEvent, base_event: dict) -> str:
+    if guest_booking(record):
+        return ORGANIZER_NOTICE
     if not has_graph_credentials():
         return TEAMS_SYNC_NOT_CONFIGURED_MESSAGE
 
@@ -7244,6 +7253,8 @@ def delete_calendar_event_from_graph_detailed(record: CoachCalendarEvent) -> tup
     """
     if not clean_text(record.graph_event_id):
         return GRAPH_DELETE_NOT_REQUIRED, ""
+    if guest_booking(record):
+        return GRAPH_DELETE_FAILED, ORGANIZER_NOTICE
     if not has_graph_credentials():
         return GRAPH_DELETE_FAILED, "Microsoft Graph credentials are not configured."
 
@@ -7706,8 +7717,8 @@ def coach_meeting_graph_target(record: CoachCalendarEvent) -> tuple[str, dict | 
     # event still knows its onlineMeeting, so ask Graph for the Teams join URL
     # before trying to resolve the onlineMeeting by joinWebUrl.
     if graph_event_id and (not join_url or "teams.microsoft" not in join_url.casefold()):
+        owner_key = urllib_parse.quote(event_mailbox(record, organizer), safe="")
         event_key = urllib_parse.quote(graph_event_id, safe="")
-        owner_key = urllib_parse.quote(organizer, safe="")
         event = microsoft_graph_request("GET", f"users/{owner_key}/events/{event_key}")
         online_meeting = event.get("onlineMeeting") or {}
         join_url = clean_text(online_meeting.get("joinUrl")) or join_url
@@ -10108,7 +10119,7 @@ def coach_timetable_event_summary(request, event_key):
     return JsonResponse({"meetingSummary": stored_coach_meeting_summary(record)})
 
 
-def cancel_reserved_calendar_event(record: CoachCalendarEvent) -> tuple[CoachCalendarEvent, str]:
+def cancel_reserved_calendar_event(record: CoachCalendarEvent, *, release_version=None) -> tuple[CoachCalendarEvent, str]:
     """Cancel local booking state atomically, then reconcile Graph externally."""
     from . import imported_meeting_ownership as meeting_ownership
     try:
@@ -10119,6 +10130,10 @@ def cancel_reserved_calendar_event(record: CoachCalendarEvent) -> tuple[CoachCal
         raise LearnerCalendarConflict("This imported meeting needs ownership reconciliation before cancellation.") from None
     with transaction.atomic():
         current = CoachCalendarEvent.objects.select_for_update().get(pk=record.pk)
+        if release_version is not None and (not release_version or booking_version(current) != release_version):
+            raise LearnerCalendarConflict("The booking changed. Refresh the calendar before releasing it.")
+        if release_version is None and guest_booking(current):
+            raise LearnerCalendarConflict(ORGANIZER_NOTICE)
         if ownership_active:
             try:
                 if not meeting_ownership.required_for_record(current):
@@ -10205,10 +10220,27 @@ def cancel_reserved_calendar_event(record: CoachCalendarEvent) -> tuple[CoachCal
                     "The review status changed. Reload it before cancelling."
                 )
 
+        if release_version is not None:
+            from types import SimpleNamespace
+            from .review_rescheduling import archive_booking
+            archive_booking(current, SimpleNamespace(scheduled_date=None, scheduled_time=None, duration_minutes=0),
+                          retain_provider=True)
+            if ownership_active:
+                meeting_ownership.retire_after_cancel(current)
+            current.graph_event_id = current.graph_immutable_event_id = current.graph_organizer_email = ""
+            current.meeting_link = current.graph_web_link = current.meeting_provider = ""
+            # A future Graph create must not replay the old Outlook invitation.
+            current.operation_id = uuid4()
+            current.pending_previous_date = current.pending_previous_time = current.pending_previous_duration_minutes = None
+            current.last_graph_sync_error = ""
+            clear_link_marker(current)
         current.status = CoachCalendarEvent.STATUS_NOT_SCHEDULED
         current.scheduled_date = None
         current.scheduled_time = None
         current.sync_state = CoachCalendarEvent.SYNC_CANCELLED
+        if release_version is not None:
+            current.save()
+            return current, ""
         current.save(update_fields=[
             "status", "scheduled_date", "scheduled_time", "sync_state", "updated_at",
         ])
@@ -10234,6 +10266,7 @@ def cancel_reserved_calendar_event(record: CoachCalendarEvent) -> tuple[CoachCal
             current.graph_organizer_email = ""
             current.meeting_provider = ""
             current.sync_state = CoachCalendarEvent.SYNC_CANCELLED
+            clear_link_marker(current)
         current.save()
     return current, warning
 
@@ -12162,6 +12195,8 @@ def persist_calendar_sync_reservation(
     with transaction.atomic():
         lock_learner_calendar(candidate.learner_id)
         record = CoachCalendarEvent.objects.select_for_update().get(pk=candidate.pk)
+        if guest_booking(record):
+            raise LearnerCalendarConflict(ORGANIZER_NOTICE)
         from .reconciliation_links import require_schedulable
         reconciliation = require_schedulable(record, **({'allow_started': True} if coach_reschedule else {}))
         if record.sync_state in {
@@ -12352,6 +12387,12 @@ def synchronize_reserved_calendar_event(
             )
         raise
 
+    if record.event_type in {"mcr", "progress-review"}:
+        # A queue outage must not compensate/delete an already confirmed Graph meeting.
+        # The coach worker also discovers committed bookings independently of this request.
+        def register_review():
+            register_lms_review_bookings(record_id=record.pk)
+        transaction.on_commit(register_review, robust=True)
     logger.info(
         "coach_calendar_graph_sync_completed",
         extra={
@@ -12368,6 +12409,24 @@ def find_generated_timetable_event(owner_email: str, event_key: str) -> tuple[di
     payload = collect_generated_timetable(owner_email)
     event = next((item for item in payload["events"] if event_key in {item.get("eventKey"), item.get("calendarEventKey")}), None)
     return event, payload["owner_name"]
+
+
+def coach_session_availability_error(kind, owner, day, start, duration, record=None):
+    from .booking_availability import CoachAvailabilityUnavailable, ensure_coach_outlook_available, ensure_coach_support_slot_available
+    from .booking_reservations import calendar_record_occupies_slot
+    if kind not in {"student-support", "catch-up"}:
+        return None
+    if record and calendar_record_occupies_slot(record) and (
+            record.scheduled_date, record.scheduled_time, record.duration_minutes) == (day, start, duration):
+        return None
+    check = ensure_coach_support_slot_available if kind == "student-support" else ensure_coach_outlook_available
+    try:
+        check(owner, day, start, duration, **({"record": record} if record else {}))
+    except LearnerCalendarConflict as exc:
+        return JsonResponse({"detail": str(exc)}, status=409)
+    except CoachAvailabilityUnavailable as exc:
+        return JsonResponse({"detail": str(exc)}, status=503)
+    return None
 
 
 def find_catchup_calendar_record(owner_email: str, event_key: str) -> tuple[CoachCalendarEvent | None, str]:
@@ -12445,18 +12504,10 @@ def coach_timetable_schedule_event(request):
             exclude_record=catchup_record,
         ):
             return JsonResponse({"detail": "This learner is busy at that time. Choose another time."}, status=409)
-        if (catchup_record.event_type == "student-support"
-                and (catchup_record.scheduled_date, catchup_record.scheduled_time, catchup_record.duration_minutes)
-                != (scheduled_date, scheduled_time, duration_minutes)):
-            from .booking_availability import CoachAvailabilityUnavailable, ensure_coach_support_slot_available
-            try:
-                ensure_coach_support_slot_available(
-                    owner_email, scheduled_date, scheduled_time, duration_minutes, record=catchup_record,
-                )
-            except LearnerCalendarConflict as exc:
-                return JsonResponse({"detail": str(exc)}, status=409)
-            except CoachAvailabilityUnavailable as exc:
-                return JsonResponse({"detail": str(exc)}, status=503)
+        error = coach_session_availability_error(catchup_record.event_type, owner_email, scheduled_date,
+                                                scheduled_time, duration_minutes, catchup_record)
+        if error is not None:
+            return error
         catchup_record.owner_name = owner_name or catchup_record.owner_name
         catchup_record.scheduled_date = scheduled_date
         catchup_record.scheduled_time = scheduled_time
@@ -12513,6 +12564,9 @@ def coach_timetable_schedule_event(request):
             learner, scheduled_date, scheduled_time, duration_minutes, timezone_offset_minutes
         ):
             return JsonResponse({"detail": "This learner is busy at that time. Choose another time."}, status=409)
+        error = coach_session_availability_error("catch-up", owner_email, scheduled_date, scheduled_time, duration_minutes)
+        if error is not None:
+            return error
         target_date = scheduled_date
 
         record, _ = CoachCalendarEvent.objects.get_or_create(
@@ -12598,12 +12652,16 @@ def coach_timetable_schedule_event(request):
         current_session = CoachCalendarEvent.objects.filter(
             event_key=event_key, owner_email__iexact=owner_email,
             learner_id=int(base_event["learnerId"]), event_type=session_type,
-        ).only("event_type", "status", "scheduled_date", "scheduled_time", "duration_minutes").first()
+        ).first()
         try:
             validate_coach_session_start(session_type, scheduled_date, scheduled_time, duration_minutes,
                                          existing=current_session)
         except ValueError as exc:
             return validation_error_response(ValidationError({"scheduledTime": [str(exc)]}))
+        error = coach_session_availability_error(session_type, owner_email, scheduled_date, scheduled_time,
+                                                duration_minutes, current_session)
+        if error is not None:
+            return error
     if (
         base_event.get("reviewSource") == "aptem"
         and base_event.get("status") == CoachCalendarEvent.STATUS_COMPLETED
@@ -12922,14 +12980,9 @@ def coach_timetable_book_event(request):
     ):
         return JsonResponse({"detail": "This learner is busy at that time. Choose another time."}, status=409)
 
-    if session_type == "student-support":
-        from .booking_availability import CoachAvailabilityUnavailable, ensure_coach_support_slot_available
-        try:
-            ensure_coach_support_slot_available(owner_email, scheduled_date, scheduled_time, duration_minutes)
-        except LearnerCalendarConflict as exc:
-            return JsonResponse({"detail": str(exc)}, status=409)
-        except CoachAvailabilityUnavailable as exc:
-            return JsonResponse({"detail": str(exc)}, status=503)
+    error = coach_session_availability_error(session_type, owner_email, scheduled_date, scheduled_time, duration_minutes)
+    if error is not None:
+        return error
 
     try:
         record, created = reserve_coach_calendar_booking(
@@ -14056,6 +14109,9 @@ def coach_timetable(request):
     sync_catchup_outcomes(owner_email=owner_email)
 
     try:
+        # Read before projection: a concurrent booking change will trigger revalidation.
+        revision = (review_booking_revision(owner_email)
+                    if request.headers.get('X-Review-Booking-Revision') == '1' else None)
         timetable_payload = collect_generated_timetable(
             owner_email,
             start_date=start_date,
@@ -14086,6 +14142,7 @@ def coach_timetable(request):
             "events": timetable_payload["events"],
             "reviewGenerationIssues": timetable_payload.get("reviewGenerationIssues", []),
             "schedulerQueues": timetable_payload.get("schedulerQueues", {}),
+            **({"reviewBookingRevision": revision} if revision is not None else {}),
         }
     )
 
@@ -14390,6 +14447,8 @@ def coach_directory_calendar(request):
             except (TypeError, ValueError):
                 continue
         if not isinstance(event, dict):
+            continue
+        if event.get("source") == "recorded-recovery":
             continue
         events_by_email.setdefault(email, []).append(event)
         refreshed_by_email[email] = refreshed_at
@@ -16915,8 +16974,10 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
         cancellable = booking_for_imported_review(learner, review, saved_instance)
     except ReviewIdentityConflict:
         cancellable = None
+    # A read-only view-as still shows whether the assigned coach has this action.
+    # coach_access_required continues to reject view-as writes server-side.
     definition["canCancelMeeting"] = bool(
-        not preview_only and cancellable
+        cancellable
         and family in {"MCM", "PR", "PR_SKILLS_RADAR", "PSP"}
         and clean_email(cancellable.owner_email) == canonical_owner
         and not cancellable.review_instance_id and not cancellable.review_template_id
