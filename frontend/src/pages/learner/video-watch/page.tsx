@@ -63,6 +63,7 @@ import { CompletionValidationError, type WorkingRuleReason } from '@/lib/complet
 import { RowsSkeleton } from '@/components/feature/Skeletons';
 import { ActivitySidebar } from './ActivitySidebar';
 import { ActivityPlanDetails } from './ActivityPlanDetails';
+import { optionalVideoTimePrompt } from '@/utils/activityPlan';
 import { AudioYouTubeAlternative } from './AudioYouTubeAlternative';
 import { isNavigableComponent, placeActivity, weekDisplayLabel, type ActivityPlacement } from './weekPreview';
 import { componentRoute } from './componentRoute';
@@ -669,6 +670,13 @@ export default function ComponentViewPage() {
   const finishConsuming = () => {
     if (!recordingAttempt || !canRecordTime) return;
     timerRef.current?.stop();
+    if (optionalVideoTimePrompt(component, submittedTimeSeconds)) {
+      // Embedded players may not report playback. Offer manual entry before
+      // reflection can submit zero, without converting planned time into credit.
+      setTimeSource('input');
+      setPhase('time-entry');
+      return;
+    }
     if (isLiveSession && manualTimeMissing) {
       setPhase('time-entry');
       return;
@@ -856,7 +864,8 @@ export default function ComponentViewPage() {
         ) : component.durationMinutes != null && (
           <span className="inline-flex items-center gap-1"><AppIcon className="ri-time-line" />{component.durationMinutes} min</span>
         )}
-        <ActivityPlanDetails hours={component.expectedOtjh} componentType={component.type} kind={kind} learnerId={id} />
+        <ActivityPlanDetails hours={component.expectedOtjh} componentType={component.type}
+          optionalVideo={component.optionalVideo} kind={kind} learnerId={id} />
         {weekLabel && <span className="inline-flex items-center gap-1"><AppIcon className="ri-calendar-line" />{weekLabel}</span>}
       </div>
     </div>
@@ -1146,6 +1155,9 @@ export default function ComponentViewPage() {
                     {completedTime && <span className="font-mono">· {completedTime}</span>}
                   </p>
                   <p className="mt-1 text-xs text-emerald-800">Your completion for {weekLabel} is saved.</p>
+                  {isVideo && component.optionalVideo === true && canRecordTime && !repeating && parseClockSeconds(completedTime) === 0 && (
+                    <p className="mt-1 text-xs text-emerald-800">No time was recorded. To log study time, choose Record another attempt below.</p>
+                  )}
                   {refreshError && <p role="alert" className="mt-2 text-xs text-amber-900">{refreshError}</p>}
                   {rewardNotice && <p role="status" className="mt-2 text-xs text-amber-900">{rewardNotice}</p>}
                   <div className="mt-3 flex flex-wrap items-center gap-3">
@@ -1329,7 +1341,8 @@ export default function ComponentViewPage() {
             selectedSource={timeSource}
             manualTimeOnly={usesManualTimeOnly}
             continueToReflection={phase === 'time-entry' && component?.reflectionRequired !== false}
-            timeEntryHint={isLiveSession ? 'Enter the time you spent on this session to continue.' : undefined}
+            timeEntryHint={isLiveSession ? 'Enter the time you spent on this session to continue.'
+              : optionalVideoTimePrompt(component, submittedTimeSeconds)}
             evidenceFileName={evidenceFileLabel}
             submitting={submitting}
             error={submitError}
