@@ -67,6 +67,7 @@ class AptemBookingAvailabilityTests(SimpleTestCase):
                         event = base_event(imported_row(review_type=family))
                         person = source(); person.username = "Synthetic learner"
                         model = MagicMock(); model.all_learners.filter.return_value.first.return_value = person
+                        model.all_learners.filter.return_value.defer.return_value = model.all_learners.filter.return_value
                         with patch.dict(calendar.SOURCE_MODELS, {kind: model}), \
                              patch.object(calendar, "_calendar_profile", return_value=profile()), \
                              patch.object(calendar, "coaching_events_for_learner", return_value=[event]), \
@@ -118,6 +119,7 @@ class AptemBookingAvailabilityTests(SimpleTestCase):
         event = base_event(imported_row(review_type="Progress Review"))
         person = source(); person.username = "Synthetic learner"
         model = MagicMock(); model.all_learners.filter.return_value.first.return_value = person
+        model.all_learners.filter.return_value.defer.return_value = model.all_learners.filter.return_value
         for valid_owner in (True, False):
             with self.subTest(valid_owner=valid_owner):
                 record = CoachCalendarEvent(pk=51, event_key=event["eventKey"],

@@ -237,7 +237,7 @@ export function AssignmentCoachingBooking({ kind, learnerId, month, title, meeti
                   return <li key={item.review.id} className="relative pl-5 lg:pl-0">
                     <span aria-hidden="true" className={`absolute -left-[10px] top-4 h-[18px] w-[18px] rounded-full border-[4px] border-white shadow-[0_0_0_2px_#94a3b8] lg:hidden ${item.bookingState === 'booked' ? 'bg-emerald-500' : item.bookingState === 'pending' ? 'bg-amber-400' : 'bg-slate-200'}`} />
                     <button type="button" aria-label={`MCM ${item.number}, ${bookingLabel}, review ${reviewLabel}, planned ${plannedDateLabel(item.review.plannedDate)}`} aria-pressed={active}
-                      onClick={event => openDialog(item.review.id, item.openSlot && !topicBooked ? item.openSlot.key : undefined, event.currentTarget)}
+                      data-studio-guide="assignment-meeting" onClick={event => openDialog(item.review.id, item.openSlot && !topicBooked ? item.openSlot.key : undefined, event.currentTarget)}
                       className={`flex min-h-16 w-full items-start justify-between gap-3 rounded-xl border px-3 py-2 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 ${active ? 'border-blue-500 bg-blue-50 shadow-sm' : 'border-slate-200 bg-white hover:border-primary-300 hover:bg-primary-50/50'}`}>
                       <span className="min-w-0 space-y-0.5"><strong className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900">MCM {item.number}</strong>
                         <span className="block text-[11px] text-slate-600">Review: {reviewLabel}</span>
@@ -252,7 +252,7 @@ export function AssignmentCoachingBooking({ kind, learnerId, month, title, meeti
                   const selected = item.key === dialogKey;
                   return <li key={item.key} className="relative pl-5">
                     <span aria-hidden="true" className={`absolute -left-[10px] top-4 h-[18px] w-[18px] rounded-full border-[4px] border-white shadow-[0_0_0_2px_#94a3b8] ${selected ? 'bg-primary-600 shadow-[0_0_0_2px_#6b9bda]' : 'bg-slate-200'}`} />
-                    <button type="button" aria-label={item.label} aria-pressed={selected} onClick={event => openDialog(item.key, item.key, event.currentTarget)}
+                    <button type="button" aria-label={item.label} aria-pressed={selected} data-studio-guide="assignment-meeting" onClick={event => openDialog(item.key, item.key, event.currentTarget)}
                       className={`flex min-h-14 w-full items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 ${selected ? 'border-blue-500 bg-blue-50 text-slate-900 shadow-sm' : 'border-slate-200 bg-white text-slate-800 hover:border-primary-300 hover:bg-primary-50/50'}`}>
                       <span className="min-w-0"><strong className="block text-xs font-bold">{item.label.split(' | ')[0]}</strong>
                         <span className="mt-0.5 block text-[11px] text-slate-600">{selected ? 'Selected' : 'Available to book'} - {item.label.split(' | ')[1]}</span></span>
@@ -267,7 +267,7 @@ export function AssignmentCoachingBooking({ kind, learnerId, month, title, meeti
     <div><h4 className="text-base font-semibold">Arrange your Monthly Coaching Meeting</h4><p className="mt-2 text-sm leading-6 text-slate-600">Use a booked MCM or book a monthly session with your assigned coach below. The same booking appears in your calendar and your coach's calendar.</p></div>
     {loading && <p  className="flex items-center gap-2 text-sm"><LoadingSkeleton label="Loading coaching meetings..." variant="rows" /></p>}
     {!loading && <>
-      {(!topicBooked || changingMeeting) && <label className="block">Use an existing coaching booking<select className={input} value={selected?.eventKey || ''} disabled={disabled || busy} onChange={e => { setBookedHere(e.target.value); onSelect(e.target.value); setChangingMeeting(false); }}><option value="">Select a booked meeting</option>{booked.map(e => {
+      {(!topicBooked || changingMeeting) && <label className="block">Use an existing coaching booking<select data-studio-guide={booked.length ? "assignment-meeting" : undefined} className={input} value={selected?.eventKey || ''} disabled={disabled || busy} onChange={e => { setBookedHere(e.target.value); onSelect(e.target.value); setChangingMeeting(false); }}><option value="">Select a booked meeting</option>{booked.map(e => {
         const aptemNumber = aptemSourced ? aptemPlanItems.find(item => item.booking?.eventKey === e.eventKey)?.number : undefined;
         return <option key={e.eventKey} value={e.eventKey}>{aptemNumber ? `MCM ${aptemNumber} · ` : ''}{e.scheduledDate} {e.scheduledTime} · {e.coachName}</option>;
       })}</select></label>}

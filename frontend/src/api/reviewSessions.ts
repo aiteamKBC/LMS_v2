@@ -1,5 +1,5 @@
 import { createCachedResource } from './cachedRequest';
-import { readLearnerJson, subscribeLearnerReadInvalidation } from './learnerRead';
+import { readLearnerJson, subscribeLearnerReadInvalidation, subscribeLearnerCalendarInvalidation } from './learnerRead';
 import type { LearnerKind } from './learnerDetail';
 import type { LearnerCalendarResponse } from './learnerCalendar';
 
@@ -8,6 +8,10 @@ const sessionsResource = createCachedResource<LearnerCalendarResponse>('learner-
   return readLearnerJson(`/learner_api/review-sessions/${kind}/${id}/?content=${content}`);
 });
 subscribeLearnerReadInvalidation(() => sessionsResource.invalidate());
+subscribeLearnerCalendarInvalidation(scope => {
+  if (!scope) sessionsResource.invalidate();
+  else for (const content of ['summary', 'full']) sessionsResource.invalidate(`${scope.kind}:${scope.id}:${content}`);
+});
 
 export function fetchLearnerReviewSessions(kind: LearnerKind, id: string, summary: boolean) {
   // Summary and full history must never share a cached payload. Revalidation

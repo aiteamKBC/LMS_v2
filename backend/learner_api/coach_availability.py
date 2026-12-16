@@ -2,6 +2,7 @@
 from datetime import date, datetime, time, timedelta, timezone
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
+from config.time_zones import calendar_zone
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 from login.permissions import learner_self_or_staff, staff_only
@@ -12,12 +13,9 @@ class AvailabilityUnavailable(Exception):
 
 
 def working_zone(name):
-    aliases = {'GMT Standard Time': 'Europe/London', 'Egypt Standard Time': 'Africa/Cairo',
-               'UTC': 'UTC', 'Eastern Standard Time': 'America/New_York',
-               'Pacific Standard Time': 'America/Los_Angeles', 'W. Europe Standard Time': 'Europe/Berlin'}
     try:
-        return ZoneInfo(aliases.get(name, name))
-    except Exception as exc:
+        return calendar_zone(name)
+    except ValueError as exc:
         raise AvailabilityUnavailable('The coach calendar timezone could not be read.') from exc
 
 
@@ -76,6 +74,7 @@ def free_slots(owner_email, day, offset, *, exclude_event_key='', exclude_record
                enforce_learner_date_restriction=True):
     from coach_api.views import microsoft_graph_request
     from coach_api.models import CoachCalendarEvent
+    from .outlook_working_hours import working_time_converter
     from .booking_calendar import booking_date_restriction
     from coach_api.booking_hours import (
         REVIEW_DAY_END, REVIEW_DAY_START, validate_review_duration,
@@ -108,15 +107,17 @@ def free_slots(owner_email, day, offset, *, exclude_event_key='', exclude_record
             # Personal Outlook hours/days/timezones must not narrow that window;
             # Outlook free/busy and LMS reservations still protect occupied time.
             zone = ZoneInfo('Europe/London')
+            to_working_time = lambda instant: instant.astimezone(zone)
             work_start, work_end = REVIEW_DAY_START, REVIEW_DAY_END
             days = {'monday', 'tuesday', 'wednesday', 'thursday', 'friday'}
         elif uk_working_hours:
             # The college's UK working day, whatever the coach's own Outlook hours say.
             zone, (work_start, work_end) = ZoneInfo('Europe/London'), CATCHUP_WORKING_HOURS
+            to_working_time = lambda instant: instant.astimezone(zone)
             days = {'monday', 'tuesday', 'wednesday', 'thursday', 'friday'}
         else:
             hours = schedule['workingHours']
-            zone = working_zone(hours['timeZone']['name'])
+            to_working_time = working_time_converter(hours['timeZone'], day)
             work_start = time.fromisoformat(hours['startTime'])
             work_end = time.fromisoformat(hours['endTime'])
             days = {d.lower() for d in hours['daysOfWeek']}
@@ -151,8 +152,8 @@ def free_slots(owner_email, day, offset, *, exclude_event_key='', exclude_record
     for index in range(interval_count - blocks + 1):
         at = start + timedelta(minutes=15 * index)
         until = at + timedelta(minutes=int(duration))
-        local = at.astimezone(zone)
-        finish = until.astimezone(zone)
+        local = to_working_time(at)
+        finish = to_working_time(until)
         if at <= earliest:
             continue
         if local.strftime('%A').lower() not in days or local.date() != finish.date():
@@ -232,7 +233,13 @@ def coach_available_slots(request, kind, pk):
             )
     else:
         profile = learner_profile_for_source(learner, pk, active_only=True, heal=False)
-        owner_email = (getattr(learner, 'coach_email', getattr(profile, 'coach_email', '')) or '').strip()
+        from coach_api.review_sources import source_for_learner
+        # Match native programme-cycle booking and calendar generation. A stale
+        # enrolment contact must not offer slots from another coach's calendar.
+        native_review = (request.GET.get('purpose') == 'review'
+                         and source_for_learner(learner, profile).kind == 'curriculum')
+        booking_owner = profile if native_review else learner
+        owner_email = (getattr(booking_owner, 'coach_email', getattr(profile, 'coach_email', '')) or '').strip()
         if not profile or not owner_email:
             return JsonResponse({'error': 'No coach has been assigned to you yet.'}, status=400)
     try:

@@ -1,3 +1,4 @@
+import { GuidanceScreenRegistration } from '../ai/GuidanceProvider';
 import { StudioLoading } from '../shared/StudioLoading';
 import { StudioActivityNavigation, StudioAdjacentActivities } from '../shared/StudioActivityNavigation';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
@@ -116,7 +117,11 @@ function StudioReadingRoomContent({ kind, learnerId, componentId, title, navigat
     <div data-studio-tone="reading" data-reference-reading={reference || undefined} data-reading-focus={reference && focusMode || undefined} className={styles.room}>
       <StudioActivityNavigation navigation={navigation} />
       {reference ? <header className="studio-reading-heading">
-        <button onClick={onBack} aria-label="Back to Week" className="studio-reading-back"><ArrowLeft size={16} /><span>Back to Week</span></button>
+        <GuidanceScreenRegistration workflow="reading" page="Reading Room" leave="reading-back" step={completed ? 'Reading completed' : activity.phase === 'consume' ? 'Read assigned material' : 'Reading completion'} priority={20}
+          state={completed ? 'complete' : !canProgress ? 'readonly' : activity.loadError ? 'blocked' : 'available'} next={completed || activity.phase !== 'consume' ? 'reading-back' : 'reading-finish'}
+          actions={[{ target: 'reading-finish', label: 'Finish reading', instruction: 'Read the assigned material. When ready, select Finish reading yourself and follow the existing completion form.' },
+            { target: 'reading-back', label: 'Back to Week', instruction: 'Use Back to Week when you are ready to leave this reading. Any open completion form must be finished or closed using its own controls.' }]} />
+        <button data-studio-guide="reading-back" onClick={onBack} aria-label="Back to Week" className="studio-reading-back"><ArrowLeft size={16} /><span>Back to Week</span></button>
         <div className="studio-reading-heading-title"><h1 id={`${ids}-title`} className="truncate text-sm font-semibold" title={title}>{title}</h1></div>
         <span className="studio-reading-clock text-xs text-muted-foreground" title={timingLabel}><Timer size={16} />{completed ? 'Recorded' : 'Reading time'} {completed ? formatRecordedClock(activity.completedTime) ?? 'Not recorded' : formatClock(activity.elapsedSeconds)}</span>
         <div className="studio-reading-actions">
@@ -196,7 +201,7 @@ function StudioReadingRoomContent({ kind, learnerId, componentId, title, navigat
             ) : component && canProgress ? (
               <button type="button" className={styles.primaryLink}
                 disabled={activity.finishDisabled || !activity.openable || activity.loading || activity.submitting || activity.phase !== 'consume'}
-                onClick={activity.finishConsuming}>Finish reading <Check aria-hidden="true" /></button>
+                data-studio-guide="reading-finish" onClick={activity.finishConsuming}>Finish reading <Check aria-hidden="true" /></button>
             ) : null}
 
           </footer>

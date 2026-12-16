@@ -26,7 +26,7 @@ export function StudioAudioDeck({ title, status, playing, playLabel, onPlay, onS
       </div>
       <div className="studio-audio-deck-controls flex items-center justify-center gap-4 min-[600px]:flex-col">
         <div className="studio-audio-deck-disc relative flex h-36 w-36 shrink-0 items-center justify-center rounded-full border border-[var(--studio-border-strong)] bg-[repeating-radial-gradient(circle_at_center,var(--studio-teal-border)_0px,var(--studio-teal-border)_3px,var(--studio-content-surface)_4px,var(--studio-content-surface)_7px)] shadow-[var(--studio-audio-disc-shadow)] sm:h-40 sm:w-40">
-          <button type="button" aria-label={playLabel} disabled={disabled} onClick={onPlay}
+          <button data-studio-guide="reading-play" type="button" aria-label={playLabel} disabled={disabled} onClick={onPlay}
             className="flex h-20 w-20 items-center justify-center !rounded-full border-4 border-[var(--studio-teal-border)] !bg-[var(--studio-content-ink)] !text-[var(--studio-on-accent)] shadow-[var(--studio-audio-button-shadow)] transition hover:!bg-[var(--studio-content-ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--studio-focus)] disabled:cursor-not-allowed disabled:opacity-40">
             {playing ? <Pause size={28} fill="currentColor" aria-hidden="true" /> : <Play size={30} fill="currentColor" aria-hidden="true" className="ml-1" />}
           </button>

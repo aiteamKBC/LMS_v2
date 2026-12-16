@@ -1,3 +1,5 @@
+import { useScreenGuidance } from '../ai/guidance';
+import { GuidanceScreenRegistration } from '../ai/GuidanceProvider';
 import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
@@ -44,14 +46,16 @@ function AccountCoaching({ identity, preview, children }: { identity: StudioLear
   // Once a Studio page needs these shared sources, keep their subscriptions
   // alive until the account/learner changes or the shell is left.
   useEffect(() => { if (active) requestLoad(); }, [active, requestLoad]);
-  const calendar = useLiveLearnerRead(identity.kind, identity.id, true, readCalendar, noSnapshot, active);
-  const reviews = useLiveLearnerRead(identity.kind, identity.id, true, readReviews, noSnapshot, active);
+  const calendar = useLiveLearnerRead(identity.kind, identity.id, true, readCalendar, noSnapshot, active, 'calendar');
+  const reviews = useLiveLearnerRead(identity.kind, identity.id, true, readReviews, noSnapshot, active, 'calendar');
   const combined = combineMeetingSources(calendar.error ? null : calendar.data, reviews.error ? null : reviews.data);
   const now = useLectureClock(noLectures);
   const meetings = studioMeetings(combined, now);
   const [selection, setSelection] = useState<{ key: string; booking: boolean } | null>(null);
   useEffect(() => setSelection(null), [pathname]);
   const [notice, setNotice] = useState('');
+  const guidance = useScreenGuidance();
+  const [guidanceResult, setGuidanceResult] = useState<{ review: boolean; warning: boolean } | null>(null);
   const selected = meetings.all.find(item => item.key === selection?.key);
   const errors = [calendar.error && 'Coaching meetings could not be loaded.', reviews.error && 'Progress Reviews could not be loaded.'].filter(message => Boolean(message));
   const refresh = () => { calendar.refresh(); reviews.refresh(); };
@@ -59,18 +63,22 @@ function AccountCoaching({ identity, preview, children }: { identity: StudioLear
     requestLoad();
     const meeting = meetings.all.find(item => item.key === key);
     if (!meeting || (booking && (preview || !meeting.bookingAction))) return;
-    setNotice('');
+    setNotice(''); setGuidanceResult(null);
     setSelection({ key, booking });
   };
   return <StudioCoachingContext.Provider value={{ ...meetings, calendar: combined, loading: !active || calendar.loading || reviews.loading, errors, preview, basePath, requestLoad, refresh, open }}>
     {children}
+    {guidanceResult && guidance.context?.workflow === (guidanceResult.review ? 'progress-reviews' : 'book-mcm') && <GuidanceScreenRegistration workflow={guidanceResult.review ? 'progress-reviews' : 'book-mcm'} page="Coaching & Reviews" step={guidanceResult.warning ? 'Booking saved with a warning' : 'Booking updated'} priority={5}
+      state={guidanceResult.warning ? 'blocked' : 'complete'} errors={guidanceResult.warning ? ['Read the booking warning on the page. A local save does not confirm calendar synchronization.'] : []} actions={[]} />}
     {notice && <div role="status" className={`${tokens.theme} fixed bottom-5 right-5 z-50 max-w-sm rounded-2xl border border-[var(--studio-border-strong)] bg-[var(--studio-surface)] p-4 text-sm text-[var(--studio-text)] shadow-lg`}>{notice}<button type="button" className="ml-3 underline" onClick={() => setNotice('')}>Dismiss</button></div>}
     {selected && selection?.booking && !preview && <Suspense fallback={<CalendarEventDialog title="Loading booking" onClose={() => setSelection(null)}><p role="status">Opening your booking form…</p></CalendarEventDialog>}>
       <MeetingBookingDialog session={selected.session} title={selected.session.title} learner={identity} rules={combined?.bookingCalendar ?? null}
         coachName={combined?.currentCoach?.name || selected.session.coachName} calendarHref={`${basePath}/calendar?connect=calendar`}
         onClose={() => setSelection(null)} onBooked={response => {
-          setSelection(null); refresh();
+          // The confirmed mutation already invalidates these calendar reads.
+          setSelection(null);
           setNotice(response.warning || 'Your booking has been updated.');
+          setGuidanceResult({ review: selected.session.source !== 'mcr', warning: !!response.warning });
         }} />
     </Suspense>}
     {selected && !selection?.booking && <CalendarEventDialog title={selected.session.title} onClose={() => setSelection(null)}

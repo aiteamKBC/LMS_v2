@@ -14,6 +14,7 @@ import json
 import logging
 import types
 import unittest
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
@@ -68,6 +69,7 @@ class McmBookingWindowTests(unittest.TestCase):
         self.learner = types.SimpleNamespace(pk=101, username=self.profile.full_name, email=self.profile.email)
         self.source_kind = 'curriculum'
         model = Mock()
+        model.all_learners.filter.return_value.defer.return_value = model.all_learners.filter.return_value
         model.all_learners.filter.return_value.first.return_value = self.learner
         self.event = {'eventKey': 'review:248:SYNTHETIC:1', 'source': 'mcr', 'learnerId': '248',
                       'targetDate': '2026-10-15', 'status': 'not-scheduled', 'reviewTemplateId': 'SYNTHETIC'}
@@ -127,6 +129,7 @@ class McmBookingWindowTests(unittest.TestCase):
         modules.start()
         self.addCleanup(modules.stop)
         self.ns = dict(__package__='learner_api', json=json, datetime=datetime, FIRST_SESSION_TYPE='first-session',
+                       performance_stage=lambda _name: nullcontext(),
                        _s=lambda value: str(value or '').strip(), JsonResponse=Response,
                        DatabaseError=type('DatabaseError', (Exception,), {}), logger=logging.getLogger(__name__),
                        ReviewCreationBlocked=type('ReviewCreationBlocked', (Exception,), {}),

@@ -1,3 +1,5 @@
+import { GuidanceScreenRegistration } from '../ai/GuidanceProvider';
+import { useScreenGuidance } from '../ai/guidance';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Award, CheckCircle2, Download, Eye } from 'lucide-react';
@@ -25,13 +27,14 @@ export function StudioWeekCompletion({ week, nextWeek, developmentPreview }: {
 }) {
   const { identity } = useReferenceStudio();
   const { ref, visible } = useVisibleResource();
+  const { context: guidance } = useScreenGuidance();
   if (!identity || !week.weekId) return null;
   return <section ref={ref}>
     {developmentPreview && DevelopmentCertificate
       ? <CompletionLayout week={week} nextWeek={nextWeek} sample><Suspense fallback={<StudioLoading compact label="Loading sample certificate…" />}>
           <DevelopmentCertificate identity={identity} week={week} />
         </Suspense></CompletionLayout>
-      : visible && <EligibleCompletion key={`${identity.kind}:${identity.id}:${week.moduleId}:${week.weekId}`} identity={identity} week={week} nextWeek={nextWeek} />}
+      : (visible || guidance?.workflow === 'certificate') && <EligibleCompletion key={`${identity.kind}:${identity.id}:${week.moduleId}:${week.weekId}`} identity={identity} week={week} nextWeek={nextWeek} />}
   </section>;
 }
 
@@ -85,10 +88,13 @@ function EligibleCompletion({ identity, week, nextWeek }: {
       if (!controller.signal.aborted) setStage('idle');
     }
   };
-  if (owner && !certificate) return <><div className="rounded-2xl border border-primary/15 bg-sage p-6 sm:p-8">
+  if (owner && !certificate) return <><GuidanceScreenRegistration workflow="certificate" page="Week Overview" step={stage === 'idle' ? 'Request weekly certificate' : 'Checking certificate request'} priority={-15}
+    state={error ? 'blocked' : stage === 'idle' ? 'available' : 'loading'} next="certificate-request"
+    errors={error ? ['Review the certificate eligibility or request error shown on the page.'] : []}
+    actions={[{ target: 'certificate-request', label: 'Request Certificate', enabled: stage === 'idle', instruction: 'Select Request Certificate yourself when ready. The server checks the required activities and eligibility; the guide never issues a certificate.' }]} /><div className="rounded-2xl border border-primary/15 bg-sage p-6 sm:p-8">
     <Award className="text-primary" size={32} /><h3 className="mt-4 font-display text-2xl">Your weekly certificate</h3>
     <p className="mt-3 text-sm text-muted-foreground">Request your certificate to check that you have completed this week's required Learning Point activities.</p>
-    <button type="button" className={`${action} mt-5`} disabled={stage !== 'idle'} onClick={() => void issue()}>{stage === 'checking' ? 'Checking completion…' : stage === 'issuing' ? 'Requesting certificate…' : 'Request Certificate'}</button>
+    <button type="button" className={`${action} mt-5`} disabled={stage !== 'idle'} data-studio-guide="certificate-request" onClick={() => void issue()}>{stage === 'checking' ? 'Checking completion…' : stage === 'issuing' ? 'Requesting certificate…' : 'Request Certificate'}</button>
     {error && <p role="alert" className="mt-3 text-sm">{error}</p>}
   </div>
     {nextWeek && !status.isFetching && !status.error && status.data?.configured && status.data.eligibility?.eligible === true && <ContinueWeekLink week={nextWeek} />}
@@ -130,16 +136,19 @@ function ContinueWeekLink({ week }: { week: CanonicalWeek }) {
 function IssuedWeekCertificate({ presentation: p, readOnly }: { presentation: CertificatePresentation; readOnly: boolean }) {
   const [open, setOpen] = useState(false);
   return <div className="rounded-2xl border bg-card p-5 shadow-sm">
+    <GuidanceScreenRegistration workflow="certificate" page="Week Overview" step="Certificate issued" state="complete" priority={open ? 100 : -15} dialog={open ? 'Weekly certificate' : undefined} next={open ? 'certificate-download' : 'certificate-view'}
+      actions={[{ target: 'certificate-view', label: 'View Certificate', instruction: 'Select View Certificate to inspect the issued document.' },
+        { target: 'certificate-download', label: 'Download Certificate', enabled: !readOnly && !p.pdfBusy, instruction: 'Use Download Certificate yourself to save the issued document.' }]} />
     {p.documentStyles}{p.printDocument}
     {p.loading ? <StudioLoading compact label="Loading official certificate…" /> : p.error ? <p role="alert">{p.error.message} <button onClick={p.retry} className="underline">Retry</button></p> : p.certificate && <>
       <div className="overflow-hidden rounded-lg border bg-white">{p.preview}</div><h3 className="mt-5 font-display text-xl">Your weekly certificate</h3>
-      <div className="mt-4 flex flex-wrap gap-3"><button className={action} onClick={() => setOpen(true)}><Eye size={16} />View Certificate</button>
-        {!readOnly && <button className={action} disabled={p.pdfBusy} onClick={() => void p.downloadPdf()}><Download size={16} />{p.pdfBusy ? 'Preparing PDF…' : 'Download Certificate'}</button>}</div>
+      <div className="mt-4 flex flex-wrap gap-3"><button className={action} data-studio-guide="certificate-view" onClick={() => setOpen(true)}><Eye size={16} />View Certificate</button>
+        {!readOnly && <button className={action} disabled={p.pdfBusy} data-studio-guide="certificate-download" onClick={() => void p.downloadPdf()}><Download size={16} />{p.pdfBusy ? 'Preparing PDF…' : 'Download Certificate'}</button>}</div>
       {p.pdfError && <p role="alert" className="mt-3">{p.pdfError}</p>}
       {open && <StudioDialog title="Weekly certificate" onClose={() => setOpen(false)} opaqueBackdrop wide>
         <div className="p-5 pt-12 sm:p-10"><p className="text-xs font-semibold uppercase tracking-widest text-primary">Weekly achievement</p><h2 className="mb-6 mt-2 font-display text-3xl">{p.title}</h2>
           {p.revisionLabel && <p role="status">{p.revisionLabel}</p>}{p.certificate.refreshWarnings?.map(warning => <p key={warning} role="alert">{warning}</p>)}
-          {p.preview}<div className="mt-6 flex justify-end">{!readOnly && <button className={action} disabled={p.pdfBusy} onClick={() => void p.downloadPdf()}>Download Certificate</button>}</div>{p.pdfError && <p role="alert">{p.pdfError}</p>}
+          {p.preview}<div className="mt-6 flex justify-end">{!readOnly && <button className={action} disabled={p.pdfBusy} data-studio-guide="certificate-download" onClick={() => void p.downloadPdf()}>Download Certificate</button>}</div>{p.pdfError && <p role="alert">{p.pdfError}</p>}
         </div></StudioDialog>}
     </>}
   </div>;

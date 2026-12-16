@@ -4,12 +4,14 @@ import { MemoryRouter } from 'react-router-dom';
 import type { CanonicalSelectedWeek, CanonicalWeek } from '@/api/weeklyLearning';
 import { clearAllCachedResources } from '@/api/cachedRequest';
 import { invalidateLearnerReads } from '@/api/learnerRead';
+import { StudioGuidanceProvider } from '../ai/GuidanceProvider';
+import { useScreenGuidance } from '../ai/guidance';
 import { StudioWeekCompletion } from './StudioWeekCompletion';
 import { completedWeekPresentation, localCompletionPreview } from './completionPreview';
 
-const state = vi.hoisted(() => ({ role: 'learner', kind: 'commercial', eligible: false, issued: false, denied: false, issueError: '', pdf: vi.fn(), save: vi.fn() }));
+const state = vi.hoisted(() => ({ visible: true, role: 'learner', kind: 'commercial', eligible: false, issued: false, denied: false, issueError: '', pdf: vi.fn(), save: vi.fn() }));
 vi.mock('./context', () => ({ useReferenceStudio: () => ({ identity: { kind: state.kind, id: '42' } }) }));
-vi.mock('./useVisibleResource', () => ({ useVisibleResource: () => ({ ref: { current: null }, visible: true }) }));
+vi.mock('./useVisibleResource', () => ({ useVisibleResource: () => ({ ref: { current: null }, visible: state.visible }) }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account: { role: state.role, id: 9, subjectId: 42, learnerType: state.kind } } }) }));
 vi.mock('html-to-image', () => ({ toPng: state.pdf }));
 vi.mock('jspdf', () => ({ jsPDF: function () { return { addImage: vi.fn(), save: state.save }; } }));
@@ -18,7 +20,7 @@ const template = { id: 2, version: 3, title: 'Published award template', bodyTex
 const certificate = { id: 1, certificateNumber: 'SYNTHETIC', verificationToken: 'synthetic-token', issuedAt: '2026-12-01', progressPercent: 100, snapshot: { certificateTitle: template.title, learner: { name: 'Fixture Learner' }, moduleTitle: week.title, layoutConfig: template.layoutConfig } };
 const requests: { path: string; method: string }[] = [];
 beforeEach(() => {
-  clearAllCachedResources(); vi.clearAllMocks(); state.role = 'learner'; state.kind = 'commercial'; state.eligible = false; state.issued = false; state.denied = false; state.issueError = ''; requests.length = 0;
+  clearAllCachedResources(); vi.clearAllMocks(); state.visible = true; state.role = 'learner'; state.kind = 'commercial'; state.eligible = false; state.issued = false; state.denied = false; state.issueError = ''; requests.length = 0;
   state.pdf.mockResolvedValue('data:image/png;base64,fixture');
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost'), method = init?.method ?? 'GET'; requests.push({ path: url.pathname, method });
@@ -196,4 +198,18 @@ it('samples the approved reference without API calls, issuance, verification ide
   expect(requests).toEqual([]);
   fireEvent.keyDown(document, { key: 'Escape' }); expect(modal).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Close Sample weekly certificate' })); expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+function StartCertificateGuide() {
+  const { request } = useScreenGuidance();
+  return <button onClick={() => request('How do I get my weekly certificate?')}>Guide certificate</button>;
+}
+it('reveals the existing lazy certificate control for guidance without issuing or checking eligibility', async () => {
+  state.visible = false;
+  render(<MemoryRouter initialEntries={['/studio/week/M1/W1']}><StudioGuidanceProvider><StartCertificateGuide /><StudioWeekCompletion week={week} developmentPreview={false} /></StudioGuidanceProvider></MemoryRouter>);
+  expect(screen.queryByRole('button', { name: 'Request Certificate' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Guide certificate' }));
+  expect(await screen.findByRole('button', { name: 'Request Certificate' })).toBeVisible();
+  expect(state.issued).toBe(false);
+  expect(requests).toEqual([]);
 });

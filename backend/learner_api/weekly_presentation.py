@@ -8,6 +8,7 @@ from .module_placement_sql import current_module_sql
 from .point_structure import point_projection
 from .presentation_json import presentation_object
 from .weekly_poster import poster_fields, weekly_cover_fields
+from .risk_studio import risk_reading_relationships, risk_studio_fields
 
 STAKEHOLDER_MODULES = frozenset({
     'MOD-KBC-PMP-M01-SMR',
@@ -32,7 +33,7 @@ def studio_reading_relationships(rows, module_id, week_id):
     Asset IDs, Point numbers and publication batches alone never select readings.
     """
     if module_id not in STAKEHOLDER_MODULES:
-        return {}
+        return risk_reading_relationships(rows, module_id, week_id)
     owned = {row['id']: row for row in rows if row.get('module_catalogue_id') == module_id
              and row.get('week_id') == week_id}
     metadata = {cid: _authored_settings(row['presentation']) for cid, row in owned.items()}
@@ -134,7 +135,7 @@ def studio_fields(settings, title, *, module_id=None):
     settings = presentation_object(settings)
     legacy = presentation_object(settings.get('legacySettings'), max_layers=2)
     authored = {**legacy, **{key: value for key, value in settings.items() if value is not None}}
-    result = {}
+    result = risk_studio_fields(module_id, settings)
     # Source parent refers to the imported teaching week, not its scheduled
     # slot or the physical IDs of a later copy. This is Studio presentation
     # metadata only; never replace canonical IDs, types or learning values.
@@ -175,7 +176,7 @@ def weekly_presentation(module_id, week_id, activity_ids, *, studio=False):
         'uploadSource', c.settings_json->'uploadSource') AS poster_resources,''' if studio else ''
     extra_settings = "'sourceMaterialKey',c.settings_json->'sourceMaterialKey','canonical_component_id',c.settings_json->'canonical_component_id','canonical_activity_id',c.settings_json->'canonical_activity_id','bookNarrationAssetId',c.settings_json->'bookNarrationAssetId','publicationBatch',c.settings_json->'publicationBatch','parent_activity_id',c.settings_json->'parent_activity_id','teachingWeek',c.settings_json->'teachingWeek','navigationOnly',c.settings_json->'navigationOnly','sourceSectionTitle',c.settings_json->'sourceSectionTitle','masterstudyMaterialId',c.settings_json->'masterstudyMaterialId'," if studio else ''
     if studio:
-        extra_settings += "'readingSourceId',c.settings_json->'readingSourceId','studioWeekCover',c.settings_json->'studioWeekCover',"
+        extra_settings += "'readingSourceId',c.settings_json->'readingSourceId','studioWeekCover',c.settings_json->'studioWeekCover','sourceSectionId',c.settings_json->'sourceSectionId','masterstudySectionId',c.settings_json->'masterstudySectionId','masterstudyCourseId',c.settings_json->'masterstudyCourseId',"
     rows = canonical_learning.query(f'''SELECT c.id, {extra_select}jsonb_build_object(
         {extra_settings}
         'source_content_type', c.settings_json->'source_content_type',

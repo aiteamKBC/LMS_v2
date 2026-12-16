@@ -96,6 +96,7 @@ class BookingEndpointRestrictionTests(SimpleTestCase):
         mirror = SimpleNamespace(id=248, coach_email='old@example.com', coach_name='Old coach',
                                  full_name='Test Learner', email='learner@example.com')
         source_model = Mock()
+        source_model.all_learners.filter.return_value.defer.return_value = source_model.all_learners.filter.return_value
         source_model.all_learners.filter.return_value.first.return_value = learner
         record = SimpleNamespace(pk=1, event_key='catch-up:248:1:2026-10-15', event_type='catch-up')
         with patch.object(module, 'SOURCE_MODELS', {'commercial': source_model}), \
@@ -129,6 +130,7 @@ class BookingEndpointRestrictionTests(SimpleTestCase):
         learner = SimpleNamespace(username='Test Learner', email='learner@example.com', case_owner='', coach_name='', coach_email='')
         mirror = SimpleNamespace(coach_email='old@example.com', coach_name='Old coach')
         source_model = Mock()
+        source_model.all_learners.filter.return_value.defer.return_value = source_model.all_learners.filter.return_value
         source_model.all_learners.filter.return_value.first.return_value = learner
         with patch.object(module, 'SOURCE_MODELS', {'commercial': source_model}), \
                 patch.object(module, 'learner_profile_for_source', return_value=mirror), \
@@ -152,6 +154,7 @@ class BookingEndpointRestrictionTests(SimpleTestCase):
             email="learner@example.com",
         )
         source_model = Mock()
+        source_model.all_learners.filter.return_value.defer.return_value = source_model.all_learners.filter.return_value
         source_model.all_learners.filter.return_value.first.return_value = learner
         # Bypass only the authentication wrapper; this test is about the view's
         # own booking rule and must never reach a database or Microsoft Graph.
@@ -190,6 +193,7 @@ class BookingEndpointRestrictionTests(SimpleTestCase):
             full_name="Test Learner", email="learner@example.com",
         )
         source_model = Mock()
+        source_model.all_learners.filter.return_value.defer.return_value = source_model.all_learners.filter.return_value
         source_model.all_learners.filter.return_value.first.return_value = learner
         view = inspect.unwrap(module.learner_calendar_book)
 
@@ -224,6 +228,7 @@ class BookingEndpointRestrictionTests(SimpleTestCase):
             email="learner@example.com",
         )
         source_model = Mock()
+        source_model.all_learners.filter.return_value.defer.return_value = source_model.all_learners.filter.return_value
         source_model.all_learners.filter.return_value.first.return_value = learner
         view = inspect.unwrap(module.learner_calendar_book)
 
@@ -365,6 +370,7 @@ class RescheduleEndpointTests(SimpleTestCase):
         record.learner_profile_id = 248
 
         source_model = Mock()
+        source_model.all_learners.filter.return_value.defer.return_value = source_model.all_learners.filter.return_value
         source_model.all_learners.filter.return_value.first.return_value = learner
         with patch.object(module, "SOURCE_MODELS", {"commercial": source_model}), \
                 patch.object(module, "learner_profile_for_source", return_value=mirror), \
@@ -386,6 +392,7 @@ class CatchupBookAndLinkTests(SimpleTestCase):
         mirror = SimpleNamespace(id=248, coach_email='coach@example.com', coach_name='Coach',
                                  full_name='Test Learner', email='learner@example.com')
         source_model = Mock()
+        source_model.all_learners.filter.return_value.defer.return_value = source_model.all_learners.filter.return_value
         source_model.all_learners.filter.return_value.first.return_value = learner
         record = SimpleNamespace(pk=1, event_key='catch-up:248:12:2026-10-15', event_type='catch-up')
         report = SimpleNamespace(session_date=date(2026, 9, 11))
