@@ -149,7 +149,8 @@ def _ensure_current_delivery(occurrence, module, now):
                 'module_catalogue_id': module.module_catalogue_id,
                 'module_name': module.title,
                 'session_title': f'{module.title} - Session {occurrence.session_number}',
-                'tutor_name': module.tutor_name or '',
+                # Attribution starts when this provisional QR lecture gets a final register.
+                'tutor_name': '',
                 'starts_at': starts_at, 'ends_at': ends_at,
                 'available_at': ends_at, 'status': 'open',
             },

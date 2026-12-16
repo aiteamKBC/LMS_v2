@@ -1,7 +1,7 @@
 import { QualityPageHeader } from '@/pages/quality/QualityPageHeader';
 import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowUpRight, CircleAlert, CircleCheck, CircleMinus, Info, MessagesSquare, RefreshCw, Search, SlidersHorizontal } from "lucide-react";
 import { feedbackApi, type FeedbackDashboardReport, type FeedbackQualityTicket, type FeedbackResponse, type FeedbackScoreClass } from "@/api/feedback";
 import { FormRenderer } from "@/features/feedback/FormRenderer";
@@ -11,6 +11,7 @@ import { useAuth } from "@/hooks/useAuth";
 import QualityModal from "@/pages/coaching-recordings/QualityModal";
 import FeedbackTicketPanel from "./FeedbackTicketPanel";
 import FeedbackAssignmentCell from "./FeedbackAssignmentCell";
+import LectureReviews from "./LectureReviews";
 import FeedbackStatusCell from "./FeedbackStatusCell";
 import styles from "./FeedbacksPage.module.css";
 
@@ -37,6 +38,22 @@ export default function FeedbacksPage() {
   const { auth } = useAuth();
   const accountId = auth.account?.id ?? null;
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const reviewing = accountId !== null && searchParams.get('lecturers') === 'review';
+  const [listMounted, setListMounted] = useState(!reviewing);
+  useEffect(() => { if (!reviewing) setListMounted(true); }, [reviewing]);
+  const openLecturers = () => {
+    const query = new URLSearchParams(searchParams);
+    query.set('lecturers', 'review');
+    setSearchParams(query, { state: { ...location.state, lecturerOverlay: true } });
+  };
+  const closeLecturers = () => {
+    if (location.state?.lecturerOverlay) { navigate(-1); return; }
+    const query = new URLSearchParams(searchParams);
+    query.delete('lecturers');
+    setSearchParams(query, { replace: true, state: location.state });
+  };
   const requested = searchParams.get("classification");
   const classification = requested === "review" ? "review" : requested && Object.prototype.hasOwnProperty.call(classes, requested) ? requested as FeedbackScoreClass : null;
   const [formType, setFormType] = useState("all");
@@ -73,7 +90,7 @@ export default function FeedbacksPage() {
   const selectedId = selected?.accountId === accountId ? selected.id : null;
 
   useEffect(() => {
-    if (accountId === null) return;
+    if (accountId === null || !listMounted) return;
     let active = true;
     const [, request] = JSON.parse(key) as [number, typeof filters, number];
     void feedbackApi.insightsDashboard(request).then(({ analytics }) => {
@@ -86,7 +103,7 @@ export default function FeedbacksPage() {
       if (active) setResult({ key, error: reason instanceof Error ? reason.message : "Feedback could not be loaded." });
     });
     return () => { active = false; };
-  }, [key, accountId]);
+  }, [key, accountId, listMounted]);
 
   useEffect(() => {
     if (!report) return;
@@ -173,9 +190,11 @@ export default function FeedbacksPage() {
   const groups = catalog?.accountId === accountId ? catalog.groups : [];
 
   return <section aria-label="Quality feedback" className={styles.page}>
+    {listMounted && <>
     <QualityPageHeader title="Feedbacks" description="Review submitted feedback and manage its linked Quality tickets." />
     <section aria-label="Feedback filters" className={styles.controls}>
       <div className={styles.filterToolbar}>
+        {accountId !== null && <RecordingButton className={styles.button} type="button" onClick={openLecturers}>Review lecturers</RecordingButton>}
         <div className={styles.filterHeading}><span aria-hidden="true"><SlidersHorizontal size={23} /></span><div><h2>Explore feedback</h2><p>Find responses and follow up on Quality tickets.</p></div></div>
         <RecordingButton className={styles.button} type="button" onClick={() => { setRetry(value => value + 1); setTicketRetry(value => value + 1); }}><RefreshCw size={16} aria-hidden="true" />Refresh feedback</RecordingButton>
       </div>
@@ -236,7 +255,9 @@ export default function FeedbacksPage() {
       <footer className={styles.footer}><span>{rows.length} matching responses · Open tickets includes active statuses; closed includes resolved.{scope === "none" ? " Without a ticket shows Positive feedback only." : ""}</span></footer>
       </section>
     </>}
-    {selectedId != null && <QualityModal title="Feedback response" onClose={closeDetail}>
+    </>}
+    {reviewing && <LectureReviews key={accountId} onClose={closeLecturers} />}
+    {selectedId != null && !reviewing && <QualityModal title="Feedback response" onClose={closeDetail}>
       <div className="space-y-6">
         <FeedbackTicketPanel key={String(accountId) + ":" + selectedId} responseId={selectedId} onSaved={saved => saveTicket(selectedId, saved)} onDirtyChange={setDirty} onBusyChange={setBusy} />
         <section aria-label="Feedback answers"><h3 className="mb-3 text-sm font-bold text-foreground-950">Original feedback answers</h3>
