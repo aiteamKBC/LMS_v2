@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).parent
 MODULE = 'voice_speak.py'
-CONSTANTS = {'UK', 'MODEL', 'VOICE', 'VERSION', 'MAX_CLIPS', 'PARALLEL', 'DAILY_LIMIT', 'MAX_TEXT_CHARS',
+CONSTANTS = {'UK', 'MODEL', 'VOICE', 'VERSION', 'MAX_CLIPS', 'PARALLEL', 'MAX_TEXT_CHARS',
              'GENERATION_SECONDS', 'SAMPLE_RATE', 'INSTRUCTIONS', 'LETTERS', 'OPTION_WORDS', 'PHRASES', 'NUMBER_WORDS',
              'WEEKDAYS', 'MONTHS'}
 QUIZ = {
@@ -224,24 +224,12 @@ class VoiceSpeakTests(unittest.TestCase):
         self.assertEqual(off['speak_clips'](request([{'phrase': 'sending'}]))['status'], 503)
         self.assertEqual(calls.generated + off_calls.generated, [])
 
-    def test_the_daily_limit_counts_new_clips_only(self):
-        cache = FakeCache()
-        scope, _, _ = load(cache=cache)
-        scope['DAILY_LIMIT'] = 2
-        self.assertEqual(scope['speak_clips'](request([{'phrase': 'sending'}, {'phrase': 'kept'}]))['status'], 200)
-        # Clips already kept are free.
-        self.assertEqual(scope['speak_clips'](request([{'phrase': 'sending'}]))['status'], 200)
-        self.assertEqual(scope['speak_clips'](request([{'phrase': 'paused'}]))['code'], 'voice_limit_reached')
-
-    def test_a_cache_outage_never_stops_the_journey(self):
-        scope, _, _ = load(cache=FakeCache(broken=True))
-        self.assertFalse(scope['over_daily_limit']('a7', 5))
-
-    def test_the_limit_resets_on_the_uk_day(self):
-        scope, _, _ = load()
-        night = datetime(2026, 12, 16, 23, 30, tzinfo=ZoneInfo('Europe/London')).timestamp()
-        self.assertEqual(scope['daily_key']('a7', night), 'voice-speak:a7:20261216')
-        self.assertEqual(scope['daily_key']('a7', night + 3600), 'voice-speak:a7:20261217')
+    def test_no_daily_limit_on_new_clips(self):
+        scope, _, calls = load()
+        for n in range(1, 40):
+            result = scope['speak_clips'](request([{'phrase': 'question_of', 'args': {'at': n, 'total': 40}}]))
+            self.assertEqual(result['status'], 200)
+        self.assertEqual(len(calls.generated), 39)
 
     def test_a_clip_is_kept_only_when_the_model_read_it_exactly(self):
         scope, _, _ = load()

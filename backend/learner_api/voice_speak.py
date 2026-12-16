@@ -19,10 +19,12 @@ Generation uses the Realtime API (``gpt-realtime-2.1-mini``): OpenAI's speech
 models (``tts-1``, ``gpt-4o-mini-tts``) shut down on 6 January 2027. The model
 is told to read the text exactly; its own transcript of what it said is
 compared with the text, and a clip that doesn't match is asked for again,
-then refused (the app then speaks it with the phone's voice).
+then refused (the app's conversation then pauses; it never mixes voices).
 
-Limits, per signed-in account: ``MAX_CLIPS`` per request, and ``DAILY_LIMIT``
-newly generated clips a UK day (clips already stored don't count).
+Limits, per signed-in account: ``MAX_CLIPS`` per request. No daily limit:
+every clip is the LMS's own content (fixed lines, quiz questions and
+options), made once and then served to everyone, so the cost is bounded by
+the content itself.
 """
 import asyncio
 import base64
@@ -33,12 +35,9 @@ import io
 import json
 import logging
 import re
-import time
 import wave
-from datetime import datetime
 
 import aiohttp
-from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.core.cache import cache
@@ -50,7 +49,6 @@ from .reflection_ai import _error
 
 logger = logging.getLogger(__name__)
 
-UK = ZoneInfo("Europe/London")
 
 MODEL = "gpt-realtime-2.1-mini"
 VOICE = "marin"
@@ -60,8 +58,6 @@ VERSION = 2
 MAX_CLIPS = 16
 #: New clips at once (each is one Realtime session).
 PARALLEL = 4
-#: A ten-question quiz with four options needs about 50 clips the first time.
-DAILY_LIMIT = 300
 MAX_TEXT_CHARS = 1200
 #: Each generation's own time limit, well inside the site's 55 s.
 GENERATION_SECONDS = 25
@@ -325,25 +321,6 @@ def spoken_matches(text, transcript, threshold=0.92):
     return difflib.SequenceMatcher(None, wanted, said).ratio() >= threshold
 
 
-def daily_key(who, now=None):
-    day = datetime.fromtimestamp(now or time.time(), UK).strftime("%Y%m%d")
-    return f"voice-speak:{who}:{day}"
-
-
-def over_daily_limit(who, count, now=None):
-    """Count ``count`` new clips for today (UK); True once ``DAILY_LIMIT`` is passed."""
-    if count <= 0:
-        return False
-    key = daily_key(who, now)
-    try:
-        cache.add(key, 0, timeout=26 * 3600)
-        total = cache.incr(key, count)
-    except Exception:  # noqa: BLE001 - the cache must never stop the journey
-        logger.warning("Voice speak limit cache unavailable; allowing request", exc_info=True)
-        return False
-    return total > DAILY_LIMIT
-
-
 async def _generate(session, text, safety_id):
     """One Realtime session: the text read aloud, as 24 kHz PCM, and the
     model's own transcript of what it said."""
@@ -508,9 +485,6 @@ def speak_clips(request):
     missing = sorted({t for t, key in keys.items() if not _stored(key)})
     made = {}
     if missing:
-        if over_daily_limit(who, len(missing)):
-            return _error("You've used spoken clips a lot today. The phone's voice reads the rest.", 429,
-                          "voice_limit_reached")
         safety_id = hashlib.sha256(f"kbc-learner:{who}".encode()).hexdigest()
         for text, wav in zip(missing, generate_clips(missing, safety_id)):
             if wav is None:
