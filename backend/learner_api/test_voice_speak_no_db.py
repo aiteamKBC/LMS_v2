@@ -1,6 +1,7 @@
 """The learner app's spoken clips, isolated from Django, storage and OpenAI."""
 import ast
 import asyncio
+import base64
 import difflib
 import hashlib
 import html
@@ -19,7 +20,8 @@ from zoneinfo import ZoneInfo
 ROOT = Path(__file__).parent
 MODULE = 'voice_speak.py'
 CONSTANTS = {'UK', 'MODEL', 'VOICE', 'VERSION', 'MAX_CLIPS', 'PARALLEL', 'DAILY_LIMIT', 'MAX_TEXT_CHARS',
-             'GENERATION_SECONDS', 'SAMPLE_RATE', 'INSTRUCTIONS', 'LETTERS', 'PHRASES', 'NUMBER_WORDS'}
+             'GENERATION_SECONDS', 'SAMPLE_RATE', 'INSTRUCTIONS', 'LETTERS', 'PHRASES', 'NUMBER_WORDS',
+             'WEEKDAYS', 'MONTHS'}
 QUIZ = {
     'id': 12, 'title': 'Stakeholder <b>mapping</b>',
     'questions': [
@@ -69,7 +71,7 @@ def load(*, stored=(), made=None, cache=None, api_key='synthetic', quizzes=None)
     calls = SimpleNamespace(generated=[], quizzes=[])
     quizzes = {12: QUIZ} if quizzes is None else quizzes
     scope = {
-        'asyncio': asyncio, 'base64': None, 'difflib': difflib, 'hashlib': hashlib, 'html': html, 'io': io,
+        'asyncio': asyncio, 'base64': base64, 'aiohttp': SimpleNamespace(WSMsgType=SimpleNamespace(TEXT='text')), 'difflib': difflib, 'hashlib': hashlib, 'html': html, 'io': io,
         'json': json, 're': re, 'time': time, 'wave': wave, 'datetime': datetime, 'ZoneInfo': ZoneInfo,
         'logger': MagicMock(), 'cache': cache or FakeCache(), 'ClipRefused': ClipRefused,
         'settings': SimpleNamespace(OPENAI_API_KEY=api_key, AZURE_MATERIALS_CONTAINER='media'),
@@ -115,7 +117,19 @@ class VoiceSpeakTests(unittest.TestCase):
         self.assertEqual(text({'phrase': 'say_option', 'args': {'count': 3}}), 'Say option A, B or C.')
         self.assertEqual(text({'phrase': 'you_chose', 'args': {'letters': 'AC'}}), 'You chose A and C.')
         self.assertEqual(text({'phrase': 'quiz_time', 'quizId': 12}),
-                         "It's quiz time: Stakeholder mapping. Say start to take it now, or skip to keep listening.")
+                         "It's quiz time: Stakeholder mapping. 2 questions. "
+                         "Say start to take it now, or skip to keep listening.")
+        self.assertEqual(text({'phrase': 'quiz_retake_time', 'quizId': 12, 'args': {'percent': 40}}),
+                         "It's quiz time: Stakeholder mapping. Last time you scored 40 percent, not passed yet. "
+                         "Say retake to try again, or skip to keep listening.")
+        self.assertEqual(text({'phrase': 'record_as', 'args': {'weekday': 5, 'day': 18, 'month': 12, 'hour': 15,
+                                                               'minute': 30}}),
+                         'Friday 18 December at 3:30 pm. Say yes to send, or no to say another.')
+        self.assertEqual(text({'phrase': 'retake_how', 'args': {'hours': 0, 'minutes': 25}}),
+                         'Before you start: your recorded time is 25 minutes. Say another attempt to count the '
+                         'longer of the two times, or add time to add this session to it.')
+        self.assertEqual(text({'phrase': 'welcome_back'}), 'Welcome back Aya. Picking up where you left off.')
+        self.assertEqual(text({'phrase': 'week_done'}), "That's everything for this week. Well done, Aya.")
         self.assertEqual(text({'quizId': 12, 'questionId': 340}), 'Who has high power & low interest?')
         self.assertEqual(text({'quizId': 12, 'answerId': 902}), 'Manage closely')
 
@@ -131,6 +145,9 @@ class VoiceSpeakTests(unittest.TestCase):
             {'phrase': 'option', 'args': {'letter': 'Z'}},
             {'phrase': 'passed', 'args': {'percent': 101}},
             {'phrase': 'quiz_time'},
+            {'phrase': 'record_as', 'args': {'weekday': 6, 'day': 19, 'month': 12, 'hour': 10, 'minute': 0}},
+            {'phrase': 'record_as', 'args': {'weekday': 5, 'day': 18, 'month': 12, 'hour': 17, 'minute': 0}},
+            {'phrase': 'retake_how', 'args': {'hours': 1}},
             {'quizId': 99, 'questionId': 340},
             {'quizId': 12, 'questionId': 999},
             {'quizId': True, 'answerId': 901},
@@ -155,7 +172,7 @@ class VoiceSpeakTests(unittest.TestCase):
         self.assertEqual(first['status'], 200)
         self.assertEqual(first['voice'], 'marin')
         self.assertEqual([c['new'] for c in first['clips']], [True, True])
-        self.assertTrue(all(c['url'].startswith('https://store/voice-speak/v1/marin/') for c in first['clips']))
+        self.assertTrue(all(c['url'].startswith('https://store/voice-speak/v2/marin/') for c in first['clips']))
         self.assertEqual(len(storage), 2)
         self.assertEqual(len(calls.generated), 2)
 
@@ -239,6 +256,64 @@ class VoiceSpeakTests(unittest.TestCase):
         self.assertNotEqual(key('Hello.'), key('Hello.', voice='cedar'))
         self.assertNotEqual(key('Hello.'), key('Hello.', model='other'))
         self.assertEqual(key('Hello.'), key('Hello.'))
+
+
+    def test_times_are_said_as_people_say_them(self):
+        scope, _, _ = load()
+        self.assertEqual(scope['spoken_clock'](8, 0), '8 am')
+        self.assertEqual(scope['spoken_clock'](12, 0), '12 pm')
+        self.assertEqual(scope['spoken_clock'](16, 45), '4:45 pm')
+        self.assertEqual(scope['spoken_duration'](1, 1), '1 hour and 1 minute')
+        self.assertEqual(scope['spoken_duration'](2, 0), '2 hours')
+
+    def test_the_line_is_asked_as_a_response_of_its_own_and_its_audio_kept(self):
+        """OpenAI's way to have the model say a given text: no conversation,
+        the words in the response's instructions."""
+        scope, _, _ = load()
+        sent = []
+        pcm = b'\x01\x00' * 10
+
+        class Socket:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def send_json(self, event):
+                sent.append(event)
+
+            def __aiter__(self):
+                async def events():
+                    for event in (
+                        {'type': 'response.output_audio.delta', 'delta': base64.b64encode(pcm).decode()},
+                        {'type': 'response.output_audio_transcript.done', 'transcript': 'Option B.'},
+                        {'type': 'response.done'},
+                    ):
+                        yield SimpleNamespace(type='text', data=json.dumps(event))
+                return events()
+
+        session = SimpleNamespace(ws_connect=lambda url, **kw: Socket())
+        audio, transcript = asyncio.run(scope['_generate'](session, 'Option B.', 'hash'))
+        self.assertEqual((audio, transcript), (pcm, 'Option B.'))
+        self.assertEqual(sent[0]['session']['audio']['output']['voice'], 'marin')
+        response = sent[1]['response']
+        self.assertEqual((response['conversation'], response['input']), ('none', []))
+        self.assertTrue(response['instructions'].endswith('nothing else. Do not greet, answer, explain or add '
+                                                          'anything:\nOption B.'))
+        self.assertEqual(len(sent), 2)
+
+    def test_a_line_said_differently_is_asked_again_then_left_out(self):
+        scope, _, _ = load()
+        said = iter(['Sure! Option B.', 'Okay, option B', 'Option B.'])
+
+        async def generate(session, text, safety_id):
+            return b'\x00\x00', next(said)
+
+        scope['_generate'] = generate
+        self.assertIsNotNone(asyncio.run(scope['_generate_checked'](None, 'Option B.', 'h')))
+        said = iter(['Sure! Option B.'] * 3)
+        self.assertIsNone(asyncio.run(scope['_generate_checked'](None, 'Option B.', 'h')))
 
 
 if __name__ == '__main__':

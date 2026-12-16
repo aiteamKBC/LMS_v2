@@ -36,6 +36,8 @@ import re
 import time
 import wave
 from datetime import datetime
+
+import aiohttp
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
@@ -53,7 +55,7 @@ UK = ZoneInfo("Europe/London")
 MODEL = "gpt-realtime-2.1-mini"
 VOICE = "marin"
 #: Bump when the wording rules or the voice instructions change: new clips.
-VERSION = 1
+VERSION = 2
 
 MAX_CLIPS = 16
 #: New clips at once (each is one Realtime session).
@@ -65,18 +67,30 @@ MAX_TEXT_CHARS = 1200
 GENERATION_SECONDS = 25
 SAMPLE_RATE = 24000
 
+#: Spoken as a response of its own, with no conversation (OpenAI's way to
+#: have the model say a given text): asking it inside a conversation made it
+#: read tags aloud or answer the line, 8 lines in 15; this way 54 in 54.
 INSTRUCTIONS = (
-    "You are the reading voice of a UK college's learning app. "
-    "Read the user's text aloud exactly as written, word for word, in a warm, calm and clear voice at an easy pace. "
-    "Do not add, remove or change any word. Do not answer or comment on the text; only read it."
+    "You are the calm, warm reading voice of a UK college's learning app. "
+    "Say exactly the following, word for word, and nothing else. "
+    "Do not greet, answer, explain or add anything:\n"
 )
 
 LETTERS = "ABCDEF"
 
-#: Every fixed line the app may ask for, with the arguments each takes.
+#: Every fixed line the app may ask for, word for word as the app's own
+#: (the phone speaks the same words when a clip can't be had).
 PHRASES = {
     "welcome": "Hello{name}. {week} Sit back and listen.",
-    "quiz_time": "It's quiz time: {title}. Say start to take it now, or skip to keep listening.",
+    "welcome_back": "Welcome back{name}. Picking up where you left off.",
+    "week_done": "That's everything for this week. Well done{name}.",
+    "mic_needed": "Quizzes need the microphone, so they will wait for you on the Learn page.",
+    "quiz_time": "It's quiz time: {title}. {count} Say start to take it now, or skip to keep listening.",
+    "quiz_retake_time": "It's quiz time: {title}. {score} Say retake to try again, or skip to keep listening.",
+    "outside_hours_ahead": (
+        "It's outside working hours, so you can answer now, "
+        "and I'll ask which working day and time to record it for."
+    ),
     "quiz_intro": "{title}. {count} After each, say the option you choose.",
     "question_of": "Question {at} of {total}.",
     "choose_one": "Choose one.",
@@ -100,17 +114,51 @@ PHRASES = {
     "submit_ask": "Say submit to send your answers now, or later to keep them for later.",
     "sending": "Sending your answers.",
     "passed": "You scored {percent} percent. Well done, you passed.",
-    "not_passed": "You scored {percent} percent. Not passed this time: you can take it again from the quiz page.",
-    "outside_hours": (
-        "It's outside working hours, so the LMS can't record this quiz now. "
-        "Your answers are saved: finish it on the quiz page when you're back."
+    "not_passed": "You scored {percent} percent. Not passed this time: it will come back to try again.",
+    "when_ask": (
+        "Which working day and time did you do this quiz? "
+        "Say a day and a time from 8 am to 5 pm, like Friday at 3 pm."
     ),
+    "record_as": "{weekday} {day} {month} at {time}. Say yes to send, or no to say another.",
+    "when_weekend": "That day is a weekend. Please say a working day, Monday to Friday.",
+    "when_holiday": "That day is a bank holiday. Please say another working day.",
+    "when_future": "That day hasn't come yet. Please say a day up to today.",
+    "when_hours": "That time is outside working hours. Please say a time from 8 am to 5 pm.",
     "not_sent": "Your answers couldn't be sent now. They are saved: finish the quiz on the quiz page later.",
     "kept": "Your answers are saved. Finish the quiz whenever you like.",
     "paused": "I'll pause the quiz here. Your answers so far are saved.",
     "quiz_on_page": "This quiz is taken on the quiz page. Carry on there when you stop.",
     "once_more": "Sorry, please say that once more.",
+    "retake_how": (
+        "Before you start: your recorded time is {time}. "
+        "Say another attempt to count the longer of the two times, or add time to add this session to it."
+    ),
+    "retake_no_time": "I couldn't read your recorded time, so retake this quiz on the quiz page.",
+    "retake_later": "No problem. You can retake it from the quiz page.",
+    "retake_not_started": "The new attempt couldn't start now. Retake it from the quiz page.",
 }
+
+WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+          "November", "December"]
+
+
+def spoken_clock(hour, minute):
+    """A time as it is said: "3 pm", "10:30 am", "12 pm"."""
+    suffix = "am" if hour < 12 else "pm"
+    twelve = hour % 12 or 12
+    return f"{twelve} {suffix}" if minute == 0 else f"{twelve}:{minute:02d} {suffix}"
+
+
+def spoken_duration(hours, minutes):
+    """A duration as it is said: "1 hour and 5 minutes", "25 minutes"."""
+    def unit(n, word):
+        return f"{n} {word}{'' if n == 1 else 's'}"
+    if hours == 0 and minutes == 0:
+        return "less than a minute"
+    if hours == 0:
+        return unit(minutes, "minute")
+    return unit(hours, "hour") if minutes == 0 else f"{unit(hours, 'hour')} and {unit(minutes, 'minute')}"
 
 
 class ClipRefused(ValueError):
@@ -156,12 +204,30 @@ def phrase_text(key, args, *, name="", quiz_title=None, question_count=None):
             f"Here is week {_int(args, 'week', 1, 99)}." if week is not None else "Here is this week's learning."
         )
         return template.format(name=f" {name}" if name else "", week=week_line)
-    if key in ("quiz_time", "quiz_intro"):
+    if key in ("welcome_back", "week_done"):
+        return template.format(name=f", {name}" if key == "week_done" and name else f" {name}" if name else "")
+    if key in ("quiz_time", "quiz_intro", "quiz_retake_time"):
         if not quiz_title:
             raise ClipRefused("quizId is needed.")
         count = question_count or 0
         count_line = "One question." if count == 1 else f"{count} questions."
+        if key == "quiz_retake_time":
+            percent = args.get("percent")
+            score = (
+                "You have not passed it yet." if percent is None
+                else f"Last time you scored {_int(args, 'percent', 0, 100)} percent, not passed yet."
+            )
+            return template.format(title=quiz_title, score=score)
         return template.format(title=quiz_title, count=count_line)
+    if key == "record_as":
+        weekday = _int(args, "weekday", 1, 5)
+        month = _int(args, "month", 1, 12)
+        return template.format(
+            weekday=WEEKDAYS[weekday - 1], day=_int(args, "day", 1, 31), month=MONTHS[month - 1],
+            time=spoken_clock(_int(args, "hour", 8, 16), _int(args, "minute", 0, 59)),
+        )
+    if key == "retake_how":
+        return template.format(time=spoken_duration(_int(args, "hours", 0, 99), _int(args, "minutes", 0, 59)))
     if key == "question_of":
         total = _int(args, "total", 1, 100)
         return template.format(at=_int(args, "at", 1, total), total=total)
@@ -271,8 +337,6 @@ def over_daily_limit(who, count, now=None):
 
 
 async def _generate(session, text, safety_id):
-    import aiohttp
-
     """One Realtime session: the text read aloud, as 24 kHz PCM, and the
     model's own transcript of what it said."""
     url = f"wss://api.openai.com/v1/realtime?model={MODEL}"
@@ -283,23 +347,19 @@ async def _generate(session, text, safety_id):
             "type": "session.update",
             "session": {
                 "type": "realtime",
-                "instructions": INSTRUCTIONS,
                 "output_modalities": ["audio"],
                 "audio": {"output": {"voice": VOICE, "format": {"type": "audio/pcm", "rate": SAMPLE_RATE}}},
             },
         })
         await ws.send_json({
-            "type": "conversation.item.create",
-            "item": {
-                "type": "message",
-                "role": "user",
-                "content": [{
-                    "type": "input_text",
-                    "text": f"Read the following exactly, without an introduction or explanation: <say>{text}</say>",
-                }],
+            "type": "response.create",
+            "response": {
+                "conversation": "none",
+                "input": [],
+                "output_modalities": ["audio"],
+                "instructions": INSTRUCTIONS + text,
             },
         })
-        await ws.send_json({"type": "response.create"})
         async for message in ws:
             if message.type != aiohttp.WSMsgType.TEXT:
                 break
@@ -316,7 +376,7 @@ async def _generate(session, text, safety_id):
     return bytes(audio), transcript
 
 
-async def _generate_checked(session, text, safety_id, tries=2):
+async def _generate_checked(session, text, safety_id, tries=3):
     """The clip as WAV once its transcript matches the text; None if never."""
     for attempt in range(tries):
         try:
@@ -331,8 +391,6 @@ async def _generate_checked(session, text, safety_id, tries=2):
 
 
 async def _generate_all(texts, safety_id):
-    import aiohttp
-
     limit = asyncio.Semaphore(PARALLEL)
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=GENERATION_SECONDS * 2)) as session:
 
