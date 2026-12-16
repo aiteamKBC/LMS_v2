@@ -11,18 +11,22 @@ and passes back only the words heard. So the server decides everything that
 costs money:
 
 - one session per learner at a time (``VOICE_LIVE_MAX_SECONDS`` long at most);
-- ``VOICE_LIVE_DAILY_SECONDS`` of audio per learner per UK day;
+- ``VOICE_LIVE_DAILY_SECONDS`` of audio per learner per UK day: a session's
+  whole allowance is reserved before it starts and the unused part refunded
+  before the learner's lock is freed, so the day's total is never passed;
 - ``VOICE_LIVE_MAX_CONCURRENT`` sessions across the whole service;
 - the OpenAI connection closes with the learner's, on the deadline, on an
-  error, and on anything the app sends besides audio or ``stop``.
+  error, and on anything the app sends besides audio or ``stop``; opening it,
+  configuring it and every send have time limits of their own.
 
-Every check runs before OpenAI is contacted. The limits live in the shared
+Only a learner assigned to the quiz's module may listen, and every check runs
+before OpenAI is contacted. The limits live in the shared
 Redis cache; without it the feature refuses to start (fail closed). The route
 exists only while ``VOICE_LIVE_ENABLED`` is true.
 
 Messages to the app (JSON text frames): ``ready``, ``delta`` (``text``),
 ``final`` (``text``) and ``error`` (``code``). Close codes: 4400 bad message,
-4401 signed out, 4403 not allowed, 4404 no such quiz, 4409 already listening,
+4401 signed out, 4403 not allowed (or not this learner's quiz), 4404 no such quiz, 4409 already listening,
 4413 too much audio, 4429 a limit was reached, 4503 unavailable.
 
 Nothing is stored: no audio, no transcript, no key in any log.
@@ -64,8 +68,12 @@ MAX_FRAME_BYTES = BYTES_PER_SECOND
 
 UK = ZoneInfo("Europe/London")
 
-#: How long OpenAI has to accept the session configuration.
+#: Connecting to OpenAI and having the session configuration accepted, together.
 READY_WAIT_SECONDS = 8
+#: One message to OpenAI (audio or commit).
+SEND_WAIT_SECONDS = 5
+#: Closing the OpenAI connection while a session ends.
+CLOSE_WAIT_SECONDS = 2
 #: After ``stop`` or the deadline: how long the last words have to arrive.
 FINAL_WAIT_SECONDS = 4
 #: Locks outlive a session by this much, so a crashed worker frees them.
@@ -195,19 +203,49 @@ def parse_request(scope):
     return int(quiz), _expected_words((query.get("expected") or [""])[0])
 
 
-def _quiz_exists(quiz_id):
+def _quiz_access(enrolment_id, quiz_id):
+    """``"ok"``, ``"missing"`` or ``"not_assigned"`` for this learner and quiz.
+
+    The quiz must be linked to a visible component of a module the learner is
+    assigned to: the same assignment My Learning reads (``CURRENT_SUBJECTS_SQL``
+    through the subject cache) and the same component link and visibility the
+    learner's activity list uses. Components have no time window (they are
+    open 24/7, ``time_tracking.component_access_is_open``), so none is checked.
+    """
+    from curriculum_api.week_visibility import visible_child_sql
+
     from .quizzes import _conn
+    from .student_activity import CURRENT_SUBJECTS_SQL
+    from .subject_cache import subject_rows
 
     with _conn().cursor() as cursor:
         cursor.execute("SELECT 1 FROM curriculum.quizzes WHERE id = %s", [quiz_id])
-        return cursor.fetchone() is not None
+        if cursor.fetchone() is None:
+            return "missing"
+        if enrolment_id in (None, ""):
+            return "not_assigned"
+        modules = sorted({
+            str(row[0]).strip() for row in subject_rows(cursor, CURRENT_SUBJECTS_SQL, enrolment_id)
+            if row and str(row[0] or "").strip()
+        })
+        if not modules:
+            return "not_assigned"
+        cursor.execute(
+            "SELECT 1 FROM curriculum.quiz_component_links link "
+            "JOIN curriculum.components c ON c.id = link.component_id "
+            "WHERE link.quiz_id = %s AND c.module_catalogue_id = ANY(%s) AND "
+            + visible_child_sql("c") + " LIMIT 1",
+            [quiz_id, modules],
+        )
+        return "ok" if cursor.fetchone() is not None else "not_assigned"
 
 
 def authorise(cookies, quiz_id):
     """The signed-in learner's account id, or ``Refused``. No OpenAI call here.
 
     The same checks as ``/learner_api/`` (session, the transition gate, the
-    programme start), then this route's own: learners only, and a real quiz.
+    programme start), then this route's own: learners only, and a quiz
+    of one of their modules.
     """
     from django.db import DatabaseError
     from login.api_gate import refusal_for
@@ -227,8 +265,11 @@ def authorise(cookies, quiz_id):
             if refusal.status_code == 503:
                 raise Refused(CLOSE_UNAVAILABLE, "access_unavailable")
             raise Refused(CLOSE_FORBIDDEN, "not_allowed")
-        if not _quiz_exists(quiz_id):
+        access = _quiz_access(getattr(account, "subject_id", None), quiz_id)
+        if access == "missing":
             raise Refused(CLOSE_NO_QUIZ, "quiz_not_found")
+        if access != "ok":
+            raise Refused(CLOSE_FORBIDDEN, "quiz_not_assigned")
     except DatabaseError as exc:
         raise Refused(CLOSE_UNAVAILABLE, "database_unavailable") from exc
     return account.id
@@ -264,22 +305,42 @@ def _day_key(account_id, now=None):
 
 
 def acquire(account_id, token, rules):
-    """Reserve this learner's one session and a service-wide slot.
+    """Reserve this learner's one session, its audio, and a service-wide slot.
 
-    Returns the slot number. Raises ``Refused`` when the learner has used the
-    day's audio, already has a session open, or every slot is taken.
+    The learner's lock comes first, so nothing else of theirs can read or
+    change the day's total until this session has settled it. The whole
+    allowance (the session length, or what is left of the day if less) is
+    counted now, before any audio is taken; ``release`` refunds what was not
+    used before it frees the lock. Returns the ``Lease``; raises ``Refused``.
     """
-    used = _shared("get", _day_key(account_id)) or 0
-    if used >= rules.daily_seconds:
-        raise Refused(CLOSE_LIMIT, "daily_limit")
     hold = rules.max_seconds + LOCK_GRACE_SECONDS
-    if not _shared("add", _learner_key(account_id), token, timeout=hold):
+    learner_key = _learner_key(account_id)
+    if not _shared("add", learner_key, token, timeout=hold):
         raise Refused(CLOSE_BUSY, "already_listening")
-    for slot in range(rules.concurrent):
-        if _shared("add", _slot_key(slot), token, timeout=hold):
-            return slot
-    _release_key(_learner_key(account_id), token)
-    raise Refused(CLOSE_LIMIT, "service_busy")
+    day_key = _day_key(account_id)
+    reserved = 0
+    try:
+        used = int(_shared("get", day_key) or 0)
+        allowance = min(rules.max_seconds, rules.daily_seconds - used)
+        if allowance <= 0:
+            raise Refused(CLOSE_LIMIT, "daily_limit")
+        _shared("add", day_key, 0, timeout=DAY_KEY_SECONDS)
+        _shared("incr", day_key, allowance)
+        reserved = allowance
+        for slot in range(rules.concurrent):
+            if _shared("add", _slot_key(slot), token, timeout=hold):
+                return Lease(account_id, token, slot, day_key, allowance)
+        raise Refused(CLOSE_LIMIT, "service_busy")
+    except BaseException:
+        _settle(Lease(account_id, token, None, day_key, reserved), 0)
+        raise
+
+
+class Lease(SimpleNamespace):
+    """What one session holds: the learner's lock, a slot, seconds of the day."""
+
+    def __init__(self, account_id, token, slot, day_key, seconds):
+        super().__init__(account_id=account_id, token=token, slot=slot, day_key=day_key, seconds=seconds)
 
 
 def _release_key(key, token):
@@ -287,19 +348,28 @@ def _release_key(key, token):
         _shared("delete", key)
 
 
-def release(account_id, token, slot, seconds):
-    """Free the locks this session holds and count the audio it used."""
+def _settle(lease, used):
+    """Refund the unused seconds, then free the slot, then the learner's lock.
+
+    In that order: once the lock is free, another session may read the day's
+    total. If the shared cache fails part way, the reserved seconds stay
+    counted (the learner loses at most one session's unused seconds) and the
+    locks expire by themselves: never more audio than the day allows.
+    """
     try:
-        _release_key(_learner_key(account_id), token)
-        if slot is not None:
-            _release_key(_slot_key(slot), token)
-        if seconds > 0:
-            key = _day_key(account_id)
-            _shared("add", key, 0, timeout=DAY_KEY_SECONDS)
-            _shared("incr", key, seconds)
+        unused = lease.seconds - min(max(used, 0), lease.seconds)
+        if unused > 0:
+            _shared("incr", lease.day_key, -unused)
+        if lease.slot is not None:
+            _release_key(_slot_key(lease.slot), lease.token)
+        _release_key(_learner_key(lease.account_id), lease.token)
     except Refused:
-        # The locks expire on their own; the count is a few seconds short.
-        logger.warning("Voice live: could not release a session's limits")
+        logger.warning("Voice live: could not settle a session's limits; they expire by themselves")
+
+
+def release(lease, seconds):
+    """Count the audio this session used and free what it holds."""
+    _settle(lease, seconds)
 
 
 # --- OpenAI -------------------------------------------------------------------
@@ -340,10 +410,13 @@ async def next_event(socket, timeout=None):
 
 
 class VoiceLiveConsumer(AsyncWebsocketConsumer):
+    #: An alias with no configuration, so no channel layer: this socket joins
+    #: no group and must not depend on the chat's Redis channel layer.
+    channel_layer_alias = "voice-live-has-no-channel-layer"
 
     async def connect(self):
         self.account_id = None
-        self.slot = None
+        self.lease = None
         self.token = secrets.token_hex(12)
         self.rules = limits()
         self.sent_bytes = 0
@@ -365,7 +438,7 @@ class VoiceLiveConsumer(AsyncWebsocketConsumer):
         try:
             quiz_id, words = parse_request(self.scope)
             self.account_id = await database_sync_to_async(authorise)(self.scope.get("cookies") or {}, quiz_id)
-            self.slot = await sync_to_async(acquire)(self.account_id, self.token, self.rules)
+            self.lease = await sync_to_async(acquire)(self.account_id, self.token, self.rules)
             await self._open(words)
         except Refused as refused:
             await self._refuse(refused)
@@ -374,27 +447,36 @@ class VoiceLiveConsumer(AsyncWebsocketConsumer):
             logger.exception("Voice live session could not be opened")
             await self._refuse(Refused(CLOSE_UNAVAILABLE, "unavailable"))
             return
-        await self.send(text_data=json.dumps({"type": "ready", "maxSeconds": self.rules.max_seconds}))
+        await self.send(text_data=json.dumps({"type": "ready", "maxSeconds": self.lease.seconds}))
         self.tasks.append(asyncio.ensure_future(self._pump()))
         self.tasks.append(asyncio.ensure_future(self._deadline()))
 
     async def _open(self, words):
+        """Connect, configure, and wait for OpenAI's yes: one time limit for all."""
+        try:
+            await asyncio.wait_for(self._configure(words), READY_WAIT_SECONDS)
+        except asyncio.TimeoutError as exc:
+            raise Refused(CLOSE_UNAVAILABLE, "upstream_timeout") from exc
+
+    async def _configure(self, words):
         self.http, self.upstream = await open_upstream(api_key(), safety_identifier(self.account_id))
         await self.upstream.send_json(session_update(model(), words))
-        loop = asyncio.get_running_loop()
-        until = loop.time() + READY_WAIT_SECONDS
         while True:
-            left = until - loop.time()
-            if left <= 0:
-                raise Refused(CLOSE_UNAVAILABLE, "upstream_timeout")
-            try:
-                event = await next_event(self.upstream, left)
-            except asyncio.TimeoutError as exc:
-                raise Refused(CLOSE_UNAVAILABLE, "upstream_timeout") from exc
+            event = await next_event(self.upstream)
             if event is None or event.get("type") == "error":
                 raise Refused(CLOSE_UNAVAILABLE, "upstream_refused")
             if event.get("type") == "session.updated":
                 return
+
+    async def _send_upstream(self, data):
+        """Send to OpenAI in time, or end the session. True when it was sent."""
+        try:
+            await asyncio.wait_for(self.upstream.send_json(data), SEND_WAIT_SECONDS)
+            return True
+        except Exception:  # noqa: BLE001 - a slow or broken connection ends the session
+            logger.warning("Voice live: OpenAI did not take a message in time")
+            await self._fail(Refused(CLOSE_UNAVAILABLE, "upstream_failed"))
+            return False
 
     async def receive(self, text_data=None, bytes_data=None):
         if self.finished or self.upstream is None:
@@ -405,8 +487,9 @@ class VoiceLiveConsumer(AsyncWebsocketConsumer):
             if len(bytes_data) > MAX_FRAME_BYTES or self.sent_bytes + len(bytes_data) > self._max_bytes():
                 await self._fail(Refused(CLOSE_TOO_LONG, "too_much_audio"))
                 return
+            # Counted before sending: audio that may have reached OpenAI is paid for.
             self.sent_bytes += len(bytes_data)
-            await self.upstream.send_json({
+            await self._send_upstream({
                 "type": "input_audio_buffer.append",
                 "audio": base64.b64encode(bytes_data).decode("ascii"),
             })
@@ -426,7 +509,8 @@ class VoiceLiveConsumer(AsyncWebsocketConsumer):
     # --- inside a session ---
 
     def _max_bytes(self):
-        return self.rules.max_seconds * BYTES_PER_SECOND
+        """This session's allowance: never more than the day has left."""
+        return self.lease.seconds * BYTES_PER_SECOND
 
     async def _pump(self):
         """OpenAI's events, passed on as words only."""
@@ -454,7 +538,7 @@ class VoiceLiveConsumer(AsyncWebsocketConsumer):
         await self._end(CLOSE_DONE)
 
     async def _deadline(self):
-        await asyncio.sleep(self.rules.max_seconds)
+        await asyncio.sleep(self.lease.seconds)
         if not self.finished:
             self.reason = "deadline"
             await self._commit()
@@ -467,7 +551,8 @@ class VoiceLiveConsumer(AsyncWebsocketConsumer):
         if self.sent_bytes == 0:
             await self._end(CLOSE_DONE)
             return
-        await self.upstream.send_json({"type": "input_audio_buffer.commit"})
+        if not await self._send_upstream({"type": "input_audio_buffer.commit"}):
+            return
         self.tasks.append(asyncio.ensure_future(self._last_words()))
 
     async def _last_words(self):
@@ -477,6 +562,8 @@ class VoiceLiveConsumer(AsyncWebsocketConsumer):
             await self._end(CLOSE_DONE)
 
     async def _refuse(self, refused):
+        if self.finished:
+            return
         self.reason = refused.reason
         try:
             await self.send(text_data=json.dumps({"type": "error", "code": refused.reason}))
@@ -495,7 +582,7 @@ class VoiceLiveConsumer(AsyncWebsocketConsumer):
             pass
 
     async def _finish(self):
-        """Close OpenAI, free the limits, once."""
+        """Close OpenAI, settle the limits, once, even if this task is cancelled."""
         if self.finished:
             return
         self.finished = True
@@ -503,19 +590,18 @@ class VoiceLiveConsumer(AsyncWebsocketConsumer):
         for task in self.tasks:
             if task is not current:
                 task.cancel()
-        if self.upstream is not None:
-            try:
-                await self.upstream.close()
-            except Exception:  # noqa: BLE001
-                pass
-        if self.http is not None:
-            try:
-                await self.http.close()
-            except Exception:  # noqa: BLE001
-                pass
-        if self.account_id is not None and self.slot is not None:
+        await asyncio.shield(self._clean_up())
+
+    async def _clean_up(self):
+        for connection in (self.upstream, self.http):
+            if connection is not None:
+                try:
+                    await asyncio.wait_for(connection.close(), CLOSE_WAIT_SECONDS)
+                except Exception:  # noqa: BLE001 - it is being dropped either way
+                    pass
+        if self.lease is not None:
             seconds = math.ceil(self.sent_bytes / BYTES_PER_SECOND)
-            await sync_to_async(release)(self.account_id, self.token, self.slot, seconds)
+            await sync_to_async(release)(self.lease, seconds)
             logger.info("Voice live session ended: %s, %ss of audio", self.reason, seconds)
 
 

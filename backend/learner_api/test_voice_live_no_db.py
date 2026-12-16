@@ -1,4 +1,4 @@
-"""Live listening relayed by the LMS: access, limits, settings. No database, no OpenAI.
+"""Live listening relayed by the LMS: access, limits, failures, settings. No database, no OpenAI.
 
 OpenAI is a stand-in that records every connection, so each refusal can show
 that nothing paid was opened. The shared cache is an in-memory stand-in for
@@ -37,9 +37,12 @@ class SharedCache:
     """The strict shared-cache calls the limits make."""
 
     def __init__(self):
-        self.values = {}
+        self.values, self.log, self.down = {}, [], False
 
     def __call__(self, name, *args, **kwargs):
+        if self.down:  # what the real ``_shared`` raises when Redis fails
+            raise voice_live.Refused(4503, "shared_cache_unavailable")
+        self.log.append((name, *args))
         return getattr(self, name)(*args, **kwargs)
 
     def get(self, key):
@@ -110,8 +113,8 @@ class OpenAI:
         return Http(), socket
 
 
-def account(role="learner", pk=7):
-    return SimpleNamespace(id=pk, pk=pk, role=role)
+def account(role="learner", pk=7, subject_id=501):
+    return SimpleNamespace(id=pk, pk=pk, role=role, subject_id=subject_id)
 
 
 def gate(*, who=account(), unreadable=False, refusal=None):
@@ -220,9 +223,15 @@ class AuthoriseTests(SimpleTestCase):
     """``authorise``: the session, the role, the programme start, the quiz."""
 
     def run_it(self, **kwargs):
-        quiz_exists = kwargs.pop("quiz_exists", True)
+        access = kwargs.pop("access", "ok")
         patched, api_gate = gate(**kwargs)
-        with patched, mock.patch.object(voice_live, "_quiz_exists", lambda quiz: quiz_exists) as _:
+        self.asked = []
+
+        def quiz_access(enrolment_id, quiz):
+            self.asked.append((enrolment_id, quiz))
+            return access
+
+        with patched, mock.patch.object(voice_live, "_quiz_access", quiz_access):
             return voice_live.authorise({"kbc_session": "token"}, 12), api_gate
 
     def refused(self, **kwargs):
@@ -252,7 +261,81 @@ class AuthoriseTests(SimpleTestCase):
         self.assertEqual(self.refused(refusal=SimpleNamespace(status_code=503)), (4503, "access_unavailable"))
 
     def test_a_real_quiz(self):
-        self.assertEqual(self.refused(quiz_exists=False), (4404, "quiz_not_found"))
+        self.assertEqual(self.refused(access="missing"), (4404, "quiz_not_found"))
+
+    def test_only_a_quiz_of_the_learners_own_modules(self):
+        self.assertEqual(self.refused(access="not_assigned"), (4403, "quiz_not_assigned"))
+        self.assertEqual(self.asked, [(501, 12)])
+
+
+class Cursor:
+    """The enrolment database, answering the three reads ``_quiz_access`` makes."""
+
+    def __init__(self, quiz=True, linked=True):
+        self.quiz, self.linked, self.executed, self.row = quiz, linked, [], None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params):
+        self.executed.append((sql, params))
+        self.row = (1,) if ("quiz_component_links" in sql and self.linked) or (
+            "quiz_component_links" not in sql and self.quiz) else None
+
+    def fetchone(self):
+        return self.row
+
+
+class QuizAccessTests(SimpleTestCase):
+    """``_quiz_access``: a quiz linked to a visible component of an assigned module."""
+
+    def check(self, *, quiz=True, linked=True, modules=(("MOD-A", "A"), ("MOD-B", "B")), enrolment=501):
+        cursor = Cursor(quiz=quiz, linked=linked)
+        connection = SimpleNamespace(cursor=lambda: cursor)
+        rows_asked = []
+
+        def subject_rows(cur, sql, enrolment_id):
+            rows_asked.append((sql, enrolment_id))
+            return list(modules)
+
+        stand_ins = {
+            "learner_api.quizzes": SimpleNamespace(_conn=lambda: connection),
+            "learner_api.student_activity": SimpleNamespace(CURRENT_SUBJECTS_SQL="CURRENT SUBJECTS"),
+            "learner_api.subject_cache": SimpleNamespace(subject_rows=subject_rows),
+            "curriculum_api.week_visibility": SimpleNamespace(visible_child_sql=lambda alias: f"VISIBLE({alias})"),
+        }
+        with mock.patch.dict(sys.modules, stand_ins):
+            return voice_live._quiz_access(enrolment, 12), cursor, rows_asked
+
+    def test_a_quiz_in_an_assigned_module(self):
+        access, cursor, rows_asked = self.check()
+        self.assertEqual(access, "ok")
+        self.assertEqual(rows_asked, [("CURRENT SUBJECTS", 501)])
+        sql, params = cursor.executed[-1]
+        self.assertIn("c.module_catalogue_id = ANY(%s)", sql)
+        self.assertIn("VISIBLE(c)", sql)
+        self.assertEqual(params, [12, ["MOD-A", "MOD-B"]])
+
+    def test_a_quiz_of_another_module(self):
+        self.assertEqual(self.check(linked=False)[0], "not_assigned")
+
+    def test_no_assigned_module(self):
+        access, cursor, _ = self.check(modules=())
+        self.assertEqual(access, "not_assigned")
+        self.assertEqual(len(cursor.executed), 1)
+
+    def test_no_learner_record(self):
+        access, _, rows_asked = self.check(enrolment=None)
+        self.assertEqual(access, "not_assigned")
+        self.assertEqual(rows_asked, [])
+
+    def test_an_unknown_quiz(self):
+        access, cursor, rows_asked = self.check(quiz=False)
+        self.assertEqual(access, "missing")
+        self.assertEqual(rows_asked, [])
 
 
 class SessionTests(LiveTestCase):
@@ -378,7 +461,8 @@ class SessionTests(LiveTestCase):
         self.openai.options["refuse"] = True
         await self.refused_after_accept(self.connection(), 4503, "upstream_refused")
         self.assertTrue(self.openai.sockets[0].closed)
-        self.assertEqual(self.cache.values, {})
+        # The reserved allowance was refunded and both locks freed.
+        self.assertEqual(self.cache.values, {voice_live._day_key(7): 0})
 
     async def test_without_the_shared_cache_nothing_starts(self):
         # The real helper, with a per-process cache (no strict shared calls).
@@ -398,6 +482,159 @@ class SessionTests(LiveTestCase):
 
 
 ORIGINAL_SHARED = voice_live._shared
+
+
+class BudgetTests(LiveTestCase):
+    """The day's audio: reserved before a session, settled before its lock is freed."""
+
+    async def test_the_last_second_of_the_day(self):
+        day = voice_live._day_key(7)
+        self.cache.values[day] = 1199
+        client = self.connection()
+        await client.connect()
+        self.assertEqual(await client.receive_json_from(), {"type": "ready", "maxSeconds": 1})
+        self.assertEqual(self.cache.values[day], 1200)  # reserved before any audio
+        await client.send_to(bytes_data=b"\x00" * 30000)
+        await client.send_to(bytes_data=b"\x00" * 30000)  # past the one second left
+        self.assertEqual(await client.receive_json_from(), {"type": "error", "code": "too_much_audio"})
+        self.assertEqual((await client.receive_output())["code"], 4413)
+        self.assertEqual(self.cache.values[day], 1200)
+        await self.refused_after_accept(self.connection(), 4429, "daily_limit")
+        self.assertEqual(self.cache.values[day], 1200)
+        self.assertEqual(len(self.openai.calls), 1)
+
+    async def test_the_deadline_is_the_time_left_in_the_day(self):
+        self.cache.values[voice_live._day_key(7)] = 1199
+        with mock.patch.object(voice_live, "FINAL_WAIT_SECONDS", 0.2):
+            client = self.connection()
+            await client.connect()
+            await client.receive_json_from()
+            await client.send_to(bytes_data=b"\x00" * 4800)
+            self.assertEqual(await client.receive_json_from(timeout=3), {"type": "final", "text": "Bravo"})
+        self.assertEqual(self.cache.values[voice_live._day_key(7)], 1200)
+
+    async def test_a_session_holds_its_whole_allowance_while_open(self):
+        client = await self.opened()
+        self.assertEqual(self.cache.values[voice_live._day_key(7)], 15)
+        for _ in range(2):  # two seconds, a second a frame
+            await client.send_to(bytes_data=b"\x00" * 48000)
+        await client.send_json_to({"type": "stop"})
+        await client.receive_json_from()
+        self.assertEqual((await client.receive_output())["code"], 1000)
+        self.assertEqual(self.cache.values[voice_live._day_key(7)], 2)
+
+    async def test_the_count_is_settled_before_the_lock_is_freed(self):
+        client = await self.opened()
+        await self.refused_after_accept(self.connection(), 4409, "already_listening")
+        await client.send_json_to({"type": "stop"})
+        self.assertEqual((await client.receive_output())["code"], 1000)
+        refund = self.cache.log.index(("incr", voice_live._day_key(7), -15))
+        unlock = self.cache.log.index(("delete", voice_live._learner_key(7)))
+        self.assertLess(refund, unlock)
+        self.assertEqual(self.cache.values, {voice_live._day_key(7): 0})
+
+    async def test_the_cache_failing_while_a_session_ends(self):
+        client = await self.opened()
+        await client.send_to(bytes_data=b"\x00" * 48000)
+        self.cache.down = True
+        await client.send_json_to({"type": "stop"})
+        await client.receive_json_from()
+        self.assertEqual((await client.receive_output())["code"], 1000)
+        self.assertTrue(self.openai.sockets[0].closed)
+        # Nothing refunded: the whole allowance stays counted, the lock expires.
+        self.assertEqual(self.cache.values[voice_live._day_key(7)], 15)
+        self.assertIn(voice_live._learner_key(7), self.cache.values)
+
+
+class FailureTests(LiveTestCase):
+    """OpenAI slow or failing: the session ends, OpenAI is closed, the limits settled."""
+
+    def assert_settled(self, seconds=0):
+        self.assertEqual(self.cache.values, {voice_live._day_key(7): seconds})
+
+    async def test_a_slow_connection_to_openai(self):
+        async def slow(key, identifier):
+            self.openai.calls.append((key, identifier))
+            await asyncio.sleep(5)
+
+        with mock.patch.object(voice_live, "open_upstream", slow), \
+                mock.patch.object(voice_live, "READY_WAIT_SECONDS", 0.2):
+            await self.refused_after_accept(self.connection(), 4503, "upstream_timeout")
+        self.assert_settled()
+
+    async def test_openai_never_accepting_the_configuration(self):
+        async def silent(key, identifier):
+            socket = Upstream()
+
+            async def ignore(data):
+                socket.sent.append(data)
+
+            socket.send_json = ignore
+            self.openai.sockets.append(socket)
+            return Http(), socket
+
+        with mock.patch.object(voice_live, "open_upstream", silent), \
+                mock.patch.object(voice_live, "READY_WAIT_SECONDS", 0.2):
+            await self.refused_after_accept(self.connection(), 4503, "upstream_timeout")
+        self.assertTrue(self.openai.sockets[0].closed)
+        self.assert_settled()
+
+    async def test_a_connection_that_fails_while_sending(self):
+        client = await self.opened()
+        socket = self.openai.sockets[0]
+
+        async def broken(data):
+            raise ConnectionResetError("synthetic")
+
+        socket.send_json = broken
+        await client.send_to(bytes_data=b"\x00" * 4800)
+        self.assertEqual(await client.receive_json_from(), {"type": "error", "code": "upstream_failed"})
+        self.assertEqual((await client.receive_output())["code"], 4503)
+        self.assertTrue(socket.closed)
+        self.assert_settled(1)
+
+    async def test_a_send_that_never_completes(self):
+        client = await self.opened()
+        socket = self.openai.sockets[0]
+
+        async def stuck(data):
+            await asyncio.sleep(5)
+
+        socket.send_json = stuck
+        with mock.patch.object(voice_live, "SEND_WAIT_SECONDS", 0.2):
+            await client.send_to(bytes_data=b"\x00" * 4800)
+            self.assertEqual(await client.receive_json_from(timeout=3), {"type": "error", "code": "upstream_failed"})
+            self.assertEqual((await client.receive_output(timeout=3))["code"], 4503)
+        self.assertTrue(socket.closed)
+        self.assert_settled(1)
+
+    async def test_an_openai_close_that_hangs(self):
+        client = await self.opened()
+        socket = self.openai.sockets[0]
+
+        async def hang():
+            socket.closed = True
+            await asyncio.sleep(5)
+
+        socket.close = hang
+        with mock.patch.object(voice_live, "CLOSE_WAIT_SECONDS", 0.2):
+            await client.send_to(bytes_data=b"\x00" * 4800)
+            await client.disconnect()
+            for _ in range(100):
+                if voice_live._learner_key(7) not in self.cache.values:
+                    break
+                await asyncio.sleep(0.01)
+        self.assert_settled(1)
+
+
+class ChannelLayerTests(SimpleTestCase):
+
+    @override_settings(CHANNEL_LAYERS={"default": {
+        "BACKEND": "channels_redis.core.RedisChannelLayer", "CONFIG": {"hosts": [("127.0.0.1", 6379)]}}})
+    def test_live_listening_needs_no_channel_layer(self):
+        from channels.layers import get_channel_layer
+
+        self.assertIsNone(get_channel_layer(voice_live.VoiceLiveConsumer.channel_layer_alias))
 
 
 class SettingsTests(SimpleTestCase):
