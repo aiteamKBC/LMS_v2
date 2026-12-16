@@ -1599,6 +1599,7 @@ def _apply_cohort_schedule(detail, source):
         detail.update(_cohort_schedule("", "", ids["cohort_id"], programme_id=ids.get("programme_id", "")))
 
 
+from .activity_requirements import optional_video_fields
 from .point_structure import POINT_SETTINGS_SQL, point_projection
 from .audio_alternative import AUDIO_ALTERNATIVE_SETTINGS_SQL, audio_alternative_projection
 from .linked_recordings import (LINK_KEY, LINK_MODULE_KEY, LINKED_RECORDING_SETTINGS_SQL, MODULE_KEY,
@@ -1943,6 +1944,11 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                 settings_sql = f"({settings_sql}) || {POINT_SETTINGS_SQL} || {AUDIO_ALTERNATIVE_SETTINGS_SQL}"
             if not monthly_content and not full_quiz_settings:
                 settings_sql = f"({settings_sql}) || {LINKED_RECORDING_SETTINGS_SQL}"
+            settings_sql = (
+                f"({settings_sql}) || CASE WHEN settings_json ? 'optionalVideoComponentId' "
+                "THEN jsonb_build_object('optionalVideoComponentId', settings_json->'optionalVideoComponentId') "
+                "ELSE '{}'::jsonb END"
+            )
             if identities_only and catalogue_facts and not include_presentation:
                 # Missing optional values are read with .get below. Avoid
                 # sending dozens of null properties per catalogue component,
@@ -2224,6 +2230,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                                          if _s(ctype).lower().replace('-', '_') == 'recording_placeholder'
                                          and linked_module == _s(mid) and (linked_module, linked_id) in live_ids else {})
                     out_components.append({**week, 'componentId': cid, 'isQuiz': bool(quiz),
+                                           **optional_video_fields(cid, ctype, settings),
                                            **({'expectedOtjh': float(component_row[13]) if component_row[13] is not None else None}
                                               if expected_otjh else {}),
                                            **presentation_link,
@@ -2519,6 +2526,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
         comps_by_week.setdefault(week_id, []).append({
             "componentId": comp_id,
             **point_projection(settings),
+            **optional_video_fields(comp_id, ctype, settings),
             # Only selected (14th column) when the caller asked for expected_otjh.
             "expectedOtjh": float(component_otjh[0]) if component_otjh and component_otjh[0] is not None else None,
             "display": _display_quiz_title(linked_quiz["title"]) if linked_quiz else _display_component_title(ctype, display_title),
@@ -2627,6 +2635,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                     "moduleId": mid, "weekId": week_id, "componentId": comp["componentId"],
                     "type": comp["type"],
                     **point_projection(comp),
+                    **({"optionalVideo": True} if comp.get("optionalVideo") is True else {}),
                     "description": comp["description"],
                     "assignmentTopics": comp["assignmentTopics"],
                     "monthlyAssignment": comp["monthlyAssignment"],

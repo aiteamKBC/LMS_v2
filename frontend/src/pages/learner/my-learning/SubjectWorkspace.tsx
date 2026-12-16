@@ -302,6 +302,7 @@ function ActivityRow({ entry, kind, learnerId, onProgress, defaultOpen = false, 
         : href ? <Link to={href} className="text-primary-700 underline-offset-4 hover:underline focus-visible:underline">{entry.title}</Link> : entry.title}
     </h5><p className="mt-1 text-xs text-foreground-500">{[entry.category, entry.schedule.date, score != null ? `Best score ${Math.round(score)}%` : ''].filter(Boolean).join(' · ')}</p>
       <ActivityPlanDetails hours={subjectActivityHours(entry)} componentType={entry.native?.type ?? entry.category}
+        optionalVideo={entry.native?.optionalVideo}
         kind={kind} learnerId={learnerId} />
       {legacy?.section_title && <p className="mt-1 text-xs text-foreground-500">Lecture: {legacy.section_title}</p>}
     </div>
