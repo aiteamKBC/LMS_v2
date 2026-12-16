@@ -11488,6 +11488,7 @@ def collect_generated_timetable(
     include_live_sessions: bool = True,
     include_scheduler_queues: bool = True,
     include_unlinked_bookings: bool = False,
+    include_progress_review_signoff: bool = False,
 ) -> dict:
     active_rows = fetch_owner_active_learner_profiles(owner_email)
     all_review_rows = fetch_caseload_timetable_profiles(owner_email)
@@ -11667,6 +11668,10 @@ def collect_generated_timetable(
                 continue
             filtered_events.append(event)
         events = filtered_events
+
+    if include_progress_review_signoff:
+        from .progress_review_completion import annotate_signoff
+        annotate_signoff(events, aptem_overlay_map, owner_email)
 
     source_needs_scheduling = {
         "mcr": sum(1 for event in events if event["source"] == "mcr" and event["status"] == CoachCalendarEvent.STATUS_NOT_SCHEDULED),
@@ -14119,6 +14124,7 @@ def coach_timetable(request):
             include_live_sessions=include_live_sessions,
             include_scheduler_queues=include_scheduler_queues,
             include_unlinked_bookings=True,
+            include_progress_review_signoff=request.GET.get('include_progress_review_signoff') == '1',
         )
         # Elapsed meetings show Ended, or Completed when the learner attended.
         from .meeting_outcomes import annotate_meeting_outcomes

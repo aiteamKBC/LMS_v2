@@ -445,14 +445,14 @@ export async function downloadReviewInstancePdf(instanceId: string): Promise<voi
  * both ends of the window -- the learner's own programme start date and its
  * own clock -- so no date is sent from here.
  */
-export async function calculateReviewInstanceProgress(instanceId: string) {
-  const response = await coachFetch(`${instanceUrl(instanceId)}/progress`, { method: 'POST' });
+export async function calculateReviewInstanceProgress(instanceId: string, signal?: AbortSignal) {
+  const response = await coachFetch(`${instanceUrl(instanceId)}/progress`, { method: 'POST', signal });
   return readJsonResponse<ReviewInstanceFormDefinition>(response);
 }
 
-export async function calculateMigratedReviewProgress(instanceId: string, progressVersion: string) {
+export async function calculateMigratedReviewProgress(instanceId: string, progressVersion: string, signal?: AbortSignal) {
   return readJsonResponse<ReviewInstanceFormDefinition>(await coachFetch(`${migratedUrl(instanceId)}/progress`, {
-    method: 'POST',
+    method: 'POST', signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ progressVersion }),
   }));

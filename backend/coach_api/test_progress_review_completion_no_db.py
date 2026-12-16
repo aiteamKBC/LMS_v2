@@ -64,6 +64,46 @@ class ProgressReviewCompletionTests(SimpleTestCase):
         self.assertEqual(policy.presentation(self.overlay)['stage'], 'awaiting-summary')
         self.assertNotIn('summary', self.overlay.answers)
 
+    @patch('coach_api.models.MigratedReviewSignature.objects.filter')
+    def test_coach_list_reports_only_outstanding_steps_for_each_visible_owned_form(self, signatures):
+        self.submit()
+        second = review('PR_SKILLS_RADAR')
+        second.pk = 202
+        second.event_key = 'imported-review:second'
+        lifecycle.submit(second, second.answers)
+        second.answers['summary'] = 'Accepted summary'
+        policy.accept_summary(second, 'coach@example.invalid')
+        rows = [
+            {'eventKey': key, 'formEventKey': form.event_key, 'migratedForm': True, 'status': 'awaiting-signature'}
+            for key, form in [('calendar-a', self.overlay), ('calendar-b', second)]
+        ]
+        rows.append({**rows[0], 'eventKey': 'unlinked'})
+        rows.append({**rows[1], 'formEventKey': self.overlay.event_key})
+        signatures.return_value.values_list.return_value = [
+            (101, 'advisor'), (101, 'participant'), (101, 'employer'), (202, 'advisor'),
+        ]
+        overlays = {'calendar-a': self.overlay, 'calendar-b': second}
+        policy.annotate_signoff(rows, overlays, self.account.email)
+        self.assertEqual(rows[0]['progressReviewSignoff'], {'pendingRoles': [], 'summaryPending': True})
+        self.assertEqual(rows[1]['progressReviewSignoff'], {'pendingRoles': ['participant', 'employer'], 'summaryPending': False})
+        self.assertNotIn('progressReviewSignoff', rows[2])
+        self.assertNotIn('progressReviewSignoff', rows[3])
+        signatures.assert_called_once_with(overlay_id__in={101, 202})
+        signatures.return_value.values_list.assert_called_once_with('overlay_id', 'role')
+
+    @patch('coach_api.models.MigratedReviewSignature.objects.filter')
+    def test_coach_list_skips_history_unsubmitted_and_other_owners(self, signatures):
+        row = {'eventKey': 'shown', 'formEventKey': self.overlay.event_key, 'status': 'awaiting-signature', 'migratedForm': True}
+        overlays = {'shown': self.overlay}
+        policy.annotate_signoff([row], overlays, self.account.email)
+        self.submit()
+        for changes, owner in [({'migratedForm': False}, self.account.email), ({'status': 'completed'}, self.account.email),
+                               ({}, 'other@example.invalid')]:
+            invisible = {**row, **changes}
+            policy.annotate_signoff([invisible], overlays, owner)
+            self.assertNotIn('progressReviewSignoff', invisible)
+        signatures.assert_not_called()
+
     def test_save_summary_draft_preserves_other_answers_without_completion(self):
         before = deepcopy(self.overlay.answers)
         response, mirror = self.save()

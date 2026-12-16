@@ -1,4 +1,4 @@
-"""Freeze public PDF labels on new/editable definitions, never on signed history."""
+"""Public review labels for display and for newly frozen PDF definitions."""
 import re
 
 
@@ -10,8 +10,12 @@ LABELS = {
 }
 
 
+def public_review_label(classification):
+    return LABELS.get(re.sub(r'[^a-z0-9]', '', str(classification or '').lower()))
+
+
 def display_metadata(name, classification):
-    label = LABELS.get(re.sub(r'[^a-z0-9]', '', str(classification or '').lower()))
+    label = public_review_label(classification)
     if not label:
         return {}
     topic = str(name or '').strip()

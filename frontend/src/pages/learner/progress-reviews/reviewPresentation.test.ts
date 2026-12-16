@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { LearnerCalendarEvent } from '@/api/learnerCalendar';
+import type { LearnerCalendarEvent, LearnerReviewDefinition } from '@/api/learnerCalendar';
 import { presentReview, progressReviewDisplayOrder, progressReviewTitle, reviewOverview, reviewTargetDate } from './reviewPresentation';
 
 const review = (overrides: Partial<LearnerCalendarEvent> = {}): LearnerCalendarEvent => ({
@@ -41,6 +41,27 @@ it('keeps the Aptem target separate from its later appointment when choosing the
   expect(overview.all.map(item => item.session.id)).toEqual([scheduled.id, later.id]);
   expect(overview.current?.session.id).toBe(scheduled.id);
   expect(overview.current?.date).toBe('2027-01-12');
+});
+
+describe('submitted migrated review signatures', () => {
+  const row = review({ migratedForm: true, status: 'awaiting-signature', effectiveLmsStatus: 'awaiting-signature' });
+  it('does not guess when the role-specific form is unavailable', () => {
+    expect(presentReview(row, undefined, '2026-12-17')).toMatchObject({ label: 'Check review signatures', action: 'view' });
+  });
+
+  it.each([[true, true], [false, false]])('does not request a saved or optional learner signature', (required, signed) => {
+    const definition = { instance: { status: 'awaiting-signature' }, signatures: {
+      participant: { required, signed }, employer: { required: true, signed: false },
+    } } as LearnerReviewDefinition;
+    expect(presentReview(row, undefined, '2026-12-17', definition)).toMatchObject({ label: 'Waiting for other signatures', action: 'view', needsAttention: false });
+  });
+
+  it('shows the remaining coach step when the learner and employer have signed', () => {
+    const definition = { instance: { status: 'awaiting-signature' }, signatures: {
+      participant: { required: true, signed: true }, employer: { required: true, signed: true },
+    }, progressReviewCompletion: { stage: 'awaiting-summary' } } as LearnerReviewDefinition;
+    expect(presentReview(row, undefined, '2026-12-17', definition)).toMatchObject({ label: 'Awaiting Meeting Summary', action: 'view', needsAttention: false });
+  });
 });
 
 describe('Aptem schedule presentation preserves LMS booking behavior', () => {
