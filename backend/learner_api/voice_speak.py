@@ -78,6 +78,10 @@ INSTRUCTIONS = (
 
 LETTERS = "ABCDEF"
 
+#: The word said for each option's letter: each clearly its own sound (the
+#: radio alphabet), where letters alone (B, D, E) sound alike, more so in a car.
+OPTION_WORDS = dict(zip(LETTERS, ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"]))
+
 #: Every fixed line the app may ask for, word for word as the app's own
 #: (the phone speaks the same words when a clip can't be had).
 PHRASES = {
@@ -91,13 +95,14 @@ PHRASES = {
         "It's outside working hours, so you can answer now, "
         "and I'll ask which working day and time to record it for."
     ),
+    "quiz_resume": "Let's finish {title}. You've answered {done} of {total}.",
     "quiz_intro": "{title}. {count} After each, say the option you choose.",
     "question_of": "Question {at} of {total}.",
     "choose_one": "Choose one.",
     "choose_all": "Choose all that apply.",
-    "option": "Option {letter}.",
+    "option": "{word}.",
     "say_option": "Say {options}.",
-    "say_options_multiple": "Say every option you choose, like option A and C.",
+    "say_options_multiple": "Say every option you choose, like Alpha and Charlie.",
     "did_not_catch": "Sorry, I didn't catch that.",
     "you_chose": "You chose {letters}.",
     "confirm_hint": "Say yes, or no to choose again.",
@@ -219,6 +224,11 @@ def phrase_text(key, args, *, name="", quiz_title=None, question_count=None):
             )
             return template.format(title=quiz_title, score=score)
         return template.format(title=quiz_title, count=count_line)
+    if key == "quiz_resume":
+        if not quiz_title:
+            raise ClipRefused("quizId is needed.")
+        total = _int(args, "total", 1, 100)
+        return template.format(title=quiz_title, done=_int(args, "done", 1, total), total=total)
     if key == "record_as":
         weekday = _int(args, "weekday", 1, 5)
         month = _int(args, "month", 1, 12)
@@ -232,17 +242,15 @@ def phrase_text(key, args, *, name="", quiz_title=None, question_count=None):
         total = _int(args, "total", 1, 100)
         return template.format(at=_int(args, "at", 1, total), total=total)
     if key == "option":
-        return template.format(letter=_letters(args.get("letter"))[0])
+        return template.format(word=OPTION_WORDS[_letters(args.get("letter"))[0]])
     if key == "say_option":
         count = _int(args, "count", 1, len(LETTERS))
-        letters = list(LETTERS[:count])
-        options = (
-            f"option {letters[0]}" if count == 1 else f"option {', '.join(letters[:-1])} or {letters[-1]}"
-        )
+        words = [OPTION_WORDS[c] for c in LETTERS[:count]]
+        options = words[0] if count == 1 else f"{', '.join(words[:-1])} or {words[-1]}"
         return template.format(options=options)
     if key == "you_chose":
-        letters = _letters(args.get("letters"))
-        said = letters[0] if len(letters) == 1 else f"{', '.join(letters[:-1])} and {letters[-1]}"
+        words = [OPTION_WORDS[c] for c in _letters(args.get("letters"))]
+        said = words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
         return template.format(letters=said)
     if key in ("passed", "not_passed"):
         return template.format(percent=_int(args, "percent", 0, 100))
