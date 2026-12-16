@@ -393,7 +393,7 @@ describe('compact My Learning route', () => {
 
   it.each(['commercial', 'apprenticeship'] as const)('defaults to active cards and opens an older subject through All (%s)', async kind => {
     const catalogue = makeCatalogue(kind);
-    catalogue.moduleActivity = { 'current:M1': { startDate: '2000-01-01', lastLiveDate: '2099-12-31' } };
+    catalogue.moduleActivity = { 'current:M1': { startDate: '2000-01-01', endDate: '2099-12-31', lastLiveDate: '2099-12-31' } };
     vi.mocked(fetch).mockImplementation(async input => reply(String(input).includes('/certificates/')
       ? { template: null, csrfToken: '' } : String(input).includes('/modules/') ? makeModule('legacy:50') : catalogue));
     route(`/learner/my-learning/${kind}/7`);

@@ -106,6 +106,26 @@ function LearnerFirstSessionGate({ children }: { children: ReactNode }) {
     return () => controller.abort();
   }, [load]);
 
+  const held = !exempt(pathname) && (state?.access === 'book' || state?.access === 'waiting');
+  useEffect(() => {
+    if (!held) return;
+    // Staff can activate a learner while this screen is already open. Refresh
+    // the server's decision without resetting their unfinished booking form.
+    const controller = new AbortController();
+    const refresh = () => {
+      if (document.visibilityState !== 'hidden') void load(controller.signal);
+    };
+    const timer = window.setInterval(refresh, 30_000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [held, load]);
+
   if (exempt(pathname)) return <>{children}</>;
   if (loading && !state) return <RouteLoadingSkeleton />;
 
@@ -121,16 +141,22 @@ function LearnerFirstSessionGate({ children }: { children: ReactNode }) {
       kind={kind}
       learnerId={learnerId}
       onBooked={() => void load()}
+      onRecheck={() => void load()}
+      checking={loading}
+      checkError={loadError}
       onSignOut={logout}
     />
   );
 }
 
-function Holding({ state, kind, learnerId, onBooked, onSignOut }: {
+function Holding({ state, kind, learnerId, onBooked, onRecheck, checking, checkError, onSignOut }: {
   state: LearnerFirstSession;
   kind: LearnerKind;
   learnerId: string;
   onBooked: () => void;
+  onRecheck: () => void;
+  checking: boolean;
+  checkError: string;
   onSignOut: () => void;
 }) {
   return (
@@ -140,11 +166,15 @@ function Holding({ state, kind, learnerId, onBooked, onSignOut }: {
           ? <Waiting state={state} />
           : <Booking state={state} kind={kind} learnerId={learnerId} onBooked={onBooked} />}
         <div className="mt-6 flex flex-wrap items-center gap-4 border-t border-foreground-100 pt-4 text-[13px]">
+          <button type="button" onClick={onRecheck} disabled={checking} className="text-primary-600 hover:underline disabled:opacity-60">
+            {checking ? 'Checking access…' : 'Check access again'}
+          </button>
           <Link to="/learner/support" className="text-primary-600 hover:underline">Contact support</Link>
           <button type="button" onClick={onSignOut} className="text-foreground-500 hover:underline">
             Sign out
           </button>
         </div>
+        {checkError && <p role="status" className="mt-3 text-[13px] text-red-600">Could not recheck your access. Please try again.</p>}
       </div>
     </div>
   );

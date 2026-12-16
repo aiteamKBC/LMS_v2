@@ -1,8 +1,6 @@
-export type TeachingActivity = { startDate: string; lastLiveDate: string };
+import type { ModuleActivityDates } from '@/lib/moduleActivity';
+
+export type TeachingActivity = ModuleActivityDates & { lastLiveDate: string };
 export type TeachingActivities = Record<string, TeachingActivity>;
 
-/** Same inclusive teaching window as the Curriculum module catalogue. */
-export function moduleTeachingActive(activity: TeachingActivity | undefined, today: string) {
-  return Boolean(activity?.startDate && activity.lastLiveDate
-    && activity.startDate <= today && today <= activity.lastLiveDate);
-}
+export { moduleActiveOn as moduleTeachingActive } from '@/lib/moduleActivity';

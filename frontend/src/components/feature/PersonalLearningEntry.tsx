@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from "@/hooks/useAuth";
 import { personalLearningId, rememberPersonalLearning } from '@/lib/personalLearning';
 import { LEARNER_PREVIEW_FROM } from '@/router/keepAlive';
+import { STUDIO_PREVIEW_ENABLED } from '@/features/learner-studio/studioModel';
 
 /** Admin preview of the open module through the learner's own pages. Both
  * modes are read-only: no enrolment, progress, submission or certificate. */
@@ -25,7 +26,7 @@ export function PersonalLearningEntry({ moduleId, title, unsaved, onClose }: {
       const from = location.pathname + location.search;
       rememberPersonalLearning(id, from);
       onClose();
-      navigate(`/learner/my-learning/commercial/${encodeURIComponent(id)}`, {
+      navigate(`/learner/my-learning/commercial/${encodeURIComponent(id)}${STUDIO_PREVIEW_ENABLED ? `?studio=1&subject=${encodeURIComponent(`current:${moduleId}`)}` : ''}`, {
         state: { [LEARNER_PREVIEW_FROM]: from, learnerPreviewUnsaved: unsaved },
       });
     } catch (reason) {

@@ -10,8 +10,14 @@ import { startActivityClock } from '@/lib/activityClock';
 import { fetchAttachmentResource, fetchPdfResource } from '@/api/pdfResource';
 import { observeRewardInterval, flushRewardObservations, clearRewardObservations, REWARDS_UNAVAILABLE_NOTICE } from '@/lib/rewardTracking';
 import { SessionResults } from '@/components/feature/SessionResults';
-import { narrationFromHtml, narrationFromPdf, ReadingNarrationError, ReadingPdfNarrationContext, useReadingNarration, type PdfPageReader } from './readingNarration';
+import { narrationFromHtml, narrationFromPdf, ReadingNarrationError, ReadingPdfNarrationContext, useReadingNarration, stopReadingNarration, type PdfPageReader } from './readingNarration';
 import { parsePersonalLearning } from '@/lib/personalLearning';
+import { AuthContext } from '@/hooks/useAuth.helpers';
+import { STUDIO_PREVIEW_ENABLED } from '@/features/learner-studio/studioModel';
+import { StudioContext, studioHref } from '@/features/learner-studio/studioContext';
+import studioStyles from '@/features/learner-studio/StudioActivity.module.css';
+import { StudioReaderTools } from '@/features/learner-studio/StudioReaderTools';
+import { useReadingWorkspace } from '@/features/learner-studio/useReadingWorkspace';
 import { PreviousLearningNotice } from '@/pages/learner/my-learning/PreviousLearningNotice';
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AppIcon } from '@/components/feature/AppIcon';
@@ -156,7 +162,11 @@ export default function ComponentViewPage() {
   const { kind, id, componentId } = useParams<{ kind: string; id: string; componentId: string }>();
   const timerStorageKey = activityTimerStorageKey(kind, id, componentId);
   const [readyContent, setReadyContent] = useState<{ key: string } | null>(null);
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const studio = STUDIO_PREVIEW_ENABLED && searchParams.get('studio') === '1';
+  const personalMode = parsePersonalLearning(id)?.mode;
+  const studioPreview = !!personalMode && personalMode !== 'study';
+  const account = useContext(AuthContext)?.auth.account;
   const navigate = useNavigate();
   useEffect(() => { rememberLearner(kind, id); }, [kind, id]);
   // Reachable by URL even now the plan rows are inert for a staff viewer.
@@ -863,14 +873,18 @@ export default function ComponentViewPage() {
   );
 
   return (
-    <WorkspaceShell
+    <StudioContext.Provider value={{ enabled: studio, preview: studioPreview, accountId: account?.id ?? null }}><WorkspaceShell
       role="learner" roleLabel={learnerNav.label} navItems={learnerNav.items} workspaceLabel={learnerNav.workspaceLabel}
       pageTitle={pageTitle}
       pageSubtitle={[moduleTitle, weekLabel].filter(Boolean).join(' · ')}
       userName="Learner" userRole="Learner"
       hideBreadcrumbs
     >
-      <div className="mx-auto page-container min-w-0 w-full space-y-3 p-3 md:space-y-4 md:p-6">
+      <div className={`mx-auto page-container min-w-0 w-full space-y-3 p-3 md:space-y-4 md:p-6 ${studio ? studioStyles.activityRoot : ''}`}>
+        {STUDIO_PREVIEW_ENABLED && <header className={studioStyles.readingToggle}>
+          <button type="button" onClick={() => { const next = new URLSearchParams(searchParams); if (studio) next.delete('studio'); else next.set('studio', '1'); setSearchParams(next, { replace: true }); }}>{studio ? 'Standard view' : 'Comfortable reading'}</button>
+        </header>}
+        {studio && component && <div className={studioStyles.timeSummary} aria-label="Activity recorded time"><span>Expected time <strong>{plannedTimeLabel || 'Not set'}</strong></span><span>Recorded actual time <strong>{completedTime || (studioPreview ? 'Preview only' : 'Unavailable')}</strong></span><span>Current activity <strong>{component.type?.replace(/[_-]/g, ' ') || 'Activity'}</strong></span></div>}
         {expiredTiming && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4">
           <p>Your time needs to sync before you finish. Your previous time and answers are kept.</p>
           <button type="button" disabled={recoveringTiming} onClick={restartTiming} className="mt-2 font-semibold underline">{recoveringTiming ? 'Restoring...' : 'Restore saved time'}</button>
@@ -931,8 +945,8 @@ export default function ComponentViewPage() {
           </div>
         ) : (
           /* ── consume phase: content + details + sidebar ── */
-          <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-6 items-start">
-            <div className="min-w-0">
+          <div className={studio ? studioStyles.consumeGrid : 'grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-6 items-start'}>
+            <div className={studio ? studioStyles.activityMain : 'min-w-0'}>
               {liveSessionTimeLocked && <div role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
                 <p className="font-semibold">Time entry is locked</p>
                 <p className="mt-1">{timeLockMessage}</p>
@@ -943,8 +957,9 @@ export default function ComponentViewPage() {
                 <p>{timeDecision.choice === 'correct' ? 'Correcting the recorded duration.' : timeDecision.choice === 'add' ? 'Adding time to the recorded duration.' : 'Recording another attempt; the larger duration will count.'} Maximum activity total: 8 hours.</p>
                 <button type="button" className="mt-2 font-semibold underline" onClick={() => setRetakeOpen(true)}>Change time option</button>
               </div>}
-              {isVideo && activityHeading}
-              <ActivityKsbMappings mappings={component.ksbMappings} learnerKsbs={learnerKsbs} />
+              {(isVideo || studio) && activityHeading}
+              {studio && component.ksbMappings?.length ? <details className={studioStyles.connectedDetails}><summary>Mapped KSBs · {component.ksbMappings.map(mapping => mapping.code).join(', ')}</summary><ActivityKsbMappings mappings={component.ksbMappings} learnerKsbs={learnerKsbs} /></details>
+                : <ActivityKsbMappings mappings={component.ksbMappings} learnerKsbs={learnerKsbs} />}
               {!isAssignment && !recordedEvent && (
                 <ComponentContent key={timerStorageKey} component={{ ...component, liveSessionUrl: parsePersonalLearning(id) ? null : component.teamsLiveSessionId && component.teamsSessionNumber
                     ? `/learner_api/session-results/${kind}/${id}/${encodeURIComponent(component.teamsLiveSessionId)}/sessions/${component.teamsSessionNumber}/join/`
@@ -987,7 +1002,7 @@ export default function ComponentViewPage() {
                 : isLiveSession
                   ? `mt-4 ${layoutStyles.liveArea}`
                   : 'mt-4 flex items-start justify-between gap-4 flex-wrap'}>
-                {!isVideo && activityHeading}
+                {!isVideo && !studio && activityHeading}
 
                 {!isAssignment && recordingAttempt && <div className={isVideo
                   ? layoutStyles.videoActions
@@ -1149,7 +1164,7 @@ export default function ComponentViewPage() {
                   {refreshError && <p role="alert" className="mt-2 text-xs text-amber-900">{refreshError}</p>}
                   {rewardNotice && <p role="status" className="mt-2 text-xs text-amber-900">{rewardNotice}</p>}
                   <div className="mt-3 flex flex-wrap items-center gap-3">
-                    {nextActivity && <button type="button" onClick={() => navigate(nextActivity.href)} className="rounded-lg bg-emerald-700 px-3 py-2 text-left text-xs font-semibold text-white hover:bg-emerald-800">
+                    {nextActivity && <button type="button" onClick={() => navigate(studio ? studioHref(nextActivity.href) : nextActivity.href)} className="rounded-lg bg-emerald-700 px-3 py-2 text-left text-xs font-semibold text-white hover:bg-emerald-800">
                       Next activity: {nextActivity.label}
                     </button>}
                     {!repeating && !liveSessionRetakeLocked && <button type="button" onClick={() => setRetakeOpen(true)} className="text-xs font-semibold text-emerald-800 underline">Record another attempt</button>}
@@ -1161,7 +1176,7 @@ export default function ComponentViewPage() {
                 <SavedReflection key={`${componentId}:${lectureReflectionSaved?.version || 0}`} learnerKind={kind as LearnerKind} learnerId={id} activityType={noun} activityId={componentId} />
               )}
 
-              {component.description && (
+              {component.description && (studio ? <details className={studioStyles.connectedDetails}><summary>About this activity</summary><AuthoredContent value={component.description} className="mt-3 text-sm leading-relaxed" /></details> :
                 <div className="mt-4 rounded-xl border border-background-300 bg-white p-4">
                   <h2 className="text-[11px] font-semibold uppercase tracking-wider text-foreground-400 mb-2">Description</h2>
                   <AuthoredContent value={component.description} className="text-sm text-foreground-700 leading-relaxed" />
@@ -1286,6 +1301,7 @@ export default function ComponentViewPage() {
             {/* The list beside the activity — shared with the quiz page, which
                 is another way into the same week. */}
             <ActivitySidebar
+              weeksFirst={studio} scrollWithinViewport={studio}
               weekComponents={ctx?.weekComponents ?? []}
               weekTitle={weekTitle}
               moduleTitle={moduleTitle}
@@ -1295,7 +1311,7 @@ export default function ComponentViewPage() {
               id={id}
               currentComponentId={componentId}
               completionTimeFor={(c) => completionTimeFor(c, detail)}
-              routeFor={(c, week) => componentRoute(kind, id, c, moduleTitle, week)}
+              routeFor={(c, week) => studio ? studioHref(componentRoute(kind, id, c, moduleTitle, week)) : componentRoute(kind, id, c, moduleTitle, week)}
               accessOpen={componentAccess.open}
             />
           </div>
@@ -1371,7 +1387,7 @@ export default function ComponentViewPage() {
           />
         )}
       </div>
-    </WorkspaceShell>
+    </WorkspaceShell></StudioContext.Provider>
   );
 }
 
@@ -1757,17 +1773,24 @@ function AccessibleReadingMaterial({
   component,
   title,
   onReady,
+  onNarrationStart,
 }: {
   component: JourneyComponent;
   title: string;
   onReady?: () => void;
+  onNarrationStart?: () => void;
 }) {
   const componentId = component.componentId || title;
+  const studio = useContext(StudioContext);
+  const previewNotebook = studio.preview || !studio.accountId;
+  const storageId = studio.enabled ? `${previewNotebook ? 'preview' : `account:${studio.accountId}`}:${componentId}` : componentId;
   const sourceHtml = normalizeAuthoredHtml(component.contentHtml || '');
+  const notebook = useReadingWorkspace({ componentId, source: JSON.stringify([componentId, sourceHtml, component.resourceUrl, component.files?.map(file => file.url)]),
+    accountId: studio.accountId, preview: !studio.enabled || previewNotebook });
   const files = useMemo(() => readingFiles(component.resourceUrl, component.fileName, sourceHtml, component.files), [component.resourceUrl, component.fileName, sourceHtml, component.files]);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [downloadError, setDownloadError] = useState('');
-  const savedDocument = readStoredJson(readingStorageKey(componentId, 'document'), { sourceHtml: '', html: '' });
+  const savedDocument = readStoredJson(readingStorageKey(storageId, 'document'), { sourceHtml: '', html: '' });
   // The authored HTML and a saved copy with the learner's <mark>s go through
   // the same curriculum sanitiser: scripts, event handlers and unsafe links
   // never reach the page, while embeds, tables and file links stay.
@@ -1786,7 +1809,11 @@ function AccessibleReadingMaterial({
   useEffect(() => {
     setReadingPage(current => Math.min(current, Math.max(0, readingPages.length - 1)));
   }, [readingPages.length]);
-  const [preferences, setPreferences] = useState<ReadingPreferences>(() => readStoredJson(readingStorageKey(componentId, 'preferences'), DEFAULT_READING_PREFERENCES));
+  const [preferences, setPreferences] = useState<ReadingPreferences>(() => readStoredJson(readingStorageKey(storageId, 'preferences'), DEFAULT_READING_PREFERENCES));
+  const preferencesTouched = useRef(false);
+  useEffect(() => {
+    if (studio.enabled && notebook.snapshot?.preferences && !preferencesTouched.current) setPreferences({ ...DEFAULT_READING_PREFERENCES, ...notebook.snapshot.preferences });
+  }, [studio.enabled, notebook.snapshot]);
   const [saved, setSaved] = useState(true);
   const [saveError, setSaveError] = useState('');
   const [highlightNotice, setHighlightNotice] = useState('');
@@ -1796,8 +1823,8 @@ function AccessibleReadingMaterial({
     else annotations.current.delete(id);
   }, []);
   const onAnnotationsDirty = useCallback(() => setSaved(false), []);
-  const readingTools = useMemo(() => ({ preferences, register: registerAnnotations, onDirty: onAnnotationsDirty, highlightColour: preferences.highlightColour }), [preferences, registerAnnotations, onAnnotationsDirty]);
-  const narration = useReadingNarration(`${componentId}:${component.resourceUrl || ''}:${sourceHtml}:${readingPage}`);
+  const readingTools = useMemo(() => ({ preferences, register: registerAnnotations, onDirty: onAnnotationsDirty, highlightColour: preferences.highlightColour, onNarrationStart }), [preferences, registerAnnotations, onAnnotationsDirty, onNarrationStart]);
+  const narration = useReadingNarration(`${componentId}:${component.resourceUrl || ''}:${sourceHtml}:${readingPage}`, { rate: preferences.speechRate, voiceURI: preferences.voiceURI });
   const { speaking, stop: stopNarration } = narration;
   const pdfReaders = useRef(new Map<string, PdfPageReader>());
   const registerPdfReader = useCallback((id: string, reader: PdfPageReader | null) => {
@@ -1843,19 +1870,34 @@ function AccessibleReadingMaterial({
     }
   };
 
-  const save = () => {
+  const save = async () => {
+    if (studio.enabled && previewNotebook) { setSaved(true); setSaveError(''); return; }
+    if (studio.enabled) {
+      let deviceError = false;
+      try {
+        window.localStorage.setItem(readingStorageKey(storageId, 'preferences'), JSON.stringify(preferences));
+        window.localStorage.setItem(readingStorageKey(storageId, 'document'), JSON.stringify({ sourceHtml, html: documentHtmlRef.current }));
+        annotations.current.forEach(actions => actions.save());
+      } catch { deviceError = true; }
+      const accountSaved = await notebook.save(preferences);
+      setSaved(accountSaved && !deviceError);
+      setSaveError(deviceError ? accountSaved
+        ? 'Your notebook and preferences were saved to your account, but highlights could not be saved on this device.'
+        : 'Highlights could not be saved on this device. Your notebook changes are kept; retry saving.' : '');
+      return;
+    }
     // Saved apart, so a reading too large for the browser's storage still keeps
     // the learner's display preferences -- and the learner is told which part
     // was not kept instead of the button silently staying on "Save highlights".
     try {
-      window.localStorage.setItem(readingStorageKey(componentId, 'preferences'), JSON.stringify(preferences));
+      window.localStorage.setItem(readingStorageKey(storageId, 'preferences'), JSON.stringify(preferences));
     } catch {
       setSaved(false);
       setSaveError('Your browser would not let this page save on this device (storage may be full or blocked in private browsing).');
       return;
     }
     try {
-      window.localStorage.setItem(readingStorageKey(componentId, 'document'), JSON.stringify({ sourceHtml, html: documentHtmlRef.current }));
+      window.localStorage.setItem(readingStorageKey(storageId, 'document'), JSON.stringify({ sourceHtml, html: documentHtmlRef.current }));
       annotations.current.forEach(actions => actions.save());
       setSaved(true);
       setSaveError('');
@@ -1870,7 +1912,12 @@ function AccessibleReadingMaterial({
       narration.stop();
       return;
     }
+    onNarrationStart?.();
     void narration.read(async () => {
+      if (preferences.focusParagraph) {
+        const focused = Array.from(readingBodyRef.current?.querySelectorAll('[data-reading-focus-text]') || []).flatMap(narrationFromHtml);
+        if (focused.length) return focused;
+      }
       const text = Array.from(readingBodyRef.current?.querySelectorAll('[data-reading-text]:not([data-pdf-reading-text])') || [])
         .flatMap(narrationFromHtml);
       let firstPdfError: ReadingNarrationError | null = null;
@@ -1918,17 +1965,25 @@ function AccessibleReadingMaterial({
   };
 
   return (
-    <>
-      <ReadingAccessibilityToolbar
+    <div className={studio.enabled ? studioStyles.readerGrid : undefined}>
+      <div className={studio.enabled ? studioStyles.readerTools : 'contents'}>
+      {studio.enabled ? <details className={studioStyles.toolsDrawer}>
+        <summary aria-label="Reading tools">Reading tools <span>{notebook.error ? 'Notebook needs attention' : notebook.dirty ? 'Unsaved notebook changes' : 'Font, colour, focus & notebook'}</span></summary>
+        <div className={studioStyles.toolsPanels}><StudioReaderTools key={notebook.scope} preferences={preferences}
+        onChange={next => { preferencesTouched.current = true; setPreferences(next); setSaved(false); notebook.changed(next); }}
+        onRead={readAloud} onStop={narration.stop} speaking={speaking} onHighlight={highlightSelection} onClear={clearHighlights}
+        onSave={() => { void save(); }} saved={saved} notebook={notebook} preview={previewNotebook} /></div>
+      </details> : <ReadingAccessibilityToolbar
         preferences={preferences}
-        onChange={(next) => { setPreferences(next); setSaved(false); }}
+        onChange={(next) => { preferencesTouched.current = true; setPreferences(next); setSaved(false); }}
         onHighlight={highlightSelection}
         onClearHighlights={clearHighlights}
         onSave={save}
         onRead={readAloud}
         speaking={speaking}
         saved={saved}
-      />
+      />}
+      </div><div className={studio.enabled ? studioStyles.readerContent : undefined}>
       {(files.length > 0 || component.contentHtml) && (
         <div className="mb-3 flex flex-wrap justify-end gap-2" aria-label="Reading downloads">
           {files.map(file => <DownloadFileButton key={file.url} url={file.url} fileName={file.fileName} label={files.length === 1 ? 'Download original file' : `Download: ${file.label}`} />)}
@@ -1978,7 +2033,7 @@ function AccessibleReadingMaterial({
             title={title}
             fileName={component.fileName}
             readingPreferences={preferences}
-            annotationKey={componentId}
+            annotationKey={storageId}
             allowAnnotatedDownload
           />
         </div>
@@ -1998,7 +2053,7 @@ function AccessibleReadingMaterial({
       </div>
       </ReadingToolsContext.Provider>
       </ReadingPdfNarrationContext.Provider>
-    </>
+    </div></div>
   );
 }
 
@@ -2355,7 +2410,8 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
   const registerAnnotations = readingTools?.register;
   const onAnnotationsDirty = readingTools?.onDirty;
   const pdfReaderId = useId();
-  const [textView, setTextView] = useState(false);
+  const studio = useContext(StudioContext);
+  const [textView, setTextView] = useState(studio.enabled);
   const ocrDocument = useMemo(() => ({ pdf, pages: new Map<number, string>() }), [pdf]);
   const ocrText = ocrDocument.pages;
   const ocrRequest = useRef<AbortController | null>(null);
@@ -2546,6 +2602,7 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
       narration.stop();
       return;
     }
+    readingTools?.onNarrationStart?.();
     await narration.read(currentPageNarration);
   };
 
@@ -2814,6 +2871,7 @@ export function ComponentBody({ component, contentKind, parsed, title, onDuratio
   onEnded: () => void;
   onUnsupported: () => void;
 }) {
+  const readingOwner = useContext(StudioContext);
   const sessionEnd = component.sessionDateTimeUtc && component.durationMinutes
     ? Date.parse(component.sessionDateTimeUtc) + component.durationMinutes * 60000 : NaN;
   const [clock, setClock] = useState(Date.now);
@@ -2911,11 +2969,11 @@ export function ComponentBody({ component, contentKind, parsed, title, onDuratio
             <p className="text-xs text-foreground-400">Read the material, then finish and reflect below.</p>
           </div>
         </div>
-        <AccessibleReadingMaterial key={`${component.componentId}:${component.resourceUrl || ''}:${component.contentHtml || ''}`} component={component} title={title} onReady={onContentReady} />
+        <AccessibleReadingMaterial key={`${readingOwner.accountId}:${readingOwner.preview}:${component.componentId}:${component.resourceUrl || ''}:${component.contentHtml || ''}`} component={component} title={title} onReady={onContentReady} onNarrationStart={() => primaryAudioRef.current?.pause()} />
         {component.audioUrl && (
           <div className="mt-4 pt-4 border-t border-background-200">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-foreground-400 mb-2">Audio version</p>
-            <audio controls preload="metadata" className="w-full" src={proxiedMaterialUrl(component.audioUrl)} />
+            <audio ref={primaryAudioRef} controls preload="metadata" className="w-full" src={proxiedMaterialUrl(component.audioUrl)} onPlay={stopReadingNarration} />
           </div>
         )}
       </div>

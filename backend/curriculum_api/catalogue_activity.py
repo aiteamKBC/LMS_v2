@@ -87,6 +87,7 @@ def catalogue_facts(modules, series):
     return {str(row['module_catalogue_id']): {
         'source': source_label(row.get('source_type')),
         'startDate': teaching_day(row.get('start_date')),
+        'endDate': teaching_day(row.get('end_date')),
         'lastLiveDate': last_date(str(row['module_catalogue_id']), set()),
     } for row in modules}
 
@@ -95,7 +96,7 @@ def read_catalogue_facts():
     flags = ('deleted_at', 'is_programme_deleted', 'library_state')
     where, params = views.live_authoring_rows_sql(views.AUTHORING_MODULES_TABLE, flags)
     modules = views.authoring_fetch_all(views.AUTHORING_MODULES_TABLE, where, params,
-        ensure_tables=False, columns=['module_catalogue_id', 'start_date', 'source_type', 'status', 'teams_shared_source_module_id', *flags])
+        ensure_tables=False, columns=['module_catalogue_id', 'start_date', 'end_date', 'source_type', 'status', 'teams_shared_source_module_id', *flags])
     modules = [row for row in modules if not views.programme_deleted_row(row)
                and str(row.get('status') or '').lower() != 'archived']
     series = []

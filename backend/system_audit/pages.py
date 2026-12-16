@@ -93,6 +93,8 @@ EXCLUDED = (
     # Public coach booking pages have no signed-in account to attribute.
     '/coach-booking/',
     '/unsubscribe/monthly-learner-resources',
+    # The curated Studio sample is a public, read-only preview.
+    '/learner/studio-preview',
     # The learner content runner. One row per quiz question or video is noise,
     # and the learner's own progress records say it better.
     '/learner/quiz/',

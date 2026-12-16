@@ -10,6 +10,8 @@ import type { QuizQuestion, QuizAnswerValue } from '@/api/quizzes';
 import type { ModuleCatalogueItem } from './moduleAuthoringData';
 import { authoredSessionGroups } from '../shared/entities/sessionActivityPresentation';
 import { linkedLiveSessionOf } from '../shared/entities/liveSessionRecordingLink';
+import { STUDIO_PREVIEW_ENABLED } from '@/features/learner-studio/studioModel';
+import { StudioContext } from '@/features/learner-studio/studioContext';
 
 const ComponentBody = lazy(() => import('@/pages/learner/video-watch/page').then(module => ({ default: module.ComponentBody })));
 const QuestionInput = lazy(() => import('@/pages/learner/quiz-take/page').then(module => ({ default: module.QuestionInput })));
@@ -50,6 +52,7 @@ export function LearnerPreview({ module, initialComponentId, onClose }: {
 }) {
   const components = module.weekStructure.flatMap(week => week.components.map(component => ({ week, component })));
   const [selected, setSelected] = useState(initialComponentId || components[0]?.component.id || '');
+  const [studio, setStudio] = useState(false);
   const dialog = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -61,7 +64,7 @@ export function LearnerPreview({ module, initialComponentId, onClose }: {
   const linkedSession = current && linkedLiveSessionOf(components.map(item => item.component), current.component, module.catalogueId || module.id);
   const recordingSession = linkedSession ? previewComponent(linkedSession) : undefined;
   const quizId = String(current?.component.settings.linkedQuizId || '');
-  return <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-3 backdrop-blur-sm" onClick={onClose}>
+  return <StudioContext.Provider value={{ enabled: studio, preview: true, accountId: null }}><div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-3 backdrop-blur-sm" onClick={onClose}>
     <div ref={dialog} role="dialog" aria-modal="true" aria-label="Preview as learner" tabIndex={-1}
       onClick={event => event.stopPropagation()} onKeyDown={event => {
         if (event.key === 'Escape') onClose();
@@ -73,6 +76,7 @@ export function LearnerPreview({ module, initialComponentId, onClose }: {
         }
       }} className="flex h-[90vh] w-full max-w-7xl flex-col overflow-hidden rounded-2xl bg-background-50 shadow-2xl">
       <header className="flex items-center justify-between gap-4 border-b bg-white p-5"><div><p className="text-xs font-bold uppercase text-primary-600">Preview as learner</p><h2 className="mt-1 text-lg font-bold">{module.title}</h2><p className="mt-1 text-xs text-foreground-500">Preview only. Progress, attendance and assessment results are not saved.</p></div><button onClick={onClose} aria-label="Close learner preview" className="rounded-lg border px-3 py-2">Close</button></header>
+      {STUDIO_PREVIEW_ENABLED && <div className="border-b bg-white px-5 py-2"><button type="button" onClick={() => setStudio(value => !value)} className="rounded-lg border border-primary-200 px-4 py-2 text-sm font-semibold text-primary-700">{studio ? 'Standard view' : 'Comfortable reading'}</button></div>}
       <div className="grid min-h-0 flex-1 md:grid-cols-[250px_minmax(0,1fr)]"><nav aria-label="Module content" className="overflow-auto border-r bg-white p-3">{module.weekStructure.map(week => <div key={week.id} className="mb-5"><h3 className="px-2 py-2 text-xs font-bold uppercase text-foreground-500">Week {week.weekNumber} · {week.title}</h3>{authoredSessionGroups(week.components, module.catalogueId || module.id).map(({ primary, recordings }) => recordings.length ? (
         <section key={primary.id} aria-label={`${primary.title} live session and recording`} className="mb-2 overflow-hidden rounded-xl border border-primary-200">
           <h4 className="bg-primary-50 px-3 py-3 text-sm font-semibold text-primary-900">{primary.title || 'Live session'}</h4>
@@ -97,5 +101,5 @@ export function LearnerPreview({ module, initialComponentId, onClose }: {
           </>}</div>}</Suspense></main>
       </div>
     </div>
-  </div>;
+  </div></StudioContext.Provider>;
 }

@@ -71,6 +71,8 @@ export interface ActivitySidebarProps {
   onAccessBlocked?: () => void;
   /** Keep this sidebar scrollable beside a long material page. */
   scrollWithinViewport?: boolean;
+  /** Comfortable reading keeps the module weeks at the start of the existing rail. */
+  weeksFirst?: boolean;
 }
 
 const ACTIVITY_TONES: Record<string, { background: string; border: string; color: string }> = {
@@ -139,6 +141,7 @@ export function ActivitySidebar({
   accessOpen = true,
   onAccessBlocked,
   scrollWithinViewport = false,
+  weeksFirst = false,
 }: ActivitySidebarProps) {
   const weekComponents = useMemo(() => uniqueWeekActivities(suppliedWeekComponents), [suppliedWeekComponents]);
   const weeks = useMemo(() => suppliedWeeks.map(week => {
@@ -227,9 +230,144 @@ export function ActivitySidebar({
   };
   const shownWeekComponents = visibleRows(weekComponents);
 
+  const moduleWeeks = ((weeks.length > 1 || onSelectWeek) && (
+        <section aria-label="Module weeks" className="rounded-xl border border-primary-100 bg-white overflow-hidden">
+          <div className="px-4 py-3 border-b border-primary-100">
+            <h2 className="text-sm font-heading font-bold text-primary-900">{weeksFirst ? 'Weeks' : moduleTitle || 'Module'}</h2>
+            <p className="text-[11px] text-foreground-400 mt-0.5">{weeks.length} weeks</p>
+          </div>
+          <ul className="divide-y divide-primary-100">
+            {weeks.map((w, index) => {
+              const weekKey = w.key || `week-${index}`;
+              const weekComplete = w.count > 0 && w.completed >= w.count;
+              // A week with nothing in it has nothing to drop down; every other
+              // week can be opened, whether or not its activities can be
+              // started yet.
+              const viewable = !!onSelectWeek || w.count > 0;
+              const expanded = viewable && weekKey === expandedWeek;
+              const weekNote = w.weekId ? holidayNotes.get(w.weekId) : undefined;
+              const shownComponents = visibleRows(w.components);
+              return (
+                <li key={weekKey}>
+                  {monthHeadings[index] && <h3 className="border-b border-primary-100 bg-primary-50/80 px-4 py-2 text-[11px] font-bold uppercase tracking-wide text-primary-800">{monthHeadings[index]}</h3>}
+                  <button
+                    disabled={!viewable}
+                    aria-label={`${displayWeekLabel(index)}, ${w.count} components${isCurrentWeek(w) ? ', Current' : weekComplete ? ', Done' : ''}`}
+                    aria-expanded={viewable ? expanded : undefined}
+                    aria-current={onSelectWeek && w.active ? 'step' : undefined}
+                    onClick={() => {
+                      setExpandedWeek(toggleExpandedWeek(expandedWeek, weekKey));
+                      if (!w.count) onSelectWeek?.(w);
+                    }}
+                    className={`w-full flex items-center gap-2.5 px-4 py-2.5 text-left transition-colors ${
+                      !viewable
+                        ? 'cursor-not-allowed bg-primary-50/70 opacity-55'
+                        : expanded
+                          ? 'bg-primary-50/80 cursor-pointer'
+                          : weekComplete
+                            ? 'bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
+                            : 'hover:bg-primary-50/70 cursor-pointer'
+                    }`}
+                  >
+                    <span className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                      weekComplete ? 'bg-emerald-100 text-emerald-700' : 'bg-primary-100 text-primary-700'
+                    }`}>
+                      <AppIcon className={`${weekComplete ? 'ri-check-line' : 'ri-calendar-line'} text-[12px]`} />
+                    </span>
+                    <span className="flex-1 min-w-0">
+                      <span className={`block text-[13px] font-semibold leading-snug truncate ${
+                        weekComplete ? 'text-emerald-900' : w.active ? 'text-primary-900' : 'text-primary-800'
+                      }`}>
+                        {displayWeekLabel(index)}
+                      </span>
+                      <span className={`block text-[10px] ${weekComplete ? 'text-emerald-700' : 'text-foreground-400'}`}>
+                        {dateLabel(w, index) && <span className="mb-1 block text-foreground-500">{dateLabel(w, index)}</span>}
+                        {w.count} components{weekComplete ? ' complete' : ''}{requiredOnly && ` · ${shownComponents.length} shown`}
+                      </span>
+                    </span>
+                    {isCurrentWeek(w) && (
+                      <span className="text-[10px] font-semibold text-primary-600 shrink-0">Current</span>
+                    )}
+                    {weekComplete && !isCurrentWeek(w) && (
+                      <span className="text-[10px] font-semibold text-emerald-700 shrink-0">Done</span>
+                    )}
+                    {!viewable ? (
+                      <AppIcon className="ri-lock-line shrink-0 text-sm text-foreground-400" />
+                    ) : (
+                      <AppIcon
+                        className={`shrink-0 text-sm text-primary-500 ri-arrow-${expanded ? 'up' : 'down'}-s-line`}
+                      />
+                    )}
+                  </button>
+
+                  {/* The curriculum team's hint for this week, outside the row's
+                      button so it stays readable rather than becoming part of
+                      the label that opens the week. */}
+                  {weekNote && <HolidayNoteHint note={weekNote} className="mx-4 mb-2.5" />}
+
+                  {/* The week's own activities, under the week they belong to.
+                      Everything is listed, including what cannot be started
+                      yet, so the count above and the list below agree. */}
+                  {expanded && (
+                    <ul className="border-t border-primary-100 bg-primary-50/40 divide-y divide-primary-100">
+                      {requiredOnly && !shownComponents.length && <li className="px-4 py-3 text-xs text-foreground-600"><p>No required activities in this week.</p><button type="button" onClick={() => setRequiredOnly(false)} className="min-h-11 font-semibold text-primary-800 underline">Show all activities</button></li>}
+                      <PointActivityRows components={shownComponents} plan={webPoints.data} current={isCurrentRow} pointIdentityFor={pointIdentityFor} renderRow={(component, sessionPart) => {
+                        const row = weekComponentRows({ ...w, components: [component] }, completedIds)[0];
+                        const rowMeta = sidebarActivityMeta(row.component);
+                        const openable = canOpen ? canOpen(row.component) : row.openable;
+                        const accessBlocked = openable && !accessOpen;
+                        return (
+                          <li key={row.component.componentId || row.component.title}>
+                            <button
+                              type="button"
+                              disabled={!openable && !accessBlocked}
+                              aria-disabled={accessBlocked || undefined}
+                              title={!openable ? 'Learning content is not available yet.' : undefined}
+                              onClick={() => accessBlocked ? onAccessBlocked?.() : openable && navigate(routeFor(row.component, w.week))}
+                              className={`w-full flex items-center gap-2 pl-11 pr-4 py-2 text-left transition-colors ${
+                                openable && accessOpen ? 'hover:bg-primary-50 cursor-pointer' : 'cursor-not-allowed opacity-60'
+                              }`}
+                            >
+                              <span data-activity-type={rowMeta.key} className="w-6 h-6 rounded-md border flex items-center justify-center shrink-0"
+                                style={{ backgroundColor: rowMeta.tone.background, borderColor: rowMeta.tone.border, color: rowMeta.tone.color }}>
+                                <AppIcon className={`${rowMeta.icon} text-[11px]`} />
+                              </span>
+                              <span className="flex-1 min-w-0">
+                                <span className="block text-[9px] font-semibold uppercase tracking-wider" style={{ color: rowMeta.tone.color }}>
+                                  {rowMeta.label}
+                                </span>
+                                <span title={row.component.title || rowMeta.detail || rowMeta.label} className={`block text-[12px] font-medium leading-snug truncate ${
+                                  row.complete ? 'text-emerald-900' : 'text-primary-800'
+                                }`}>
+                                  {sessionPart === 'live' ? 'Open live session' : sessionPart === 'recording' ? (openable ? 'Open recording' : 'Awaiting recording') : rowMeta.detail || rowMeta.label}
+                                </span>
+                                <ActivityPlanDetails hours={row.component.expectedOtjh} componentType={row.component.type}
+                                  kind={attendanceLearner?.kind ?? kind} learnerId={attendanceLearner?.id ?? id} />
+                              </span>
+                              {row.complete ? (
+                                <AppIcon className="ri-checkbox-circle-fill text-emerald-600 text-[13px] shrink-0" />
+                              ) : !openable ? (
+                                <AppIcon className="ri-lock-line text-primary-400 text-[13px] shrink-0" />
+                              ) : (
+                                <AppIcon className="ri-arrow-right-s-line text-primary-500 text-[13px] shrink-0" />
+                              )}
+                            </button>
+                          </li>
+                        );
+                      }} />
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ));
+
   return (
     <aside aria-label="Module activities" tabIndex={scrollWithinViewport ? 0 : undefined}
       className={`min-w-0 space-y-4 lg:sticky lg:top-4 ${scrollWithinViewport ? 'lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:pr-1' : ''}`}>
+      {weeksFirst && moduleWeeks}
       {londonMasterclasses.length > 0 && <section aria-label="London Master Class" className="rounded-xl border border-primary-200 bg-primary-50 px-4 py-3 shadow-sm">
         <h3 className="text-sm font-bold text-primary-900">London Master Class</h3>
         <p className="mt-1 text-xs text-primary-700">Recordings and slides in this module.</p>
@@ -362,139 +500,7 @@ export function ActivitySidebar({
         </ul>
       </div>
 
-      {(weeks.length > 1 || onSelectWeek) && (
-        <div className="rounded-xl border border-primary-100 bg-white overflow-hidden">
-          <div className="px-4 py-3 border-b border-primary-100">
-            <h2 className="text-sm font-heading font-bold text-primary-900">{moduleTitle || 'Module'}</h2>
-            <p className="text-[11px] text-foreground-400 mt-0.5">{weeks.length} weeks</p>
-          </div>
-          <ul className="divide-y divide-primary-100">
-            {weeks.map((w, index) => {
-              const weekKey = w.key || `week-${index}`;
-              const weekComplete = w.count > 0 && w.completed >= w.count;
-              // A week with nothing in it has nothing to drop down; every other
-              // week can be opened, whether or not its activities can be
-              // started yet.
-              const viewable = !!onSelectWeek || w.count > 0;
-              const expanded = viewable && weekKey === expandedWeek;
-              const weekNote = w.weekId ? holidayNotes.get(w.weekId) : undefined;
-              const shownComponents = visibleRows(w.components);
-              return (
-                <li key={weekKey}>
-                  {monthHeadings[index] && <h3 className="border-b border-primary-100 bg-primary-50/80 px-4 py-2 text-[11px] font-bold uppercase tracking-wide text-primary-800">{monthHeadings[index]}</h3>}
-                  <button
-                    disabled={!viewable}
-                    aria-label={`${displayWeekLabel(index)}, ${w.count} components${isCurrentWeek(w) ? ', Current' : weekComplete ? ', Done' : ''}`}
-                    aria-expanded={viewable ? expanded : undefined}
-                    aria-current={onSelectWeek && w.active ? 'step' : undefined}
-                    onClick={() => {
-                      setExpandedWeek(toggleExpandedWeek(expandedWeek, weekKey));
-                      if (!w.count) onSelectWeek?.(w);
-                    }}
-                    className={`w-full flex items-center gap-2.5 px-4 py-2.5 text-left transition-colors ${
-                      !viewable
-                        ? 'cursor-not-allowed bg-primary-50/70 opacity-55'
-                        : expanded
-                          ? 'bg-primary-50/80 cursor-pointer'
-                          : weekComplete
-                            ? 'bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
-                            : 'hover:bg-primary-50/70 cursor-pointer'
-                    }`}
-                  >
-                    <span className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
-                      weekComplete ? 'bg-emerald-100 text-emerald-700' : 'bg-primary-100 text-primary-700'
-                    }`}>
-                      <AppIcon className={`${weekComplete ? 'ri-check-line' : 'ri-calendar-line'} text-[12px]`} />
-                    </span>
-                    <span className="flex-1 min-w-0">
-                      <span className={`block text-[13px] font-semibold leading-snug truncate ${
-                        weekComplete ? 'text-emerald-900' : w.active ? 'text-primary-900' : 'text-primary-800'
-                      }`}>
-                        {displayWeekLabel(index)}
-                      </span>
-                      <span className={`block text-[10px] ${weekComplete ? 'text-emerald-700' : 'text-foreground-400'}`}>
-                        {dateLabel(w, index) && <span className="mb-1 block text-foreground-500">{dateLabel(w, index)}</span>}
-                        {w.count} components{weekComplete ? ' complete' : ''}{requiredOnly && ` · ${shownComponents.length} shown`}
-                      </span>
-                    </span>
-                    {isCurrentWeek(w) && (
-                      <span className="text-[10px] font-semibold text-primary-600 shrink-0">Current</span>
-                    )}
-                    {weekComplete && !isCurrentWeek(w) && (
-                      <span className="text-[10px] font-semibold text-emerald-700 shrink-0">Done</span>
-                    )}
-                    {!viewable ? (
-                      <AppIcon className="ri-lock-line shrink-0 text-sm text-foreground-400" />
-                    ) : (
-                      <AppIcon
-                        className={`shrink-0 text-sm text-primary-500 ri-arrow-${expanded ? 'up' : 'down'}-s-line`}
-                      />
-                    )}
-                  </button>
-
-                  {/* The curriculum team's hint for this week, outside the row's
-                      button so it stays readable rather than becoming part of
-                      the label that opens the week. */}
-                  {weekNote && <HolidayNoteHint note={weekNote} className="mx-4 mb-2.5" />}
-
-                  {/* The week's own activities, under the week they belong to.
-                      Everything is listed, including what cannot be started
-                      yet, so the count above and the list below agree. */}
-                  {expanded && (
-                    <ul className="border-t border-primary-100 bg-primary-50/40 divide-y divide-primary-100">
-                      {requiredOnly && !shownComponents.length && <li className="px-4 py-3 text-xs text-foreground-600"><p>No required activities in this week.</p><button type="button" onClick={() => setRequiredOnly(false)} className="min-h-11 font-semibold text-primary-800 underline">Show all activities</button></li>}
-                      <PointActivityRows components={shownComponents} plan={webPoints.data} current={isCurrentRow} pointIdentityFor={pointIdentityFor} renderRow={(component, sessionPart) => {
-                        const row = weekComponentRows({ ...w, components: [component] }, completedIds)[0];
-                        const rowMeta = sidebarActivityMeta(row.component);
-                        const openable = canOpen ? canOpen(row.component) : row.openable;
-                        const accessBlocked = openable && !accessOpen;
-                        return (
-                          <li key={row.component.componentId || row.component.title}>
-                            <button
-                              type="button"
-                              disabled={!openable && !accessBlocked}
-                              aria-disabled={accessBlocked || undefined}
-                              title={!openable ? 'Learning content is not available yet.' : undefined}
-                              onClick={() => accessBlocked ? onAccessBlocked?.() : openable && navigate(routeFor(row.component, w.week))}
-                              className={`w-full flex items-center gap-2 pl-11 pr-4 py-2 text-left transition-colors ${
-                                openable && accessOpen ? 'hover:bg-primary-50 cursor-pointer' : 'cursor-not-allowed opacity-60'
-                              }`}
-                            >
-                              <span data-activity-type={rowMeta.key} className="w-6 h-6 rounded-md border flex items-center justify-center shrink-0"
-                                style={{ backgroundColor: rowMeta.tone.background, borderColor: rowMeta.tone.border, color: rowMeta.tone.color }}>
-                                <AppIcon className={`${rowMeta.icon} text-[11px]`} />
-                              </span>
-                              <span className="flex-1 min-w-0">
-                                <span className="block text-[9px] font-semibold uppercase tracking-wider" style={{ color: rowMeta.tone.color }}>
-                                  {rowMeta.label}
-                                </span>
-                                <span title={row.component.title || rowMeta.detail || rowMeta.label} className={`block text-[12px] font-medium leading-snug truncate ${
-                                  row.complete ? 'text-emerald-900' : 'text-primary-800'
-                                }`}>
-                                  {sessionPart === 'live' ? 'Open live session' : sessionPart === 'recording' ? (openable ? 'Open recording' : 'Awaiting recording') : rowMeta.detail || rowMeta.label}
-                                </span>
-                                <ActivityPlanDetails hours={row.component.expectedOtjh} componentType={row.component.type}
-                                  kind={attendanceLearner?.kind ?? kind} learnerId={attendanceLearner?.id ?? id} />
-                              </span>
-                              {row.complete ? (
-                                <AppIcon className="ri-checkbox-circle-fill text-emerald-600 text-[13px] shrink-0" />
-                              ) : !openable ? (
-                                <AppIcon className="ri-lock-line text-primary-400 text-[13px] shrink-0" />
-                              ) : (
-                                <AppIcon className="ri-arrow-right-s-line text-primary-500 text-[13px] shrink-0" />
-                              )}
-                            </button>
-                          </li>
-                        );
-                      }} />
-                    </ul>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      )}
+      {!weeksFirst && moduleWeeks}
     </aside>
   );
 }

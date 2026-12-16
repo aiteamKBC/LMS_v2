@@ -1,11 +1,12 @@
 import { useEffect } from 'react';
 import { readWebPointPlan, type WebPointPlan } from '@/api/webWeekPoints';
 import { useLiveLearnerRead } from './useLiveLearnerRead';
+import { parsePersonalLearning } from '@/lib/personalLearning';
 
 const peek = () => undefined;
 export function useWebPointPlan(kind?: string, id?: string, hasNativeWeeks = true) {
   const learnerKind = kind === 'commercial' || kind === 'apprenticeship' ? kind : null;
-  const enabled = !!learnerKind && !!id && /^\d+$/.test(id) && hasNativeWeeks;
+  const enabled = !!learnerKind && !!id && (/^\d+$/.test(id) || !!parsePersonalLearning(id)) && hasNativeWeeks;
   const result = useLiveLearnerRead<WebPointPlan>(learnerKind, id, enabled, readWebPointPlan, peek);
   useEffect(() => {
     if (!enabled) return;

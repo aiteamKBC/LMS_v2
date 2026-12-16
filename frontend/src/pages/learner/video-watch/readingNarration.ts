@@ -100,13 +100,16 @@ function speechChunks(blocks: NarrationBlock[]): NarrationBlock[] {
 }
 
 let stopActiveNarration: (() => void) | null = null;
+export function stopReadingNarration() { stopActiveNarration?.(); }
 
-export function useReadingNarration(sourceKey: string) {
+export function useReadingNarration(sourceKey: string, options?: { rate?: number; voiceURI?: string }) {
   const [speaking, setSpeaking] = useState(false);
   const [speechError, setSpeechError] = useState<string | null>(null);
   const generation = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const utterance = useRef<SpeechSynthesisUtterance | null>(null);
+  const settings = useRef(options);
+  settings.current = options;
   const ownStop = useRef<(() => void) | null>(null);
   const stop = useCallback(() => {
     generation.current += 1;
@@ -151,7 +154,9 @@ export function useReadingNarration(sourceKey: string) {
         if (index >= chunks.length) { stop(); return; }
         const current = new SpeechSynthesisUtterance(chunks[index].text);
         utterance.current = current;
-        current.rate = 0.95;
+        current.rate = Math.min(1.4, Math.max(.6, settings.current?.rate ?? .95));
+        const voice = window.speechSynthesis.getVoices?.().find(voice => voice.voiceURI === settings.current?.voiceURI);
+        if (voice) current.voice = voice;
         current.onend = () => {
           if (request !== generation.current) return;
           if (index + 1 === chunks.length) { stop(); return; }
