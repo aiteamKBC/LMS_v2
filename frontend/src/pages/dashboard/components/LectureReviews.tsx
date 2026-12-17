@@ -11,6 +11,8 @@ const reasons: Record<string, string> = {
   multiple_teachers: 'More than one lecturer spoke',
   staff_name_mismatch: 'The speaker and staff names differ',
   staff_identity_ambiguous: 'The speaker matches several accounts',
+  teaching_identity_unverified: 'The speaker could not be matched to a staff account',
+  visitor_identity_conflict: 'The visiting lecturer’s identity needs review',
   awaiting_transcript: 'No timed transcript',
   awaiting_recording: 'No recording available',
   awaiting_attendance: 'No attendance evidence',
@@ -51,7 +53,9 @@ export default function LectureReviews({ onClose }: { onClose: () => void }) {
     setError('');
     setSaved('');
     try {
-      const result = await feedbackApi.confirmLecturer(row.id, row.revision, Number(choices[row.id]));
+      const value = choices[row.id];
+      const result = await feedbackApi.confirmLecturer(row.id, row.revision,
+        value.startsWith('speaker:') ? { speakerKey: value.slice('speaker:'.length) } : Number(value));
       setQueue(previous => previous && { ...previous, lectures: previous.lectures.filter(item => item.id !== row.id) });
       setChoices(previous => ({ ...previous, [row.id]: '' }));
       setSaved(`Saved ${result.teacher} for ${row.session}.`);
@@ -84,13 +88,30 @@ export default function LectureReviews({ onClose }: { onClose: () => void }) {
             <p className="text-xs font-semibold text-foreground-600">{[row.startsAt && when.format(new Date(row.startsAt)), row.group].filter(Boolean).join(' · ')}</p>
             <h3 className="my-1 break-words font-bold text-foreground-950">{row.session}</h3>
             <p className="text-foreground-700">{reasons[row.reason] || 'Lecturer unverified'}{row.scheduled && ` · Scheduled as ${row.scheduled}`}</p>
+            {row.speakersUnavailable && <p className="mt-1 text-amber-800">Could not check the speakers for this lecture. The staff directory is still available.</p>}
+            {row.speakers?.filter(s => choices[row.id] === `speaker:${s.key}`).map(s =>
+              <p key={s.key} className="mt-1 break-words font-semibold text-primary-700">
+                {s.visiting ? 'Visiting lecturer' : 'Verified staff name'} · {s.name}
+                {s.displayName !== s.name && ` (shown as ${s.displayName} in Teams)`}
+              </p>)}
           </div>
-          <label className="flex min-w-0 flex-col gap-1 text-xs font-semibold md:w-56">
+          <label className="flex min-w-0 flex-col gap-1 text-xs font-semibold md:w-64">
             Lecturer
             <select className="w-full rounded-lg border border-background-300 bg-white p-2 text-sm" disabled={!!busy}
               value={choices[row.id] || ''} onChange={event => setChoices({ ...choices, [row.id]: event.target.value })}>
               <option value="">Select a lecturer</option>
-              {queue.teachers.map(teacher => <option key={teacher.id} value={teacher.id}>{teacher.name}</option>)}
+              {[true, false].map(visiting => {
+                const speakers = row.speakers?.filter(s => s.visiting === visiting);
+                return speakers?.length ? <optgroup key={String(visiting)}
+                  label={visiting ? 'Visiting lecturers from this lecture' : 'Verified staff name'}>
+                  {speakers.map(s => <option key={s.key} value={`speaker:${s.key}`}>
+                    {s.name}{s.displayName !== s.name && ` (${s.displayName})`}
+                  </option>)}
+                </optgroup> : null;
+              })}
+              {!!queue.teachers.length && <optgroup label="Staff directory">
+                {queue.teachers.map(teacher => <option key={teacher.id} value={teacher.id}>{teacher.name}</option>)}
+              </optgroup>}
             </select>
           </label>
           <RecordingButton type="button" disabled={!!busy || !choices[row.id]} onClick={() => void confirm(row)}>

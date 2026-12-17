@@ -2,8 +2,10 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 import importlib
+import json
 import os
 from threading import Event
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -14,10 +16,11 @@ from django.utils import timezone
 
 from learner_api.models import EnrolmentUser
 from login.models import LoginAccount
-from . import assignment_notice_worker, lecture_mail, quality_ticket_runtime
+from . import assignment_notice_worker, lecture_attribution, lecture_mail, lecture_reviews, quality_ticket_runtime
 from .lecture_attribution import ATTENDANCE
 from .models import (FeedbackAssignmentNotice, FeedbackDelivery, FeedbackDeliveryRecipient,
                      FeedbackForm, FeedbackResponse)
+from .test_lecture_attribution import evidence
 
 ORIGIN = 'https://lms.example.test'
 
@@ -53,7 +56,8 @@ class LectureMailTests(unittest.TestCase):
     def setUpClass(cls):
         assert (connection.vendor == 'postgresql' and connection.settings_dict['HOST'] == '127.0.0.1'
                 and connection.settings_dict['NAME'].startswith('lms_attendee_'))
-        for name in ['0022_lecture_attribution', '0023_lecture_mail']:
+        for name in ['0022_lecture_attribution', '0023_lecture_mail', '0024_lecture_speaker_aliases',
+                     '0026_lecture_visitors']:
             migration = importlib.import_module('engagement_api.migrations.' + name)
             for _ in range(2):
                 with connection.schema_editor() as editor:
@@ -66,8 +70,16 @@ class LectureMailTests(unittest.TestCase):
                   actual_end timestamp, attendance_report_id text);
                 CREATE TABLE curriculum.live_session_learner_attendance (
                   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, occurrence_id text, attendance_report_id text,
-                  attendance_status text, learner_email text);
-                CREATE TABLE enrolment."Staff_users" ("Email" text);
+                  attendance_status text, learner_email text, learner_name text);
+                CREATE TABLE enrolment."Staff_users" ("Email" text, "Username" text);
+                CREATE TABLE curriculum.live_session_attendance (id text, occurrence_id text, raw_data jsonb);
+                CREATE TABLE curriculum.live_session_artifacts (
+                    id text, occurrence_id text, artifact_type text, created_datetime timestamptz,
+                    end_datetime timestamptz, content_correlation_id text, call_id text, metadata jsonb);
+                CREATE TABLE curriculum.live_session_attendance_aliases (alias_email text);
+                CREATE TABLE curriculum.live_session_attendance_identity_links (occurrence_id text, attendance_row_id text);
+                CREATE TABLE curriculum.live_session_attendance_identity_rules (
+                    active boolean, identity_kind text, identity_value text, module_catalogue_id text);
             """)
 
     def sql(self, statement, *params):
@@ -119,6 +131,224 @@ class LectureMailTests(unittest.TestCase):
 
     def send(self):
         return lecture_mail.dispatch(origin=ORIGIN, send=True)
+
+    def visiting_session(self):
+        records, parts, _ = evidence()
+        self.delivery.group_id = str(uuid4())
+        self.delivery.tutor_name = ''
+        self.delivery.save(update_fields=['group_id', 'tutor_name'])
+        self.sql("""UPDATE "Feedback".lecture_attribution SET state='pending', reason='awaiting_evidence',
+            resolved_name='', next_check_at=now() WHERE delivery_id=%s""", self.delivery.pk)
+        presenter = records[1]
+        presenter.update(emailAddress=uuid4().hex + '@example.test', attendanceReportId='report')
+        presenter['identity'].update(id=str(uuid4()), tenantId=str(uuid4()))
+        self.sql('INSERT INTO curriculum.live_session_attendance VALUES (%s,%s,%s)',
+                 'speaker', self.key, json.dumps(presenter))
+        for part in parts:
+            self.sql("""INSERT INTO curriculum.live_session_artifacts VALUES
+                (%s,%s,%s,%s,%s,'part',NULL,%s)""", str(part['id']), self.key, part['artifact_type'],
+                part['created_datetime'], part['end_datetime'], json.dumps(part['metadata']))
+        return presenter
+
+    def review_choices(self, directory, reason):
+        self.enterContext(patch.object(lecture_reviews, 'teaching_directory', return_value=directory))
+        self.sql("""UPDATE "Feedback".lecture_attribution SET state='review',reason=%s,next_check_at=NULL
+                    WHERE delivery_id=%s""", reason, self.delivery.pk)
+        queue = json.loads(lecture_reviews._queue().content)
+        row = next(r for r in queue['lectures'] if r['id'] == self.delivery.pk)
+        return row['speakers'], {'deliveryId': row['id'], 'revision': row['revision']}
+
+    def test_review_visiting_speaker_scopes_keys_and_rechecks_identity_before_confirming(self):
+        presenter = self.visiting_session()
+        speakers, params = self.review_choices({}, 'teaching_identity_unverified')
+        self.assertEqual(len(speakers), 1)
+        self.assertTrue(speakers[0]['visiting'])
+        self.assertNotIn(presenter['emailAddress'], json.dumps(speakers))
+        self.assertNotIn(presenter['identity']['id'], json.dumps(speakers))
+        self.assertFalse(self.sql('SELECT 1 FROM "Feedback".lecture_visitors WHERE group_id=%s',
+                                  self.delivery.group_id))
+        body = {**params, 'speakerKey': speakers[0]['key']}
+        actor = SimpleNamespace(pk=8)
+
+        def confirm(**changes):
+            return lecture_reviews._confirm({**body, **changes}, actor).status_code
+
+        self.assertEqual(confirm(staffId=1), 400)
+        self.assertEqual(confirm(speakerKey='f' * 64), 409)
+        self.assertEqual(confirm(revision=body['revision'] + 1), 409)
+        self.assertEqual(confirm(deliveryId=body['deliveryId'] + 100000), 404)
+        # The same presenter and report cannot authorise a different delivery.
+        self.delivery.refresh_from_db()
+        self.delivery.pk += 100000
+        self.assertNotIn(body['speakerKey'], lecture_reviews._speaker_choices(
+            self.delivery, body['revision'], 'teaching_identity_unverified', {}))
+        self.delivery.pk = body['deliveryId']
+        self.sql("""UPDATE curriculum.live_session_attendance SET raw_data=raw_data-'emailAddress'
+                    WHERE occurrence_id=%s""", self.key)
+        self.assertEqual(confirm(), 409)
+        self.sql('UPDATE curriculum.live_session_attendance SET raw_data=%s WHERE occurrence_id=%s',
+                 json.dumps(presenter), self.key)
+        self.assertEqual(confirm(), 200)
+        self.assertEqual(confirm(), 409)
+        self.assertEqual(self.sql("""SELECT state,reason,resolved_name,reviewed_by FROM "Feedback".lecture_attribution
+            WHERE delivery_id=%s""", self.delivery.pk), ('confirmed', 'visiting_lecturer', 'Teacher Two', 8))
+        self.assertEqual(self.sql('SELECT source_delivery_id FROM "Feedback".lecture_visitors WHERE group_id=%s',
+                                  self.delivery.group_id), (self.delivery.pk,))
+        self.send_mail.assert_not_called()
+        self.assertEqual(self.send()['sent'], 1)
+        self.send()
+        self.send_mail.assert_called_once()
+
+    def test_review_shared_staff_name_never_selects_or_creates_a_staff_record(self):
+        presenter = self.visiting_session()
+        owners = {21: 'Teacher Two', 22: 'Teacher Two'}
+        speakers, params = self.review_choices({presenter['emailAddress']: owners}, 'staff_identity_ambiguous')
+        self.assertEqual(len(speakers), 1)
+        self.assertFalse(speakers[0]['visiting'])
+        body = {**params, 'speakerKey': speakers[0]['key']}
+        actor = SimpleNamespace(pk=8)
+        with patch.dict(owners, {22: 'Different Name'}):
+            self.assertEqual(lecture_reviews._confirm(body, actor).status_code, 409)
+        self.assertEqual(lecture_reviews._confirm(body, actor).status_code, 200)
+        self.assertEqual(self.sql("""SELECT state,reason,resolved_name FROM "Feedback".lecture_attribution
+            WHERE delivery_id=%s""", self.delivery.pk), ('confirmed', 'shared_teaching_label', 'Teacher Two'))
+        self.assertFalse(self.sql('SELECT 1 FROM "Feedback".lecture_visitors WHERE group_id=%s',
+                                  self.delivery.group_id))
+
+    def test_review_keeps_staff_directory_and_old_confirmation_when_speaker_lookup_fails(self):
+        self.visiting_session()
+        self.sql("""UPDATE "Feedback".lecture_attribution SET state='review',next_check_at=NULL
+                    WHERE delivery_id=%s""", self.delivery.pk)
+        with patch.object(lecture_reviews, 'teaching_directory', return_value={'staff@example.test': {17: 'Tutor'}}), \
+                patch.object(lecture_reviews, 'evidence', side_effect=ValueError):
+            queue = json.loads(lecture_reviews._queue().content)
+            row = next(r for r in queue['lectures'] if r['id'] == self.delivery.pk)
+            self.assertTrue(row['speakersUnavailable'])
+            self.assertNotIn('speakers', row)
+            self.assertEqual(queue['teachers'], [{'id': 17, 'name': 'Tutor'}])
+            result = lecture_reviews._confirm(dict(deliveryId=row['id'], revision=row['revision'], staffId=17),
+                                              SimpleNamespace(pk=8))
+            self.assertEqual(result.status_code, 200)
+
+    def test_visiting_presenter_auto_verifies_and_sends_once_without_creating_a_login(self):
+        presenter = self.visiting_session()
+        self.assertEqual(lecture_attribution.resolve(self.delivery.pk, {}), 'verified')
+        self.assertEqual(lecture_attribution.resolve(self.delivery.pk, {}), 'skipped')
+        self.assertFalse(LoginAccount.objects.filter(email=presenter['emailAddress']).exists())
+        self.assertEqual(self.send()['sent'], 1)
+        self.send()
+        self.send_mail.assert_called_once()
+        self.assertIn('Teacher Two', self.send_mail.call_args.kwargs['subject'])
+        self.assertEqual(self.sql('SELECT count(*) FROM "Feedback".lecture_visitors WHERE group_id=%s',
+                                  self.delivery.group_id), (1,))
+
+    def test_visiting_lecturer_group_label_survives_rename_but_not_rebinding_or_cancellation(self):
+        presenter = self.visiting_session()
+        self.assertEqual(lecture_attribution.resolve(self.delivery.pk, {}), 'verified')
+        presenter['identity']['displayName'] = 'New Name'
+        self.sql('UPDATE curriculum.live_session_attendance SET raw_data=%s WHERE occurrence_id=%s',
+                 json.dumps(presenter), self.key)
+        self.sql("""UPDATE curriculum.live_session_artifacts SET metadata=replace(metadata::text,
+                 'Teacher Two','New Name')::jsonb WHERE occurrence_id=%s""", self.key)
+
+        def another(group, expected):
+            key = str(uuid4())
+            self.sql("""INSERT INTO curriculum.live_session_occurrences
+                SELECT %s,10,status,scheduled_start,actual_end,attendance_report_id
+                FROM curriculum.live_session_occurrences WHERE id=%s""", key, self.key)
+            self.sql("""INSERT INTO curriculum.live_session_attendance SELECT %s,%s,raw_data
+                FROM curriculum.live_session_attendance WHERE occurrence_id=%s""", str(uuid4()), key, self.key)
+            self.sql("""INSERT INTO curriculum.live_session_artifacts
+                SELECT id,%s,artifact_type,created_datetime,end_datetime,content_correlation_id,call_id,metadata
+                FROM curriculum.live_session_artifacts WHERE occurrence_id=%s""", key, self.key)
+            delivery = FeedbackDelivery.objects.create(form=self.form, occurrence_key=key,
+                module_catalogue_id='shared', attendance_source=ATTENDANCE, attendance_reference='report',
+                group_id=group, available_at=timezone.now(), starts_at=self.delivery.starts_at)
+            self.addCleanup(FeedbackDelivery.objects.filter(pk=delivery.pk).update, status='cancelled')
+            lecture_attribution.enqueue(delivery, '')
+            self.assertEqual(lecture_attribution.resolve(delivery.pk, {}), 'verified' if expected else 'review')
+            delivery.refresh_from_db()
+            self.assertEqual(delivery.tutor_name, expected)
+
+        another(self.delivery.group_id, 'Teacher Two')
+        another(str(uuid4()), 'New Name')
+        with patch.dict(presenter, {'emailAddress': uuid4().hex + '@example.test'}):
+            self.sql('UPDATE curriculum.live_session_attendance SET raw_data=%s WHERE occurrence_id=%s',
+                     json.dumps(presenter), self.key)
+            another(self.delivery.group_id, '')
+        with patch.dict(presenter['identity'], {'tenantId': str(uuid4())}):
+            self.sql('UPDATE curriculum.live_session_attendance SET raw_data=%s WHERE occurrence_id=%s',
+                     json.dumps(presenter), self.key)
+            another(self.delivery.group_id, '')
+        self.sql('UPDATE curriculum.live_session_attendance SET raw_data=%s WHERE occurrence_id=%s',
+                 json.dumps(presenter), self.key)
+        FeedbackDelivery.objects.filter(pk=self.delivery.pk).update(status='cancelled')
+        another(self.delivery.group_id, '')
+
+    def test_visiting_presenter_rejects_learners_aliases_and_non_teaching_staff(self):
+        presenter = self.visiting_session()
+        for source in ['learner', 'alias', 'staff', 'rule', 'linked']:
+            with self.subTest(source=source):
+                address = uuid4().hex + '@example.test'
+                if source == 'learner':
+                    address = LoginAccount.objects.get(subject_type='learner', subject_id=int(self.recipient.learner_id)).email
+                elif source == 'alias':
+                    self.sql('INSERT INTO curriculum.live_session_attendance_aliases VALUES(%s)', address)
+                elif source == 'staff':
+                    self.sql('INSERT INTO enrolment."Staff_users" ("Email") VALUES(%s)', address)
+                elif source == 'rule':
+                    self.sql("""INSERT INTO curriculum.live_session_attendance_identity_rules
+                        VALUES(true,'email',%s,'shared')""", address)
+                else:
+                    self.sql('INSERT INTO curriculum.live_session_attendance_identity_links VALUES(%s,%s)',
+                             self.key, 'speaker')
+                presenter['emailAddress'] = address
+                self.sql('UPDATE curriculum.live_session_attendance SET raw_data=%s WHERE occurrence_id=%s',
+                         json.dumps(presenter), self.key)
+                self.sql('UPDATE "Feedback".lecture_attribution SET next_check_at=now() WHERE delivery_id=%s',
+                         self.delivery.pk)
+                self.assertEqual(lecture_attribution.resolve(self.delivery.pk, {}), 'review')
+        self.send()
+        self.send_mail.assert_not_called()
+        self.assertEqual(self.sql('SELECT count(*) FROM "Feedback".lecture_visitors WHERE group_id=%s',
+                                  self.delivery.group_id), (0,))
+
+    def test_visiting_path_preserves_staff_mismatch_review_and_existing_decisions(self):
+        presenter = self.visiting_session()
+        staff = {presenter['emailAddress']: {22: 'Staff Member'}}
+        with patch.object(lecture_attribution, 'visiting_speakers', side_effect=AssertionError):
+            self.assertEqual(lecture_attribution.resolve(self.delivery.pk, staff), 'review')
+            self.assertEqual(self.sql('SELECT reason FROM "Feedback".lecture_attribution WHERE delivery_id=%s',
+                                      self.delivery.pk), ('staff_name_mismatch',))
+            self.sql("""UPDATE "Feedback".lecture_attribution SET state='confirmed', reviewed_by=6,
+                resolved_name='Staff Member', next_check_at=now() WHERE delivery_id=%s""", self.delivery.pk)
+            self.assertEqual(lecture_attribution.resolve(self.delivery.pk, {}), 'skipped')
+
+    def test_visiting_path_stays_off_before_migration_and_for_missing_group(self):
+        self.visiting_session()
+        self.sql('ALTER TABLE "Feedback".lecture_visitors RENAME TO lecture_visitors_pending')
+        try:
+            self.assertEqual(lecture_attribution.resolve(self.delivery.pk, {}), 'review')
+        finally:
+            self.sql('ALTER TABLE "Feedback".lecture_visitors_pending RENAME TO lecture_visitors')
+        FeedbackDelivery.objects.filter(pk=self.delivery.pk).update(group_id='')
+        self.sql('UPDATE "Feedback".lecture_attribution SET next_check_at=now() WHERE delivery_id=%s',
+                 self.delivery.pk)
+        self.assertEqual(lecture_attribution.resolve(self.delivery.pk, {}), 'review')
+        self.send()
+        self.send_mail.assert_not_called()
+
+    def test_visiting_attendee_or_organizer_is_not_an_external_presenter(self):
+        presenter = self.visiting_session()
+        for role in ['Attendee', 'Organizer', 'CoOrganizer']:
+            presenter['role'] = role
+            self.sql('UPDATE curriculum.live_session_attendance SET raw_data=%s WHERE occurrence_id=%s',
+                     json.dumps(presenter), self.key)
+            self.sql('UPDATE "Feedback".lecture_attribution SET next_check_at=now() WHERE delivery_id=%s',
+                     self.delivery.pk)
+            self.assertEqual(lecture_attribution.resolve(self.delivery.pk, {}), 'review')
+        self.send()
+        self.send_mail.assert_not_called()
 
     def test_delivery_link_and_teacher_for_both_types_without_duplicates_or_other_forms(self):
         self.add_learner('commercial')

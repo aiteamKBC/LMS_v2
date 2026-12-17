@@ -43,3 +43,43 @@ assignment report shows acceptance by Microsoft as **Sent**. A definite
 rejection can be retried with backoff. Investigate **Uncertain** against the
 Quality mailbox before any manual follow-up. A timeout is never retried
 automatically. The same notice key protects manual and automated deliveries.
+
+## Visiting lecturers
+
+Apply engagement migration `0026_lecture_visitors` after its dependencies on
+the verified LMS database. It creates an empty table. It does not requeue past
+lectures or send notices. Until it is applied, the staff-only flow continues.
+
+For an open group lecture where the staff check finds no clear teacher, the
+worker can identify a signed-in Teams **Presenter** from the final report.
+The presenter must have a unique identity, a valid email, a tenant and user
+ID, and no conflicting staff, login or learner match. The existing speaker
+score and margin still apply. Each recording must support the same teacher
+with a sustained turn, at least 45 seconds of speech while present and more
+than half of all timed speech, including unattributed speech in the total.
+Conflicting identities and competing teachers stay in the review queue.
+
+The first verified lecture supplies the feedback name for that group. Group-
+specific hashes bind the Microsoft identity and email to that decision.
+The worker rechecks the evidence on each lecture, even if the display name
+changes. A changed email on the same identity, a different identity using
+the same email, a disabled binding or a cancelled source requires review.
+This process creates no account, grants no permissions and leaves the
+attendance register, video processing and mail eligibility rules unchanged.
+
+## Reviewing speakers
+
+Under **Quality → Feedbacks → Review lecturers**, check the recording and open
+the lecturer list for that session. **Visiting lecturers from this lecture**
+contains signed-in presenters with verified attendance and sustained speech.
+The selected name is the feedback label. If the presenter changed their Teams
+name, the current display name is also shown. Confirmation remembers the
+feedback label for the group and can release eligible email notices.
+
+When multiple active teaching records share a trusted mailbox, the worker
+can use a single label only if all names agree with the signed-in speaker
+and the teaching evidence passes. An existing review can offer that label as
+**Verified staff name**. No account is selected or merged. Differing names
+still require staff review. The original **Staff directory** remains available.
+The server checks each speaker choice again when saving. Reload the list if
+the lecture or identity has changed.
