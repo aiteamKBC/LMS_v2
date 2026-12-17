@@ -1,9 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { coachFetch } from '@/lib/coachFetch';
 import { CurriculumVideoUpload } from './CurriculumVideoUpload';
-import { PendingVideoFilesContext, usePendingVideoFiles } from './pendingVideoFiles';
+import { FreeCourseVideoSavesContext, PendingVideoFilesContext, usePendingVideoFiles } from './pendingVideoFiles';
 import { parseVideoUrl, VideoPlayer } from '@/components/feature/VideoPlayer';
 
 vi.mock('@/lib/coachFetch', () => ({ coachFetch: vi.fn() }));
@@ -12,6 +12,79 @@ const bunny = 'https://iframe.mediadelivery.net/embed/798153/c1c2c3c4-1234-5678-
 const ready = { id: 'asset', status: 'ready', error: '', bunnyUrl: bunny, sourceAtStart: source };
 const reply = (data: object, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 beforeEach(() => vi.mocked(coachFetch).mockReset());
+afterEach(() => vi.useRealTimers());
+
+it.each((['module', 'template', 'free_course'] as const).flatMap(targetKind =>
+  ['queued', 'processing', 'ready', 'failed'].map(status => ({ targetKind, status })),
+))('refreshes a $status $targetKind video only on an explicit request', async ({ targetKind, status }) => {
+  vi.useFakeTimers();
+  vi.mocked(coachFetch).mockImplementation(async () => reply({ enabled: true, saved: true,
+    import: { ...ready, status: vi.mocked(coachFetch).mock.calls.length === 1 ? status : 'ready' } }));
+  const onUploaded = vi.fn();
+  render(<CurriculumVideoUpload targetKind={targetKind} targetId="COURSE-1" componentId="C1" title="Lesson" source={source} deferUpload onUploaded={onUploaded} />);
+  await act(async () => {});
+  expect(coachFetch).toHaveBeenCalledTimes(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+  expect(coachFetch).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh video status' }));
+  await act(async () => {});
+  expect(coachFetch).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('Stored on Bunny')).toBeVisible();
+  expect(onUploaded).not.toHaveBeenCalled();
+});
+
+it.each(['module', 'template', 'free_course'] as const)('can explicitly retry a failed %s status read without uploading', async targetKind => {
+  vi.mocked(coachFetch).mockResolvedValueOnce(reply({ enabled: false, error: 'Video storage is unavailable.' }, 503))
+    .mockResolvedValueOnce(reply({ enabled: true, saved: true, import: ready }));
+  render(<CurriculumVideoUpload targetKind={targetKind} targetId="COURSE-1" componentId="C1" title="Lesson" source={source} deferUpload />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Video storage is unavailable.');
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh video status' }));
+  expect(await screen.findByText('Stored on Bunny')).toBeVisible();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Upload MP4 to LMS and Bunny')).toBeEnabled();
+  expect(vi.mocked(coachFetch).mock.calls.every(([, options]) => !options?.method || options.method === 'GET')).toBe(true);
+});
+
+it.each(['module', 'template', 'free_course'] as const)('scopes save-triggered status reads for %s without polling', async targetKind => {
+  vi.useFakeTimers();
+  vi.mocked(coachFetch).mockImplementation(async () => reply({ enabled: true, saved: true,
+    import: { ...ready, status: 'queued' } }));
+  const editor = (saves: Record<string, Record<string, number>>) => <FreeCourseVideoSavesContext.Provider value={saves}>
+    <CurriculumVideoUpload targetKind={targetKind} targetId="COURSE-1" componentId="C1" title="Lesson" source={source} deferUpload />
+  </FreeCourseVideoSavesContext.Provider>;
+  const { rerender } = render(editor({}));
+  await act(async () => {});
+  expect(coachFetch).toHaveBeenCalledTimes(1);
+  rerender(editor({ 'OTHER-COURSE': { C1: 1 }, 'COURSE-1': { 'OTHER-COMPONENT': 1 } }));
+  await act(async () => {});
+  expect(coachFetch).toHaveBeenCalledTimes(1);
+  rerender(editor({ 'COURSE-1': { C1: 1, 'OTHER-COMPONENT': 1 } }));
+  await act(async () => {});
+  const requests = targetKind === 'free_course' ? 2 : 1;
+  expect(coachFetch).toHaveBeenCalledTimes(requests);
+  rerender(editor({ 'OTHER-COURSE': { C1: 2 }, 'COURSE-1': { C1: 1, 'OTHER-COMPONENT': 2 } }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+  expect(coachFetch).toHaveBeenCalledTimes(requests);
+  expect(screen.getByText('Waiting to upload')).toBeVisible();
+  expect(vi.mocked(coachFetch).mock.calls.every(([, options]) => !options?.method)).toBe(true);
+});
+
+it('ignores an older failed status response after a successful save refresh', async () => {
+  let finishOldRead!: (response: Response) => void;
+  vi.mocked(coachFetch).mockImplementationOnce(() => new Promise<Response>(resolve => { finishOldRead = resolve; }))
+    .mockResolvedValueOnce(reply({ enabled: true, saved: true, import: { ...ready, status: 'queued' } }));
+  const editor = (version: number) => <FreeCourseVideoSavesContext.Provider value={{ 'COURSE-1': { C1: version } }}>
+    <CurriculumVideoUpload targetKind="free_course" targetId="COURSE-1" componentId="C1" title="Lesson" source={source} deferUpload />
+  </FreeCourseVideoSavesContext.Provider>;
+  const { rerender } = render(editor(0));
+  await waitFor(() => expect(coachFetch).toHaveBeenCalledTimes(1));
+  rerender(editor(1));
+  expect(await screen.findByText('Waiting to upload')).toBeVisible();
+  await act(async () => { finishOldRead(reply({ import: { ...ready, status: 'failed', error: 'Old failure' } })); });
+  expect(screen.getByText('Waiting to upload')).toBeVisible();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(coachFetch).toHaveBeenCalledTimes(2);
+});
 
 it('reports a stored Bunny copy without changing the authoring source', async () => {
   vi.mocked(coachFetch).mockResolvedValue(reply({ enabled: true, import: ready }));
@@ -44,6 +117,24 @@ it('shows failed import details while keeping the previous video', async () => {
   render(<CurriculumVideoUpload targetId="M1" componentId="C1" title="Lesson" source={source} />);
   expect(await screen.findByRole('alert')).toHaveTextContent('Source needs permission.');
   expect(screen.getByText('Save this video again to retry the Bunny copy.')).toBeInTheDocument();
+});
+
+it.each([
+  'YouTube still requires verification. Ask an administrator to refresh the YouTube session or check server access.',
+  'YouTube requires verification. Ask an administrator to configure a YouTube session, or upload the MP4.',
+  'YouTube rejected the configured session. Ask an administrator to refresh the YouTube session before retrying, or upload the MP4.',
+  'This YouTube video requires sign-in. Ask an administrator to check the YouTube session and video access.',
+])('explains the required access change for %s without suggesting an unchanged retry', async error => {
+  vi.mocked(coachFetch).mockResolvedValue(reply({ enabled: true, saved: true,
+    import: { ...ready, status: 'failed', error, bunnyUrl: undefined } }));
+  const onUploaded = vi.fn();
+  render(<CurriculumVideoUpload targetKind="free_course" targetId="FREE1" componentId="C1" title="Lesson" source={source} onUploaded={onUploaded} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent(error);
+  expect(screen.getByText(/Saving the same link again does not refresh the YouTube session/)).toBeVisible();
+  expect(screen.queryByText('Save this video again to retry the Bunny copy.')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Upload MP4 to LMS and Bunny')).toBeEnabled();
+  expect(onUploaded).not.toHaveBeenCalled();
+  expect(coachFetch).toHaveBeenCalledTimes(1);
 });
 
 it('allows choosing an MP4 before the component is saved, without uploading yet', async () => {
@@ -105,7 +196,7 @@ it('does not replace a newer draft source when an older upload finishes', async 
   expect(onUploaded).not.toHaveBeenCalled();
 });
 
-it('never copies settings from status polling into an open draft', async () => {
+it('never copies settings from status reads into an open draft', async () => {
   vi.mocked(coachFetch).mockResolvedValue(reply({ enabled: true, import: ready, savedSettings }));
   const onUploaded = vi.fn();
   render(<CurriculumVideoUpload targetId="M1" componentId="C1" title="Lesson" source={source} onUploaded={onUploaded} />);

@@ -13,8 +13,8 @@ vi.mock('../video-watch/AssignmentSubmissionWizard', () => ({ AssignmentSubmissi
   </div> }));
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
-function mount() {
-  return render(<MemoryRouter initialEntries={['/learner/historical-assignment/commercial/125/aptem%3A92%3Aevidence%3A20128']}><Routes>
+function mount(search = '') {
+  return render(<MemoryRouter initialEntries={['/learner/historical-assignment/commercial/125/aptem%3A92%3Aevidence%3A20128' + search]}><Routes>
     <Route path="/learner/historical-assignment/:kind/:id/:activityId" element={<HistoricalAssignmentPage />} />
   </Routes></MemoryRouter>);
 }
@@ -56,4 +56,19 @@ it('does not open a blank editable form when the import does not exist', async (
   mount();
   expect(await screen.findByRole('alert')).toHaveTextContent('Historical assignment not found.');
   expect(screen.queryByTestId('historical-template')).toBeNull();
+});
+
+it('returns to the same learner, month and selected evidence when opened from monthly submission', async () => {
+  vi.mocked(loadLearningReflectionSubmission).mockResolvedValue({
+    submissionOrigin: 'imported_legacy', activityTitle: 'Original file', status: 'accepted',
+    legacyAssignment: { aptemLearnerId: 92, componentId: 14499, evidenceIds: [20128], documents: [
+      { evidenceId: 20128, part: 'file', name: 'Original.pdf' },
+      { evidenceId: 20128, part: 'report', name: 'Assessment report.pdf' },
+    ], feedbacks: [{ author: 'Original tutor', message: '<p>Original assessment feedback</p>' }] },
+  } as Awaited<ReturnType<typeof loadLearningReflectionSubmission>>);
+  mount('?from=monthly&month=2026-01');
+  expect(await screen.findByTestId('historical-template')).toHaveTextContent('Read only: Original file; 2 files');
+  expect(screen.getByText('Original assessment feedback')).toBeVisible();
+  expect(screen.getByRole('link', { name: '← Back to monthly submission' })).toHaveAttribute('href',
+    '/learner/monthly-submission/commercial/125?assignment=aptem%3A92%3Aevidence%3A20128&month=2026-01');
 });

@@ -627,4 +627,14 @@ def _owned_migrated_overlay(owner_email, definition, *, lock=False, lock_calenda
         return None
     if overlay.learner_profile_id != definition["instance"]["learnerId"] or overlay.source_review_id != int(source["id"]):
         return None
+    if getattr(overlay, 'followup', None):
+        from coach_api.review_followup import follows_booking
+        from coach_api.review_sources import booking_for_overlay, ReviewIdentityConflict
+        if not LearnerProfile.objects.filter(pk=overlay.learner_profile_id, coach_id=overlay.owner_coach_id).exists():
+            return None
+        try:
+            if not follows_booking(overlay, booking_for_overlay(overlay)):
+                return None
+        except ReviewIdentityConflict:
+            return None
     return overlay

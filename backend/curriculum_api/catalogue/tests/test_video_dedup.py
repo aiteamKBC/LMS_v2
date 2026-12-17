@@ -172,6 +172,31 @@ class VideoDedupTests(TestCase):
         self.assertEqual((result.status, result.error), ('failed', 'Source unavailable'))
         self.bunny.create.assert_not_called()
 
+    def test_save_retries_failed_shared_youtube_source_and_clears_old_error(self):
+        from curriculum_api.catalogue.infrastructure.authoring_video_dispatch import process_selected
+
+        first = self.asset('A')
+        self.download.side_effect = VideoImportError('YouTube requires verification.')
+        self.assertEqual(imports.process(first.pk).status, 'failed')
+        alias = self.asset('B', SHORT)
+        self.assertEqual(imports.process(alias.pk).status, 'failed')
+        self.bunny.create.assert_not_called()
+
+        self.download.side_effect = lambda _: nullcontext(io.BytesIO(MP4))
+        component = {'id': alias.component_id, 'title': alias.title,
+                     'settings_json': {'videoUrl': SHORT, 'lessonContent': 'Keep'}}
+        retried = imports.enqueue_saved_video('free_course', 'B', component, alias.scope)
+        self.assertEqual((retried.pk, retried.status, retried.error), (alias.pk, 'queued', ''))
+        self.assertEqual(process_selected((retried.pk,)), 1)
+        first.refresh_from_db()
+        alias.refresh_from_db()
+        self.assertEqual((first.status, first.error, alias.status, alias.error), ('ready', '', 'ready', ''))
+        self.assertEqual((first.video_id, alias.video_id), (VIDEO, VIDEO))
+        self.assertEqual((first.source_url, alias.source_url), (YOUTUBE, SHORT))
+        self.assertEqual(self.download.call_count, 3)
+        self.bunny.create.assert_called_once()
+        self.bunny.upload.assert_called_once()
+
     def test_unavailable_existing_remote_copy_fails_without_creating_another(self):
         imports.process(self.asset('A').pk)
         self.bunny.reset_mock()

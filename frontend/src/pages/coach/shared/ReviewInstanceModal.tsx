@@ -499,6 +499,7 @@ function ReviewInstanceContent({
     joinMeeting({ eventKey: definition.instance.id, calendarEventKey: definition.booking.eventKey,
       reviewSource: 'aptem', status: definition.localStatus || definition.instance.status,
       scheduledDate: definition.booking.scheduledDate, scheduledTime: definition.booking.scheduledTime,
+      followupOnly: definition.booking.followupOnly,
       meetingLink: definition.booking.meetingLink }, false);
   };
   const [openSectionId, setOpenSectionId] = useState('');
@@ -1468,9 +1469,12 @@ function ReviewInstanceContent({
             ) : null}
             {hasImportedBooking && definition.booking?.booked ? (
               <section aria-label="Migrated review meeting" className="rounded-xl border border-primary-200 bg-primary-50 p-4 text-sm">
-                <p className="font-semibold text-primary-900">Meeting booked in LMS</p>
+                <p className="font-semibold text-primary-900">{definition.booking.followupOnly ? 'Review follow-up' : 'Meeting booked in LMS'}</p>
                 <p className="mt-1 text-primary-800">{definition.booking.scheduledDate} at {definition.booking.scheduledTime} · {definition.booking.durationMinutes} minutes</p>
-                {definition.booking.meetingLink ? <a href={definition.booking.meetingLink} onClick={joinImportedBooking} onAuxClick={e => { if (e.button === 1) joinImportedBooking(); }} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block font-semibold text-primary-700 underline">Join Teams</a> : null}
+                {definition.booking.followupOnly ? <>
+                  <p className="mt-2 text-primary-800">You can complete and sign this review. The original meeting and its organiser are preserved.</p>
+                  {definition.localStatus === 'scheduled' && !formReadOnly ? <button type="button" onClick={joinImportedBooking} disabled={busy} className="mt-2 font-semibold text-primary-700 underline disabled:opacity-60">Start follow-up</button> : null}
+                </> : definition.booking.meetingLink ? <a href={definition.booking.meetingLink} onClick={joinImportedBooking} onAuxClick={e => { if (e.button === 1) joinImportedBooking(); }} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block font-semibold text-primary-700 underline">Join Teams</a> : null}
               </section>
             ) : null}
             {definition.source === 'aptem' && definition.canCancelMeeting ? (
@@ -1482,7 +1486,7 @@ function ReviewInstanceContent({
               </section>
             ) : null}
             {meetingCancelNotice && <p role="status" className="text-sm text-green-700">{meetingCancelNotice}</p>}
-            {definition.migratedForm && !personalSupportForm && definition.booking?.eventKey && definition.booking.syncState === 'synced' ? (
+            {definition.migratedForm && !personalSupportForm && !definition.booking?.followupOnly && definition.booking?.eventKey && definition.booking.syncState === 'synced' ? (
               <MigratedMeetingIntelligence
                 key={`${definition.instance.id}:${migratedIntelligenceRevision}`}
                 instanceId={definition.instance.id}

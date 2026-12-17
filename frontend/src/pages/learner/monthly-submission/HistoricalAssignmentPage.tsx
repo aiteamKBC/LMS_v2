@@ -1,6 +1,6 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import DOMPurify from 'dompurify';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { roleNavMap } from '@/mocks/navigation';
@@ -40,6 +40,13 @@ export function HistoricalFilePreview({ file, url }: { file: EvidenceRecord; url
 
 export default function HistoricalAssignmentPage() {
   const { kind, id, activityId } = useParams();
+  const [search] = useSearchParams();
+  const fromMonthly = search.get('from') === 'monthly';
+  const returnQuery = new URLSearchParams({ assignment: activityId || '' });
+  const returnMonth = search.get('month');
+  if (returnMonth === '' || /^\d{4}-(0[1-9]|1[0-2])$/.test(returnMonth || '')) returnQuery.set('month', returnMonth!);
+  const backHref = fromMonthly ? `/learner/monthly-submission/${kind}/${id}?${returnQuery}`
+    : `/learner/my-learning/${kind}/${id}?tab=assignments`;
   const [submission, setSubmission] = useState<StoredLearningReflectionSubmission | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -88,7 +95,7 @@ export default function HistoricalAssignmentPage() {
   return <WorkspaceShell role="learner" roleLabel={nav.label} navItems={nav.items} workspaceLabel={nav.workspaceLabel}
     pageTitle="Historical assignment" pageSubtitle={submission?.activityTitle || ''} userName={submission?.learnerName || 'Learner'} userRole="Learner">
     <main className="mx-auto max-w-6xl space-y-5 p-5 sm:p-8">
-      <Link className="text-sm font-semibold text-purple-800" to={`/learner/my-learning/${kind}/${id}?tab=assignments`}>← Back to assignments</Link>
+      <Link className="text-sm font-semibold text-purple-800" to={backHref}>{fromMonthly ? '← Back to monthly submission' : '← Back to assignments'}</Link>
       {loading ? <p ><LoadingSkeleton label="Loading assignment…" variant="rows" /></p> : error ? <div role="alert">{error}<button className="ml-3 underline" onClick={() => window.location.reload()}>Retry</button></div> : submission && id && activityId && (kind === 'commercial' || kind === 'apprenticeship') && <>
         <div className="rounded-xl border border-purple-100 bg-purple-50 p-4 text-sm text-purple-900">
           <p>Original status: {submission.legacyAssignment?.sourceStatus || submission.status}. Completed: {submission.dateCompleted || 'Not recorded'}. Uploaded: {submission.submittedAt ? new Date(submission.submittedAt).toLocaleDateString('en-GB', { timeZone: 'Europe/London' }) : 'Not recorded'}.</p>

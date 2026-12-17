@@ -69,7 +69,7 @@ def read_export_placements(query, courses):
         [[int(course['source_course_ref']) for course in courses]])
 
 
-def catalogue_display_context(definitions, exports):
+def catalogue_display_context(definitions, exports, *, preserve_undated_sections=False):
     """Use typed source IDs inside the owned course, never title matching."""
     from .source_sections import section_metadata
     original_sections = section_metadata(definitions, exports)
@@ -142,6 +142,10 @@ def catalogue_display_context(definitions, exports):
                 schedule = activity
         if schedule['date_source'] == 'undated':
             schedule['date_needs_review'] = True
+        if preserve_undated_sections and item.get('source_section') and schedule['month'] == 'undated':
+            # My Learning groups authored sections, so an upload/execution date
+            # must not silently turn an explicitly undated section into March.
+            item['_preserve_undated_section'] = True
         item['_display_schedule'] = schedule
         days = set(uploaded.get((course, ref), ()))
         # These values came from the original LMS post, not source_activities'
@@ -184,6 +188,7 @@ def catalogue_display_context(definitions, exports):
     for item in enriched:
         days = item.pop('_original_upload_days')
         if (item['_display_schedule']['month'] == 'undated'
+                and not item.get('_preserve_undated_section')
                 and item['_display_schedule']['date_source'] not in {'introduction', 'extra_activity'}):
             if len(days) == 1:
                 item['_display_schedule'] = activity_schedule('', original_created_at=next(iter(days)))
@@ -216,6 +221,7 @@ def retain_learner_schedule(definition, record, *, completed):
 def display_schedule(definition):
     schedule = definition.get('_display_schedule')
     if (schedule and schedule.get('month') == 'undated'
+            and not definition.get('_preserve_undated_section')
             and schedule.get('date_source') not in {'introduction', 'extra_activity'}
             and definition.get('_learner_schedule')):
         return dict(definition['_learner_schedule']['placement'])

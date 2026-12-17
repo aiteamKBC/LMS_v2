@@ -25,10 +25,10 @@ it('identifies empty and oversized slide content before export', () => {
   expect(slideIssue({ title: 'Title', body: 'Body' })).toBe('');
 });
 
-it('fills empty saved sections and preserves edited slides, invalidating the reviewed export', () => {
+it.each(['Full-month reflection', 'Full-month activities & reflections'])('fills empty saved %s sections and preserves edited slides, invalidating the reviewed export', title => {
   const monthly = emptyMonthlyAssignment([], '2026-09');
   monthly.lmsReflection = 'My LMS reflection'; monthly.actionPlan = 'My future plan'; monthly.jobImpact = 'Improved planning';
-  monthly.slides = [{ title: 'Full-month reflection', body: '  ' }, { title: 'Impact and employer benefit', body: 'My edited slide' }, { title: 'Action plan and EPA', body: '' }, { title: 'Custom slide', body: '' }];
+  monthly.slides = [{ title, body: '  ' }, { title: 'Impact and employer benefit', body: 'My edited slide' }, { title: 'Action plan and EPA', body: '' }, { title: 'Custom slide', body: '' }];
   monthly.presentationReviewed = true; monthly.presentationToken = 'old-export';
   const updated = fillEmptyPresentationSlides(monthly, '', '');
   expect(updated.slides[0].body).toContain('My LMS reflection');

@@ -28,6 +28,8 @@ it('includes the requested steps in order and excludes full-month reflection', (
   for (const value of ['Understood example', 'Skills example', 'Research', 'KSB example', 'Career example', 'Action example', 'EPA example']) expect(html).toContain(value);
   expect(html).not.toContain('EXCLUDED_');
   expect(html).not.toContain('Full-month reflection');
+  expect(html).not.toContain('Full-month activities &amp; reflections');
+  expect(html).not.toContain('Full-month activities & reflections');
   expect(html).toContain('<table>');
   expect(html.indexOf('1. Assignment answer')).toBeLessThan(html.indexOf('3. KSBs'));
   expect(html.indexOf('5. Action plan')).toBeLessThan(html.indexOf('6. Coach assessment'));

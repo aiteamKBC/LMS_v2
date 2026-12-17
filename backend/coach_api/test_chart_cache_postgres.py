@@ -63,6 +63,29 @@ class ChartInputCacheTests(PostgreSQLContractCase):
         self.db.execute('UPDATE "Learner".learner_progress_entries SET value=\'new\' WHERE id=10')
         self.assertIsNone(self.cache().get(1));self.assertIsNotNone(self.cache().get(2))
 
+    def test_dashboard_reuses_directory_facts_and_sees_write_without_waiting(self):
+        from .services.dashboard.otjh import refresh_otjh_rows
+
+        self.db.execute('''INSERT INTO "Learner".learner_progress_entries(learner_id,value)
+            VALUES (1,'7'),(2,'9')''')
+        def read(ids):
+            return {100+ident: {'profile_id': ident, 'actual': float(value), 'planned': 100}
+                    for ident,value in self.db.execute('''SELECT learner_id,value
+                        FROM "Learner".learner_progress_entries WHERE learner_id=ANY(%s)''',
+                        [[ident-100 for ident in ids]]).fetchall()}
+        payload={'learners': [{'id': '1'}, {'id': '2'}]}
+        with patch.object(threading.Thread,'start',side_effect=AssertionError('Background work forbidden')), \
+             patch.object(chart_cache.timezone,'now',return_value=self.now), \
+             patch('coach_api.services.dashboard.otjh.otjh_summary_bulk',side_effect=read) as bulk:
+            chart_cache.otjh_totals(self.profiles, read_totals=bulk)
+            refresh_otjh_rows(payload,self.profiles,today=self.now.date(),use_cache=True)
+            self.assertEqual(bulk.call_count,1)
+            self.assertEqual([row['otjhCompleted'] for row in payload['learners']],[7,9])
+            self.db.execute('''UPDATE "Learner".learner_progress_entries SET value='11' WHERE learner_id=1''')
+            refresh_otjh_rows(payload,self.profiles,today=self.now.date(),use_cache=True)
+            self.assertEqual([call.args[0] for call in bulk.call_args_list],[[101,102],[101]])
+            self.assertEqual([row['otjhCompleted'] for row in payload['learners']],[11,9])
+
     def test_noop_write_keeps_cache_and_reassignment_invalidates_both_owners(self):
         self.db.execute('INSERT INTO "Learner".learner_progress_entries(id,learner_id,value) VALUES (10,1,\'old\')')
         self.seed()

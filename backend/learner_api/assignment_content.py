@@ -188,7 +188,7 @@ def _passages(text):
 
 def organise_content(row, extraction, feedbacks):
     titles = ['Assignment answer', 'Evidence & cross-referencing', 'KSBs & hours claimed',
-              'Full-month reflection', 'Impact & employer benefit', 'Action plan & EPA',
+              'Full-month activities & reflections', 'Impact & employer benefit', 'Action plan & EPA',
               'Quality checks', 'Coaching & presentation']
     cards = [{'title': title, 'sections': []} for title in titles]
 

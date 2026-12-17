@@ -389,7 +389,7 @@ export function MonthlyAssignmentSteps({ step, data, onChange, answers, onAnswer
       </section>
     </section>}
     {step === 3 && <><ExtraActivities kind={kind} learnerId={learnerId} month={data.month} />
-      <h3 className="text-lg font-semibold">Full-month reflection — {data.month}</h3>
+      <h3 className="text-lg font-semibold">Full-month activities &amp; reflections — {data.month}</h3>
       <div className="overflow-x-auto rounded-xl border border-slate-200">
         <table className="w-full text-left text-xs">
           <thead className="bg-blue-50"><tr><th className="p-3">Activity</th><th className="p-3">Date</th><th className="p-3">Result</th><th className="p-3">KSBs</th><th className="p-3">Time / source</th><th className="p-3">Learning and impact</th></tr></thead>

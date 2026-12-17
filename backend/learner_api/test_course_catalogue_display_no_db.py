@@ -9,6 +9,29 @@ from unittest.mock import Mock
 
 
 class CourseDisplayTests(unittest.TestCase):
+    def test_my_learning_keeps_an_authored_undated_section_out_of_upload_month(self):
+        from learner_api.course_catalogue_display import display_schedule, retain_learner_schedule
+        definition = {**self.definitions[0], 'source_section_ref': '12',
+            'source_section_title': 'Unscheduled resources',
+            'source_payload': {'created_at': '2026-03-20T10:00:00Z'}}
+        before = copy.deepcopy(definition)
+        item = catalogue_display_context([definition], [], preserve_undated_sections=True)[0]
+        retain_learner_schedule(item, {'submitted_at': '2026-04-01T10:00:00Z'}, completed=True)
+        self.assertEqual(display_schedule(item)['month'], 'undated')
+        self.assertIsNone(display_schedule(item)['date'])
+        self.assertEqual(item['source_section']['id'], '12')
+        self.assertEqual(definition, before)
+        self.assertEqual(catalogue_display_context([definition], [])[0]['_display_schedule']['month'], '2026-03')
+
+    def test_my_learning_preserves_real_section_dates_and_unsectioned_upload_fallback(self):
+        definitions = [
+            {**self.definitions[0], 'source_section_ref': '12', 'source_section_title': 'Lecture 7/4/2026',
+                'source_payload': {'created_at': '2026-03-20T10:00:00Z'}},
+            {**self.definitions[2], 'source_payload': {'created_at': '2026-03-20T10:00:00Z'}},
+        ]
+        result = catalogue_display_context(definitions, [], preserve_undated_sections=True)
+        self.assertEqual([item['_display_schedule']['month'] for item in result], ['2026-04', '2026-03'])
+
     def test_stored_section_identity_survives_different_upload_dates_and_missing_export(self):
         for index, row in enumerate(self.definitions[:2]):
             row.update(source_section_ref='12', source_section_title='Week 04: Delivery',

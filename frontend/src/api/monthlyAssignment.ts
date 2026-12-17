@@ -35,7 +35,7 @@ export interface MonthlyAssignment {
   uploadedPresentation?: { id: string; name: string };
 }
 
-export const MONTHLY_STEPS = ['Assignment answer', 'Evidence & cross-referencing', 'KSBs & hours claimed', 'Full-month reflection', 'Impact & employer benefit', 'Action plan & EPA', 'Coaching & presentation', 'Quality checks'];
+export const MONTHLY_STEPS = ['Assignment answer', 'Evidence & cross-referencing', 'KSBs & hours claimed', 'Full-month activities & reflections', 'Impact & employer benefit', 'Action plan & EPA', 'Coaching & presentation', 'Quality checks'];
 
 export function emptyMonthlyAssignment(codes: string[], month: string): MonthlyAssignment {
   return {

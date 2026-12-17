@@ -153,7 +153,7 @@ export function AssignmentSubmissionForm({
   const [answers, setAnswers] = useState<AssignmentAnswers>(EMPTY_ANSWERS);
   // Set only when the new file may fill the answer: there was nothing to lose,
   // or the learner agreed to replace their answer and statements.
-  const [autoGenerate, setAutoGenerate] = useState<{ fileId: string; replace: boolean } | null>(null);
+  const [autoGenerate, setAutoGenerate] = useState<{ fileId?: string; text?: string; replace: boolean } | null>(null);
   // The Training Plan month seeds a new assignment; a saved draft always wins.
   const [defaultMonth] = useState(() => initialMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(initialMonth) ? initialMonth : londonDate().slice(0, 7));
   const [monthly, setMonthly] = useState<MonthlyAssignment>(() => emptyMonthlyAssignment(ksbMappings.map(m => m.code), defaultMonth));
@@ -224,10 +224,30 @@ export function AssignmentSubmissionForm({
     }
   };
   useEffect(() => {
-    if (!autoGenerate || monthly.answerFile?.id !== autoGenerate.fileId || !learningGeneration.canGenerate) return;
+    if (!autoGenerate) return;
+    if (autoGenerate.text !== undefined && answers.assignmentAnswer !== autoGenerate.text) {
+      setAutoGenerate(null);
+      return;
+    }
+    if (autoGenerate.fileId && monthly.answerFile?.id !== autoGenerate.fileId) return;
+    if (!learningGeneration.canGenerate) return;
     setAutoGenerate(null);
     void learningGeneration.generate(true, autoGenerate.replace);
-  }, [autoGenerate, monthly.answerFile?.id, learningGeneration]);
+  }, [autoGenerate, answers.assignmentAnswer, monthly.answerFile?.id, learningGeneration]);
+  const importAnswerText = (text: string): boolean => {
+    if (readOnly || submittingRef.current) return false;
+    const hasWork = Boolean(answers.assignmentAnswer.trim() || answers.whatYouLearned.trim()
+      || monthly.understood.trim() || monthly.gainedSkills.trim());
+    if (hasWork && !window.confirm('Use this file for your answer?\n\n'
+      + 'OK: replace your current answer with the file’s text and draft new learning statements.\n'
+      + 'Cancel: keep your current answer and learning statements.')) return false;
+    setAnswer('assignmentAnswer', text);
+    // The document supplied text only. Never attach a fake storage ID or leave
+    // an older answer file associated with a newly imported answer.
+    changeMonthly(current => ({ ...current, answerFile: undefined }));
+    setAutoGenerate(text.trim().split(/\s+/).length >= 120 ? { text, replace: hasWork } : null);
+    return true;
+  };
   const selectAnswerFile = (file?: MonthlyAssignment['answerFile']) => {
     changeMonthly(current => ({ ...current, answerFile: file }));
     if (!file) { setAutoGenerate(null); return; }
@@ -627,12 +647,12 @@ export function AssignmentSubmissionForm({
           {historicalContent ? <HistoricalAssignmentCards content={orderedHistoricalContent!} step={step} files={evidenceFiles} onPreviewFile={file => { setPreviewOpen(true); void openEvidence(file); }} /> : step === 0 && (
             <div className="space-y-5">
               {!onShowInstructions && questionAttachments.map(file => <AssignmentAttachment key={file.url} url={file.url} fileName={file.fileName} title={file.label || title} defaultExpanded pdfTools />)}
-              {!personalStudy && <AssignmentAnswerUpload kind={kind} learnerId={learnerId} componentId={componentId} details={evidenceDetails}
+              {!personalStudy && <AssignmentAnswerUpload kind={kind} learnerId={learnerId} componentId={componentId}
                 selected={monthly.answerFile} disabled={readOnly || submittingRef.current}
                 onSelected={selectAnswerFile}
-                onEvidenceChanged={onEvidenceChanged} />}
+                onTextRead={importAnswerText} />}
               <MonthlyAnswerField qualityTarget="answer" title={title} label="Your answer (at least 120 words; one point per line)" value={answers.assignmentAnswer} onChange={value => setAnswer('assignmentAnswer', value)} disabled={readOnly || submittingRef.current} rows={10} minimumWords={120} onePointPerLine generation={{ enabled: learningGeneration.canGenerate, busy: learningGeneration.generating, onGenerate: regenerateLearningStatements }} />
-              <p className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm leading-6 text-blue-900">{personalStudy ? 'Write at least 120 words, then click Generate learning statements to draft the three fields below. Review and edit the generated text before submitting.' : 'After upload, readable file text appears in your answer and learning statements are drafted automatically when the file has at least 120 readable words. You can continue to Evidence while they generate. Review and edit every statement before final submission.'}</p>
+              <p className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm leading-6 text-blue-900">{personalStudy ? 'Write at least 120 words, then click Generate learning statements to draft the three fields below. Review and edit the generated text before submitting.' : 'Text read from your file appears in your answer. Learning statements are drafted automatically when it has at least 120 readable words. You can continue to Evidence while they generate. Review and edit every statement before final submission.'}</p>
             </div>
           )}
 

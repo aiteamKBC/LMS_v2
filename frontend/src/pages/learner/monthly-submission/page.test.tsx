@@ -5,6 +5,7 @@ import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import type { LearnerComponentEntry, LearnerDetail } from '@/api/learnerDetail';
 import type { ExtraActivity } from '@/api/extraActivities';
 import type { SubmissionAttempt } from '@/api/assignmentAttempts';
+import type { HistoricalAssignment } from './useHistoricalAssignments';
 import type { CoverMetadata } from '../my-learning/SubjectWorkspace';
 import { clearAllCachedResources } from '@/api/cachedRequest';
 import { useMonthlySubmission } from './useMonthlySubmission';
@@ -36,7 +37,7 @@ const metadata = { covers: {}, activity_dates: {
 const contract = { months: { '2026-09': { label: 'Month 4 — Martech', topics: ['Data, Insight and Analytics'], planned: 42, source: 'contract' },
   '2026-10': { label: '', topics: ['Marketing strategy'], planned: 30, source: 'contract' } }, contractStatus: 'ready' };
 
-function mockRequests(options: { failed?: 'dates' | 'statuses' | 'contract' | 'history' | 'extras'; statuses?: Record<string, string>; counts?: Record<string, number>; attempts?: Record<string, SubmissionAttempt[]>; extras?: ExtraActivity[]; dates?: CoverMetadata; contract?: unknown } = {}) {
+function mockRequests(options: { failed?: 'dates' | 'statuses' | 'contract' | 'history' | 'extras' | 'previous'; previous?: HistoricalAssignment[]; statuses?: Record<string, string>; counts?: Record<string, number>; attempts?: Record<string, SubmissionAttempt[]>; extras?: ExtraActivity[]; dates?: CoverMetadata; contract?: unknown } = {}) {
   const fetcher = vi.fn(async (url: string) => {
     const detail = url.match(/\/monthly-submission\/[^/]+\/[^/]+\/assignments\/([^/]+)\//);
     if (detail) {
@@ -51,6 +52,9 @@ function mockRequests(options: { failed?: 'dates' | 'statuses' | 'contract' | 'h
         : { error: "Activity not found in this learner's plan." } };
     }
     if (url.includes('/reflection/extra-activities/')) return { ok: options.failed !== 'extras', json: async () => ({ activities: options.extras || [] }) };
+    if (url.includes('/reflection/submissions/') && new URL(url, 'http://localhost').searchParams.get('view') === 'assignments') {
+      return { ok: options.failed !== 'previous', json: async () => ({ assignments: options.previous || [] }) };
+    }
     const activityId = new URL(url, 'http://localhost').searchParams.get('activityId');
     if (url.includes('/reflection/submissions/') && activityId) return { ok: options.failed !== 'history', json: async () => ({ submission: { submissionAttempts: options.attempts?.[activityId] || [] } }) };
     // The learner page reads its scoped dates endpoint; subject-covers stays for other screens.
@@ -92,6 +96,82 @@ const uploadedExtra: ExtraActivity = { activityId: 'extra:pending', title: 'Inde
   status: 'submitted_for_tutor_review', month: '2026-09', submittedAt: '2026-10-23T13:00:00Z',
   answer: 'Workshop evidence and learning', reflection: '', ksbs: ['K1'], hours: '1.25',
   coachFeedback: null, reviewedBy: null, reviewedAt: null };
+
+const historical = (evidenceId: number, month: string | null, extra: Partial<HistoricalAssignment> = {}): HistoricalAssignment => ({
+  id: `aptem:92:evidence:${evidenceId}`, activityId: `aptem:92:evidence:${evidenceId}`,
+  title: `Original assignment ${evidenceId}.pdf`, moduleTitle: 'Original programme module', status: 'accepted',
+  month, dateCompleted: month ? `${month}-15` : null, submittedAt: month ? `${month}-16T12:00:00Z` : null,
+  submissionOrigin: 'imported_legacy', ...extra,
+});
+
+it.each(['commercial', 'apprenticeship'] as const)('includes all historical months and opens the source files and feedback for %s learners', async kind => {
+  vi.mocked(useResolvedLearner).mockReturnValue({ kind, id: '125' });
+  const previous = Array.from({ length: 7 }, (_, index) => historical(index + 1, `2026-0${index + 1}`));
+  const fetcher = mockRequests({ previous: [...previous, previous[0]] });
+  mount('?month=2026-01');
+  const card = await screen.findByRole('button', { name: /Original assignment 1.pdf/ });
+  expect(card).toHaveAttribute('aria-pressed', 'true');
+  const selector = screen.getByRole('combobox', { name: 'Choose month' });
+  for (let month = 1; month <= 7; month++) expect(within(selector).getAllByRole('option').some(option =>
+    (option as HTMLOptionElement).value === `2026-0${month}`)).toBe(true);
+  expect(screen.getByText('1 previous Aptem submission')).toBeVisible();
+  expect(screen.getAllByRole('button', { name: /Original assignment 1.pdf/ })).toHaveLength(1);
+  const details = within(screen.getByRole('region', { name: 'Previous assignment details' }));
+  expect(details.getByText('Accepted')).toBeVisible();
+  const open = details.getByRole('link', { name: 'View submission and feedback' });
+  expect(open).toHaveAttribute('href', `/learner/historical-assignment/${kind}/125/aptem%3A92%3Aevidence%3A1?from=monthly&month=2026-01`);
+  expect(details.queryByText(/Start assignment|Revise assignment|OTJ hours/)).toBeNull();
+  expect(fetcher.mock.calls.some(([url]) => url.includes(`learnerKind=${kind}&learnerId=125&view=assignments`))).toBe(true);
+  expect(fetcher.mock.calls.some(([url]) => /\/assignments\/aptem/.test(url))).toBe(false);
+  fireEvent.change(selector, { target: { value: '2026-07' } });
+  expect(await screen.findByRole('button', { name: /Original assignment 7.pdf/ })).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Original assignment 1.pdf/ })).toBeNull();
+});
+
+it('keeps native, historical and extra selections distinct in the same month and preserves original review states', async () => {
+  mockRequests({ previous: [historical(1, '2026-09', { status: 'referred' }),
+    historical(2, '2026-09', { status: 'pendingassessment' }), historical(3, '2026-09', { status: 'tutorfeedbackreceived' }),
+    historical(4, '2026-09', { activityId: 'A1', submissionOrigin: 'native' })],
+    extras: [{ ...uploadedExtra, status: 'accepted' }] });
+  mount();
+  const previous = await screen.findByRole('button', { name: /Original assignment 1.pdf/ });
+  expect(previous).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.queryByRole('button', { name: /Original assignment 4.pdf/ })).toBeNull();
+  expect(screen.getByRole('button', { name: /Original assignment 2.pdf/ })).toHaveTextContent('Awaiting assessment');
+  expect(screen.getByRole('button', { name: /Original assignment 3.pdf/ })).toHaveTextContent('Feedback received');
+  fireEvent.click(previous);
+  expect(screen.getByRole('region', { name: 'Previous assignment details' })).toHaveTextContent('Changes requested');
+  expect(screen.queryByText('Explain how data informs your marketing decisions.')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /Extra Activity · Independent workshop/ }));
+  expect(screen.getByRole('region', { name: 'Extra activity details' })).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'Previous assignment details' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Overdue' }));
+  expect(screen.queryByRole('button', { name: /Original assignment/ })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'This month' }));
+  expect(screen.getByRole('button', { name: /Original assignment 1.pdf/ })).toBeVisible();
+});
+
+it('shows previous submissions without a current assignment plan, including undated evidence', async () => {
+  vi.mocked(useMonthlySubmission).mockReturnValue({ real: null, loading: false, loadError: 'Current assignments unavailable', includesDetails: false, refresh: vi.fn() });
+  mockRequests({ previous: [historical(1, null), historical(2, null, { dateCompleted: '2026-02-14' })] });
+  mount('?month=');
+  expect(await screen.findByRole('button', { name: /Original assignment 1.pdf/ })).toBeVisible();
+  expect(screen.queryByText('No assignments yet')).toBeNull();
+  expect(screen.getByRole('alert')).toHaveTextContent('Current assignments unavailable');
+  fireEvent.change(screen.getByRole('combobox', { name: 'Choose month' }), { target: { value: '2026-02' } });
+  expect(screen.getByRole('button', { name: /Original assignment 2.pdf/ })).toBeVisible();
+});
+
+it('reports a failed history read and lets the learner retry without losing their native work', async () => {
+  mockRequests({ failed: 'previous' });
+  mount();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not load previous assignments.');
+  expect(await screen.findByText('Explain how data informs your marketing decisions.')).toBeVisible();
+  mockRequests({ previous: [historical(1, '2026-01')] });
+  fireEvent.click(screen.getByRole('button', { name: 'Retry previous assignments' }));
+  expect(await screen.findByRole('option', { name: 'January 2026' })).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
 
 it.each(['commercial', 'apprenticeship'] as const)('lists uploaded extra activities and their actual review states for %s learners', async kind => {
   vi.mocked(useResolvedLearner).mockReturnValue({ kind, id: '125' });

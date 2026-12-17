@@ -1,12 +1,12 @@
 {
   "success": true,
-  "count": 13,
+  "count": 11,
   "coaches": [
     {
       "id": 20,
       "name": "Adey",
       "slug": "adey-2",
-      "booking_page_url": "https://kentbusinesscollege.com/coach-adey/",
+      "booking_page_url": "https://lms.kentbusinesscollege.org/coach-booking/adey-2",
       "links": {
         "first_session": null,
         "support_session": "https://outlook.office.com/book/StudentSupport1@kentbusinesscollege.com/s/YEVcJPhRGUmXklGtQUvBxQ2",
@@ -19,7 +19,7 @@
       "id": 21,
       "name": "Afaan",
       "slug": "afaan",
-      "booking_page_url": "https://kentbusinesscollege.com/coach-afaan/",
+      "booking_page_url": "https://lms.kentbusinesscollege.org/coach-booking/afaan",
       "links": {
         "first_session": null,
         "support_session": "https://outlook.office.com/book/StudentSupport1@kentbusinesscollege.com/s/am3yIdDiWkyhswT5bmUmmQ2",
@@ -32,7 +32,7 @@
       "id": 22,
       "name": "Aryan",
       "slug": "aryan",
-      "booking_page_url": "https://kentbusinesscollege.com/coach-aryan/",
+      "booking_page_url": "https://lms.kentbusinesscollege.org/coach-booking/aryan",
       "links": {
         "first_session": null,
         "support_session": "https://outlook.office.com/book/StudentSupport1@kentbusinesscollege.com/s/Mlg2XabMGEeBIOTvnoyjTQ2",
@@ -42,23 +42,10 @@
       "email": "aryan.harikumar@kentbusinesscollege.com"
     },
     {
-      "id": 17,
-      "name": "Elaf",
-      "slug": "elaf",
-      "booking_page_url": "https://kentbusinesscollege.com/coach-elaf/",
-      "links": {
-        "first_session": null,
-        "support_session": null,
-        "coaching_session": "https://outlook.office.com/book/StudentSupport1@kentbusinesscollege.com/s/QgHVxkQOtUudFLs3VMHF3g2",
-        "progress_review": null
-      },
-      "email": "elaf.mansour@kentbusinesscollege.com"
-    },
-    {
       "id": 23,
       "name": "Femi",
       "slug": "femi",
-      "booking_page_url": "https://kentbusinesscollege.com/coach-femi/",
+      "booking_page_url": "https://lms.kentbusinesscollege.org/coach-booking/femi",
       "links": {
         "first_session": null,
         "support_session": "https://outlook.office.com/book/StudentSupport1@kentbusinesscollege.com/s/5IzsGB6Cn0CiBZoHSMwg-g2",
@@ -71,7 +58,7 @@
       "id": 24,
       "name": "Med",
       "slug": "med",
-      "booking_page_url": "https://kentbusinesscollege.com/coach-med/",
+      "booking_page_url": "https://lms.kentbusinesscollege.org/coach-booking/med",
       "links": {
         "first_session": null,
         "support_session": "https://outlook.office.com/book/StudentSupport1@kentbusinesscollege.com/s/3xT6G1X7mUeeCWp7yJmQwA2",
@@ -84,7 +71,7 @@
       "id": 25,
       "name": "Nathan",
       "slug": "nathan",
-      "booking_page_url": "https://kentbusinesscollege.com/coach-nathan/",
+      "booking_page_url": "https://lms.kentbusinesscollege.org/coach-booking/nathan",
       "links": {
         "first_session": null,
         "support_session": "https://outlook.office.com/book/StudentSupport1@kentbusinesscollege.com/s/WJu2iWdZMku9gFEiGcVZCg2",
@@ -94,23 +81,10 @@
       "email": "nathan.shields@kentbusinesscollege.com"
     },
     {
-      "id": 19,
-      "name": "Olivia Evans",
-      "slug": "olivia-evans",
-      "booking_page_url": "https://kentbusinesscollege.com/coach-olivia-evans/",
-      "links": {
-        "first_session": null,
-        "support_session": "https://outlook.office.com/book/StudentSupport1@kentbusinesscollege.com/s/I26h14gLCESW1sxisFM7NA2?ismsaljsauthenabled=true",
-        "coaching_session": "https://outlook.office.com/book/StudentSupport1@kentbusinesscollege.com/s/sVb8a69Fy0WmmOBY0UDUcA2?ismsaljsauthenabled=true",
-        "progress_review": "https://outlook.office.com/book/StudentSupport1@kentbusinesscollege.com/s/dFNqOwBdgEaEnzYyrKQ3Sw2?ismsaljsauthenabled=true"
-      },
-      "email": "olivia.evans@kentbusinesscollege.com"
-    },
-    {
       "id": 26,
       "name": "Omar Badr",
       "slug": "omar-badr",
-      "booking_page_url": "https://kentbusinesscollege.com/coach-omar-badr/",
+      "booking_page_url": "https://lms.kentbusinesscollege.org/coach-booking/omar-badr",
       "links": {
         "first_session": null,
         "support_session": "https://outlook.office.com/book/StudentSupport1@kentbusinesscollege.com/s/C2y6G5Uut0yqA4C44_p1bw2",
@@ -123,7 +97,7 @@
       "id": 27,
       "name": "Omar Elshafey",
       "slug": "omar-elshafey",
-      "booking_page_url": "https://kentbusinesscollege.com/coach-omar-elshafey/",
+      "booking_page_url": "https://lms.kentbusinesscollege.org/coach-booking/omar-elshafey",
       "links": {
         "first_session": "https://outlook.office.com/book/Firstlearningsession@kentbusinesscollege.com/s/YPusfShWCU6ojvRd7lGMNg2?ismsaljsauthenabled",
         "support_session": "https://outlook.office.com/book/StudentSupport1@kentbusinesscollege.com/s/3dm3EYtqeUaZkOT5d5uHnA2",
@@ -136,7 +110,7 @@
       "id": 28,
       "name": "Patryk",
       "slug": "patryk",
-      "booking_page_url": "https://kentbusinesscollege.com/coach-patryk/",
+      "booking_page_url": "https://lms.kentbusinesscollege.org/coach-booking/patryk",
       "links": {
         "first_session": null,
         "support_session": "https://outlook.office.com/book/StudentSupport1@kentbusinesscollege.com/s/kprnq89GFkm4DQSQEoQCow2",
@@ -149,7 +123,7 @@
       "id": 29,
       "name": "Radwa",
       "slug": "radwa",
-      "booking_page_url": "https://kentbusinesscollege.com/coach-radwa/",
+      "booking_page_url": "https://lms.kentbusinesscollege.org/coach-booking/radwa",
       "links": {
         "first_session": null,
         "support_session": "https://outlook.office.com/book/StudentSupport1@kentbusinesscollege.com/s/V6Ia2JJGWEKoFw7GLTCaUw2",
@@ -162,7 +136,7 @@
       "id": 30,
       "name": "Randa",
       "slug": "randa",
-      "booking_page_url": "https://kentbusinesscollege.com/coach-randa/",
+      "booking_page_url": "https://lms.kentbusinesscollege.org/coach-booking/randa",
       "links": {
         "first_session": null,
         "support_session": "https://outlook.office.com/book/StudentSupport1@kentbusinesscollege.com/s/1NzLeIdylE62u7WuWefZEw2?ismsaljsauthenabled",

@@ -116,7 +116,7 @@ class InputCache:
             logger.warning('Coach chart input cache could not be saved; source result retained.')
 
 
-def otjh_totals(profiles):
+def otjh_totals(profiles, *, read_totals=None):
     from learner_api.canonical_learning import otjh_summary_bulk
     cache=InputCache(profiles,'otjh')
     missing=[row for row in profiles if cache.get(int(row.id)) is None]
@@ -135,7 +135,7 @@ def otjh_totals(profiles):
                     WHERE r.learner_profile_id=ANY(%s) AND o.scheduled_end>%s
                     GROUP BY r.learner_profile_id''',[[row.id for row in missing],cache.now])
                 until.update({ident:end for ident,end in cursor.fetchall()})
-        computed=otjh_summary_bulk([row.enrolment_id for row in missing])
+        computed=(read_totals or otjh_summary_bulk)([row.enrolment_id for row in missing])
         fresh={int(row.id):computed.get(row.enrolment_id) for row in missing}
         cache.put(fresh,until=until);values.update(fresh)
     return {row.enrolment_id:values[int(row.id)] for row in profiles}
