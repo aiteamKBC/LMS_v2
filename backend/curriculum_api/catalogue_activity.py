@@ -13,7 +13,10 @@ from django.views.decorators.http import require_GET
 
 from login.permissions import require_access
 from curriculum_api.catalogue.infrastructure.database_reads import AUTHORING_MODULES_TABLE, authoring_table_name, fetch_all
-from curriculum_api.meetings.domain.read_contracts import LIVE_SESSIONS_TABLE, LIVE_SESSION_OCCURRENCES_TABLE
+from curriculum_api.meetings.domain.read_contracts import (
+    LIVE_SESSIONS_TABLE, LIVE_SESSION_OCCURRENCES_TABLE,
+    TEAMS_OFF_CALENDAR_OCCURRENCE_STATUSES,
+)
 from curriculum_api.catalogue.infrastructure.authoring_runtime import authoring_fetch_all
 from curriculum_api.catalogue.infrastructure.authoring_sql import live_authoring_rows_sql
 from curriculum_api.catalogue.domain.archive_policy import programme_deleted_row
@@ -60,7 +63,7 @@ def catalogue_facts(modules, series):
             last_dates[module_id] = max(last_dates.get(module_id, ''), day)
 
     for row in series:
-        if str(row.get('status') or '').strip().lower() in views.TEAMS_OFF_CALENDAR_OCCURRENCE_STATUSES:
+        if str(row.get('status') or '').strip().lower() in TEAMS_OFF_CALENDAR_OCCURRENCE_STATUSES:
             continue
         # A series with withdrawn occurrences must not fall back to its old
         # start date and manufacture another teaching session.
@@ -102,7 +105,7 @@ def read_catalogue_facts():
     series = []
     # Bound SQL parameters even for a large catalogue; never a read per card.
     ids = [str(row['module_catalogue_id']) for row in modules]
-    excluded = sorted(views.TEAMS_OFF_CALENDAR_OCCURRENCE_STATUSES)
+    excluded = sorted(TEAMS_OFF_CALENDAR_OCCURRENCE_STATUSES)
     status_slots = ','.join(['%s'] * len(excluded))
     batch_size = 400 - len(excluded)
     for offset in range(0, len(ids), batch_size):
