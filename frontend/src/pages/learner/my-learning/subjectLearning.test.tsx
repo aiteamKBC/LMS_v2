@@ -205,6 +205,18 @@ describe('shared subject and week selection', () => {
     expect(certificateEligible(subject, template)).toBe(false);
   });
 
+  it('excludes optional videos with planned hours from the certificate threshold only', () => {
+    const video = requiredEntry('V', false, 0.08);
+    video.native = { ...video.native!, type: 'video', optionalVideo: true };
+    const subject: Subject = { id: 'current:M1', title: 'Course', source: 'current', activities: [requiredEntry('R', true), video] };
+    const template = { title: 'Certificate', minimumProgress: 100, requireFinalTest: false };
+    expect(certificateEligible(subject, template)).toBe(true);
+    expect(video.native.expectedOtjh).toBe(0.08);
+    expect(video.completed).toBe(false);
+    video.native.optionalVideo = false;
+    expect(certificateEligible(subject, template)).toBe(false);
+  });
+
   it('uses only mapped planned time for imported Required components', () => {
     const required = { ...entry('R', '', true), legacy: { ...data.activities[0], planned: 0.5, planned_hours_mapped: true, completed: true } };
     const optional = { ...entry('O', ''), legacy: { ...data.activities[1], planned: 100, planned_hours_mapped: false } };
@@ -489,12 +501,21 @@ describe('map and My Learning navigation', () => {
     expect(screen.getAllByRole('heading', { name: 'Another subject' })[0]).toBeVisible();
   });
 
-  it('hides the whole Continue learning panel when every activity is complete', async () => {
+  it('disables Continue learning when every activity is complete', async () => {
     vi.spyOn(api, 'subjectRequest').mockResolvedValue(metadata);
     const completed = { ...data, activities: data.activities.map(activity => ({ ...activity, completed: true })) };
     render(<MemoryRouter><StudentActivityPanel view="catalogue" data={completed} kind="commercial" learnerId="132" loading={false} error={null} onRetry={() => {}} /></MemoryRouter>);
     await screen.findByRole('button', { name: /Open subject/ });
-    expect(screen.queryByRole('heading', { name: 'Continue learning' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Continue learning' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Continue learning' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Open' })).toBeDisabled();
+  });
+
+  it('disables Continue learning when there are no activities', async () => {
+    vi.spyOn(api, 'subjectRequest').mockResolvedValue(metadata);
+    render(<MemoryRouter><StudentActivityPanel view="catalogue" data={{ ...data, activities: [] }} kind="commercial" learnerId="132" loading={false} error={null} onRetry={() => {}} /></MemoryRouter>);
+    expect(await screen.findByRole('button', { name: 'Continue learning' })).toBeDisabled();
+    expect(screen.getByText('No activities available to continue.')).toBeVisible();
   });
 
   it.each(['commercial', 'apprenticeship'] as const)('continues after saved later work despite an unfinished masterclass (%s)', async kind => {

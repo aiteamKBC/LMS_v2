@@ -465,7 +465,6 @@ def curriculum_module_restore(request, identifier):
 
 def permanent_module_delete_response(module_row):
     from curriculum_api.catalogue.api.lifecycle_commands import permanent_module_delete_response as implementation
-    from curriculum_api.catalogue.infrastructure.studio_week_points import release_module_configuration
     return implementation(
         module_row,
         AUTHORING_KSB_MAPPINGS_TABLE=AUTHORING_KSB_MAPPINGS_TABLE,
@@ -485,7 +484,6 @@ def permanent_module_delete_response(module_row):
         module_teams_calendar_block_response=module_teams_calendar_block_response,
         permanent_delete_reference_refusal=permanent_delete_reference_refusal,
         transaction=transaction,
-        release_studio_points=release_module_configuration,
     )
 
 

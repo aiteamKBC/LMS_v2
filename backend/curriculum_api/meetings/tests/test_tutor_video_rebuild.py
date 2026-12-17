@@ -44,7 +44,7 @@ class TutorVisualRebuildTests(TestCase):
         return queue_visual_upgrade(self.asset, **options)
 
     def reviewed_wide_source(self):
-        from .tutor_video_layouts import KIND, WIDE_SHARE, approval_id
+        from curriculum_api.tutor_video_layouts import KIND, WIDE_SHARE, approval_id
         from django.utils import timezone
         self.asset.scope['tutor_video_receipt'].update(layout_profile=WIDE_SHARE,
             visual_revision='shared-and-verified-speaker-6')
@@ -56,7 +56,7 @@ class TutorVisualRebuildTests(TestCase):
                 'task_definition':TASK.rsplit(':',1)[0]+':8','approved_at':timezone.now().isoformat()})
 
     def test_explicit_rebuild_carries_only_the_exact_reviewed_source_to_the_current_processor(self):
-        from .tutor_video_layouts import approval_id, approved_wide_share
+        from curriculum_api.tutor_video_layouts import approval_id, approved_wide_share
         review = self.reviewed_wide_source()
         replacement = self.queue()
         self.assertTrue(approved_wide_share(replacement, 'a'*64))
@@ -70,7 +70,7 @@ class TutorVisualRebuildTests(TestCase):
         self.assertEqual(self.queue().pk, replacement.pk)
 
     def test_rebuild_does_not_inherit_missing_or_changed_wide_source_review(self):
-        from .tutor_video_layouts import WIDE_SHARE
+        from curriculum_api.tutor_video_layouts import WIDE_SHARE
         self.asset.scope['tutor_video_receipt']['layout_profile'] = WIDE_SHARE
         self.asset.save(update_fields=['scope'])
         with self.assertRaises(VideoImportError): self.queue()

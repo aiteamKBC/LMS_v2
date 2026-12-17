@@ -35,6 +35,7 @@ export default function ImportedReviewBookingDialog({ event, viewingAsCoach, onC
   const [availableTimes, setAvailableTimes] = useState<string[]>([]);
   const [availabilityLoading, setAvailabilityLoading] = useState(false);
   const [availabilityError, setAvailabilityError] = useState('');
+  const [calendarConflict, setCalendarConflict] = useState(false);
   const [availabilityRetry, setAvailabilityRetry] = useState(0);
   const instanceId = event.formEventKey || eventIdentity(event);
   const savedCallbackRef = useRef(onSaved);
@@ -102,9 +103,7 @@ export default function ImportedReviewBookingDialog({ event, viewingAsCoach, onC
     || Boolean(definition?.instance.completedAt)
     || ['completed', 'awaiting-signature', 'cancelled'].includes(booking?.status || definition?.localStatus || definition?.instance.status || '')
     || ((booking?.status || definition?.localStatus || definition?.instance.status) === 'in-progress'
-      && !(booking?.canBook && event.importedReviewType?.trim().toLowerCase() === 'personal support plan')
-      && (!booking?.canReschedule || !['mcr', 'progress-review'].includes(reviewCategory(event))
-        || event.importedReviewType?.trim().toLowerCase() === 'personal support plan'));
+      && !booking?.canBook && !booking?.canReschedule);
   const eligible = Boolean(definition?.source === 'aptem' && (definition.migratedForm || independentBooking) && booking && !locked
     && (booking.canBook || booking.canAttach || booking.canReschedule));
   const attaching = Boolean(booking?.canAttach && !booking.canReschedule);
@@ -123,6 +122,7 @@ export default function ImportedReviewBookingDialog({ event, viewingAsCoach, onC
     let active = true;
     setAvailableTimes([]);
     setAvailabilityError('');
+    setCalendarConflict(false);
     if (!eligible || attaching || !definition || !date || !Number.isInteger(duration) || duration < 15 || duration > 480) {
       setAvailabilityLoading(false);
       return;
@@ -132,6 +132,12 @@ export default function ImportedReviewBookingDialog({ event, viewingAsCoach, onC
     void fetchCoachReviewSlots(definition.instance.learnerId, date, duration, {
       excludeEventKey: rescheduling ? booking?.eventKey || undefined : undefined,
       signal: controller.signal,
+      onCalendarConflict: count => { if (active) setCalendarConflict(count > 0); },
+      onBookingReleased: keys => {
+        if (active && booking?.eventKey && keys.includes(booking.eventKey)) {
+          setReload(value => value + 1);
+        }
+      },
     }).then(times => {
       if (!active) return;
       setAvailableTimes(times);
@@ -234,6 +240,7 @@ export default function ImportedReviewBookingDialog({ event, viewingAsCoach, onC
             </div>
             {availabilityLoading ? <p role="status" className="text-sm text-foreground-600">Checking coach working hours and calendar…</p> : null}
             {availabilityError ? <p role="alert" className="text-sm text-red-700">{availabilityError} <button type="button" onClick={() => setAvailabilityRetry(value => value + 1)} className="font-semibold underline">Retry availability</button></p> : null}
+            {calendarConflict && !availabilityError ? <p role="status" className="text-sm text-amber-800">An Outlook Review booking differs from LMS or could not be verified. Its LMS time remains reserved until support reviews it.</p> : null}
             {!availabilityLoading && !availabilityError && !availableTimes.length && !attaching ? <p role="status" className="text-sm text-foreground-600">{date ? 'No available times fit this duration. Choose another date or duration.' : 'No permitted date is available in the supported booking calendar. Choose a supported date or contact your programme team.'}</p> : null}
           </> : null}
         </div>

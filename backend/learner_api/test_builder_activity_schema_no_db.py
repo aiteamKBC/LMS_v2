@@ -67,3 +67,24 @@ class BuilderActivitySchemaTests(SimpleTestCase):
             self.assertEqual(set(result), {'A1'})
             self.assertEqual(result['A1']['date'], '2026-10-05')
             self.assertEqual(result['A1']['due_timing'], 'end of week')
+
+            # Exercise the direct SQL path, including an empty legacy week.
+            db.execute("UPDATE curriculum.modules SET start_date=NULL")
+
+            class HeadingCursor(Cursor):
+                def execute(self, sql, params):
+                    super().execute(sql, params)
+                    if 'FROM curriculum.weeks' in sql:
+                        self.result = [('W1', 'M1', 'Lecture 16/12/2026'),
+                                       ('W2', 'M2', 'Lecture 16/12/2026')]
+
+            def calendars(rows):
+                return [dict(row, source_type='mba-legacy' if row['module_catalogue_id'] == 'M2'
+                             else 'module_authoring') for row in rows]
+
+            windows = {}
+            with patch('curriculum_api.delivery_calendar.read_module_calendar_context', side_effect=calendars), \
+                    patch('curriculum_api.delivery_calendar.project_module_session_plan_to_weeks'):
+                read_builder_activity_dates(HeadingCursor(), ['M1', 'M2'], components=[], week_windows=windows)
+            self.assertIsNone(windows['M1', 'W1']['start'])
+            self.assertEqual(windows['M2', 'W2']['start'], '2026-12-16')

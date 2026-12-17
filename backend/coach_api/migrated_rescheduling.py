@@ -6,15 +6,29 @@ from . import imported_meeting_ownership as meeting_ownership
 from .models import CoachCalendarEvent, ImportedReviewInstance
 
 
-def can_reschedule(overlay, calendar, *, family=None):
-    if overlay and calendar and overlay.status == 'in-progress':
+def can_reschedule(overlay, calendar, *, family=None, source_status=None):
+    from .migrated_reviews import bookable_source_status
+
+    started = bool(overlay and (overlay.status == 'in-progress'
+                               or bookable_source_status(source_status) == 'in-progress'))
+    if overlay and calendar and started:
+        if overlay.status not in {'scheduled', 'in-progress'}:
+            return False
         if family not in {'MCM', 'PR', 'PR_SKILLS_RADAR'} or getattr(overlay, 'completed_at', None):
             return False
+        allowed_sync = {CoachCalendarEvent.SYNC_SYNCED, CoachCalendarEvent.SYNC_FAILED}
+        if calendar.status == CoachCalendarEvent.STATUS_IN_PROGRESS:
+            allowed_sync.add(CoachCalendarEvent.SYNC_PENDING)
+        if (not calendar.graph_event_id or not (calendar.meeting_link or calendar.graph_web_link)
+                or not calendar.scheduled_date or not calendar.scheduled_time
+                or calendar.sync_state not in allowed_sync
+                or calendar.review_completed_at or calendar.manager_signed_at):
+            return False
         from django.db import DatabaseError
-        from .review_rescheduling import require_started_reschedule
+        from .review_rescheduling import require_imported_in_progress_reschedule
         from .views import LearnerCalendarConflict
         try:
-            require_started_reschedule(calendar, overlay.status, overlay=overlay)
+            require_imported_in_progress_reschedule(calendar, overlay=overlay)
             return True
         except (LearnerCalendarConflict, DatabaseError):
             return False
@@ -75,8 +89,12 @@ def reschedule(request, instance_id):
         # excluding this appointment, then revalidate identity/slot under locks.
         preview_overlay = v._owned_migrated_overlay(owner, definition)
         preview_record = booking_for_overlay(preview_overlay) if preview_overlay else None
+        from .outlook_review_links import guest_booking, ORGANIZER_NOTICE
+        if guest_booking(preview_record):
+            return conflict(ORGANIZER_NOTICE)
         family = v.migrated_review_family((definition.get('historicalReview') or {}).get('type'))
-        if not can_reschedule(preview_overlay, preview_record, family=family) or definition.get("readOnly"):
+        if not can_reschedule(preview_overlay, preview_record, family=family,
+                              source_status=definition.get('sourceStatus')) or definition.get("readOnly"):
             return conflict("This booking cannot be rescheduled. Check its status and learner attendance.")
         learner = next((row for row in v.fetch_caseload_dashboard_profiles(owner)
                         if int(getattr(row, "id", 0) or 0) == preview_overlay.learner_id), None)
@@ -112,7 +130,8 @@ def reschedule(request, instance_id):
                 return conflict("The imported review association changed. Reload it.")
             record = booking_for_overlay(overlay, lock=True)
             family = v.migrated_review_family((definition.get("historicalReview") or {}).get("type"))
-            if (not can_reschedule(overlay, record, family=family)
+            if (not can_reschedule(overlay, record, family=family,
+                                   source_status=definition.get('sourceStatus'))
                     or record.owner_email.casefold() != owner
                     or record.learner_id != overlay.learner_id
                     or record.event_type != v.migrated_booking_event_type(family)
@@ -123,7 +142,7 @@ def reschedule(request, instance_id):
             if (source.get("learner_id") != overlay.learner_id
                     or f"imported-review:{source.get('aptem_review_id')}" != overlay.event_key
                     or v.migrated_review_family(source.get("review_type")) != family
-                    or source.get("completed_date") or not v.initial_local_status(source.get("status"))):
+                    or source.get("completed_date") or not v.bookable_source_status(source.get("status"))):
                 return conflict("The Aptem review is historical or its source association changed.")
             require_schedulable(record, allow_started=True)
             desired_slot = (scheduled_date, scheduled_time, duration)

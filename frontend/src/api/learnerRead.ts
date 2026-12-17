@@ -1,5 +1,5 @@
 import { learningFetch } from '@/lib/personalLearning';
-import { createCachedResource, invalidateCachedResource } from './cachedRequest';
+import { clearCachedResourcesContaining, createCachedResource, invalidateCachedResource } from './cachedRequest';
 
 export const LEARNER_READ_TIMEOUT_MS = 45_000;
 export const LEARNER_SOURCE_READ_TIMEOUT_MS = 180_000;
@@ -177,6 +177,21 @@ export function peekLearnerJson<T>(url: string, options: ReadOptions = {}): T | 
 /** Drop shared JSON reads after a successful action. Callers also invalidate
  * their own detail/calendar resource when that action changes those records. */
 const invalidationListeners = new Set<() => void>();
+type CalendarScope = { kind: string; id: string };
+const calendarListeners = new Set<(scope?: CalendarScope) => void>();
+
+/** Booking changes calendars/reviews, not learning content or Training Plans. */
+export function subscribeLearnerCalendarInvalidation(listener: (scope?: CalendarScope) => void): () => void {
+  calendarListeners.add(listener);
+  return () => { calendarListeners.delete(listener); };
+}
+
+export function invalidateLearnerCalendarReads(kind: string, id: string): void {
+  for (const resource of ['calendar', 'review-sessions']) {
+    clearCachedResourcesContaining(`/learner_api/${resource}/${kind}/${id}/`);
+  }
+  calendarListeners.forEach(listener => listener({ kind, id }));
+}
 
 export function subscribeLearnerReadInvalidation(listener: () => void): () => void {
   invalidationListeners.add(listener);
@@ -188,4 +203,5 @@ export function invalidateLearnerReads(): void {
   cached.invalidate();
   live.invalidate();
   invalidationListeners.forEach(listener => listener());
+  calendarListeners.forEach(listener => listener());
 }

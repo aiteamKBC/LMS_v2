@@ -22,7 +22,7 @@ from openpyxl import Workbook
 from login.models import LoginAccount
 from login.email_azure import send_mail as send_mail_transport
 from login.security import hash_token
-from . import attendee_feedback as api, attendee_emails, event_emails, event_feedback, event_feedback_views as public, event_rsvp, feedback
+from . import attendee_feedback as api, attendee_emails, event_emails, event_feedback, event_feedback_views as public, event_rsvp, event_rsvp_views, feedback
 from .feedback_analytics import question_analytics
 from .form_reporting import form_report_counts
 from .models import (Event, EventRsvpCampaign, EventRsvpRecipient, FeedbackAnswer, FeedbackEventCampaign, FeedbackEventRecipient,
@@ -73,6 +73,53 @@ class AttendeeFeedbackTests(unittest.TestCase):
 
     def token(self):
         return self.mail.call_args.kwargs['text_body'].split('#token=')[1].split('\n')[0]
+
+    def test_latest_rsvp_qr_requires_an_active_invitation_and_the_assigned_account(self):
+        form = FeedbackForm.objects.create(title='RSVP form', form_type='event_rsvp', status='published', created_by='Reviewer')
+        now = timezone.now()
+
+        def invite(title, learner_id, *, age=0, expired=False, sent=True):
+            event = Event.objects.create(title=title, description='', date='', time='', location='', type='online')
+            campaign = EventRsvpCampaign.objects.create(event=event, form=form, created_by='Reviewer')
+            original_token = f'original-{campaign.pk}'
+            recipient = EventRsvpRecipient.objects.create(campaign=campaign, recipient_name='Example invitee',
+                recipient_email='rsvp@example.test', learner_id=learner_id, token_hash=hash_token(original_token),
+                token_expires_at=now + timedelta(days=-1 if expired else 1),
+                invite_status='sent' if sent else 'pending', invitation_sent_at=now if sent else None)
+            EventRsvpRecipient.objects.filter(pk=recipient.pk).update(created_at=now - timedelta(days=age))
+            return recipient, original_token
+
+        invite('Older invitation', '11', age=3)
+        recipient, original_token = invite('Latest available invitation', '11', age=2)
+        invite('Expired invitation', '11', age=1, expired=True)
+        invite('Unconfirmed invitation', '11', sent=False)
+        invite('Another learner’s invitation', '13')
+        request = self.factory.get('/qr')
+        with patch.object(event_rsvp_views, 'authenticate_request', return_value=None):
+            self.assertEqual(event_rsvp_views.latest_assigned(request).status_code, 401)
+        account = SimpleNamespace(role='learner', subject_type='learner', subject_id=11)
+        with patch.object(event_rsvp_views, 'authenticate_request', return_value=account):
+            issued = event_rsvp_views.latest_assigned(request)
+            token = json.loads(issued.content)['token']
+            self.assertEqual(issued['Cache-Control'], 'private, no-store')
+            opened = event_rsvp_views.public_access(self.factory.get('/rsvp', {'token': token}))
+            self.assertEqual(json.loads(opened.content)['event']['title'], 'Latest available invitation')
+
+        response_request = self.factory.post('/rsvp', json.dumps({'token': token, 'rsvpStatus': 'maybe', 'answers': {}}),
+                                             content_type='application/json')
+        for unauthorized in (None, SimpleNamespace(role='learner', subject_type='learner', subject_id=13), self.actor):
+            with patch.object(event_rsvp_views, 'authenticate_request', return_value=unauthorized):
+                self.assertEqual(event_rsvp_views.public_access(response_request).status_code, 404)
+        self.assertFalse(FeedbackResponse.objects.filter(rsvp_recipient=recipient).exists())
+        with patch.object(event_rsvp_views, 'authenticate_request', return_value=account):
+            self.assertEqual(event_rsvp_views.public_access(response_request).status_code, 200)
+        recipient.refresh_from_db()
+        self.assertEqual(recipient.rsvp_status, 'maybe')
+        self.assertEqual(recipient.token_hash, hash_token(original_token))
+        with patch.object(event_rsvp_views, 'authenticate_request', return_value=None):
+            legacy = event_rsvp_views.public_access(self.factory.get('/rsvp', {'token': original_token}))
+            self.assertEqual(legacy.status_code, 200)
+        self.mail.assert_not_called()
 
     def link_question(self):
         self.question.question_type = 'yes_no_link'

@@ -11,6 +11,8 @@ import StudioAssignmentsPage from './StudioAssignmentsPage';
 // details and history run; no learner, database or external service is touched.
 const auth = vi.hoisted(() => ({ account: { id: 1, role: 'learner', subjectType: 'learner', subjectId: 125, learnerType: 'commercial' } }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth }) }));
+// Direct assignment entry has no previously selected week in the Studio shell.
+vi.mock('../lovable/context', () => ({ useReferenceStudio: () => ({ weekly: { real: null } }) }));
 
 const requests: string[] = [];
 let failedPath = '';

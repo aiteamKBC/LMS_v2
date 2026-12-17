@@ -28,7 +28,7 @@ const readDates = (kind: LearnerKind, id: string, signal?: AbortSignal, fresh = 
   assignmentRead(requestSignal => fetchMonthlySubmissionDates(kind, id, { signal: requestSignal, revalidate: fresh }),
     signal, 'Assignment dates could not be loaded. Please try again.');
 
-async function readStatuses(kind: LearnerKind, id: string, signal?: AbortSignal) {
+export async function readStatuses(kind: LearnerKind, id: string, signal?: AbortSignal) {
   const query = new URLSearchParams({ learnerKind: kind, learnerId: id });
   const data = await assignmentRead(requestSignal => readLearnerJson<{
     statuses: { activityType: string; activityId: string; status: string; submissionCount?: number }[];

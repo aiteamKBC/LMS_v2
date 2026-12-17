@@ -1,11 +1,10 @@
-"""Assigned Studio presentation only; shared Points and progress readers are untouched."""
+"""Assigned Studio projection of canonical shared Week Points."""
 from django.db import DatabaseError
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 from login.permissions import learner_self_or_staff
 from old_otjh.service import ServiceError
-from curriculum_api.catalogue.infrastructure.studio_week_points import read_configurations
-from curriculum_api.catalogue.api.web_week_points import read_configurations as read_shared
+from curriculum_api.catalogue.api.web_week_points import read_configurations
 from .web_week_points import project_points
 from . import canonical_learning
 
@@ -22,19 +21,14 @@ def learner_points(kind, pk):
           AND c.week_id=pw.curriculum_week_id AND c.module_catalogue_id=pm.curriculum_module_id
         JOIN curriculum.weeks w ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id
         JOIN curriculum.modules m ON m.module_catalogue_id=c.module_catalogue_id
-        WHERE pm.learner_id=%s
+        WHERE pm.learner_id=%s AND pm.retired_at IS NULL
           AND lower(btrim(coalesce(c.status,''))) NOT IN ('inactive','archived')
           AND lower(btrim(coalesce(w.status,''))) NOT IN ('inactive','archived')
           AND lower(btrim(coalesce(m.status,''))) NOT IN ('inactive','archived')
         ORDER BY pm.position,pw.position,pc.position,pc.id''',[owner['id']])
     weeks = {r['week_id'] for r in rows}
-    shared = read_shared(weeks)
-    studio = read_configurations(weeks)
-    result = project_points([(r['id'],r['week_id'],r['module_catalogue_id']) for r in rows],{**shared,**studio})
-    for wid, week in result['weeks'].items():
-        if wid in studio:
-            week['points'] = [p for p in week['points'] if p['componentIds']]
-    return result
+    configurations = read_configurations(weeks)
+    return project_points([(r['id'],r['week_id'],r['module_catalogue_id']) for r in rows], configurations)
 
 
 @require_GET

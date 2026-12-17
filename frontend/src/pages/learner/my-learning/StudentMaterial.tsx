@@ -1,6 +1,7 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { LearnerLoadError } from '@/components/feature/LearnerLoadError';
+import { LearnerReadError } from '@/api/learnerRead';
 import DOMPurify from 'dompurify';
 import { VideoPlayer, parseVideoUrl } from '@/components/feature/VideoPlayer';
 import { SlideDeckViewer } from '@/components/feature/SlideDeckViewer';
@@ -10,6 +11,7 @@ import { previewUrl } from '@/features/old-otjh/previewUrl';
 import { subjectRequest, type SubjectMaterial, type SubjectAttemptResult } from '@/api/studentActivity';
 import { RetakeTimeDialog, type RetakeTimeChoice } from '@/components/feature/RetakeTimeDialog';
 import type { TimeTrackingSession } from '@/api/timeTracking';
+import { flushOwnedTiming } from '@/lib/ownedTiming';
 import { CompletionTimeDialog } from '@/components/feature/CompletionTimeDialog';
 import { declaredCompletedAt as completionInstant, ukDateKey, workingRuleFailure, type WorkingRuleReason } from '@/lib/completionValidation';
 import { useLegacyStudySession } from './useLegacyStudySession';
@@ -134,6 +136,7 @@ type StudentMaterialProps = {
   kind: string; learnerId: string; groupId: number; activityId: number; completed?: boolean;
   onProgress?: (result: SubjectAttemptResult) => void; readOnly?: boolean; baseUrl?: string; reviewQuiz?: boolean; catalogueQuiz?: boolean;
   readingOnly?: boolean; active?: boolean; allowCompletionDate?: boolean;
+  onQuizOnlyChange?: (value: boolean) => void;
 };
 
 export function StudentMaterial(props: StudentMaterialProps) {
@@ -144,9 +147,10 @@ export function StudentMaterial(props: StudentMaterialProps) {
   return <StudentMaterialContent key={identity} {...props} />;
 }
 
-function StudentMaterialContent({ kind, learnerId, groupId, activityId, completed = false, onProgress, readOnly = false, baseUrl, reviewQuiz = false, catalogueQuiz = false, readingOnly = false, active = true, allowCompletionDate = false }: StudentMaterialProps) {
+function StudentMaterialContent({ kind, learnerId, groupId, activityId, completed = false, onProgress, readOnly = false, baseUrl, reviewQuiz = false, catalogueQuiz = false, readingOnly = false, onQuizOnlyChange, active = true, allowCompletionDate = false }: StudentMaterialProps) {
   const [data, setData] = useState<SubjectMaterial | null>(null);
   const [error, setError] = useState('');
+  const [quizOnly, setQuizOnly] = useState(false);
   const [retry, setRetry] = useState(0);
   const [busy, setBusy] = useState(false);
   const [correction, setCorrection] = useState<{ reason: WorkingRuleReason | ''; holidayName: string } | null>(null);
@@ -165,7 +169,7 @@ function StudentMaterialContent({ kind, learnerId, groupId, activityId, complete
   const attempts = `${base}/${groupId}/${activityId}/attempts/`;
   const quizQuery = catalogueQuiz || reviewQuiz ? '?catalogue_kind=quiz' : readingOnly ? '?activity_part=reading' : '';
   const materialUrl = `${base}/?group_id=${groupId}&activity_id=${activityId}${quizQuery.replace('?', '&')}`;
-  const timerKey = `legacy-study:v1:${encodeURIComponent(kind)}:${encodeURIComponent(learnerId)}:${groupId}:${catalogueQuiz || reviewQuiz ? 'quiz' : 'material'}:${activityId}${readingOnly ? ':reading' : ''}`;
+  const timerKey = `legacy-study:v2:${encodeURIComponent(kind)}:${encodeURIComponent(learnerId)}:${groupId}:${catalogueQuiz || reviewQuiz ? 'quiz' : 'material'}:${activityId}${readingOnly ? ':reading' : ''}`;
   const currentIdentity = useRef(timerKey);
   currentIdentity.current = timerKey;
   // Follow the rendered video, including protected source-file URLs and
@@ -186,10 +190,22 @@ function StudentMaterialContent({ kind, learnerId, groupId, activityId, complete
     setData(null); setError(''); setResult(''); setSavedResult(null); setCorrection(null); setBusy(false);
     playingMedia.current.clear();
     void subjectRequest<SubjectMaterial>(materialUrl, { signal: controller.signal })
-      .then((payload) => { if (!controller.signal.aborted) setData(payload); })
-      .catch((failure: unknown) => { if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Could not load material.'); });
+      .then((payload) => {
+        if (controller.signal.aborted) return;
+        setData(payload);
+        setQuizOnly(false);
+        onQuizOnlyChange?.(false);
+      })
+      .catch((failure: unknown) => {
+        if (controller.signal.aborted) return;
+        const missing = readingOnly && failure instanceof LearnerReadError
+          && failure.status === 404 && failure.code === 'quiz_without_reading';
+        setQuizOnly(missing);
+        onQuizOnlyChange?.(missing);
+        setError(failure instanceof Error ? failure.message : 'Could not load material.');
+      });
     return () => controller.abort();
-  }, [materialUrl, retry]);
+  }, [materialUrl, retry, readingOnly, onQuizOnlyChange]);
   const post = <T,>(url: string, body: unknown) => subjectRequest<T>(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': data?.csrf_token || '' }, body: JSON.stringify(body) });
   const [retakeTimeOpen, setRetakeTimeOpen] = useState(false);
   const start = () => {
@@ -203,7 +219,7 @@ function StudentMaterialContent({ kind, learnerId, groupId, activityId, complete
     requestPending.current = true;
     setBusy(true); setError(''); setResult('');
     const startUrl = `${attempts}${quizQuery}`;
-    const pending = pendingStarts.get(startUrl) || post<StartedAttempt>(startUrl, { track_time: true,
+    const pending = pendingStarts.get(startUrl) || post<StartedAttempt>(startUrl, { track_time: true, timingProtocol: 1,
       ...(retakeTimeChoice ? { retakeTimeChoice } : {}) });
     pendingStarts.set(startUrl, pending);
     try {
@@ -251,6 +267,7 @@ function StudentMaterialContent({ kind, learnerId, groupId, activityId, complete
     setBusy(true); setError('');
     try {
       if (!attemptId || !study.draft) throw new Error('Activity timing is not ready. Please retry.');
+      await flushOwnedTiming(study.draft.timing, false);
       if (declaredCompletion && (!declaredCompletion.day || !declaredCompletion.time)) throw new Error('Select a completion date and time.');
       if (manualSeconds != null && !declaredCompletedAt && !(await confirmTime(manualSeconds))) return;
       if (!mounted.current) return;
@@ -280,6 +297,10 @@ function StudentMaterialContent({ kind, learnerId, groupId, activityId, complete
     }
     finally { requestPending.current = false; if (mounted.current && currentIdentity.current === timerKey) setBusy(false); }
   };
+  if (!data && error && quizOnly) return <div className="space-y-2 text-sm text-foreground-600">
+    <p role="status">No separate reading is attached to this quiz.</p>
+    <button type="button" className="font-semibold text-primary-800 underline" onClick={() => setRetry(v => v + 1)}>Check for reading again</button>
+  </div>;
   if (!data && error) return <LearnerLoadError title="Could not load this learning activity" error={error} onRetry={() => setRetry((v) => v + 1)} />;
   if (!data) return <p  className="p-5"><LoadingSkeleton label="Loading activity…" variant="rows" /></p>;
   const quiz = data.quiz;

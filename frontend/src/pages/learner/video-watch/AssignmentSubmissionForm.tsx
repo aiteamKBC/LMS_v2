@@ -1,3 +1,4 @@
+import { AssignmentGuidance as AssignmentScreenGuidance } from '@/features/studio/ai/AssignmentGuidance';
 import { type AssignmentResourceLink } from '@/lib/assignmentTopics';
 import { AssignmentGuidance, briefLabelClass } from './AssignmentBriefSections';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type SetStateAction } from 'react';
@@ -560,6 +561,10 @@ export function AssignmentSubmissionForm({
 
   return (
     <AssignmentAiCheckContext.Provider value={{ learnerId, learnerKind: kind, enabled: !readOnly }}>
+      <AssignmentScreenGuidance step={step} locked={locked} historical={historicalReadOnly || imported} failed={loadFailed}
+        saving={savingDraft || submittingProgress || checking} pending={stepCheck.pending} missing={stepCheck.missing.map(check => check.key)}
+        checkError={!!stepCheck.error} saveError={!!saveError} checks={checks} ready={stepCheck.ready} preview={previewOpen}
+        canSubmit={!loadFailed && !checking && !savingDraft && !submittingProgress && learningConfirmed && checks.length === 13 && checks.every(check => check.passed)} />
       <AssignmentAttemptHistory attempts={submissionAttempts} />
       <section ref={wizardRef} className={`${styles.assignmentWizard} overflow-hidden rounded-2xl border border-slate-200 bg-white font-sans shadow-sm`}>
         <div className="border-b border-slate-200 bg-sky-50/50 px-5 py-4">
@@ -569,7 +574,7 @@ export function AssignmentSubmissionForm({
               <h2 className="mt-1 font-heading text-lg font-bold text-foreground-950">{title}</h2>
             </div>
             <div className="flex items-center gap-2">
-              {!locked && <button type="button" disabled={savingDraft || loadFailed || submittingProgress} onClick={() => void saveDraft().then(saved => { if (saved) onManualDraftSaved?.(); })} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold shadow-sm">Save draft</button>}
+              {!locked && <button data-studio-guide="assignment-save" type="button" disabled={savingDraft || loadFailed || submittingProgress} onClick={() => void saveDraft().then(saved => { if (saved) onManualDraftSaved?.(); })} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold shadow-sm">Save draft</button>}
               {(savingDraft || draftSaved) && !locked && !saveError && (
                 <span className="text-[11px] font-semibold text-foreground-500">
                   <AppIcon className={savingDraft ? 'ri-loader-4-line mr-1 animate-spin' : 'ri-check-line mr-1 text-emerald-600'} />
@@ -584,7 +589,7 @@ export function AssignmentSubmissionForm({
               {locked && (
                 <button
                   type="button"
-                  onClick={() => setPreviewOpen(true)}
+                  data-studio-guide="assignment-preview" onClick={() => setPreviewOpen(true)}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-primary-200 bg-white px-3 py-2 text-xs font-bold text-primary-700 hover:bg-primary-50"
                 >
                   <AppIcon className="ri-eye-line" />Preview
@@ -660,7 +665,7 @@ export function AssignmentSubmissionForm({
             {historicalReadOnly && step === 7 ? <p className="text-sm text-slate-600">This historical submission keeps its original assessment status. New-form completeness checks do not apply.</p> : <MonthlyAssignmentSteps question={questionHtml || questionText || ''} activityId={componentId} step={step} data={monthly} onChange={changeMonthly} answers={answers} onAnswer={setAnswer}
               kind={kind} learnerId={learnerId} title={title} plannedOtjh={plannedOtjh} mappings={ksbMappings}
               evidenceFiles={evidenceFiles} timeControl={timeControl} disabled={readOnly || submittingRef.current} historical={historicalReadOnly}
-              evidenceUploader={historicalReadOnly ? <button type="button" className="text-sm font-semibold text-primary-700" onClick={() => setPreviewOpen(true)}>View original files and assessment reports in Preview</button> : <AssignmentEvidence kind={kind} learnerId={learnerId} componentId={componentId} trainingPlanDetails={evidenceDetails} onUploaded={onEvidenceChanged} readOnly={readOnly}
+              evidenceUploader={historicalReadOnly ? <button type="button" className="text-sm font-semibold text-primary-700" data-studio-guide="assignment-preview" onClick={() => setPreviewOpen(true)}>View original files and assessment reports in Preview</button> : <AssignmentEvidence kind={kind} learnerId={learnerId} componentId={componentId} trainingPlanDetails={evidenceDetails} onUploaded={onEvidenceChanged} readOnly={readOnly}
                 onRemoved={fileId => changeMonthly(current => ({ ...current,
                   evidence: current.evidence.filter(item => item.id !== fileId),
                   ...(current.answerFile?.id === fileId ? { answerFile: undefined } : {}),
@@ -680,10 +685,10 @@ export function AssignmentSubmissionForm({
           {saveError && (
             <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">{saveError}</p>
           )}
-          {loadFailed && <button type="button" onClick={() => window.location.reload()} className="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold">Reload saved submission</button>}
+          {loadFailed && <button type="button" data-studio-guide="assignment-reload" onClick={() => window.location.reload()} className="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold">Reload saved submission</button>}
 
-          {!locked && step < 7 && !stepCheck.ready && <div id="assignment-step-required" role="status" aria-live="polite" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-            {stepCheck.pending ? <p>Checking this step's requirements...</p> : stepCheck.error ? <><p>{stepCheck.error}</p><button type="button" className="mt-2 underline" onClick={stepCheck.retry}>Retry step check</button></> : <><p className="font-semibold">Complete the following before selecting Next:</p><ul className="mt-2 list-disc space-y-1 pl-5">{stepCheck.missing.map(check => <li key={check.key}>{check.label}</li>)}</ul></>}
+          {!locked && step < 7 && !stepCheck.ready && <div data-studio-guide="assignment-requirements" id="assignment-step-required" role="status" aria-live="polite" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+            {stepCheck.pending ? <p>Checking this step's requirements...</p> : stepCheck.error ? <><p>{stepCheck.error}</p><button type="button" className="mt-2 underline" data-studio-guide="assignment-retry-check" onClick={stepCheck.retry}>Retry step check</button></> : <><p className="font-semibold">Complete the following before selecting Next:</p><ul className="mt-2 list-disc space-y-1 pl-5">{stepCheck.missing.map(check => <li key={check.key}>{check.label}</li>)}</ul></>}
           </div>}
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-background-200 pt-4">
             <button
@@ -699,7 +704,7 @@ export function AssignmentSubmissionForm({
                 {step < 7 ? (
                   <button
                     type="button"
-                    onClick={() => void goNext()}
+                    data-studio-guide="assignment-next" onClick={() => void goNext()}
                     disabled={loadFailed || savingDraft || submittingProgress || !stepCheck.ready}
                     aria-describedby={!locked && !stepCheck.ready ? 'assignment-step-required' : undefined}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-40"
@@ -707,13 +712,13 @@ export function AssignmentSubmissionForm({
                     Next<AppIcon className="ri-arrow-right-line" />
                   </button>
                 ) : locked ? (
-                  <button type="button" onClick={() => setPreviewOpen(true)} className="inline-flex items-center gap-1.5 rounded-xl bg-primary-600 px-5 py-2.5 text-sm font-bold text-white">
+                  <button type="button" data-studio-guide="assignment-preview" onClick={() => setPreviewOpen(true)} className="inline-flex items-center gap-1.5 rounded-xl bg-primary-600 px-5 py-2.5 text-sm font-bold text-white">
                     <AppIcon className="ri-eye-line" />Preview submission
                   </button>
                 ) : (
                   <button
                     type="button"
-                    onClick={() => void submit()}
+                    data-studio-guide="assignment-submit" onClick={() => void submit()}
                     aria-describedby={!learningConfirmed ? 'learning-confirmation-required' : undefined}
                     disabled={loadFailed || checking || savingDraft || submittingProgress || !learningConfirmed || checks.length !== 13 || checks.some(check => !check.passed)}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-primary-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-40"
@@ -749,7 +754,7 @@ export function AssignmentSubmissionForm({
                   <h2 className="mt-1 truncate font-heading text-lg font-bold text-foreground-950">{evidencePreview ? evidencePreview.file.filename : title}</h2>
                 </div>
               </div>
-              <button type="button" onClick={closeSubmissionPreview} className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-background-100 text-foreground-600 hover:bg-background-200">
+              <button data-studio-guide="assignment-preview-close" aria-label="Close submission preview" type="button" onClick={closeSubmissionPreview} className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-background-100 text-foreground-600 hover:bg-background-200">
                 <AppIcon className="ri-close-line" />
               </button>
             </div>

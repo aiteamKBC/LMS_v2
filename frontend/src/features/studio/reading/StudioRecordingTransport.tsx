@@ -65,7 +65,7 @@ export function StudioRecordingTransport({ audioRef, children, title, presentati
   if (presentation === 'reference') return <div className="studio-reference-audio-transport">
     {children}
     <div className="flex items-center gap-3"><Cover seed={title} kind="audio" className="h-16 w-14 shrink-0" /><p className="min-w-0 flex-1 text-sm font-semibold">{title}</p>
-      <button className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-forest text-primary-foreground" onClick={() => void toggle()} aria-label={state.playing ? 'Pause recording' : 'Play recording'}>{state.playing ? <Pause size={18} /> : <Play size={18} />}</button>
+      <button data-studio-guide="reading-play" className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-forest text-primary-foreground" onClick={() => void toggle()} aria-label={state.playing ? 'Pause recording' : 'Play recording'}>{state.playing ? <Pause size={18} /> : <Play size={18} />}</button>
       <button onClick={stop} aria-label="Stop recording" disabled={!state.playing && !state.current}><Square size={15} /></button>
     </div>
     <div className="mt-3"><RecordingWaveform source={audioRef.current?.currentSrc || audioRef.current?.src || ''} duration={state.duration} current={state.current} onSeek={current => { if (audioRef.current) audioRef.current.currentTime = current; }} /></div>

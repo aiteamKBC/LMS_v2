@@ -85,6 +85,14 @@ def _update_component_upload_settings(component_id, component_type, metadata):
 
 @csrf_exempt
 def curriculum_component_collection(request):
+    from curriculum_api.catalogue.infrastructure.component_collection import optimized_collection_response
+    try:
+        optimized = optimized_collection_response(request)
+        if optimized is not None:
+            return optimized
+    except Exception:
+        logger.exception('Unable to load component builder rows.')
+        return json_error('Unable to load component builder rows.', status=500)
     from curriculum_api.catalogue.api.content_commands import curriculum_component_collection as implementation
     return implementation(
         request,

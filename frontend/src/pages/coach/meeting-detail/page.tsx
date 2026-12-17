@@ -358,6 +358,30 @@ export default function CoachMeetingDetail() {
     }
   };
 
+  const cancelImportedMeeting = async () => {
+    if (!event || !importedReview?.canCancelMeeting || coach.isViewingAsCoach) return;
+    const confirmation = await Swal.fire({
+      icon: 'warning', title: 'Cancel this meeting?',
+      text: 'The Outlook/Teams invitation and LMS booking will be cancelled. Saved review work stays on the review.',
+      showCancelButton: true, confirmButtonText: 'Cancel Meeting', cancelButtonText: 'Keep Meeting',
+      confirmButtonColor: '#b91c1c',
+    });
+    if (!confirmation.isConfirmed) return;
+    setBusy(true);
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      const result = await runCoachCalendarAction(event, 'cancel');
+      updateEvent(result.event);
+      setImportedReviewReload(value => value + 1);
+      setActionNotice('Meeting cancelled in LMS and Outlook/Teams.');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to cancel this meeting.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const onImportedAttendanceLinkChange = () => {
     const reviewId = importedReview?.instance.id;
     if (!reviewId) return;
@@ -573,10 +597,11 @@ export default function CoachMeetingDetail() {
   const canBookImported = Boolean(!coach.isViewingAsCoach && importedBooking?.canBook);
   const canRescheduleImported = Boolean(!coach.isViewingAsCoach && importedBooking?.canReschedule);
   const canAttachImported = Boolean(!coach.isViewingAsCoach && importedBooking?.canAttach);
+  const canCancelImported = Boolean(importedReview?.canCancelMeeting);
   const importedBookingConflict = Boolean(importedBooking?.conflict);
   const showScheduleFields = canEditBooking || canBookImported || canRescheduleImported;
   const showMeetingActions = canEditBooking || event?.status === 'in-progress' || (event?.reviewSource === 'aptem' && event.status === 'scheduled')
-    || canBookImported || canAttachImported || importedBookingConflict;
+    || canBookImported || canAttachImported || canCancelImported || importedBookingConflict;
   const bookingPanelTitle = event?.status === 'not-scheduled'
     ? `Schedule ${isProgressReview ? 'Review' : 'Meeting'}`
     : event?.status === 'in-progress'
@@ -669,6 +694,7 @@ export default function CoachMeetingDetail() {
                   {canEditBooking ? <RowAction label={event.status === 'not-scheduled' ? 'Schedule' : 'Reschedule'} icon="ri-calendar-check-line" emphasis="primary" disabled={busy} onClick={() => { void handleSchedule(); }} /> : null}
                   {canBookImported || canRescheduleImported ? <RowAction label={canRescheduleImported ? 'Reschedule' : isProgressReview ? 'Book Review' : 'Book Meeting'} icon="ri-calendar-check-line" emphasis="primary" disabled={busy || !scheduleForm.date || !scheduleForm.time} onClick={() => { void bookImportedReview(false); }} /> : null}
                   {canAttachImported ? <RowAction label="Retry linking meeting" icon="ri-link" disabled={busy} onClick={() => { void bookImportedReview(true); }} /> : null}
+                  {canCancelImported ? <RowAction label="Cancel Meeting" icon="ri-close-circle-line" disabled={busy || coach.isViewingAsCoach} onClick={() => { void cancelImportedMeeting(); }} /> : null}
                   {event.reviewSource === 'aptem' ? <RowAction label="Open Review" icon="ri-file-list-3-line" emphasis="primary" disabled={busy} onClick={() => { void openReviewWorkflow(false); }} /> : null}
                   {(event.status === 'scheduled' || event.status === 'in-progress') && url ? <RowAction label="Join Meeting" icon="ri-video-on-line" emphasis="meeting" disabled={busy} onClick={() => { void handleJoin(); }} /> : null}
                   {event.status === 'scheduled' && event.reviewTemplateId ? <RowAction label="Mark In Progress" icon="ri-play-circle-line" disabled={busy} onClick={() => { void markReviewInProgress(); }} /> : null}

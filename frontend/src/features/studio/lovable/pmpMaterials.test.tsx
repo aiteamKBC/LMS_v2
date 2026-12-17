@@ -33,12 +33,21 @@ it.each([false, true])('renders all 18 in order without Point metadata and prese
   expect(screen.getAllByText('PowerPoint presentation')).toHaveLength(3);
 });
 
-it('uses saved same-week membership for all three Points without title parsing or duplicate rendering', () => {
+it.each([['M', 'W'], ['ANOTHER-MODULE', 'ANOTHER-WEEK']])('groups categories inside each verified Point for %s/%s without changing membership', (moduleId, weekId) => {
   const points = [1, 2, 3].map((n, i) => ({ id: `point-${n}`, title: `Topic ${n}`, componentIds: materials.slice(i * 6, i * 6 + 6).map(a => a.id) }));
-  const result = partitionHomeResources(week, selected, { weeks: { W: { moduleId: 'M', points } } });
+  const before = JSON.stringify(selected);
+  const result = partitionHomeResources({ ...week, moduleId, weekId }, selected, { weeks: { [weekId]: { moduleId, points } } });
   expect(result.groups.map(g => g.activities.length)).toEqual([6, 6, 6]);
   expect(result.other).toEqual([]);
   const page = render(<>{result.groups.map((g, i) => <PointSection key={g.point?.id} point={referencePoint(g, i)} handlers={handlers} />)}</>);
-  expect([...page.container.querySelectorAll('[data-component-id]')].map(el => el.getAttribute('data-component-id'))).toEqual(materials.map(a => a.id));
+  for (const n of [1, 2, 3]) {
+    const section = page.container.querySelector(`[data-point-id="point-${n}"]`)!;
+    expect([...section.querySelectorAll('[data-component-id]')].map(el => el.getAttribute('data-component-id')))
+      .toEqual([0, 1, 3, 4, 5, 2].map(i => `P${n}-${i}`));
+  }
+  const renderedIds = [...page.container.querySelectorAll('[data-component-id]')].map(el => el.getAttribute('data-component-id'));
+  expect([...renderedIds].sort()).toEqual(materials.map(a => a.id).sort());
+  expect(new Set(renderedIds).size).toBe(materials.length);
+  expect(JSON.stringify(selected)).toBe(before);
   expect(page.container.querySelectorAll('[data-point-id]')).toHaveLength(3);
 });

@@ -72,7 +72,7 @@ class DirectoryPerformanceTests(SimpleTestCase):
         with patch('coach_api.services.dashboard.current.performance_learner_metrics',
                    side_effect=AssertionError('Reviews must not load hours or attendance') if metric == 'reviews' else None,
                    return_value={OWNER: {'attendanceRate': 76 if available else None, 'otjhAvailable': available,
-                                        'onTrack': 12, 'needAttention': 5, 'atRisk': 2}}), \
+                                        'onTrack': 12, 'needAttention': 5, 'atRisk': 2, 'unavailable': 0}}), \
              patch.object(views, 'get_learner_db_alias', return_value='default'), \
              patch('learner_api.learner_coach_columns.learner_coach_keyed', return_value=keyed), \
              patch.object(views, 'connections', {'default': connection}):

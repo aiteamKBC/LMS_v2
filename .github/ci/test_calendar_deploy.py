@@ -138,6 +138,29 @@ esac
         path = self.root / 'events'
         return path.read_text() if path.exists() else ''
 
+    def smoke_result(self, probe_fail):
+        self.command('curl', '''
+case "$*" in *coach_api*) printf 401;; *) printf 200;; esac
+''')
+        self.command('health-python', '''
+echo "probe $*" >> "$EVENTS"
+exit "${PROBE_FAIL:-0}"
+''')
+        return self.run_step('smoke', SITE_URL='https://example.invalid',
+                             PYTHON='health-python', PROBE_FAIL=str(probe_fail))
+
+    def test_successful_smoke_requires_the_backend_readiness_probe(self):
+        result = self.smoke_result(0)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('probe .github/ci/backend_health_smoke.py https://example.invalid',
+                      (self.root / 'events').read_text())
+
+    def test_failed_readiness_probe_fails_smoke_even_when_pages_return_200(self):
+        result = self.smoke_result(1)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('/learner/home -> 200', result.stdout)
+        self.assertIn('/coach_api/qms/deep-dive/records/summary/ -> 401', result.stdout)
+
     def test_candidate_push_never_changes_live_or_canonical_commit_tags(self):
         result = self.run_step('push-candidate')
         self.assertEqual(result.returncode, 0, result.stderr)

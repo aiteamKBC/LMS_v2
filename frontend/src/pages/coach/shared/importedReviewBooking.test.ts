@@ -1,3 +1,4 @@
+import type { ReviewInstanceFormDefinition } from '@/api/reviewInstances';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { adoptMigratedReviewBooking, fetchReviewInstanceForm, initializeMigratedReview } from '@/api/reviewInstances';
 import { adoptExistingMigratedMeeting, loadImportedReviewForBooking } from './importedReviewBooking';
@@ -26,14 +27,14 @@ describe('automatic imported meeting adoption', () => {
     expect(adoptMigratedReviewBooking).toHaveBeenCalledExactlyOnceWith(data.instance.id, signal);
   });
 
-  it.each(['viewAs', 'native', 'preview', 'readOnly', 'completed', 'scheduled', 'in-progress', 'templateConflict', 'bookingConflict', 'unsynced', 'unbooked', 'noPermission', 'psp', 'aborted'])('does not write for %s', async reason => {
+  it.each(['viewAs', 'native', 'preview', 'readOnly', 'completed', 'scheduled', 'templateConflict', 'bookingConflict', 'unsynced', 'unbooked', 'noPermission', 'psp', 'aborted'])('does not write for %s', async reason => {
     const data = existing();
     const controller = new AbortController();
     if (reason === 'native') data.source = undefined;
     if (reason === 'preview') data.previewOnly = true;
     if (reason === 'readOnly') data.readOnly = true;
     if (reason === 'completed') data.instance.completedAt = '2026-09-23T10:00:00Z';
-    if (['scheduled', 'in-progress'].includes(reason)) data.localStatus = reason;
+    if (reason === 'scheduled') data.localStatus = reason;
     if (reason === 'templateConflict') data.templateSync = { status: 'conflict', upToDate: false };
     if (reason === 'bookingConflict') data.booking!.conflict = true;
     if (reason === 'unsynced') data.booking!.syncState = 'failed';
@@ -72,4 +73,22 @@ describe('automatic imported meeting adoption', () => {
     expect(onAdoptionError).toHaveBeenCalledExactlyOnceWith(error);
     expect(onAdopted).not.toHaveBeenCalled();
   });
+});
+
+it('reuses a verified meeting for an in-progress imported Progress Review', async () => {
+  const definition = {
+    source: 'aptem', migratedForm: true, readOnly: false, previewOnly: false,
+    localStatus: 'in-progress',
+    instance: { id: 'imported-review:synthetic', learnerId: 42, status: 'in-progress',
+      targetDate: '2027-01-15', completedAt: null },
+    template: { reviewTypeCode: 'aptem_progress_review' },
+    booking: { canAttach: true, booked: true, conflict: false, syncState: 'synced' },
+  } as ReviewInstanceFormDefinition;
+  const linked = { ...definition, booking: { ...definition.booking, canAttach: false } };
+  vi.mocked(adoptMigratedReviewBooking).mockResolvedValueOnce(linked);
+
+  await expect(adoptExistingMigratedMeeting(definition, { viewingAsCoach: false }))
+    .resolves.toBe(linked);
+  expect(adoptMigratedReviewBooking).toHaveBeenCalledOnce();
+  expect(adoptMigratedReviewBooking).toHaveBeenCalledWith(definition.instance.id, undefined);
 });

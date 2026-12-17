@@ -167,8 +167,10 @@ def submit_video_progress(request, component_id):
     # The learner chooses Timer or Input before finishing. Keep that selection
     # for display and actual-hours totals; verifiedSeconds remains separate
     # signed-session evidence. Explicit units prevent hours/minutes ambiguity.
-    time_taken = _format_clock(tracking["claimedSeconds"])
-    selected_time = f'{tracking["claimedSeconds"] / 60} minutes'
+    from .time_tracking import selected_duration
+    selected_seconds = selected_duration(tracking, time_entry_source)
+    time_taken = _format_clock(selected_seconds)
+    selected_time = f'{selected_seconds / 60} minutes'
 
     # Slim, id-referenced record. The videoTitle/week/module NAMES are dropped —
     # the plan tree resolves them from componentId.

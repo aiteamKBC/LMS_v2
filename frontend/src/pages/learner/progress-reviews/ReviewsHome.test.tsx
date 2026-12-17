@@ -165,8 +165,8 @@ describe('review learner navigation and safe actions', () => {
 
   it('selects a future programme review in the summary card without opening its detail page', () => {
     const props = mount({ sessions: [
-      session('attended', { scheduledDate: '2026-09-01', meetingOutcome: 'completed' }),
-      session('next', { scheduledDate: '2026-09-15' }),
+      session('attended', { date: '2026-09-01', targetDate: '2026-09-01', scheduledDate: '2026-09-01', meetingOutcome: 'completed' }),
+      session('next', { date: '2026-09-15', targetDate: '2026-09-15', scheduledDate: '2026-09-15' }),
       session('future', { date: '2027-01-01', targetDate: '2027-01-01', scheduledDate: null, status: 'not-scheduled' }),
     ] });
     const timeline = within(screen.getByRole('region', { name: 'Progress review programme timeline' }));
@@ -410,7 +410,7 @@ describe('review learner navigation and safe actions', () => {
 
 
 it.each(['card', 'list'])('shows an Aptem appointment in the %s while preserving the booking callback', view => {
-  const row: LearnerCalendarEvent = { ...review, id: 'imported-review:42', eventKey: 'imported-review:42',
+  const row: LearnerCalendarEvent = { ...session('imported-review:42'), id: 'imported-review:42', eventKey: 'imported-review:42',
     title: 'Progress Review 1', source: 'progress-review', reviewSource: 'aptem', status: 'scheduled',
     targetDate: '2026-12-16', scheduledDate: '2026-12-16', scheduledTime: null,
     importedReview: { id: '42', aptemReviewId: '42', name: 'Progress Review 1', type: 'Progress Review',
@@ -447,7 +447,7 @@ it.each(['card', 'list'])('shows an Aptem appointment in the %s while preserving
 });
 
 it('shows the separate LMS appointment for an imported review', () => {
-  const row: LearnerCalendarEvent = { ...review, id: 'imported-review:42', eventKey: 'imported-review:42',
+  const row: LearnerCalendarEvent = { ...session('imported-review:42'), id: 'imported-review:42', eventKey: 'imported-review:42',
     source: 'progress-review', reviewSource: 'aptem', status: 'scheduled',
     date: '2027-01-14', targetDate: '2027-01-12', scheduledDate: '2027-01-14', scheduledTime: '15:00',
     calendarEventKey: 'review:42', bookingStatus: 'scheduled', syncState: 'synced',

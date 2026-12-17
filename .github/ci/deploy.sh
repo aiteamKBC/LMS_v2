@@ -172,7 +172,9 @@ case "${1:?sub-command}" in
       [[ "$code" =~ $2 ]] || { echo "::error::$1 returned $code"; fail=1; }
     }
     check "/" '^200$'
-    check "/health/" '^200$'
+    # /health/ is the private ALB liveness path; the public CDN may serve
+    # React's index.html there with HTTP 200. Verify Django and DB readiness.
+    "$PYTHON" .github/ci/backend_health_smoke.py "$SITE_URL" || fail=1
     check "/learner/home" '^200$'             # React route (CloudFront function)
     check "/login_api/me/" '^(200|401|403)$'  # Django answers, not a 5xx
     check "/learner_api/" '^(200|401|403|404)$'

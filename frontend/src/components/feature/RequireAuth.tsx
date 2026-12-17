@@ -6,6 +6,7 @@ import { OldOtjhGate } from '@/features/old-otjh/hooks';
 import { LearnerProgrammeGate } from './LearnerProgrammeGate';
 import { FirstSessionGate } from './FirstSessionGate';
 import { unmatchedReviewLoginPath } from '@/lib/unmatchedReviewIntent';
+import { feedbackSignInQuery } from '@/lib/feedbackSignIn';
 
 /**
  * The router-level gate. Everything that is not explicitly public in
@@ -57,8 +58,8 @@ export function RequireAuth() {
   const account = auth.account;
 
   if (!account) {
-    // Preserve only the explicit coach attendance review intent.
-    return <Navigate to={unmatchedReviewLoginPath(location)} replace />;
+    const feedbackQuery = feedbackSignInQuery(`${location.pathname}${location.search}`);
+    return <Navigate to={feedbackQuery ? `/login${feedbackQuery}` : unmatchedReviewLoginPath(location)} replace />;
   }
 
   if (!mayAccessRoute(location.pathname, account)) {

@@ -39,6 +39,7 @@ import secrets
 import threading
 import time
 
+from config.performance import stage as performance_stage
 from django.conf import settings
 from django.core.cache import caches
 from django.db import transaction
@@ -126,6 +127,7 @@ def bump(namespace, record_ids, using=None):
     if not ids:
         return
 
+    @performance_stage('cache_invalidation')
     def apply():
         _set_versions(namespace, ids)
     try:
@@ -134,6 +136,7 @@ def bump(namespace, record_ids, using=None):
         apply()
 
 
+@performance_stage('cache_generation')
 def bump_generation(namespace):
     try:
         strict('set', generation_key(namespace), new_version(), timeout=None)

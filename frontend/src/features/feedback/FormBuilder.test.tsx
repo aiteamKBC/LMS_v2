@@ -1,14 +1,41 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as XLSX from 'xlsx';
 
 import { feedbackApi, type FeedbackForm } from '@/api/feedback';
+import { FEEDBACK_TYPE_LABELS } from './feedbackDashboardData';
 import { FormBuilder } from './FormBuilder';
 
-vi.mock('sweetalert2', () => ({ default: { fire: vi.fn() } }));
 Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+vi.mock('@/api/feedback', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/api/feedback')>();
+  return { ...actual, feedbackApi: Object.fromEntries(Object.keys(actual.feedbackApi).map(key => [key, vi.fn()])) };
+});
+vi.mock('sweetalert2', () => ({ default: { fire: vi.fn() } }));
+afterEach(cleanup);
+beforeEach(() => { vi.resetAllMocks(); vi.mocked(feedbackApi.qrPublication).mockResolvedValue({ publication: null }); });
+
+it.each(Object.entries(FEEDBACK_TYPE_LABELS))('shows one shared QR for %s', async (formType, label) => {
+  const form = { id: 9, title: 'Example feedback', version: 1, formType, structureLocked: true, sections: [] } as FeedbackForm;
+  vi.mocked(feedbackApi.getForm).mockResolvedValue({ form });
+  render(<MemoryRouter initialEntries={['/forms/9/edit']}><Routes><Route path="/forms/:formId/edit" element={<FormBuilder />} /></Routes></MemoryRouter>);
+  const lecture = formType === 'post_lecture';
+  const card = await screen.findByRole('region', { name: lecture ? 'One Live Sessions Feedback QR' : `${label} QR` });
+  expect(within(card).getByText(`${window.location.origin}${lecture ? '/lecture-feedback' : `/feedback/assigned/${formType}`}`)).toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: `${label} assignment QR` })).not.toBeInTheDocument();
+});
+
+it('lets staff select a published form for its shared QR', async () => {
+  const form = { id: 9, title: 'Module survey', formType: 'end_module', status: 'published', isCurrent: true, sections: [] } as FeedbackForm;
+  vi.mocked(feedbackApi.getForm).mockResolvedValue({ form });
+  vi.mocked(feedbackApi.setQrPublication).mockResolvedValue({ publication: { formId: 9, title: form.title, available: true } });
+  render(<MemoryRouter initialEntries={['/forms/9/edit']}><Routes><Route path="/forms/:formId/edit" element={<FormBuilder />} /></Routes></MemoryRouter>);
+  await userEvent.click(await screen.findByRole('button', { name: 'Use this form for the QR' }));
+  expect(feedbackApi.setQrPublication).toHaveBeenCalledWith(9, true);
+  expect(await screen.findByRole('button', { name: 'Remove from QR' })).toBeInTheDocument();
+});
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -104,7 +131,7 @@ describe('post-lecture feedback delivery scope', () => {
     const user = userEvent.setup();
     render(<MemoryRouter><FormBuilder /></MemoryRouter>);
 
-    expect(screen.getByText('One Live Sessions Feedback QR')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'One Live Sessions Feedback QR' })).toBeVisible();
     expect(screen.getByText(`${window.location.origin}/lecture-feedback`)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Download QR' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Copy link' })).toBeVisible();

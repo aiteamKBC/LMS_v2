@@ -44,18 +44,24 @@ export function PointSection({ point, label, handlers, index = 0, feature = fals
   const [collapsed, setCollapsed] = useState(() => label == null && total > 0 && doneCount === total);
   const num = feature ? "CS" : point.number == null ? "—" : String(point.number).padStart(2, "0");
   const Deco = index % 2 ? Rings : Topo;
-  // Keep the canonical activity sequence, including interleaved formats.
-  // Reuse the approved category layouts for each contiguous run.
+  // Group only verified Learning Points. Other assigned/case-study sections
+  // retain their sequence; canonical activities and Reading Room links stay intact.
+  const groupCategories = point.group.point != null && label == null;
   const sections: { group: typeof groups[number]; items: Activity[] }[] = [];
   for (const activity of point.activities) {
     if (visibleActivityIds && !visibleActivityIds.has(activity.id)) continue;
     if (isReadingRoomAudio(activity)) continue;
     const group = groups.find(item => item.types.includes(activity.type));
     if (!group) continue;
-    const last = sections.at(-1);
-    if (last?.group === group) last.items.push(activity);
+    const existing = groupCategories ? sections.find(section => section.group === group) : sections.at(-1);
+    if (existing?.group === group) existing.items.push(activity);
     else sections.push({ group, items: [activity] });
   }
+  // Keep category first appearance and each category's source order, with
+  // quizzes after all learning materials regardless of stored display_order.
+  const orderedSections = groupCategories
+    ? [...sections.filter(section => section.group.key !== 'quiz'), ...sections.filter(section => section.group.key === 'quiz')]
+    : sections;
   const { unresolved: allUnresolved } = tutorConversationMapping(point.activities, '', readingScope);
   const unresolved = allUnresolved.filter(a => !visibleActivityIds || visibleActivityIds.has(a.id));
 
@@ -71,7 +77,7 @@ export function PointSection({ point, label, handlers, index = 0, feature = fals
       <header className={cn("relative overflow-hidden", feature ? "bg-brand-deep text-primary-foreground" : accents[index % accents.length])}>
         <div className={cn("absolute inset-0", feature ? "pattern-grid-light" : patterns[index % patterns.length], "[mask-image:linear-gradient(to_left,black,transparent_75%)]")} aria-hidden />
         <Deco className="absolute -right-24 -top-24 h-80 w-80" stroke={feature ? "var(--paper)" : "var(--forest)"} opacity={feature ? 0.2 : 0.22} />
-        <div className="relative grid grid-cols-[minmax(0,1fr)_auto] items-start gap-4 p-6 sm:p-8">
+        <div className="studio-point-heading relative grid grid-cols-[minmax(0,1fr)_auto] items-start gap-4 p-6 sm:p-8">
           <div className="min-w-0">
             <div className="flex items-baseline gap-4">
               <span className={cn("font-display text-6xl font-light leading-none sm:text-7xl", feature ? "text-quiz" : "text-primary/80")}>{num}</span>
@@ -97,10 +103,10 @@ export function PointSection({ point, label, handlers, index = 0, feature = fals
       </header>
 
       {!collapsed && (
-        <div className="space-y-9 px-4 py-7 sm:px-8 sm:py-8">
+        <div className="studio-point-content space-y-9 px-4 py-7 sm:px-8 sm:py-8">
           <PointGuidance point={point} />
 
-          {sections.map(({ group: g, items }) => {
+          {orderedSections.map(({ group: g, items }) => {
             return (
               <div key={items[0].id}>
                 <h3 className="mb-4 flex items-center gap-3 text-sm font-semibold text-muted-foreground">{g.title}<span className="font-display text-base text-primary/60">{items.length}</span><span className="h-px flex-1 bg-border" /></h3>

@@ -39,7 +39,7 @@ class CoachCsrfIntegrationTests(CoachTransactionTestCase):
         if staff_ids:
             StaffUser.objects.filter(id__in=staff_ids).delete()
         coach_ids = [coach.pk for coach in self._coaches]
-        CoachAbsenceReport.objects.filter(coach_id__in=coach_ids).delete()
+        CoachAbsenceReport.objects.filter(owner_coach_id__in=coach_ids).delete()
         CoachCalendarEvent.objects.filter(owner_coach_id__in=coach_ids).delete()
         PlacementCoach.objects.filter(pk__in=coach_ids).delete()
         super().tearDown()
@@ -198,7 +198,9 @@ class CoachCsrfIntegrationTests(CoachTransactionTestCase):
                 owned_queryset.update.assert_not_called()
 
     def test_valid_csrf_token_does_not_replace_authentication(self):
+        self._authenticate_coach()
         csrf_token = self._csrf_token()
+        del self.client.cookies[COOKIE_NAME]
         response = self._json(
             "PATCH",
             "/coach_api/coach/caseload/101/coach-rag",

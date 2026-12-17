@@ -1,3 +1,4 @@
+import { StudioGuidanceProvider } from '../ai/GuidanceProvider';
 ﻿import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Menu } from 'lucide-react';
@@ -20,14 +21,15 @@ import '../lovable/reference.css';
 import '../lovable/integration.css';
 import { StudioPenCursor } from '../cursor/StudioPenCursor';
 import '../assessment/completionRecovery.css';
+import { StudioAI } from '../ai/StudioAI';
 
 export default function StudioLayout() {
   const { auth } = useAuth();
   const { kind, learnerId } = useParams();
   const scope = `${auth.account?.id}:${kind ?? ''}:${learnerId ?? ''}`;
-  return <ActivityDialogPresentation.Provider value="studio"><ExplicitDialogDismissal.Provider value={true}><StudioCommunityProvider key={scope}><StudioCoachingProvider><StudioRemindersProvider>
+  return <ActivityDialogPresentation.Provider value="studio"><ExplicitDialogDismissal.Provider value={true}><StudioGuidanceProvider key={scope}><StudioCommunityProvider key={scope}><StudioCoachingProvider><StudioRemindersProvider>
     <StudioLearningProvider><StudioWorkspace /></StudioLearningProvider>
-  </StudioRemindersProvider></StudioCoachingProvider></StudioCommunityProvider></ExplicitDialogDismissal.Provider></ActivityDialogPresentation.Provider>;
+  </StudioRemindersProvider></StudioCoachingProvider></StudioCommunityProvider></StudioGuidanceProvider></ExplicitDialogDismissal.Provider></ActivityDialogPresentation.Provider>;
 }
 
 function StudioWorkspace() {
@@ -56,7 +58,7 @@ function StudioWorkspace() {
   return <div data-studio-shell data-studio-page={page.id} className={`${tokens.theme} studio-lovable studio-workspace`}>
     <StudioPenCursor />
     <a className="studio-skip-link" href="#studio-main-content">Skip to Studio content</a>
-    <header aria-label="Studio workspace" className="studio-workspace-heading sticky top-0 z-30 border-b border-border/60 bg-background/80 backdrop-blur-md">
+    <header aria-label="Studio workspace" className="studio-workspace-heading sticky top-0 z-40 border-b border-border/60 bg-background/80 backdrop-blur-md">
       <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-3 sm:px-6">
         <button className="grid h-10 w-10 shrink-0 place-items-center rounded-full border bg-card" aria-label="Open Studio navigation" aria-haspopup="dialog" aria-expanded={menuOpen} onClick={openMenu}><Menu size={20} /></button>
         <div className="min-w-0 flex-1"><p className="truncate font-display text-lg font-semibold leading-tight">LMS Studio</p><p className="truncate text-xs text-muted-foreground">{learningRoute ? selected ? `${moduleTitle ?? ''} · Week ${String(selected.weekNumber).padStart(2, '0')}` : 'Your learning week' : page.label}</p></div>
@@ -65,5 +67,6 @@ function StudioWorkspace() {
     </header>
     <Content id="studio-main-content" tabIndex={-1} className={learningRoute ? '' : 'studio-other-page'}><StudioRouteContent /></Content>
     {menuOpen && <StudioWeekMenu onClose={() => setMenuOpen(false)} />}
+    <StudioAI />
   </div>;
 }

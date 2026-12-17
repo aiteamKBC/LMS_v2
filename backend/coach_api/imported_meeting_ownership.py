@@ -202,6 +202,7 @@ def _finalize_owned_booking(record, warning, event, target):
         with connections['default'].cursor() as cursor:
             cursor.execute("SET LOCAL coach.aptem_owner_verified_sync = 'on'")
         current.graph_event_id = record.graph_event_id
+        current.graph_immutable_event_id = record.graph_immutable_event_id
         current.graph_organizer_email = record.graph_organizer_email
         current.meeting_provider = record.meeting_provider
         current.meeting_link = record.meeting_link

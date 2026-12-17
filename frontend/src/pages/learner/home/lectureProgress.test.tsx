@@ -13,7 +13,7 @@ afterEach(cleanup);
 const workspace = lectureProgressFixture();
 const read = () => ({ data: lectureSummaryFixture(workspace), progress: programmeLectureProgress(workspace), loading: false, isFetching: false, error: '', refresh: vi.fn() });
 const home: HomeProgress = { period: { start: '2026-01-01', end: '2026-12-06' },
-  otjh: { actual: 10, submitted: 0, planned: 20, percent: 50, missingPlannedActivities: 0 },
+  otjh: { actual: 10, freeCourseActual: 0, submitted: 0, planned: 20, percent: 50, missingPlannedActivities: 0 },
   activities: { completed: 1, total: 2 }, assignments: { completed: 0, total: 1 },
   lectures: { completed: 38, total: 43 }, modules: { completed: 1, total: 2 }, undatedActivities: 0 };
 const wrapper = ({ children }: { children: React.ReactNode }) => <MemoryRouter>{children}</MemoryRouter>;

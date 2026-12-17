@@ -99,7 +99,7 @@ def run(target, name):
         django.setup()
         from django.apps import apps
         from django.db import connections
-        from learner_api.models import EnrolmentUser
+        from learner_api.models import Employer, EnrolmentUser, LearnerProfile
         from login.models import LoginAccount
         from .models import Event, FeedbackEventRecipient, FeedbackForm
         conn = connections['default']
@@ -108,7 +108,7 @@ def run(target, name):
             assert cursor.fetchone() == (name, '127.0.0.1', target['port'])
             cursor.execute("SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema')")
             assert cursor.fetchone()[0] == 0
-        models = list(apps.get_app_config('engagement_api').get_models()) + [LoginAccount, EnrolmentUser]
+        models = list(apps.get_app_config('engagement_api').get_models()) + [LoginAccount, EnrolmentUser, LearnerProfile, Employer]
         schemas = {model._meta.db_table.split('"."')[0].strip('"') for model in models if '"."' in model._meta.db_table}
         with conn.cursor() as cursor:
             for schema in schemas:
@@ -119,7 +119,7 @@ def run(target, name):
                     field.db_constraint = False
         with conn.schema_editor() as editor:
             for model in models:
-                if model._meta.model_name != 'feedbackattendeeemailsetting':
+                if model._meta.model_name not in {'feedbackattendeeemailsetting', 'feedbackassignmentnotice', 'feedbackqrpublication', 'feedbackqrresponse'}:
                     editor.create_model(model)
         legacy_event = Event.objects.create(title='Preserved event', description='', date='', time='', location='', type='online', organizer='Test')
         legacy_recipient = FeedbackEventRecipient.objects.create(event=legacy_event, attendee_name='Preserved guest', attendee_email='preserved@example.test')
@@ -137,6 +137,14 @@ def run(target, name):
         for _ in range(2):
             with conn.schema_editor() as editor:
                 email_migration.install(None, editor)
+        notice_migration = importlib.import_module('engagement_api.migrations.0020_feedback_assignment_notices')
+        for _ in range(2):
+            with conn.schema_editor() as editor:
+                notice_migration.install(None, editor)
+        qr_migration = importlib.import_module('engagement_api.migrations.0021_feedback_qr')
+        for _ in range(2):
+            with conn.schema_editor() as editor:
+                qr_migration.install(None, editor)
         with conn.cursor() as cursor:
             cursor.execute((Path(__file__).resolve().parents[1] / 'sql/2026-11-30_online_event_feedback_email_settings.sql').read_text(encoding='utf-8'), params=None)
         legacy_recipient.refresh_from_db()
@@ -146,7 +154,9 @@ def run(target, name):
             cursor.execute("SELECT column_name,is_nullable FROM information_schema.columns WHERE table_schema='Feedback' AND table_name='feedback_event_recipients' AND column_name IN ('event_id','form_id','organization') ORDER BY column_name")
             assert cursor.fetchall() == [('event_id', 'YES'), ('form_id', 'YES'), ('organization', 'NO')]
         print('PASS: migration applied twice; previous event recipient preserved; new columns verified.')
-        suite = unittest.defaultTestLoader.loadTestsFromName('engagement_api.test_attendee_feedback')
+        suite = unittest.defaultTestLoader.loadTestsFromNames([
+            'engagement_api.test_attendee_feedback', 'engagement_api.test_assignment_notices', 'engagement_api.test_qr_feedback',
+        ])
         from concurrent.futures import ThreadPoolExecutor
         from threading import Event as ThreadEvent
         from django.db import IntegrityError, transaction

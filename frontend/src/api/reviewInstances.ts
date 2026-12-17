@@ -8,6 +8,7 @@ import type { BookingCalendarRules } from './learnerCalendar';
  * coach form is never hard-coded per Review type.
  */
 import { coachFetch } from '@/lib/coachFetch';
+import { coachViewAs } from '@/lib/coachViewAs';
 import { saveReviewPdfResponse } from './reviewPdf';
 import type { CoachMeetingArtifactsResponse, CoachMeetingSummary, CoachMeetingSummaryPayload } from '@/pages/coach/shared/calendarEvents';
 
@@ -246,6 +247,7 @@ export interface ReviewInstanceFormDefinition {
   canInitialize?: boolean;
   /** Server eligibility for the assigned coach's correction workflow. */
   canReopen?: boolean;
+  canCancelMeeting?: boolean;
   sourceStatus?: string;
   localStatus?: string | null;
   bookingCalendar?: BookingCalendarRules;
@@ -445,14 +447,14 @@ export async function downloadReviewInstancePdf(instanceId: string): Promise<voi
  * both ends of the window -- the learner's own programme start date and its
  * own clock -- so no date is sent from here.
  */
-export async function calculateReviewInstanceProgress(instanceId: string) {
-  const response = await coachFetch(`${instanceUrl(instanceId)}/progress`, { method: 'POST' });
+export async function calculateReviewInstanceProgress(instanceId: string, signal?: AbortSignal) {
+  const response = await coachFetch(`${instanceUrl(instanceId)}/progress`, { method: 'POST', signal });
   return readJsonResponse<ReviewInstanceFormDefinition>(response);
 }
 
-export async function calculateMigratedReviewProgress(instanceId: string, progressVersion: string) {
+export async function calculateMigratedReviewProgress(instanceId: string, progressVersion: string, signal?: AbortSignal) {
   return readJsonResponse<ReviewInstanceFormDefinition>(await coachFetch(`${migratedUrl(instanceId)}/progress`, {
-    method: 'POST',
+    method: 'POST', signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ progressVersion }),
   }));
@@ -536,6 +538,17 @@ export async function rescheduleMigratedReview(
     throw new Error(data.message || data.detail || 'The meeting could not be rescheduled.');
   }
   return readJsonResponse<ReviewInstanceFormDefinition>(response);
+}
+
+export async function cancelMigratedReviewMeeting(instanceId: string) {
+  const response = await coachFetch('/coach_api/coach/timetable/events/action', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ eventKey: instanceId, action: 'cancel' }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.message || data.detail || 'The meeting could not be cancelled.');
+  }
 }
 
 export async function fetchPreviousReviewSession(instanceId: string, signal?: AbortSignal) {
@@ -722,8 +735,27 @@ export async function fetchCoachReviewSlots(
   learnerId: number | string,
   date: string,
   durationMinutes: number,
-  options: { excludeEventKey?: string; signal?: AbortSignal } = {},
+  options: { excludeEventKey?: string; signal?: AbortSignal; onCalendarConflict?: (count: number) => void; onBookingReleased?: (eventKeys: string[]) => void } = {},
 ): Promise<string[]> {
+  // Admin view-as is read-only on the server; its availability view must stay
+  // usable without submitting the coach-only reconciliation write.
+  if (!coachViewAs()) {
+    const syncResponse = await coachFetch('/coach_api/coach/reviews/outlook-reconcile', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date }), signal: options.signal,
+    });
+    const sync = await readJsonResponse<{
+      needsReview?: number; releasedEventKeys?: string[]; unverified?: boolean; message?: string;
+    }>(syncResponse);
+    // An unfinished Outlook check is reported in the body rather than as a
+    // server error, so a healthy release is not recorded as serving 5xx.
+    // Booking still stops here until the check succeeds.
+    if (sync.unverified) {
+      throw new Error(sync.message || 'Could not verify the Review bookings with Outlook. Retry.');
+    }
+    options.onCalendarConflict?.(sync.needsReview ?? 0);
+    options.onBookingReleased?.(sync.releasedEventKeys ?? []);
+  }
   const query = new URLSearchParams({ learnerId: String(learnerId), date, durationMinutes: String(durationMinutes) });
   if (options.excludeEventKey) query.set('excludeEventKey', options.excludeEventKey);
   const response = await coachFetch(`/coach_api/coach/reviews/availability?${query}`, { signal: options.signal });

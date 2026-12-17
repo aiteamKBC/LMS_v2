@@ -21,6 +21,30 @@ beforeEach(() => { vi.clearAllMocks(); vi.stubGlobal('fetch', fetchMock); fetchM
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('Saved session results', () => {
+  it('keeps a bound live recording visible when the card still carries an old date', async () => {
+    fetchMock.mockImplementation(() => ok({ sessions: [{ ...session, artifacts: [
+      { id: 'correct-lecture', type: 'recording', state: 'ready', createdAt: '2026-09-01T09:05:00Z' },
+      { id: 'other-day', type: 'recording', state: 'ready', createdAt: '2026-09-08T09:05:00Z' },
+    ] }] }));
+    render(<MemoryRouter><SessionResults seriesId="S1" sessionNumber={1}
+      recordingDate="2026-09-08" learner={{ kind: 'commercial', id: '7' }} /></MemoryRouter>);
+    await screen.findByLabelText('Session recording 1');
+    expect([...document.querySelectorAll('video')].map(video => video.getAttribute('src')))
+      .toEqual([expect.stringContaining('correct-lecture')]);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/S1/sessions/1/'))).toBe(true);
+  });
+
+  it('keeps the actual delivered recording when its scheduled date later differs', async () => {
+    fetchMock.mockImplementation(() => ok({ sessions: [{ ...session,
+      actualStartsAt: '2026-08-31T09:00:00Z', artifacts: [
+        { id: 'delivered', type: 'recording', state: 'ready', createdAt: '2026-08-31T09:05:00Z' },
+      ] }] }));
+    render(<MemoryRouter><SessionResults seriesId="S1" sessionNumber={1}
+      recordingDate="2026-09-01" learner={{ kind: 'apprenticeship', id: '7' }} /></MemoryRouter>);
+    await screen.findByLabelText('Session recording 1');
+    expect(document.querySelector('video')).toHaveAttribute('src', expect.stringContaining('delivered'));
+  });
+
   it('shows occurrence attachments below a dated recording even when uploaded on a different day', async () => {
     fetchMock.mockImplementation(() => ok({ sessions: [{ ...session, artifacts: [
       { ...session.artifacts[0], createdAt: '2026-09-01T09:30:00Z' },

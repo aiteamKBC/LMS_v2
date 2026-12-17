@@ -9,6 +9,7 @@ import { postLoginRouteFor } from '@/lib/routeAccess';
 import styles from './page.module.css';
 import AndroidInstaller from './AndroidInstaller';
 import { clearUnmatchedReview, pendingUnmatchedReview, rememberUnmatchedReview, unmatchedReviewFor, unmatchedReviewPath } from '@/lib/unmatchedReviewIntent';
+import { clearFeedbackTarget, explicitFeedbackTarget, feedbackSignInQuery, feedbackTargetFor, pendingFeedbackIntent, rememberFeedbackTarget } from '@/lib/feedbackSignIn';
 
 // Bundled (not public/): Vite hashes the file name, so a changed picture is a
 // new URL and the year-long immutable cache the deploy sets never serves a stale one.
@@ -23,7 +24,9 @@ function canDownloadAndroid(account: AuthUser | null) {
       && (account.access === 'coach' || account.accesses?.includes('coach'))));
 }
 
-function destinationFor(account: AuthUser, lectureFeedbackIntent: boolean, reviewTarget: string | null) {
+function destinationFor(account: AuthUser, lectureFeedbackIntent: boolean, reviewTarget: string | null, feedbackTarget: string | null) {
+  const feedback = feedbackTargetFor(account, feedbackTarget);
+  if (feedback) return feedback;
   const review = unmatchedReviewFor(account, reviewTarget);
   if (review) return review;
   return lectureFeedbackIntent && account.role === 'learner' && account.subjectType === 'learner'
@@ -38,9 +41,12 @@ export default function LoginPage() {
   const androidDownload = new URLSearchParams(location.search).get('download') === 'android';
   const lectureFeedbackIntent = !androidDownload && new URLSearchParams(location.search).get('lectureFeedback') === '1';
   const [pendingReview] = useState(pendingUnmatchedReview);
-  const reviewTarget = androidDownload || lectureFeedbackIntent ? null
-    : new URLSearchParams(location.search).get('attendanceReview') === '1'
-      ? unmatchedReviewPath(location.search) : pendingReview;
+  const [storedFeedback] = useState(pendingFeedbackIntent);
+  const attendanceReviewIntent = new URLSearchParams(location.search).get('attendanceReview') === '1';
+  const feedbackTarget = androidDownload || lectureFeedbackIntent || attendanceReviewIntent ? null
+    : explicitFeedbackTarget(location.search) ?? storedFeedback?.target ?? null;
+  const reviewTarget = androidDownload || lectureFeedbackIntent || feedbackTarget ? null
+    : attendanceReviewIntent ? unmatchedReviewPath(location.search) : pendingReview;
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
@@ -71,8 +77,9 @@ export default function LoginPage() {
     if (!isInitialized || !auth.account) return;
     if (androidDownload && canDownloadAndroid(auth.account)) return;
     clearUnmatchedReview();
-    navigate(destinationFor(auth.account, lectureFeedbackIntent, reviewTarget), { replace: true });
-  }, [isInitialized, auth.account, androidDownload, lectureFeedbackIntent, reviewTarget, navigate]);
+    clearFeedbackTarget();
+    navigate(destinationFor(auth.account, lectureFeedbackIntent, reviewTarget, feedbackTarget), { replace: true });
+  }, [isInitialized, auth.account, androidDownload, lectureFeedbackIntent, reviewTarget, feedbackTarget, navigate]);
 
   const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -100,11 +107,14 @@ export default function LoginPage() {
         return;
       }
       clearUnmatchedReview();
-      navigate(destinationFor(account, lectureFeedbackIntent, reviewTarget), { replace: true });
+      clearFeedbackTarget();
+      navigate(destinationFor(account, lectureFeedbackIntent, reviewTarget, feedbackTarget), { replace: true });
     } catch (err) {
       if (err instanceof PasswordSetupRequired) {
         rememberUnmatchedReview(reviewTarget);
-        const path = androidDownload ? `${err.setPasswordPath}&download=android` : err.setPasswordPath;
+        const feedbackQuery = feedbackTarget ? feedbackSignInQuery(feedbackTarget) : '';
+        const path = androidDownload ? `${err.setPasswordPath}&download=android`
+          : feedbackQuery ? `${err.setPasswordPath}&${feedbackQuery.slice(1)}` : err.setPasswordPath;
         navigate(path, { replace: true, state: { firstSignIn: true } });
         return;
       }
@@ -127,6 +137,7 @@ export default function LoginPage() {
       // SSO returns to this origin's login page. Keep only this fixed intent in
       // the current tab, briefly, without changing Microsoft state or cookies.
       rememberUnmatchedReview(reviewTarget);
+      rememberFeedbackTarget(feedbackTarget);
       window.location.href = url;
     } catch (err) {
       setError(
@@ -196,6 +207,7 @@ export default function LoginPage() {
                     id="email"
                     name="email"
                     type="email"
+                    defaultValue={storedFeedback?.target === feedbackTarget ? storedFeedback.email : undefined}
                     onChange={() => setError('')}
                     placeholder="your.email@kbc.test"
                     autoComplete="email"

@@ -1,3 +1,4 @@
+import { GuidanceScreenRegistration } from '@/features/studio/ai/GuidanceProvider';
 import { useExplicitDialogDismissal } from '@/components/feature/DialogDismissalPolicy';
 import { Component, useEffect, useId, useRef, useState, type ErrorInfo, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -112,7 +113,7 @@ function BookingFormFailure({ onClose }: { onClose: () => void }) {
     onCancel={event => { event.preventDefault(); if (!explicitDismissal) onClose(); }}>
     <header className={styles.header}>
       <div><p className={styles.eyebrow}>Meeting booking</p><h2 id={titleId}>Booking form unavailable</h2></div>
-      <button type="button" aria-label="Close booking dialog" className={styles.close} onClick={onClose}><AppIcon className="ri-close-line" /></button>
+      <button type="button" data-studio-guide="booking-close" aria-label="Close booking dialog" className={styles.close} onClick={onClose}><AppIcon className="ri-close-line" /></button>
     </header>
     <p role="alert" className={styles.error}>Something went wrong in the booking form. Close this window and refresh the page to check your meeting before trying again.</p>
     <footer className={styles.footer}>{!explicitDismissal && <button type="button" onClick={onClose}>Close</button>}</footer>
@@ -431,15 +432,24 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, journe
     && (!reviewBooking || (!coachAvailabilityError && reviewAvailabilityTimes.includes(time)
       && !(connections.length > 0 && availabilityError)))
     && !dateRestriction && !bookingConflict && Boolean(target && date && time);
-  return createPortal(<dialog ref={dialog} aria-labelledby={titleId} aria-describedby={descriptionId} className={`${styles.dialog}${bookingJourney ? ` ${styles.dialogWithJourney}` : ''}`}
+  return createPortal(<dialog data-studio-guide="booking-dialog" ref={dialog} aria-labelledby={titleId} aria-describedby={descriptionId} className={`${styles.dialog}${bookingJourney ? ` ${styles.dialogWithJourney}` : ''}`}
     onCancel={event => { event.preventDefault(); if (!explicitDismissal) close(); }} onClick={event => { if (!explicitDismissal && event.target === event.currentTarget) close(); }}>
     <form onSubmit={submit} aria-busy={loading || saving}>
-      <header className={styles.header}>
+      <GuidanceScreenRegistration workflow={monthly ? 'book-mcm' : 'progress-reviews'} page="Coaching & Reviews" dialog="Meeting booking" host="booking-dialog" leave="booking-close" priority={100}
+      step={loading ? 'Loading authorized meeting' : saving ? 'Saving your request' : canSubmit ? 'Review and confirm booking' : 'Choose date and available time'}
+      state={loading || saving ? 'loading' : canSubmit ? 'available' : 'blocked'} next={loadError ? 'booking-close' : canSubmit ? 'booking-submit' : !date || dateRestriction ? 'booking-date' : 'booking-time'}
+      errors={loadError || error || availabilityError || coachAvailabilityError ? ['Booking could not be verified. Review the validation message in the form.'] : []}
+      actions={[{ target: 'booking-date', label: 'Date', instruction: 'Choose a permitted date. The form checks coach availability and booking restrictions.', required: true },
+        { target: 'booking-time', label: 'Time', instruction: 'Choose a time offered by the existing availability check.', required: true },
+        { target: 'booking-duration', label: 'Duration', instruction: 'Review the duration before confirming.', required: true },
+        { target: 'booking-submit', label: isExisting ? 'Save new time' : 'Book session', enabled: canSubmit, instruction: 'Review the date, time and duration. Select the booking button yourself only when you want to send the request.' },
+        { target: 'booking-close', label: 'Close booking dialog', instruction: 'Close this dialog and review the page message before retrying.' }]} />
+    <header className={styles.header}>
         <div><p className={styles.eyebrow}>{monthly ? 'Monthly coaching booking' : curriculumReview ? 'Curriculum review booking' : 'Progress review booking'}</p>
           <h2 id={titleId}>{bookingJourney ? `${isExisting ? 'Reschedule' : 'Book'} MCM ${targetNumber}` : `${isExisting ? 'Reschedule' : 'Book'} ${meetingType}`}</h2>
           <p id={descriptionId} className={styles.description}>{bookingJourney ? 'Choose a date and time for your next coaching meeting.' : `Choose the day and time for ${title}.`}</p>
           {coachName && <p className={styles.description}>Assigned coach: {coachName}</p>}</div>
-        <button type="button" aria-label="Close booking dialog" className={styles.close} onClick={close} disabled={saving}><AppIcon className="ri-close-line" /></button>
+        <button type="button" data-studio-guide="booking-close" aria-label="Close booking dialog" className={styles.close} onClick={close} disabled={saving}><AppIcon className="ri-close-line" /></button>
       </header>
       <div className={bookingJourney ? styles.bookingLayout : undefined}>
         {bookingJourney && <aside className={styles.journey} aria-label="Monthly coaching journey">
@@ -464,10 +474,10 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, journe
       </select></label>}
       {rescheduling && target && <p role="note" className={styles.description}>Current booking: {target.scheduledDate} at {target.scheduledTime} UK time · {target.durationMinutes || 60} minutes. Select an available replacement below.</p>}
       <div className={styles.fields}>
-        <label>Date<input ref={dateInput} aria-label="Day" type="date" required min={bookingToday()} value={date} disabled={saving || Boolean(loadError)} onChange={event => selectDate(event.target.value)} /></label>
+        <label>Date<input ref={dateInput} data-studio-guide="booking-date" aria-label="Day" type="date" required min={bookingToday()} value={date} disabled={saving || Boolean(loadError)} onChange={event => selectDate(event.target.value)} /></label>
         {reviewBooking ? <label>Time (UK time · Europe/London)
           <span className={styles.timeControl} data-state={coachAvailabilityLoading ? 'loading' : coachAvailabilityError ? 'error' : noReviewTimes ? 'empty' : undefined}>
-            <select aria-label="Time" aria-describedby={coachAvailabilityLoading || coachAvailabilityError || noReviewTimes ? coachAvailabilityMessageId : undefined} required value={time} disabled={saving || Boolean(loadError) || coachAvailabilityLoading || Boolean(coachAvailabilityError) || Boolean(connections.length && availabilityError) || !reviewAvailabilityTimes.length} onChange={event => { edited.current.time = true; setTime(event.target.value); setError(''); }}>
+            <select data-studio-guide="booking-time" aria-label="Time" aria-describedby={coachAvailabilityLoading || coachAvailabilityError || noReviewTimes ? coachAvailabilityMessageId : undefined} required value={time} disabled={saving || Boolean(loadError) || coachAvailabilityLoading || Boolean(coachAvailabilityError) || Boolean(connections.length && availabilityError) || !reviewAvailabilityTimes.length} onChange={event => { edited.current.time = true; setTime(event.target.value); setError(''); }}>
               <option value="">{coachAvailabilityLoading ? 'Checking times…' : coachAvailabilityError ? 'Could not load times' : noReviewTimes ? 'No free times' : 'Select an available time'}</option>
               {reviewAvailabilityTimes.map(value => <option key={value} value={value}>{value}</option>)}
             </select>
@@ -475,7 +485,7 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, journe
               <AppIcon className={coachAvailabilityLoading ? 'ri-loader-4-line' : coachAvailabilityError ? 'ri-error-warning-line' : 'ri-time-line'} />
             </span>}
           </span>
-        </label> : <label>Time<input type="time" required value={time} disabled={saving || Boolean(loadError)} onChange={event => { edited.current.time = true; setTime(event.target.value); setError(''); }} /></label>}
+        </label> : <label>Time<input data-studio-guide="booking-time" type="time" required value={time} disabled={saving || Boolean(loadError)} onChange={event => { edited.current.time = true; setTime(event.target.value); setError(''); }} /></label>}
       </div>
       {reviewBooking && coachAvailabilityLoading && <div id={coachAvailabilityMessageId} role="status" className={`${styles.availabilityCard} ${styles.availabilityLoading}`}>
         <AppIcon className="ri-loader-4-line" /><p>Checking your coach's times for this date…</p>
@@ -519,7 +529,7 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, journe
         </div>
       </div>
       <label className={styles.duration}>Duration
-        <select aria-label="Duration" value={duration} disabled={saving || Boolean(loadError)} onChange={event => { edited.current.duration = true; setDuration(event.target.value); setTime(''); setError(''); }}>
+        <select data-studio-guide="booking-duration" aria-label="Duration" value={duration} disabled={saving || Boolean(loadError)} onChange={event => { edited.current.duration = true; setDuration(event.target.value); setTime(''); setError(''); }}>
           {[30, 45, 60, 90, 120].map(minutes => <option key={minutes} value={minutes}>{minutes < 60 ? `${minutes} minutes` : minutes === 60 ? '1 hour' : `${minutes / 60} hours`}</option>)}
           {![30, 45, 60, 90, 120].includes(Number(duration)) && <option value={duration}>{duration} minutes</option>}
         </select>
@@ -535,7 +545,7 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, journe
         onClick={() => { setError(''); setRevision(value => value + 1); }}>Refresh booking</button>}
       <footer className={styles.footer}>
         {!explicitDismissal && <button type="button" onClick={close} disabled={saving}>Cancel</button>}
-        <button type="submit" aria-label={saving ? 'Saving' : isExisting ? 'Save new time' : 'Book session'} className={styles.primary} disabled={!canSubmit}>{saving ? 'Saving…' : isExisting ? 'Save new time' : 'Send request'}</button>
+        <button data-studio-guide="booking-submit" type="submit" aria-label={saving ? 'Saving' : isExisting ? 'Save new time' : 'Book session'} className={styles.primary} disabled={!canSubmit}>{saving ? 'Saving…' : isExisting ? 'Save new time' : 'Send request'}</button>
       </footer>
         </div>
       </div>

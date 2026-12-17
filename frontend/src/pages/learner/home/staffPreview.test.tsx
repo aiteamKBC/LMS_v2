@@ -43,6 +43,7 @@ beforeEach(() => {
   vi.stubGlobal('AppIcon', () => null);
   transport = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
+    if (url.includes('/free-courses/')) return json({ freeCourses: [] });
     if (url.includes('/learner-summary/')) return json({ id: url.includes('/601/') ? '601' : '502', name: url.includes('/601/') ? 'Other Learner' : 'Aya Example', programmeStatus: 'Active' });
     if (url.includes('/lectures/')) return json({ lectures: [], modules: [], summary: null, mode: 'apprenticeship', recentActivity: [] });
     if (url.includes('section=upcoming')) return json({ events: [] });
@@ -122,14 +123,14 @@ it('requires a fresh explicit selection for old unowned storage', async () => {
 it('drops mounted Home data on an account switch even when the explicit learner URL stays the same', async () => {
   mount('/workspace/learner/commercial/502');
   await screen.findByRole('heading', { name: 'Aya' });
-  await waitFor(() => expect(transport).toHaveBeenCalledTimes(4));
+  await waitFor(() => expect(transport).toHaveBeenCalledTimes(5));
   let finish!: (response: Response) => void;
   transport.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
   session.account = { ...session.account, id: 8 };
   fireEvent.click(screen.getByRole('button', { name: 'Switch account' }));
-  await waitFor(() => expect(transport).toHaveBeenCalledTimes(5));
+  await waitFor(() => expect(transport).toHaveBeenCalledTimes(6));
   expect(screen.queryByRole('heading', { name: 'Aya' })).not.toBeInTheDocument();
   await act(async () => finish(json({ id: '502', name: 'Verified Again', programmeStatus: 'Active' })));
   expect(await screen.findByRole('heading', { name: 'Verified' })).toBeVisible();
-  await waitFor(() => expect(transport).toHaveBeenCalledTimes(8));
+  await waitFor(() => expect(transport).toHaveBeenCalledTimes(10));
 });

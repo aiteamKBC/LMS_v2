@@ -10,6 +10,9 @@ import {
 } from '@/lib/activityTimer';
 import { flushRewardObservations, observeRewardInterval } from '@/lib/rewardTracking';
 import { timingSessionExpired } from '@/lib/timingRecovery';
+import { ownedClockLease } from '@/lib/ownedTiming';
+
+const startingSessions = new Map<string, Promise<TimeTrackingSession>>();
 
 /**
  * The learner's measured study time for one activity: the per-activity draft
@@ -31,10 +34,13 @@ export function useActivityTimerState(timerStorageKey: string) {
   const timerRemainder = useRef({ milliseconds: 0 });
   const trackingSessionRef = useRef<TimeTrackingSession | null>(null);
   const trackingPromiseRef = useRef<Promise<TimeTrackingSession> | null>(null);
+  const legacyNotice = timerStorageKey.startsWith('learner_activity_timer:v2:')
+    && readActivityTimer(timerStorageKey.replace('learner_activity_timer:v2:', 'learner_activity_timer:v1:'))
+    ? 'Your earlier timing draft is retained for separate review. New study time starts from zero.' : null;
   return {
     wallElapsed, setWallElapsed, elapsedRef,
     expiredTiming, setExpiredTiming,
-    timingSyncError, setTimingSyncError,
+    timingSyncError: timingSyncError || legacyNotice, setTimingSyncError,
     timerRef, timerRemainder, trackingSessionRef, trackingPromiseRef,
   };
 }
@@ -85,6 +91,9 @@ export function useActivityTimeTracking({
     trackingSessionRef.current = null;
 
     const savedTimer = readActivityTimer(timerStorageKey);
+    if (!savedTimer && readActivityTimer(timerStorageKey.replace('learner_activity_timer:v2:', 'learner_activity_timer:v1:'))) {
+      setSubmitError('Your earlier timing draft is retained for separate review. New study time starts from zero.');
+    }
     // Audio already counted playback before its session was labelled correctly.
     // Keep a still-valid older session and its saved seconds when resuming.
     if (canResumeActivityTimer(savedTimer, trackingMode)
@@ -128,7 +137,12 @@ export function useActivityTimeTracking({
       return () => { cancelled = true; };
     }
 
-    const pending = startTimeTracking(activityKind, componentId, learnerKind, id, trackingMode);
+    let pending = startingSessions.get(timerStorageKey);
+    if (!pending) {
+      pending = startTimeTracking(activityKind, componentId, learnerKind, id, trackingMode);
+      startingSessions.set(timerStorageKey, pending);
+      void pending.finally(() => startingSessions.delete(timerStorageKey)).catch(() => undefined);
+    }
     trackingPromiseRef.current = pending;
     pending
       .then((session) => {
@@ -179,7 +193,15 @@ export function useActivityTimeTracking({
   // wall-clock deltas rather than assuming each callback is exactly one second.
   useEffect(() => {
     if (!clockActive) return;
-    const clock = startActivityClock({
+    let cancelled = false;
+    let clock: ReturnType<typeof startActivityClock> | null = null;
+    let lease: ReturnType<typeof ownedClockLease> | undefined;
+    const begin = () => { if (cancelled) return;
+      const session = trackingSessionRef.current;
+      if (session?.timingProtocol === 1) lease = ownedClockLease(session, error => onErrorRef.current(error.message));
+      clock = startActivityClock({
+      onActive: lease?.active,
+      onError: error => onErrorRef.current(error.message),
       onInterval: (start, end) => {
         try { observeRewardInterval(trackingSessionRef.current, start, end); }
         catch { onErrorRef.current('Your measured-time draft could not be saved. Keep this page open and retry saving.'); }
@@ -188,7 +210,10 @@ export function useActivityTimeTracking({
       pauseOnUnload,
       remainder: timerRemainder.current,
       onElapsed: (increment) => {
-        const next = elapsedRef.current + increment;
+        // Another mounted view may have advanced this shared draft while this
+        // clock was paused. Add this interval to the latest saved total, rather
+        // than overwriting it with this view's stale mount-time snapshot.
+        const next = Math.max(elapsedRef.current, readActivityTimer(timerStorageKey)?.elapsedSeconds ?? 0) + increment;
         elapsedRef.current = next;
         // Persist synchronously: React may ignore a state update during unmount.
         saveActivityTimerElapsed(timerStorageKey, next);
@@ -196,7 +221,20 @@ export function useActivityTimeTracking({
       },
     });
     timerRef.current = clock;
-    return () => clock.stop();
+    };
+    if (trackingSessionRef.current) begin();
+    else if (startEnabled && trackingPromiseRef.current) {
+      void trackingPromiseRef.current.then(session => {
+        if (cancelled) return;
+        trackingSessionRef.current = session;
+        begin();
+      }).catch(error => onErrorRef.current(error instanceof Error ? error.message : 'Study timing could not reconnect.'));
+    } else begin();
+    return () => {
+      cancelled = true;
+      clock?.stop();
+      lease?.close();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clockActive, countInBackground, pauseOnUnload, timerStorageKey]);
+  }, [clockActive, countInBackground, pauseOnUnload, timerStorageKey, startEnabled, trackingGeneration]);
 }

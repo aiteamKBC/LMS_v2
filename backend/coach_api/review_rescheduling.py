@@ -4,8 +4,11 @@ No provider requests and no changes to Review answers, signatures or lifecycle.
 Writers must hold the calendar row lock before checking evidence or archiving.
 """
 from copy import copy
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from django.db import ProgrammingError, OperationalError, transaction
+from django.utils import timezone
 
 from .models import ReviewBookingReschedule
 from .migrated_session_scope import booking_fingerprint, session_context_from_claim
@@ -20,7 +23,7 @@ def previous_bookings(record):
         return cached[1]
     query = ReviewBookingReschedule.objects.filter(
         calendar_event_id=record.pk, learner_profile_id=record.learner_id,
-        event_key=record.event_key, graph_event_id=record.graph_event_id,
+        event_key=record.event_key,
         owner_email__iexact=record.owner_email,
     ).order_by('created_at', 'pk')
     try:
@@ -47,9 +50,15 @@ def previous_bookings(record):
 
 def historical_record(record, attempt):
     previous = copy(record)
+    previous.graph_event_id = attempt.graph_event_id
     previous.scheduled_date = attempt.scheduled_date
     previous.scheduled_time = attempt.scheduled_time
     previous.duration_minutes = attempt.duration_minutes
+    manifest = getattr(attempt, 'evidence_manifest', None)
+    provider = manifest.get('provider') if isinstance(manifest, dict) else None
+    if isinstance(provider, dict) and all(isinstance(provider.get(field), str) for field in ('meetingLink', 'organizer')):
+        previous.meeting_link = provider['meetingLink']
+        previous.graph_organizer_email = provider['organizer']
     return previous
 
 
@@ -116,7 +125,22 @@ def require_started_reschedule(record, status, *, overlay=None):
         raise LearnerCalendarConflict('The learner attended this meeting. It cannot be rescheduled.')
 
 
-def archive_booking(record, candidate, *, overlay=None):
+def require_imported_in_progress_reschedule(record, *, overlay):
+    """Protect a started import even when its newly booked meeting is still Scheduled."""
+    from .views import LearnerCalendarConflict
+
+    if record.status == 'in-progress':
+        require_started_reschedule(record, overlay.status, overlay=overlay)
+        return
+    if record.status != 'scheduled' or not record.scheduled_date or not record.scheduled_time:
+        raise LearnerCalendarConflict('Only an existing editable Review meeting can be rescheduled.')
+    meeting_start = datetime.combine(record.scheduled_date, record.scheduled_time,
+                                     tzinfo=ZoneInfo('Europe/London'))
+    if (meeting_start <= timezone.now() or previous_bookings(record)) and learner_attended(record, overlay=overlay):
+        raise LearnerCalendarConflict('The learner attended this meeting. It cannot be rescheduled.')
+
+
+def archive_booking(record, candidate, *, overlay=None, retain_provider=False):
     """Called in the same transaction as the slot update; retries are idempotent."""
     if (record.scheduled_date, record.scheduled_time, record.duration_minutes) == (
             candidate.scheduled_date, candidate.scheduled_time, candidate.duration_minutes):
@@ -140,6 +164,12 @@ def archive_booking(record, candidate, *, overlay=None):
         except EvidenceConflict:
             raise LearnerCalendarConflict(
                 'Previous meeting resources could not be verified. Retry before rescheduling.') from None
+    if retain_provider:
+        # The old meeting may keep running in Outlook under a different URL
+        # and organizer from the new one. Retain the inputs to its fingerprint.
+        if not manifest:
+            manifest = {'schemaVersion': 1, 'source': 'appointment', 'bookingFingerprint': booking_fingerprint(record)}
+        manifest['provider'] = {'meetingLink': record.meeting_link, 'organizer': record.graph_organizer_email}
     try:
         with transaction.atomic():
             ReviewBookingReschedule.objects.get_or_create(
@@ -163,7 +193,9 @@ def evidence_manifests(record, attempts):
     for attempt in attempts:
         if getattr(attempt, 'evidence_manifest', {}) in ({}, None):
             continue
-        result.append(validated_manifest(historical_record(record, attempt), attempt))
+        manifest = validated_manifest(historical_record(record, attempt), attempt)
+        if manifest is not None:
+            result.append(manifest)
     return result
 
 

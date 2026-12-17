@@ -223,6 +223,27 @@ def main():
                 for model in (QuizPackage, QuizQuestion, QuizAnswer):
                     editor.create_model(model)
         connection_created.connect(provision_parents, weak=False)
+        from django.test.utils import get_runner
+        class CoachIdentityFixtureRunner(get_runner(settings)):
+            def setup_databases(self, **kwargs):
+                configuration = super().setup_databases(**kwargs)
+                from django.db import connections
+                db = connections['default']
+                if db.settings_dict['NAME'] != 'test_' + name:
+                    raise RuntimeError('Coach identity fixture requires the verified disposable test database.')
+                # Install the actual identity/grant contract after Staff_users
+                # exists, rather than fabricating grants inside individual tests.
+                with db.cursor() as cursor:
+                    cursor.execute((Path(__file__).parent / 'coach_workspace_identity.sql').read_text(encoding='utf-8'))
+                settings.USE_DISPOSABLE_POSTGRES_TEST = True
+                settings.DISPOSABLE_POSTGRES_DATA_DIRECTORY = str(directory)
+                # The verified schema is complete; request-time reconnects
+                # must not run schema provisioning inside test transactions.
+                from login.test_runner import _ensure_syncdb_schemas
+                connection_created.disconnect(_ensure_syncdb_schemas)
+                return configuration
+        globals()['CoachIdentityFixtureRunner'] = CoachIdentityFixtureRunner
+        settings.TEST_RUNNER = __name__ + '.CoachIdentityFixtureRunner'
         execute_from_command_line(sys.argv)
 
 

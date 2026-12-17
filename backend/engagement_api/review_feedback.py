@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import logging
 
-from django.db import connection
+from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -22,6 +22,7 @@ from coach_api.review_sources import (
 )
 from learner_api.models import EnrolmentUser, LearnerProfile
 
+from .assignment_notices import queue_review_delivery
 from .models import FeedbackForm, FeedbackReviewDelivery, FeedbackEmployerReviewDelivery
 
 logger = logging.getLogger(__name__)
@@ -277,22 +278,25 @@ def _sync_review_feedback(learner_id, *, source_review_id=None, employer=False, 
             continue
         # The UNIQUE source_review_id constraint makes recognition a durable
         # transition exactly once, including concurrent LMS/Aptem detections.
-        delivery, created = delivery_model.objects.get_or_create(
-            source_review_id=row['id'], defaults={
-                'form': form, 'aptem_review_id': aptem_id,
-                'enrolment_id': str(learner.pk), 'learner_name': row.get('learner_name') or '',
-                'review_type': row['review_type'], 'review_name': row.get('review_name') or '',
-                'completed_at': state.first_completed_at,
-            },
-        )
-        if str(delivery.enrolment_id) != str(learner.pk):
-            result['identityConflicts'] += 1
-        else:
-            if employer:
-                from .employer_feedback import resolve_pending_delivery
-                resolve_pending_delivery(delivery, learner)
-                result['pending'] += int(delivery.employer_id is None)
-            result['created' if created else 'existing'] += 1
+        with transaction.atomic():
+            delivery, created = delivery_model.objects.get_or_create(
+                source_review_id=row['id'], defaults={
+                    'form': form, 'aptem_review_id': aptem_id,
+                    'enrolment_id': str(learner.pk), 'learner_name': row.get('learner_name') or '',
+                    'review_type': row['review_type'], 'review_name': row.get('review_name') or '',
+                    'completed_at': state.first_completed_at,
+                },
+            )
+            if str(delivery.enrolment_id) != str(learner.pk):
+                result['identityConflicts'] += 1
+            else:
+                if employer:
+                    from .employer_feedback import resolve_pending_delivery
+                    resolve_pending_delivery(delivery, learner)
+                    result['pending'] += int(delivery.employer_id is None)
+                elif created:
+                    queue_review_delivery(delivery)
+                result['created' if created else 'existing'] += 1
     if source_review_id is None:
         result['unlinked'] = sum(item.source_review_id is None and item.pk not in linked_ids
                                  for item in overlays)

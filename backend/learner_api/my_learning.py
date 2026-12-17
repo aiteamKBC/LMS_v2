@@ -35,7 +35,7 @@ from .learning_plan import (
     request_preset_cache,
 )
 from .progress_rules import progress_counts_as_achieved
-from .activity_requirements import has_required_hours
+from .activity_requirements import has_required_hours, required_counts
 from .legacy_planned_hours import is_imported_module, planned_hours
 from .planned_module_metadata import with_legacy_targets
 from .projection_performance import projection_stage, local_catalogue_trace
@@ -626,6 +626,10 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
     from .training_plan_dashboard import _canonical_module_progress, module_record_index
     from .live_session_progress import supplement_module_hours
     from .course_catalogue_display import catalogue_display_context, read_export_placements, display_schedule
+    from .subject_content import clean_text
+
+    def title_key(title):
+        return clean_text(title).casefold()
     # Required only for the visible next-activity preview. SQL expands narrow
     # placement metadata; no course curriculum JSON is transferred to Python.
     if search is None:
@@ -680,7 +684,7 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
     for module in current:
         ref = f"current:{module['id']}"
         if ref in replaced:
-            skipped_titles.add(module['title'].strip().casefold())
+            skipped_titles.add(title_key(module['title']))
             continue
         by_id.setdefault(ref, dict(id=ref, title=module['title'], source='current', moduleId=module['id'], _items=[]))
     activity_ids = defaultdict(set)
@@ -689,7 +693,7 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
     for index, c in enumerate(components):
         ref = f"current:{c['moduleId']}" if c.get('moduleId') else f"unlinked:{c.get('module')}"
         if ref in replaced:
-            skipped_titles.add(str(c.get('module') or '').strip().casefold())
+            skipped_titles.add(title_key(c.get('module')))
             extension = continuations.get(ref)
             if not extension or c.get('componentId') not in extension['componentIds']:
                 continue
@@ -723,11 +727,12 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
             lastActivityAt=saved_at,
             position=index, week=c.get('week'), weekId=c.get('weekId'), schedule=placement, component=c,
             started=(c.get('componentId') in attempted_components or str((c.get('quizMeta') or {}).get('quizId')) in attempted_quizzes) if c.get('isQuiz') else False))
-    titles = {s['title'].strip().casefold() for s in by_id.values()} | skipped_titles
+    titles = {title_key(s['title']) for s in by_id.values()} | skipped_titles
     for title in native.get('modules', []):
-        if title.strip().casefold() not in titles:
+        key = title_key(title)
+        if key not in titles:
             by_id[f'unlinked:{title}'] = dict(id=f'unlinked:{title}', title=title, source='current', _items=[])
-            titles.add(title.strip().casefold())
+            titles.add(key)
     module_list = list(modules.values())
     progress_index = module_record_index(records,module_list) if search is None else None
     for ref, transfer in approved.items():
@@ -753,8 +758,7 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
             cards.append({'id':subject['id'], '_matches':any(search in i['title'].lower() for i in items)})
             continue
         count, complete = len(items), sum(i['completed'] for i in items)
-        required_items = [item for item in items if item.get('required') is True
-                          or has_required_hours((item.get('component') or {}).get('expectedOtjh'))]
+        required_total, required_done = required_counts(items)
         module = modules.get(subject.get('moduleId'))
         imported = subject['source'] == 'legacy' and subject['id'] in metadata['imported_courses'].values()
         if imported:
@@ -770,8 +774,8 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
         if historical is not None:
             subject['legacyProgressReference'] = historical
         subject.update(activityCount=count, completedActivityCount=complete, progress=percent(complete, count),
-            requiredActivityCount=len(required_items),
-            completedRequiredActivityCount=sum(item['completed'] for item in required_items),
+            requiredActivityCount=required_total,
+            completedRequiredActivityCount=required_done,
             status='Completed' if count and complete == count else 'In progress' if any(i['completed'] or i.get('started') for i in items) else 'Upcoming',
             nextTitle=next_title(items, today),
             finalTestPassed=any(i.get('component', {}).get('isQuiz') and 'final' in i['title'].lower() and native_done({k:v for k,v in i['component'].items() if k not in ('previousLearning','attendanceCompleted','sourceCompleted')}, native) for i in items),
@@ -1183,6 +1187,20 @@ def read_module(source, kind, owner, subject_id):
     from .student_activity_data import summarize_activities
     from .training_plan_dashboard import plan_sessions
     from .dashboard_training import module_rows
+    from .mappers import stored_training_plan
+    from .subject_content import clean_text
+
+    if subject_id.startswith('unlinked:'):
+        title = clean_text(subject_id[9:]).casefold()
+        if title:
+            saved = stored_training_plan(source) or []
+            matches = {str(entry['moduleId']) for entry in saved
+                       if entry.get('moduleId') and clean_text(entry.get('moduleTitle')).casefold() == title}
+            has_idless = any(not entry.get('moduleId') and clean_text(entry.get('moduleTitle')).casefold() == title
+                             for entry in saved)
+            if not has_idless and len(matches) == 1:
+                subject_id = f'current:{next(iter(matches))}'
+
     assigned, ids, records, native, courses, definitions, done, started, hours, metadata, credits = load_context(source, owner, subject_id)
     owned = {f"legacy:{int(c['source_course_ref'])}":c for c in courses}
     valid = {f'current:{mid}' for mid in ids} | set(owned) | {f"unlinked:{entry['moduleTitle']}" for entry in assigned if not entry.get('moduleId') and entry.get('moduleTitle')}

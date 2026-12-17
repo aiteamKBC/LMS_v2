@@ -207,7 +207,7 @@ def _llm_classify(client, model, slot_name, file_name, text=None, image_png=None
     # Newer OpenAI models reject max_tokens (and some pin temperature=1) —
     # max_completion_tokens is the accepted form across current models.
     kwargs = {}
-    if model.startswith("gpt-5"):
+    if model.startswith(("gpt-5", "gpt-6")):
         # This is a simple 7-way classification: low reasoning keeps the
         # quality and cuts both latency and reasoning-token cost sharply.
         kwargs["reasoning_effort"] = "low"
@@ -288,7 +288,7 @@ def classify_batch(aptem_id=None, month=None, limit=50, workers=1, shard=0, shar
     api_key = getattr(settings, "OPENAI_API_KEY", "")
     if not api_key:
         raise RuntimeError("OPENAI_API_KEY is not configured.")
-    model = getattr(settings, "OPENAI_MODEL", "") or "gpt-4o-mini"
+    model = getattr(settings, "OPENAI_MODEL", "") or "gpt-6.1-terra"
     # Tight timeouts: on a flaky network a hung call must fail fast and move
     # on — failed items stay unclassified and are retried on the next run.
     client = OpenAI(api_key=api_key, timeout=45, max_retries=1)

@@ -58,6 +58,8 @@ def progress_counts_as_achieved(kind=None, passed=None):
     have passed outright — a ``NULL`` there is an attempt that was never
     resolved, not a completion.
     """
+    if _kind(kind) == 'weekly_page_reading':
+        return False
     if passed is False:
         return False
     if _kind(kind) in GRADED_PROGRESS_KINDS:

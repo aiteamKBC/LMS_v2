@@ -1,5 +1,6 @@
 from . import working_hours_holidays
 from . import reward_tracking
+from . import owned_timing, weekly_reading
 from . import employer_contracts
 from . import employer_meetings
 from .coach_availability import coach_available_slots, case_owner_available_slots
@@ -7,6 +8,9 @@ from . import presentation_design
 from . import personal_learning
 from . import learner_import
 from . import monthly_reflection_ai
+from . import voice_answer
+from . import voice_speak
+from . import voice_live
 from .assignment_ai_check import assignment_ai_check
 from . import ksb_generation
 from django.urls import include, path
@@ -57,7 +61,10 @@ from . import user_archive
 from curriculum_api import session_results
 from .session_recovery import link_catchup
 
+from .studio_ai.views import chat as studio_ai_chat
+
 urlpatterns = [
+    path('studio/<str:kind>/<int:pk>/ai/', studio_ai_chat, name='studio-ai-chat'),
     path('web-points/<str:kind>/<int:pk>/', web_points, name='learner-web-points'),
     path('reading/ocr/csrf/', reading_ocr.reading_ocr_csrf),
     path('reading/ocr/', reading_ocr.reading_ocr),
@@ -351,6 +358,8 @@ urlpatterns = [
     path("curriculum/ksb-profile/", curriculum.ksb_profile, name="curriculum-ksb-profile"),
     # Signed start time shared by quizzes and learning components.
     path("time-tracking/start/", time_tracking.start_time_tracking, name="time-tracking-start"),
+    path("time-tracking/ownership/", owned_timing.observations, name="time-tracking-ownership"),
+    path("studio-reading/<str:kind>/<int:pk>/", weekly_reading.start, name="studio-weekly-reading"),
     path("time-tracking/checkpoint/", time_tracking.checkpoint_time_tracking, name="time-tracking-checkpoint"),
     path("time-tracking/observations/", reward_tracking.observations, name="reward-time-observations"),
     path("time-tracking/clock/", reward_tracking.clock, name="reward-time-clock"),
@@ -368,6 +377,10 @@ urlpatterns = [
          name="reading-workspace"),
     # British-English voice reflection transcription, moderation and learning-scope check
     path("reflection/transcribe/", reflection_ai.transcribe_reflection, name="reflection-transcribe"),
+    # The learner app's hands-free quiz: a short spoken answer as text (one transcription call)
+    path("voice/answer/", voice_answer.transcribe_voice_answer, name="voice-answer"),
+    path("voice/speak/", voice_speak.speak_clips, name="voice-speak"),
+    path("voice/live/", voice_live.live_session, name="voice-live"),
     path("reflection/proofread/", reflection_ai.proofread_reflection, name="reflection-proofread"),
     path("reflection/ksb-explanations/", ksb_generation.generate_ksb_explanations, name="ksb-explanations"),
     path("reflection/monthly-reflections/", monthly_reflection_ai.generate_monthly_reflections, name="monthly-reflections"),

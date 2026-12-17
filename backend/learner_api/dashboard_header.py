@@ -19,7 +19,7 @@ from .learner_detail import (SOURCE_MODELS, _first_session_unlocked, _iso_date,
                              DEFAULT_PROGRAMME_STATUS, programme_status, access_gate,
                              learning_access, student_activity_available, _s)
 from .models import LearnerProfile
-from .module_placement_sql import group_coach_name_sql, module_placement_names_sql
+from .module_placement_sql import current_module_sql, group_coach_name_sql, module_placement_names_sql
 from .learning_plan import (_effective_plan_ids,
                             install_canonical_training_plan_module_ids)
 from .overview_week import upcoming_assignment_deadlines
@@ -138,7 +138,7 @@ def lecture_href(cur, sessions, kind, pk, now):
     return f'/learner/component/{kind}/{pk}/{encode(component)}?module={encode(module)}&week={encode(week)}'
 
 
-def header_modules(modules, source):
+def header_modules(modules, source, *, card_day=None):
     """Drop repeated placement labels; keep the existing browser date/locale selection.
 
     learnerHeaderPlan first selects exact placement, then compatible, then all
@@ -155,6 +155,18 @@ def header_modules(modules, source):
     compatible = [m for m in cleaned if all(not normal(v) or not normal(m.get(k)) or normal(m.get(k)) == normal(v) for k, v in fields)]
     exact = [m for m in compatible if all(not normal(v) or normal(m.get(k)) == normal(v) for k, v in fields)]
     candidates = [m for m in (exact or compatible) if m['title'].strip()] or [m for m in cleaned if m['title'].strip()]
+    # Imported, undated subjects can be the only placement match. Only the
+    # home card may look beyond that match, never beyond current assignments.
+    if (card_day and assigned_ids and normal(source.programme) and candidates
+            and not any(m.get('start_date') or m.get('end_date') for m in candidates)):
+        current = [
+            m for m in cleaned
+            if str(m['id']) in assigned_ids and m.get('can_be_current') and m['title'].strip()
+            and normal(m['programme_name']) == normal(source.programme)
+            and m.get('start_date') and m.get('end_date')
+            and _iso_date(m['start_date']) <= card_day <= _iso_date(m['end_date'])
+        ]
+        candidates = current or candidates
     return [{key: (_iso_date(row[key]) if key in ('start_date', 'end_date') else row[key])
              for key in ('id', 'title', 'start_date', 'end_date')} for row in candidates]
 
@@ -223,6 +235,9 @@ def dashboard_modules(source, owner, *, include_coach=True, include_week_counts=
     ids = sorted(source._dashboard_assigned_ids)
     if not ids:
         return ids, []
+    # Only a second assignment can replace an undated match on the home card.
+    # Project eligibility for that choice without filtering the assigned history.
+    alternate = current_module_sql('m') if len(ids) > 1 else 'false'
     # The coach names are read through curriculum.group_coaches (curriculum.groups no longer
     # stores coach_name, and curriculum.modules has no coach column).
     coach_column = f",{group_coach_name_sql('g')} AS coach_name" if include_coach else ''
@@ -232,6 +247,7 @@ def dashboard_modules(source, owner, *, include_coach=True, include_week_counts=
     with connections['enrolment'].cursor() as cur:
         cur.execute(f'''SELECT m.module_catalogue_id AS id,m.title,m.start_date,m.end_date,
             {module_placement_names_sql('m')},m.sessions_number,
+            ({alternate}) AS can_be_current,
             {week_count} AS week_count{coach_column}
             FROM curriculum.modules m{coach_join}
             WHERE m.module_catalogue_id=ANY(%s) ORDER BY m.title''', [ids])
@@ -365,7 +381,7 @@ def build_minimal_header(source, kind, pk, now=None, include_pending_delivery=Fa
         if phone:
             payload['coach']['phone'] = phone
     today = now.astimezone(UK).date().isoformat()
-    label, visible = selected_header_modules(header_modules(modules, source), today)
+    label, visible = selected_header_modules(header_modules(modules, source, card_day=today), today)
     _, weekly = selected_header_modules(weekly_header_candidates(modules, source), today)
     payload.update(moduleLabel=label, modules=[{'id': str(m['id']), 'title': m['title']} for m in visible],
                    initialWeeklyModuleId=str(weekly[0]['id']) if weekly else None)

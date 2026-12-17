@@ -1,6 +1,8 @@
 import type { TimeTrackingSession, TrackingCountingMode } from '@/api/timeTracking';
 
-const STORAGE_PREFIX = 'learner_activity_timer:v1:';
+// Keep scalar-only v1 drafts intact for separate review. Never adopt their
+// cumulative seconds into an ownership-aware session.
+const STORAGE_PREFIX = 'learner_activity_timer:v2:';
 // Server tracking tokens expire after 24 hours. Leave a small margin so the
 // page starts a clean session instead of restoring a token about to expire.
 const SESSION_MAX_AGE_MS = (24 * 60 * 60 - 60) * 1000;
@@ -16,7 +18,8 @@ export function activityTimerStorageKey(
   activityId: string | undefined,
 ): string {
   if (!kind || !learnerId || !activityId) return '';
-  return `${STORAGE_PREFIX}${encodeURIComponent(kind)}:${encodeURIComponent(learnerId)}:${encodeURIComponent(activityId)}`;
+  const prefix = kind === 'personal' ? 'learner_activity_timer:v1:' : STORAGE_PREFIX;
+  return `${prefix}${encodeURIComponent(kind)}:${encodeURIComponent(learnerId)}:${encodeURIComponent(activityId)}`;
 }
 
 function validSession(value: unknown): value is TimeTrackingSession {

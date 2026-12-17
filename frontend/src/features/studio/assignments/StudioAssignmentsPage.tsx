@@ -1,12 +1,15 @@
+import { GuidanceScreenRegistration } from '../ai/GuidanceProvider';
 import { StudioLoading } from '../shared/StudioLoading';
 import { lazy, Suspense } from 'react';
+import { ArrowLeft } from 'lucide-react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { AssignmentDetailsCard } from '@/pages/learner/monthly-submission/AssignmentDetailsCard';
 import { assignmentToday, groupMonthlyAssignments, monthName } from '@/pages/learner/monthly-submission/model';
 import { useMonthlySubmission } from '@/pages/learner/monthly-submission/useMonthlySubmission';
 import { useStudioIdentity, type StudioLearnerIdentity } from '../learning/useStudioLearning';
-import { studioBasePath } from '../learning/model';
+import { studioBasePath, studioSelectedWeek, studioWeekHref } from '../learning/model';
+import { useReferenceStudio } from '../lovable/context';
 import { useStudioAssignmentPlan } from './useStudioAssignmentPlan';
 import styles from './studioAssignments.module.css';
 
@@ -16,8 +19,16 @@ const AssignmentExperience = lazy(() => import('@/pages/learner/video-watch/page
 export default function StudioAssignmentsPage() {
   const identity = useStudioIdentity();
   const { auth } = useAuth();
+  const { componentId } = useParams<{ componentId?: string }>();
+  const { weekly } = useReferenceStudio();
+  const selectedWeek = studioSelectedWeek(weekly.real);
   if (!identity) return <p role="alert">We could not verify the learner linked to this account.</p>;
   return <div className={styles.assignments} data-studio-assignment>
+    {!componentId && <nav aria-label="Assignment navigation" className="mb-4">
+      <Link to={selectedWeek ? studioWeekHref(selectedWeek) : studioBasePath()} aria-label="Back to Week" className="studio-reading-back">
+        <ArrowLeft size={16} aria-hidden="true" /><span>Back to Week</span>
+      </Link>
+    </nav>}
     <MonthlyAssignment key={`${auth.account?.id}:${auth.account?.role}:${identity.kind}:${identity.id}`} identity={identity} />
   </div>;
 }
@@ -35,7 +46,8 @@ function MonthlyAssignment({ identity }: { identity: StudioLearnerIdentity }) {
   const retry = () => { source.refresh(); plan.retry(); };
 
   if (source.loadError || plan.errors.length) return <div role="alert">
-    <p>{source.loadError || plan.errors.join(' ')}</p><button type="button" onClick={retry}>Retry assignment</button>
+    <GuidanceScreenRegistration workflow="assignment" page="Monthly Submission" step="Assignment could not load" state="blocked" priority={10} next="assignment-retry" errors={['The authorized assignment list could not load.']} actions={[{target:'assignment-retry',label:'Retry assignment',instruction:'Use Retry assignment to reload the existing sources before continuing.'}]} />
+    <p>{source.loadError || plan.errors.join(' ')}</p><button type="button" data-studio-guide="assignment-retry" onClick={retry}>Retry assignment</button>
   </div>;
   if (source.loading || plan.loading) return <StudioLoading label="Loading your monthly assignment…" />;
   const group = source.real ? groupMonthlyAssignments(source.real, plan.metadata, null, plan.statuses, plan.submissionCounts)
@@ -44,9 +56,10 @@ function MonthlyAssignment({ identity }: { identity: StudioLearnerIdentity }) {
   const assignment = requested ? group?.assignments.find(item => item.id === requested)
     : group?.assignments.find(item => !item.submitted) || group?.assignments[0];
   if (!group || !assignment) return <section className="space-y-3" aria-label="Monthly assignment">
+    <GuidanceScreenRegistration workflow="assignment" page="Monthly Submission" step="No available assignment" state="blocked" priority={10} next={requested ? 'assignment-current-month' : undefined} errors={['No assignment is available in this current-month selection.']} actions={[{target:'assignment-current-month',label:'Back to current month',instruction:'Return to the current month to see your available assignments.'}]} />
     <h1 className="text-xl font-semibold">Assignments · {monthName(month)}</h1>
     <p>{requested ? 'This assignment is not available in your current reporting month.' : 'No assignment is available for your current reporting month.'}</p>
-    {requested && <Link to={base}>Back to current month</Link>}
+    {requested && <Link data-studio-guide="assignment-current-month" to={base}>Back to current month</Link>}
   </section>;
 
   return <section className="min-w-0 space-y-5" aria-label="Monthly assignment">

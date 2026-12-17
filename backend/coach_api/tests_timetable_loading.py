@@ -2,6 +2,7 @@
 from copy import deepcopy
 from contextlib import ExitStack
 from datetime import datetime, timezone
+from inspect import unwrap
 import json
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -10,6 +11,7 @@ from django.test import RequestFactory, SimpleTestCase
 from curriculum_api.views import scoped_curriculum_read
 
 from . import views
+from .review_sources import standalone_review_records
 
 
 def training_row(module, group):
@@ -20,6 +22,48 @@ def training_row(module, group):
         "session_start_time": "09:00", "session_end_time": "10:00",
         "_meta": {"module_catalogue_id": module, "program_id": "programme-1", "cohort_id": "cohort-1", "group_id": group},
     }
+
+
+class CoachCalendarProjectionTests(SimpleTestCase):
+    def test_recording_recovery_stays_out_of_coach_events(self):
+        recording = SimpleNamespace(event_key="absence-recording:example", event_type="recorded-recovery")
+        meeting = SimpleNamespace(event_key="catch-up:example", event_type="catch-up")
+
+        self.assertEqual(standalone_review_records([recording, meeting], [], set()), [meeting])
+
+    def test_cached_dashboard_hides_recording_without_mutating_snapshot(self):
+        from .services.dashboard.service import CoachDashboardService
+
+        payload = {"meetings": {"events": [
+            {"source": "recorded-recovery", "eventKey": "absence-recording:example"},
+            {"source": "catch-up", "eventKey": "catch-up:example"},
+        ]}}
+        result = CoachDashboardService("coach@example.invalid").normalize_start_dates(payload)
+
+        self.assertEqual(result["meetings"]["events"], [payload["meetings"]["events"][1]])
+        self.assertEqual(len(payload["meetings"]["events"]), 2)
+
+    def test_all_coaches_calendar_hides_recording_from_current_bookings(self):
+        owner = "coach@example.invalid"
+        recording = SimpleNamespace(event_key="absence-recording:example", event_type="recorded-recovery", owner_key=owner)
+        meeting = SimpleNamespace(event_key="catch-up:example", event_type="catch-up", owner_key=owner,
+                                  review_template_id=None, learner_profile_id=7)
+        event = {"source": "catch-up", "ownerEmail": owner, "scheduledDate": "2099-01-05"}
+        request = RequestFactory().get("/coach_api/coaches/calendar", {"start": "2099-01-05", "end": "2099-01-05"})
+        with patch("coach_api.identities.coach_identities", return_value=[SimpleNamespace(email=owner, username="Coach")]), \
+                patch("coach_api.services.dashboard.current.load_profiles", return_value=[]), \
+                patch.object(views, "resolve_coach_review_events", return_value={"events": []}), \
+                patch.object(views.CoachCalendarEvent.objects, "annotate") as bookings, \
+                patch("coach_api.services.dashboard.calendar.live_events", return_value={}), \
+                patch("coach_api.review_sources.enrich_imported_events", return_value=[]), \
+                patch.object(views, "review_type_fields_by_template", return_value={}), \
+                patch.object(views, "build_catchup_calendar_event", return_value=event) as build:
+            bookings.return_value.filter.return_value.filter.return_value = [recording, meeting]
+            response = unwrap(views.coach_directory_calendar)(request)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content)["calendars"][0]["events"], [event])
+        build.assert_called_once()
+        self.assertIs(build.call_args.args[0], meeting)
 
 
 class ScopedLiveSessionLoadingTests(SimpleTestCase):
@@ -56,6 +100,9 @@ class ScopedLiveSessionLoadingTests(SimpleTestCase):
             patcher = patch.object(views, name, return_value=value)
             self.mocks[name] = patcher.start()
             self.addCleanup(patcher.stop)
+        self.enterContext(patch("curriculum_api.delivery_calendar.read_module_calendar_context", side_effect=lambda rows: rows))
+        self.enterContext(patch("curriculum_api.delivery_calendar.module_session_plan_for_count",
+                                return_value=values["build_module_session_plan"]))
         patcher = patch.object(views, "authoring_fetch_all", side_effect=self.read_rows)
         self.read = patcher.start()
         self.addCleanup(patcher.stop)
@@ -71,6 +118,10 @@ class ScopedLiveSessionLoadingTests(SimpleTestCase):
         return [deepcopy(row) for row in rows if row[key] in allowed]
 
     def test_coach_reads_only_assigned_modules_and_retains_occurrence_and_join_link(self):
+        # An active series exposes stored occurrences, not invented bookings.
+        self.occurrences.append({**self.occurrences[0], "id": "occurrence-a2", "session_number": 2,
+                                 "scheduled_start": datetime(2099, 1, 12, 9, tzinfo=timezone.utc),
+                                 "scheduled_end": datetime(2099, 1, 12, 10, tzinfo=timezone.utc)})
         events = views.collect_live_session_events("coach@example.invalid", "Example Coach")
         self.assertEqual(len(events), 2)
         self.assertEqual(events[0]["occurrenceId"], "occurrence-a")
@@ -212,8 +263,8 @@ class TimetableRequestLoadingTests(SimpleTestCase):
         self.assertEqual(len(reads), 2)
 
     def test_coach_and_admin_view_as_load_the_selected_coach_but_other_coaches_are_refused(self):
-        coach = SimpleNamespace(id=1, email="coach@example.invalid", access="coach", access_extra=[], username="Coach")
-        admin = SimpleNamespace(id=2, email="admin@example.invalid", access="super-admin", access_extra=[], username="Admin")
+        coach = SimpleNamespace(id=1, pk=1, email="coach@example.invalid", access="coach", access_extra=[], username="Coach")
+        admin = SimpleNamespace(id=2, pk=2, email="admin@example.invalid", access="super-admin", access_extra=[], username="Admin")
         for staff, query, expected in (
             (coach, {}, 200),
             (admin, {"viewAsCoach": coach.email}, 200),
@@ -223,7 +274,9 @@ class TimetableRequestLoadingTests(SimpleTestCase):
                 request = RequestFactory().get("/coach_api/coach/timetable", query)
                 request.login_account = SimpleNamespace(role="staff", subject_type="staff", subject_id=staff.id)
                 payload = {"owner_name": "Coach", "events": [], "summary": {}}
-                with patch("login.permissions.authenticate_request", return_value=request.login_account), \
+                with patch("coach_api.identities.coach_identities", return_value=[coach]), \
+                        patch("coach_api.auth._find_canonical_coach", return_value=coach), \
+                        patch("login.permissions.authenticate_request", return_value=request.login_account), \
                         patch("coach_api.auth.StaffUser.objects.filter") as staff_query, \
                         patch("coach_api.auth._find_coach_staff", return_value=coach), \
                         patch("learner_api.catchup_outcomes.sync_catchup_outcomes"), \

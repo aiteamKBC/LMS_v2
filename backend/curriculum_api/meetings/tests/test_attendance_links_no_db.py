@@ -6,7 +6,10 @@ import types
 import unittest
 from unittest.mock import Mock, patch
 
-import test_session_results_no_db as base
+if __package__:
+    from . import test_session_results_no_db as base
+else:
+    import test_session_results_no_db as base
 from curriculum_api.attendance_link_policy import apply_reviewed_identities, link_specs, unmatched_roster, attendance_bot
 from curriculum_api.session_results_policy import session_roster
 

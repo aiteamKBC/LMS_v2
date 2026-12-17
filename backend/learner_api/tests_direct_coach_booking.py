@@ -19,6 +19,7 @@ class DirectCoachBookingTests(SimpleTestCase):
         self.profile = SimpleNamespace(id=248, full_name='Synthetic learner', email=self.learner.email,
                                        coach_email='old@example.invalid', coach_name='Old coach')
         model = Mock()
+        model.all_learners.filter.return_value.defer.return_value = model.all_learners.filter.return_value
         model.all_learners.filter.return_value.first.return_value = self.learner
         self.enterContext(patch.object(calendar, 'SOURCE_MODELS', {'commercial': model, 'apprenticeship': model}))
         self.enterContext(patch.object(calendar, '_calendar_profile', return_value=self.profile))

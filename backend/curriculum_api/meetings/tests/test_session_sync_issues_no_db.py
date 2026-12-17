@@ -2,7 +2,10 @@
 import json
 import unittest
 
-import test_session_results_no_db  # noqa: F401 - registers the curriculum_api package without Django
+if __package__:
+    from . import test_session_results_no_db  # noqa: F401
+else:
+    import test_session_results_no_db  # noqa: F401
 from curriculum_api.meetings.domain.session_sync_issues import CATEGORIES, category_for, parse_sync_error, sync_issues
 
 

@@ -89,7 +89,7 @@ def read_schedule_components(cursor, module_ids):
     return cursor.fetchall()
 
 
-def delivery_week(module_id, week):
+def delivery_week(module_id, week, *, source_type=None):
     """Readonly display placement; never replace activity/meeting/report dates."""
     study_start = as_date(week.get('studyWeekStartDate'))
     if study_start:
@@ -103,13 +103,59 @@ def delivery_week(module_id, week):
     # delivery plan when no occurrence is dated) owns the authored week.
     session = _component_schedule({**primary, 'title': ''}, '') if primary else {}
     start = as_date(session.get('date')) or as_date(week.get('sessionDate'))
+    if start is None and source_type == 'mba-legacy':
+        # Imported section headings are an existing activity-date authority.
+        # Reuse its strict parser only when no delivery/booking date exists.
+        # Partial/conflicting dates and general materials remain undated; an
+        # activity/upload timestamp cannot stand in for a whole week's date.
+        section = activity_schedule(week.get('title'))
+        if section['date'] and not section['date_needs_review']:
+            start = as_date(section['date'])
     return {'id': week['id'], 'module_id': module_id,
             'start': start.isoformat() if start else None,
             'end': (start + timedelta(days=6)).isoformat() if start else None,
             'month': start.strftime('%Y-%m') if start else None}
 
 
-def read_builder_activity_dates(cursor, module_ids, components=None, *, resolved_metadata=None):
+def align_reading_windows(weeks, placements, *, explicit_component_ids=None):
+    """Bound consecutive Reading Weeks by two explicit weekly lecture dates.
+
+    A generic slot plan can drift when an introductory event consumes a slot.
+    Only a fully bounded seven-day sequence is authoritative here; unbounded
+    runs, different cadence, study windows and explicitly dated readings keep
+    their existing projection. This changes no component/occurrence dates.
+    """
+    def reading(week):
+        return ' '.join(str(week.get('title') or '').lower().split()) == 'reading week'
+
+    def explicit(week):
+        primary = next((c for c in week['components'] if c['type'] == 'live-session'
+                        and not c['settings'].get('extraTeamsMeetingUrl')
+                        and (explicit_component_ids is None or c['id'] in explicit_component_ids)), None)
+        return as_date(_component_schedule({**primary, 'title': ''}, '').get('date')) if primary else None
+
+    index = 0
+    while index < len(weeks):
+        if not reading(weeks[index]):
+            index += 1
+            continue
+        first = index
+        while index < len(weeks) and reading(weeks[index]):
+            index += 1
+        if first == 0 or index == len(weeks):
+            continue
+        start, finish = explicit(weeks[first - 1]), explicit(weeks[index])
+        if not start or not finish or (finish - start).days != 7 * (index - first + 1):
+            continue
+        if any(week.get('studyWeekStartDate') or explicit(week) for week in weeks[first:index]):
+            continue
+        for offset in range(first, index):
+            day = start + timedelta(days=7 * (offset - first + 1))
+            placements[offset].update(start=day.isoformat(), end=(day + timedelta(days=6)).isoformat(),
+                                      month=day.strftime('%Y-%m'))
+
+
+def read_builder_activity_dates(cursor, module_ids, components=None, *, resolved_metadata=None, week_windows=None):
     """Use the same full week plan as Module Builder, never upload timestamps.
 
     Read empty weeks too: they still consume delivery slots. Only select the
@@ -198,7 +244,9 @@ def read_builder_activity_dates(cursor, module_ids, components=None, *, resolved
             for component in week['components']:
                 if component['id'] in stored_settings:
                     component['settings'] = stored_settings[component['id']]
-        placements = [delivery_week(module_id, week) for week in module_weeks]
+        placements = [delivery_week(module_id, week, source_type=module.get('source_type'))
+                      for week in module_weeks]
+        align_reading_windows(module_weeks, placements, explicit_component_ids=set(stored_settings))
         starts = sorted({placement['start'] for week, placement in zip(module_weeks, placements)
                          if placement['start'] and (not week['components'] or any(
                              dates[component['id']]['date_source'] not in ('introduction', 'extra_activity')
@@ -209,6 +257,8 @@ def read_builder_activity_dates(cursor, module_ids, components=None, *, resolved
             if following and placement['end'] and following <= placement['end']:
                 placement['end'] = (as_date(following) - timedelta(days=1)).isoformat()
         for week, placement in zip(module_weeks, placements):
+            if week_windows is not None:
+                week_windows[(module_id, week['id'])] = dict(placement)
             for component in week['components']:
                 if component['type'] == 'live-session' and component['settings'].get('sessionRescheduled'):
                     dates[component['id']] = _component_schedule(component, week['title'])

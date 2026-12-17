@@ -6,7 +6,7 @@ from django.db.models.functions import Coalesce
 
 from learner_api.models import EnrolmentUser
 from .models import (
-    FeedbackAssignment, FeedbackDelivery, FeedbackDeliveryRecipient,
+    EventRsvpRecipient, FeedbackAssignment, FeedbackDelivery, FeedbackDeliveryRecipient,
     FeedbackEmployerReviewDelivery, FeedbackEventRecipient, FeedbackForm,
     FeedbackResponse, FeedbackReviewDelivery,
 )
@@ -46,6 +46,7 @@ def form_report_counts(forms, *, versioned_types, employer_type):
         events=count(FeedbackEventRecipient, 'event__feedback_campaigns__form_id', distinct=True,
                      event__feedback_campaigns__status='open', revoked_at__isnull=True),
         attendees=count(FeedbackEventRecipient, revoked_at__isnull=True),
+        rsvp=count(EventRsvpRecipient, 'campaign__form_id', campaign__status='open', revoked_at__isnull=True),
     )}
     result = {}
     for form in forms:
@@ -54,8 +55,8 @@ def form_report_counts(forms, *, versioned_types, employer_type):
         manual_count = all_learners if any(kind == 'all_learners' for kind, _ in manual) else len({target for kind, target in manual if kind == 'learner'})
         review_field = 'employer_reviews' if form.form_type == employer_type else 'reviews'
         current = statistics.get(form.id, {})
-        assigned = (current.get('attendees', 0) if form.form_type == 'attendee_feedback' else
-                    current.get('events', 0) if form.form_type == 'post_event' else
+        event_counter = {'attendee_feedback': 'attendees', 'post_event': 'events', 'event_rsvp': 'rsvp'}.get(form.form_type)
+        assigned = (current.get(event_counter, 0) if event_counter else
                     manual_count + sum(statistics.get(identifier, {}).get('recipients', 0)
                                        + statistics.get(identifier, {}).get(review_field, 0)
                                        for identifier in members))

@@ -1,7 +1,7 @@
 import { ukOffsetForDate } from '@/lib/timeZones';
 import type { ReviewAttendance } from '@/lib/reviewAttendance';
 ﻿import { createCachedResource } from './cachedRequest';
-import { readLearnerJson, invalidateLearnerReads, subscribeLearnerReadInvalidation, withCallerSignal } from './learnerRead';
+import { readLearnerJson, invalidateLearnerReads, invalidateLearnerCalendarReads, subscribeLearnerCalendarInvalidation, subscribeLearnerReadInvalidation, withCallerSignal } from './learnerRead';
 import type { LearnerKind } from '@/api/learnerDetail';
 import type { CoachMeetingArtifactsResponse } from '@/pages/coach/shared/calendarEvents';
 import type { ImportedReview } from '@/api/reviewHistory';
@@ -13,8 +13,10 @@ const calendarResource = createCachedResource<LearnerCalendarResponse>('learner-
 // Programme, placement and plan saves expire shared reads too. The outer
 // calendar snapshot must not outlive those changes.
 subscribeLearnerReadInvalidation(() => calendarResource.invalidate());
+subscribeLearnerCalendarInvalidation(scope => calendarResource.invalidate(scope ? `${scope.kind}:${scope.id}` : undefined));
 
 export interface LearnerCalendarEvent {
+  organizerManaged?: boolean;
   id: string;
   bookingOnly?: boolean;
   /** Server-derived once the booked time has passed: learner attended (completed) or not (ended). */
@@ -378,7 +380,11 @@ export async function bookLearnerCalendarSession(
     const message = (data as { error?: string } | null)?.error || `Request failed with ${res.status}`;
     throw new Error(message);
   }
-  invalidateLearnerCalendarCache(kind, id);
+  if (['mcr', 'progress-review', 'review'].includes(input.sessionType) && !input.bookingContext) {
+    invalidateLearnerCalendarReads(kind, id);
+  } else {
+    invalidateLearnerCalendarCache(kind, id);
+  }
   return data as BookSessionResponse;
 }
 

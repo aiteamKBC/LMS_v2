@@ -139,6 +139,8 @@ let currentPathOpenedAt = 0;
 export function isRecordedPath(path: string): boolean {
   const clean = String(path || '').split('?')[0].split('#')[0];
   if (!clean.startsWith('/')) return false;
+  // The shared QR entry is public. The separate /open route requires a session.
+  if (/^\/feedback\/assigned\/[^/]+\/*$/i.test(clean)) return false;
   return !EXCLUDED_PREFIXES.some(prefix => (
     prefix.endsWith('/')
       ? clean.startsWith(prefix)

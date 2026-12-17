@@ -266,6 +266,24 @@ class CanonicalTrainingPlanWriterPostgresTests(TestCase):
             }
         ]
 
+    def test_current_reconcile_and_reorder_preserve_retired_assignment_tree(self):
+        from django.utils import timezone
+        first = reconcile_training_plan(self.learner.id, self._tree(), authorization=self._auth())
+        retired_id = first.plan[0]['id']
+        before = list(LearnerTrainingPlanWeek._base_manager.using(DB).filter(
+            plan_module_id=retired_id).values())
+        LearnerTrainingPlanModule._base_manager.using(DB).filter(pk=retired_id).update(retired_at=timezone.now())
+        retired = LearnerTrainingPlanModule._base_manager.using(DB).get(pk=retired_id)
+        for reorder in (False, True):
+            current = reconcile_training_plan(self.learner.id, self._tree(), authorization=self._auth(), reorder=reorder)
+            self.assertEqual(len(current.plan), 1)
+            self.assertNotEqual(current.plan[0]['id'], retired_id)
+            self.assertNotEqual(current.plan[0]['position'], retired.position)
+            self.assertEqual(list(LearnerTrainingPlanWeek._base_manager.using(DB).filter(
+                plan_module_id=retired_id).values()), before)
+            self.assertEqual(LearnerTrainingPlanModule._base_manager.using(DB).get(pk=retired_id).retired_at,
+                             retired.retired_at)
+
     def test_initial_create_repeat_update_and_stable_ids(self):
         first = reconcile_training_plan(self.learner.id, self._tree(), authorization=self._auth())
         first_ids = (

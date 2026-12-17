@@ -8,6 +8,7 @@ export interface JourneyComponent {
   previousLearning?: import('@/api/learnerDetail').PreviousLearningCompletion;
   title: string;
   expectedOtjh: number | null;
+  optionalVideo?: boolean;
   moduleId?: string | null;
   weekId?: string | null;
   ksbWeightTotal?: number | null;
@@ -471,6 +472,11 @@ export interface TrainingPlanWeekPosition {
   state: 'upcoming' | 'active' | 'complete';
 }
 
+/** Standalone assessments stay accessible but are not curriculum weeks. */
+export function isLearningWeek(week: { weekId?: string | null }): boolean {
+  return !week.weekId?.startsWith('quiz-module-assessments::');
+}
+
 function parsePlanDate(value?: string): Date | null {
   const text = String(value || '').trim();
   if (!text) return null;
@@ -487,7 +493,24 @@ export function trainingPlanWeekPosition(
   today = new Date(),
 ): TrainingPlanWeekPosition | null {
   if (!real) return null;
-  const total = buildLearnerJourney(real).reduce((count, module) => count + module.weeks.length, 0);
+  const weeks = real.week.filter(isLearningWeek);
+  const total = buildLearnerJourney(real).reduce((count, module) => count + module.weeks.filter(isLearningWeek).length, 0);
+  if (weeks.some(week => 'startDate' in week)) {
+    // Use the same UK calendar date and delivery windows as Weekly Learning.
+    // Empty/reading weeks remain in the list and therefore in the numbering.
+    if (Number.isNaN(today.getTime())) return null;
+    const day = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(today);
+    const current = weeks.findIndex(week => week.startDate && week.endDate
+      && week.startDate <= day && day <= week.endDate);
+    if (current >= 0) return { current: current + 1, total, state: 'active' };
+    const dated = weeks.filter(week => week.startDate && week.endDate);
+    if (dated.length === weeks.length && dated.every(week => week.endDate! < day)) {
+      return { current: total, total, state: 'complete' };
+    }
+    return { current: null, total, state: 'upcoming' };
+  }
   const start = parsePlanDate(real.programmeStartDate || real.cohortStartDate);
   if (!start || total === 0 || Number.isNaN(today.getTime())) return null;
 
@@ -693,6 +716,7 @@ export function buildLearnerJourney(real: LearnerJourneySource | null): JourneyM
             && (w.weekId ? c.weekId === w.weekId : c.week === w.week))
           .map((c) => ({
             title: c.component, expectedOtjh: c.expectedOtjh, isQuiz: c.isQuiz, quizMeta: c.quizMeta,
+            ...(c.optionalVideo === true ? { optionalVideo: true } : {}),
             moduleId: c.moduleId, weekId: c.weekId, pointNumber: c.pointNumber,
             ksbWeightTotal: c.ksbWeightTotal, ksbMappingCount: c.ksbMappingCount,
             ksbMappings: c.ksbMappings,

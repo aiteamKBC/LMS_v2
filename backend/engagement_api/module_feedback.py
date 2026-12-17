@@ -13,6 +13,7 @@ from django.utils import timezone
 from learner_api.models import EnrolmentUser
 from learner_api.placement_links import with_placements
 
+from .assignment_notices import queue_delivery_recipient
 from .models import FeedbackDelivery, FeedbackDeliveryRecipient, FeedbackForm, FeedbackResponse
 
 MODULE_FORM_TYPES = {'mid_module': 'Wellbeing', 'end_module': 'End-module Feedback'}
@@ -206,6 +207,8 @@ def sync_module_feedback(learner_id=None):
                                 'available_at': available_at,
                             },
                         )
+                        if created:
+                            queue_delivery_recipient(recipient, delivery, available_at)
                     if recipient.revoked_at is not None:
                         recipient.revoked_at = None
                         recipient.save(update_fields=['revoked_at'])

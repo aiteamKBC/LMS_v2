@@ -156,7 +156,7 @@ def install_canonical_training_plan_module_ids(source, owner):
         cursor.execute('''
             SELECT plan_module.curriculum_module_id
             FROM "Learner".learner_training_plan_modules plan_module
-            WHERE plan_module.learner_id=%s
+            WHERE plan_module.learner_id=%s AND plan_module.retired_at IS NULL
             ORDER BY plan_module.position,plan_module.id
         ''', [profile_id])
         plan = [
@@ -203,7 +203,7 @@ def install_canonical_training_plan_modules(source, profile, *, module_id=None):
               ON week.id=plan_week.curriculum_week_id
             LEFT JOIN "Learner".learner_training_plan_components plan_component
               ON plan_component.plan_week_id=plan_week.id
-            WHERE plan_module.learner_id=%s
+            WHERE plan_module.learner_id=%s AND plan_module.retired_at IS NULL
             ORDER BY plan_module.position,plan_module.id,
                      plan_week.position,plan_week.id,
                      plan_component.position,plan_component.id
@@ -288,7 +288,7 @@ def install_canonical_training_plan_modules_bulk(source_profiles):
               ON week.id=plan_week.curriculum_week_id
             LEFT JOIN "Learner".learner_training_plan_components plan_component
               ON plan_component.plan_week_id=plan_week.id
-            WHERE plan_module.learner_id=ANY(%s)
+            WHERE plan_module.learner_id=ANY(%s) AND plan_module.retired_at IS NULL
             ORDER BY plan_module.learner_id,
                      plan_module.position,plan_module.id,
                      plan_week.position,plan_week.id,

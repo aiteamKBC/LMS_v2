@@ -67,6 +67,7 @@ class CompactReviewsTests(SimpleTestCase):
 
 class ReviewListReaderTests(SimpleTestCase):
     def test_standalone_rows_match_old_visible_semantics_without_per_row_template_or_form_reads(self):
+        from learner_api.models import LearnerProfile
         from datetime import date, time, datetime, timezone
         from . import views
         from .case_file_reviews import review_events
@@ -86,7 +87,9 @@ class ReviewListReaderTests(SimpleTestCase):
             titles.assert_not_called()
             forms.assert_not_called()
             query.return_value.values.assert_called_once_with(*CALENDAR_FIELDS)
-            old = [views.build_catchup_calendar_event(record, owner_name='Coach', learner=profile, review_type_fields={'T1': metadata}) for record in records]
+            with patch.object(LearnerProfile.objects, 'using') as identities:
+                identities.return_value.only.return_value.get.return_value = profile
+                old = [views.build_catchup_calendar_event(record, owner_name='Coach', learner=profile, review_type_fields={'T1': metadata}) for record in records]
         self.assertEqual(project_reviews(actual), project_reviews(old))
         self.assertEqual(issues, [])
         # Preserve the old standalone fallback date, rather than silently

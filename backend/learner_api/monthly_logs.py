@@ -53,12 +53,12 @@ def _status_state(target_status=None, signer_roles=()):
             'locked_at': None, 'unlocked_at': None, 'unlocked_by': None}
 
 
-def _canonical_status_rows(owner, months):
+def _canonical_status_rows(owner, months, *, query=None):
     """Read selected target status and confirmed signature roles per owner/month."""
     month_keys = sorted(set(months or []))
     if not month_keys:
         return []
-    return old_repo.query(f'''WITH requested AS (
+    return (query or old_repo.query)(f'''WITH requested AS (
             SELECT unnest(%s::text[]) AS report_month
         ), selected_targets AS (
             SELECT DISTINCT ON (report_month) report_month,month_status
@@ -86,6 +86,15 @@ def _canonical_status_rows(owner, months):
         LEFT JOIN confirmed s USING (report_month)''',
         [month_keys, owner['id'], month_keys, owner.get('programme_id'), owner.get('programme_id'),
          owner['id'], month_keys])
+
+
+def canonical_lock_state(owner, month, *, query=None):
+    """Use the same programme-scoped month state for reads and guarded writes."""
+    records = _canonical_status_rows(owner, [month], query=query)
+    record = records[0] if records else {}
+    roles = [role for role, present in (('learner', record.get('learner_signed')),
+                                       ('coach', record.get('coach_signed'))) if present]
+    return _status_state(record.get('month_status'), roles)
 
 
 def endpoint(*methods):
@@ -238,11 +247,7 @@ def lock_state(learner_id, month):
     """Return the stored/signature-derived protection state for one month."""
     if canonical.enabled(learner_id):
         owner = canonical.profile(learner_id)
-        records = _canonical_status_rows(owner, [month])
-        record = records[0] if records else {}
-        roles = [role for role, present in (('learner', record.get('learner_signed')),
-                                            ('coach', record.get('coach_signed'))) if present]
-        return _status_state(record.get('month_status'), roles)
+        return canonical_lock_state(owner, month)
     rows = old_repo.query(f'''SELECT signer_role FROM {old_repo.SIGNOFFS}
         WHERE learner_id=%s AND report_month=%s AND audit_version=%s
           AND review_confirmed IS TRUE AND signer_role IN ('learner','coach')''',
