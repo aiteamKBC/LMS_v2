@@ -1,9 +1,6 @@
 """Per-learner counts of what a coach accepted and rejected.
 
-Stored on Learner.learners so a learner's marking record can be read without
-aggregating the submissions table, and recomputed from those submissions after
-every decision rather than incremented -- a counter nudged on each decision
-drifts the first time a coach changes their mind, with nothing to show it has.
+Read canonical submission decisions without updating stored learner counters.
 """
 from unittest.mock import MagicMock, patch
 
@@ -95,13 +92,14 @@ class RefreshTallyTests(SimpleTestCase):
         self.assertIsNone(tally.refresh_tally(1))
         conn.__getitem__.return_value.cursor.return_value.__enter__.return_value.execute.assert_not_called()
 
-    def test_a_write_failure_is_reported_not_raised(self):
-        # This runs after a coach has saved a decision; a counter problem must
-        # not turn a successful marking into an error they see.
+    def test_refresh_reads_canonical_counts_without_writing_stored_counters(self):
+        # Accepted reconciliation explicitly retires counter writes. The
+        # compatibility hook still returns the freshly calculated result.
         conn = MagicMock()
         conn.__getitem__.return_value.cursor.side_effect = DatabaseError("down")
         patch.object(tally, "connections", conn).start()
         patch.object(tally, "compute_tally", return_value=dict.fromkeys(tally.TALLY_COLUMNS, 0)).start()
         self.addCleanup(patch.stopall)
 
-        self.assertIsNone(tally.refresh_tally(1))
+        self.assertEqual(tally.refresh_tally(1), dict.fromkeys(tally.TALLY_COLUMNS, 0))
+        conn.__getitem__.assert_not_called()

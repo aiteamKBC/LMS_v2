@@ -275,6 +275,39 @@ class DashboardWeeklyTests(SimpleTestCase):
         slots = [{'slotNumber': n, 'weekId': 'W1', 'type': 'live-session'} for n in (1, 2)]
         self.assertEqual([weekly.slot_id('M1', slot) for slot in slots], ['slot:M1:1', 'slot:M1:2'])
 
+    def test_tab_resolves_shared_live_week_for_access_without_studio_metadata(self):
+        from . import live_session_access
+        from datetime import datetime, timezone
+
+        module = {'moduleId': 'M1', 'weeks': [{'weekId': 'W1', 'components': [{'componentId': 'C1'}]}]}
+        source = SimpleNamespace(pk=265, programme='P', _canonical_training_plan=[module])
+        navigation = dict(id='M1:1', moduleId='M1', weekId='W1', kind='live-session', slotNumber=1)
+        selected = dict(weekId='M1:1', activities=[dict(id='C1', type='live_session')])
+        occurrence = dict(id='O1', live_session_id='S1', module_catalogue_id='SOURCE', session_number=1,
+                          scheduled_start=datetime(2099, 1, 6, 9, tzinfo=timezone.utc),
+                          scheduled_end=datetime(2099, 1, 6, 10, tzinfo=timezone.utc))
+
+        def resolve(*args, **kwargs):
+            row = dict(componentId='C1', moduleId='M1', type='live_session')
+            if kwargs['live_session_ids']:
+                row.update(teamsLiveSessionId='S1', _liveSessionOccurrenceId='O1')
+            return [], [], [row]
+
+        with patch.object(weekly.canonical_learning, 'require_profile', return_value={'id': 17}), \
+             patch.object(weekly, 'learner_profile_for_source', return_value=SimpleNamespace(pk=17, enrolment_id=265)), \
+             patch.object(weekly, 'read_weekly_learning', return_value={'weeks': [navigation], 'selectedWeek': selected}), \
+             patch.object(weekly, '_resolve_from_master', side_effect=resolve), \
+             patch.object(live_session_access, '_read', return_value=[occurrence]), \
+             patch.object(weekly, 'reflection_ksbs', return_value={}), \
+             patch.object(weekly, 'recorded_ksbs', return_value={}), \
+             patch.object(weekly, 'weekly_presentation', return_value={}):
+            result = weekly.read_dashboard_weekly(source, 265, module_id='M1')
+        activity = result['selectedWeek']['activities'][0]
+        self.assertEqual(activity['liveSessionAccess']['status'], 'upcoming')
+        self.assertFalse(activity['liveSessionAccess']['open'])
+        self.assertNotIn('studio', activity)
+        self.assertNotIn('_liveSessionOccurrenceId', activity)
+
     def test_studio_keeps_resolved_occurrence_metadata_without_changing_tab_contract(self):
         from . import live_session_access
         identity = dict(occurrenceId='O4', seriesId='S1', sessionNumber=4, recordingReady=True)

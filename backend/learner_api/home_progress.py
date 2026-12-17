@@ -82,6 +82,13 @@ def _assigned_home_hours(home, source, owner, module_ids, register, records):
         records = canonical_learning.entries_for(owner, training_summary=True)
     # A monthly snapshot has no per-occurrence lineage. Adding credits to it
     # would make it impossible to tell which sessions were already included.
+    # Home already counts register hours even when the saved row has no module.
+    # Use the projected lecture's module only to match supplementary credits.
+    records = [
+        {**row, 'module_ref': row['attendance_module_id']}
+        if row.get('attendance_module_id') and not row.get('module_ref') else row
+        for row in records
+    ]
     extra = supplement_module_hours(
         {module: {'hours': {'actual': 0}} for module in module_ids}, records, credits)
     actual = round(actual + sum(item['hours']['actual'] for item in extra.values()), 4)

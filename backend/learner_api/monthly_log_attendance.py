@@ -29,6 +29,26 @@ def metadata(value):
     return value if isinstance(value, dict) else {}
 
 
+def unique_attendance_titles(lectures):
+    """Resolve exact register titles per owner/day, including competing occurrences."""
+    occurrences = defaultdict(set)
+    for lecture in lectures:
+        day = lecture['session_date']
+        if not day:
+            start = instant(lecture['scheduled_start'])
+            if start is None:
+                continue
+            day = start.astimezone(UK).date()
+        for title in (lecture.get('module_title'), lecture.get('session_module_title')):
+            if title and title.strip():
+                occurrences[str(day), title].add(str(lecture['occurrence_id']))
+    titles = defaultdict(set)
+    for (day, title), ids in occurrences.items():
+        if len(ids) == 1:
+            titles[day, next(iter(ids))].add(title)
+    return titles
+
+
 def represented(lecture, records):
     """Match saved allocations by occurrence identity, never by title alone."""
     occurrence = str(lecture['occurrence_id'])
@@ -47,9 +67,9 @@ def represented(lecture, records):
         # The saved KBC source is joined against this owner's Aptem identity.
         # Match its exact date/module only when the live register
         # has a single occurrence there; a delayed import must not add hours twice.
-        if (lecture.get('unique_kbc_match') and key
+        if (key
                 and payload.get('original_source_ref') == f'att:{key}'
-                and kbc.get('date') == day and kbc.get('module') == lecture.get('module_title')):
+                and kbc.get('date') == day and kbc.get('module') in lecture.get('kbc_titles', ())):
             return True
         settings = metadata(record.get('settings_json'))
         legacy = metadata(settings.get('legacySettings'))
@@ -92,24 +112,29 @@ def read_rows(owner, *, now):
     lectures = query('''SELECT r.occurrence_id,r.module_catalogue_id,
         (o.scheduled_start AT TIME ZONE 'Europe/London')::date AS session_date,
         o.live_session_id,o.session_number,o.scheduled_start,o.scheduled_end,
-        m.title AS module_title
+        m.title AS module_title,r.attendance_status,
+        CASE WHEN s.module_catalogue_id=r.module_catalogue_id THEN s.module_title END AS session_module_title
         FROM curriculum.live_session_learner_attendance r
         JOIN curriculum.live_session_occurrences o ON o.id=r.occurrence_id AND o.live_session_id=r.live_session_id
         JOIN curriculum.live_sessions s ON s.id=o.live_session_id
         JOIN curriculum.modules m ON m.module_catalogue_id=r.module_catalogue_id
-        WHERE r.learner_profile_id=%s AND r.attendance_status='present'
+        WHERE r.learner_profile_id=%s
           AND lower(coalesce(o.status,'')) NOT IN ('cancelled','canceled','deleted','failed','superseded')
           AND lower(coalesce(s.status,'')) NOT IN ('cancelled','canceled','deleted','failed','superseded')
         ORDER BY o.scheduled_start,r.occurrence_id,r.module_catalogue_id''', [owner['id']])
+    titles = unique_attendance_titles(lectures)
     candidates = []
     for lecture in lectures:
+        if lecture['attendance_status'] != 'present':
+            continue
         start, end = instant(lecture['scheduled_start']), instant(lecture['scheduled_end'])
         if start is None or end is None or end <= start or end > now:
             continue
         day = str(lecture['session_date'] or start.astimezone(UK).date())
         if day[:7] in signed:
             continue
-        candidates.append({**lecture, 'session_date': day, 'start': start, 'end': end})
+        candidates.append({**lecture, 'session_date': day, 'start': start, 'end': end,
+                           'kbc_titles': titles[day, str(lecture['occurrence_id'])]})
     if not candidates:
         return result
 
@@ -144,12 +169,8 @@ def read_rows(owner, *, now):
             (nullif(p.source_system,'') IS NULL AND p.component_link_source IN ('direct','quiz_ref')
              AND p.kind<>'activity_event' AND p.submitted_at IS NOT NULL))''', [owner['id']])
     by_occurrence = {}
-    kbc_matches = defaultdict(set)
     for lecture in candidates:
         by_occurrence.setdefault(str(lecture['occurrence_id']), []).append(lecture)
-        kbc_matches[lecture['session_date'], lecture['module_title']].add(str(lecture['occurrence_id']))
-    for lecture in candidates:
-        lecture['unique_kbc_match'] = len(kbc_matches[lecture['session_date'], lecture['module_title']]) == 1
     for occurrence, matches in by_occurrence.items():
         # One learner may have the same shared occurrence in several modules.
         if any(represented(item, records) for item in matches):

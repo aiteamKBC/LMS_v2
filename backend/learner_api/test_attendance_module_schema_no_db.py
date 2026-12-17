@@ -92,10 +92,11 @@ class AttendanceModuleSchemaTests(SimpleTestCase):
         db.executescript('''
             CREATE TABLE Learner.learners (id INTEGER PRIMARY KEY, enrolment_id INTEGER);
             CREATE TABLE Learner.learner_training_plan_modules
-                (id INTEGER PRIMARY KEY, learner_id INTEGER, curriculum_module_id TEXT, position INTEGER);
+                (id INTEGER PRIMARY KEY, learner_id INTEGER, curriculum_module_id TEXT, position INTEGER,
+                 retired_at TEXT);
             INSERT INTO Learner.learners VALUES (21, 11);
             INSERT INTO Learner.learner_training_plan_modules VALUES
-                (1,21,'M2',0),(2,21,'M1',1);
+                (1,21,'M2',0,NULL),(2,21,'M1',1,NULL),(3,21,'M3',2,'2026-09-01');
         ''')
 
         class Cursor:

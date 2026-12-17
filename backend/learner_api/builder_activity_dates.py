@@ -1,6 +1,7 @@
 """Read-only delivery dates for every component in assigned Builder modules."""
 
 import json
+import re
 from copy import deepcopy
 from bisect import bisect_right
 from datetime import datetime, timedelta, timezone
@@ -89,6 +90,20 @@ def read_schedule_components(cursor, module_ids):
     return cursor.fetchall()
 
 
+def _legacy_session_day(title, components):
+    # Imported session labels distinguish lectures from general resource folders.
+    if not re.match(r'^(?:L\d+\b|W\d+-S\d+\b|Revision and Practice Questions$)', title.strip(), re.I):
+        return None
+    days = set()
+    for component in components:
+        schedule = activity_schedule(component.get('title'))
+        if schedule['date_needs_review']:
+            return None
+        if schedule['date_source'] == 'title':
+            days.add(schedule['date'])
+    return as_date(next(iter(days))) if len(days) == 1 else None
+
+
 def delivery_week(module_id, week, *, source_type=None):
     """Readonly display placement; never replace activity/meeting/report dates."""
     study_start = as_date(week.get('studyWeekStartDate'))
@@ -108,9 +123,15 @@ def delivery_week(module_id, week, *, source_type=None):
         # Reuse its strict parser only when no delivery/booking date exists.
         # Partial/conflicting dates and general materials remain undated; an
         # activity/upload timestamp cannot stand in for a whole week's date.
-        section = activity_schedule(week.get('title'))
+        # Some imported headings use backslashes. Keep the four-digit year
+        # requirement here and let the usual parser reject conflicting dates.
+        title = re.sub(r'(?<!\S)(\d{1,2})\\(\d{1,2})\\(\d{4})(?=\s|$)',
+                       r'\1/\2/\3', str(week.get('title') or ''))
+        section = activity_schedule(title)
         if section['date'] and not section['date_needs_review']:
             start = as_date(section['date'])
+        elif section['date_source'] == 'undated':
+            start = _legacy_session_day(title, week['components'])
     return {'id': week['id'], 'module_id': module_id,
             'start': start.isoformat() if start else None,
             'end': (start + timedelta(days=6)).isoformat() if start else None,
