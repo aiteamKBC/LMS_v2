@@ -83,7 +83,14 @@ class Command(BaseCommand):
             return
         requested_ids = list(dict.fromkeys(value.strip() for value in options.get('live_session_ids', []) if value.strip()))
         scope_params = [requested_ids] if requested_ids else []
+        event_mode = False
         if options['scheduled']:
+            from curriculum_api import lecture_events
+            if not requested_ids:
+                try:
+                    event_mode = lecture_events.service()
+                except Exception as exc:
+                    logger.warning('Lecture event service will retry (%s).', type(exc).__name__)
             try:
                 from curriculum_api.tutor_video_jobs import reconcile_jobs, resume_repaired_jobs, resume_uploaded_publications
                 reconcile_jobs(limit=options['limit'], series_ids=requested_ids)
@@ -123,10 +130,11 @@ class Command(BaseCommand):
                     logging.getLogger(__name__).warning('Live recording migrations need retry (%s).',
                                                         type(migration_failure).__name__)
             scheduled_scope = ' AND o.live_session_id=ANY(%s)' if requested_ids else ''
-            with connections['default'].cursor() as cursor:
+            with connections['default'].cursor() as cursor, lecture_events.discovery(cursor, event_mode) as sweep:
                 # A series can exhaust its attempts before its next lecture. Reopen
                 # it sooner when a known recording or transcript lacks an archive.
-                cursor.execute('''INSERT INTO curriculum.session_result_jobs(live_session_id)
+                if sweep:
+                    cursor.execute('''INSERT INTO curriculum.session_result_jobs(live_session_id)
                     SELECT DISTINCT o.live_session_id FROM curriculum.live_session_occurrences o
                     JOIN curriculum.live_sessions s ON s.id=o.live_session_id
                     JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
@@ -207,6 +215,8 @@ class Command(BaseCommand):
                     errors.append('Teams sync could not complete.')
                 if response.status_code < 300:
                     sync_unmatched_attendance(series_id)
+                    if event_mode:
+                        sync_post_lecture_feedback(series_id)
                 phase = 'archive'
                 archive = archive_series(series_id, lease_id=lease)
                 errors.extend(archive)
@@ -218,7 +228,7 @@ class Command(BaseCommand):
                     logging.getLogger(__name__).warning('Session component link repair failed: %s', type(link_failure).__name__)
                     errors.append('Curriculum recording link repair failed.')
                 error = '; '.join(errors)
-                if not error and not pending_recordings:
+                if not event_mode and not error and not pending_recordings:
                     phase = 'feedback'
                     sync_post_lecture_feedback(series_id)
                 # Attachment failures retain their own retry without suppressing
@@ -240,10 +250,11 @@ class Command(BaseCommand):
                 cursor.execute('''UPDATE curriculum.session_result_jobs SET state=CASE WHEN requested_at>started_at THEN 'queued' ELSE %s END,finished_at=now(),last_error=%s,
                     attempts=CASE WHEN %s THEN greatest(attempts-1,0) ELSE attempts END,
                     next_attempt_at=CASE WHEN requested_at>started_at THEN now()
-                        WHEN %s THEN now()+interval '1 minute'
+                        WHEN %s THEN now()+interval '1 minute' * %s
                         ELSE now()+least(interval '6 hours',interval '5 minutes'*power(2,least(attempts,6))) END
                     WHERE live_session_id=%s AND lease_id=%s''',
-                    [outcome, error[:1500], waiting_only, waiting_only, series_id, lease])
+                    [outcome, error[:1500], waiting_only, waiting_only,
+                     240 if event_mode and not row[1] else 1, series_id, lease])
             processed += 1
             failed += bool(error)
             waiting += waiting_only

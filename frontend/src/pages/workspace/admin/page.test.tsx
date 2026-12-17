@@ -12,7 +12,7 @@ vi.mock('@/components/feature/WorkspaceShell', () => ({
 }));
 vi.mock('@/api/platformAdmin', () => ({
   fetchPlatformOverview: async () => ({
-    accounts: { total: 135, active: 120, byRole: { learner: 91 }, suspended: 0, locked: 0 },
+    accounts: { total: 135, active: 120, byRole: { learner: 91 }, suspended: 3, locked: 2 },
     people: { available: true, learners: 102, apprenticeship: 70, commercial: 32, employers: 17, organisations: 9 },
     curriculum: { available: true, programmes: 5, modules: 21, cohorts: 8 },
     invitations: { pending: 0, expired: 0, failed: 0 }, authActivity: { available: false, failedSignIns24h: 0 },
@@ -23,6 +23,15 @@ vi.mock('@/api/platformAdmin', () => ({
 }));
 
 afterEach(cleanup);
+
+it('links each account access count to its own status filter', async () => {
+  render(<MemoryRouter><AdminDashboard /></MemoryRouter>);
+  const access = within(screen.getByRole('region', { name: 'Account access' }));
+  const locked = await access.findByRole('link', { name: /^2 locked accounts\b/i });
+  const suspended = access.getByRole('link', { name: /^3 suspended accounts\b/i });
+  expect(locked).toHaveAttribute('href', '/admin/users?status=locked');
+  expect(suspended).toHaveAttribute('href', '/admin/users?status=suspended');
+});
 
 it('shows the learner total once and keeps the separate sign-in role count and links', async () => {
   render(<MemoryRouter><AdminDashboard /></MemoryRouter>);

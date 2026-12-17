@@ -61,6 +61,11 @@ class Command(BaseCommand):
         next_session_scan = 0
         try:
             while not stop.is_set():
+                try:
+                    from coach_api.review_events import tick
+                    tick()
+                except Exception as error:
+                    log.warning('Coach review event check will retry (%s)', type(error).__name__)
                 if monotonic() >= next_session_scan:
                     try:
                         register_due_reviews()

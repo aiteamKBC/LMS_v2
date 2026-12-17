@@ -145,6 +145,75 @@ class AutomaticReviewSessionTests(unittest.TestCase):
         self.assertEqual((current.answers, current.meeting_intelligence, current.updated_at, current.status),
                          (self.overlay.answers, self.overlay.meeting_intelligence, self.overlay.updated_at, self.overlay.status))
 
+    def test_subscribe_only_to_verified_booking_and_same_tenant(self):
+        from . import review_events
+        target = SimpleNamespace(booking_fingerprint=review_events.booking_fingerprint(self.record),
+            online_meeting_id=MEETING, tenant_id='tenant')
+        def resolve(record, identity_out, **kwargs):
+            identity_out['target'] = target
+            return 'verified', None
+        with patch('coach_api.actual_session_resolution.review_meeting_target', side_effect=resolve), \
+                patch.object(views, 'get_graph_settings', return_value={'tenant_id':'tenant'}), \
+                patch.object(review_events, '_rebind') as rebind, \
+                patch.object(review_events, '_sync') as sync:
+            self.assertEqual(review_events._subscribe(None, self.record, 'callback', NOW), 'watching')
+            self.assertEqual([c.args[4] for c in sync.call_args_list], ['transcripts', 'recordings'])
+            target.tenant_id = 'other'
+            self.assertEqual(review_events._subscribe(None, self.record, 'callback', NOW), 'unverified')
+            self.assertEqual(sync.call_count, 2)
+            rebind.assert_called_once_with(None, MEETING, review_events.binding(self.record))
+
+    def test_wake_handles_replaced_booking_and_busy_claim_without_erasing_result(self):
+        from . import review_events
+        key = review_events.binding(self.record)
+        self.assertEqual(review_events._wake(key, NOW), 'queued')
+        job = CoachingRecordingJob.objects.get(kind=sessions.KIND)
+        job.state, job.result = 'running', {'draft': {'text': 'Existing'}}
+        job.save()
+        self.assertIsNone(review_events._wake(key, NOW))
+        job.refresh_from_db()
+        self.assertEqual(job.state, 'running')
+        self.assertEqual(job.result['draft']['text'], 'Existing')
+        CoachCalendarEvent.objects.filter(pk=self.record.pk).update(graph_event_id='new-event')
+        self.assertEqual(review_events._wake(key, NOW), 'replaced')
+        self.assertEqual(review_events._wake('review:bad', NOW), 'invalid')
+        self.assertEqual(CoachingRecordingJob.objects.count(), 1)
+
+    def test_draft_changes_with_new_transcript_without_ending_call_or_writing_signatures(self):
+        self.provide(TRANSCRIPT)
+        sessions.register_due_reviews()
+        first = self.tick()
+        self.assertIn('draft', first.result)
+        self.assertEqual(first.result['resources']['meetingEndStatus'], 'pending')
+        self.now.return_value = first.next_run_at
+        self.provide({**TRANSCRIPT, 'transcript_text': TEXT + ' Additional point.'})
+        second = self.tick()
+        self.assertNotEqual(first.result['draft']['version'], second.result['draft']['version'])
+        self.assertEqual(self.ai.call_count, 2)
+        current = ImportedReviewInstance.objects.get(pk=self.overlay.pk)
+        self.assertEqual(current.meeting_intelligence, self.overlay.meeting_intelligence)
+        self.assertEqual(current.answers, self.overlay.answers)
+
+    def test_verified_saved_captions_and_wrong_meeting(self):
+        from . import review_captions as captions
+        from .migrated_session_scope import booking_window
+        self.provide(RECORDING, reports=[REPORT])
+        sessions.register_due_reviews()
+        self.tick()
+        context = captions.calendar_context(OWNER, self.record.graph_event_id, *booking_window(self.record))
+        marker = dict(importId='one', videoId='video', libraryId='lib', state='ready')
+        job = CoachingRecordingJob.objects.create(kind='evidence', key=jobs.job_key('evidence', context),
+            owner_email=OWNER, context=context, result={'base': 'users/example/onlineMeetings/' + MEETING,
+                'artifacts': [dict(graph_artifact_id='recording', lmsBunnyRecording=marker)]})
+        scope = dict(graph_artifact_id='recording', context=context, microsoft_base=job.result['base'],
+                     microsoft_captions_vtt='WEBVTT\n\n00:00:00.000 --> 00:00:04.000\nThe next step.')
+        asset = SimpleNamespace(pk='one', scope=scope, video_id='video', library_id='lib')
+        with patch.object(captions.CurriculumVideoImport.objects, 'filter', return_value=[asset]):
+            self.assertIn('The next step', captions.recover(self.record, self.saved)['text'])
+            scope['microsoft_base'] = 'users/example/onlineMeetings/other'
+            self.assertIsNone(captions.recover(self.record, self.saved))
+            self.assertIsNone(captions.recover(self.record, {**self.saved, 'partial': True}))
+
     def test_unverified_transcripts_never_go_to_ai(self):
         self.provide({**TRANSCRIPT, 'metadata': {'meetingId': 'other-meeting'}})
         sessions.register_due_reviews()

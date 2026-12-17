@@ -221,6 +221,9 @@ def rule_for(path):
     # request available to that view.
     if path.startswith(('/integrations_api/', '/login_api/hr-integrations/')):
         return None
+    # These two POST handlers authenticate the provider instead of a browser session.
+    if path in ('/curriculum_api/lecture-events/graph/', '/curriculum_api/lecture-events/bunny/'):
+        return None
     # Email approval authenticates with an expiring, single-use signed request.
     # Exact path only: the learner's attendance APIs still require a session.
     if path == '/learner_api/attendance-mode/review/':

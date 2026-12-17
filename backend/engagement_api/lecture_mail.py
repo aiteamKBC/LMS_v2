@@ -5,6 +5,7 @@ import logging
 import os
 import threading
 import time
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
@@ -179,13 +180,29 @@ def deployed():
 
 
 def _loop():
+    from . import lecture_clock
+    owner = uuid4()
     while deployed():
+        delay = 30
         try:
-            process_pending(limit=5)
-        except Exception as exc:
-            logger.warning('Lecture matching will retry (%s).', type(exc).__name__)
-        try:
+            mode = lecture_clock.claim(owner)
+            if mode == 'standby':
+                delay = 150
+                continue
+            try:
+                from .learner_review_mail import tick
+                tick(os.environ['FRONTEND_URL'])
+            except Exception as exc:
+                logger.warning('Learner review mail will retry (%s).', type(exc).__name__)
+            if mode == 'idle':
+                continue
+            try:
+                process_pending(limit=5)
+            except Exception as exc:
+                logger.warning('Lecture matching will retry (%s).', type(exc).__name__)
             result = dispatch(origin=os.environ['FRONTEND_URL'], send=True)
+            if mode == 'active':
+                lecture_clock.finish(owner, result)
             if any(result.get(k) for k in ('failed', 'uncertain', 'mail_not_configured')):
                 logger.warning('Lecture feedback email outcomes %s', result)
             elif result.get('sent') or result.get('retry'):
@@ -194,7 +211,7 @@ def _loop():
             logger.warning('Lecture dispatch will retry (%s).', type(exc).__name__)
         finally:
             connections.close_all()
-        time.sleep(30)
+            time.sleep(delay)
 
 
 def start_worker():
