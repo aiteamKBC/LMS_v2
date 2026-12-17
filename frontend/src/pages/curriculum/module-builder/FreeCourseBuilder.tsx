@@ -14,7 +14,7 @@ import { fetchComponentPointsDefaults, uploadWeekComponentResource } from '../we
 import type { ModuleComponent } from './moduleAuthoringData';
 import { freeCourseComponentChange, freeCourseEditorComponent, freeCourseReturnTo, freeCourseSaveInput, newFreeCourseWeek } from './freeCourseBuilderData';
 import { WeekTemplateImportModal } from './WeekTemplateImportModal';
-import { FreeCourseVideoScopeContext, PendingVideoFilesContext, usePendingVideoFiles } from '../shared/pendingVideoFiles';
+import { FreeCourseVideoSavesContext, FreeCourseVideoScopeContext, PendingVideoFilesContext, usePendingVideoFiles } from '../shared/pendingVideoFiles';
 import { COVER_IMAGE_ACCEPT, coverSrcSet } from '../../../lib/coverImage';
 
 const QuizEditor = lazy(() => import('../quiz-xml/edit/QuizEditorPanel').then(module => ({ default: module.QuizEditorPanel })));
@@ -74,6 +74,7 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
   const [retry, setRetry] = useState(0);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
+  const [videoSaves, setVideoSaves] = useState<Record<string, Record<string, number>>>({});
   const busy = useRef(false);
   const [quiz, setQuiz] = useState<{ id: number; componentId: string; revision: string } | null>(null);
   const [sharedQuizOpen, setSharedQuizOpen] = useState(false);
@@ -186,6 +187,12 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
           setStored(document); setDraft(document);
         },
       });
+      const savedComponentId = saved.weeks[weekIndex]?.components[componentIndex]?.id;
+      if (component?.type === 'video' && savedComponentId) {
+        setVideoSaves(previous => ({ ...previous, [savedCourseId]: {
+          ...previous[savedCourseId], [savedComponentId]: (previous[savedCourseId]?.[savedComponentId] || 0) + 1,
+        } }));
+      }
       setSavedNotice('Free course saved');
       if (isNew) {
         // The course exists now: continue on its own address, as Edit components opens it.
@@ -301,7 +308,7 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
     setDraft({ ...draft, weeks: [...draft.weeks, next] }); setWeekId(next.freeCourseWeekId); setComponentId('');
   };
 
-  return <PendingVideoFilesContext.Provider value={videoFiles}><FreeCourseVideoScopeContext.Provider value={stored?.course.courseId || courseId}><WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems} workspaceLabel="Curriculum Studio"
+  return <PendingVideoFilesContext.Provider value={videoFiles}><FreeCourseVideoScopeContext.Provider value={stored?.course.courseId || courseId}><FreeCourseVideoSavesContext.Provider value={videoSaves}><WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems} workspaceLabel="Curriculum Studio"
     pageTitle="Module Builder" pageSubtitle={`${draft?.course.courseName || 'Free course'} - authoring workspace`} userName="Rachel Myers" userRole="Curriculum Designer">
     <div className="min-h-[calc(100vh-96px)] bg-background-100 px-3 pb-24 pt-4 sm:px-5 lg:px-6">
       <div className="mx-auto flex max-w-[1840px] flex-col gap-4">
@@ -541,5 +548,5 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
         </div>}
       </div>
     </div>
-  </WorkspaceShell></FreeCourseVideoScopeContext.Provider></PendingVideoFilesContext.Provider>;
+  </WorkspaceShell></FreeCourseVideoSavesContext.Provider></FreeCourseVideoScopeContext.Provider></PendingVideoFilesContext.Provider>;
 }

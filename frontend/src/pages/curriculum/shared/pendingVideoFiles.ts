@@ -4,6 +4,8 @@ import { COMPONENT_UPLOAD_TIMEOUT_MS } from './componentUploadPolicy';
 
 export type VideoSettingsPatch = Record<string, string | number | boolean>;
 export const FreeCourseVideoScopeContext = createContext<string | undefined>(undefined);
+// Successful saves invalidate only the affected course/component's status.
+export const FreeCourseVideoSavesContext = createContext<Record<string, Record<string, number>>>({});
 type VideoComponent = { id: string; type: string; title: string; settings: Record<string, unknown> };
 type PendingFile = { file: File; source: string; uploading?: boolean; error?: string };
 export const videoComponentSource = (component: VideoComponent) => String(component.settings.videoUrl || component.settings.embedCode || '');

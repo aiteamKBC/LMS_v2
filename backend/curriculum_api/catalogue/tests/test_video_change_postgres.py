@@ -258,13 +258,13 @@ class VideoSavePostgresTests(VideoPostgresFixture, unittest.TestCase):
         asset.status, asset.error = 'failed', 'Temporary failure'
         asset.save(update_fields=['status', 'error'])
         with patch('login.sessions.authenticate_request', return_value=SimpleNamespace(role='staff')), \
-                patch.object(imports, 'wake_worker') as wake:
+                patch.object(imports, 'wake_authoring_worker') as wake:
             with transaction.atomic():
                 response = imports.tracked_save(lambda *_args, **_kwargs: JsonResponse({'saved': True}), 'module')(
                     self.request(), module_catalogue_id='MOD1')
                 self.assertEqual(response.status_code, 200)
                 wake.assert_not_called()
-            wake.assert_called_once_with()
+            wake.assert_called_once_with((asset.pk,))
         asset.refresh_from_db()
         self.assertEqual((asset.status, asset.error), ('queued', ''))
         self.assertEqual(list(CurriculumVideoImport.objects.values_list('component_id', flat=True)), ['NEW'])
@@ -282,7 +282,7 @@ class VideoSavePostgresTests(VideoPostgresFixture, unittest.TestCase):
 
         with patch('login.sessions.authenticate_request', return_value=SimpleNamespace(role='staff')), \
                 patch.object(imports, 'enqueue_saved_video', side_effect=RuntimeError('Queue unavailable')), \
-                patch.object(imports, 'wake_worker') as wake:
+                patch.object(imports, 'wake_authoring_worker') as wake:
             with self.assertRaisesRegex(RuntimeError, 'Queue unavailable'):
                 imports.tracked_save(save_view, 'module')(self.request(), module_catalogue_id='MOD1')
             wake.assert_not_called()

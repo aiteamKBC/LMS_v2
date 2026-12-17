@@ -511,6 +511,7 @@ def course_facts(owner, records, courses):
     membership exclusions. One canonical row contributes hours once per course.
     """
     from .course_catalogue_display import retain_learner_schedule
+    from .my_learning_completion import course_completion
     from .catalogue_fact_encoding import COURSE_FIELDS, fact_sql, restore_fact
     course_refs = {str(course['id']): str(course['source_course_ref']) for course in courses}
     rows = canonical.query(f'''SELECT a.source_course_id,a.source_activity_id,
@@ -546,14 +547,15 @@ def course_facts(owner, records, courses):
         for definition in placements:
             course = str(definition['source_course_ref'])
             key = (course, definition['source_activity_id'])
-            retain_learner_schedule(definition, record, completed=is_done)
+            placement_done = not record.get('hours_only') and course_completion(record, definition, is_done)
+            retain_learner_schedule(definition, record, completed=placement_done)
             at = last_activity_at(record) if is_started or is_done else None
             if at:
                 definition['_last_activity_at'] = max(definition.get('_last_activity_at', ''), at)
             if is_started:
                 started.add(key)
             record_ids[key].add(record_id)
-            if is_done:
+            if placement_done:
                 done.add(key)
             if course not in counted and is_actual:
                 hours[course] += actual_hours
@@ -636,6 +638,7 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
         with projection_stage('historical_placements'):
             definitions = catalogue_display_context(
                 definitions, read_export_placements(canonical.query, courses),
+                preserve_undated_sections=True,
             )
     legacy = defaultdict(list)
     for d in definitions:
@@ -1241,8 +1244,10 @@ def read_module(source, kind, owner, subject_id):
     mid = subject_id[8:] if subject_id.startswith('current:') else owned.get(subject_id,{}).get('curriculum_module_ref')
     scope_ids = [mid] if mid in ids else []
     course_refs = [str(owned[subject_id]['source_course_ref'])] if subject_id.startswith('legacy:') else []
+    from .my_learning_completion import course_completion
     activity = canonical.source_subjects(source.pk,summarize_activities,owner=owner,records=records,
-        include_totals=False,course_ids=course_refs,module_ids=[]) if course_refs else None
+        include_totals=False,course_ids=course_refs,module_ids=[],completion=course_completion,
+        preserve_undated_sections=True) if course_refs else None
     if activity:
         record_times = {str(record['id']): last_activity_at(record) for record in records}
         for item in activity['activities']:

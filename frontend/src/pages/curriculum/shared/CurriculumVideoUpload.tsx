@@ -1,7 +1,7 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { coachFetch } from '@/lib/coachFetch';
 import { assertComponentUploadAllowed, COMPONENT_UPLOAD_TIMEOUT_MS } from './componentUploadPolicy';
-import { PendingVideoFilesContext } from './pendingVideoFiles';
+import { FreeCourseVideoSavesContext, PendingVideoFilesContext } from './pendingVideoFiles';
 
 type ImportState = { id: string; status: string; error: string; bunnyUrl?: string };
 type VideoSettingsPatch = Record<string, string | number | boolean>;
@@ -25,6 +25,9 @@ export function CurriculumVideoUpload({ targetKind = 'module', targetId, compone
   const editor = useRef({ source, onUploaded });
   editor.current = { source, onUploaded };
   const freeCourse = targetKind === 'free_course';
+  const videoSaves = useContext(FreeCourseVideoSavesContext);
+  const savedVersion = freeCourse && targetId ? videoSaves[targetId]?.[componentId] || 0 : 0;
+  const youtubeAccessNeedsAttention = /youtube.*(?:verification|session|sign-in)/i.test(state?.error || '');
   // `new` is the builder's unsaved route, never a server-side course identity.
   const url = targetId && (!freeCourse || targetId !== 'new')
     ? `/curriculum_api/curriculum/videos/${targetKind}/${encodeURIComponent(targetId)}/${encodeURIComponent(componentId)}/` : '';
@@ -40,9 +43,8 @@ export function CurriculumVideoUpload({ targetKind = 'module', targetId, compone
     scope.current = {};
     if (!url) { setRefreshing(false); return; }
     let disposed = false;
-    let timer: ReturnType<typeof setTimeout>;
     const controller = new AbortController();
-    const poll = async () => {
+    const loadStatus = async () => {
       setRefreshing(true);
       try {
         const response = await coachFetch(url, { signal: controller.signal });
@@ -61,12 +63,11 @@ export function CurriculumVideoUpload({ targetKind = 'module', targetId, compone
       } finally {
         if (!disposed) setRefreshing(false);
       }
-      // Free Course status is read on opening the saved video or explicit refresh.
-      if (!disposed && !freeCourse) timer = setTimeout(poll, 5000);
     };
-    void poll();
-    return () => { disposed = true; controller.abort(); uploadController.current?.abort(); clearTimeout(timer); };
-  }, [url, freeCourse, statusRefresh]);
+    // Read once on opening, a completed save of this video, or manual refresh.
+    void loadStatus();
+    return () => { disposed = true; controller.abort(); uploadController.current?.abort(); };
+  }, [url, statusRefresh, savedVersion]);
   const upload = async (file: File) => {
     if (!url) return;
     setBusy(true); setError('');
@@ -113,9 +114,11 @@ export function CurriculumVideoUpload({ targetKind = 'module', targetId, compone
     {pending && !pending.uploading && <button type="button" className="text-xs underline" onClick={() => pendingFiles?.remove(componentId)}>Remove selected file</button>}
     {busy && <p role="status" className="text-xs">Saving MP4…</p>}
     {state && <p role="status" className="text-xs">{({ queued: 'Waiting to upload', uploading: 'Uploading to Bunny', processing: 'Bunny is processing the video', ready: 'Stored on Bunny', superseded: 'Source changed; the previous copy is retained on Bunny', failed: 'Import failed' } as Record<string, string>)[state.status] || state.status}</p>}
-    {freeCourse && url && <button type="button" className="text-xs underline disabled:opacity-50" disabled={refreshing || busy || pending?.uploading}
+    {url && <button type="button" className="text-xs underline disabled:opacity-50" disabled={refreshing || busy || pending?.uploading}
       aria-busy={refreshing} onClick={() => setStatusRefresh(value => value + 1)}>Refresh video status</button>}
     {(error || pending?.error || state?.error) && <p role="alert" className="text-xs text-red-600">{error || pending?.error || state?.error}</p>}
-    {state?.status === 'failed' && <p className="text-xs text-foreground-500">Save this video again to retry the Bunny copy.</p>}
+    {state?.status === 'failed' && <p className="text-xs text-foreground-500">{youtubeAccessNeedsAttention
+      ? 'Ask an administrator to check YouTube access before retrying, or choose an MP4 file and save. Saving the same link again does not refresh the YouTube session.'
+      : 'Save this video again to retry the Bunny copy.'}</p>}
   </div>;
 }

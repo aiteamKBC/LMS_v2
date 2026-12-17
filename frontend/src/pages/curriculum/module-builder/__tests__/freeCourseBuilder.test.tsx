@@ -271,6 +271,54 @@ describe('Free Course in Module Builder', () => {
     await waitFor(() => expect(api.updateFreeCourseAuthoring).toHaveBeenLastCalledWith('FREE-1', expect.objectContaining({ expectedRevision: 'fcv1:file', importVideoComponentIds: ['C-VIDEO'] })));
   });
 
+  it('refreshes the selected video after each successful save even when the document revision is unchanged', async () => {
+    const original = course();
+    const videoUrl = 'https://www.youtube.com/watch?v=abcdefghijk';
+    original.weeks[0].components[0] = { ...original.weeks[0].components[0], type: 'video', title: 'Retry video',
+      settings: { videoUrl, sourceType: 'YouTube' } };
+    vi.mocked(api.fetchFreeCourseAuthoringCourse).mockResolvedValue(original);
+    let saves = 0;
+    vi.mocked(api.updateFreeCourseAuthoring).mockImplementation(async () => { saves += 1; return original; });
+    vi.mocked(coachFetch).mockImplementation(async () => new Response(JSON.stringify({ enabled: true, saved: true,
+      import: { id: 'asset', status: saves ? 'queued' : 'failed',
+        error: saves ? '' : 'YouTube still requires verification.' } })));
+    open();
+    await userEvent.click(await screen.findByText('Retry video', {}, { timeout: 10000 }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('YouTube still requires verification.');
+    expect(coachFetch).toHaveBeenCalledTimes(1);
+    for (const attempt of [1, 2]) {
+      await userEvent.click(screen.getByRole('button', { name: /^(Save free course|Free course saved)$/ }));
+      await waitFor(() => expect(coachFetch).toHaveBeenCalledTimes(attempt + 1));
+      expect(await screen.findByText('Waiting to upload')).toBeVisible();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByText('Stored on Bunny')).not.toBeInTheDocument();
+      expect(api.updateFreeCourseAuthoring).toHaveBeenLastCalledWith('FREE-1', expect.objectContaining({
+        expectedRevision: original.revision, importVideoComponentIds: ['C-1'],
+      }));
+    }
+    expect(screen.getByLabelText('Video URL')).toHaveValue(videoUrl);
+    expect(vi.mocked(coachFetch).mock.calls.every(([url, options]) =>
+      String(url) === '/curriculum_api/curriculum/videos/free_course/FREE-1/C-1/' && !options?.method)).toBe(true);
+  });
+
+  it('keeps the last import result without a new status request when the course save fails', async () => {
+    const original = course();
+    original.weeks[0].components[0] = { ...original.weeks[0].components[0], type: 'video', title: 'Retry video',
+      settings: { videoUrl: 'https://www.youtube.com/watch?v=abcdefghijk', sourceType: 'YouTube' } };
+    vi.mocked(api.fetchFreeCourseAuthoringCourse).mockResolvedValue(original);
+    vi.mocked(api.updateFreeCourseAuthoring).mockRejectedValue(new Error('Course save unavailable.'));
+    vi.mocked(coachFetch).mockResolvedValue(new Response(JSON.stringify({ enabled: true, saved: true,
+      import: { id: 'asset', status: 'failed', error: 'Previous import failed.' } })));
+    open();
+    await userEvent.click(await screen.findByText('Retry video', {}, { timeout: 10000 }));
+    expect(await screen.findByText('Previous import failed.')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: /^(Save free course|Free course saved)$/ }));
+    expect(await screen.findByText('Course save unavailable.')).toBeVisible();
+    expect(screen.getByText('Previous import failed.')).toBeVisible();
+    expect(coachFetch).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Free course saved')).not.toBeInTheDocument();
+  });
+
   it('retains a failed MP4 for retry without claiming that the file was saved', async () => {
     const original = course();
     original.weeks[0].components[0] = { ...original.weeks[0].components[0], type: 'video', title: 'Existing video', settings: { videoUrl: 'https://example.test/original.mp4' } };

@@ -581,6 +581,26 @@ class MyLearningAggregateTests(SimpleTestCase):
         self.assertIn('a.source_course_id=ANY(%s)',query.call_args.args[0])
         self.assertNotIn('source_payload AS',query.call_args.args[0])
 
+    def test_course_card_and_detail_agree_on_failed_quiz_without_removing_hours(self):
+        from .my_learning_completion import course_completion
+        course = {'id': 3, 'source_course_ref': '50', 'source_course_title': 'Synthetic course'}
+        definition = {'source_course_id': 3, 'source_activity_id': 'quiz:7',
+            'source_activity_title': 'Synthetic quiz', 'source_activity_type': 'quiz',
+            'source_section_ref': '1', 'source_section_title': 'March 2026', 'position': 1}
+        record = {'id': 1, 'kind': 'quiz', 'completed': True, 'accepted': True,
+            'actual_seconds': 900, 'activity_status': 'failed', 'sources': [
+                {'source_system': 'old_lms', 'source_course_ref': '50',
+                 'source_activity_id': 'quiz:7', 'completed': True, 'activity_status': 'failed'}]}
+        with patch.object(canonical, 'query', return_value=catalogue_sql_rows([definition])):
+            rows, done, _, hours, _ = learning.course_facts({'id': 9}, [record], [course])
+        details, _, _ = canonical.recorded_course_items([course],
+            [{**rows[0], 'source_course_title': course['source_course_title']}], [record],
+            include_catalogue=True, completion=course_completion)
+        self.assertEqual(done, set())
+        self.assertFalse(details[0]['completed'])
+        self.assertEqual(hours['50'], .25)
+        self.assertEqual(details[0]['actual'], .25)
+
 
 class MyLearningIdentityProjectionTests(SimpleTestCase):
     def test_my_learning_progress_excludes_deleted_evidence(self):
