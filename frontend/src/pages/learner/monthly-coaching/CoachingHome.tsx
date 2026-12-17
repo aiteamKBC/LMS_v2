@@ -189,7 +189,7 @@ export default function CoachingHome(props: CoachingHomeProps) {
 
   function renderOptions(state: CoachingSessionState, expanded = false) {
     const status = (state.attendance?.status || state.session.status).trim().toLowerCase().replace(/[ _]+/g, '-');
-    const canReschedule = state.booked && status === 'scheduled' && !state.attendance?.attendanceConfirmed && state.action !== 'reschedule';
+    const canReschedule = !state.session.organizerManaged && state.booked && status === 'scheduled' && !state.attendance?.attendanceConfirmed && state.action !== 'reschedule';
     return <details className={expanded ? `${styles.options} ${styles.optionsExpanded}` : styles.options}>
       <summary>{expanded ? 'Details' : 'More options'}<ChevronDown size={16}/></summary>
       <div className={styles.optionPanel}>

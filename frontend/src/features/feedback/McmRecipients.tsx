@@ -15,7 +15,7 @@ const reviewDate = (value: string | null) => value ? new Intl.DateTimeFormat('en
 export function McmRecipients({ formId }: { formId: number }) {
   const { params, change } = useFeedbackNavigation();
   const view = params.get('mcm') === 'day' ? 'day' : 'coach';
-  const setView = (value: string) => change({ mcm: value });
+  const setView = (value: string) => change({ mcm: value }, { replace: true });
   return <div className={styles.root}>
     <div className={styles.viewSwitch} role="group" aria-label="MCM assignment view">
       <button type="button" aria-pressed={view === 'coach'} onClick={() => setView('coach')}>By coach</button>
@@ -31,7 +31,7 @@ function CoachRecipients({ formId }: { formId: number }) {
   const search = privateFilters.coachSearch || '';
   const coach = privateFilters.coachKey || '';
   const page = positiveId(params.get('coachPage')) ?? 1;
-  const setPage = (value: number) => change({ coachPage: value });
+  const setPage = (value: number) => change({ coachPage: value }, { replace: true });
   const [revision, setRevision] = useState(0);
   const [data, setData] = useState<FeedbackCoachRecipients | null>(null);
   const [loading, setLoading] = useState(true);

@@ -316,7 +316,7 @@ function RecipientsDialog({ form, onClose }: { form: FeedbackForm; onClose: () =
   const page = positiveId(params.get('recipientPage')) ?? 1;
   const search = privateFilters.recipientSearch || '';
   const setSource = (source: string) => change({ source: source || 'all', recipientPage: null }, { replace: true });
-  const setPage = (value: number) => change({ recipientPage: value, source: sourceKey || 'all' });
+  const setPage = (value: number) => change({ recipientPage: value, source: sourceKey || 'all' }, { replace: true });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const pageSize = 50;

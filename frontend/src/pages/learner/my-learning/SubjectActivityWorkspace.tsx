@@ -69,6 +69,7 @@ export function SubjectActivityWorkspace({ subject, weeks: rawWeeks, requestedWe
   });
   const component = (entry: SubjectEntry): JourneyComponent => ({
     componentId: entry.id, title: entry.title, type: entry.category, expectedOtjh: subjectActivityHours(entry),
+    optionalVideo: entry.native?.optionalVideo,
     pointNumber: entry.native?.pointNumber, moduleId: entry.native?.moduleId, weekId: entry.native?.weekId,
     linkedSessionComponentId: entry.native?.linkedSessionComponentId
       ? nativeEntryIds.get(JSON.stringify([entry.native.moduleId, entry.native.weekId, entry.native.linkedSessionComponentId])) ?? undefined

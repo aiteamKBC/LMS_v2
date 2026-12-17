@@ -2,7 +2,7 @@ import { reviewDisplayTitle } from '@/lib/reviewDisplay';
 import { ReviewTopic } from '@/components/feature/ReviewTopic';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { initialReviewBookingDate, initialReviewBookingDuration } from './importedReviewBooking';
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import Swal from 'sweetalert2';
@@ -13,8 +13,9 @@ import { firstTargetGap, mcmPlanningFields, mcmSummaryAnswers, planningDisplayFi
 import { computeMissingRequiredFields, computeVisibleRequiredFields } from "@/components/reviews/ReviewFormRenderer.helpers";
 import { ReviewSignatures } from '@/components/reviews/ReviewSignatures';
 import { progressReviewFormSections } from '@/components/reviews/progressReviewSummary';
-import { SavedProgressReviewSummary } from '@/components/reviews/SavedProgressReviewSummary';
-import { ProgressReviewSummaryDialog } from './ProgressReviewSummaryDialog';
+import { ProgressReviewSummaryAddendum } from '@/components/reviews/ProgressReviewSummaryAddendum';
+import { AutomaticMeetingSummary } from './AutomaticMeetingSummary';
+import { useAutomaticReviewSession } from './useAutomaticReviewSession';
 import { ReviewPdfDownload } from '@/components/reviews/ReviewPdfDownload';
 import { MigratedReviewHistory } from '@/components/reviews/MigratedReviewHistory';
 import { ReviewProgressPanel } from '@/components/reviews/ReviewProgressPanel';
@@ -42,6 +43,7 @@ import {
   retryCoachMonthlyLogSignature,
   downloadMigratedReviewRevision,
   saveReviewInstanceAnswers,
+  saveProgressReviewSummary,
   signReviewInstance,
   signMigratedReviewAsCoach,
   submitMigratedReview,
@@ -378,14 +380,20 @@ function ReviewInstanceContent({
   const answersRef = useRef<Record<string, unknown>>({});
   const savedAnswersRef = useRef<Record<string, unknown>>({});
   const editedFieldsRef = useRef(new Set<string>());
-  const progressRequestRef = useRef(false);
+  const progressRequestRef = useRef<AbortController | null>(null);
+  const progressReminderRef = useRef<HTMLDialogElement>(null);
+  const progressReminderId = useId();
+  const progressPanelRef = useRef<HTMLElement>(null);
   const [checkingSession, setCheckingSession] = useState(false);
   const [generatingMigratedSummary, setGeneratingMigratedSummary] = useState(false);
   const [migratedIntelligenceRevision, setMigratedIntelligenceRevision] = useState(0);
   const reviewActive = useRef(true);
   useEffect(() => {
     reviewActive.current = true;
-    return () => { reviewActive.current = false; };
+    return () => {
+      reviewActive.current = false;
+      progressRequestRef.current?.abort();
+    };
   }, []);
   const onMigratedCheckComplete = useCallback((result: CoachMeetingArtifactsResponse) => {
     if (!reviewActive.current) return;
@@ -436,7 +444,9 @@ function ReviewInstanceContent({
   const [initializationRetry, setInitializationRetry] = useState(0);
   const initializationAttemptsRef = useRef(new Map<string, ReturnType<typeof initializeMigratedReview>>());
   const [saving, setSaving] = useState(false);
-  const [summaryDialogOpen, setSummaryDialogOpen] = useState(false);
+  const [summaryAddition, setSummaryAddition] = useState('');
+  const [summaryTranscript, setSummaryTranscript] = useState('');
+  const [summarySaveFailed, setSummarySaveFailed] = useState(false);
   const [bookingOpen, setBookingOpen] = useState(false);
   const [meetingCancelNotice, setMeetingCancelNotice] = useState('');
   const [bookingDate, setBookingDate] = useState('');
@@ -521,6 +531,9 @@ function ReviewInstanceContent({
     setError(null);
     setInitializationFailed(false);
     setDefinition(null);
+    setSummaryAddition('');
+    setSummaryTranscript('');
+    setSummarySaveFailed(false);
     setShowReopenConfirmation(false);
     setReopenReason('correction-required');
     setReopenNote('');
@@ -686,6 +699,9 @@ function ReviewInstanceContent({
     [definition],
   );
   const meetingSummaryFieldId = meetingSummaryField?.id;
+  const progressReviewSummary = definition?.progressReviewCompletion;
+  const missingSummary = progressReviewSummary?.stage === 'preparing'
+    && !String(answers[progressReviewSummary.summaryFieldId] ?? '').trim();
   const meetingSummaryMaxLength = meetingSummaryField?.configuration?.migrated === true
     && !['mcm', 'aptem_mcm'].includes(definition?.template.reviewTypeCode || '') ? 4000 : undefined;
   const isMigratedTemplatePreview = definition?.source === 'aptem' && Boolean(definition.previewOnly);
@@ -712,6 +728,11 @@ function ReviewInstanceContent({
   const isSummaryOnly = Boolean(definition?.summaryOnly);
   const canInitializeMigrated = definition ? canInitializeMigratedReview(definition) : false;
   const isSignatureStage = definition ? ['awaiting-signature', 'completed'].includes(definition.instance.status) : false;
+  const isProgressReview = reviewBookingFamily(definition?.template.reviewTypeCode) === 'progress_review';
+  const missingProgress = isProgressReview && !definition?.progressSnapshot;
+  const progressVersion = definition?.answerVersion || definition?.progressVersion;
+  const canCalculateProgress = Boolean(definition && !isSignatureStage && (definition.source !== 'aptem'
+    || (definition.migratedForm && definition.canCalculateProgress && progressVersion)));
   const isHistoricalPdfAvailable = Boolean(definition?.source === 'aptem' && definition.pdf?.available);
   const advisorSignature = definition?.signatures.advisor;
   const advisorSignaturePending = Boolean(
@@ -746,7 +767,8 @@ function ReviewInstanceContent({
     refetchOnWindowFocus: false,
   });
   const signatureFreePersonalSupport = personalSupportForm && requiredSignatures.length === 0;
-  const allRequiredSignaturesSaved = requiredSignatures.length > 0 && requiredSignatures.every(state => state.signed);
+  const allRequiredSignaturesSaved = (requiredSignatures.length > 0 || progressReviewSummary?.enabled)
+    && requiredSignatures.every(state => state.signed);
   const waitingForOtherSignatures = Boolean(
     definition
     && !signatureFreePersonalSupport
@@ -789,7 +811,8 @@ function ReviewInstanceContent({
     : formReadOnly;
   const displayedReviewStatus = independentBooking
     ? definition?.booking?.status || definition?.localStatus || definition?.instance.status
-    : definition?.localStatus;
+    : progressReviewSummary?.enabled && definition?.localStatus === 'awaiting-signature' && allRequiredSignaturesSaved
+      ? 'awaiting-completion' : definition?.localStatus;
   // Admin previews can show the action without an initialized overlay. The
   // separate execution gate still requires the assigned coach and eligibility.
   const showMigratedCoachActions = Boolean(isViewingAsCoach && definition && !templateSyncConflict
@@ -806,7 +829,9 @@ function ReviewInstanceContent({
   const hasUnsavedAnswers = Boolean(definition && !formReadOnly && (
     editedFieldsRef.current.size > 0 || JSON.stringify(answers) !== JSON.stringify(savedAnswersRef.current)
   ));
-  const leaveGuard = useUnsavedReviewGuard(hasUnsavedAnswers);
+  const canAddSummary = Boolean(progressReviewSummary?.canAddSummary && isSignatureStage
+    && !isViewingAsCoach && !templateSyncConflict && !definition?.previewOnly);
+  const leaveGuard = useUnsavedReviewGuard(hasUnsavedAnswers || Boolean(summaryAddition.trim() || summaryTranscript.trim()));
 
   useEffect(() => {
     if (expandedSummaryFieldId || !restoreExpandFocusRef.current) return;
@@ -935,10 +960,54 @@ function ReviewInstanceContent({
 
   /** Every exit from the review goes through here, so unsaved answers ask first. */
   const requestClose = () => leaveGuard.requestLeave(onClose);
-  const saveDraftAndLeave = async () => { if (await saveDraft()) leaveGuard.confirmLeave(); };
+  const saveSummaryAddition = async () => {
+    if (!definition || !canAddSummary || !summaryAddition.trim() || saving || checkingSession) return false;
+    setSaving(true);
+    setError(null);
+    setSummarySaveFailed(false);
+    try {
+      const updated = await saveProgressReviewSummary(
+        definition.instance.id, summaryAddition, definition.answerVersion, definition.reviewRevision,
+      );
+      setDefinition(current => current ? { ...current, progressReviewCompletion: updated.progressReviewCompletion,
+        answerVersion: updated.answerVersion } : current);
+      setSummaryAddition('');
+      setSummaryTranscript('');
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not approve the Meeting Summary addition.');
+      setSummarySaveFailed(true);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+  const refreshSummaryVersion = async () => {
+    if (!definition || !canAddSummary || saving || checkingSession) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const updated = await fetchReviewInstanceForm(definition.instance.id);
+      if (updated.reviewRevision !== definition.reviewRevision || !updated.progressReviewCompletion?.canAddSummary) {
+        setError('This review can no longer accept this addition. Copy your draft before reopening the review.');
+        return;
+      }
+      setDefinition(updated);
+      setSummarySaveFailed(false);
+      if (updated.instance.status !== definition.instance.status) onStatusChanged?.(updated.instance.status);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not refresh the review. Your draft is still here.');
+    } finally {
+      setSaving(false);
+    }
+  };
+  const saveDraftAndLeave = async () => {
+    const saved = await saveDraft();
+    if (saved) leaveGuard.confirmLeave();
+  };
 
-  const complete = async () => {
-    if (!definition || isViewingAsCoach) return;
+  const complete = async (submitWithoutOptionalDetails = false) => {
+    if (!definition || formReadOnly || saving) return;
     if (mcmConfirmationField && String(answers[mcmConfirmationField.id] || '').toLowerCase() === 'yes' && !confirmedMcmBooking) {
       setError('The next MCM must have a confirmed date and time in the booking system before you can confirm it.');
       return;
@@ -969,6 +1038,16 @@ function ReviewInstanceContent({
       if (firstMissingSection) setOpenSectionId(firstMissingSection.id);
       setError(REQUIRED_FIELDS_WARNING);
       return;
+    }
+    if ((missingProgress || missingSummary) && !submitWithoutOptionalDetails) {
+      setError(null);
+      progressReminderRef.current?.showModal();
+      return;
+    }
+    if (submitWithoutOptionalDetails && progressRequestRef.current) {
+      progressRequestRef.current.abort();
+      progressRequestRef.current = null;
+      setCalculating(false);
     }
     setSaving(true);
     setError(null);
@@ -1161,18 +1240,16 @@ function ReviewInstanceContent({
   /** Calculating is an explicit action and never happens on load, reload or
    *  reopen -- the snapshot below is whatever the backend already stored. */
   const calculateProgress = async () => {
-    if (!definition || calculating || isSignatureStage) return;
-    const migratedVersion = definition.answerVersion || definition.progressVersion;
-    if (definition.source === 'aptem' && (progressRequestRef.current || !definition.migratedForm
-      || !definition.canCalculateProgress || !migratedVersion
-      || saving || checkingSession || generatingSummary || uploadingTranscript || reopening)) return;
-    progressRequestRef.current = true;
+    if (!definition || !canCalculateProgress || progressRequestRef.current || busy) return;
+    const request = new AbortController();
+    progressRequestRef.current = request;
     setCalculating(true);
     setError(null);
     try {
       const updated = definition.source === 'aptem'
-        ? await calculateMigratedReviewProgress(definition.instance.id, migratedVersion!)
-        : await calculateReviewInstanceProgress(definition.instance.id);
+        ? await calculateMigratedReviewProgress(definition.instance.id, progressVersion!, request.signal)
+        : await calculateReviewInstanceProgress(definition.instance.id, request.signal);
+      if (request.signal.aborted) return;
       // Progress writes never save answers. Keep local text and edited-field
       // tracking, while accepting the new overlay/answer version.
       if (definition.source === 'aptem') {
@@ -1180,12 +1257,22 @@ function ReviewInstanceContent({
       } else {
         setDefinition(updated);
       }
+      if (progressReminderRef.current?.open) {
+        if (updated.progressSnapshot) {
+          progressReminderRef.current.close();
+          progressPanelRef.current?.focus();
+        } else {
+          setError('No Learning Progress figures were returned. You can try again or submit without progress.');
+        }
+      }
     } catch (err) {
-      if (isAbortError(err)) return;
+      if (request.signal.aborted || isAbortError(err)) return;
       setError(err instanceof Error ? err.message : 'Progress could not be calculated.');
     } finally {
-      progressRequestRef.current = false;
-      setCalculating(false);
+      if (progressRequestRef.current === request) {
+        progressRequestRef.current = null;
+        setCalculating(false);
+      }
     }
   };
 
@@ -1214,7 +1301,48 @@ function ReviewInstanceContent({
     }
   };
 
-  const busy = saving || calculating || generatingSummary || uploadingTranscript || reopening || checkingSession;
+  const reviewUpdatePending = saving || generatingSummary || uploadingTranscript || reopening || checkingSession;
+  const busy = reviewUpdatePending || calculating;
+  const automaticSession = useAutomaticReviewSession(definition, `${coachIdentity.email}:${isViewingAsCoach}`);
+  const canUseAutomaticSummary = meetingSummaryFieldId && !formReadOnly && !busy
+    && !String(answers[meetingSummaryFieldId] ?? '').trim();
+
+  const renderMigratedSummaryActions = (fieldId: string) => {
+    if (!definition) return null;
+    const inlineProgressSummary = progressReviewSummary?.summaryFieldId === fieldId;
+    const addingSummary = inlineProgressSummary && canAddSummary;
+    if (inlineProgressSummary && isSignatureStage && !addingSummary) return null;
+    return <>
+      {inlineProgressSummary && <AutomaticMeetingSummary session={automaticSession?.session} error={automaticSession?.error}
+        maxLength={meetingSummaryMaxLength}
+        onUse={addingSummary && !busy && !summaryAddition.trim() ? setSummaryAddition
+          : canUseAutomaticSummary ? text => handleAnswerChange(fieldId, text) : undefined} />}
+      {migratedSummaryBinding?.fieldKey === fieldId && <MigratedSummaryActions
+        instanceId={definition.instance.id} binding={migratedSummaryBinding}
+        reviewAnswers={formReadOnly ? undefined : answers}
+        automaticTeamsSource={definition.template.reviewTypeCode === 'aptem_progress_review' && !definition.booking?.conflict}
+        answerVersion={definition.answerVersion} reviewRevision={definition.reviewRevision}
+        editable={addingSummary || (!isMigratedTemplatePreview && !formReadOnly && ['scheduled', 'in-progress'].includes(definition.instance.status))}
+        showActions={showMigratedSummaryActions ? true : undefined}
+        teamsAvailable={Boolean(definition.booking?.booked && definition.booking.syncState === 'synced'
+          && !definition.booking.conflict && definition.booking.eventKey)}
+        busy={busy} onResult={(result) => {
+          onMigratedSummaryComplete(result);
+          const binding = result.summaryBinding;
+          if (addingSummary && binding?.generationStatus === 'ready' && binding.suggestionText && !binding.summaryTooLong) {
+            const suggestion = binding.suggestionText;
+            setSummaryAddition(current => current.trim() ? current : suggestion);
+          }
+        }}
+        onBusyChange={setCheckingSession} onGenerationBusyChange={setGeneratingMigratedSummary}
+        allowManualTranscript={inlineProgressSummary}
+        transcriptValue={inlineProgressSummary ? summaryTranscript : undefined}
+        onTranscriptChange={inlineProgressSummary ? setSummaryTranscript : undefined}
+        summaryAddition={addingSummary}
+        onApplySuggestion={addingSummary ? setSummaryAddition : text => handleAnswerChange(fieldId, text)}
+      />}
+    </>;
+  };
   const pageMode = presentation === 'page';
   const headingLabel = definition ? reviewDisplayTitle(definition, 'Review', false) : '';
   const reviewName = definition ? reviewDisplayTitle(definition) : '';
@@ -1238,7 +1366,7 @@ function ReviewInstanceContent({
     && definition && ['not-scheduled', 'scheduled', 'in-progress'].includes(
       definition.migratedForm ? definition.localStatus || '' : definition.instance.status);
   const completionAction = canSubmitReview ? (
-    <button type="button" onClick={complete} disabled={busy || loading} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary-600 px-5 text-xs font-bold text-white shadow-sm transition hover:bg-primary-700 disabled:opacity-60">
+    <button type="button" onClick={() => void complete()} disabled={loading || reviewUpdatePending || (calculating && !missingProgress)} className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary-600 px-5 text-xs font-bold text-white shadow-sm transition hover:bg-primary-700 disabled:opacity-60">
       <AppIcon className={saving ? 'ri-loader-4-line animate-spin' : 'ri-check-double-line'}></AppIcon>
       {saving ? 'Saving...' : mcmPageCompletion ? 'Complete review' : definition?.migratedForm ? 'Submit Review' : requiredSignatures.length ? 'Send for signatures' : 'Complete review'}
     </button>
@@ -1247,7 +1375,7 @@ function ReviewInstanceContent({
   const leaveDialog = leaveGuard.leavePending ? (
     <UnsavedReviewChangesDialog
       saving={saving}
-      canSave={!formReadOnly}
+      canSave={!formReadOnly && !summaryTranscript.trim()}
       error={error}
       onSaveAndLeave={() => { void saveDraftAndLeave(); }}
       onLeave={leaveGuard.confirmLeave}
@@ -1402,23 +1530,12 @@ function ReviewInstanceContent({
                   className="mt-3 min-h-11 rounded-lg bg-amber-700 px-4 py-2 font-semibold text-white disabled:opacity-50">Reopen review</button>
               </section>
             )}
-            {definition.progressReviewCompletion?.enabled && <div className="space-y-3 rounded-xl border border-primary-100 bg-primary-50 p-4 text-sm text-primary-900">
-              <p>{definition.progressReviewCompletion.signatureNotice}</p>
-              {definition.progressReviewCompletion.stage === 'preparing' && <p>Meeting Summary is completed separately after you submit this form for signatures. Use Meeting Summary in the meeting's Actions column.</p>}
-              {definition.instance.status === 'awaiting-signature' && <>
-                <p>{definition.progressReviewCompletion.stage === 'awaiting-summary' ? 'The coach must save the Meeting Summary to complete this review once all required signatures are saved.' : 'Meeting Summary saved. Waiting for the remaining signatures.'}</p>
-                {!isViewingAsCoach && <button type="button" disabled={busy} onClick={() => setSummaryDialogOpen(true)} className="rounded-lg bg-primary-700 px-4 py-2 font-bold text-white disabled:opacity-50">Meeting Summary</button>}
-              </>}
-            </div>}
-            <SavedProgressReviewSummary definition={definition} />
-            {summaryDialogOpen && <ProgressReviewSummaryDialog instanceId={definition.instance.id} onClose={() => setSummaryDialogOpen(false)} onSaved={updated => {
-              setDefinition(updated);
-              const saved = persistedReviewAnswers(updated);
-              savedAnswersRef.current = saved;
-              answersRef.current = saved;
-              setAnswers(saved);
-              onStatusChanged?.(updated.instance.status);
-            }} />}
+            {progressReviewSummary?.enabled && isSignatureStage && <p className="rounded-xl border border-primary-100 bg-primary-50 p-4 text-sm text-primary-900">
+              {progressReviewSummary.signatureNotice}
+            </p>}
+            {!progressReviewSummary?.enabled && <AutomaticMeetingSummary session={automaticSession?.session} error={automaticSession?.error}
+              maxLength={meetingSummaryMaxLength}
+              onUse={canUseAutomaticSummary ? text => handleAnswerChange(meetingSummaryFieldId, text) : undefined} />}
             {definition.migratedForm && (
               <MigratedReviewHistory entries={definition.reopenHistory} signatureFree={signatureFreePersonalSupport}
                 onDownload={number => downloadMigratedReviewRevision(definition.instance.id, number)} />
@@ -1438,10 +1555,11 @@ function ReviewInstanceContent({
                 {definition.booking.meetingLink ? <a href={definition.booking.meetingLink} onClick={joinImportedBooking} onAuxClick={e => { if (e.button === 1) joinImportedBooking(); }} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block font-semibold text-primary-700 underline">Join Teams</a> : null}
               </section>
             ) : null}
-            {definition.source === 'aptem' && definition.canCancelMeeting && !isViewingAsCoach ? (
+            {definition.source === 'aptem' && definition.canCancelMeeting ? (
               <section aria-label="Cancel imported review meeting" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm">
                 <p className="text-red-800">Cancel the calendar meeting while keeping the review record and saved work.</p>
-                <button type="button" onClick={() => { void cancelImportedMeeting(); }} disabled={saving}
+                <button type="button" onClick={() => { void cancelImportedMeeting(); }} disabled={saving || isViewingAsCoach}
+                  title={isViewingAsCoach ? 'Read-only while viewing another coach workspace' : undefined}
                   className="mt-2 rounded-lg border border-red-300 bg-white px-4 py-2 font-semibold text-red-700 disabled:opacity-60">Cancel Meeting</button>
               </section>
             ) : null}
@@ -1463,6 +1581,7 @@ function ReviewInstanceContent({
                 onCheckComplete={onMigratedCheckComplete}
                 onCheckingChange={setCheckingSession}
                 onAttendanceLinkChange={onAttendanceLinkChange}
+                automaticSession={automaticSession?.session}
               />
             ) : null}
             {!definition.migratedForm && definition.source !== 'aptem' && definition.calendarMeeting ? (
@@ -1472,6 +1591,7 @@ function ReviewInstanceContent({
                 showCheckAction
                 canEditSummary={!isViewingAsCoach}
                 onEventStatusChange={onNativeMeetingStatusChange}
+                savedEvidenceVersion={automaticSession?.session?.evidenceVersion}
                 attendanceLinkKey={!isViewingAsCoach && ['mcr', 'progress-review'].includes(definition.calendarMeeting.source)
                   ? definition.calendarMeeting.eventKey : undefined}
               />
@@ -1714,19 +1834,18 @@ function ReviewInstanceContent({
                 code, never by the template's name. Calculating is locked once
                 the review reaches the signature step, so the figures a party
                 signs cannot move afterwards. */}
-            {['progress_review', 'aptem_progress_review'].includes(definition.template.reviewTypeCode || '')
+            {isProgressReview
               && !(definition.source === 'aptem' && definition.readOnly && !definition.migratedForm
                 && (definition.instance.status === 'completed' || definition.sections.some(section => section.historicalPresentation))
                 && !definition.progressSnapshot && hasImportedProgress(definition.sections)) ? (
               <ReviewProgressPanel
+                ref={progressPanelRef}
                 snapshot={definition.progressSnapshot}
                 useCoachProgrammeTarget
                 requireRequiredActivities={!isSignatureStage && ['not-scheduled', 'scheduled', 'in-progress'].includes(definition.instance.status)}
                 ragHistory={definition.ragHistory}
                 showCalculateAction={showMigratedCoachActions ? true : undefined}
-                canCalculate={!isSignatureStage && (definition.source !== 'aptem'
-                  || Boolean(definition.migratedForm && definition.canCalculateProgress
-                    && (definition.answerVersion || definition.progressVersion)))}
+                canCalculate={canCalculateProgress}
                 calculating={calculating}
                 disabled={Boolean(definition.migratedForm && busy)}
                 onCalculate={() => { void calculateProgress(); }}
@@ -1811,19 +1930,7 @@ function ReviewInstanceContent({
                   onBook={() => { void bookNextMeeting(definition.instance.id); }} />;
               }}
               renderFieldAddon={(field) => field.configuration?.semanticKey === 'meeting_summary' ? (
-                definition.migratedForm || isMigratedTemplatePreview ? (migratedSummaryBinding?.fieldKey === field.id ? <MigratedSummaryActions
-                  instanceId={definition.instance.id} binding={migratedSummaryBinding}
-                  reviewAnswers={answers}
-                  automaticTeamsSource={definition.template.reviewTypeCode === 'aptem_progress_review' && !definition.booking?.conflict}
-                  answerVersion={definition.answerVersion} reviewRevision={definition.reviewRevision}
-                  editable={!isMigratedTemplatePreview && !formReadOnly && ['scheduled', 'in-progress'].includes(definition.instance.status)}
-                  showActions={showMigratedSummaryActions ? true : undefined}
-                  teamsAvailable={Boolean(definition.booking?.booked && definition.booking.syncState === 'synced'
-                    && !definition.booking.conflict && definition.booking.eventKey)}
-                  busy={busy} onResult={onMigratedSummaryComplete}
-                  onBusyChange={setCheckingSession} onGenerationBusyChange={setGeneratingMigratedSummary}
-                  onApplySuggestion={(text) => handleAnswerChange(field.id, text)}
-                /> : null) :
+                definition.migratedForm || isMigratedTemplatePreview ? renderMigratedSummaryActions(field.id) :
                 <div className="mb-3 space-y-3">
                   <p className="text-[13px] leading-5 text-foreground-500">
                     Review and finalise the meeting summary before sending the Review for signatures.
@@ -1925,8 +2032,12 @@ function ReviewInstanceContent({
                     error={currentMcmBooking?.error} onRetry={() => setMcmBookingRevision(value => value + 1)} />
                 : field.configuration?.semanticKey === 'meeting_summary' && (
                 definition.source !== 'aptem' || definition.migratedForm || isMigratedTemplatePreview
-              ) ? (
-                <MeetingSummaryInlineEditor
+               ) ? (<>
+                 {progressReviewSummary?.summaryFieldId === field.id && isSignatureStage
+                   ? <p className="whitespace-pre-wrap break-words text-sm text-foreground-700">
+                     {String(context.value ?? '').trim() ? String(context.value) : 'No Meeting Summary was included at submission.'}
+                   </p>
+                   : <MeetingSummaryInlineEditor
                   fieldId={field.id}
                   label={definition.source === 'aptem' ? field.title : 'Meeting Summary'}
                   maxLength={meetingSummaryMaxLength}
@@ -1938,8 +2049,27 @@ function ReviewInstanceContent({
                   draftSaved={summaryDraftSaved}
                   onExpand={() => setExpandedSummaryFieldId(field.id)}
                   expandButtonRef={expandSummaryButtonRef}
-                />
-              ) : definition.source === 'aptem' && field.configuration?.imported === true && context.readOnly
+                 />}
+                 {progressReviewSummary?.summaryFieldId === field.id && <>
+                   <ProgressReviewSummaryAddendum addendum={progressReviewSummary.addendum} />
+                   {canAddSummary && <div className="mt-4 space-y-3 rounded-xl border border-background-200 p-4">
+                     <label className="block text-sm font-bold text-foreground-900">Meeting Summary addition
+                       <textarea value={summaryAddition} onChange={event => setSummaryAddition(event.target.value)}
+                         maxLength={meetingSummaryMaxLength} disabled={busy}
+                         className="mt-2 min-h-36 w-full rounded-lg border border-background-300 p-3 font-normal" />
+                     </label>
+                     <p className="text-sm text-foreground-600">An approved addition is dated and shared alongside the signed form.</p>
+                     <button type="button" disabled={busy || !summaryAddition.trim()} onClick={() => void saveSummaryAddition()}
+                       className="rounded-lg bg-primary-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
+                       Approve summary addition
+                     </button>
+                     {summarySaveFailed && <button type="button" disabled={busy} onClick={() => void refreshSummaryVersion()}
+                       className="ml-2 rounded-lg border border-background-300 px-4 py-2 text-sm font-semibold disabled:opacity-50">
+                       Refresh review (keep my text)
+                     </button>}
+                   </div>}
+                 </>}
+               </>) : definition.source === 'aptem' && field.configuration?.imported === true && context.readOnly
                 ? <ImportedValue value={context.value} label={field.title} fieldType={field.fieldType} />
                 : undefined}
               variant={pageMode ? 'steps' : 'accordion'}
@@ -2070,8 +2200,8 @@ function ReviewInstanceContent({
                 returned. */}
             {(definition.migratedForm && isSignatureStage) || (!definition.migratedForm && (isHistoricalPdfAvailable || (EXPORTABLE_REVIEW_TYPES.includes(definition.template.reviewTypeCode || '') && isSignatureStage))) ? (
               <>
-                {!signatureFreePersonalSupport && (definition.migratedForm || !isHistoricalPdfAvailable) && <ReviewSignatures signatures={definition.signatures} completionPending={definition.progressReviewCompletion?.stage === 'awaiting-summary'} />}
-                {definition.migratedForm && !definition.progressReviewCompletion?.enabled && definition.localStatus === 'awaiting-signature' && allRequiredSignaturesSaved && !isViewingAsCoach ? (
+                {!signatureFreePersonalSupport && (definition.migratedForm || !isHistoricalPdfAvailable) && <ReviewSignatures signatures={definition.signatures} />}
+                {definition.migratedForm && definition.localStatus === 'awaiting-signature' && allRequiredSignaturesSaved && !isViewingAsCoach ? (
                   <button type="button" onClick={() => { void finalizeMigrated(); }} disabled={busy} className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-60">Complete review</button>
                 ) : null}
                 {(definition.source !== 'aptem' || definition.instance.status === 'completed') && <ReviewPdfDownload
@@ -2102,6 +2232,37 @@ function ReviewInstanceContent({
           {completionAction}
         </div> : null}
       </footer>
+      {canSubmitReview && (missingProgress || missingSummary) && (
+        <dialog ref={progressReminderRef} role="alertdialog" aria-labelledby={progressReminderId} aria-describedby={`${progressReminderId}-help`}
+          className="m-auto max-h-[90vh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-background-200 bg-white p-6 shadow-2xl backdrop:bg-black/50">
+          <h2 id={progressReminderId} className="text-lg font-bold text-foreground-900">
+            {missingProgress ? "Learning Progress hasn't been calculated" : 'Meeting Summary is empty'}
+          </h2>
+          <p id={`${progressReminderId}-help`} className="mt-2 text-sm leading-6 text-foreground-600">
+            {missingProgress && (canCalculateProgress ? 'Calculate now to review the figures, or submit this review without them.'
+              : 'Calculation is unavailable for this review. You can still submit it without progress figures.')}
+            {missingSummary && <span className="block">You can submit for signatures and add a dated Meeting Summary later.</span>}
+          </p>
+          {error && <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+          <div className="mt-5 flex flex-wrap gap-2">
+            {missingProgress && canCalculateProgress && <button type="button" onClick={() => void calculateProgress()} disabled={busy}
+              className="rounded-lg bg-primary-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-60">
+              {calculating ? 'Calculating...' : 'Calculate'}
+            </button>}
+            {missingSummary && <button type="button" onClick={() => {
+              progressReminderRef.current?.close();
+              const section = formSections.find(item => item.fields.some(field => field.id === progressReviewSummary?.summaryFieldId));
+              if (section) setOpenSectionId(section.id);
+            }} className="rounded-lg px-4 py-2 text-sm font-semibold text-foreground-600 hover:bg-background-100">Go to Meeting Summary</button>}
+            <button type="button" onClick={() => progressReminderRef.current?.close()}
+              className="rounded-lg px-4 py-2 text-sm font-semibold text-foreground-600 hover:bg-background-100">Back to form</button>
+            <button type="button" disabled={reviewUpdatePending} onClick={() => { progressReminderRef.current?.close(); void complete(true); }}
+              className="rounded-lg border border-background-300 px-4 py-2 text-sm font-bold text-foreground-800 hover:bg-background-100 disabled:opacity-60">
+              {missingProgress && missingSummary ? 'Submit without progress or summary' : missingProgress ? 'Submit without progress' : 'Submit without summary'}
+            </button>
+          </div>
+        </dialog>
+      )}
     </>
   );
 

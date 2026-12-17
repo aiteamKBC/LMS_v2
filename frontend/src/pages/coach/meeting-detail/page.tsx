@@ -597,7 +597,7 @@ export default function CoachMeetingDetail() {
   const canBookImported = Boolean(!coach.isViewingAsCoach && importedBooking?.canBook);
   const canRescheduleImported = Boolean(!coach.isViewingAsCoach && importedBooking?.canReschedule);
   const canAttachImported = Boolean(!coach.isViewingAsCoach && importedBooking?.canAttach);
-  const canCancelImported = Boolean(!coach.isViewingAsCoach && importedReview?.canCancelMeeting);
+  const canCancelImported = Boolean(importedReview?.canCancelMeeting);
   const importedBookingConflict = Boolean(importedBooking?.conflict);
   const showScheduleFields = canEditBooking || canBookImported || canRescheduleImported;
   const showMeetingActions = canEditBooking || event?.status === 'in-progress' || (event?.reviewSource === 'aptem' && event.status === 'scheduled')
@@ -694,7 +694,7 @@ export default function CoachMeetingDetail() {
                   {canEditBooking ? <RowAction label={event.status === 'not-scheduled' ? 'Schedule' : 'Reschedule'} icon="ri-calendar-check-line" emphasis="primary" disabled={busy} onClick={() => { void handleSchedule(); }} /> : null}
                   {canBookImported || canRescheduleImported ? <RowAction label={canRescheduleImported ? 'Reschedule' : isProgressReview ? 'Book Review' : 'Book Meeting'} icon="ri-calendar-check-line" emphasis="primary" disabled={busy || !scheduleForm.date || !scheduleForm.time} onClick={() => { void bookImportedReview(false); }} /> : null}
                   {canAttachImported ? <RowAction label="Retry linking meeting" icon="ri-link" disabled={busy} onClick={() => { void bookImportedReview(true); }} /> : null}
-                  {canCancelImported ? <RowAction label="Cancel Meeting" icon="ri-close-circle-line" disabled={busy} onClick={() => { void cancelImportedMeeting(); }} /> : null}
+                  {canCancelImported ? <RowAction label="Cancel Meeting" icon="ri-close-circle-line" disabled={busy || coach.isViewingAsCoach} onClick={() => { void cancelImportedMeeting(); }} /> : null}
                   {event.reviewSource === 'aptem' ? <RowAction label="Open Review" icon="ri-file-list-3-line" emphasis="primary" disabled={busy} onClick={() => { void openReviewWorkflow(false); }} /> : null}
                   {(event.status === 'scheduled' || event.status === 'in-progress') && url ? <RowAction label="Join Meeting" icon="ri-video-on-line" emphasis="meeting" disabled={busy} onClick={() => { void handleJoin(); }} /> : null}
                   {event.status === 'scheduled' && event.reviewTemplateId ? <RowAction label="Mark In Progress" icon="ri-play-circle-line" disabled={busy} onClick={() => { void markReviewInProgress(); }} /> : null}

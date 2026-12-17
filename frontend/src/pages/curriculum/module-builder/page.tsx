@@ -5,7 +5,8 @@ import { WebWeekPointsEditor } from './WebWeekPointsEditor';
 import { WeekPointsNavigation } from './WeekPointsNavigation';
 import { componentSessionTitle } from '../shared/sessionDisplayTitle';
 import { ModuleLearnerCount } from './ModuleLearnerCount';
-import { catalogueModuleActive, useCatalogueActivity } from './useCatalogueActivity';
+import { catalogueModuleActive } from './useCatalogueActivity';
+import { useModuleCatalogueStatus } from './useModuleCatalogueStatus';
 import type { ModuleCatalogueActivity } from '@/api/moduleCatalogueActivity';
 import { ModuleFixedHoursCard } from '../shared/components/ModuleHours';
 import { Context as LearnerDirectoryContext, useRefreshAssignedLearners } from '../shared/entities/assignedLearnerDirectory';
@@ -42,7 +43,6 @@ import {
   fetchCurriculumModules,
   fetchCurriculumScopeLearnerKsbImpact,
   fetchCurriculumStandards,
-  fetchCurriculumTeamsMeetingSummaries,
   fetchCurriculumTutors,
   type CurriculumCohort,
   type CurriculumGroup,
@@ -722,7 +722,6 @@ function ModuleBuilderContent() {
   const [groupFilter, setGroupFilter] = useState(() => searchParams.get('group') || '');
   const [tutorFilter, setTutorFilter] = useState(() => searchParams.get('tutor') || '');
   const [tutorProfiles, setTutorProfiles] = useState<CurriculumStaffProfile[]>([]);
-  const [teamsMeetings, setTeamsMeetings] = useState<CurriculumTeamsMeetingSummary[]>([]);
   // A tutor is assigned where the rest of a delivery is edited: the module form
   // behind "Edit module", and the delivery workspace each delivery row opens.
   // Both run the same clash check and the same assignment notification, so the
@@ -945,7 +944,8 @@ function ModuleBuilderContent() {
   const { modules, loading, error, reload } = useCurriculumModules({ compact: true, revalidate: true });
   const catalogueActivityKey = modules.map(module => [module.moduleCatalogueId || module.id, module.lastUpdated, module.startDate, module.endDate, module.sourceType].join(':')).join('|');
   const catalogueAccountScope = JSON.stringify([auth?.account?.id, auth?.account?.role, auth?.account?.access, auth?.tenant?.id]);
-  const catalogueActivity = useCatalogueActivity(catalogueActivityKey, catalogueAccountScope);
+  const { activity: catalogueActivity, teamsMeetings, meetingsError, reloadMeetings } =
+    useModuleCatalogueStatus(catalogueActivityKey, catalogueAccountScope, Boolean(workingModule));
   const { programmes: curriculumProgrammes } = useCurriculumProgrammes({ revalidate: true, visibility: 'all' });
   const programmeDesignUrl = useMemo(() => {
     const requested = (searchParams.get('programme') || searchParams.get('programmeId') || '').trim();
@@ -1415,15 +1415,11 @@ function ModuleBuilderContent() {
   );
 
 
-  // Staff and Teams state are additive: the catalogue must still render if either
-  // request fails, so neither is allowed to surface as a page-level error.
+  // Staff data is optional. The catalogue must still render if it is unavailable.
   useEffect(() => {
     const controller = new AbortController();
     fetchCurriculumTutors(controller.signal)
       .then(profiles => setTutorProfiles(profiles))
-      .catch(() => {});
-    fetchCurriculumTeamsMeetingSummaries(controller.signal)
-      .then(summaries => setTeamsMeetings(summaries))
       .catch(() => {});
     return () => controller.abort();
   }, []);
@@ -3636,7 +3632,7 @@ function ModuleBuilderContent() {
       <EditScope kind="module" id={workingModule.catalogueId}>
       <WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems} workspaceLabel="Curriculum Studio" pageTitle="Module Builder" pageSubtitle={`${workingModule.title} - authoring workspace`} userName="Rachel Myers" userRole="Curriculum Designer">
         <div className="min-h-[calc(100vh-96px)] bg-background-100 px-3 py-4 sm:px-5 lg:px-6">
-          <div className="mx-auto flex w-full max-w-[1840px] flex-col gap-4">
+          <div className="flex w-full min-w-0 flex-col gap-4">
           <WorkspaceHeader
             module={workingModule}
             programmeOptions={programmeOptions.filter(option => option !== 'All')}
@@ -4336,6 +4332,10 @@ function ModuleBuilderContent() {
             <span>{catalogueActivity.error}</span>
             <button type="button" onClick={catalogueActivity.reload} className="font-semibold underline">Retry activity check</button>
           </div>}
+          {meetingsError && !freeCoursesOnly && <div role="status" className="flex flex-wrap items-center gap-2 px-4 py-2 text-[12px] text-amber-800">
+            <span>{meetingsError}</span>
+            <button type="button" onClick={reloadMeetings} className="font-semibold underline">Retry session counts</button>
+          </div>}
           <div className={`module-catalogue-scroll ${catalogueStyles.list}`}>
             {/* The skeleton stands in for a catalogue that has never been read.
                 Once rows are on screen a re-read keeps them there: somebody
@@ -4800,7 +4800,7 @@ function WorkspaceActionFooter({ saving, saved, status, autoSave, onToggleAutoSa
 
   return (
     <div className="sticky bottom-0 z-20 -mx-3 mt-2 border-t border-background-200/80 bg-background-50/95 px-3 py-3 shadow-[0_-12px_30px_rgba(15,23,42,0.08)] backdrop-blur sm:-mx-5 sm:px-5 lg:-mx-6 lg:px-6">
-      <div className="mx-auto flex w-full max-w-[1840px] flex-wrap items-center justify-between gap-3 pr-0 lg:pr-44">
+      <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-3 pr-0 lg:pr-44">
         <div className={`flex items-center gap-2 text-[12px] font-semibold ${stateTone}`}>
           <AppIcon className={stateIcon}></AppIcon>
           <span data-testid="module-builder-save-state">{stateText}</span>

@@ -173,15 +173,21 @@ class Command(BaseCommand):
         for _ in range(options['limit']):
             lease = uuid.uuid4().hex
             with transaction.atomic(), connections['default'].cursor() as cursor:
+                # A queued job may be waiting for a video after an expired lease.
+                # Only failed jobs need the scheduler to reopen exhausted retries.
                 cursor.execute('''SELECT live_session_id,force_refresh FROM curriculum.session_result_jobs
-                    WHERE ((state IN ('queued','failed') AND next_attempt_at<=now() AND attempts<8)
+                    WHERE ((next_attempt_at<=now() AND (state='queued' OR (state='failed' AND attempts<8)))
                        OR (state='running' AND next_attempt_at < now()-interval '2 hours'))''' + job_scope + '''
                     ORDER BY next_attempt_at,requested_at FOR UPDATE SKIP LOCKED LIMIT 1''', scope_params)
                 row = cursor.fetchone()
                 if not row:
                     break
                 series_id = row[0]
-                cursor.execute("UPDATE curriculum.session_result_jobs SET state='running',started_at=now(),next_attempt_at=now(),lease_id=%s,attempts=attempts+1 WHERE live_session_id=%s", [lease, series_id])
+                # Reclaiming the final attempt reuses its slot. A pending video
+                # returns that slot on finish and a real failure keeps the cap.
+                cursor.execute('''UPDATE curriculum.session_result_jobs SET state='running',started_at=now(),
+                    next_attempt_at=now(),lease_id=%s,attempts=least(attempts+1,8)
+                    WHERE live_session_id=%s''', [lease, series_id])
             error = ''
             pending_recordings = 0
             phase = 'graph_sync'

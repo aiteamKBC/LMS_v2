@@ -1,4 +1,4 @@
-"""Deferred PR summary lifecycle; no real users, database or external services."""
+"""Progress Review signatures and summary additions without external services."""
 from contextlib import nullcontext
 from copy import deepcopy
 from inspect import unwrap
@@ -44,6 +44,12 @@ class ProgressReviewCompletionTests(SimpleTestCase):
     def submit(self):
         lifecycle.submit(self.overlay, self.overlay.answers)
 
+    def legacy_submit(self):
+        self.submit()
+        state = policy.saved_state(self.overlay)
+        state.update(version=1, signedContentHash=policy.signed_content_hash(self.overlay),
+                     signatureNotice='The Meeting Summary is saved separately.')
+
     def save(self, **payload):
         data = {'summary': 'Reviewed evidence and agreed the next steps.',
                 'answerVersion': self.overlay.updated_at.isoformat(), 'reviewRevision': 0, **payload}
@@ -57,30 +63,60 @@ class ProgressReviewCompletionTests(SimpleTestCase):
             response = unwrap(endpoints.progress_review_summary_save)(request, self.overlay.event_key)
         return response, mirror
 
-    def test_submit_without_summary_freezes_other_answers_and_waits(self):
+    def test_submit_without_summary_waits_for_signatures_only(self):
         self.submit()
         self.assertEqual(self.overlay.status, 'awaiting-signature')
-        self.assertFalse(policy.completion_ready(self.overlay))
-        self.assertEqual(policy.presentation(self.overlay)['stage'], 'awaiting-summary')
+        self.assertEqual(policy.saved_state(self.overlay)['version'], 2)
+        self.assertEqual(policy.presentation(self.overlay)['stage'], 'awaiting-signatures')
         self.assertNotIn('summary', self.overlay.answers)
 
-    def test_save_summary_draft_preserves_other_answers_without_completion(self):
+    @patch('coach_api.models.MigratedReviewSignature.objects.filter')
+    def test_coach_list_reports_only_outstanding_steps_for_each_visible_owned_form(self, signatures):
+        self.submit()
+        second = review('PR_SKILLS_RADAR')
+        second.pk = 202
+        second.event_key = 'imported-review:second'
+        second.answers['summary'] = 'Accepted summary'
+        lifecycle.submit(second, second.answers)
+        rows = [
+            {'eventKey': key, 'formEventKey': form.event_key, 'migratedForm': True, 'status': 'awaiting-signature'}
+            for key, form in [('calendar-a', self.overlay), ('calendar-b', second)]
+        ]
+        rows.append({**rows[0], 'eventKey': 'unlinked'})
+        rows.append({**rows[1], 'formEventKey': self.overlay.event_key})
+        signatures.return_value.values_list.return_value = [
+            (101, 'advisor'), (101, 'participant'), (101, 'employer'), (202, 'advisor'),
+        ]
+        overlays = {'calendar-a': self.overlay, 'calendar-b': second}
+        policy.annotate_signoff(rows, overlays, self.account.email)
+        self.assertEqual(rows[0]['progressReviewSignoff'], {'pendingRoles': []})
+        self.assertEqual(rows[1]['progressReviewSignoff'], {'pendingRoles': ['participant', 'employer']})
+        self.assertNotIn('progressReviewSignoff', rows[2])
+        self.assertNotIn('progressReviewSignoff', rows[3])
+        signatures.assert_called_once_with(overlay_id__in={101, 202})
+        signatures.return_value.values_list.assert_called_once_with('overlay_id', 'role')
+
+    @patch('coach_api.models.MigratedReviewSignature.objects.filter')
+    def test_coach_list_skips_history_unsubmitted_and_other_owners(self, signatures):
+        row = {'eventKey': 'shown', 'formEventKey': self.overlay.event_key, 'status': 'awaiting-signature', 'migratedForm': True}
+        overlays = {'shown': self.overlay}
+        policy.annotate_signoff([row], overlays, self.account.email)
+        self.submit()
+        for changes, owner in [({'migratedForm': False}, self.account.email), ({'status': 'completed'}, self.account.email),
+                               ({}, 'other@example.invalid')]:
+            invisible = {**row, **changes}
+            policy.annotate_signoff([invisible], overlays, owner)
+            self.assertNotIn('progressReviewSignoff', invisible)
+        signatures.assert_not_called()
+
+    def test_addition_endpoint_leaves_editable_drafts_intact(self):
         before = deepcopy(self.overlay.answers)
         response, mirror = self.save()
-        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.status_code, 409)
         self.assertEqual(self.overlay.status, 'in-progress')
-        self.assertEqual(self.overlay.answers['action'], before['action'])
-        self.assertEqual(self.overlay.answers['summary'], 'Reviewed evidence and agreed the next steps.')
+        self.assertEqual(self.overlay.answers, before)
         self.assertFalse(policy.saved_state(self.overlay))
         self.overlay.migrated_signatures.delete.assert_not_called()
-        mirror.assert_not_called()
-
-    def test_summary_draft_does_not_require_other_mandatory_answers(self):
-        self.overlay.answers = {}
-        response, mirror = self.save()
-        self.assertEqual(response.status_code, 200, response.content)
-        self.assertEqual(set(self.overlay.answers), {'summary'})
-        self.assertEqual(self.overlay.status, 'in-progress')
         mirror.assert_not_called()
 
     def test_other_required_answers_still_block_submit(self):
@@ -98,41 +134,67 @@ class ProgressReviewCompletionTests(SimpleTestCase):
             with self.assertRaises(ValueError):
                 lifecycle.submit(other, other.answers)
 
+    def test_pr_summary_is_only_writable_by_the_coach(self):
+        from .migrated_respondents import writable_keys
+
+        roles = ['participant', 'employer']
+        for field in self.overlay.template_snapshot['sections'][0]['fields']:
+            field['respondentRoles'] = roles
+        for role in roles:
+            self.assertEqual(writable_keys(self.overlay, role), {'action'})
+
     def test_historical_submitted_review_retains_original_policy(self):
         self.overlay.status = 'awaiting-signature'
         self.assertIsNone(policy.presentation(self.overlay))
-        self.assertTrue(policy.completion_ready(self.overlay))
         response, _ = self.save()
         self.assertEqual(response.status_code, 409)
 
-    def test_last_signature_does_not_complete_until_coach_saves(self):
+    def test_last_required_signature_completes_without_summary(self):
         self.submit()
-        with patch.object(endpoints, 'sign') as sign, patch.object(endpoints, 'complete') as complete:
+        with patch.object(endpoints, 'sign') as sign, patch.object(endpoints, '_mirror_status') as mirror:
             unwrap(endpoints._sign_and_complete)(self.overlay, 'employer', account=self.account, signature='image')
         sign.assert_called_once()
-        complete.assert_not_called()
+        mirror.assert_called_once_with(self.overlay)
+        self.assertEqual(self.overlay.status, 'completed')
+        self.assertIsNotNone(self.overlay.completed_at)
+        self.assertNotIn('summary', self.overlay.answers)
 
-    def test_explicit_complete_cannot_bypass_summary_save(self):
+    def test_explicit_complete_requires_every_required_signature(self):
+        self.overlay.migrated_signatures.values_list.return_value = ['advisor', 'participant']
         self.submit()
-        self.overlay.answers['summary'] = 'Generated draft only'
-        with self.assertRaisesRegex(ValueError, 'coach must save'):
+        with self.assertRaisesRegex(ValueError, 'All required signatures'):
             lifecycle.complete(self.overlay)
 
-    def test_save_with_all_signatures_completes_and_mirrors_once(self):
+    def test_submit_without_required_signatures_or_summary_completes(self):
+        self.overlay.template_snapshot['signatures'] = dict.fromkeys(['advisor', 'participant', 'employer'], False)
+        self.overlay.migrated_signatures.values_list.return_value = []
+        with patch.object(lifecycle.transaction, 'atomic', side_effect=nullcontext):
+            self.submit()
+        self.assertEqual(self.overlay.status, 'completed')
+        self.assertTrue(policy.can_add_summary(self.overlay))
+
+    def test_completed_review_addition_stamps_author_and_keeps_original_and_signatures(self):
+        self.overlay.answers['summary'] = 'Summary that the attendees signed'
         self.submit()
+        lifecycle.complete(self.overlay)
+        completed_at = self.overlay.completed_at
         previous = deepcopy(self.overlay.answers)
         response, mirror = self.save()
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.overlay.status, 'completed')
-        self.assertIsNotNone(self.overlay.completed_at)
-        self.assertEqual(self.overlay.answers['action'], previous['action'])
-        self.assertTrue(policy.summary_saved(self.overlay))
-        self.overlay.migrated_signatures.delete.assert_not_called()
-        mirror.assert_called_once_with(self.overlay)
-        completed_at = self.overlay.completed_at
-        response, retry_mirror = self.save()
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.overlay.answers, previous)
         self.assertEqual(self.overlay.completed_at, completed_at)
+        addition = policy.presentation(self.overlay)['addendum']
+        self.assertEqual(addition['text'], 'Reviewed evidence and agreed the next steps.')
+        self.assertEqual(addition['savedBy'], self.account.email)
+        self.assertTrue(addition['savedAt'])
+        self.assertFalse(policy.can_add_summary(self.overlay))
+        self.overlay.migrated_signatures.delete.assert_not_called()
+        self.overlay.save.assert_called_with(update_fields=['meeting_intelligence', 'updated_at'])
+        mirror.assert_not_called()
+        response, retry_mirror = self.save(answerVersion='stale-from-connection-retry')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(policy.presentation(self.overlay)['addendum'], addition)
         retry_mirror.assert_not_called()
 
     def test_save_before_last_signature_then_sign_completes(self):
@@ -155,6 +217,7 @@ class ProgressReviewCompletionTests(SimpleTestCase):
             response, mirror = self.save(**payload)
             self.assertEqual(response.status_code, 409)
             self.assertNotIn('summary', self.overlay.answers)
+            self.assertIsNone(policy.summary_addendum(self.overlay))
             mirror.assert_not_called()
 
     def test_save_cannot_mutate_other_fields_or_clear_summary(self):
@@ -172,6 +235,13 @@ class ProgressReviewCompletionTests(SimpleTestCase):
         response, _ = self.save()
         self.assertEqual(response.status_code, 409)
 
+    def test_modifying_the_inline_summary_invalidates_the_signed_revision(self):
+        self.overlay.answers['summary'] = 'Attendees agreed on the plan.'
+        self.submit()
+        self.overlay.answers['summary'] = 'Changed after sending.'
+        with self.assertRaisesRegex(ValueError, 'signed review answers changed'):
+            lifecycle.complete(self.overlay)
+
     def test_only_assigned_coach_can_save(self):
         self.submit()
         for role, email in [('learner', self.account.email), ('employer', self.account.email),
@@ -181,20 +251,24 @@ class ProgressReviewCompletionTests(SimpleTestCase):
             self.assertEqual(response.status_code, 403)
             mirror.assert_not_called()
 
-    def test_completed_review_cannot_change_summary(self):
+    def test_completed_review_cannot_replace_an_approved_addition(self):
         self.submit()
+        lifecycle.complete(self.overlay)
         self.save()
         response, _ = self.save(summary='Different summary')
         self.assertEqual(response.status_code, 409)
 
-    def test_pending_pr_allows_generation_but_completed_mcm_and_legacy_do_not(self):
+    def test_pending_and_completed_pr_allow_generation_until_an_addition_is_approved(self):
         self.submit()
         definition = {'migratedForm': True, 'readOnly': True, 'instance': {'status': 'awaiting-signature'}}
         booking = SimpleNamespace(status='awaiting-signature')
         self.assertTrue(_can_generate(self.overlay))
         self.assertIsNone(_check_writable(self.overlay, booking, definition))
-        for status, family, metadata in [('completed', 'PR', self.overlay.meeting_intelligence),
-                                          ('awaiting-signature', 'MCM', {}), ('awaiting-signature', 'PR', {})]:
+        lifecycle.complete(self.overlay)
+        self.assertTrue(_can_generate(self.overlay))
+        self.save()
+        self.assertFalse(_can_generate(self.overlay))
+        for status, family, metadata in [('completed', 'MCM', {}), ('awaiting-signature', 'PR', {})]:
             other = review(family)
             other.status, other.meeting_intelligence = status, metadata
             self.assertFalse(_can_generate(other))
@@ -210,23 +284,72 @@ class ProgressReviewCompletionTests(SimpleTestCase):
             binding = summary_binding_response(self.overlay)
         self.assertEqual(result['status'], 'read-only')
         self.assertEqual(self.overlay.answers, before)
-        self.assertFalse(policy.completion_ready(self.overlay))
+        self.assertIsNone(policy.summary_addendum(self.overlay))
         self.assertTrue(binding['replacementAvailable'])
 
-    def test_pdf_records_separate_summary_scope_and_coach_timestamp(self):
+    def test_pdf_preserves_legacy_summary_scope_and_coach_timestamp(self):
         from .migrated_review_pdf import review_pdf_data
-        self.submit()
-        self.save()
+        self.legacy_submit()
+        self.overlay.answers['summary'] = 'Legacy official summary'
+        policy.saved_state(self.overlay).update(
+            summaryHash=policy._hash(self.overlay.answers['summary']),
+            summarySavedAt='2026-12-16T12:00:00Z', summarySavedBy=self.account.email,
+        )
         definition, _ = review_pdf_data(self.overlay, {}, learner_name='Synthetic Learner', learner_email='',
                                         programme='', scheduled_date='', coach_name='Synthetic Coach')
         field = definition['sections'][0]['fields'][1]
-        self.assertIn(policy.SIGNATURE_NOTICE, field['configuration']['description'])
+        self.assertIn(policy.saved_state(self.overlay)['signatureNotice'], field['configuration']['description'])
         self.assertIn(policy.saved_state(self.overlay)['summarySavedAt'], field['configuration']['description'])
+
+    def test_late_addition_does_not_enter_the_signed_pdf(self):
+        from .migrated_review_pdf import review_pdf_data
+
+        def pdf_data():
+            return review_pdf_data(self.overlay, {}, learner_name='Synthetic Learner', learner_email='',
+                                   programme='', scheduled_date='', coach_name='Synthetic Coach')
+
+        self.submit()
+        lifecycle.complete(self.overlay)
+        original = pdf_data()
+        response, _ = self.save()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(pdf_data(), original)
+        self.assertNotIn('summary', self.overlay.answers)
+
+    def test_preview_and_complete_legacy_review_with_all_signatures(self):
+        from .management.commands import complete_signed_progress_reviews as reconciliation
+
+        self.legacy_submit()
+        command = reconciliation.Command()
+        with (
+            patch.object(reconciliation, '_imported_review_definition', return_value={'migratedForm': True}),
+            patch.object(reconciliation, '_owned_migrated_overlay', return_value=self.overlay) as owned,
+            patch.object(reconciliation, '_mirror_status') as mirror,
+            patch.object(reconciliation.transaction, 'atomic', side_effect=nullcontext),
+        ):
+            self.overlay.save.reset_mock()
+            self.assertTrue(command.process(self.overlay, apply=False))
+            self.overlay.save.assert_not_called()
+            owned.assert_not_called()
+            mirror.assert_not_called()
+
+            self.overlay.migrated_signatures.values_list.return_value = ['advisor', 'participant']
+            with self.assertRaisesRegex(ValueError, 'All required signatures'):
+                command.process(self.overlay, apply=True)
+            self.overlay.save.assert_not_called()
+
+            self.overlay.migrated_signatures.values_list.return_value = ['advisor', 'participant', 'employer']
+            self.assertTrue(command.process(self.overlay, apply=True))
+            self.assertEqual(self.overlay.status, 'completed')
+            self.assertNotIn('summary', self.overlay.answers)
+            mirror.assert_called_once_with(self.overlay)
+            self.assertFalse(command.process(self.overlay, apply=True))
+            self.overlay.migrated_signatures.delete.assert_not_called()
 
     def test_transcript_upload_after_signing_rechecks_status_and_ownership_after_generation(self):
         from . import migrated_summary_upload as upload
         from . import views
-        for changed in ('none', 'owner', 'completed'):
+        for changed in ('none', 'owner', 'completed', 'approved'):
             with self.subTest(changed=changed):
                 self.overlay = review()
                 self.submit()
@@ -236,6 +359,8 @@ class ProgressReviewCompletionTests(SimpleTestCase):
                 def generate(*args):
                     if changed == 'completed':
                         self.overlay.status = 'completed'
+                    elif changed == 'approved':
+                        policy.add_summary(self.overlay, 'Approved in another tab.', self.account.email)
                     return {'overview': 'Generated upload summary'}, 'test-model'
                 with patch.object(upload, '_coach_review', side_effect=[
                     (self.overlay.owner_email, definition),
@@ -248,6 +373,6 @@ class ProgressReviewCompletionTests(SimpleTestCase):
                     request = RequestFactory().post('/summary/from-upload', {
                         'transcript': SimpleUploadedFile('manual-transcript.txt', b'Learner: I will upload evidence.')})
                     response = unwrap(upload.migrated_review_summary_upload)(request, self.overlay.event_key)
-                self.assertEqual(response.status_code, 200 if changed == 'none' else 409)
+                self.assertEqual(response.status_code, 200 if changed in {'none', 'completed'} else 409)
                 self.assertEqual(self.overlay.answers, before)
                 self.assertFalse(policy.summary_saved(self.overlay))

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { feedbackApi, type FeedbackForm, type FeedbackRecipient, type FeedbackResponse } from '@/api/feedback';
@@ -129,6 +129,20 @@ it.each([
   expect(within(dialog).getByText('Pending', { exact: true })).toBeInTheDocument();
 });
 
+it('closes the assigned list in one step after paging through recipients', async () => {
+  setupAssigned('general');
+  vi.mocked(feedbackApi.recipients).mockImplementation(async (_id, _search, page = 1) => ({
+    recipients: [], sources: [], lectures: [], total: 51, page, pageSize: 50,
+  }));
+  fireEvent.click(await screen.findByRole('button', { name: '2' }));
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.click(await within(dialog).findByRole('button', { name: 'Next' }));
+  expect(await within(dialog).findByText('Page 2 of 2')).toBeVisible();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Back' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(screen.getByRole('button', { name: '2' })).toBeVisible();
+});
+
 it('shows the email status and London send time for each lecture recipient', async () => {
   const lecture = {
     key: 'lecture-1-11', learnerId: '11', learnerName: 'Example learner A', email: 'a@example.test', programme: '',
@@ -191,6 +205,9 @@ it('shows the same MCM email status in the coach and daily views', async () => {
   const daily = await within(dialog).findByRole('table', { name: 'Assigned learners for selected day' });
   expect(within(daily).getByRole('columnheader', { name: 'Email status' })).toBeVisible();
   expect(within(daily).getByText(/20:15 BST/)).toBeVisible();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Back' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(screen.getByRole('button', { name: '2' })).toBeVisible();
 });
 
 it('labels guest and learner responses separately in the table and response details', async () => {

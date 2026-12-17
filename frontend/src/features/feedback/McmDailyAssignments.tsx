@@ -26,7 +26,7 @@ export function McmDailyAssignments({ formId }: { formId: number }) {
   const setFilters = (update: (current: FeedbackDailyFilters) => FeedbackDailyFilters) => {
     const { coach, search, page, ...fields } = update(filters);
     change({ ...fields, recipientPage: page }, {
-      replace: search !== filters.search || coach !== filters.coach,
+      replace: true,
       privateFilters: { dailySearch: search, dailyCoach: coach },
     });
   };

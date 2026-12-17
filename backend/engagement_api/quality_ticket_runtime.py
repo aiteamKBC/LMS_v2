@@ -13,6 +13,8 @@ from django.conf import settings
 from django.db import connections
 
 from . import quality_ticket_automation as automation
+from . import lecture_mail
+from .lecture_attribution import process_pending
 from .quality_ticket_schema import automation_schema_ready
 
 logger = logging.getLogger(__name__)
@@ -46,6 +48,11 @@ def _pass(cursors):
             next_cursors[index] = page['nextCursor']
         except Exception as exc:  # noqa: BLE001 - retry this bounded page on the next pass.
             logger.warning('Feedback Quality closure retry is pending (%s).', type(exc).__name__)
+    try:
+        if not lecture_mail.deployed():
+            process_pending(limit=5)
+    except Exception as exc:
+        logger.warning('Feedback lecturer matching will retry (%s).', type(exc).__name__)
     return tuple(next_cursors)
 
 
@@ -88,6 +95,8 @@ def wake_worker():
 
 
 def _start_for_path(path):
+    if lecture_mail.deployed() and _enabled():
+        lecture_mail.start_worker()
     if path.startswith('/engagement_api/feedback/'):
         start_worker()
 

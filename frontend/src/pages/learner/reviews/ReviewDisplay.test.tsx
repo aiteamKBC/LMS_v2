@@ -1,16 +1,17 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, expect, it, vi } from 'vitest';
-import type { ReviewInstanceFormDefinition } from '@/api/reviewInstances';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+import type { ReviewInstanceFormDefinition, ReviewProgressSnapshot } from '@/api/reviewInstances';
 import type { LearnerCalendarEvent, LearnerReviewDefinition } from '@/api/learnerCalendar';
-import { fetchReviewInstanceForm, submitMigratedReview } from '@/api/reviewInstances';
+import { calculateMigratedReviewProgress, calculateReviewInstanceProgress, completeReviewInstance, fetchReviewInstanceForm, saveReviewInstanceAnswers, submitMigratedReview } from '@/api/reviewInstances';
 import { LearnerReviewInstanceForm } from './LearnerReviewInstanceForm';
 import { ReviewInstanceModal } from '@/pages/coach/shared/ReviewInstanceModal';
 import { NEXT_MCM_DELAY_REASON, NEXT_MEETING_QUESTION, NEXT_REVIEW_DELAY_REASON } from '@/pages/shared/nextReviewBooking';
 
 vi.mock('@/api/reviewInstances', async original => ({
   ...await original<typeof import('@/api/reviewInstances')>(), fetchReviewInstanceForm: vi.fn(), submitMigratedReview: vi.fn(),
+  calculateMigratedReviewProgress: vi.fn(), calculateReviewInstanceProgress: vi.fn(), completeReviewInstance: vi.fn(), saveReviewInstanceAnswers: vi.fn(),
 }));
 vi.mock('@/hooks/useCoachIdentity', () => ({ useCoachIdentity: () => ({
   email: 'coach@example.test', name: 'Example Coach', isInitialized: true, isViewingAsCoach: false,
@@ -18,6 +19,21 @@ vi.mock('@/hooks/useCoachIdentity', () => ({ useCoachIdentity: () => ({
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: {} }) }));
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+// jsdom exposes the dialog element, but doesn't implement its native methods.
+const dialogPrototype = HTMLDialogElement.prototype;
+const originalShowModal = Object.getOwnPropertyDescriptor(dialogPrototype, 'showModal');
+const originalClose = Object.getOwnPropertyDescriptor(dialogPrototype, 'close');
+beforeAll(() => {
+  Object.defineProperty(dialogPrototype, 'showModal', { configurable: true, value: function (this: HTMLDialogElement) { this.open = true; } });
+  Object.defineProperty(dialogPrototype, 'close', { configurable: true, value: function (this: HTMLDialogElement) { this.open = false; } });
+});
+afterAll(() => {
+  for (const [name, original] of [['showModal', originalShowModal], ['close', originalClose]] as const) {
+    if (original) Object.defineProperty(dialogPrototype, name, original);
+    else Reflect.deleteProperty(dialogPrototype, name);
+  }
+});
 
 function definition(family: string): ReviewInstanceFormDefinition {
   return {
@@ -54,40 +70,146 @@ function deferredProgressReview(): ReviewInstanceFormDefinition {
   return data;
 }
 
-it('shows ten PR steps and submits without a summary while preserving the original answers', async () => {
+function renderCoachReview(data: ReviewInstanceFormDefinition) {
+  vi.mocked(fetchReviewInstanceForm).mockResolvedValue(data);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}><MemoryRouter><ReviewInstanceModal instanceId={data.instance.id}
+    onClose={vi.fn()} presentation="page" /></MemoryRouter></QueryClientProvider>);
+}
+
+function awaitingSignatures(data: ReviewInstanceFormDefinition): ReviewInstanceFormDefinition {
+  return { ...data, readOnly: true, localStatus: 'awaiting-signature', instance: { ...data.instance, status: 'awaiting-signature' } };
+}
+
+const metric = { actual: 0, expected: 1, planned: 10, actualPercent: 0, expectedPercent: 10, variancePercent: -10, varianceDirection: 'below' } as const;
+const zeroSnapshot: ReviewProgressSnapshot = {
+  calculationMethod: 'required', calculatedFrom: '2026-12-01', calculatedAt: '2026-12-10T10:00:00Z', calculatedBy: 'coach@example.test',
+  weeksElapsed: 1, programmeProgress: metric, requiredProgrammeProgress: { ...metric, formulaVersion: 'required', unresolvedActivities: 0 }, offTheJobHours: metric,
+};
+
+it('shows the PR summary and Skills Radar steps and lets the coach submit without summary or progress', async () => {
   const data = deferredProgressReview();
   const original = JSON.stringify(data);
-  vi.mocked(fetchReviewInstanceForm).mockResolvedValue(data);
-  vi.mocked(submitMigratedReview).mockResolvedValue({ ...data, readOnly: true, localStatus: 'awaiting-signature',
-    instance: { ...data.instance, status: 'awaiting-signature' },
-    progressReviewCompletion: { ...data.progressReviewCompletion!, stage: 'awaiting-summary' } });
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><MemoryRouter><ReviewInstanceModal instanceId={data.instance.id}
-    onClose={vi.fn()} presentation="page" /></MemoryRouter></QueryClientProvider>);
+  vi.mocked(submitMigratedReview).mockResolvedValue({ ...awaitingSignatures(data),
+    progressReviewCompletion: { ...data.progressReviewCompletion!, stage: 'awaiting-signatures' } });
+  renderCoachReview(data);
   const nav = await screen.findByRole('navigation', { name: 'Review steps' });
-  expect(nav.querySelectorAll('button')).toHaveLength(10);
-  expect(nav).not.toHaveTextContent('Meeting Summary');
+  expect(nav.querySelectorAll('button')).toHaveLength(11);
+  expect(nav).toHaveTextContent('Meeting Summary');
   expect(nav).toHaveTextContent('Skills Radar');
-  fireEvent.click(screen.getByRole('button', { name: /Step 10\s*Skills Radar/ }));
-  expect(screen.getByText('Step 10 of 10')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: /Step 11\s*Skills Radar/ }));
+  expect(screen.getByText('Step 11 of 11')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Submit Review' }));
+  const reminder = await screen.findByRole('alertdialog');
+  expect(within(reminder).getByText(/Calculation is unavailable/)).toBeVisible();
+  expect(submitMigratedReview).not.toHaveBeenCalled();
+  fireEvent.click(within(reminder).getByRole('button', { name: 'Go to Meeting Summary' }));
+  expect(screen.getByRole('textbox', { name: 'Meeting Summary' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Submit Review' }));
+  fireEvent.click(within(reminder).getByRole('button', { name: 'Submit without progress or summary' }));
   await waitFor(() => expect(submitMigratedReview).toHaveBeenCalledOnce());
+  expect(calculateMigratedReviewProgress).not.toHaveBeenCalled();
   expect(vi.mocked(submitMigratedReview).mock.calls[0][1]).toEqual(Object.fromEntries(data.sections.flatMap(section => section.fields).map(field => [field.id, field.answer])));
   expect(JSON.stringify(data)).toBe(original);
 });
 
-it.each(['participant', 'employer'] as const)('shows the %s a saved summary separately from the ten signing steps', viewerRole => {
+it('keeps the progress reminder actionable after a calculation error and submits the coach’s current answers', async () => {
+  const data = { ...deferredProgressReview(), canCalculateProgress: true };
+  vi.mocked(calculateMigratedReviewProgress).mockRejectedValueOnce(new Error('The programme start date is missing.'));
+  vi.mocked(submitMigratedReview).mockResolvedValueOnce(awaitingSignatures(data));
+  renderCoachReview(data);
+  const answer = within(await screen.findByRole('region', { name: 'Progress Checks' })).getByRole('textbox');
+  fireEvent.change(answer, { target: { value: 'Draft from this meeting' } });
+  const submit = screen.getByRole('button', { name: 'Submit Review' });
+  fireEvent.click(submit);
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Back to form' }));
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  expect(answer).toHaveValue('Draft from this meeting');
+  fireEvent.click(submit);
+  const reminder = within(screen.getByRole('alertdialog'));
+  fireEvent.click(reminder.getByRole('button', { name: 'Calculate' }));
+  expect(await reminder.findByRole('alert')).toHaveTextContent('The programme start date is missing.');
+  expect(submitMigratedReview).not.toHaveBeenCalled();
+  fireEvent.click(reminder.getByRole('button', { name: 'Submit without progress or summary' }));
+  await waitFor(() => expect(submitMigratedReview).toHaveBeenCalledExactlyOnceWith(data.instance.id,
+    expect.objectContaining({ 'answer-0': 'Draft from this meeting' }), expect.objectContaining({ answerVersion: 'v1', editedFields: ['answer-0'] })));
+});
+
+it('shows the calculated figures for review and submits a saved 0% snapshot without prompting again', async () => {
+  const data = { ...deferredProgressReview(), canCalculateProgress: true };
+  data.sections[9].fields[0].answer = 'Meeting summary ready.';
+  const calculated = { ...data, answerVersion: 'v2', progressSnapshot: zeroSnapshot };
+  vi.mocked(calculateMigratedReviewProgress).mockResolvedValueOnce(calculated);
+  vi.mocked(submitMigratedReview).mockResolvedValueOnce(awaitingSignatures(calculated));
+  renderCoachReview(data);
+  const answer = within(await screen.findByRole('region', { name: 'Progress Checks' })).getByRole('textbox');
+  fireEvent.change(answer, { target: { value: 'Updated during the meeting' } });
+  const submit = screen.getByRole('button', { name: 'Submit Review' });
+  fireEvent.click(submit);
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Calculate' }));
+  const panel = screen.getByRole('region', { name: 'Learning progress' });
+  expect(await within(panel).findByRole('img', { name: /Learning Plan Progress: 0%/ })).toBeVisible();
+  expect(panel).toHaveFocus();
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  expect(calculateMigratedReviewProgress).toHaveBeenCalledExactlyOnceWith(data.instance.id, 'v1', expect.any(AbortSignal));
+  expect(submitMigratedReview).not.toHaveBeenCalled();
+  expect(answer).toHaveValue('Updated during the meeting');
+  fireEvent.click(submit);
+  await waitFor(() => expect(submitMigratedReview).toHaveBeenCalledExactlyOnceWith(data.instance.id,
+    expect.objectContaining({ 'answer-0': 'Updated during the meeting' }), expect.objectContaining({ answerVersion: 'v2' })));
+});
+
+it('can send a native review while Calculate is pending and ignores a late calculation response', async () => {
+  const data = deferredProgressReview();
+  data.source = 'curriculum';
+  data.migratedForm = false;
+  data.template.reviewTypeCode = 'progress_review';
+  data.signatures.participant.required = true;
+  data.template.signatures.participant = true;
+  data.sections = [data.sections[0]];
+  delete data.progressReviewCompletion;
+  let finishCalculation!: (updated: ReviewInstanceFormDefinition) => void;
+  vi.mocked(calculateReviewInstanceProgress).mockReturnValueOnce(new Promise(resolve => { finishCalculation = resolve; }));
+  vi.mocked(completeReviewInstance).mockResolvedValueOnce(awaitingSignatures(data));
+  renderCoachReview(data);
+  fireEvent.click(await screen.findByRole('button', { name: 'Calculate' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Send for signatures' }));
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Submit without progress' }));
+  expect(vi.mocked(calculateReviewInstanceProgress).mock.calls[0][1]?.aborted).toBe(true);
+  await waitFor(() => expect(completeReviewInstance).toHaveBeenCalledExactlyOnceWith(data.instance.id, { 'answer-0': 'Recorded answer' }));
+  await act(async () => { finishCalculation({ ...data, progressSnapshot: zeroSnapshot }); });
+  expect(screen.queryByRole('button', { name: 'Send for signatures' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Recalculate' })).not.toBeInTheDocument();
+  expect(screen.getByText('No progress was calculated for this review.')).toBeVisible();
+});
+
+it('checks required answers before the reminder and allows a draft with missing progress', async () => {
+  const data = deferredProgressReview();
+  data.sections[0].fields[0].answer = '';
+  vi.mocked(saveReviewInstanceAnswers).mockResolvedValueOnce(data);
+  renderCoachReview(data);
+  fireEvent.click(await screen.findByRole('button', { name: 'Submit Review' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Please complete every required field');
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+  await waitFor(() => expect(saveReviewInstanceAnswers).toHaveBeenCalledOnce());
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  expect(submitMigratedReview).not.toHaveBeenCalled();
+});
+
+it.each(['participant', 'employer'] as const)('shows the %s the signed summary and approved addition in the form', viewerRole => {
   const data = deferredProgressReview();
   data.localStatus = data.instance.status = 'awaiting-signature';
   data.readOnly = true;
-  data.progressReviewCompletion = { ...data.progressReviewCompletion!, stage: 'awaiting-signatures', summarySavedAt: '2026-12-08T10:00:00Z' };
-  data.sections[9].fields[0].answer = 'Separately saved summary';
+  data.progressReviewCompletion = { ...data.progressReviewCompletion!, stage: 'awaiting-signatures',
+    addendum: { text: 'Dated addition to the summary', savedAt: '2026-12-08T10:00:00Z', savedBy: 'coach@example.test' } };
+  data.sections[9].fields[0].answer = 'Summary included at submission';
   render(<MemoryRouter><LearnerReviewInstanceForm definition={data} viewerRole={viewerRole} /></MemoryRouter>);
-  expect(screen.getAllByText(/^Section \d+ of 10$/)).toHaveLength(10);
-  expect(screen.queryByRole('button', { name: 'Meeting Summary' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByText('Saved Meeting Summary'));
-  expect(screen.getByText('Separately saved summary')).toBeVisible();
-  expect(screen.queryByRole('textbox', { name: 'Meeting Summary answer' })).not.toBeInTheDocument();
+  expect(screen.getAllByText(/^Section \d+ of 11$/)).toHaveLength(11);
+  fireEvent.click(screen.getByRole('button', { name: 'Meeting Summary' }));
+  expect(screen.getByText('Summary included at submission')).toBeVisible();
+  expect(screen.getByRole('region', { name: 'Approved Meeting Summary addition' })).toHaveTextContent('Dated addition to the summary');
+  expect(screen.queryByRole('textbox', { name: 'Meeting Summary addition' })).not.toBeInTheDocument();
 });
 
 it.each(['MCM', 'PR_SKILLS_RADAR'])('preserves the inline summary for the original %s completion workflow', family => {
@@ -104,12 +226,13 @@ it.each(['MCM', 'PR_SKILLS_RADAR'])('preserves the inline summary for the origin
 
 it('keeps additional custom questions when the summary shares their section', () => {
   const data = deferredProgressReview();
+  data.sections[9].fields[0].answer = 'Agreed actions from this meeting';
   data.sections[9].fields.push({ id: 'custom-note', title: 'Additional review note', fieldType: 'text_multiline',
     required: false, displayOrder: 1, configuration: {}, answer: 'Keep this custom answer' });
   render(<MemoryRouter><LearnerReviewInstanceForm definition={data} /></MemoryRouter>);
   fireEvent.click(screen.getByRole('button', { name: 'Meeting Summary' }));
   expect(screen.getByText('Keep this custom answer')).toBeVisible();
-  expect(screen.queryByText('Meeting Summary answer')).not.toBeInTheDocument();
+  expect(screen.getByText('Agreed actions from this meeting')).toBeVisible();
   expect(data.sections[9].fields).toHaveLength(2);
 });
 

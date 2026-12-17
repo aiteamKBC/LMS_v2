@@ -3,12 +3,14 @@ import { coachFetch } from '@/lib/coachFetch';
 import { reviewCategory } from '@/lib/reviewCategory';
 import { withCoachViewAs } from '@/lib/coachViewAs';
 import type { ReviewAttendance } from '@/lib/reviewAttendance';
+import type { ReviewParticipantRole } from '@/api/reviewInstances';
 
 interface CoachCalendarFetchOptions {
   start?: string;
   end?: string;
   includeLiveSessions?: boolean;
   includeSchedulerQueues?: boolean;
+  includeProgressReviewSignoff?: boolean;
 }
 
 function coachTimetableEndpoint(options: CoachCalendarFetchOptions = {}) {
@@ -17,6 +19,7 @@ function coachTimetableEndpoint(options: CoachCalendarFetchOptions = {}) {
   if (options.end) params.set('end', options.end);
   if (options.includeLiveSessions === false) params.set('include_live_sessions', '0');
   if (options.includeSchedulerQueues === false) params.set('include_scheduler_queues', '0');
+  if (options.includeProgressReviewSignoff) params.set('include_progress_review_signoff', '1');
   const query = params.toString();
   return `/coach_api/coach/timetable${query ? `?${query}` : ''}`;
 }
@@ -39,6 +42,7 @@ export interface CoachCalendarEvent {
   id: string;
   bookingOnly?: boolean;
   bookingReserved?: boolean;
+  organizerManaged?: boolean;
   eventKey?: string;
   title: string;
   type: 'coaching' | 'review' | string;
@@ -85,6 +89,7 @@ export interface CoachCalendarEvent {
   syncAttemptCount?: number;
   reviewResponses?: Record<string, string>;
   reviewCompletedAt?: string | null;
+  progressReviewSignoff?: { pendingRoles: ReviewParticipantRole[] };
   reviewSource?: 'aptem' | 'curriculum' | string;
   aptemReviewId?: string | null;
   reviewId?: string;

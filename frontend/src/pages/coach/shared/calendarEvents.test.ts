@@ -14,6 +14,20 @@ const booking = {
   notes: 'Support',
 };
 
+it('requests progress review sign-off only for a timetable that needs it', async () => {
+  const { fetchCoachCalendarEvents } = await import('./calendarEvents');
+  const fetch = vi.fn(() => Promise.resolve(new Response('{"events":[]}')));
+  vi.stubGlobal('fetch', fetch);
+  try {
+    await fetchCoachCalendarEvents(undefined);
+    await fetchCoachCalendarEvents(undefined, { includeProgressReviewSignoff: true });
+    expect(fetch).toHaveBeenNthCalledWith(1, '/coach_api/coach/timetable', expect.anything());
+    expect(fetch).toHaveBeenNthCalledWith(2, '/coach_api/coach/timetable?include_progress_review_signoff=1', expect.anything());
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 describe('Coach calendar booking idempotency', () => {
   beforeEach(() => {
     coachFetch.mockReset();

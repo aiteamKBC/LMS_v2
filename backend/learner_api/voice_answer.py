@@ -12,19 +12,13 @@ shown as learner content, and a two-word answer is not a weak reflection.
 Limits, all per signed-in account:
     - a recording of at most ``MAX_AUDIO_BYTES`` (about 10 seconds of the
       app's 16 kHz mono AAC);
-    - ``DAILY_LIMIT`` recordings a UK day, counted on the shared cache. A cache
-      outage lets the request through (as ``config/request_throttle.py``):
-      the limit protects cost and must never stop a quiz on its own.
+    - no daily limit: a learner may answer as many quizzes as they like.
 
 The recording is read once, sent to OpenAI and dropped: it is never saved.
 """
 import logging
-import time
-from datetime import datetime
-from zoneinfo import ZoneInfo
 
 from django.conf import settings
-from django.core.cache import cache
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
@@ -33,13 +27,9 @@ from .reflection_ai import _error, _openai_client, _transcription_language_optio
 
 logger = logging.getLogger(__name__)
 
-UK = ZoneInfo("Europe/London")
 
 #: About 10 seconds of 16 kHz mono AAC (the app records at 32 kbps).
 MAX_AUDIO_BYTES = 400 * 1024
-
-#: A ten-question quiz takes about 25-35 answers (answer, confirm, a retry).
-DAILY_LIMIT = 200
 
 ALLOWED_CONTENT_TYPES = {
     "audio/mp4",
@@ -88,23 +78,6 @@ def transcription_prompt(words):
     return prompt
 
 
-def daily_key(who, now=None):
-    day = datetime.fromtimestamp(now or time.time(), UK).strftime("%Y%m%d")
-    return f"voice-answer:{who}:{day}"
-
-
-def over_daily_limit(who, now=None):
-    """Count one recording for today (UK); True once ``DAILY_LIMIT`` is passed."""
-    key = daily_key(who, now)
-    try:
-        cache.add(key, 0, timeout=26 * 3600)
-        count = cache.incr(key)
-    except Exception:  # noqa: BLE001 - the cache must never stop a quiz
-        logger.warning("Voice answer limit cache unavailable; allowing request", exc_info=True)
-        return False
-    return count > DAILY_LIMIT
-
-
 def _who(request):
     account = getattr(request, "login_account", None)
     account_id = getattr(account, "id", None)
@@ -131,12 +104,6 @@ def transcribe_voice_answer(request):
     if content_type not in ALLOWED_CONTENT_TYPES:
         return _error("This audio format is not supported.", 415, "unsupported_audio")
 
-    if over_daily_limit(who):
-        return _error(
-            "You've used voice answers a lot today. Please answer on the screen.",
-            429,
-            "voice_limit_reached",
-        )
 
     client = _openai_client()
     if client is None:

@@ -455,9 +455,11 @@ def _serialize_event(record, *, review_types_by_template=None, templates_by_id=N
     if template_id and templates_by_id is None:
         template = reviews.get_review_template_row(template_id, include_deleted=True)
     from coach_api.booking_reservations import review_occupies_slot
+    from coach_api.outlook_review_links import guest_booking
+    organizer_fields = {'organizerManaged': True} if guest_booking(record) else {}
     display_date = record.scheduled_date or record.target_date
     if compact:
-        return {'id': record.event_key, 'eventKey': record.event_key,
+        return {**organizer_fields, 'id': record.event_key, 'eventKey': record.event_key,
                 'title': (template or {}).get('name') or EVENT_TITLES.get(event_type, 'Coaching Session'),
                 'source': event_type, 'type': EVENT_JSON_TYPES.get(event_type, 'coaching'),
                 'status': record.status, 'bookingReserved': review_occupies_slot(record),
@@ -490,6 +492,7 @@ def _serialize_event(record, *, review_types_by_template=None, templates_by_id=N
                          source_review_id__isnull=False,
                      ).exists())
     return {
+        **organizer_fields,
         "id": record.event_key,
         "eventKey": record.event_key,
         "title": (template or {}).get('name') or EVENT_TITLES.get(event_type, "Coaching Session"),
@@ -2577,6 +2580,9 @@ def learner_calendar_reschedule(request, kind, pk):
         record = _learner_booking_record(kind, pk, event_key)
         if record is None:
             return _error("Booking not found.", 404)
+        from coach_api.outlook_review_links import guest_booking, ORGANIZER_NOTICE
+        if guest_booking(record):
+            return _error(ORGANIZER_NOTICE, 409)
         pending_direct_booking = (record.event_type in DIRECT_COACH_BOOKING_TYPES
                                   and record.status == CoachCalendarEvent.STATUS_NOT_SCHEDULED)
         if record.status != CoachCalendarEvent.STATUS_SCHEDULED and not pending_direct_booking:

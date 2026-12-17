@@ -80,7 +80,7 @@ export function presentReview(session: LearnerCalendarEvent, attendance: Meeting
   const joinUrl = booked ? meetingJoinUrl({ ...session, meetingLink: attendance ? attendance.meetingLink : session.meetingLink }) : null;
   const base = { session, attendance, status, date, booked, sourceScheduled, isToday, joinUrl,
     // A coach-booked PSP can be joined here; learner booking remains limited to PR.
-    canReschedule: booked && (!imported || Boolean(importedProgressReview)) && status === 'scheduled' && !attendance?.attendanceConfirmed
+    canReschedule: !session.organizerManaged && booked && (!imported || Boolean(importedProgressReview)) && status === 'scheduled' && !attendance?.attendanceConfirmed
       && ![storedStatus, submittedStatus, session.bookingStatus, importedStatus].includes('in-progress') };
   const result = (label: string, description: string, action: ReviewPresentation['action'], past = false, needsAttention = false): ReviewPresentation =>
     ({ ...base, label, description, action, past, needsAttention });
@@ -106,12 +106,14 @@ export function presentReview(session: LearnerCalendarEvent, attendance: Meeting
   if (canBookImported) return result(sourceScheduled ? 'Scheduled' : 'Not scheduled', sourceScheduled
     ? 'Your review is scheduled in Aptem. Book here only if you need an LMS meeting.'
     : 'Choose a date and time with your coach. The target date is not a confirmed appointment.', 'schedule', false, Boolean(date && date < today));
-  if (session.importedReview && !booked) return result(importedStatusLabels[status] || 'Review record', 'You can read this saved review and its attachments.', 'view', !importedPending);
+  const migratedSigning = session.migratedForm && status === 'awaiting-signature';
+  if (session.importedReview && !booked && !migratedSigning) return result(importedStatusLabels[status] || 'Review record', 'You can read this saved review and its attachments.', 'view', !importedPending);
   if (['awaiting-signature', 'completed'].includes(status)) {
     // Match the existing detail form's signature eligibility. A calendar status
     // alone cannot establish whose signature is required by a Curriculum form.
-    const instanceBacked = Boolean(session.reviewTemplateId || session.reviewInstanceId);
-    const submitted = ['awaiting-signature', 'completed'].includes(definition?.instance?.status || '');
+    const instanceBacked = Boolean(session.migratedForm || session.reviewTemplateId || session.reviewInstanceId);
+    const submitted = session.migratedForm ? submittedStatus === 'awaiting-signature' && status === submittedStatus
+      : ['awaiting-signature', 'completed'].includes(submittedStatus || '');
     const learnerNeedsToSign = instanceBacked
       ? submitted && definition?.signatures.participant?.required && !definition.signatures.participant.signed
       : !session.learnerSigned;
@@ -120,6 +122,9 @@ export function presentReview(session: LearnerCalendarEvent, attendance: Meeting
       const pending = Object.values(definition.signatures).some(item => item.required && !item.signed);
       if (pending) return result('Waiting for other signatures', definition.signatures.participant?.signed
         ? 'Your signature is saved. No further signature is needed from you.' : 'Other participants still need to sign. No signature is needed from you.', 'view', true);
+      if (migratedSigning && definition.progressReviewCompletion?.enabled) {
+        return result('Awaiting completion', 'All required signatures are saved.', 'view', true);
+      }
     }
     if (status === 'awaiting-signature' && !definition) return result('Check review signatures', 'Open the review to see which signatures are still needed.', 'view', true, true);
     return result(status === 'completed' ? 'Completed' : 'Review available', 'You can read your review and the agreed next steps.', 'view', true);
@@ -179,7 +184,9 @@ export function reviewOverview(sessions: readonly LearnerCalendarEvent[], attend
     .map(item => ({ ...item.session, status: item.status, scheduledDate: item.booked || item.sourceScheduled ? item.date : null,
       scheduledTime: item.attendance?.startTime ?? item.session.scheduledTime })), today);
   const attention = all.filter(item => item.needsAttention);
-  const nextActionableReview = all.find(item => item.session.id === featured?.id) || attention[0] || null;
+  const featuredReview = all.find(item => item.session.id === featured?.id);
+  const signatureDue = viewerRole === 'participant' ? attention.find(item => item.session.migratedForm && item.action === 'sign') : undefined;
+  const nextActionableReview = featuredReview?.isToday ? featuredReview : signatureDue || featuredReview || attention[0] || null;
   // Keep Native's historical-card fallback. Imported history remains selectable
   // in the timeline/list, but it is not a next action when nothing is pending.
   const current = nextActionableReview

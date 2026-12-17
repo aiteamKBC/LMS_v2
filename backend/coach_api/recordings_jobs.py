@@ -27,6 +27,7 @@ _threads = []
 _stop = threading.Event()
 _wake = threading.Event()
 ACCOUNT_FAILURES = ('calendar_not_found', 'calendar_mailbox_unavailable', 'calendar_access_denied')
+METADATA_JOB_CAPS = {'calendar': 1, 'evidence': 2, 'attendance': 1, 'review-link': 1, 'review-session': 1}
 
 
 def job_key(kind, context):
@@ -248,7 +249,7 @@ def queue_attendance(record):
 
 def claim_job(kinds, *, owner=None, prefer_overdue=False, not_before=None):
     # Old archive rows are retained for history but can never be claimed again.
-    kinds = tuple(kind for kind in kinds if kind in ('calendar', 'evidence', 'attendance'))
+    kinds = tuple(kind for kind in kinds if kind in METADATA_JOB_CAPS)
     if not kinds:
         return None
     now = timezone.now()
@@ -271,10 +272,9 @@ def claim_job(kinds, *, owner=None, prefer_overdue=False, not_before=None):
                 cursor.execute('SELECT pg_advisory_xact_lock(%s,%s)', [1346525001, 1])
         active = CoachingRecordingJob.objects.filter(state='running', lease_until__gt=now)
         counts = dict(active.values('kind').annotate(total=Count('key')).values_list('kind', 'total'))
-        metadata = sum(counts.get(kind, 0) for kind in ('calendar', 'evidence', 'attendance'))
+        metadata = sum(counts.get(kind, 0) for kind in METADATA_JOB_CAPS)
         # A slow mailbox must never occupy the two recording-discovery slots.
-        caps = {'calendar': 1, 'evidence': 2, 'attendance': 1}
-        allowed = [kind for kind in kinds if metadata < 3 and counts.get(kind, 0) < caps[kind]]
+        allowed = [kind for kind in kinds if metadata < 3 and counts.get(kind, 0) < METADATA_JOB_CAPS[kind]]
         if not allowed:
             return None
         rows = CoachingRecordingJob.objects.select_for_update(skip_locked=True).filter(due, scope, kind__in=allowed)
@@ -356,6 +356,15 @@ def execute_job(row):
     context = row.context
     if context['owner'] != row.owner_email:
         raise ValueError('Invalid job owner.')
+    if row.kind == 'review-session':
+        from .automatic_review_sessions import refresh_review_session
+        refresh_review_session(row)
+        return
+    if row.kind == 'review-link':
+        from .outlook_review_links import refresh_booking
+        seconds = refresh_booking(context)
+        complete(row, {}, seconds=seconds)
+        return
     if row.kind == 'calendar':
         start, end = _instant(context['start']), _instant(context['end'])
         events = load_coach_calendar(row.owner_email, start, end)
@@ -424,7 +433,7 @@ def execute_job(row):
     raise ValueError('Unknown recording job kind.')
 
 
-def run_one(kinds=('calendar', 'evidence', 'attendance'), *, owner=None, prefer_overdue=False, not_before=None):
+def run_one(kinds=('calendar', 'evidence', 'attendance', 'review-link'), *, owner=None, prefer_overdue=False, not_before=None):
     options = {'owner': owner}
     if prefer_overdue:
         options['prefer_overdue'] = True
@@ -442,7 +451,8 @@ def run_one(kinds=('calendar', 'evidence', 'attendance'), *, owner=None, prefer_
                    else {'code': 'access_revoked', 'retryable': False} if isinstance(error, PermissionError)
                    else calendar_failure(error))
         code = failure['code'] if row.kind in ('calendar', 'evidence') else 'access_revoked' if isinstance(error, PermissionError) else f'{row.kind}_unavailable'
-        delay = retry_delay(row.attempts + 1, identity=row.key, minimum=30, failure=error) if failure['retryable'] else 86400
+        minimum = 300 if row.kind == 'review-session' else 30
+        delay = retry_delay(row.attempts + 1, identity=row.key, minimum=minimum, failure=error) if failure['retryable'] else 86400
         if row.kind in ('evidence', 'attendance') and failure['code'] in ('evidence_access_denied', 'calendar_access_denied'):
             # A rejected read remains an honest access error. Probe recovery on
             # the bounded metadata queue instead of stranding a recovered grant
@@ -497,7 +507,7 @@ def start_workers():
     with _lock:
         if any(thread.is_alive() for thread in _threads):
             return True
-        for index, kinds in enumerate([('calendar',), ('evidence',), ('evidence',), ('attendance',)]):
+        for index, kinds in enumerate([('calendar', 'review-link'), ('evidence',), ('evidence',), ('attendance', 'review-session')]):
             thread = threading.Thread(target=_loop, args=(kinds,), daemon=True, name=f'coach-recordings-{index}')
             thread.start()
             _threads.append(thread)

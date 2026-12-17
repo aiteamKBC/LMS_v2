@@ -3,6 +3,10 @@ import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { openReviewInstanceForEvent } from '@/api/reviewInstances';
 import { reviewCategory } from '@/lib/reviewCategory';
+import { coachFetch } from '@/lib/coachFetch';
+import { invalidateLearnerCalendarCache } from '@/api/learnerCalendar';
+import { clearCoachSessionCache } from '@/features/coach/shared/coachSessionCache';
+import type { OutlookMeeting } from '../timetable/outlookCalendar';
 import ProgrammeReviewTimeline from '@/pages/learner/reviews/ProgrammeReviewTimeline';
 import type { TimelineStatus } from '@/pages/learner/reviews/reviewTimelineStatus';
 import { eventIdentity, fetchCoachCalendarEvents, type CoachReviewGenerationIssue } from './calendarEvents';
@@ -53,7 +57,7 @@ function completedDateLabel(value?: string | null) {
     }).format(instant);
 }
 
-export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCategory, initialEventId, viewingAsCoach, onEventUpdated, onClose }: {
+export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCategory, initialEventId, viewingAsCoach, onEventUpdated, onClose, outlookMeeting, onLinked, onChangeLearner }: {
   learnerId: string;
   learnerName: string;
   initialCategory: CoachTimelineCategory;
@@ -61,6 +65,9 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
   viewingAsCoach: boolean;
   onEventUpdated: (event: CoachCalendarEvent, notice?: string) => void;
   onClose: () => void;
+  outlookMeeting?: OutlookMeeting;
+  onChangeLearner?: () => void;
+  onLinked?: () => void;
 }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -80,6 +87,8 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
   const [bookingNotice, setBookingNotice] = useState<string | null>(null);
   const [revealSelection, setRevealSelection] = useState(0);
   const [openingForm, setOpeningForm] = useState(false);
+  const [linking, setLinking] = useState(false);
+  const linkPending = useRef(false);
   const [navigationError, setNavigationError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -115,9 +124,12 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
     return () => controller.abort();
   }, [learnerId, reload]);
 
-  const timelines = useMemo(() => coachLearnerTimeline(events, learnerId), [events, learnerId]);
+  const timelines = useMemo(() => {
+    const visible = outlookMeeting ? events.filter(event => reviewCategory(event) !== 'review' || isImportedPersonalSupportPlan(event)) : events;
+    return coachLearnerTimeline(visible, learnerId);
+  }, [events, learnerId, outlookMeeting]);
   const items = timelines[category];
-  const selected = items.find(item => item.id === selectedId) || items[0];
+  const selected = items.find(item => item.id === selectedId) || (outlookMeeting ? undefined : items[0]);
   const selectedRawEvent = selected ? events.find(event => String(event.learnerId || '') === learnerId
     && eventIdentity(event) === selected.id) : null;
   // The calendar projection strips the form id from this legacy booking.
@@ -130,7 +142,34 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
     && !selectedEvent.meetingLink && !selectedEvent.graphWebLink);
   const showBooking = Boolean(bookingAction && selectedEvent
     && (selectedEvent.eventKey || selectedEvent.reviewSource === 'aptem' || selectedEvent.aptemReviewId));
-  const canOpenBooking = showBooking && !viewingAsCoach;
+  const canOpenBooking = showBooking && !viewingAsCoach && !outlookMeeting;
+  const canLink = Boolean(outlookMeeting?.reference && (category !== 'review' || (selectedEvent && isImportedPersonalSupportPlan(selectedEvent)))
+    && selectedEvent?.eventKey && (selectedEvent.status === 'not-scheduled' || supportPlanWithoutTeams)
+    && !selectedEvent.bookingReserved);
+  async function linkMeeting() {
+    if (!canLink || !outlookMeeting?.reference || !selectedEvent || linkPending.current) return;
+    linkPending.current = true;
+    setLinking(true);
+    setNavigationError(null);
+    try {
+      const response = await coachFetch('/coach_api/coach/timetable/outlook/link', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reference: outlookMeeting.reference, learnerId: Number(learnerId), reviewKey: selectedEvent.eventKey }),
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.detail || 'Unable to link the meeting. Refresh the calendar and try again.');
+      }
+      clearCoachSessionCache();
+      invalidateLearnerCalendarCache();
+      onLinked?.();
+    } catch (cause) {
+      setNavigationError(cause instanceof Error ? cause.message : 'Unable to link the Outlook meeting.');
+    } finally {
+      linkPending.current = false;
+      setLinking(false);
+    }
+  }
   const importedFormId = selectedEvent && (selectedEvent.reviewSource === 'aptem' || selectedEvent.aptemReviewId)
     ? selectedEvent.formEventKey || eventIdentity(selectedEvent) : null;
   const directFormId = selectedEvent?.reviewInstanceId || importedFormId;
@@ -214,28 +253,37 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
     : reviewCategory(bookingEvent) === 'progress-review' ? 'Progress Review'
       : bookingEvent.importedReviewType || 'Review');
   return <>{createPortal(<dialog ref={dialogRef} className={styles.dialog} aria-labelledby={titleId}
-    onCancel={event => { event.preventDefault(); onClose(); }}>
+    onClick={event => {
+      if (!outlookMeeting || linkPending.current || event.target !== event.currentTarget) return;
+      const rect = event.currentTarget.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) onClose();
+    }}
+    onCancel={event => { event.preventDefault(); if (!linkPending.current) onClose(); }}>
     <div className={styles.content}>
       <header className={styles.header}>
         <div><h2 id={titleId}>Review timeline for {learnerName}</h2><p>Planned order across the programme. A marker shows the booked date when there is one.</p></div>
-        <button type="button" className={styles.close} onClick={onClose} aria-label="Close review timeline">×</button>
+        <button type="button" className={styles.close} disabled={linking} onClick={onClose} aria-label="Close review timeline">×</button>
       </header>
       <div ref={bodyRef} className={styles.body}>
+        {outlookMeeting && <div className={styles.contextNote}>Link “{outlookMeeting.title}” on {dateLabel(outlookMeeting.day)} at {outlookMeeting.clock} UK time to a planned review for {learnerName}.
+          {onChangeLearner && <button type="button" className="ml-2 font-semibold underline" disabled={linking} onClick={onChangeLearner}>Change learner</button>}
+        </div>}
         <div className={styles.toolbar}>
           <div className={styles.categories} role="group" aria-label="Review type">
-            {categories.map(item =>
-              <button key={item.id} type="button" aria-pressed={category === item.id} onClick={() => { setCategory(item.id); setSelectedId(''); setBookingNotice(null); setNavigationError(null); setRevealSelection(value => value + 1); }}>
+            {categories.filter(item => !outlookMeeting || item.id !== 'review' || timelines.review.length > 0).map(item =>
+              <button key={item.id} type="button" disabled={linking} aria-pressed={category === item.id} onClick={() => { setCategory(item.id); setSelectedId(''); setBookingNotice(null); setNavigationError(null); setRevealSelection(value => value + 1); }}>
                 {item.label} <span>{loading ? '…' : timelines[item.id].length}</span>
               </button>)}
           </div>
-          <button type="button" className={styles.refresh} onClick={() => setReload(value => value + 1)} disabled={loading}>Refresh</button>
+          <button type="button" className={styles.refresh} onClick={() => setReload(value => value + 1)} disabled={loading || linking}>Refresh</button>
         </div>
         {loading ? <p role="status" className={styles.message}>Loading current reviews…</p>
           : error ? <p role="alert" className={styles.error}>Could not load the latest reviews: {error}</p>
             : items.length ? <>
               {issues.length > 0 && <p role="status" className={styles.message}>Some planned reviews could not be loaded for this learner. Available meetings are shown.</p>}
               <ProgrammeReviewTimeline label={currentCategory.timelineLabel} items={items} activeId={selected?.id || null}
-                showStatus onSelect={id => { setSelectedId(id); setBookingNotice(null); setNavigationError(null); setRevealSelection(value => value + 1); }} scrollToActive eyebrow="LEARNER PROGRAMME JOURNEY" />
+                showStatus onSelect={id => { if (linkPending.current) return; setSelectedId(id); setBookingNotice(null); setNavigationError(null); setRevealSelection(value => value + 1); }} scrollToActive eyebrow="LEARNER PROGRAMME JOURNEY" />
+              {outlookMeeting && !selected && <p className={styles.nextStep}>Select the planned review you want to link.</p>}
               {selected && <section ref={detailsRef} className={styles.details} aria-label="Selected review details" aria-live="polite">
                 <div className={styles.detailsHeading}>
                   <strong>{selected.title}{selected.sequence != null ? ` · ${currentCategory.id === 'mcr' ? 'MCM' : 'Review'} ${selected.sequence}` : ''}</strong>
@@ -252,15 +300,21 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
                 </div>
                 {bookedInAnotherMonth && <p className={styles.contextNote}>Booked in {bookedMonth}; this review still belongs to the {plannedMonth} plan.</p>}
                 {selectedEvent && <p className={styles.extraDetail}>Meeting coach: {meetingCoach}</p>}
+                {selectedEvent?.organizerManaged && <p className={styles.contextNote}>The Outlook organizer manages changes to this booking.</p>}
                 {supportPlanWithoutTeams && <p role="status" className={styles.contextNote}>Imported from Aptem. No confirmed Teams meeting link is available for this Personal Support Plan.</p>}
                 {(selectedEvent?.syncWarning || selectedEvent?.syncState === 'failed' || selectedEvent?.syncState === 'reconciliation')
                   && <p role="status" className={styles.syncWarning}>Meeting sync needs attention{selectedEvent.syncWarning ? `: ${selectedEvent.syncWarning}` : '.'}</p>}
                 {canOpenBooking && bookingAction === 'Schedule' && <p className={styles.nextStep}>Next step: choose a date and time for this review.</p>}
-                {showBooking && viewingAsCoach && <p id={bookingReadOnlyId} role="note" className={styles.bookingReadOnly}>
+                {showBooking && viewingAsCoach && !outlookMeeting && <p id={bookingReadOnlyId} role="note" className={styles.bookingReadOnly}>
                   Admin View as is read-only. The assigned coach can book this review from their own account.
                 </p>}
                 {navigationError && <p role="alert" className={styles.navigationError}>{navigationError}</p>}
-                {selectedEvent && <div className={styles.actions}>
+                {selectedEvent && outlookMeeting && <div className={styles.actions}>
+                  <button type="button" className={styles.book} disabled={!canLink || linking} onClick={linkMeeting}>
+                    {linking ? 'Linking meeting…' : 'Link meeting to this review'}
+                  </button>
+                </div>}
+                {selectedEvent && !outlookMeeting && <div className={styles.actions}>
                   <button type="button" className={styles.detailsButton} onClick={openDetails}>View details</button>
                   {canOpenForm && <button type="button" className={styles.formButton} onClick={() => { void openForm(); }} disabled={openingForm}>
                     {openingForm ? 'Opening form…' : 'View form'}

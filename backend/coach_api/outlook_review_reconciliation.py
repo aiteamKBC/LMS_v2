@@ -170,6 +170,7 @@ def _release_removed_review(snapshot):
         current.graph_immutable_event_id = ""
         current.graph_organizer_email = ""
         current.graph_web_link = ""
+        from .outlook_review_links import clear_link_marker
         current.meeting_link = ""
         current.meeting_provider = ""
         current.save(update_fields=[
@@ -177,7 +178,7 @@ def _release_removed_review(snapshot):
             "pending_previous_time", "pending_previous_duration_minutes", "sync_state",
             "last_graph_sync_error", "graph_event_id", "graph_immutable_event_id",
             "graph_organizer_email", "graph_web_link", "meeting_link",
-            "meeting_provider", "updated_at",
+            "meeting_provider", *clear_link_marker(current), "updated_at",
         ])
     return True
 
@@ -254,6 +255,10 @@ def reconcile_owner_day(owner_email, day, *, allowed_learner_ids):
     released_keys = []
     now = timezone.now().astimezone(utc_timezone.utc)
     for snapshot in candidates:
+        if str(getattr(snapshot, 'idempotency_key', '') or '').startswith('outlook-review:'):
+            # These are verified against the coach's calendar copy by the link worker,
+            # including meetings organized by a Bookings mailbox.
+            continue
         if not _in_scope_review(snapshot):
             continue
         start = datetime.combine(snapshot.scheduled_date, snapshot.scheduled_time,

@@ -9,6 +9,18 @@
 .search input { min-width: 0; width: 100%; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; padding: 13px 0; font-size: 13px; outline: none; }
 .search:focus-within { outline: 3px solid #decdf1; border-color: #895ab6; }
 .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.viewToggle { display: inline-flex; gap: 4px; padding: 4px; border: 1px solid #ded4ea; border-radius: 12px; background: #faf8fd; }
+.viewToggle button { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border: 0; border-radius: 8px; background: transparent; color: #6b3f8f; font-size: 12px; font-weight: 650; cursor: pointer; }
+.viewToggle button[aria-pressed='true'] { background: #6836a2; color: #fff; }
+.viewToggle button:focus-visible { outline: 3px solid #b28dd5; outline-offset: 2px; }
+.curriculum .grid[data-view='list'] { grid-template-columns: minmax(0, 1fr); }
+.curriculum .grid[data-view='list'] .card { position: relative; display: grid; grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) minmax(210px, 1.3fr) auto; align-items: center; gap: 12px 20px; }
+.cardLink { position: absolute; inset: 0; border-radius: inherit; }
+.cardLink:focus-visible { outline: 3px solid #8b5db1; outline-offset: 2px; }
+.curriculum .grid[data-view='list'] .bookingActions { position: relative; z-index: 1; margin: 0; justify-self: end; }
+.curriculum .grid[data-view='list'] .pageAddress, .curriculum .grid[data-view='list'] .sessions { margin: 0; }
+.curriculum .grid[data-view='list'] .openPage { margin: 0; }
+.curriculum .grid[data-view='list'] .cardActions { grid-column: 2 / 4; margin: 0; padding: 0; border: 0; }
 .card { display: flex; flex-direction: column; min-width: 0; padding: 24px; border: 1px solid #e6ddef; border-radius: var(--lms-radius, 16px); background: linear-gradient(160deg, #fff, #fcfaff); box-shadow: 0 3px 12px #38205c04; }
 .cardHeading { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .avatar { width: 48px; height: 48px; display: grid; place-items: center; flex-shrink: 0; border-radius: var(--lms-radius, 16px); background: #ece1fa; color: #673399; font-size: 17px; font-weight: 750; }
@@ -30,10 +42,18 @@
 .primary { background: #662bad; color: white !important; border-color: #662bad; box-shadow: 0 3px 9px #662bad15; }
 .primary:hover:not(:disabled) { background: #512087; border-color: #512087; }
 .openPage { margin-top: auto; min-height: 44px; justify-content: space-between; padding: 11px 15px; }
+.bookingActions { display: flex; align-items: stretch; gap: 8px; margin-top: auto; }
+.bookingActions .openPage { flex: 1; min-width: 0; margin: 0; justify-content: center; }
+.menuTrigger { flex-shrink: 0; min-width: 44px; }
+.actionMenu button { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 8px 10px; border-radius: 10px; color: #5d2e88; font-size: 12px; text-align: left; cursor: pointer; }
+.actionMenu button:last-child { color: #b94850; }
+.actionMenu button:hover:not(:disabled) { background: #f6effb; }
+.actionMenu button:disabled { opacity: .5; cursor: not-allowed; }
+.actionMenu button:focus-visible { outline: 3px solid #8b5db1; outline-offset: 1px; }
 .cardActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid #eee8f5; }
 .cardActions .button { flex: 1 0 auto; box-shadow: none; }
-.button.remove { color: #b94850; border-color: transparent; background: transparent; }
-.button.remove:hover:not(:disabled) { background: #fff0f0; border-color: #edc9cc; }
+.button.remove { color: #b94850; border-color: #edc9cc; background: #fff0f0; }
+.button.remove:hover:not(:disabled) { background: #ffe5e5; border-color: #dfaeb2; }
 .editor { display: grid; gap: 20px; border: 1px solid #d7c3ec; border-radius: var(--lms-radius, 16px); background: #fff; padding: 28px; box-shadow: 0 5px 20px #662bad08; }
 .editor label { color: #53376a; }
 .editor input { border-color: #e2d7ee; background: #fcfaff; font-weight: 400; }
@@ -41,5 +61,24 @@
 .empty { padding: 36px 16px; color: #8b7a98; text-align: center; border: 1px dashed #ded4e9; border-radius: var(--lms-radius, 16px); background: #fcfaff; }
 .button:focus-visible { outline: 3px solid #b28dd5; outline-offset: 3px; }
 .srOnly { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+.heroActions { position: relative; z-index: 1; grid-column: 2; grid-row: 1 / 3; }
+.curriculumSummary { position: relative; z-index: 1; grid-column: 1; margin-top: 4px; }
+.curriculumSummary > div { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border: 1px solid #dfd2ed; border-radius: 999px; background: #ffffffc9; color: #70409f; }
+.curriculumSummary span { color: #62556f; font-size: 12px; font-weight: 600; }
+.curriculumSummary strong { color: #4e2676; font-size: 16px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.directory.curriculum { margin-top: 20px; }
+.curriculum .panel, .curriculum .editor { border-color: #e8e2ed; background: #ffffffed; box-shadow: 0 5px 22px -17px #7042b657; }
+.curriculum .card { border-color: #ddcfec; background: linear-gradient(155deg, #fff 40%, #f8f4ffed); box-shadow: 0 5px 22px -17px #7042b657; }
+.curriculum .card:nth-child(4n + 2) { border-color: #cfe5e9; background: linear-gradient(155deg, #fff 35%, #eaf8fa); }
+.curriculum .card:nth-child(4n + 2) .avatar { background: #ddf2f5; color: #216879; }
+.curriculum .card:nth-child(4n + 3) { border-color: #ead9bc; background: linear-gradient(155deg, #fff 35%, #fff7e8); }
+.curriculum .card:nth-child(4n + 3) .avatar { background: #fbecd0; color: #856022; }
+.curriculum .card:nth-child(4n + 4) { border-color: #cde7db; background: linear-gradient(155deg, #fff 35%, #edf9f2); }
+.curriculum .card:nth-child(4n + 4) .avatar { background: #ddf2e7; color: #267455; }
+.curriculum .primary { background: #6836a2; border-color: #6836a2; }
+.curriculum .primary:hover:not(:disabled) { background: #542781; border-color: #542781; }
+@media (max-width: 760px) { .heroActions { grid-column: 1; grid-row: auto; justify-self: start; } }
+@container delivery (max-width: 620px) { .heroActions { grid-column: 1; grid-row: auto; justify-self: start; } }
 @media (max-width: 1200px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) { .grid { grid-template-columns: minmax(0, 1fr); } .panel, .editor { padding: 18px; } .card { padding: 20px; } .search { width: 100%; } .sectionTitle { align-items: flex-start; } }
+@media (max-width: 900px) { .curriculum .grid[data-view='list'] .card { grid-template-columns: minmax(0, 1fr) auto; } .curriculum .grid[data-view='list'] .cardHeading, .curriculum .grid[data-view='list'] .pageAddress, .curriculum .grid[data-view='list'] .sessions { grid-column: 1; } .curriculum .grid[data-view='list'] .bookingActions { grid-column: 2; grid-row: 1; } .curriculum .grid[data-view='list'] .cardActions { grid-column: auto; } }

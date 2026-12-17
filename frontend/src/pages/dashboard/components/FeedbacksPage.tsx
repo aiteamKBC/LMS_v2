@@ -13,6 +13,7 @@ import { useAuth } from "@/hooks/useAuth";
 import QualityModal from "@/pages/coaching-recordings/QualityModal";
 import FeedbackTicketPanel from "./FeedbackTicketPanel";
 import FeedbackAssignmentCell from "./FeedbackAssignmentCell";
+import LectureReviews from "./LectureReviews";
 import FeedbackStatusCell from "./FeedbackStatusCell";
 import styles from "./FeedbacksPage.module.css";
 
@@ -57,9 +58,11 @@ function FeedbackList({ accountId }: { accountId: number | null }) {
   const assigned = privateFilters.assigned || "all";
   const showFilters = searchParams.get("filters") === "1";
   const sortNewest = searchParams.get("sort") !== "oldest";
-  const selectedId = accountId === null ? null : positiveId(searchParams.get("response"));
-  const [listMounted, setListMounted] = useState(!selectedId);
-  useEffect(() => { if (!selectedId) setListMounted(true); }, [selectedId]);
+  const reviewing = accountId !== null && searchParams.get("lecturers") === "review";
+  const selectedId = accountId === null || reviewing ? null : positiveId(searchParams.get("response"));
+  const showingList = !reviewing && selectedId === null;
+  const [listMounted, setListMounted] = useState(showingList);
+  useEffect(() => { if (showingList) setListMounted(true); }, [showingList]);
   const [retry, setRetry] = useState(0);
   const [ticketRetry, setTicketRetry] = useState(0);
   const [catalog, setCatalog] = useState<{ accountId: number; forms: NonNullable<FeedbackTicketReport["forms"]>; groups: FeedbackTicketReport["groups"] } | null>(null);
@@ -205,6 +208,7 @@ function FeedbackList({ accountId }: { accountId: number | null }) {
     <QualityPageHeader title="Feedbacks" description="Review submitted feedback and manage its linked Quality tickets." />
     <section aria-label="Feedback filters" className={styles.controls}>
       <div className={styles.filterToolbar}>
+        {accountId !== null && <RecordingButton className={styles.button} type="button" onClick={() => open({ lecturers: "review" })}>Review lecturers</RecordingButton>}
         <div className={styles.filterHeading}><span aria-hidden="true"><SlidersHorizontal size={23} /></span><div><h2>Explore feedback</h2><p>Find responses and follow up on Quality tickets.</p></div></div>
         <RecordingButton className={styles.button} type="button" onClick={() => { setRetry(value => value + 1); setTicketRetry(value => value + 1); }}><RefreshCw size={16} aria-hidden="true" />Refresh feedback</RecordingButton>
       </div>
@@ -269,6 +273,7 @@ function FeedbackList({ accountId }: { accountId: number | null }) {
       </section>
     </>}
     </>}
+    {reviewing && <LectureReviews key={accountId} onClose={() => close("lecturers")} />}
     {(dirty || busy) && <FeedbackLeaveGuard busy={busy} message="Discard unsaved ticket changes and close this response?" />}
     {selectedId != null && <QualityModal title="Feedback response" onClose={closeDetail}>
       <div className="space-y-6">
