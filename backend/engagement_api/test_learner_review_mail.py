@@ -54,6 +54,20 @@ class ReviewMailTests(unittest.TestCase):
         return FeedbackReviewDelivery.objects.create(form=form, learner_id=str(self.lid), learner_name='Synthetic',
             review_type=family, source_review_id=identifier, aptem_review_id=str(identifier), completed_at=self.now)
 
+    def test_discovery_advances_past_full_page_of_blocked_reviews_then_wraps(self):
+        first = next(self.ids)
+        last = [next(self.ids) for _ in range(20)][-1]
+        self.sql("""INSERT INTO "Learner".reviews (id,learner_id,aptem_review_id,review_type,
+            review_name,completed_date,status) SELECT n,%s,n::text,'MCM','Synthetic',%s,'Completed'
+            FROM generate_series(%s,%s) AS n""", self.lid, self.now, first, last)
+        with patch('engagement_api.review_feedback.sync_review_feedback') as sync:
+            before = worker._discover(self.now, None)
+            self.assertEqual(before, first + 1)
+            self.assertEqual(sync.call_count, 20)
+            self.assertIsNone(worker._discover(self.now, before))
+            sync.assert_called_with(self.lid, source_review_id=first, include_employer=False)
+            self.assertEqual(worker._discover(self.now, None), before)
+
     def test_grouped_and_idempotent_after_success(self):
         a, b = self.delivery(), self.delivery(True)
         self.assertEqual(worker._send(self.lid, ORIGIN, {}), 'sent')

@@ -7,6 +7,7 @@ import re
 from django.db import connection, transaction
 from django.utils import timezone
 
+from curriculum_api.lecture_notifications import fingerprint
 from curriculum_api.lecture_subscriptions import _sync, callback_url
 from . import automatic_review_sessions as reviews
 from .migrated_session_scope import booking_fingerprint, booking_window
@@ -71,6 +72,26 @@ def drain(now):
             log.warning('Review notification retained for retry (%s)', type(exc).__name__)
 
 
+def _rebind(cursor, meeting, value):
+    # A time change can retain the exact Teams meeting. Only the same
+    # calendar row can replace its old binding, after target verification.
+    match = BINDING.fullmatch(value)
+    if not match:
+        raise ValueError('Invalid review subscription binding.')
+    key = fingerprint(meeting)
+    cursor.execute("""SELECT DISTINCT series_id FROM "Feedback".lecture_subscriptions
+        WHERE meeting_key=%s""", [key])
+    owners = [row[0] for row in cursor.fetchall()]
+    for owner in owners:
+        previous = BINDING.fullmatch(owner)
+        if not previous or previous[1] != match[1]:
+            raise ValueError('Meeting no longer has a unique owner.')
+    for owner in owners:
+        if owner != value:
+            cursor.execute("""UPDATE "Feedback".lecture_subscriptions SET series_id=%s
+                WHERE meeting_key=%s AND series_id=%s""", [value, key, owner])
+
+
 def _subscribe(cursor, record, url, now):
     from .actual_session_resolution import review_meeting_target
     from .views import microsoft_graph_request, get_graph_settings
@@ -87,6 +108,7 @@ def _subscribe(cursor, record, url, now):
     current = reviews.eligible_bookings().filter(pk=record.pk).first()
     if not current or binding(current) != binding(record):
         return 'replaced'
+    _rebind(cursor, target.online_meeting_id, binding(record))
     for kind in ('transcripts', 'recordings'):
         _sync(cursor, microsoft_graph_request, binding(record), target.online_meeting_id, kind, url, now)
     return 'watching'

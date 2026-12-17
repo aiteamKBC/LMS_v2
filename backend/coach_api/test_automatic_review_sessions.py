@@ -154,12 +154,14 @@ class AutomaticReviewSessionTests(unittest.TestCase):
             return 'verified', None
         with patch('coach_api.actual_session_resolution.review_meeting_target', side_effect=resolve), \
                 patch.object(views, 'get_graph_settings', return_value={'tenant_id':'tenant'}), \
+                patch.object(review_events, '_rebind') as rebind, \
                 patch.object(review_events, '_sync') as sync:
             self.assertEqual(review_events._subscribe(None, self.record, 'callback', NOW), 'watching')
             self.assertEqual([c.args[4] for c in sync.call_args_list], ['transcripts', 'recordings'])
             target.tenant_id = 'other'
             self.assertEqual(review_events._subscribe(None, self.record, 'callback', NOW), 'unverified')
             self.assertEqual(sync.call_count, 2)
+            rebind.assert_called_once_with(None, MEETING, review_events.binding(self.record))
 
     def test_wake_handles_replaced_booking_and_busy_claim_without_erasing_result(self):
         from . import review_events

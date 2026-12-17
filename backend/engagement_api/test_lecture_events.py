@@ -110,6 +110,23 @@ class EventTests(unittest.TestCase):
         self.assertEqual(self.sql('SELECT state FROM curriculum.session_result_jobs WHERE live_session_id=%s',
                                   [self.series]), ('queued',))
 
+    def test_reschedule_rebinds_only_same_review_and_meeting(self):
+        from coach_api import review_events
+        key = 'review:1:' + 'a'*64
+        new = 'review:1:' + 'b'*64
+        with connection.cursor() as cursor:
+            with self.assertRaises(ValueError):
+                review_events._rebind(cursor, self.series, key)
+            cursor.execute('UPDATE "Feedback".lecture_subscriptions SET series_id=%s WHERE subscription_id=%s',
+                           [key, self.sid])
+            review_events._rebind(cursor, 'another-meeting', new)
+            with self.assertRaises(ValueError):
+                review_events._rebind(cursor, self.series, 'review:11:' + 'b'*64)
+            lookup = 'SELECT series_id FROM "Feedback".lecture_subscriptions WHERE subscription_id=%s'
+            self.assertEqual(self.sql(lookup, [self.sid]), (key,))
+            review_events._rebind(cursor, self.series, new)
+            self.assertEqual(self.sql(lookup, [self.sid]), (new,))
+
     def test_review_hint_is_independent_authenticated_and_resumes_after_busy_claim(self):
         from coach_api import review_events
         key = 'review:1:' + 'a'*64

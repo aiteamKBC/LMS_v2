@@ -140,7 +140,7 @@ def _send(learner, origin, config):
     return state
 
 
-def _discover(start):
+def _discover(start, before):
     # Supplement the post-commit overlay signal when an Aptem completion arrives
     # while the learner is offline. Never consume another worker's outbox.
     from .review_feedback import sync_review_feedback
@@ -149,19 +149,22 @@ def _discover(start):
           FROM "Learner".reviews r JOIN "Learner".learners p ON p.id=r.learner_id
           LEFT JOIN "Feedback".feedback_review_deliveries d ON d.source_review_id=r.id
           WHERE d.id IS NULL AND p.enrolment_id IS NOT NULL
+          AND (%s::bigint IS NULL OR r.id<%s)
           AND lower(trim(r.review_type)) IN ('mcm','monthly coaching','monthly coaching meeting',
             'progress review','progress review (+ skills radar)')
           AND lower(trim(coalesce(r.review_name,'')))<>'gateway review'
           AND ((r.status='Completed' AND r.completed_date BETWEEN %s AND now()) OR EXISTS (
             SELECT FROM "Coach".coach_imported_review_instance o WHERE o.source_review_id=r.id
             AND o.learner_id=r.learner_id AND o.status='completed' AND o.completed_at BETWEEN %s AND now()))
-          ORDER BY r.id DESC LIMIT 20""", [start, start])
+          ORDER BY r.id DESC LIMIT 20""", [before, before, start, start])
         rows = cursor.fetchall()
     for learner, source in rows:
         try:
             sync_review_feedback(learner, source_review_id=source, include_employer=False)
         except Exception as exc:
             log.warning('Review assignment needs retry (%s)', type(exc).__name__)
+    # Retry rejected rows on the next sweep, without blocking the rest.
+    return rows[-1][1] if len(rows) == 20 else None
 
 
 def tick(origin):
@@ -175,14 +178,15 @@ def tick(origin):
             return
         cursor.execute("""UPDATE "Coach".review_automation SET next_mail=now()+interval '2 minutes',
             last_mail=now() WHERE singleton AND origin=%s AND mail_from<=now() AND activated_at<=now()
-            AND next_mail<=now() RETURNING activated_at,next_discovery<=now()""", [origin])
+            AND next_mail<=now() RETURNING activated_at,next_discovery<=now(),discovery_before""", [origin])
         claimed = cursor.fetchone()
         if not claimed:
             return
         if claimed[1]:
-            _discover(claimed[0])
-            cursor.execute("""UPDATE "Coach".review_automation SET next_discovery=now()+interval '5 minutes'
-                WHERE singleton""")
+            before = _discover(claimed[0], claimed[2])
+            cursor.execute("""UPDATE "Coach".review_automation SET discovery_before=%s,
+                next_discovery=now()+CASE WHEN %s::bigint IS NULL THEN interval '5 minutes'
+                    ELSE interval '0' END WHERE singleton""", [before, before])
     FeedbackAssignmentNotice.objects.filter(kind='review', state='sending', reason=TAG+'claim',
         updated_at__lt=timezone.now()-timedelta(minutes=15)).update(
             state='uncertain', reason=TAG+'transport_outcome_unknown', updated_at=timezone.now())

@@ -1,4 +1,4 @@
-"""Independent activation of review notifications, learner mail and audio recovery."""
+"""Independent activation of review notifications and learner mail."""
 from django.db import migrations
 
 
@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS "Coach".review_automation (
  activated_at timestamptz,
  next_mail timestamptz NOT NULL DEFAULT now(),
  last_mail timestamptz,
- next_discovery timestamptz NOT NULL DEFAULT now()
+ next_discovery timestamptz NOT NULL DEFAULT now(),
+ discovery_before bigint
 );
 COMMENT ON TABLE "Coach".review_automation IS 'Coach review automation v1';
 INSERT INTO "Coach".review_automation(singleton) VALUES (true) ON CONFLICT DO NOTHING;
