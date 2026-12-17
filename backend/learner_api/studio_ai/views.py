@@ -130,6 +130,10 @@ def chat(request, kind, pk):
         if context is None:
             context = resolve(account, kind, pk, selection)
         tools = AuthorizedTools(account, kind, pk, context)
+        from .knowledge.config import enabled
+        logger.info('Studio AI runtime mode=%s retriever=%s curriculum_enabled=%s query_embeddings_enabled=%s model=%s',
+            option('STUDIO_KNOWLEDGE_MODE', 'legacy'), type(tools.retriever).__name__,
+            enabled('STUDIO_AI_CONTENT_PROVIDER_ENABLED'), enabled('STUDIO_KNOWLEDGE_ALLOW_PAID'), model)
         if not async_mode:
             tools.query_client = client
     except ServiceError as error:
@@ -145,6 +149,9 @@ def chat(request, kind, pk):
             yield json.dumps({'type': 'status', 'text': 'Checking your selected week…'}) + '\n'
             with closing(stream_answer(client, model, tools, messages)) as answers:
                 for event in answers:
+                    if event.get('type') == 'done':
+                        logger.info('Studio AI stream completed retriever=%s sources=%s metrics=%s',
+                            type(tools.retriever).__name__, len(event.get('sources', [])), event.get('metrics', {}))
                     yield json.dumps(event) + '\n'
         except GeneratorExit:
             raise
@@ -159,6 +166,9 @@ def chat(request, kind, pk):
             yield json.dumps({'type': 'status', 'text': 'Checking your selected week…'}) + '\n'
             async with aclosing(stream_answer_async(client, model, tools, messages)) as answers:
                 async for event in answers:
+                    if event.get('type') == 'done':
+                        logger.info('Studio AI stream completed retriever=%s sources=%s metrics=%s',
+                            type(tools.retriever).__name__, len(event.get('sources', [])), event.get('metrics', {}))
                     yield json.dumps(event) + '\n'
         except Exception as error:
             log_stream_failure(error)
