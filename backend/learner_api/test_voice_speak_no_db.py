@@ -114,12 +114,11 @@ class VoiceSpeakTests(unittest.TestCase):
         self.assertEqual(text({'phrase': 'welcome', 'args': {'week': 5}}),
                          'Hello Aya. Here is week 5. Sit back and listen.')
         self.assertEqual(text({'phrase': 'question_of', 'args': {'at': 1, 'total': 3}}), 'Question 1 of 3.')
-        # Options are said by their own words (Alpha, Bravo…), never letters.
-        self.assertEqual(text({'phrase': 'option', 'args': {'letter': 'B'}}), 'Bravo.')
-        self.assertEqual(text({'phrase': 'say_option', 'args': {'count': 3}}), 'Say Alpha, Bravo or Charlie.')
+        self.assertEqual(text({'phrase': 'option', 'args': {'letter': 'B'}}), 'Option B.')
+        self.assertEqual(text({'phrase': 'say_option', 'args': {'count': 3}}), 'Say Option A, Option B or Option C.')
         self.assertEqual(text({'phrase': 'say_options_multiple'}),
-                         'Say every option you choose, like Alpha and Charlie.')
-        self.assertEqual(text({'phrase': 'you_chose', 'args': {'letters': 'AC'}}), 'You chose Alpha and Charlie.')
+                         'Say every option you choose, like option A and option C.')
+        self.assertEqual(text({'phrase': 'you_chose', 'args': {'letters': 'AC'}}), 'You chose Option A and Option C.')
         self.assertEqual(text({'phrase': 'quiz_resume', 'quizId': 12, 'args': {'done': 1, 'total': 2}}),
                          "Let's finish Stakeholder mapping. You've answered 1 of 2.")
         with self.assertRaises(scope['ClipRefused']):
@@ -189,6 +188,18 @@ class VoiceSpeakTests(unittest.TestCase):
         self.assertEqual([c['url'] for c in again['clips']], [c['url'] for c in first['clips']])
         self.assertEqual(len(calls.generated), 2)  # nothing paid for twice
 
+    def test_new_option_words_replace_only_the_changed_clips(self):
+        scope, storage, calls = load()
+        key = scope['clip_key']
+        storage[key('Alpha.')] = b'old option'
+        storage[key('Choose one.')] = b'unchanged'
+        clips = [{'phrase': 'option', 'args': {'letter': 'A'}}, {'phrase': 'choose_one'}]
+        first = scope['speak_clips'](request(clips))['clips']
+        self.assertEqual([(c['text'], c['new']) for c in first], [('Option A.', True), ('Choose one.', False)])
+        again = scope['speak_clips'](request(clips, account=8))['clips']
+        self.assertEqual([c['new'] for c in again], [False, False])
+        self.assertEqual(calls.generated, ['Option A.'])
+
     def test_the_same_words_asked_twice_are_made_once(self):
         scope, _, calls = load()
         clip = {'phrase': 'did_not_catch'}
@@ -197,7 +208,7 @@ class VoiceSpeakTests(unittest.TestCase):
         self.assertEqual(result['clips'][0]['url'], result['clips'][1]['url'])
 
     def test_one_refused_or_failed_clip_leaves_the_others(self):
-        scope, _, _ = load(made={'Alpha.'})
+        scope, _, _ = load(made={'Option A.'})
         result = scope['speak_clips'](request([
             {'phrase': 'option', 'args': {'letter': 'A'}},
             {'phrase': 'option', 'args': {'letter': 'B'}},
