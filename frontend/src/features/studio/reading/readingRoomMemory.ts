@@ -3,6 +3,7 @@ import type { ReadingHighlightColour } from '@/pages/learner/video-watch/reading
 
 /** Ephemeral UI state only. Owned by one account/learner/week Reading Room. */
 export interface ReadingRoomDraft {
+  documents?: Record<string, ReadingRoomDraft>;
   passage?: string;
   passageAnchor?: ReadingNoteAnchor;
   editor?: { draft: string; colour: ReadingHighlightColour; editing: ReadingNote | null; pending: ReadingNote[] | null };

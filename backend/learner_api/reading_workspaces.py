@@ -15,8 +15,9 @@ staff and administrators, so a preview can neither read nor change a learner's
 private notes. The reading itself is authorised by the same canonical rule the
 learner reading endpoint uses (assigned module, visible week, live component).
 
-``documentVersion`` is derived on the server from canonical reading text, or an
-existing source checksum verified against the currently served single PDF.
+``documentVersion`` is derived on the server from canonical reading text or
+verified PDF bytes. A document query selector is validated against authorised
+embeds; multiple PDFs use a path-and-content version in the existing table.
 Notes written against one verified version never appear on another. Writes
 use optimistic concurrency: the caller names the revision it edited and a
 stale revision is refused with the current workspace instead of overwriting it.
@@ -73,19 +74,21 @@ def document_version(content_html):
     return hashlib.sha256(f"reading-workspace:v1\n{canonical}".encode("utf-8")).hexdigest()
 
 
-def reading_document_version(reading):
+def reading_document_version(reading, document=None):
     """Keep existing authored-text versions; refuse unverifiable file contents.
 
-    A single PDF may use an existing source checksum only after the notebook
-    verifies the bytes through the same storage reader as the file server.
-    Neither a URL nor its hash-looking folder name establishes identity.
-    Other attachment shapes remain closed; historical notebooks are untouched.
+    Verify embedded PDFs through the same environment-local storage reader as
+    the file server, checking associated metadata when present. Multiple PDFs
+    require an explicit authorised document selector; video/slides alongside a
+    PDF do not become that document's identity. Historical keys are untouched.
     """
     content = str(reading.get("contentHtml") or "")
     if reading.get("files") or reading.get("resourceUrl") or re.search(
             r'<(?:iframe|embed|object)\b|\b(?:href|src)\s*=\s*[\'\"][^\'\"]*\.pdf(?:[?#\'\"])',
             content, re.IGNORECASE):
-        return verified_pdf_version(reading)
+        return verified_pdf_version(reading, document)
+    if document:
+        return None
     if not content.strip():
         return None
     return document_version(content)
@@ -267,7 +270,7 @@ def reading_workspace(request, kind, pk, component_id):
         return _error(UNAVAILABLE, 503)
     if reading is None:
         return _error("This reading is not available in your plan.", 404)
-    version = reading_document_version(reading)
+    version = reading_document_version(reading, request.GET.get('document'))
     if version is None:
         return _error("Notebook unavailable for this document: its file version cannot be verified. "
                       "Existing notes are preserved. You can still read and complete this activity.",

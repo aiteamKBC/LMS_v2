@@ -3,8 +3,11 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { JourneyComponent } from '@/utils/learnerJourney';
 import { StrictMode } from 'react';
+import { AuthContext, type RbacContextValue } from '@/hooks/useAuth.helpers';
+import { accountReadingStorageKey } from './useReadingPreferences';
 import { AccessibleReadingMaterial, ComponentBody, InlineAttachmentPreview } from './page';
 import { extractScannedPage } from './readingOcr';
+import { webcrypto, createHash } from 'node:crypto';
 
 vi.mock('./readingOcr', () => ({ extractScannedPage: vi.fn() }));
 
@@ -26,6 +29,82 @@ const speak = vi.fn<(utterance: SpeechSynthesisUtterance) => void>();
 const cancel = vi.fn();
 const textContent = (text: string) => ({
   items: [{ str: text, transform: [12, 0, 0, 12, 0, 700], height: 12, hasEOL: true }],
+});
+
+it('keeps local PDF annotations bound to verified bytes and document path', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  const url = '/curriculum_api/curriculum/uploads/versioned/brief.pdf';
+  const scope = `MULTI:embedded:${url}`;
+  const auth = { auth: { account: { id: 501, role: 'learner', subjectType: 'learner' } } } as RbacContextValue;
+  let bytes = new Uint8Array([1]);
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(bytes)));
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  const key = accountReadingStorageKey(501, `${scope}:${hash}`, 'pdf-highlights');
+  const stored = JSON.stringify({ 1: [{ x: 0.1, y: 0.1, width: 0.2, height: 0.1, colour: 'yellow' }] });
+  localStorage.setItem(key, stored);
+  const view = () => <AuthContext.Provider value={auth}><InlineAttachmentPreview url={url} title="Versioned brief" annotationKey={scope} versionedAnnotations allowAnnotatedDownload /></AuthContext.Provider>;
+  const first = render(view());
+  await screen.findByText('Page 1 of 3');
+  expect(screen.getByLabelText('PDF highlight layer').querySelectorAll('rect')).toHaveLength(1);
+  expect(fetch).toHaveBeenCalledWith(url, expect.objectContaining({ credentials: 'same-origin' }));
+  first.unmount();
+  bytes = new Uint8Array([2]);
+  render(view());
+  await screen.findByText('Page 1 of 3');
+  expect(screen.getByLabelText('PDF highlight layer').querySelectorAll('rect')).toHaveLength(0);
+  expect(localStorage.getItem(key)).toBe(stored);
+  // Replaced bytes cannot read or overwrite the earlier document's key.
+  const newHash = createHash('sha256').update(bytes).digest('hex');
+  expect(localStorage.getItem(accountReadingStorageKey(501, `${scope}:${newHash}`, 'pdf-highlights'))).toBeNull();
+});
+
+it('renders an embedded curriculum PDF through authenticated PDF.js, preserving guidance and waiting for readiness', async () => {
+  const path = '/curriculum_api/curriculum/uploads/MOD/COMP/handbook.pdf';
+  const ready = vi.fn();
+  render(<AccessibleReadingMaterial title="Extended source" compactDocument showToolbar={false} onReady={ready}
+    component={{ componentId: 'EMBEDDED', type: 'reading', title: 'Extended source', expectedOtjh: 0,
+      contentHtml: `<p>Keep the reading guidance.</p><iframe title="Handbook" src="https://lms.kentbusinesscollege.org${path}#view=Fit&amp;navpanes=0"></iframe>` }} />);
+  expect(ready).not.toHaveBeenCalled();
+  await screen.findByText('Page 1 of 3');
+  await waitFor(() => expect(ready).toHaveBeenCalled());
+  expect(screen.getByText('Keep the reading guidance.')).toBeVisible();
+  expect(document.querySelector('iframe')).toBeNull();
+  expect(fetch).toHaveBeenCalledWith(path, expect.objectContaining({ credentials: 'same-origin' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+  expect(screen.getByText('Page 2 of 3')).toBeVisible();
+});
+
+it('keeps a failed embedded PDF closed without Production fallback or readiness', async () => {
+  const ready = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 404 })));
+  render(<AccessibleReadingMaterial title="Missing" showToolbar={false} onReady={ready}
+    component={{ componentId: 'MISSING-EMBED', type: 'reading', title: 'Missing', expectedOtjh: 0,
+      contentHtml: '<p>Guidance</p><iframe src="https://lms.kentbusinesscollege.org/curriculum_api/curriculum/uploads/missing.pdf"></iframe>' }} />);
+  await screen.findByText(/This file could not be found on the server/);
+  expect(ready).not.toHaveBeenCalled();
+  expect(document.querySelector('iframe')).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a saved text highlight and the embedded PDF after saving and reopening', async () => {
+  const componentId = 'SAVED-EMBED';
+  const contentHtml = '<p>Original guidance</p><iframe title="Saved book" src="/curriculum_api/curriculum/uploads/saved.pdf"></iframe>';
+  const key = accountReadingStorageKey(501, componentId, 'document');
+  localStorage.setItem(key, JSON.stringify({ sourceHtml: contentHtml, html: '<p><mark data-learner-highlight="true">Original guidance</mark></p>' }));
+  const auth = { auth: { account: { id: 501, role: 'learner', subjectType: 'learner' } } } as RbacContextValue;
+  const view = () => <AuthContext.Provider value={auth}><AccessibleReadingMaterial title="Reading"
+    component={{ componentId, type: 'reading', title: 'Reading', expectedOtjh: 0, contentHtml }} /></AuthContext.Provider>;
+  const first = render(view());
+  await screen.findByText('Page 1 of 3');
+  expect(screen.getByText('Original guidance').tagName).toBe('MARK');
+  fireEvent.click(screen.getByRole('button', { name: 'Increase text size' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save highlights' }));
+  first.unmount();
+  render(view());
+  await screen.findByText('Page 1 of 3');
+  expect(screen.getByText('Original guidance').tagName).toBe('MARK');
+  expect(document.querySelector('iframe')).toBeNull();
+  expect(JSON.parse(localStorage.getItem(key)!).sourceHtml).toBe(contentHtml);
 });
 
 it('exposes the canonical open-PDF narration through Studio controls without the Tab toolbar', async () => {

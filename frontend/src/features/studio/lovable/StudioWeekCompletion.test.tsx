@@ -143,6 +143,25 @@ it('rechecks after an incomplete result instead of reusing stale eligibility', a
   expect(requests.filter(r => r.method === 'POST')).toHaveLength(1);
 });
 
+it.each(['commercial', 'apprenticeship'])('requests a fresh server verdict after the final required activity while optional work remains (%s)', async kind => {
+  state.kind = kind;
+  // The all-activity rail still contains incomplete optional readings/banks.
+  const incompleteRail = { ...week, progress: 40, completedActivities: 2, totalActivities: 5 };
+  render(<MemoryRouter><StudioWeekCompletion week={incompleteRail} nextWeek={nextWeek} developmentPreview={false} /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: 'Request Certificate' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent("haven't completed this week");
+  expect(requests.some(request => request.method === 'POST')).toBe(false);
+  state.eligible = true; // Final required completion is confirmed by the server.
+  await act(async () => { invalidateLearnerReads(); });
+  expect(await screen.findByRole('link', { name: 'Continue to next week' })).toBeVisible();
+  const reads = requests.filter(request => request.path.endsWith('/modules/week%3AM1%3AW1/')).length;
+  fireEvent.click(screen.getByRole('button', { name: 'Request Certificate' }));
+  expect(await screen.findByRole('button', { name: 'View Certificate' })).toBeVisible();
+  expect(requests.filter(request => request.path.endsWith('/modules/week%3AM1%3AW1/')).length).toBeGreaterThan(reads);
+  expect(requests.filter(request => request.method === 'POST')).toHaveLength(1);
+  expect(incompleteRail.progress).toBe(40);
+});
+
 it('reuses an existing certificate after checking without posting another issuance', async () => {
   state.eligible = true; state.issued = true; await view();
   fireEvent.click(screen.getByRole('button', { name: 'Request Certificate' }));
