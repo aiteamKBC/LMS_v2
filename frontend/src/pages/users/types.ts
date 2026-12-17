@@ -41,9 +41,10 @@ export interface UserListRow {
    *  provisions one without emailing them, so false here means provisioning
    *  never happened — the record predates that change, or it failed. */
   hasAccount?: boolean;
-  /** True once they have set a password and can sign in. An invitation no
-   *  longer applies at that point; a password reset does. */
+  /** Password setup is independent of a temporary suspension. */
   hasSignedIn?: boolean;
+  /** Supplied only for dedicated learner logins and authorised staff. */
+  lmsAccess?: 'enabled' | 'suspended';
   programmeStatus?: ProgrammeStatus;
   /** Dates and owner fields used by staff progression views. */
   learnerStartDate?: string;

@@ -27,6 +27,7 @@ from .models import (
     Invitation,
     LoginAudit,
     PasswordReset,
+    SUBJECT_LEARNER,
 )
 from .security import (
     INVITATION_TTL,
@@ -180,12 +181,18 @@ class TokenError(ValueError):
     """Raised when a token is unknown, already used, or expired."""
 
 
-def _load_token(model, token):
-    row = model.objects.select_related("account").filter(token_hash=hash_token(token)).first()
+def _load_token(model, token, *, lock_account=False):
+    query = model.objects.select_related("account")
+    if lock_account:
+        # Serialise first sign-in with suspension on the same account.
+        query = query.select_for_update(of=("account",))
+    row = query.filter(token_hash=hash_token(token)).first()
     # One message for all three failure modes: distinguishing "expired" from
     # "never existed" tells an attacker holding a guessed token whether it was
     # ever real.
-    if row is None or row.used_at is not None or row.expires_at <= timezone.now():
+    if (row is None or row.used_at is not None or row.expires_at <= timezone.now()
+            or (model is Invitation and row.account.subject_type == SUBJECT_LEARNER
+                and not row.account.is_active)):
         raise TokenError("This link is invalid or has expired. Please request a new one.")
     return row
 
@@ -208,7 +215,7 @@ def peek_invitation(token):
 @transaction.atomic(using="enrolment")
 def accept_invitation(token, new_password, *, ip=None, user_agent=None):
     """Redeem an invitation: set the first password and activate the account."""
-    invitation = _load_token(Invitation, token)
+    invitation = _load_token(Invitation, token, lock_account=True)
     account = invitation.account
 
     validate_password_strength(
