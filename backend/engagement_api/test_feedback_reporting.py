@@ -234,6 +234,45 @@ class FeedbackReportingTests(unittest.TestCase):
                     return_value=SimpleNamespace(role=role) if role else None):
                 self.assertEqual(feedback.insights_dashboard(factory.get('/', params)).status_code, 403 if role else 401)
 
+    def test_recipients_can_open_the_first_source_in_one_read(self):
+        rows = [{'sourceKey': 'review:1', 'sourceType': 'review'},
+                {'sourceKey': 'review:2', 'sourceType': 'review'}]
+        with patch('engagement_api.permissions.authenticate_request', return_value=SimpleNamespace(role='staff')), \
+                patch('engagement_api.feedback._form_recipient_rows', return_value=rows), \
+                patch('engagement_api.feedback._add_assignment_email_status'):
+            factory = RequestFactory()
+            first = feedback.form_recipients(factory.get('/', {'defaultSource': 'first'}), self.form.pk)
+            full = feedback.form_recipients(factory.get('/'), self.form.pk)
+        data = json.loads(first.content)
+        self.assertEqual(data['selectedSource'], 'review:2')
+        self.assertEqual(data['recipients'], [rows[1]])
+        self.assertEqual(len(data['sources']), 2)
+        self.assertEqual(json.loads(full.content)['recipients'], rows)
+
+    def test_ticket_list_includes_filter_choices_without_loading_charts(self):
+        with patch('engagement_api.permissions.authenticate_request', return_value=SimpleNamespace(role='staff')):
+            response = feedback.insights_dashboard(RequestFactory().get('/', {
+                'classificationsOnly': '1', 'includeForms': '1', 'submittedTo': '2026-10-25',
+            }))
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.content)['analytics']
+        self.assertEqual(set(data), {'insights', 'forms', 'groups'})
+        self.assertTrue(data['forms'])
+        self.assertIn('g1', [row['id'] for row in data['groups']])
+        self.assertEqual(data['insights']['classification']['neutral'], 1)
+
+    def test_response_filter_can_include_older_versions_without_unrelated_forms(self):
+        current = FeedbackForm.objects.get(template_key=self.form.template_key, version=2)
+        self.add_response('current', [], form=current)
+        other = FeedbackForm.objects.create(title='Different', form_type='general', created_by='Synthetic')
+        self.add_response('unrelated', [], form=other)
+        def form_ids(**params):
+            response = feedback.responses_collection(RequestFactory().get('/', {'formId': current.pk, **params}))
+            return {row['formId'] for row in json.loads(response.content)['responses']}
+        with patch('engagement_api.permissions.authenticate_request', return_value=SimpleNamespace(role='staff')):
+            self.assertEqual(form_ids(), {current.pk})
+            self.assertEqual(form_ids(includeVersions='1'), {current.pk, self.form.pk})
+
     def test_compact_endpoint_keeps_validation_and_full_endpoint_keeps_existing_fields(self):
         with patch('engagement_api.permissions.authenticate_request', return_value=SimpleNamespace(role='staff')):
             for params in ({'classification': 'invalid'}, {'submittedFrom': 'invalid'}, {'formId': '-1'}):

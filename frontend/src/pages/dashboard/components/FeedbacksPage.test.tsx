@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { feedbackApi, type FeedbackQualityTicket } from '@/api/feedback';
 import FeedbacksPage from './FeedbacksPage';
 
@@ -48,6 +48,22 @@ describe('Feedbacks workspace', () => {
       group: 'Group A', reason: 'multiple_teachers', startsAt: '2026-07-01T09:00:00Z' }],
     teachers: [{ id: 17, name: 'Sample Teacher' }],
   };
+  it('defers the linked response and list until their respective overlays close', async () => {
+    vi.mocked(feedbackApi.lectureReviews).mockResolvedValue(reviews);
+    show('/curriculum/quality-demo?view=feedbacks&response=1&lecturers=review');
+    await screen.findByRole('combobox', { name: 'Lecturer' });
+    expect(feedbackApi.response).not.toHaveBeenCalled();
+    expect(feedbackApi.qualityTicketDetail).not.toHaveBeenCalled();
+    expect(feedbackApi.insightsDashboard).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Review lecturers' }));
+    await screen.findByRole('region', { name: 'Quality ticket management' });
+    expect(feedbackApi.response).toHaveBeenCalledWith(1);
+    expect(feedbackApi.insightsDashboard).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Feedback response' }));
+    await loaded();
+    expect(feedbackApi.insightsDashboard).toHaveBeenCalledTimes(1);
+  });
+
   it('opens lecturer review on demand and returns to the cached list', async () => {
     vi.mocked(feedbackApi.lectureReviews).mockResolvedValue(reviews);
     show(); await loaded();
@@ -322,4 +338,84 @@ describe('Feedbacks workspace', () => {
     fireEvent.click(await within(panel).findByRole('button', { name: 'Retry synchronization' }));
     await waitFor(() => expect(feedbackApi.updateQualityTicket).toHaveBeenCalledWith(1, expect.objectContaining({ action: 'sync' })));
   });
+});
+
+function HistoryControls() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return <><output data-testid="url">{location.search}</output><button onClick={() => navigate(-1)}>Browser back</button></>;
+}
+
+it('loads only one ticket and its answers from a direct link', async () => {
+  show('/curriculum/quality-demo?view=feedbacks&classification=review&response=1');
+  await screen.findByLabelText('Ticket status');
+  expect(feedbackApi.qualityTicketDetail).toHaveBeenCalledWith(1);
+  expect(feedbackApi.response).toHaveBeenCalledWith(1);
+  expect(feedbackApi.qualityTickets).not.toHaveBeenCalled();
+  expect(feedbackApi.insightsDashboard).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Close Feedback response' }));
+  await loaded();
+  expect(feedbackApi.insightsDashboard).toHaveBeenCalledWith({ includeForms: true, classificationsOnly: true });
+  expect(screen.queryByText('Synthetic Learner Three')).not.toBeInTheDocument();
+});
+
+it('restores the ticket list and private search after Back, protecting a draft first', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  render(<MemoryRouter initialEntries={['/curriculum/quality-demo?view=feedbacks']}>
+    <HistoryControls /><FeedbacksPage />
+  </MemoryRouter>);
+  await loaded();
+  fireEvent.click(screen.getByRole('button', { name: /Open tickets/ }));
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Synthetic Learner One' } });
+  const panel = await openTicket();
+  expect(screen.getByTestId('url')).toHaveTextContent('scope=open&response=1');
+  expect(screen.getByTestId('url')).not.toHaveTextContent('Synthetic');
+  fireEvent.change(await within(panel).findByLabelText('New internal note'), { target: { value: 'Synthetic draft' } });
+  fireEvent.click(screen.getByText('Browser back'));
+  expect(within(panel).getByLabelText('New internal note')).toHaveValue('Synthetic draft');
+  fireEvent.click(screen.getByText('Browser back'));
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.getByRole('searchbox')).toHaveValue('Synthetic Learner One');
+  expect(screen.getByTestId('url')).toHaveTextContent('?view=feedbacks&scope=open');
+  expect(feedbackApi.insightsDashboard).toHaveBeenCalledTimes(1);
+  expect(feedbackApi.qualityTickets).toHaveBeenCalledTimes(1);
+});
+
+it('requests only ticket states for the selected classification and reuses the ones already read', async () => {
+  show('/curriculum/quality-demo?view=feedbacks&classification=neutral');
+  await waitFor(() => expect(feedbackApi.qualityTickets).toHaveBeenCalledWith([2]));
+  expect(await screen.findByRole('link', { name: 'KBC-2' })).toHaveAttribute('href',
+    '/curriculum/quality-demo?view=feedbacks&classification=neutral&response=2');
+  fireEvent.click(screen.getByRole('button', { name: /^Needs review/ }));
+  await loaded();
+  expect(feedbackApi.qualityTickets).toHaveBeenLastCalledWith([1]);
+  fireEvent.click(screen.getByRole('button', { name: /^Neutral 1$/ }));
+  expect(feedbackApi.qualityTickets).toHaveBeenCalledTimes(2);
+});
+
+it('blocks a native history traversal before a dirty ticket is unmounted and replays it only on confirmation', async () => {
+  const navigation = Object.assign(new EventTarget(), { currentEntry: { index: 3 } });
+  vi.stubGlobal('navigation', navigation);
+  const go = vi.spyOn(window.history, 'go').mockImplementation(() => {});
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const back = () => Object.assign(new Event('navigate', { cancelable: true }), {
+    navigationType: 'traverse', destination: { sameDocument: true, index: 2 },
+  });
+  try {
+    show(); await loaded();
+    const panel = await openTicket();
+    const note = await within(panel).findByLabelText('New internal note');
+    fireEvent.change(note, { target: { value: 'Keep until confirmed' } });
+    const attempt = back();
+    act(() => { navigation.dispatchEvent(attempt); });
+    expect(attempt.defaultPrevented).toBe(true);
+    expect(go).not.toHaveBeenCalled();
+    expect(note).toHaveValue('Keep until confirmed');
+    act(() => { navigation.dispatchEvent(back()); });
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(go).toHaveBeenCalledExactlyOnceWith(-1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

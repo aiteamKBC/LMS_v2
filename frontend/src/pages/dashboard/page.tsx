@@ -253,7 +253,8 @@ export default function QualityAssurancePage() {
 
   const navigate = (id: string) => {
     setSidebarOpen(false);
-    setSearchParams({ view: id }, { replace: true });
+    if (id === "feedbacks" && active === id && !searchParams.has("response")) return;
+    setSearchParams({ view: id }, { replace: active !== "feedbacks" && id !== "feedbacks" });
     const meta = VIEW_META[id];
     const isStandaloneView = id === "overview" || id === "quality-team" || id === "feedbacks" || id === "tickets" || id === "forms";
 
