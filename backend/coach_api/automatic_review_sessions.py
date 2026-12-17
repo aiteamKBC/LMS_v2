@@ -101,7 +101,8 @@ def saved_transcript(record, snapshot):
     source = _saved_generation_context(record, snapshot, views.stored_coach_meeting_transcript_for_summary)
     if source and set(source['transcript']['artifactId'].split(',')) == set(source['transcript_ids']):
         return source['transcript']
-    return None
+    from .review_captions import recover
+    return recover(record, snapshot)
 
 
 def transcript_version(transcript):
@@ -202,6 +203,8 @@ def refresh_review_session(job):
             text = views.meeting_summary_plain_text(summary)
             if not text.strip():
                 raise ValueError('The summary was empty.')
+            if transcript.get('savedCaptions'):
+                text = 'Draft from saved Teams captions. Please check coverage before use.\n\n' + text
             draft = {'text': text, 'version': version, 'generatedAt': timezone.now().isoformat(),
                      'truncated': views.meeting_summary_transcript_excerpt(transcript['text'])[1]}
         except Exception as error:
