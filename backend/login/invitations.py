@@ -184,8 +184,9 @@ class TokenError(ValueError):
 def _load_token(model, token, *, lock_account=False):
     query = model.objects.select_related("account")
     if lock_account:
-        # Serialise first sign-in with suspension on the same account.
-        query = query.select_for_update(of=("account",))
+        # Lock both the invitation and its account against reuse and suspension.
+        # PostgreSQL rejects the schema-qualified name Django emits for FOR UPDATE OF.
+        query = query.select_for_update()
     row = query.filter(token_hash=hash_token(token)).first()
     # One message for all three failure modes: distinguishing "expired" from
     # "never existed" tells an attacker holding a guessed token whether it was
