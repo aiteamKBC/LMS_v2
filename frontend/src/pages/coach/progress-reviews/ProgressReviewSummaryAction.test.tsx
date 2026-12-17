@@ -63,11 +63,50 @@ it('shows the summary action on scheduled, in-progress and submitted rows and op
   expect(fetchReviewInstanceForm).toHaveBeenCalledWith('imported-review:0', expect.any(AbortSignal));
 });
 
+it('shows the remaining signatures and distinguishes a review waiting only for the summary', async () => {
+  vi.mocked(fetchCoachCalendarEvents).mockResolvedValue({ events: [
+    { ...events[2], progressReviewSignoff: { pendingRoles: [], summaryPending: true } },
+    { ...events[1], status: 'awaiting-signature', progressReviewSignoff: { pendingRoles: ['participant', 'employer'], summaryPending: true } },
+  ] });
+  open();
+  const summaryOnly = within((await screen.findByText('Synthetic awaiting-signature learner')).closest('tr')!);
+  expect(summaryOnly.getByText('Awaiting Meeting Summary')).toBeVisible();
+  expect(summaryOnly.getByText('All required signatures saved')).toBeVisible();
+  expect(summaryOnly.getByRole('button', { name: 'Meeting Summary' })).toBeEnabled();
+  const unsigned = within(screen.getByText('Synthetic in-progress learner').closest('tr')!);
+  expect(unsigned.getByText('Awaiting Signature')).toBeVisible();
+  expect(unsigned.getByText('Learner and Employer · Meeting Summary also due')).toBeVisible();
+  expect(fetchCoachCalendarEvents).toHaveBeenCalledWith(expect.any(AbortSignal), expect.objectContaining({ includeProgressReviewSignoff: true }));
+  expect(fetchReviewInstanceForm).not.toHaveBeenCalled();
+});
+
 it('does not expose the coach summary action in admin view-as', async () => {
   identity.isViewingAsCoach = true;
   open();
   await screen.findByText('Synthetic scheduled learner');
   expect(screen.queryByRole('button', { name: 'Meeting Summary' })).not.toBeInTheDocument();
+});
+
+it('updates the outstanding roles in the row as soon as the summary is saved', async () => {
+  const event: CoachCalendarEvent = { ...events[2], progressReviewSignoff: { pendingRoles: ['participant', 'employer'], summaryPending: true } };
+  vi.mocked(fetchCoachCalendarEvents).mockResolvedValue({ events: [event] });
+  const form = { migratedForm: true, sections: [], instance: { id: event.formEventKey, status: 'awaiting-signature' },
+    signatures: { advisor: { required: true, signed: true }, participant: { required: true, signed: false }, employer: { required: true, signed: false } },
+    progressReviewCompletion: { enabled: true, stage: 'awaiting-summary', summaryFieldId: 'summary', signatureNotice: 'Signatures are saved separately.' },
+  } as Awaited<ReturnType<typeof fetchReviewInstanceForm>>;
+  vi.mocked(fetchReviewInstanceForm).mockResolvedValue(form);
+  vi.mocked(saveProgressReviewSummary).mockResolvedValue({ ...form,
+    signatures: { ...form.signatures, participant: { required: true, signed: true } },
+    progressReviewCompletion: { ...form.progressReviewCompletion!, stage: 'awaiting-signatures' },
+  });
+  open();
+  const row = within((await screen.findByText('Synthetic awaiting-signature learner')).closest('tr')!);
+  fireEvent.click(row.getByRole('button', { name: 'Meeting Summary' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Meeting Summary' }));
+  fireEvent.change(await dialog.findByRole('textbox', { name: 'Meeting Summary' }), { target: { value: 'Agreed actions recorded.' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Save Meeting Summary' }));
+  expect(await row.findByText('Employer')).toBeVisible();
+  expect(row.queryByText(/Meeting Summary also due/)).not.toBeInTheDocument();
 });
 
 it('confirms a saved summary draft without saying signatures are pending', async () => {

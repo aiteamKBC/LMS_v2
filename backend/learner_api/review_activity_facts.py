@@ -13,7 +13,7 @@ from .dashboard_overview import overview_subjects
 from .dashboard_tabs import learning_projection
 from .progress_cutoff import records_as_of
 from .retained_quiz_progress import retain_quiz_progress
-from .review_required_activities import has_required_hours, required_activity_fact
+from .review_required_activities import is_required_component, required_activity_fact
 
 
 def _unavailable():
@@ -71,7 +71,7 @@ def overview_activity_facts(learning, *, include_required=True):
             is_main = _main_activity(card, component)
             if any(_main_activity({'category': c.get('type')}, c) != is_main for c in candidates):
                 raise _unavailable()
-            if include_required and any(has_required_hours(c.get('expectedOtjh')) != has_required_hours(component.get('expectedOtjh'))
+            if include_required and any(is_required_component(c) != is_required_component(component)
                    for c in candidates):
                 raise _unavailable()
             required_fact = required_activity_fact(card, component=component,

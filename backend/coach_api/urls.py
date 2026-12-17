@@ -15,6 +15,7 @@ from .review_attendance_links import review_attendance_links
 from .attendance_loading import coach_attendance_options, coach_attendance_group, coach_attendance_session, coach_attendance_sessions, coach_attendance_context
 from . import personal_learning
 from . import monthly_logs
+from . import outlook_review_links
 from . import extra_activities
 from . import extra_activity_ai
 from . import unmatched_attendance
@@ -66,6 +67,7 @@ from .views import (
     coach_imported_review_history,
     coach_monthly_activity,
     coach_review_availability,
+    coach_review_outlook_reconcile,
     coach_review_instance_answers,
     coach_review_instance_complete,
     coach_review_instance_progress,
@@ -203,6 +205,9 @@ urlpatterns = [
     path('coach/marking-queue/<uuid:submission_id>/ai-prompt', coach_marking_ai_prompt, name='coach-marking-ai-prompt'),
     path('coach/monthly-activity', coach_monthly_activity, name='coach-monthly-activity'),
     path('coach/timetable', coach_timetable, name='coach-timetable'),
+    path('coach/timetable/outlook', outlook_review_links.calendar_feed),
+    path('coach/timetable/outlook/link', outlook_review_links.link),
+    path('coach/timetable/booking/manage', outlook_review_links.manage_booking),
     path('coach/timetable/events/book', coach_timetable_book_event, name='coach-timetable-event-book'),
     path('coach/timetable/events/schedule', coach_timetable_schedule_event, name='coach-timetable-event-schedule'),
     path('coach/timetable/events/action', coach_timetable_event_action, name='coach-timetable-event-action'),
@@ -216,6 +221,8 @@ urlpatterns = [
     # set/signature rules were resolved by Curriculum, not hard-coded here.
     path('coach/reviews/open', coach_review_instance_for_event, name='coach-review-instance-open'),
     path('coach/reviews/availability', coach_review_availability, name='coach-review-availability'),
+    path('coach/reviews/outlook-reconcile', coach_review_outlook_reconcile,
+         name='coach-review-outlook-reconcile'),
     path('coach/reviews/learners/<int:learner_id>/aptem-reconciliation-preview',
          coach_aptem_review_reconciliation_preview, name='coach-aptem-review-reconciliation-preview'),
     # Learner-specific additional Reviews (coach "Create session" -> Review):

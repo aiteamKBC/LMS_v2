@@ -1,4 +1,7 @@
 from .review_sources import native_review_creation_policy, require_native_review_creation, ReviewCreationBlocked
+from .outlook_review_links import (clear_link_marker, guest_booking, event_mailbox, ORGANIZER_NOTICE,
+                                  register_lms_review_bookings, review_booking_revision)
+from .booking_reservations import booking_version
 import json
 import logging
 from time import perf_counter
@@ -21,10 +24,12 @@ from types import SimpleNamespace
 from urllib import error as urllib_error
 from urllib import parse as urllib_parse
 from urllib import request as urllib_request
+from uuid import uuid4
 
 import psycopg
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.rows import dict_row
+from config.performance import stage as performance_stage
 from django.conf import settings
 from django.core.cache import cache
 from django.db import DatabaseError, IntegrityError, close_old_connections, connections, router, transaction
@@ -558,6 +563,7 @@ from .caseload.infrastructure.profiles import (  # noqa: F401 - compatibility ex
     iter_learner_profile_batches,
     fetch_caseload_dashboard_profiles,
     fetch_caseload_timetable_profiles,
+    fetch_caseload_learner_ids,
     fetch_case_file_shell,
     fetch_attendance_caseload_rows,
     fetch_owner_active_learner_profiles,
@@ -802,6 +808,7 @@ from .reviews.api.views import (  # noqa: F401 - compatibility exports
     coach_review_learner_addition_templates,
     coach_review_learner_additions_create,
     coach_review_availability,
+    coach_review_outlook_reconcile,
     coach_review_instance_for_event,
     coach_review_instance_previous,
     coach_review_instance_meeting_summary,
@@ -841,6 +848,8 @@ from .calendar_booking.infrastructure.graph_events import (  # noqa: F401 - comp
     build_graph_event_payload,
     graph_organizer_mailbox,
     sync_calendar_event_to_graph,
+    translate_outlook_event_id,
+    moved_outlook_event_id,
     delete_calendar_event_from_graph_detailed,
     delete_calendar_event_from_graph,
 )
@@ -867,6 +876,7 @@ from .timetable.api.event_views import (  # noqa: F401 - compatibility exports
     coach_timetable_schedule_event,
     coach_timetable_book_event,
     coach_timetable_event_action,
+    coach_session_availability_error,
 )
 
 

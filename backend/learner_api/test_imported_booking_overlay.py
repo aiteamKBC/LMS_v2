@@ -153,6 +153,7 @@ class LearnerBookingEndpointOverlayTests(TestCase):
                                  lifecycle_status="active")
         learner = SimpleNamespace(username="Test Learner", email="learner@example.invalid")
         source_model = Mock()
+        source_model.all_learners.filter.return_value.defer.return_value = source_model.all_learners.filter.return_value
         source_model.all_learners.filter.return_value.first.return_value = learner
         self.enterContext(patch.object(calendar, "SOURCE_MODELS", {"commercial": source_model}))
         self.enterContext(patch.object(calendar, "learner_profile_for_source", return_value=mirror))

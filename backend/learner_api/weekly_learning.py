@@ -104,6 +104,7 @@ def _weekly_component(c):
         "expectedOtjh": c.get("expectedOtjh"),
         "componentId": c.get("componentId"),
         **point_projection(c),
+        **({"optionalVideo": True} if c.get("optionalVideo") is True else {}),
         "moduleId": c.get("moduleId"),
         "weekId": c.get("weekId"),
         "linkedSessionComponentId": c.get("linkedSessionComponentId"),

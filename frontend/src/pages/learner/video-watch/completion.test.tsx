@@ -134,6 +134,19 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); clearAllCachedResources(); vi.restoreAllMocks(); });
 
+it.each(['commercial', 'apprenticeship'])('asks for actual time before completing a zero-time optional video for %s', async kind => {
+  const activity = { ...first, type: 'video', component: 'Optional lesson', optionalVideo: true,
+    videoUrl: 'https://example.test/lesson.mp4' };
+  vi.mocked(fetchLearnerDetail).mockResolvedValue({ ...detail(), components: [activity] } as LearnerDetail);
+  vi.mocked(startTimeTracking).mockResolvedValue({ sessionId: 'optional-session', trackingToken: 'token',
+    startedAt: new Date().toISOString(), countingMode: 'active_playback' });
+  mount('C1', kind);
+  fireEvent.click(await screen.findByRole('button', { name: 'Finish' }));
+  expect(await screen.findByText('The timer shows zero. Enter your study time or select Timer to finish without recording time.')).toBeVisible();
+  expect(submitVideoProgress).not.toHaveBeenCalled();
+  expect(submitComponentProgress).not.toHaveBeenCalled();
+});
+
 it.each(['commercial', 'apprenticeship'].flatMap(kind => ['upcoming', 'awaiting_recording'].map(status => ({ kind, status }))))(
   'opens a $status $kind lecture but locks time until its recording is ready', async ({ kind, status }) => {
     vi.mocked(fetchLearnerDetail).mockResolvedValue({ ...detail(), components: [{ ...first,

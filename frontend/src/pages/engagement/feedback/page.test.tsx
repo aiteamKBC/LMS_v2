@@ -68,6 +68,7 @@ describe('feedback form version history', () => {
       { id: 19, title: 'Lecture feedback', version: 1, isCurrent: false, previousVersionId: null, status: 'published', createdAt: '2026-09-24T10:00:00Z', updatedAt: '2026-09-24T10:00:00Z', publishedAt: '2026-09-24T10:00:00Z', deliveryCount: 1, assignedCount: 22, startedCount: 3, responseCount: 3 },
     ] });
     vi.mocked(feedbackApi.recipients).mockResolvedValue({
+      selectedSource: 'lecture:32',
       recipients: [], total: 0, page: 1, pageSize: 50,
       sources: [
         { key: 'lecture:32', type: 'lecture', label: 'Lecture attendance', title: 'Martech - Thur - Session 2', subtitle: 'Martech - Thur', startsAt: '2026-09-24T09:30:00Z', assignedCount: 10, responseCount: 3, programmeId: 'p1', programmeName: 'Marketing Level 6', cohortId: 'c1', cohortName: 'October 2026', groupId: 'g1', groupName: 'Group A', moduleCatalogueId: 'm1' },
@@ -425,7 +426,7 @@ describe('feedback form version history', () => {
     await user.click(screen.getByRole('button', { name: '22' }));
 
     const lectureFilter = await screen.findByRole('combobox', { name: 'Filter by lecture' });
-    await waitFor(() => expect(feedbackApi.recipients).toHaveBeenCalledWith(20, '', 1, 50, 'lecture:32'));
+    expect(feedbackApi.recipients).toHaveBeenCalledExactlyOnceWith(20, '', 1, 50, undefined);
     expect(lectureFilter).toHaveTextContent('Martech - Thur - Session 2');
 
     await user.click(lectureFilter);
@@ -456,6 +457,7 @@ describe('feedback form version history', () => {
     const eventForm = { ...form, id: 31, title: 'Event feedback', formType: 'post_event' as const, assignedCount: 1 };
     vi.mocked(feedbackApi.listForms).mockResolvedValue({ forms: [eventForm], summary: { totalForms: 1, publishedForms: 1, draftForms: 0, totalResponses: 0 } });
     vi.mocked(feedbackApi.recipients).mockResolvedValue({
+      selectedSource: 'event:8',
       recipients: [{
         key: 'event-8-44', learnerId: '', learnerName: 'Guest Attendee', email: 'guest@example.test', programme: '',
         source: 'event_attendance', sourceKey: 'event:8', sourceType: 'event', sourceLabel: 'Event attendance',
@@ -471,8 +473,9 @@ describe('feedback form version history', () => {
     await user.click(screen.getByRole('button', { name: '1' }));
 
     expect(await screen.findByText('Assigned attendees — Event feedback')).toBeInTheDocument();
-    // The dialog automatically selects its source and then loads that scoped roster.
-    await waitFor(() => expect(feedbackApi.recipients).toHaveBeenLastCalledWith(31, '', 1, 50, 'event:8'));
+    // The default source and its roster arrive in the same response.
+    expect(await screen.findByRole('combobox', { name: 'Filter by event' })).toHaveValue('event:8');
+    expect(feedbackApi.recipients).toHaveBeenCalledExactlyOnceWith(31, '', 1, 50, undefined);
     expect(await screen.findByText('Guest Attendee')).toBeInTheDocument();
     expect(screen.getByText('Event attendance')).toBeInTheDocument();
     expect(screen.getByText('Guest')).toBeInTheDocument();

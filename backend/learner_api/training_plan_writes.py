@@ -281,7 +281,7 @@ def _load_plan(learner_id: int, *, using: str, lock: bool):
         module_query = module_query.select_for_update()
     modules = list(
         module_query
-        .filter(learner_id=learner_id)
+        .filter(learner_id=learner_id, retired_at__isnull=True)
         .only("id", "learner_id", "position", "curriculum_module_id")
         .order_by("position", "id")
     )
@@ -679,17 +679,29 @@ def _place_rows(
     pending_inserts: list[Any] | None = None,
 ):
     existing = list(existing_by_curriculum.values())
+    reserved = set()
+    if model is LearnerTrainingPlanModule:
+        reserved = set(model._base_manager.using(using).filter(
+            learner_id=parent_id, retired_at__isnull=False,
+        ).values_list('position', flat=True))
+    positions = []
+    candidate = 1
+    while len(positions) < len(desired_ids):
+        if candidate not in reserved:
+            positions.append(candidate)
+        candidate += 1
     desired_rows = []
     if reorder:
         already_ordered = [existing_by_curriculum.get(value) for value in desired_ids]
         if all(row is not None for row in already_ordered) and all(
             row.position == expected
-            for expected, row in enumerate(already_ordered, start=1)
+            for expected, row in zip(positions, already_ordered)
         ):
             return already_ordered
 
         original_positions = {row.id: row.position for row in existing}
-        temporary = _temporary_base(existing, len(desired_ids))
+        temporary = max(_temporary_base(existing, len(desired_ids)),
+                        max(reserved, default=0) + len(existing) + len(desired_ids) + 1024)
         changed_existing = []
         for offset, row in enumerate(existing):
             row.position = temporary + offset
@@ -712,7 +724,7 @@ def _place_rows(
             desired_rows.append(row)
 
         moved = []
-        for final_position, row in enumerate(desired_rows, start=1):
+        for final_position, row in zip(positions, desired_rows):
             if row.id in original_positions and original_positions[row.id] != final_position:
                 counts.record(count_entity, "moved")
             row.position = final_position
@@ -722,7 +734,7 @@ def _place_rows(
         return desired_rows
 
     new_rows = []
-    next_position = max((row.position for row in existing), default=0) + 1
+    next_position = max([row.position for row in existing] + list(reserved) + [0]) + 1
     for curriculum_id in desired_ids:
         row = existing_by_curriculum.get(curriculum_id)
         if row is None:

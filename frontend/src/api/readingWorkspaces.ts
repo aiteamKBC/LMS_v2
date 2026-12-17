@@ -59,8 +59,8 @@ export class ReadingWorkspaceUnavailableError extends Error {
   }
 }
 
-function workspaceUrl(kind: LearnerKind, learnerId: string, componentId: string): string {
-  return `/learner_api/reading-workspaces/${encodeURIComponent(kind)}/${encodeURIComponent(learnerId)}/${encodeURIComponent(componentId)}/`;
+function workspaceUrl(kind: LearnerKind, learnerId: string, componentId: string, document?: string): string {
+  return `/learner_api/reading-workspaces/${encodeURIComponent(kind)}/${encodeURIComponent(learnerId)}/${encodeURIComponent(componentId)}/` + (document ? `?document=${encodeURIComponent(document)}` : '');
 }
 
 async function parse(response: Response): Promise<Record<string, unknown>> {
@@ -83,8 +83,8 @@ function failure(response: Response, data: Record<string, unknown>): Error {
   return new ReadingWorkspaceUnavailableError(message, response.status);
 }
 
-export async function fetchReadingWorkspace(kind: LearnerKind, learnerId: string, componentId: string, signal?: AbortSignal): Promise<ReadingWorkspace> {
-  const response = await fetch(workspaceUrl(kind, learnerId, componentId), {
+export async function fetchReadingWorkspace(kind: LearnerKind, learnerId: string, componentId: string, signal?: AbortSignal, document?: string): Promise<ReadingWorkspace> {
+  const response = await fetch(workspaceUrl(kind, learnerId, componentId, document), {
     credentials: 'include', signal, headers: { 'X-Requested-With': 'XMLHttpRequest' },
   });
   const data = await parse(response);
@@ -97,8 +97,9 @@ export async function saveReadingWorkspace(
   learnerId: string,
   componentId: string,
   edit: { documentVersion: string; revision: number; notes: ReadingNote[] },
+  document?: string,
 ): Promise<ReadingWorkspace> {
-  const response = await fetch(workspaceUrl(kind, learnerId, componentId), {
+  const response = await fetch(workspaceUrl(kind, learnerId, componentId, document), {
     method: 'PUT',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },

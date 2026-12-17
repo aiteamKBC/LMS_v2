@@ -138,6 +138,7 @@ export interface LearnerFeedbackListItem {
   deliveryId: number | null; sessionTitle: string; sessionStartsAt: string | null;
   formType: FeedbackFormType; moduleName: string;
   eventRecipientId?: number | null;
+  eventAssignment?: { assignedAt: string; confirmed: boolean };
   reviewDeliveryId?: number | null;
 }
 
@@ -156,6 +157,31 @@ export interface FeedbackResponseEmail {
   status: 'sending' | 'sent' | 'failed' | 'unknown'; error: string;
   createdAt: string; sentAt: string | null;
   qualityTicket?: { status: 'not_required' | 'pending' | 'closed' | 'failed'; error: string };
+}
+
+export interface FeedbackQrLayout {
+  title: string;
+  description: string;
+  instructions: string;
+  sections: FeedbackSection[];
+}
+
+export interface FeedbackQrPublication { formId: number; title: string; available: boolean }
+
+export interface FeedbackQrResponse {
+  id: string;
+  formType: FeedbackFormType;
+  title: string;
+  email: string;
+  respondentName?: string | null;
+  submittedAt: string;
+  formId?: number | null;
+  templateKey?: string | null;
+}
+
+export interface FeedbackQrResponseDetail extends FeedbackQrResponse {
+  layout: FeedbackQrLayout;
+  answers: Record<string, FeedbackAnswerValue>;
 }
 
 export interface FeedbackResponseEmailContext {
@@ -230,8 +256,11 @@ export interface FeedbackDashboardReport extends FeedbackQuestionReport {
   modules?: { id: string; name: string }[];
   coverage: { assigned: number | null; submitted: number; rate: number | null };
 }
+export type FeedbackTicketReport = Pick<FeedbackDashboardReport, 'forms' | 'groups'> & {
+  insights: { classification: FeedbackClassificationReport };
+};
 export interface FeedbackDashboardFilters {
-  formId?: number; includeForms?: boolean; formType?: string; groupId?: string; moduleId?: string; classification?: FeedbackScoreClass;
+  formId?: number; includeForms?: boolean; classificationsOnly?: boolean; formType?: string; groupId?: string; moduleId?: string; classification?: FeedbackScoreClass;
   submittedFrom?: string; submittedTo?: string;
 }
 
@@ -263,13 +292,17 @@ export interface FeedbackQuestionMetric {
 export interface FeedbackLearnerOption { id: string; name: string; email: string; programme: string; cohort: string }
 export interface FeedbackRecipient {
   key: string; learnerId: string; learnerName: string; email: string; programme: string;
-  source: 'manual' | 'attendance' | 'module_assignment' | 'event_attendance' | 'completed_review'; deliveryId: number | null; occurrenceKey: string;
+  source: 'manual' | 'attendance' | 'module_assignment' | 'event_attendance' | 'event_rsvp' | 'completed_review'; deliveryId: number | null; occurrenceKey: string;
   sourceKey: string; sourceType: 'manual' | 'lecture' | 'event' | string;
   sourceLabel: string; sourceTitle: string; sourceSubtitle: string; sourceStartsAt: string | null;
   sessionTitle: string; sessionStartsAt: string | null; moduleName: string;
   assignedAt: string | null; dueDate: string | null;
   responseStatus: LearnerFeedbackStatus | 'pending_link'; formVersion: number; recipientType?: 'learner' | 'guest' | 'employer';
   relatedLearnerName?: string; pendingReason?: string;
+  assignmentEmail?: {
+    status: 'not_sent' | 'pending' | 'retry' | 'sending' | 'sent' | 'skipped' | 'failed' | 'uncertain' | 'unavailable';
+    sentAt: string | null;
+  };
 }
 export interface FeedbackAssignmentSource {
   key: string; type: 'manual' | 'lecture' | 'event' | string; label: string;
@@ -363,7 +396,10 @@ async function request<T>(path: string, init?: globalThis.RequestInit, timeoutMs
     });
     const body = await response.json().catch(() => ({})) as { error?: string };
     if (!response.ok) throw Object.assign(new Error(body.error || `Request failed (${response.status})`), { status: response.status });
-    if (UNSAFE_METHODS.has(method)) reportingReads.invalidate();
+    if (UNSAFE_METHODS.has(method)) {
+      reportingReads.invalidate();
+      dashboardReads.invalidate();
+    }
     return body as T;
   } catch (error) {
     if (controller?.signal.aborted) throw new Error('Curriculum options took too long to load. Please try again.');
@@ -373,8 +409,10 @@ async function request<T>(path: string, init?: globalThis.RequestInit, timeoutMs
   }
 }
 
-// Share only in-flight reads: explicit refreshes always read current saved data.
-// The registered resource is also cleared by the normal account-change cleanup.
+// Reports survive the round trip from Analytics to a linked Quality ticket.
+// Account changes clear registered resources, and explicit refresh bypasses the snapshot.
+const dashboardReads = createCachedResource<unknown>('feedback-dashboard', path => request(path), 30000, 8);
+// Other reporting requests share in-flight reads only.
 const reportingReads = createCachedResource<unknown>('feedback-reporting', path => request(path), 0, 16);
 function reportingRead<T>(path: string, signal?: AbortSignal): Promise<T> {
   return withCallerSignal(reportingReads.read(path) as Promise<T>, signal);
@@ -384,13 +422,27 @@ function dashboardParams(filters: FeedbackDashboardFilters) {
   const params = new URLSearchParams();
   if (filters.formId) params.set('formId', String(filters.formId));
   if (filters.includeForms) params.set('includeForms', '1');
+  if (filters.classificationsOnly) params.set('classificationsOnly', '1');
   for (const key of ['formType', 'groupId', 'moduleId', 'classification', 'submittedFrom', 'submittedTo'] as const) {
     if (filters[key]) params.set(key, filters[key]);
   }
   return params;
 }
 
+export type LectureReviewQueue = {
+  lectures: { id: number; session: string; startsAt: string | null; scheduled: string;
+    group: string; reason: string; revision: number; speakersUnavailable?: boolean;
+    speakers?: { key: string; name: string; displayName: string; visiting: boolean }[] }[];
+  teachers: { id: number; name: string }[];
+};
+
 export const feedbackApi = {
+  lectureReviews: () => reportingRead<LectureReviewQueue>('/lecture-reviews/'),
+  confirmLecturer: (deliveryId: number, revision: number, choice: number | { speakerKey: string }) =>
+    request<{ confirmed: number; teacher: string }>('/lecture-reviews/', {
+      method: 'POST', body: JSON.stringify({ deliveryId, revision,
+        ...(typeof choice === 'number' ? { staffId: choice } : { speakerKey: choice.speakerKey }) }),
+    }),
   attendeeEmail: (id: number) => request<AttendeeEmailContext>(`/forms/${id}/attendee-email/`),
   saveAttendeeEmail: (id: number, copy: AttendeeEmailCopy) => request<{ setting: AttendeeEmailCopy }>(`/forms/${id}/attendee-email/`, { method: 'PATCH', body: JSON.stringify(copy) }),
   previewAttendeeEmail: (id: number, copy: AttendeeEmailCopy) => request<{ subject: string; html: string }>(`/forms/${id}/attendee-email/`, { method: 'POST', body: JSON.stringify({ ...copy, action: 'preview' }) }),
@@ -428,6 +480,9 @@ export const feedbackApi = {
   versions: (id: number) => request<{ versions: FeedbackFormVersion[] }>(`/forms/${id}/versions/`),
   createForm: (input: FeedbackFormInput) => request<{ form: FeedbackForm }>('/forms/', { method: 'POST', body: JSON.stringify(input) }),
   updateForm: (id: number, input: Partial<FeedbackFormInput>) => request<{ form: FeedbackForm }>(`/forms/${id}/`, { method: 'PATCH', body: JSON.stringify(input) }),
+  qrPublication: (id: number) => request<{ publication: FeedbackQrPublication | null }>(`/forms/${id}/qr-publication/`),
+  setQrPublication: (id: number, enabled: boolean) => request<{ publication: FeedbackQrPublication | null }>(`/forms/${id}/qr-publication/`, { method: 'PATCH', body: JSON.stringify({ enabled }) }),
+  qrResponse: (id: string) => reportingRead<{ response: FeedbackQrResponseDetail }>(`/qr-responses/${encodeURIComponent(id)}/`),
   deleteForm: (id: number) => request<{ ok: true }>(`/forms/${id}/`, { method: 'DELETE' }),
   setStatus: (id: number, status: FeedbackFormStatus) => request<{ form: FeedbackForm }>(`/forms/${id}/status/`, { method: 'POST', body: JSON.stringify({ status }) }),
   duplicateForm: (id: number) => request<{ form: FeedbackForm }>(`/forms/${id}/duplicate/`, { method: 'POST' }),
@@ -435,8 +490,9 @@ export const feedbackApi = {
   assign: (id: number, targetType: 'all_learners' | 'learner', targetIds: string[], dueDate?: string | null) => request(`/forms/${id}/assignments/`, { method: 'POST', body: JSON.stringify({ targetType, targetIds, dueDate }) }),
   recipients: (id: number, search = '', page = 1, pageSize = 50, sourceKey?: string) => {
     const params = new URLSearchParams({ search, page: String(page), pageSize: String(pageSize) });
-    if (sourceKey) params.set('source', sourceKey);
-    return request<{ recipients: FeedbackRecipient[]; sources: FeedbackAssignmentSource[]; lectures: FeedbackLectureOption[]; total: number; page: number; pageSize: number }>(`/forms/${id}/recipients/?${params}`);
+    if (sourceKey === undefined) params.set('defaultSource', 'first');
+    else if (sourceKey) params.set('source', sourceKey);
+    return reportingRead<{ recipients: FeedbackRecipient[]; selectedSource?: string; sources: FeedbackAssignmentSource[]; lectures: FeedbackLectureOption[]; total: number; page: number; pageSize: number }>(`/forms/${id}/recipients/?${params}`);
   },
   recipientsByCoach: (id: number, search = '', coach = '', page = 1) => {
     const params = new URLSearchParams({ groupBy: 'coach', search, coach, page: String(page), pageSize: '25' });
@@ -447,16 +503,18 @@ export const feedbackApi = {
     Object.entries(filters).forEach(([key, value]) => params.set(key, String(value)));
     return request<FeedbackDailyRecipients>(`/forms/${id}/recipients/?${params}`);
   },
-  responses: (filters?: { formId?: number; status?: string; learner?: string; submittedFrom?: string; submittedTo?: string }, signal?: AbortSignal) => {
+  responses: (filters?: { formId?: number; includeVersions?: boolean; status?: string; learner?: string; submittedFrom?: string; submittedTo?: string; includeQrResponses?: boolean }, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (filters?.formId) params.set('formId', String(filters.formId));
     if (filters?.status) params.set('status', filters.status);
     if (filters?.learner) params.set('learner', filters.learner);
     if (filters?.submittedFrom) params.set('submittedFrom', filters.submittedFrom);
     if (filters?.submittedTo) params.set('submittedTo', filters.submittedTo);
-    return reportingRead<{ responses: FeedbackResponse[] }>(`/responses/?${params}`, signal);
+    if (filters?.includeQrResponses) params.set('includeQrResponses', '1');
+    if (filters?.formId && filters.includeVersions) params.set('includeVersions', '1');
+    return reportingRead<{ responses: FeedbackResponse[]; qrResponses?: FeedbackQrResponse[]; qrResponsesError?: string }>(`/responses/?${params}`, signal);
   },
-  response: (id: number) => request<{ response: FeedbackResponse }>(`/responses/${id}/`),
+  response: (id: number) => reportingRead<{ response: FeedbackResponse }>(`/responses/${id}/`),
   responseEmails: (id: number) => request<FeedbackResponseEmailContext>(`/responses/${id}/emails/`),
   retryEmailTicketClose: (id: number, emailId: string) => request<{ email: FeedbackResponseEmail }>(`/responses/${id}/emails/${emailId}/close-quality-ticket/`, { method: 'POST', body: '{}' }),
   sendResponseEmail: (id: number, payload: { requestId: string; subject: string; body: string; expectedRecipient: string }) => request<{ email: FeedbackResponseEmail }>(`/responses/${id}/emails/`, { method: 'POST', body: JSON.stringify(payload) }),
@@ -467,14 +525,14 @@ export const feedbackApi = {
     let automationReady: boolean | null = null;
     // Batch requests and bound concurrency rather than issuing one call per response.
     for (let index = 0; index < ids.length; index += 200) {
-      const page = await request<FeedbackQualityTicketCollection>(`/quality-tickets/?responses=${ids.slice(index, index + 200).join(',')}`);
+      const page = await reportingRead<FeedbackQualityTicketCollection>(`/quality-tickets/?responses=${ids.slice(index, index + 200).join(',')}`);
       Object.assign(tickets, page.tickets);
       if (page.automationReady === false) automationReady = false;
       else if (automationReady !== false && page.automationReady === true) automationReady = true;
     }
     return { tickets, automationReady };
   },
-  qualityTicketDetail: (id: number) => request<{ ticket: FeedbackQualityTicket | null; assignees: { id: number; name: string }[] }>(`/quality-tickets/${id}/`),
+  qualityTicketDetail: (id: number) => reportingRead<{ ticket: FeedbackQualityTicket | null; assignees: { id: number; name: string }[] }>(`/quality-tickets/${id}/`),
   updateQualityTicket: (id: number, payload: FeedbackQualityTicketAction & { requestId: string; expectedVersion: string }) =>
     request<{ ticket: FeedbackQualityTicket }>(`/quality-tickets/${id}/`, { method: 'POST', body: JSON.stringify(payload) }),
   analytics: (filters?: { formId?: number; formType?: FeedbackFormType }) => {
@@ -494,8 +552,9 @@ export const feedbackApi = {
     if (filters.submittedTo) params.set('submittedTo', filters.submittedTo);
     return request<{ analytics: FeedbackQuestionReport }>(`/analytics/questions/?${params}`);
   },
-  insightsDashboard: (filters: FeedbackDashboardFilters) => {
-    return reportingRead<{ analytics: FeedbackDashboardReport }>(`/analytics/insights/?${dashboardParams(filters)}`);
+  insightsDashboard: <T extends FeedbackDashboardFilters>(filters: T, refresh = false) => {
+    type Report = T extends { classificationsOnly: true } ? FeedbackTicketReport : FeedbackDashboardReport;
+    return dashboardReads.read(`/analytics/insights/?${dashboardParams(filters)}`, { revalidate: refresh }) as Promise<{ analytics: Report }>;
   },
   scoreClassifications: async (filters: FeedbackDashboardFilters, signal?: AbortSignal) => {
     const params = dashboardParams(filters);
@@ -504,6 +563,7 @@ export const feedbackApi = {
     return result.analytics.insights.classification;
   },
   myForms: (learnerId?: string | number | null) => request<{ forms: LearnerFeedbackListItem[] }>(`/my-forms/${learnerPreviewQuery(learnerId)}`),
+  latestAssignedRsvp: () => request<{ token: string | null }>('/my-rsvp/latest/'),
   myForm: (id: number, learnerId?: string | number | null) => request<{ form: FeedbackForm }>(`/my-forms/${id}/${learnerPreviewQuery(learnerId)}`),
   myDelivery: (id: number, learnerId?: string | number | null) => request<{ form: FeedbackForm }>(`/my-deliveries/${id}/${learnerPreviewQuery(learnerId)}`),
   myReviewDelivery: (id: number, learnerId?: string | number | null) => request<{ form: FeedbackForm }>(`/my-review-deliveries/${id}/${learnerPreviewQuery(learnerId)}`),

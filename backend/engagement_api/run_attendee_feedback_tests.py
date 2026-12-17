@@ -32,9 +32,9 @@ def main(extra_modules=()):
         from django.apps import apps
         from django.db import connections
         from login.models import LoginAccount
-        from learner_api.models import EnrolmentUser
+        from learner_api.models import Employer, EnrolmentUser, LearnerProfile, PlacementProgramme, PlacementCohort, PlacementGroup
         assert all(conn.vendor == 'sqlite' and conn.settings_dict['NAME'] == ':memory:' for conn in connections.all())
-        models = list(apps.get_app_config('engagement_api').get_models()) + [LoginAccount, EnrolmentUser]
+        models = list(apps.get_app_config('engagement_api').get_models()) + [LoginAccount, PlacementProgramme, PlacementCohort, PlacementGroup, EnrolmentUser, LearnerProfile, Employer]
         # No production DDL or migrations are invoked. Use actual model fields,
         # with private table names and no references to unprovisioned app tables.
         for model in models:
@@ -45,6 +45,12 @@ def main(extra_modules=()):
         with connections['default'].schema_editor() as editor:
             for model in models:
                 editor.create_model(model)
+        # SQLite uses the documented legacy coach projection. These fixture-only
+        # columns are absent from the canonical model's query-only aliases.
+        with connections['default'].cursor() as cursor:
+            table = connections['default'].ops.quote_name(LearnerProfile._meta.db_table)
+            cursor.execute(f'ALTER TABLE {table} ADD COLUMN coach_name text')
+            cursor.execute(f'ALTER TABLE {table} ADD COLUMN coach_email text')
         suite = unittest.defaultTestLoader.loadTestsFromNames([
             'engagement_api.test_attendee_feedback', *extra_modules,
         ])

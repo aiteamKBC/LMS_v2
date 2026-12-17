@@ -12,7 +12,7 @@ has no auth_user-based learners, so the generic spec's auth_user/DRF model is
 adapted to plain CSRF-exempt JSON views keyed on kind+id.
 
     POST /learner_api/evidence/<kind>/<pk>/upload/   (multipart: file, section_ref)
-    GET  /learner_api/evidence/<kind>/<pk>/          (optional ?section_ref= &status=)
+    GET  /learner_api/evidence/<kind>/<pk>/          (optional ?section_ref= &status= &include_activity=1)
     GET  /learner_api/evidence/<kind>/<pk>/<file_id>/download/
     DELETE /learner_api/evidence/<kind>/<pk>/<file_id>/   (own file, pre-submission)
 """
@@ -33,6 +33,7 @@ from django.views.decorators.csrf import csrf_exempt
 from .evidence_tables import ensure_evidence_tables, ensure_evidence_write_tables
 from .evidence_ownership import plan_component_id, profile_id_for_source
 from .evidence_retention import retained_by_submission
+from .progress_rules import progress_counts_as_achieved
 from .evidence_storage import (
     azure_configured, upload_to_quarantine, move_blob, get_download_sas,
     delete_blob,
@@ -320,10 +321,43 @@ def upload_evidence(request, kind, pk):
     )
 
 
+def _completed_evidence_activities(cur, kind, learner_profile_id):
+    """Match each upload to its activity attempt in one library-only read.
+
+    Uploads precede Finish. At upload time progress_entry_id can be empty or
+    point at a previous attempt. Never borrow its time for a new draft, or
+    replace the first matching attempt with a later, successful retake.
+    """
+    cur.execute(read_sql("""
+        select file_id, kind, passed, time_taken, review_required
+        from (
+            select e.id as file_id, p.kind, p.passed, p.time_taken,
+                   (coalesce(c.tutor_validation_required, false)
+                    or coalesce(c.coach_validation_required, true)
+                    or lower(c.type) = 'assignment') as review_required,
+                   row_number() over (partition by e.id order by p.submitted_at, p.id) as attempt_order
+              from "Learner".evidence_files e
+              join curriculum.components c on c.id = e.component_ref and c.id = e.section_ref
+              join "Learner".learner_progress_entries p
+                on p.learner_id = e.learner_profile_id and p.component_ref = c.id
+               and p.module_ref = c.module_catalogue_id and p.week_ref = c.week_id
+             where e.learner_kind = %s and e.learner_profile_id = %s and e.status = 'approved'
+               and p.deleted_at is null and p.kind in ('component', 'video', 'quiz')
+               and (p.started_at is null or p.started_at <= e.uploaded_at)
+               and p.submitted_at >= e.uploaded_at
+        ) attempts where attempt_order = 1
+    """, cur.db), [kind, learner_profile_id])
+    return {
+        str(file_id): {"timeTaken": clock or None, "reviewRequired": review_required}
+        for file_id, entry_kind, passed, clock, review_required in cur.fetchall()
+        if progress_counts_as_achieved(entry_kind, passed)
+    }
+
+
 # The learner's own evidence portfolio; staff assess it, so both may read (A5).
 @learner_self_or_staff(kwarg="pk")
 def list_evidence(request, kind, pk):
-    """The learner's evidence, newest first. Optional ?section_ref= & ?status= filters."""
+    """List evidence newest first, optionally including the completed activity."""
     if request.method != "GET":
         return _error("Method not allowed.", 405)
     if kind not in VALID_KINDS:
@@ -333,6 +367,7 @@ def list_evidence(request, kind, pk):
     where = ["learner_kind = %s", "learner_profile_id = %s"]
     section_ref = (request.GET.get("section_ref") or "").strip()
     status = (request.GET.get("status") or "").strip()
+    include_activity = request.GET.get("include_activity") == "1"
     if section_ref:
         where.append("section_ref = %s")
     if status:
@@ -357,6 +392,7 @@ def list_evidence(request, kind, pk):
                 params,
             )
             rows = cur.fetchall()
+            activities = _completed_evidence_activities(cur, kind, learner_profile_id) if include_activity and rows else {}
     except DatabaseError as exc:
         logger.warning("Could not list evidence: %s", exc)
         return _error("Could not load evidence.", 502)
@@ -382,6 +418,7 @@ def list_evidence(request, kind, pk):
             "trainingPlanDetails": _training_plan_details(r[8]),
             "componentRef": r[9],
             "progressEntryId": r[10],
+            **({"completedActivity": activities.get(str(r[0]))} if include_activity else {}),
             # False once the activity has been handed in: the file is part of
             # what was submitted for marking and is no longer the learner's to
             # withdraw. The UI hides Remove on this rather than offering an

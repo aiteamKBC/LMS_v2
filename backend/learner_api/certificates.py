@@ -15,7 +15,7 @@ from old_otjh.service import ServiceError
 
 from .learner_detail import SOURCE_MODELS, build_learner_detail
 from .certificate_progress import course_progress
-from .activity_requirements import has_required_hours
+from .activity_requirements import is_required_component
 from .certificate_display import CORRECTION_FIELDS, certificate_display
 from .journal_sources import learner_journal_view, learner_journal_reads
 
@@ -232,7 +232,7 @@ def _component_activity_progress(detail, components, *, required_only=False):
     done = 0
     final_test_passed = False
     for index, component in enumerate(components):
-        if required_only and not has_required_hours(component.get('expectedOtjh')):
+        if required_only and not is_required_component(component):
             continue
         quiz_meta = component.get("quizMeta") if isinstance(component.get("quizMeta"), dict) else {}
         component_key = _clean_text(component.get("componentId")) or f"quiz:{_clean_text(quiz_meta.get('quizId')) or f'{_clean_text(component.get('week'))}:{index}'}"

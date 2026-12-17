@@ -9,6 +9,7 @@ import { AppRoutes } from '@/router';
 import { ThemeProvider } from '@/hooks/useTheme';
 import { AnnouncementBanner } from '@/components/feature/AnnouncementBanner';
 import { lazy, Suspense } from 'react';
+import { GuidanceContinuity } from '@/features/studio/ai/GuidanceContinuity';
 
 const MonthlyLearnerUnsubscribePage = lazy(() => import('@/pages/monthly-learner-unsubscribe/page'));
 
@@ -28,7 +29,7 @@ export default function App() {
         <ToastProvider>
           <AiSettingsProvider>
             <AuthProvider>
-              <InclusionSignIn><SafeguardingSignIn><AppRoutes /></SafeguardingSignIn></InclusionSignIn>
+              <GuidanceContinuity><InclusionSignIn><SafeguardingSignIn><AppRoutes /></SafeguardingSignIn></InclusionSignIn></GuidanceContinuity>
               <ToastContainer />
             </AuthProvider>
           </AiSettingsProvider>

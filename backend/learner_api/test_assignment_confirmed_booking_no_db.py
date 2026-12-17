@@ -26,6 +26,7 @@ class ConfirmedAssignmentBookingTests(SimpleTestCase):
         }
         self.models = {kind: MagicMock() for kind in ('commercial', 'apprenticeship')}
         for model in self.models.values():
+            model.all_learners.filter.return_value.defer.return_value = model.all_learners.filter.return_value
             model.all_learners.filter.return_value.first.return_value = self.source
         self.patch('learner_api.calendar.SOURCE_MODELS', self.models)
         self.record = self.patch('learner_api.calendar._learner_calendar_record', return_value=None)

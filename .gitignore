@@ -257,6 +257,7 @@ $RECYCLE.BIN/
 
 # Manual QA / browser-driving scratch harness
 /.qa-tmp/
+/backend/.qa-tmp/
 
 # Ad-hoc UI verification screenshots & recordings.
 # Anchored to the frontend root so /frontend/public assets stay tracked.
@@ -324,3 +325,6 @@ $RECYCLE.BIN/
 
 # performance diagnostics — local only
 /backend/perf/
+
+# Local QA checkpoints and temporary PostgreSQL clusters
+/backend/.qa-tmp/

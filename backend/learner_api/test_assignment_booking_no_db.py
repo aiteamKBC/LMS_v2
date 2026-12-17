@@ -16,6 +16,7 @@ import json
 import logging
 import types
 import unittest
+from contextlib import nullcontext
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -50,6 +51,7 @@ class AssignmentBookingTests(unittest.TestCase):
                                              coach_email='coach@example.invalid', coach_name='Synthetic coach',
                                              lifecycle_status='active')
         self.source = Mock()
+        self.source.all_learners.filter.return_value.defer.return_value = self.source.all_learners.filter.return_value
         self.source.all_learners.filter.return_value.first.return_value = self.learner
         self.event = {'eventKey': 'review:248:REV-SYNTHETIC:1', 'source': 'mcr', 'learnerId': '248',
                       'targetDate': '2026-10-16', 'status': 'not-scheduled',
@@ -129,6 +131,7 @@ class AssignmentBookingTests(unittest.TestCase):
         self.mark_imported = Mock()
         self.imported_mcm = Mock(return_value=('2026-10', None))
         self.ns = dict(__package__='learner_api', json=json, datetime=datetime,
+                       performance_stage=lambda _name: nullcontext(),
                        FIRST_SESSION_TYPE='first-session',
                        _s=lambda value: str(value or '').strip(), JsonResponse=Response,
                        DatabaseError=type('DatabaseError', (Exception,), {}), logger=logging.getLogger(__name__),

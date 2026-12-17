@@ -1,9 +1,10 @@
-import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
+import { Link, useInRouterContext } from 'react-router-dom';
+import { positiveId, useFeedbackNavigation, useFeedbackScroll } from './useFeedbackNavigation';
 import { WorkspaceHeroBanner } from '@/components/feature/WorkspaceHeroBanner';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BarChart3, CalendarDays, ChevronRight, ClipboardList, GraduationCap, Info, Lightbulb, SlidersHorizontal, ThumbsUp, TrendingUp, TriangleAlert, Users } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, Tooltip, XAxis, YAxis } from 'recharts';
-import { feedbackApi, type FeedbackDashboardFilters, type FeedbackDashboardReport, type FeedbackFormType, type FeedbackScoreClass } from '@/api/feedback';
+import { feedbackApi, type FeedbackDashboardFilters, type FeedbackDashboardReport, type FeedbackFormType } from '@/api/feedback';
 import { Plot } from './FeedbackInsightCharts';
 import { dashboardPeriod, FEEDBACK_TYPE_LABELS, negativeCategories, qualityDashboardFeedbackTypeEntries, rankedQuestions, ukCalendarDate, weeklyClassifications } from './feedbackDashboardData';
 import styles from './FeedbackDashboard.module.css';
@@ -45,65 +46,124 @@ function QuestionRanking({ report, kind }: { report: FeedbackDashboardReport; ki
   </Panel>;
 }
 
-export function ReviewList({ report, onViewResponse, active: enabled }: { report: FeedbackDashboardReport; onViewResponse: (id: number) => void; active: boolean }) {
-  const [expanded, setExpanded] = useState(false);
-  const [page, setPage] = useState(1);
-  const negatives = useMemo(() => report.insights!.classification!.responses.filter(item => item.classification === 'negative'), [report]);
-  const pages = Math.max(1, Math.ceil(negatives.length / 5));
+type ReviewProps = {
+  report: FeedbackDashboardReport;
+  onViewResponse: (id: number) => void;
+  active: boolean;
+  reviewPage?: number;
+  onPage?: (page: number) => void;
+};
+
+type TicketState = { status: string; error?: string; checked: number };
+
+export function ReviewList({ report, onViewResponse, active: enabled, reviewPage, onPage }: ReviewProps) {
+  const inRouter = useInRouterContext();
+  const [localPage, setLocalPage] = useState(0);
+  const page = reviewPage ?? localPage;
+  const setPage = onPage ?? setLocalPage;
+  const expanded = page > 0;
+  const flagged = useMemo(() => report.insights!.classification!.responses.filter(
+    item => item.classification === 'negative' || item.classification === 'neutral',
+  ), [report]);
+  const pages = Math.max(1, Math.ceil(flagged.length / 5));
   const current = Math.min(page, pages);
-  const visible = expanded ? negatives.slice((current - 1) * 5, current * 5) : negatives.slice(0, 3);
-  const [qualityTickets, setQualityTickets] = useState<Record<number, 'pending' | 'error' | string>>({});
-  const [qualityErrors, setQualityErrors] = useState<Record<number, string>>({});
-  const formatQualityStatus = (status: string) => status
-    .replace(/[-_]+/g, ' ')
-    .replace(/\b\w/g, character => character.toUpperCase());
+  const visible = useMemo(() => expanded ? flagged.slice((current - 1) * 5, current * 5) : flagged.slice(0, 3),
+    [expanded, current, flagged]);
+  const cache = useRef(new Map<number, TicketState>());
+  const [states, setStates] = useState<Record<number, TicketState>>({});
   useEffect(() => {
-    if (!enabled || !negatives.length) return;
+    if (!enabled || !visible.length) return;
     let active = true;
-    let revision = 0;
-    // Read-only: tickets are created by the submission worker or explicitly by
-    // Quality staff. One batched collection request (200 ids per call).
-    const refreshStatuses = (initial = false) => {
-      const current = ++revision;
-      if (initial) setQualityTickets(value => Object.fromEntries(negatives.map(item => [item.responseId, value[item.responseId] ?? 'pending'])));
-      feedbackApi.qualityTickets(negatives.map(item => item.responseId)).then(({ tickets }) => {
-        if (!active || current !== revision) return;
-        setQualityTickets(Object.fromEntries(negatives.map(item => [item.responseId, tickets[item.responseId]?.status ?? 'none'])));
-        setQualityErrors(Object.fromEntries(negatives.map(item => [item.responseId, tickets[item.responseId]?.error ?? ''])));
-      }).catch(error => {
-        if (!active || current !== revision) return;
-        // Keep the last known states; only mark rows that never loaded.
-        setQualityTickets(value => Object.fromEntries(negatives.map(item => [item.responseId, value[item.responseId] && value[item.responseId] !== 'pending' ? value[item.responseId] : 'error'])));
-        setQualityErrors(value => Object.fromEntries(negatives.map(item => [item.responseId, value[item.responseId] || (error instanceof Error ? error.message : 'Ticket states are unavailable.')])));
-      });
+    let loading = false;
+    const ids = visible.map(item => item.responseId);
+    const snapshot = () => setStates(Object.fromEntries(ids.map(id => [id, cache.current.get(id)])));
+    const store = (id: number, state: TicketState) => {
+      cache.current.set(id, state);
+      if (cache.current.size > 100) cache.current.delete(cache.current.keys().next().value!);
     };
-    refreshStatuses(true);
-    const refreshOnFocus = () => refreshStatuses();
-    const ticketChanged = (event: Event) => {
-      const detail = (event as CustomEvent<{ responseId: number; status: string }>).detail;
-      if (negatives.some(item => item.responseId === detail.responseId)) {
-        revision += 1;  // Invalidate any in-flight read older than this change.
-        setQualityTickets(value => ({ ...value, [detail.responseId]: detail.status }));
-        setQualityErrors(value => ({ ...value, [detail.responseId]: '' }));
+    const refresh = async (force = false) => {
+      if (loading) return;
+      const needed = ids.filter(id => force || Date.now() - (cache.current.get(id)?.checked ?? 0) >= 30000);
+      if (!needed.length) return;
+      loading = true;
+      const previous = needed.map(id => cache.current.get(id));
+      try {
+        const { tickets } = await feedbackApi.qualityTickets(needed);
+        if (!active) return;
+        needed.forEach((id, index) => {
+          if (cache.current.get(id) !== previous[index]) return;
+          store(id, { status: tickets[id]?.status ?? 'none', error: tickets[id]?.error, checked: Date.now() });
+        });
+      } catch (error) {
+        if (!active) return;
+        needed.forEach((id, index) => {
+          if (cache.current.get(id) !== previous[index]) return;
+          store(id, { status: previous[index]?.status ?? 'error', checked: 0,
+            error: error instanceof Error ? error.message : 'Ticket states are unavailable.' });
+        });
+      } finally {
+        loading = false;
+        if (active) snapshot();
       }
     };
-    window.addEventListener(QUALITY_TICKET_CHANGED, ticketChanged);
-    window.addEventListener('focus', refreshOnFocus);
-    const interval = window.setInterval(() => { if (document.visibilityState === 'visible') refreshStatuses(); }, 30000);
+    const changed = (event: Event) => {
+      const { responseId, status } = (event as CustomEvent<{ responseId: number; status: string }>).detail;
+      store(responseId, { status, checked: Date.now() });
+      if (ids.includes(responseId)) snapshot();
+    };
+    const focus = () => { void refresh(true); };
+    snapshot();
+    void refresh();
+    window.addEventListener(QUALITY_TICKET_CHANGED, changed);
+    window.addEventListener('focus', focus);
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void refresh(true); }, 30000);
     return () => {
       active = false;
-      window.removeEventListener('focus', refreshOnFocus);
-      window.removeEventListener(QUALITY_TICKET_CHANGED, ticketChanged);
-      window.clearInterval(interval);
+      window.removeEventListener('focus', focus);
+      window.removeEventListener(QUALITY_TICKET_CHANGED, changed);
+      window.clearInterval(timer);
     };
-  }, [negatives, enabled]);
-  return <Panel title="Action Needed — Feedback to Review" subtitle={`Negative scores below ${NEUTRAL_SCORE_MIN}% · review the original answers`} icon={<TriangleAlert size={25} />} className={styles.action} right={<button type="button" className={styles.link} disabled={!negatives.length} onClick={() => { setExpanded(value => !value); setPage(1); }}>{expanded ? 'Show latest' : `View all ${negatives.length}`} →</button>}>
-    {visible.length ? <div className={styles.reviewRows}>{visible.map(item => { const ticket = qualityTickets[item.responseId]; const normalizedStatus = ticket && !['pending', 'error', 'none'].includes(ticket) ? ticket.toLowerCase().replace(/[-_\s]+/g, '-') : ''; return <article key={item.responseId} className={styles.reviewRow}><span className={styles.negativePill}><TriangleAlert size={12} />Needs review</span><div><strong>{item.contextTitle || item.formTitle}</strong><small>{item.formTitle} · v{item.version}{item.groupName ? ` · ${item.groupName}` : ''}</small><small>{item.scoredQuestions} scored questions · {item.respondent}</small></div><time dateTime={item.submittedAt || undefined}>{item.submittedAt ? dateLabel(item.submittedAt) : 'Date unavailable'}</time><span className={styles.score}>{item.score == null ? '—' : `${Math.round(item.score)}%`}</span><span className={styles.reviewActions}><button type="button" className={styles.reviewButton} aria-label={`Review response ${item.responseId}`} onClick={() => onViewResponse(item.responseId)}>Review<ChevronRight size={12} /></button>{ticket && <span className={`${styles.qualityStatus} ${ticket === 'pending' ? '' : ticket === 'error' ? styles.qualityFailed : normalizedStatus === 'open' ? styles.qualityOpen : normalizedStatus === 'closed' ? styles.qualityClosed : normalizedStatus === 'resolved' ? styles.qualityResolved : normalizedStatus === 'in-progress' ? styles.qualityInProgress : ''}`}>{ticket === 'pending' ? 'Loading Quality ticket…' : ticket === 'error' ? 'Quality ticket status unavailable' : ticket === 'none' ? 'No Quality ticket yet' : `Quality ticket: ${formatQualityStatus(ticket)}`}</span>}{qualityErrors[item.responseId] && <small className={styles.qualityError}>{qualityErrors[item.responseId]}</small>}</span></article>; })}</div> : <div className={styles.empty}>No negative responses in this selection.</div>}
+  }, [visible, enabled]);
+
+  return <Panel title="Action Needed — Feedback to Review"
+    subtitle={`Negative below ${NEUTRAL_SCORE_MIN}% · Neutral from ${NEUTRAL_SCORE_MIN}% to below ${POSITIVE_SCORE_MIN}%`}
+    icon={<TriangleAlert size={25} />} className={styles.action}
+    right={<button type="button" className={styles.link} disabled={!flagged.length} onClick={() => setPage(expanded ? 0 : 1)}>
+      {expanded ? 'Show latest' : `View all ${flagged.length}`} →
+    </button>}>
+    {visible.length ? <div className={styles.reviewRows}>{visible.map(item => {
+      const state = states[item.responseId];
+      const ticket = state?.status ?? 'pending';
+      const status = ['pending', 'error', 'none'].includes(ticket) ? '' : ticket.toLowerCase().replace(/[-_\s]+/g, '-');
+      const tone = status === 'open' ? styles.qualityOpen : status === 'closed' ? styles.qualityClosed
+        : status === 'resolved' ? styles.qualityResolved : status === 'in-progress' ? styles.qualityInProgress : '';
+      const ticketLabel = ticket === 'pending' ? 'Loading Quality ticket…' : ticket === 'error' ? 'Quality ticket status unavailable'
+        : ticket === 'none' ? 'No Quality ticket yet' : 'Quality ticket: ' + ticket.replace(/[-_]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+      return <article key={item.responseId} className={styles.reviewRow} data-classification={item.classification}>
+        <span className={styles.classPill}>{item.classification === 'neutral'
+          ? <><SlidersHorizontal size={12} />Neutral</> : <><TriangleAlert size={12} />Negative</>}</span>
+        <div><strong>{item.contextTitle || item.formTitle}</strong>
+          <small>{item.formTitle} · v{item.version}{item.groupName ? ` · ${item.groupName}` : ''}</small>
+          <small>{item.scoredQuestions} scored questions · {item.respondent}</small></div>
+        <time dateTime={item.submittedAt || undefined}>{item.submittedAt ? dateLabel(item.submittedAt) : 'Date unavailable'}</time>
+        <span className={styles.score}>{item.score == null ? '—' : `${item.score}%`}</span>
+        <span className={styles.reviewActions}>
+          <button type="button" className={styles.reviewButton} aria-label={`Review response ${item.responseId}`} onClick={() => onViewResponse(item.responseId)}>Review<ChevronRight size={12} /></button>
+          {status && inRouter
+            ? <Link className={`${styles.qualityStatus} ${tone}`} state={{ feedbackOverlay: true }}
+                to={`/curriculum/quality?view=feedbacks&response=${item.responseId}`}>{ticketLabel}</Link>
+            : <span className={`${styles.qualityStatus} ${ticket === 'error' ? styles.qualityFailed : tone}`}>{ticketLabel}</span>}
+          {state?.error && <small className={styles.qualityError}>{state.error}</small>}
+        </span>
+      </article>;
+    })}</div> : <div className={styles.empty}>No negative or neutral responses in this selection.</div>}
     {expanded && pages > 1 && <div className={styles.pager}><button type="button" className={styles.link} disabled={current === 1} onClick={() => setPage(current - 1)}>Previous</button><span>{current} / {pages}</span><button type="button" className={styles.link} disabled={current === pages} onClick={() => setPage(current + 1)}>Next</button></div>}
   </Panel>;
 }
 
-function DashboardContent({ report, onViewResponse, active }: { report: FeedbackDashboardReport; onViewResponse: (id: number) => void; active: boolean }) {
+function DashboardContent({ report, onViewResponse, active }: ReviewProps) {
+  const { params, change } = useFeedbackNavigation();
+  const scroll = useFeedbackScroll<HTMLDivElement>('analytics', active);
   const counts = report.insights!.classification!;
   const scored = counts.positive + counts.neutral + counts.negative;
   const pie = kinds.map(item => ({ ...item, value: counts[item.key] }));
@@ -115,14 +175,15 @@ function DashboardContent({ report, onViewResponse, active }: { report: Feedback
   const kpis = [
     { label: 'Submitted feedback', value: counts.total, icon: <ClipboardList size={23} />, note: 'Completed responses in selection', tone: '' },
     { label: 'Positive responses', value: counts.positive, icon: <ThumbsUp size={23} />, note: scored ? `${Math.round(counts.positive / scored * 100)}% of scored responses` : 'No scored responses', tone: styles.green },
-    { label: 'Negative responses', value: counts.negative, icon: <TriangleAlert size={23} />, note: `Scores below ${NEUTRAL_SCORE_MIN}% · needs review`, tone: styles.red },
-    { label: 'Neutral responses', value: counts.neutral, icon: <SlidersHorizontal size={23} />, note: `Scores from ${NEUTRAL_SCORE_MIN}% to below ${POSITIVE_SCORE_MIN}%`, tone: styles.amber },
+    { label: 'Negative responses', value: counts.negative, icon: <TriangleAlert size={23} />, note: scored ? `${Math.round(counts.negative / scored * 100)}% of scored responses` : 'No scored responses', tone: styles.red },
+    { label: 'Neutral responses', value: counts.neutral, icon: <SlidersHorizontal size={23} />, note: scored ? `${Math.round(counts.neutral / scored * 100)}% of scored responses` : 'No scored responses', tone: styles.amber },
     { label: 'Response rate', value: report.coverage.rate == null ? '—' : `${report.coverage.rate}%`, icon: <Users size={23} />, note: `All-time · ${report.coverage.submitted} / ${report.coverage.assigned ?? 'unknown'} assigned`, tone: '' },
   ];
   return <>
-    <div className={styles.kpis}>{kpis.map(item => <section aria-label={item.label} key={item.label} className={styles.kpi}><span className={`${styles.kpiIcon} ${item.tone}`}>{item.icon}</span><div><h3>{item.label}</h3><strong>{item.value}</strong><p>{item.note}</p></div></section>)}</div>
+    <div ref={scroll} className={styles.kpis}>{kpis.map(item => <section aria-label={item.label} key={item.label} className={styles.kpi}><span className={`${styles.kpiIcon} ${item.tone}`}>{item.icon}</span><div><h3>{item.label}</h3><strong>{item.value}</strong><p>{item.note}</p></div></section>)}</div>
     <div className={styles.mainGrid}>
-      <ReviewList report={report} active={active} onViewResponse={onViewResponse} />
+      <ReviewList report={report} active={active} onViewResponse={onViewResponse}
+        reviewPage={positiveId(params.get('reviewPage')) ?? 0} onPage={page => change({ reviewPage: page || null })} />
       <Panel title="Feedback Response Split" right={<span className={styles.badge}>Selected feedback</span>}>
         {counts.total ? <div className={styles.split}><div className={styles.donut}><Plot label="Analytics response split" height={206}><PieChart><Pie data={pie} dataKey="value" nameKey="label" innerRadius={61} outerRadius={83} paddingAngle={1} isAnimationActive={false}>{pie.map(item => <Cell key={item.key} fill={item.color} />)}</Pie><Tooltip content={<SplitTooltip />} position={{ x: 6, y: 6 }} wrapperStyle={{ pointerEvents: 'none' }} isAnimationActive={false} /></PieChart></Plot><div className={styles.donutCenter}><strong>{counts.total}</strong><span>Submitted feedback</span></div></div><ul className={`${styles.legend} ${styles.splitLegend}`}>{pie.map(item => <li key={item.key}><i aria-hidden="true" style={{ background: item.color }} /><div><span>{item.label} responses</span><strong>{item.value} ({Math.round(item.value / counts.total * 100)}%)</strong></div></li>)}</ul></div> : <p className={styles.empty}>No submitted feedback in this selection.</p>}
       </Panel>
@@ -151,21 +212,26 @@ function DashboardContent({ report, onViewResponse, active }: { report: Feedback
 }
 
 export function FeedbackDashboard({ onViewResponse, active: enabled = true, revision = 0 }: { onViewResponse: (id: number) => void; active?: boolean; revision?: number }) {
-  const [formType, setFormType] = useState<FeedbackFormType | 'all'>('post_lecture');
-  const [weeks, setWeeks] = useState(8);
-  const [classification, setClassification] = useState<FeedbackScoreClass | 'all'>('all');
-  const [group, setGroup] = useState('');
-  const [moduleId, setModuleId] = useState('');
+  const { params, change } = useFeedbackNavigation();
+  const type = params.get('type');
+  const formType = type === 'all' ? 'all' : type && Object.prototype.hasOwnProperty.call(FEEDBACK_TYPE_LABELS, type)
+    ? type as FeedbackFormType : 'post_lecture';
+  const period = params.get('weeks');
+  const weeks = period && ['0', '4', '8', '12'].includes(period) ? Number(period) : 8;
+  const classification = kinds.find(item => item.key === params.get('classification'))?.key ?? 'all';
+  const group = params.get('group') || '';
+  const moduleId = params.get('module') || '';
+  const filter = (fields: Record<string, string | null>) => change({ ...fields, reviewPage: null });
   const [today] = useState(() => ukCalendarDate(new Date()));
   const [retry, setRetry] = useState(0);
-  const cache = useRef(new Map<string, FeedbackDashboardReport>());
+  const cache = useRef(new Map<string, { report: FeedbackDashboardReport; at: number }>());
   const requests = useRef(new Map<string, number>());
   const [updating, setUpdating] = useState(false);
   const [result, setResult] = useState<{ key: string; report?: FeedbackDashboardReport; error?: string } | null>(null);
   const filters: FeedbackDashboardFilters = { ...(formType !== 'all' ? { formType } : {}), ...(group ? { groupId: group } : {}), ...(moduleId ? { moduleId } : {}), ...(classification !== 'all' ? { classification } : {}), ...dashboardPeriod(today, weeks) };
   const cacheKey = JSON.stringify([filters, revision]);
   const key = JSON.stringify([cacheKey, retry]);
-  const report = (result?.key === key ? result.report : undefined) || cache.current.get(cacheKey);
+  const report = (result?.key === key ? result.report : undefined) || cache.current.get(cacheKey)?.report;
   const error = result?.key === key ? result.error : undefined;
   const groups = report?.groups || result?.report?.groups || [];
   const modules = report?.modules || result?.report?.modules || [];
@@ -173,41 +239,45 @@ export function FeedbackDashboard({ onViewResponse, active: enabled = true, revi
   useEffect(() => {
     if (!enabled) return;
     let active = true;
+    const [cacheKey, attempt] = JSON.parse(key) as [string, number];
     setUpdating(true);
-    const [cacheKey] = JSON.parse(key) as [string, number];
     const requestNumber = (requests.current.get(cacheKey) || 0) + 1;
     requests.current.set(cacheKey, requestNumber);
     const [request] = JSON.parse(cacheKey) as [FeedbackDashboardFilters, number];
-    feedbackApi.insightsDashboard(request).then(({ analytics }) => {
+    const read = attempt || revision ? feedbackApi.insightsDashboard(request, true) : feedbackApi.insightsDashboard(request);
+    read.then(({ analytics }) => {
       if (!analytics.insights?.classification) throw new Error('Score classifications are not available in this report.');
       if (requests.current.get(cacheKey) !== requestNumber) return;
-      cache.current.set(cacheKey, analytics);
+      cache.current.set(cacheKey, { report: analytics, at: Date.now() });
+      requests.current.delete(cacheKey);
       if (cache.current.size > 10) cache.current.delete(cache.current.keys().next().value!);
       if (active) { setResult({ key, report: analytics }); setUpdating(false); }
     }).catch(error => {
       if (active) {
         const status = error && typeof error === 'object' && 'status' in error ? Number(error.status) : 0;
         if (status === 401 || status === 403) { cache.current.clear(); requests.current.clear(); }
-        setResult({ key, report: cache.current.get(cacheKey), error: error instanceof Error ? error.message : 'Could not load analytics.' });
+        setResult({ key, report: cache.current.get(cacheKey)?.report, error: error instanceof Error ? error.message : 'Could not load analytics.' });
         setUpdating(false);
       }
     });
     return () => { active = false; };
-  }, [key, enabled]);
+  }, [key, enabled, revision]);
   useEffect(() => {
     if (!enabled) return;
-    const refresh = () => setRetry(value => value + 1);
+    const refresh = () => {
+      if (Date.now() - (cache.current.get(cacheKey)?.at ?? 0) >= 30000) setRetry(value => value + 1);
+    };
     window.addEventListener('focus', refresh);
     return () => window.removeEventListener('focus', refresh);
-  }, [enabled]);
+  }, [enabled, cacheKey]);
   return <section aria-label="Analytics dashboard" className={styles.root}>
-    <WorkspaceHeroBanner title="Analytics" description="Monitor positive and negative feedback, response trends and questions that need your attention." icon="ri-bar-chart-box-line" />
+    <WorkspaceHeroBanner title="Analytics" description="Monitor positive, neutral and negative feedback, response trends and questions that need your attention." icon="ri-bar-chart-box-line" />
     <div className={styles.filters}><div className={styles.filterFields}>
-      <div className={styles.filter}><ClipboardList className={styles.filterIcon} size={34} /><label>Feedback type filter<select aria-label="Analytics feedback type" value={formType} onChange={event => { setFormType(event.target.value as typeof formType); setGroup(''); setModuleId(''); }}><option value="all">All Feedback Types</option>{qualityDashboardFeedbackTypeEntries().map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label></div>
-      <div className={styles.filter}><CalendarDays className={styles.filterIcon} size={34} /><label>Date range<select aria-label="Analytics date range" value={weeks} onChange={event => setWeeks(Number(event.target.value))}><option value={4}>Last 4 weeks</option><option value={8}>Last 8 weeks</option><option value={12}>Last 12 weeks</option><option value={0}>All time</option></select></label></div>
-      <div className={styles.filter}><SlidersHorizontal className={styles.filterIcon} size={34} /><label>Classification<select aria-label="Analytics classification" value={classification} onChange={event => setClassification(event.target.value as typeof classification)}><option value="all">All classifications</option>{kinds.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}</select></label></div>
-      <div className={styles.filter}><Users className={styles.filterIcon} size={34} /><label>Learner group<select aria-label="Analytics learner group" value={group} disabled={!report} onChange={event => { setGroup(event.target.value); setModuleId(''); }}><option value="">All groups</option>{groups.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></div>
-      <div className={styles.filter}><GraduationCap className={styles.filterIcon} size={34} /><label>Module<select aria-label="Analytics module" value={moduleId} disabled={!report || (!modules.length && !moduleId)} onChange={event => setModuleId(event.target.value)}><option value="">All modules</option>{modules.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}{moduleId && !modules.some(item => item.id === moduleId) && <option value={moduleId}>Selected module (not in current list)</option>}</select></label></div>
+      <div className={styles.filter}><ClipboardList className={styles.filterIcon} size={34} /><label>Feedback type filter<select aria-label="Analytics feedback type" value={formType} onChange={event => filter({ type: event.target.value, group: null, module: null })}><option value="all">All Feedback Types</option>{qualityDashboardFeedbackTypeEntries().map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label></div>
+      <div className={styles.filter}><CalendarDays className={styles.filterIcon} size={34} /><label>Date range<select aria-label="Analytics date range" value={weeks} onChange={event => filter({ weeks: event.target.value })}><option value={4}>Last 4 weeks</option><option value={8}>Last 8 weeks</option><option value={12}>Last 12 weeks</option><option value={0}>All time</option></select></label></div>
+      <div className={styles.filter}><SlidersHorizontal className={styles.filterIcon} size={34} /><label>Classification<select aria-label="Analytics classification" value={classification} onChange={event => filter({ classification: event.target.value })}><option value="all">All classifications</option>{kinds.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}</select></label></div>
+      <div className={styles.filter}><Users className={styles.filterIcon} size={34} /><label>Learner group<select aria-label="Analytics learner group" value={group} disabled={!report} onChange={event => filter({ group: event.target.value, module: null })}><option value="">All groups</option>{groups.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></div>
+      <div className={styles.filter}><GraduationCap className={styles.filterIcon} size={34} /><label>Module<select aria-label="Analytics module" value={moduleId} disabled={!report || (!modules.length && !moduleId)} onChange={event => filter({ module: event.target.value })}><option value="">All modules</option>{modules.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}{moduleId && !modules.some(item => item.id === moduleId) && <option value={moduleId}>Selected module (not in current list)</option>}</select></label></div>
     </div><aside className={styles.scope}><Info size={21} /><div><strong>Showing data for {label}</strong>All panels follow this selection. Group and module use the values saved with the lecture or form.</div></aside></div>
     <div><button type="button" className={styles.link} disabled={updating} onClick={() => setRetry(value => value + 1)}>Refresh analytics</button>{report && updating && <span role="status" className={styles.subtitle}> Updating analytics…</span>}</div>
     {error && <div role="alert" className={styles.error}>{report && 'Could not refresh analytics. Showing the previous report. '}{error} <button type="button" className={styles.link} onClick={() => setRetry(value => value + 1)}>Retry analytics</button></div>}

@@ -1,3 +1,5 @@
+import { useActivityGuidanceWorkflow } from '@/features/studio/ai/guidance';
+import { GuidanceScreenRegistration } from '@/features/studio/ai/GuidanceProvider';
 import { useExplicitDialogDismissal } from '@/components/feature/DialogDismissalPolicy';
 import { useComponentActivityLifecycle, completionTimeFor, decodeInlineText, type TimeSource } from './useComponentActivityLifecycle';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
@@ -38,7 +40,7 @@ import { ReflectionWindow } from '@/components/feature/ReflectionWindow';
 import { ActivityKsbMappings } from '@/components/feature/ActivityKsbMappings';
 import { SavedReflection } from '@/components/feature/SavedReflection';
 import { FormattedFeedback } from '@/components/feature/FormattedFeedback';
-import { formatClock } from '@/components/feature/ReflectionWindow.helpers';
+import { formatClock, parseClockSeconds } from '@/components/feature/ReflectionWindow.helpers';
 import { ReflectionChoicePopup } from '@/components/feature/ReflectionChoicePopup';
 import { VideoPlayer, parseVideoUrl } from '@/components/feature/VideoPlayer';
 
@@ -53,6 +55,7 @@ import { CompletionTimeDialog } from '@/components/feature/CompletionTimeDialog'
 import { RowsSkeleton } from '@/components/feature/Skeletons';
 import { ActivitySidebar } from './ActivitySidebar';
 import { ActivityPlanDetails } from './ActivityPlanDetails';
+import { optionalVideoTimePrompt } from '@/utils/activityPlan';
 import { AudioYouTubeAlternative } from './AudioYouTubeAlternative';
 
 import { componentRoute } from './componentRoute';
@@ -65,6 +68,7 @@ import { AssignmentBriefPanel } from './AssignmentBriefSections';
 
 import { absoluteDocUrl, resolveDocEmbed } from '@/lib/docEmbed';
 import { normalizeAuthoredHtml, sanitizeCurriculumHtml } from '@/lib/curriculumHtml';
+import { embeddedReadingPdfs } from './embeddedReadingPdf';
 import { AuthoredContent } from '@/components/feature/AuthoredContent';
 import { downloadReadingPdf, readingFiles } from './readingDownloads';
 import { SlideDeckViewer } from '@/components/feature/SlideDeckViewer';
@@ -113,7 +117,7 @@ export function ActivityCompletionDialogs({ activity }: { activity: ComponentAct
             selectedSource={timeSource}
             manualTimeOnly={usesManualTimeOnly}
             continueToReflection={phase === 'time-entry' && component?.reflectionRequired !== false}
-            timeEntryHint={isLiveSession ? 'Enter the time you spent on this session to continue.' : undefined}
+            timeEntryHint={isLiveSession ? 'Enter the time you spent on this session to continue.' : optionalVideoTimePrompt(component, submittedTimeSeconds)}
             evidenceFileName={evidenceFileLabel}
             submitting={submitting}
             error={submitError}
@@ -208,7 +212,7 @@ export default function ComponentViewPage({ studio }: { studio?: { kind: Learner
         ) : component.durationMinutes != null && (
           <span className="inline-flex items-center gap-1"><AppIcon className="ri-time-line" />{component.durationMinutes} min</span>
         )}
-        <ActivityPlanDetails hours={component.expectedOtjh} componentType={component.type} kind={kind} learnerId={id} />
+        <ActivityPlanDetails hours={component.expectedOtjh} componentType={component.type} optionalVideo={component.optionalVideo} kind={kind} learnerId={id} />
         {weekLabel && <span className="inline-flex items-center gap-1"><AppIcon className="ri-calendar-line" />{weekLabel}</span>}
       </div>
     </div>
@@ -216,9 +220,11 @@ export default function ComponentViewPage({ studio }: { studio?: { kind: Learner
 
   const content = (
       <div className="mx-auto page-container min-w-0 w-full space-y-3 p-3 md:space-y-4 md:p-6">
+        {isAssignment && expiredTiming && <GuidanceScreenRegistration workflow="assignment" page="Monthly Assignment" priority={80} step="Restore saved activity time" state={recoveringTiming ? 'loading' : 'blocked'} next="assignment-restore-time"
+          errors={['Activity time must be restored before submission can finish.']} actions={[{target:'assignment-restore-time',label:'Restore saved time',instruction:'Use Restore saved time to synchronize the existing timer, then retry submission yourself.',enabled:!recoveringTiming}]} />}
         {expiredTiming && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4">
           <p>Your time needs to sync before you finish. Your previous time and answers are kept.</p>
-          <button type="button" disabled={recoveringTiming} onClick={restartTiming} className="mt-2 font-semibold underline">{recoveringTiming ? 'Restoring...' : 'Restore saved time'}</button>
+          <button data-studio-guide="assignment-restore-time" type="button" disabled={recoveringTiming} onClick={restartTiming} className="mt-2 font-semibold underline">{recoveringTiming ? 'Restoring...' : 'Restore saved time'}</button>
         </div>}
         {timingSyncError && <p role="status" className="rounded-xl border border-amber-300 p-3">{timingSyncError}</p>}
         {timingNotice && <p role="status" className="rounded-xl border p-3">{timingNotice}</p>}
@@ -462,6 +468,9 @@ export default function ComponentViewPage({ studio }: { studio?: { kind: Learner
                     {completedTime && <span className="font-mono">· {completedTime}</span>}
                   </p>
                   <p className="mt-1 text-xs text-emerald-800">Your completion for {weekLabel} is saved.</p>
+                  {isVideo && component.optionalVideo === true && canRecordTime && !repeating && parseClockSeconds(completedTime) === 0 && (
+                    <p className="mt-1 text-xs text-emerald-800">No time was recorded. To log study time, choose Record another attempt below.</p>
+                  )}
                   {refreshError && <p role="alert" className="mt-2 text-xs text-amber-900">{refreshError}</p>}
                   {rewardNotice && <p role="status" className="mt-2 text-xs text-amber-900">{rewardNotice}</p>}
                   <div className="mt-3 flex flex-wrap items-center gap-3">
@@ -655,6 +664,7 @@ function CompletionConfirmPopup({
   onSelectSource: (source: TimeSource) => void; onCancel: () => void; onConfirm: () => void;
   onRecoverTiming?: () => void; recoveringTiming?: boolean;
 }) {
+  const guidanceWorkflow = useActivityGuidanceWorkflow(noun);
   const titleId = useId();
   const explicitDismissal = useExplicitDialogDismissal();
   const timeReviewId = useId();
@@ -683,6 +693,11 @@ function CompletionConfirmPopup({
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-foreground-950/35 px-4 py-6 backdrop-blur-[2px]">
+      {guidanceWorkflow && <GuidanceScreenRegistration workflow={guidanceWorkflow} page="Reading Room" dialog="Completion confirmation" priority={100} leave="activity-confirm-close"
+        step={reviewingManualTime ? 'Review entered time' : 'Confirm activity completion'} state={submitting ? 'loading' : error || timeIssue ? 'blocked' : 'available'} next="activity-confirm"
+        errors={error || timeIssue ? ['Review the completion or time validation message before continuing.'] : []}
+        actions={[{target:'activity-confirm',label:reviewingManualTime ? 'Confirm time' : continueToReflection ? 'Continue' : 'Confirm',instruction:'Review the recorded time and completion details. Confirm yourself only when ready.',enabled:!submitting && !((manualTimeOnly || selectedSource === 'input') && (inputSeconds == null || inputSeconds <= 0))},
+          {target:'activity-confirm-close',label:'Close confirmation',instruction:'Close this confirmation to return to the activity.',enabled:!submitting}]} />}
       <div ref={panelRef} role={reviewingManualTime ? 'alertdialog' : 'dialog'} aria-modal="true" aria-labelledby={titleId}
         aria-describedby={reviewingManualTime ? timeReviewId : undefined}
         onKeyDownCapture={(event) => {
@@ -786,7 +801,7 @@ function CompletionConfirmPopup({
           <button
             type="button"
             aria-label={explicitDismissal && !reviewingManualTime ? "Close completion confirmation" : undefined}
-            onClick={() => reviewingManualTime ? setReviewingManualTime(false) : onCancel()}
+            data-studio-guide="activity-confirm-close" onClick={() => reviewingManualTime ? setReviewingManualTime(false) : onCancel()}
             disabled={submitting}
             className="inline-flex items-center justify-center rounded-xl border border-background-300 bg-white px-4 py-3 text-sm font-semibold text-foreground-700 shadow-sm transition-colors hover:bg-background-50 disabled:cursor-not-allowed disabled:opacity-60"
           >
@@ -794,7 +809,7 @@ function CompletionConfirmPopup({
           </button>
           <button
             type="button"
-            onClick={confirmSelectedTime}
+            data-studio-guide="activity-confirm" onClick={confirmSelectedTime}
             disabled={submitting || ((manualTimeOnly || selectedSource === 'input') && (inputSeconds == null || inputSeconds <= 0))}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
@@ -1053,10 +1068,12 @@ function AccountReadingMaterial({
   // The authored HTML and a saved copy with the learner's <mark>s go through
   // the same curriculum sanitiser: scripts, event handlers and unsafe links
   // never reach the page, while embeds, tables and file links stay.
-  const [html] = useState(() => sanitizeCurriculumHtml(
+  const [storedHtml] = useState(() => sanitizeCurriculumHtml(
     savedDocument.sourceHtml === sourceHtml && savedDocument.html ? savedDocument.html : sourceHtml,
     { openLinksInNewTab: true },
   ));
+  const embedded = useMemo(() => embeddedReadingPdfs(sourceHtml), [sourceHtml]);
+  const html = useMemo(() => embeddedReadingPdfs(storedHtml).html, [storedHtml]);
   // Highlight helpers edit text nodes in place. Keep their saved snapshot apart
   // from the rendered markup so highlighting cannot replace an active player.
   const paragraphFocus = useContext(ReadingParagraphContext);
@@ -1095,8 +1112,8 @@ function AccountReadingMaterial({
   const readingBodyRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!component.resourceUrl && sourceHtml) onReady?.();
-  }, [component.resourceUrl, sourceHtml, onReady]);
+    if (!component.resourceUrl && !embedded.documents.length && sourceHtml) onReady?.();
+  }, [component.resourceUrl, embedded.documents.length, sourceHtml, onReady]);
 
 
   const highlightSelection = () => {
@@ -1262,7 +1279,7 @@ function AccountReadingMaterial({
       <div ref={readingBodyRef}>
       {!readingAfterDocument && authoredReading}
       {component.resourceUrl ? (
-        <div className={component.contentHtml && !readingAfterDocument ? 'mt-4 border-t border-background-200 pt-4' : ''}>
+        <div data-reading-document={component.resourceUrl} className={component.contentHtml && !readingAfterDocument ? 'mt-4 border-t border-background-200 pt-4' : ''}>
           <InlineAttachmentPreview
             key={component.resourceUrl}
             onReady={onReady}
@@ -1270,7 +1287,8 @@ function AccountReadingMaterial({
             title={title}
             fileName={component.fileName}
             readingPreferences={preferences}
-            annotationKey={componentId}
+            annotationKey={embedded.documents.length > 1 ? `${componentId}:embedded:${component.resourceUrl}` : componentId}
+            versionedAnnotations={embedded.documents.length > 1}
             compactDocument={compactDocument}
             allowAnnotatedDownload
           />
@@ -1278,6 +1296,14 @@ function AccountReadingMaterial({
       ) : !component.contentHtml ? (
         <p className="text-sm text-foreground-500">No reading content was set. You can still record your reflection below.</p>
       ) : null}
+      {embedded.documents.filter(file => file.url !== component.resourceUrl).map((file) => (
+        <div key={file.url} data-reading-document={file.url} className="mt-4">
+          <InlineAttachmentPreview url={file.url} title={file.title}
+            readingPreferences={preferences} compactDocument={compactDocument}
+            annotationKey={embedded.documents.length === 1 && !component.resourceUrl ? componentId : `${componentId}:embedded:${file.url}`}
+            versionedAnnotations={embedded.documents.length > 1} allowAnnotatedDownload onReady={onReady} />
+        </div>
+      ))}
       {readingAfterDocument && component.contentHtml && <details className="mt-4 rounded-xl border border-background-200 bg-white p-4">
         <summary className="cursor-pointer text-sm font-semibold">Reading guide and original links</summary>
         <div className="mt-3">{authoredReading}</div>
@@ -1463,13 +1489,14 @@ export function InlineAttachmentPreview(props: Parameters<typeof AccountAttachme
   return <AccountAttachmentPreview key={`${storage.accountId ?? 'preview'}:${props.url}`} {...props} />;
 }
 
-function AccountAttachmentPreview({ url, title, fileName, readingPreferences, annotationKey, allowAnnotatedDownload = false, pdfTools = true, compactDocument = false, onReady }: {
+function AccountAttachmentPreview({ url, title, fileName, readingPreferences, annotationKey, versionedAnnotations = false, allowAnnotatedDownload = false, pdfTools = true, compactDocument = false, onReady }: {
   onReady?: () => void;
   url: string;
   title: string;
   fileName?: string | null;
   readingPreferences?: ReadingPreferences;
   annotationKey?: string;
+  versionedAnnotations?: boolean;
   allowAnnotatedDownload?: boolean;
   /** Fit PDF pages to the available width and show the zoom percentage. */
   pdfTools?: boolean;
@@ -1556,7 +1583,7 @@ function AccountAttachmentPreview({ url, title, fileName, readingPreferences, an
   if (media) return <InlineMediaPreview url={url} title={title} fileName={fileName} onReady={onReady} />;
 
   if (isPdf) {
-    return <PdfCanvasPreview key={previewUrl} url={previewUrl} title={title} fileName={fileName} readingPreferences={readingPreferences} annotationKey={annotationKey} allowAnnotatedDownload={allowAnnotatedDownload} fitWidth={pdfTools} compactDocument={compactDocument} onReady={onReady} />;
+    return <PdfCanvasPreview key={previewUrl} url={previewUrl} title={title} fileName={fileName} readingPreferences={readingPreferences} annotationKey={annotationKey} versionedAnnotations={versionedAnnotations} allowAnnotatedDownload={allowAnnotatedDownload} fitWidth={pdfTools} compactDocument={compactDocument} onReady={onReady} />;
   }
 
   if (preview?.status === 'loading') {
@@ -1618,13 +1645,14 @@ function AccountAttachmentPreview({ url, title, fileName, readingPreferences, an
 
 type PdfHighlight = { x: number; y: number; width: number; height: number; colour?: ReadingHighlightColour };
 
-function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotationKey, allowAnnotatedDownload, fitWidth = false, compactDocument = false, onReady }: {
+function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotationKey, versionedAnnotations = false, allowAnnotatedDownload, fitWidth = false, compactDocument = false, onReady }: {
   onReady?: () => void;
   url: string;
   title: string;
   fileName?: string | null;
   readingPreferences?: ReadingPreferences;
   annotationKey?: string;
+  versionedAnnotations?: boolean;
   allowAnnotatedDownload: boolean;
   fitWidth?: boolean;
   compactDocument?: boolean;
@@ -1640,7 +1668,9 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
   const [markerActive, setMarkerActive] = useState(false);
   const [draftHighlight, setDraftHighlight] = useState<PdfHighlight | null>(null);
   const { key: readingStorageKey } = useReadingStorage();
-  const highlightStorageKey = readingStorageKey(annotationKey || url, 'pdf-highlights');
+  const [contentHash, setContentHash] = useState<string | null>(null);
+  const annotationIdentity = versionedAnnotations ? (contentHash ? `${annotationKey || url}:${contentHash}` : null) : annotationKey || url;
+  const highlightStorageKey = annotationIdentity ? readingStorageKey(annotationIdentity, 'pdf-highlights') : null;
   const [highlights, setHighlights] = useState<Record<number, PdfHighlight[]>>(() => readStoredJson(highlightStorageKey, {}));
   const [annotationsSaved, setAnnotationsSaved] = useState(true);
   const [exporting, setExporting] = useState(false);
@@ -1735,6 +1765,13 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
         const buffer = await response.arrayBuffer();
         if (!buffer.byteLength) throw new Error('The PDF response contains no file data. Please try opening the original file.');
         if (cancelled) return;
+        if (versionedAnnotations) {
+          const digest = await crypto.subtle.digest('SHA-256', buffer);
+          const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+          if (cancelled) return;
+          setContentHash(hash);
+          setHighlights(readStoredJson(readingStorageKey(`${annotationKey || url}:${hash}`, 'pdf-highlights'), {}));
+        }
         const { GlobalWorkerOptions, getDocument } = await import('pdfjs-dist');
         GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
         const document = await getDocument({ data: new Uint8Array(buffer) }).promise;
@@ -1766,7 +1803,7 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
       cancelled = true;
       void loadedPdf?.cleanup();
     };
-  }, [url]);
+  }, [url, versionedAnnotations, annotationKey, readingStorageKey]);
 
   useEffect(() => {
     if (!pdf || !canvasRef.current) return;
@@ -2009,7 +2046,7 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
       {exportError && <p role="alert" className="p-3 text-sm text-red-700">{exportError}</p>}
       {narration.speechError && <p role="alert" className="p-3 text-sm text-red-700">{narration.speechError}</p>}
       {readingPreferences && pdf && <PdfReadingText pdf={pdf} pageNumber={pageNumber} active={textView} ocrText={ocrText}
-        storageKey={readingStorageKey(`${annotationKey || url}:${url}`, 'pdf-text-highlights')} preferences={preferences} />}
+        storageKey={annotationIdentity ? readingStorageKey(`${annotationIdentity}:${url}`, 'pdf-text-highlights') : null} preferences={preferences} />}
       <div hidden={textView}>
       <ReadingSurface
         preferences={preferences}

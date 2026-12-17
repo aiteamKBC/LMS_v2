@@ -127,6 +127,7 @@ class ImportedLearnerBookingTests(TestCase):
         )
         learner = SimpleNamespace(pk=ENROLMENT_ID, username="Test Learner", email="learner@example.invalid")
         model = MagicMock()
+        model.all_learners.filter.return_value.defer.return_value = model.all_learners.filter.return_value
         model.all_learners.filter.return_value.first.return_value = learner
         self.graph_calls = []
         self.enterContext(patch.object(calendar_module, "SOURCE_MODELS", {"commercial": model}))

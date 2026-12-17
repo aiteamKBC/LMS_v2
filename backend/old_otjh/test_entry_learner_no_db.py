@@ -1,4 +1,4 @@
-"""Learner entry reads only id and aptem_id; shared student() is unchanged.
+"""Learner entry reads only id and aptem_id; previous records tolerate the cleaned schema.
 
 No database or network: repository.query is replaced with a recorder, so the
 real entry_learner SQL and the real entry_status view run without a connection.
@@ -14,8 +14,8 @@ from . import entry, repository as repo, service
 
 ENTRY_SQL = 'SELECT id, aptem_id FROM enrolment."Created_users" WHERE id=%s'
 STUDENT_SQL = ('SELECT id, "Email" AS email, "Username" AS name, '
-               '"Programme" AS programme, aptem_id '
-               'FROM enrolment."Created_users" WHERE id=%s')
+               "to_jsonb(u)->>'Programme' AS programme, aptem_id "
+               'FROM enrolment."Created_users" u WHERE id=%s')
 
 
 def learner(kind='apprenticeship', subject_id=7, *, role='learner', subject_type='learner', active=True):
@@ -41,10 +41,18 @@ class EntryLearnerQueryTests(SimpleTestCase):
                 self.assertRaises(DatabaseError):
             repo.entry_learner(7)
 
-    def test_shared_student_selector_is_unchanged(self):
+    def test_shared_student_selector_reads_optional_legacy_programme(self):
         with patch.object(repo, 'query', return_value=[]) as query:
             repo.student(7)
         query.assert_called_once_with(STUDENT_SQL, [7])
+
+    def test_review_uses_historical_programme_when_enrolment_column_is_absent(self):
+        student = {'id': 7, 'aptem_id': '42', 'programme': None, 'name': 'Example'}
+        history = [{'learner_id': 19, 'programme_name': 'Historical programme'}]
+        with patch.object(repo, 'query', return_value=[student]):
+            resolved = service.resolve_record(7, links=[{'id': 7}], history=history)
+        self.assertEqual(resolved['programme'], 'Historical programme')
+        self.assertEqual(resolved['aptem_id'], 42)
 
 
 @override_settings(OLD_OTJH_ENABLED=True)

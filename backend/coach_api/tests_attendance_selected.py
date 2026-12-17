@@ -483,6 +483,10 @@ class SelectedIdentityQueryTests(TestCase):
         PlacementCohort.objects.using('enrolment').create(cohort_id='c', cohort_name='Cohort', programme_id='p')
         PlacementGroup.objects.using('enrolment').create(group_id='g', group_name='Group', programme_id='p', cohort_id='c')
         PlacementCoach.objects.using('enrolment').create(id='coach', name='Coach', email='coach@example.test', status='active')
+        # Resolve the manager's one-time schema capability probe before measuring
+        # per-learner reads. Keep the exact N+1 and single-query assertions below.
+        from learner_api.learner_coach_columns import learner_coach_keyed
+        self.assertTrue(learner_coach_keyed('enrolment'))
         for count in (4, 40):
             with connections['enrolment'].cursor() as cursor:
                 cursor.execute('DELETE FROM "Learner".learners')

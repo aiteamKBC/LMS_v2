@@ -1,3 +1,4 @@
+import { invalidateLearnerCalendarReads } from '@/api/learnerRead';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +7,7 @@ import { fetchLearnerReviewSessions } from '@/api/reviewSessions';
 import { StudioCoachingProvider } from './StudioCoachingProvider';
 import { StudioCoachingSection } from './StudioCoachingSection';
 import { StudioCoachingDropdown } from './StudioCoachingDropdown';
+import { StudioWeeklyActions } from '../lovable/StudioWeeklyActions';
 import { useStudioCoaching } from './context';
 import { calendar, meeting } from '../reminders/fixtures';
 
@@ -21,7 +23,7 @@ const rules = { division: 'england-and-wales' as const, today: '2026-12-08', cov
 beforeAll(async () => { await import('@/pages/learner/reviews/MeetingBookingDialog'); });
 function data() { return { ...calendar(), bookingCalendar: rules, events: [meeting({ status: 'not-scheduled', scheduledDate: null, scheduledTime: null, coachEmail: 'coach@example.test' })] }; }
 function Load() { const coaching = useStudioCoaching(); return <button onClick={coaching?.requestLoad}>Primary content settled</button>; }
-function view(path = '/studio', dropdown = false) { return render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/studio/*" element={<StudioCoachingProvider><Load />{dropdown ? <StudioCoachingDropdown /> : <StudioCoachingSection />}</StudioCoachingProvider>} /><Route path="/studio/:kind/:learnerId/*" element={<StudioCoachingProvider><Load /><StudioCoachingSection /></StudioCoachingProvider>} /></Routes></MemoryRouter>); }
+function view(path = '/studio', dropdown = false, weeklyActions = false) { return render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/studio/*" element={<StudioCoachingProvider><Load />{weeklyActions ? <StudioWeeklyActions /> : dropdown ? <StudioCoachingDropdown /> : <StudioCoachingSection />}</StudioCoachingProvider>} /><Route path="/studio/:kind/:learnerId/*" element={<StudioCoachingProvider><Load /><StudioCoachingSection /></StudioCoachingProvider>} /></Routes></MemoryRouter>); }
 beforeEach(() => {
   vi.clearAllMocks(); vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-08T10:00:00Z'));
   auth.account = { id: 1, role: 'learner', subjectId: 125, learnerType: 'commercial' };
@@ -37,6 +39,49 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal'); Reflect.deleteProperty(HTMLDialogElement.prototype, 'close'); });
 
 describe('Studio coaching integration', () => {
+  it.each(['commercial', 'apprenticeship'] as const)('opens the existing MCM booking form from the weekly shortcut (%s)', async kind => {
+    auth.account.learnerType = kind;
+    vi.mocked(fetchLearnerCalendarEvents).mockResolvedValue({ ...data(), learner: { kind, id: 125 } });
+    vi.mocked(fetchLearnerReviewSessions).mockResolvedValue({ ...data(), learner: { kind, id: 125 }, events: [] });
+    view('/studio', false, true);
+    expect(fetchLearnerCalendarEvents).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Book MCM' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Book monthly coaching' });
+    await within(dialog).findByRole('option', { name: '11:00' });
+    // The provider loads the current meeting; the canonical form revalidates it.
+    expect(fetchLearnerCalendarEvents).toHaveBeenCalledTimes(2);
+    expect(bookLearnerCalendarSession).not.toHaveBeenCalled();
+    expect(rescheduleLearnerCalendarSession).not.toHaveBeenCalled();
+  });
+
+  it('opens existing booking details when MCM is already scheduled', async () => {
+    vi.mocked(fetchLearnerCalendarEvents).mockResolvedValue(calendar());
+    view('/studio', false, true);
+    fireEvent.click(screen.getByRole('button', { name: 'Book MCM' }));
+    await screen.findByRole('dialog', { name: 'December coaching' });
+    expect(screen.queryByRole('dialog', { name: 'Book monthly coaching' })).toBeNull();
+    expect(bookLearnerCalendarSession).not.toHaveBeenCalled();
+  });
+
+  it('reports an empty MCM schedule without opening another meeting', async () => {
+    vi.mocked(fetchLearnerCalendarEvents).mockResolvedValue({ ...data(), events: [] });
+    view('/studio', false, true);
+    fireEvent.click(screen.getByRole('button', { name: 'Book MCM' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('No assigned meeting');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Book MCM' })).toBeEnabled();
+  });
+
+  it('offers the existing calendar recovery flow after a failed MCM read', async () => {
+    vi.mocked(fetchLearnerCalendarEvents).mockRejectedValueOnce(new Error('Unavailable'));
+    view('/studio', false, true);
+    fireEvent.click(screen.getByRole('button', { name: 'Book MCM' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Meeting information is unavailable');
+    expect(screen.getByRole('link', { name: 'Open calendar to retry' })).toHaveAttribute('href', '/studio/calendar');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(bookLearnerCalendarSession).not.toHaveBeenCalled();
+  });
+
   it.each(['mcr', 'progress-review'] as const)('opens the canonical %s schedule and reschedule forms from the navbar without booking', async source => {
     for (const missed of [false, true]) {
       const response = { ...data(), events: [meeting({ source, id: source, eventKey: source, coachEmail: 'coach@example.test',
@@ -108,7 +153,13 @@ describe('Studio coaching integration', () => {
   });
   it('keeps the canonical modal in Studio, prevents double submission and refreshes after success', async () => {
     let finish!: (value: Awaited<ReturnType<typeof bookLearnerCalendarSession>>) => void;
-    vi.mocked(bookLearnerCalendarSession).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    vi.mocked(bookLearnerCalendarSession).mockImplementation(() => new Promise(resolve => {
+      finish = response => {
+        // Match the real transport's targeted invalidation before resolving.
+        invalidateLearnerCalendarReads('commercial', '125');
+        resolve(response);
+      };
+    }));
     view('/studio/reminders'); fireEvent.click(await screen.findByRole('button', { name: 'Schedule' }));
     const dialog = await screen.findByRole('dialog', { name: 'Book monthly coaching' });
     await within(dialog).findByRole('option', { name: '11:00' });

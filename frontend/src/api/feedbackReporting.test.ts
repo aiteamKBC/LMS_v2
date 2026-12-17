@@ -109,3 +109,29 @@ it('does not join a read started before a successful feedback save', async () =>
   old.resolve(response({ forms: [] }));
   await Promise.all([previousRead, refreshed]);
 });
+
+it('reuses a report for Back, bypasses on refresh and drops it after a write or account change', async () => {
+  const fetch = vi.fn().mockImplementation(async (url: string) => url.endsWith('/csrf/')
+    ? response({ csrfToken: 'synthetic' }) : response({ analytics: { groups: [] } }));
+  vi.stubGlobal('fetch', fetch);
+  const filters = { includeForms: true, classificationsOnly: true } as const;
+  await feedbackApi.insightsDashboard(filters);
+  await feedbackApi.insightsDashboard(filters);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0][0]).toContain('includeForms=1&classificationsOnly=1');
+  await feedbackApi.insightsDashboard(filters, true);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await feedbackApi.duplicateForm(5);
+  await feedbackApi.insightsDashboard(filters);
+  clearAllCachedResources();
+  await feedbackApi.insightsDashboard(filters);
+  expect(fetch.mock.calls.filter(([url]) => url.includes('/analytics/insights/'))).toHaveLength(4);
+});
+
+it('requests a single form family including QR submissions only when selected', async () => {
+  const fetch = vi.fn().mockResolvedValue(response({ responses: [] }));
+  vi.stubGlobal('fetch', fetch);
+  await feedbackApi.responses({ formId: 15, includeVersions: true, includeQrResponses: true });
+  const params = new URL(fetch.mock.calls[0][0], 'http://localhost').searchParams;
+  expect(Object.fromEntries(params)).toEqual({ formId: '15', includeQrResponses: '1', includeVersions: '1' });
+});

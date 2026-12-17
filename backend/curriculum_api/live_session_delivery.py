@@ -42,7 +42,7 @@ def lesson_title(card, week):
     return str((week or {}).get('title') or '').strip()
 
 
-def resolve_occurrence(settings, occurrences, module_id=None):
+def resolve_occurrence(settings, occurrences, module_id=None, *, calendar_identity=False):
     if settings.get('teamsCalendarBinding') in {'unverified', 'missing', 'ambiguous'}:
         return None
     additional = bool(settings.get('extraTeamsMeetingUrl'))
@@ -55,7 +55,9 @@ def resolve_occurrence(settings, occurrences, module_id=None):
                if (not module_id or str(row.get('module_catalogue_id') or module_id) == str(module_id))
                and (not occurrence or str(row['id']) == occurrence)
                and (not series or str(row['live_session_id']) == series)
-               and (not number or str(row.get('session_number')) == number)]
+               # The immutable occurrence key wins over a cached ordinal.
+               # Reordering authored lessons must not detach a real booking.
+               and ((calendar_identity and bool(occurrence)) or not number or str(row.get('session_number')) == number)]
     return matches[0] if len(matches) == 1 else None
 
 
@@ -106,7 +108,7 @@ def authored_calendar_slots(module_id, weeks, components, series, occurrences, p
     bound, primary_ids, resolved_cards = {}, set(), set()
     for card in cards:
         value = settings[card['id']]
-        match = resolve_occurrence(value, own, module_id)
+        match = resolve_occurrence(value, own, module_id, calendar_identity=True)
         if match:
             bound.setdefault(str(match['id']), []).append(card)
             resolved_cards.add(card['id'])

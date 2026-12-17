@@ -3,6 +3,7 @@ import { Suspense } from 'react';
 import { Link, MemoryRouter, useLocation, useParams, useRoutes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import StudentHome from './page';
+import { freeCourseProgress } from './freeCourseHours';
 import { useLearnerSummaryParam } from '@/hooks/useLearnerSummaryParam';
 import { studentWorkspaceRoutes } from '@/router/studentWorkspaceRoutes';
 import { fetchAttendanceWorkspace } from '@/api/attendanceLectures';
@@ -26,7 +27,7 @@ vi.mock('@/components/SupportChatWidget', () => ({ SupportChatWidget: () => null
 vi.mock('@/api/feedback', () => ({ feedbackApi: { myForms: vi.fn() } }));
 vi.mock('@/api/firstLoginDetails', () => ({ fetchFirstLoginDetails: vi.fn(async () => ({ required: state.firstLoginRequired })) }));
 vi.mock('@/hooks/useLearnerSummaryParam', () => ({ useLearnerSummaryParam: vi.fn(() => ({ real: { id: 71, name: state.name, programmeStatus: state.programmeStatus }, loadError: state.profileError, loading: false, refresh: state.refresh })) }));
-vi.mock('@/hooks/useLiveLearnerRead', () => ({ useLiveLearnerRead: vi.fn((_kind, _id, _enabled, read) => ({ data: read === fetchAttendanceWorkspace ? { modules: [{ id: 'native:M1', title: 'Leadership' }], lectures: Array.from({ length: 10 }, (_, index) => ({ id: String(index), moduleId: 'native:M1', module: 'Leadership', status: index < 8 ? 'completed' : 'upcoming' })) } : { weekStart: '2026-09-07', weekEnd: '2026-09-13', modules: state.modules,
+vi.mock('@/hooks/useLiveLearnerRead', () => ({ useLiveLearnerRead: vi.fn((_kind, _id, _enabled, read) => ({ data: read === freeCourseProgress.read ? { hours: 3, activities: { completed: 0, total: 0 }, modules: { completed: 0, total: 0 } } : read === fetchAttendanceWorkspace ? { modules: [{ id: 'native:M1', title: 'Leadership' }], lectures: Array.from({ length: 10 }, (_, index) => ({ id: String(index), moduleId: 'native:M1', module: 'Leadership', status: index < 8 ? 'completed' : 'upcoming' })) } : { weekStart: '2026-09-07', weekEnd: '2026-09-13', modules: state.modules,
   events: state.events, homeProgress: {
   period: { start: '2026-01-01', end: '2026-09-13' },
   otjh: { actual: 42, submitted: 10, planned: 100, percent: 42, missingPlannedActivities: 0 },
@@ -44,6 +45,16 @@ function workspace(path: string) { return render(<MemoryRouter initialEntries={[
 beforeEach(() => { resetFirstLoginDetailsRedirect(); state.learnerType = 'apprenticeship'; state.firstLoginRequired = false; state.profileError = ''; state.role = 'learner'; state.programmeStatus = 'Active'; state.events = []; state.scheduleError = ''; state.modules = []; vi.mocked(feedbackApi.myForms).mockResolvedValue({ forms: [] }); rememberSignedInLearner(undefined, undefined); localStorage.clear(); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks(); localStorage.clear(); });
 describe('connected student home', () => {
+  it.each(['commercial', 'apprenticeship'])('loads %s Free Course hours for the authenticated learner and includes them in the progress percentage', learnerType => {
+    state.learnerType = learnerType;
+    page();
+    expect(useLiveLearnerRead).toHaveBeenCalledWith(learnerType, '71', true, freeCourseProgress.read, freeCourseProgress.peek);
+    expect(screen.getByText('Total Completed').parentElement).toHaveTextContent('45 h');
+    expect(screen.getByText('Training Plan').parentElement).toHaveTextContent('42 h');
+    expect(screen.getByText('Free Courses', { selector: 'dt' }).parentElement).toHaveTextContent('3 h');
+    expect(screen.getByRole('region', { name: 'Free Courses' })).toBeVisible();
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '45');
+  });
   it.each(['staff', 'admin'])('offers a workspace return when %s opens Student Home without a learner', role => {
     state.role = role;
     // The production resolver has no demo fallback for an unselected staff
@@ -80,7 +91,7 @@ describe('connected student home', () => {
     expect(useLiveLearnerRead).toHaveBeenCalledWith('apprenticeship', '71', true, homeSummary.read, homeSummary.peek);
     expect(useLiveLearnerRead).toHaveBeenCalledWith('apprenticeship', '71', true, upcomingSchedule.read, upcomingSchedule.peek);
     expect(screen.getByRole('heading', { name: 'Alex' })).toBeInTheDocument();
-    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '42');
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '45');
     expect(screen.getByRole('link', { name: /8 of 10 Lecture progress.*80% attended/ })).toHaveAttribute('href', '/learner/attendance');
     expect(screen.getByRole('link', { name: /21 of 50 Activities completed/ })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /21 of 50 Activities completed/ })).toHaveAttribute('href', '/learner/my-learning');

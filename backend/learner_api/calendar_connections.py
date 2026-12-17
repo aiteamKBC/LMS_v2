@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
 from lxml import etree
+from config.performance import stage as performance_stage
 from django.core import signing
 from django.core.cache import cache
 from django.db import connections, transaction
@@ -434,18 +435,29 @@ def _parse_dt(value, timezone_name=None):
     return None
 
 
-def _ics_busy(text):
+def _ics_busy(text, *, outlook_uid=None, occurrence_start=None, occurrence_end=None):
     unfolded = re.sub(r"\r?\n[ \t]", "", text)
     busy = []
     for block in re.findall(r"BEGIN:VEVENT(.*?)END:VEVENT", unfolded, re.S):
+        if outlook_uid and re.search(r"^(?:TRANSP:TRANSPARENT|STATUS:CANCELLED)\s*$", block, re.M):
+            continue
         start_match = re.search(r"^DTSTART([^:]*):(.+)$", block, re.M)
         end_match = re.search(r"^DTEND([^:]*):(.+)$", block, re.M)
+        if outlook_uid and (not start_match or not end_match):
+            raise ValueError("Incomplete calendar availability.")
         if start_match and end_match:
             start_tz = re.search(r"TZID=([^;:]+)", start_match.group(1))
             end_tz = re.search(r"TZID=([^;:]+)", end_match.group(1))
             start = _parse_dt(start_match.group(2), start_tz.group(1) if start_tz else None)
             end = _parse_dt(end_match.group(2), end_tz.group(1) if end_tz else None)
+            if outlook_uid and (not start or not end or end <= start or
+                                (start < occurrence_end and re.search(r"^(?:RRULE|RDATE)[:;]", block, re.M))):
+                raise ValueError("Could not verify the calendar occurrence.")
             if start and end:
+                if outlook_uid and start == occurrence_start and end == occurrence_end:
+                    uid = re.search(r"^UID:(.+)$", block, re.M)
+                    if uid and uid.group(1).strip() == outlook_uid:
+                        continue
                 busy.append({"start": start.isoformat(), "end": end.isoformat()})
     return busy
 
@@ -472,7 +484,7 @@ def _refresh_token(provider, row):
     return fresh["access_token"]
 
 
-def _provider_busy(row, start, end):
+def _provider_busy(row, start, end, *, outlook_uid=None):
     provider = row["provider"]
     timeout = max(1, int(os.environ.get("CALENDAR_REQUEST_TIMEOUT_MS", "10000"))) / 1000
     if provider in OAUTH_PROVIDERS:
@@ -482,7 +494,32 @@ def _provider_busy(row, start, end):
             response = httpx.post("https://www.googleapis.com/calendar/v3/freeBusy", headers=headers,
                                   json={"timeMin": start, "timeMax": end, "items": [{"id": "primary"}]}, timeout=timeout)
             response.raise_for_status()
-            return response.json().get("calendars", {}).get("primary", {}).get("busy", [])
+            calendar = response.json().get("calendars", {}).get("primary", {})
+            if outlook_uid and (calendar.get("errors") or not isinstance(calendar.get("busy"), list)):
+                raise ValueError("Incomplete calendar availability.")
+            return calendar.get("busy", [])
+        if outlook_uid:
+            # Only the verified occurrence may be ignored. Two meetings can have identical times.
+            url = "https://graph.microsoft.com/v1.0/me/calendarView"
+            params = {"startDateTime": start, "endDateTime": end, "$select": "start,end,showAs,isCancelled,iCalUId"}
+            slots = []
+            for _ in range(50):
+                page = httpx.get(url, params=params, headers={**headers, "Prefer": 'outlook.timezone="UTC"'}, timeout=timeout)
+                page.raise_for_status()
+                data = page.json()
+                if not isinstance(data.get("value"), list):
+                    raise ValueError("Incomplete calendar availability.")
+                for item in data["value"]:
+                    if item.get("isCancelled") or item.get("showAs") == "free" or item.get("iCalUId") == outlook_uid:
+                        continue
+                    slots.append({"start": item["start"]["dateTime"], "end": item["end"]["dateTime"]})
+                url = data.get("@odata.nextLink")
+                if not url:
+                    return slots
+                if not url.startswith("https://graph.microsoft.com/v1.0/"):
+                    raise ValueError("Unexpected calendar page.")
+                params = None
+            raise ValueError("Incomplete calendar availability.")
         response = httpx.get("https://graph.microsoft.com/v1.0/me/calendarView",
                              params={"startDateTime": start, "endDateTime": end, "$select": "start,end,showAs"},
                              headers={**headers, "Prefer": 'outlook.timezone="UTC"'}, timeout=timeout)
@@ -497,14 +534,20 @@ def _provider_busy(row, start, end):
         response = httpx.request("REPORT", row["calendarUrl"], content=body, auth=(creds["username"], creds["password"]),
                                  headers={"Depth": "1", "Content-Type": "application/xml; charset=utf-8"}, timeout=timeout)
     response.raise_for_status()
+    occurrence = (dict(outlook_uid=outlook_uid, occurrence_start=_as_utc(start), occurrence_end=_as_utc(end))
+                  if outlook_uid else {})
     if provider == "ics":
-        return _ics_busy(response.text)
+        if outlook_uid and "BEGIN:VCALENDAR" not in response.text:
+            raise ValueError("Incomplete calendar availability.")
+        return _ics_busy(response.text, **occurrence)
     try:
         root = etree.fromstring(response.content, parser=etree.XMLParser(resolve_entities=False, no_network=True))
         calendar_text = "\n".join(node.text or "" for node in root.xpath("//*[local-name()='calendar-data']"))
     except etree.XMLSyntaxError:
+        if outlook_uid and "BEGIN:VCALENDAR" not in response.text:
+            raise ValueError("Incomplete calendar availability.") from None
         calendar_text = response.text
-    return _ics_busy(calendar_text)
+    return _ics_busy(calendar_text, **occurrence)
 
 
 def _as_utc(value):
@@ -675,6 +718,7 @@ def availability(request, kind, learner_id):
     return JsonResponse({"busy": busy, "errors": errors, "connectedProviders": providers})
 
 
+@performance_stage('personal_calendar')
 def booking_conflicts(
     kind,
     learner_id,
@@ -687,6 +731,7 @@ def booking_conflicts(
     exclude_scheduled_time=None,
     exclude_duration_minutes=None,
     business_time_zone="Europe/London",
+    outlook_uid=None,
 ):
     """Return True when a proposed learner booking overlaps a connected calendar."""
     def instant(day, clock):
@@ -707,6 +752,8 @@ def booking_conflicts(
                               WHERE learner_kind = %s AND learner_id = %s AND status = 'connected' ''', [kind, learner_id])
             providers = [item[0] for item in cursor.fetchall()]
     except Exception:
+        if outlook_uid:
+            raise RuntimeError("Could not verify the learner's connected calendars.") from None
         return _cached_booking_conflicts(
             kind, learner_id, start_dt, end_dt,
             exclude_start_dt=exclude_start_dt, exclude_end_dt=exclude_end_dt,
@@ -715,13 +762,19 @@ def booking_conflicts(
         try:
             row = _row(kind, learner_id, provider)
             row.update({"kind": kind, "learnerId": learner_id})
-            for slot in _sync_connection_busy(row, start, end):
+            slots = (_provider_busy(row, start, end, outlook_uid=outlook_uid) if outlook_uid
+                     else _sync_connection_busy(row, start, end))
+            for slot in slots:
                 slot_start, slot_end = _parse_dt(slot.get("start", "")), _parse_dt(slot.get("end", ""))
-                if slot_start == exclude_start_dt and slot_end == exclude_end_dt:
+                if outlook_uid and (not slot_start or not slot_end or slot_end <= slot_start):
+                    raise ValueError("Incomplete calendar availability.")
+                if not outlook_uid and slot_start == exclude_start_dt and slot_end == exclude_end_dt:
                     continue
                 if slot_start and slot_end and start_dt < slot_end and end_dt > slot_start:
                     return True
         except Exception:
+            if outlook_uid:
+                raise RuntimeError("Could not verify the learner's connected calendars.") from None
             # A transient provider failure should not make the whole LMS unusable;
             # cached busy slots still block known conflicts without exposing details.
             if _cached_booking_conflicts(

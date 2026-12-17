@@ -10,7 +10,7 @@ import { EmptyState } from '@/pages/users/components/ui';
 import type { ComponentMarking, LearnerDetail, LearnerKind, LearnerQuizAttempt } from '@/api/learnerDetail';
 import { fetchQuiz, type Quiz } from '@/api/quizzes';
 import { EvidenceFilesButton } from '@/components/feature/EvidenceFilesButton';
-import { buildLearnerJourney, componentTypeMeta, formatHoursMinutes, gradePercent, hasComponentContent, isOpenableComponent, type JourneyModule, type JourneyWeek, type JourneyComponent } from '@/utils/learnerJourney';
+import { buildLearnerJourney, componentTypeMeta, formatHoursMinutes, gradePercent, hasComponentContent, isOpenableComponent, isLearningWeek, trainingPlanWeekPosition, type JourneyModule, type JourneyWeek, type JourneyComponent } from '@/utils/learnerJourney';
 import { useLearnerWorkspaceAccess } from '@/hooks/useLearnerWorkspaceAccess';
 import { RowsSkeleton } from '@/components/feature/Skeletons';
 
@@ -96,7 +96,7 @@ export function LearnerPlanBody({
   kind?: string;
   learnerId?: string;
   showHero?: boolean;
-  /** Tighter module/week UI: the current (first not-fully-complete) week opens
+  /** Tighter module/week UI: the current delivery week opens
    *  by default instead of just the first module, and each week shows its own
    *  completion bar. Used by the "Modules" tab of My Learning; off by default
    *  so the employer portal and the legacy /learner/training-plan route are
@@ -112,17 +112,23 @@ export function LearnerPlanBody({
   // The "you are here" week — the first one, in plan order, that isn't fully
   // done. Only computed for `compact`, but cheap enough to always derive.
   const currentWeekKey = (() => {
+    if (real?.week.some(week => 'startDate' in week)) {
+      const position = trainingPlanWeekPosition(real);
+      const week = position?.state === 'active' && position.current != null
+        ? real.week.filter(isLearningWeek)[position.current - 1] : undefined;
+      return week ? `${week.module}::${week.weekId || week.week}` : null;
+    }
     for (const mod of journey) {
       for (const w of mod.weeks) {
         const openable = w.components.filter(hasComponentContent);
         const done = openable.filter((c) => c.isQuiz ? (c.quizAttempts?.length ?? 0) > 0 : !!c.componentId && completedIds.has(c.componentId)).length;
-        if (openable.length > 0 && done < openable.length) return `${mod.module}::${w.week}`;
+        if (openable.length > 0 && done < openable.length) return `${mod.module}::${w.weekId || w.week}`;
       }
     }
     return null;
   })();
   const totalOtjh = real?.totalExpectedOtjh ?? 0;
-  const totalWeeks = journey.reduce((n, m) => n + m.weeks.length, 0);
+  const totalWeeks = journey.reduce((n, m) => n + m.weeks.filter(isLearningWeek).length, 0);
   const totalComponents = journey.reduce((n, m) => n + m.weeks.reduce((k, w) => k + w.components.length, 0), 0);
   const subtitle = real
     ? [real.programme, real.employer, real.cohort ? `Cohort ${real.cohort}` : ''].filter(Boolean).join(' · ')
@@ -194,7 +200,7 @@ export function LearnerPlanBody({
               <ModuleSection
                 key={mod.module}
                 module={mod}
-                defaultOpen={compact ? mod.weeks.some((w) => `${mod.module}::${w.week}` === currentWeekKey) : i === 0}
+                defaultOpen={compact ? mod.weeks.some((w) => `${mod.module}::${w.weekId || w.week}` === currentWeekKey) : i === 0}
                 kind={kind}
                 learnerId={learnerId}
                 completedIds={completedIds}
@@ -236,7 +242,7 @@ function ModuleSection({ module, defaultOpen, kind, learnerId, completedIds, mar
   compact?: boolean; currentWeekKey?: string | null;
 }) {
   const [collapsed, setCollapsed] = useState(!defaultOpen);
-  const weekCount = module.weeks.length;
+  const weekCount = module.weeks.filter(isLearningWeek).length;
   const componentCount = module.weeks.reduce((n, w) => n + w.components.length, 0);
   const moduleOtjh = module.weeks.reduce((n, w) => n + w.otjh, 0);
 
@@ -269,7 +275,7 @@ function ModuleSection({ module, defaultOpen, kind, learnerId, completedIds, mar
       {/* Module weeks */}
       {!collapsed && (
         <div className="border-t border-background-300">
-          {weekCount === 0 ? (
+          {module.weeks.length === 0 ? (
             <p className="px-5 py-4 text-[12px] text-foreground-400 italic">No weeks added yet</p>
           ) : (
             <div className={compact ? 'bg-background-100/35 p-2 sm:p-2.5' : 'bg-background-100/35 p-2.5 sm:p-3 md:p-5'}>
@@ -284,7 +290,7 @@ function ModuleSection({ module, defaultOpen, kind, learnerId, completedIds, mar
                     completedIds={completedIds}
                     marking={marking}
                     compact={compact}
-                    isCurrentWeek={compact && currentWeekKey === `${module.module}::${w.week}`}
+                    isCurrentWeek={compact && currentWeekKey === `${module.module}::${w.weekId || w.week}`}
                   />
                 ))}
               </div>

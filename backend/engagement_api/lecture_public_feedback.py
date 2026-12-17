@@ -137,6 +137,7 @@ def _ensure_current_delivery(occurrence, module, now):
                 return None
             ensure_delivery_questions(existing)
             return existing
+        from .lecture_attribution import attribution_ready
         tag_transaction(connection)
         delivery, created = FeedbackDelivery.objects.get_or_create(
             occurrence_key=occurrence.pk,
@@ -148,7 +149,8 @@ def _ensure_current_delivery(occurrence, module, now):
                 'module_catalogue_id': module.module_catalogue_id,
                 'module_name': module.title,
                 'session_title': f'{module.title} - Session {occurrence.session_number}',
-                'tutor_name': module.tutor_name or '',
+                # Attribution starts when this provisional QR lecture gets a final register.
+                'tutor_name': '' if attribution_ready() else (module.tutor_name or ''),
                 'starts_at': starts_at, 'ends_at': ends_at,
                 'available_at': ends_at, 'status': 'open',
             },

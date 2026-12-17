@@ -865,6 +865,8 @@ class LearnerProfile(models.Model):
     def training_plan(self):
         modules = []
         for module in self.plan_modules.all():
+            if getattr(module, 'retired_at', None) is not None:
+                continue
             weeks = []
             for week in module.weeks.all():
                 components = [
@@ -1157,6 +1159,8 @@ class LearnerActivityKsbMapping(models.Model):
 class LearnerTrainingPlanModule(models.Model):
     learner = models.ForeignKey(LearnerProfile, on_delete=models.CASCADE, related_name="plan_modules")
     position = models.PositiveIntegerField()
+    # Retain the historical ownership tree when current assignment ends.
+    retired_at = models.DateTimeField(null=True, blank=True)
     curriculum_module = models.ForeignKey(
         "curriculum_api.ModuleAuthoringModule",
         db_column="curriculum_module_id",

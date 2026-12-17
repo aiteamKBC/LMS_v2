@@ -4,12 +4,14 @@ import { MemoryRouter } from 'react-router-dom';
 import type { CanonicalSelectedWeek, CanonicalWeek } from '@/api/weeklyLearning';
 import { clearAllCachedResources } from '@/api/cachedRequest';
 import { invalidateLearnerReads } from '@/api/learnerRead';
+import { StudioGuidanceProvider } from '../ai/GuidanceProvider';
+import { useScreenGuidance } from '../ai/guidance';
 import { StudioWeekCompletion } from './StudioWeekCompletion';
 import { completedWeekPresentation, localCompletionPreview } from './completionPreview';
 
-const state = vi.hoisted(() => ({ role: 'learner', kind: 'commercial', eligible: false, issued: false, denied: false, issueError: '', pdf: vi.fn(), save: vi.fn() }));
+const state = vi.hoisted(() => ({ visible: true, role: 'learner', kind: 'commercial', eligible: false, issued: false, denied: false, issueError: '', pdf: vi.fn(), save: vi.fn() }));
 vi.mock('./context', () => ({ useReferenceStudio: () => ({ identity: { kind: state.kind, id: '42' } }) }));
-vi.mock('./useVisibleResource', () => ({ useVisibleResource: () => ({ ref: { current: null }, visible: true }) }));
+vi.mock('./useVisibleResource', () => ({ useVisibleResource: () => ({ ref: { current: null }, visible: state.visible }) }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account: { role: state.role, id: 9, subjectId: 42, learnerType: state.kind } } }) }));
 vi.mock('html-to-image', () => ({ toPng: state.pdf }));
 vi.mock('jspdf', () => ({ jsPDF: function () { return { addImage: vi.fn(), save: state.save }; } }));
@@ -18,7 +20,7 @@ const template = { id: 2, version: 3, title: 'Published award template', bodyTex
 const certificate = { id: 1, certificateNumber: 'SYNTHETIC', verificationToken: 'synthetic-token', issuedAt: '2026-12-01', progressPercent: 100, snapshot: { certificateTitle: template.title, learner: { name: 'Fixture Learner' }, moduleTitle: week.title, layoutConfig: template.layoutConfig } };
 const requests: { path: string; method: string }[] = [];
 beforeEach(() => {
-  clearAllCachedResources(); vi.clearAllMocks(); state.role = 'learner'; state.kind = 'commercial'; state.eligible = false; state.issued = false; state.denied = false; state.issueError = ''; requests.length = 0;
+  clearAllCachedResources(); vi.clearAllMocks(); state.visible = true; state.role = 'learner'; state.kind = 'commercial'; state.eligible = false; state.issued = false; state.denied = false; state.issueError = ''; requests.length = 0;
   state.pdf.mockResolvedValue('data:image/png;base64,fixture');
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost'), method = init?.method ?? 'GET'; requests.push({ path: url.pathname, method });
@@ -141,6 +143,25 @@ it('rechecks after an incomplete result instead of reusing stale eligibility', a
   expect(requests.filter(r => r.method === 'POST')).toHaveLength(1);
 });
 
+it.each(['commercial', 'apprenticeship'])('requests a fresh server verdict after the final required activity while optional work remains (%s)', async kind => {
+  state.kind = kind;
+  // The all-activity rail still contains incomplete optional readings/banks.
+  const incompleteRail = { ...week, progress: 40, completedActivities: 2, totalActivities: 5 };
+  render(<MemoryRouter><StudioWeekCompletion week={incompleteRail} nextWeek={nextWeek} developmentPreview={false} /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: 'Request Certificate' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent("haven't completed this week");
+  expect(requests.some(request => request.method === 'POST')).toBe(false);
+  state.eligible = true; // Final required completion is confirmed by the server.
+  await act(async () => { invalidateLearnerReads(); });
+  expect(await screen.findByRole('link', { name: 'Continue to next week' })).toBeVisible();
+  const reads = requests.filter(request => request.path.endsWith('/modules/week%3AM1%3AW1/')).length;
+  fireEvent.click(screen.getByRole('button', { name: 'Request Certificate' }));
+  expect(await screen.findByRole('button', { name: 'View Certificate' })).toBeVisible();
+  expect(requests.filter(request => request.path.endsWith('/modules/week%3AM1%3AW1/')).length).toBeGreaterThan(reads);
+  expect(requests.filter(request => request.method === 'POST')).toHaveLength(1);
+  expect(incompleteRail.progress).toBe(40);
+});
+
 it('reuses an existing certificate after checking without posting another issuance', async () => {
   state.eligible = true; state.issued = true; await view();
   fireEvent.click(screen.getByRole('button', { name: 'Request Certificate' }));
@@ -196,4 +217,18 @@ it('samples the approved reference without API calls, issuance, verification ide
   expect(requests).toEqual([]);
   fireEvent.keyDown(document, { key: 'Escape' }); expect(modal).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Close Sample weekly certificate' })); expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+function StartCertificateGuide() {
+  const { request } = useScreenGuidance();
+  return <button onClick={() => request('How do I get my weekly certificate?')}>Guide certificate</button>;
+}
+it('reveals the existing lazy certificate control for guidance without issuing or checking eligibility', async () => {
+  state.visible = false;
+  render(<MemoryRouter initialEntries={['/studio/week/M1/W1']}><StudioGuidanceProvider><StartCertificateGuide /><StudioWeekCompletion week={week} developmentPreview={false} /></StudioGuidanceProvider></MemoryRouter>);
+  expect(screen.queryByRole('button', { name: 'Request Certificate' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Guide certificate' }));
+  expect(await screen.findByRole('button', { name: 'Request Certificate' })).toBeVisible();
+  expect(state.issued).toBe(false);
+  expect(requests).toEqual([]);
 });

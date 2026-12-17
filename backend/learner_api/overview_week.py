@@ -43,7 +43,7 @@ HOME_SUBJECTS_SQL = f'''
             CASE WHEN jsonb_typeof(plan)='array' THEN plan ELSE '[]'::jsonb END
         ) entry
         UNION ALL
-        SELECT m.curriculum_module_id, true AS current_plan
+        SELECT m.curriculum_module_id, m.retired_at IS NULL AS current_plan
         FROM source
         JOIN "Learner".learners l ON l.enrolment_id=source.id
         JOIN "Learner".learner_training_plan_modules m ON m.learner_id=l.id

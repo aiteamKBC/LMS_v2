@@ -183,6 +183,9 @@ class HomeCallerTests(SimpleTestCase):
 
     def setUp(self):
         super().setUp()
+        # Free Course readers have independent owner/partition regression tests.
+        self.enterContext(patch('learner_api.home_free_courses.actual_hours', return_value=0))
+        self.enterContext(patch('learner_api.home_free_courses.connections', {'enrolment': MagicMock()}))
         self.enterContext(patch('learner_api.monthly_actuals.monthly_snapshot', return_value=None))
 
     def read(self, *, reuse, attendance_module_ids=('M1', 'M2')):
@@ -200,7 +203,7 @@ class HomeCallerTests(SimpleTestCase):
                       return_value=(date(2026, 9, 1), date(2027, 9, 1), 'learner')), \
                 patch('learner_api.home_progress.lecture_register', return_value=list(REGISTER)) as home_build, \
                 patch.object(module_progress, '_module_progress_facts', return_value={
-                    'modules': [{'completed': 1, 'total': 2}, {'completed': 2, 'total': 2}],
+                    'modules': [{'id': 'current:M1', 'completed': 1, 'total': 2}, {'id': 'current:M2', 'completed': 2, 'total': 2}],
                     'nativeComponents': [], 'historicalComponents': 0, 'retainedComponents': 0,
                 }), \
                 patch('learner_api.home_progress.canonical_learning.entries_for', return_value=[]):

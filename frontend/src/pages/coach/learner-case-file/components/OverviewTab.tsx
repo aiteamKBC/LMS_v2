@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { StatusBadge } from '@/components/ui/StatusBadge';
-import { trainingPlanWeekPosition, type JourneyComponent, type JourneyModule, type JourneyWeek } from '@/utils/learnerJourney';
+import { trainingPlanWeekPosition, isLearningWeek, type JourneyComponent, type JourneyModule, type JourneyWeek } from '@/utils/learnerJourney';
 import { buildCaseFileActivityStates, moduleActivitySummary, type ActivityStatus, type CaseFileActivityStates } from '../activityState';
 import {
   flattenJourney,
@@ -98,7 +98,7 @@ function CoachPlanView({
   activityStates: CaseFileActivityStates;
   weekPosition: number | null;
 }) {
-  const moduleOffsets = modules.map((_, index) => modules.slice(0, index).reduce((sum, item) => sum + item.weeks.length, 0));
+  const moduleOffsets = modules.map((_, index) => modules.slice(0, index).reduce((sum, item) => sum + item.weeks.filter(isLearningWeek).length, 0));
   return (
     <div className="space-y-3">
       {modules.map((module, index) => (
@@ -108,7 +108,7 @@ function CoachPlanView({
           moduleIndex={index}
           defaultOpen={index === 0}
           activityStates={activityStates}
-          currentWeek={weekPosition != null && weekPosition > moduleOffsets[index] && weekPosition <= moduleOffsets[index] + module.weeks.length ? weekPosition - moduleOffsets[index] : null}
+          currentWeek={weekPosition != null && weekPosition > moduleOffsets[index] && weekPosition <= moduleOffsets[index] + module.weeks.filter(isLearningWeek).length ? weekPosition - moduleOffsets[index] : null}
         />
       ))}
     </div>
@@ -129,7 +129,7 @@ function CoachModuleSection({
   currentWeek: number | null;
 }) {
   const [open, setOpen] = useState(defaultOpen);
-  const weekCount = module.weeks.length;
+  const weekCount = module.weeks.filter(isLearningWeek).length;
   const moduleComponents = module.weeks.flatMap((week) => week.components);
   const componentCount = moduleComponents.length;
   const summary = moduleActivitySummary(module, activityStates);
@@ -168,7 +168,7 @@ function CoachModuleSection({
 
       {open && (
         <div className="border-t border-background-300">
-          {weekCount === 0 ? (
+          {module.weeks.length === 0 ? (
             <p className="px-5 py-4 text-[12px] italic text-foreground-400">No weeks added yet.</p>
           ) : (
             <div className="relative py-4 pl-10 pr-3 md:pl-12 md:pr-5">

@@ -1,3 +1,4 @@
+import { GuidanceScreenRegistration } from '../ai/GuidanceProvider';
 import { StudioRequiredBadge } from '../shared/StudioRequiredBadge';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ChevronDown, Headphones, Volume2 } from 'lucide-react';
@@ -64,9 +65,16 @@ export function StudioReadingListening({ kind, learnerId, controls, companions, 
     select(next); document.getElementById(`${id}-${next}`)?.focus();
   };
   return <section aria-labelledby={`${id}-title`} className="mb-5 rounded-xl border border-[var(--studio-border-strong)] bg-[var(--studio-accent-surface)] p-4 text-[var(--studio-text)] sm:p-5 [&_a]:!text-[var(--studio-accent-ink)]">
+    <GuidanceScreenRegistration workflow="conversation" page="Reading Room" leave="reading-back" step={!open ? 'Open listening tools' : mode !== 'conversation' ? 'Choose Tutor Conversation' : !selected ? 'Choose a recording' : 'Listen to the selected recording'} priority={25}
+      state={mode === 'conversation' && (!companions.length || selected?.available === false) ? 'blocked' : 'available'}
+      next={!open ? 'reading-listen' : mode !== 'conversation' ? 'reading-conversation' : !selected ? 'reading-recording' : selected.available === false ? undefined : 'reading-play'}
+      actions={[{target:'reading-back',label:'Back to Week',instruction:'Use Back to Week when you are ready to leave the Reading Room.'},{ target: 'reading-listen', label: 'Listen as you read', instruction: 'Open Listen as you read in the current Reading Room.' },
+        { target: 'reading-conversation', label: 'Tutor conversation', instruction: 'Select the Tutor conversation tab. Only linked or explicitly assigned recordings appear.' },
+        { target: 'reading-recording', label: 'Tutor recording', instruction: 'Choose an available recording from this list.', required: true },
+        { target: 'reading-play', label: 'Play recording', instruction: 'Use the player to start or pause the selected recording yourself.' }]} />
     <div className="studio-listening-heading mb-4 flex flex-wrap items-center justify-between gap-2" data-open={open}>
       <h3 id={`${id}-title`} className={collapsible ? 'w-full text-base font-semibold tracking-tight' : 'text-base font-semibold tracking-tight'}>
-        {collapsible ? <button type="button" aria-label="Listen as you read" aria-expanded={open} aria-controls={`${id}-body`} onClick={toggle} className="flex min-h-9 w-full items-center gap-2 text-left">
+        {collapsible ? <button type="button" data-studio-guide="reading-listen" aria-label="Listen as you read" aria-expanded={open} aria-controls={`${id}-body`} onClick={toggle} className="flex min-h-9 w-full items-center gap-2 text-left">
           <span>Listen as you read</span><span className="ml-auto hidden text-xs font-normal text-[var(--studio-text-muted)] sm:inline">{activeConversation ? 'Separate listening activity' : 'One reading timer'}</span><ChevronDown size={20} aria-hidden="true" className={`ml-auto shrink-0 transition-transform sm:ml-1 ${open ? 'rotate-180' : ''}`} />
         </button> : 'Listen as you read'}
       </h3>
@@ -75,7 +83,7 @@ export function StudioReadingListening({ kind, learnerId, controls, companions, 
     <div id={`${id}-body`} hidden={!open}>
     <div role="tablist" aria-label="Reading listening options" onKeyDown={keys} className="mb-4 flex flex-wrap gap-2">
       <button id={`${id}-device`} role="tab" aria-selected={mode === 'device'} aria-controls={`${id}-panel`} tabIndex={mode === 'device' ? 0 : -1} className={`${action} !min-h-11 px-4 ${mode === 'device' ? '!border-[var(--studio-accent-ink)] !bg-[var(--studio-accent-ink)] !text-white' : '!bg-[var(--studio-surface)] text-[var(--studio-accent-ink)]'}`} onClick={() => select('device')}><Volume2 size={16} aria-hidden="true" />Device read-aloud</button>
-      <button id={`${id}-conversation`} role="tab" aria-selected={mode === 'conversation'} aria-controls={`${id}-panel`} tabIndex={mode === 'conversation' ? 0 : -1} className={`${action} !min-h-11 px-4 ${mode === 'conversation' ? '!border-[var(--studio-accent-ink)] !bg-[var(--studio-accent-ink)] !text-white' : '!bg-[var(--studio-surface)] text-[var(--studio-accent-ink)]'}`} onClick={() => select('conversation')}><Headphones size={16} aria-hidden="true" />Tutor conversation</button>
+      <button data-studio-guide="reading-conversation" id={`${id}-conversation`} role="tab" aria-selected={mode === 'conversation'} aria-controls={`${id}-panel`} tabIndex={mode === 'conversation' ? 0 : -1} className={`${action} !min-h-11 px-4 ${mode === 'conversation' ? '!border-[var(--studio-accent-ink)] !bg-[var(--studio-accent-ink)] !text-white' : '!bg-[var(--studio-surface)] text-[var(--studio-accent-ink)]'}`} onClick={() => select('conversation')}><Headphones size={16} aria-hidden="true" />Tutor conversation</button>
     </div>
     <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${mode}`} className="border-t border-[var(--studio-border-strong)] pt-4">
       {mode === 'device' ? <div className="studio-listening-device space-y-4"><p className="text-sm leading-6 text-[var(--studio-text-muted)]">Hear the reading text and open PDF page in your device’s voice.</p>
@@ -92,7 +100,7 @@ export function StudioReadingListening({ kind, learnerId, controls, companions, 
         </div>
         </StudioAudioDeck>
       </div> : conversation ? <>
-        {(companions.length > 1 || hasPointRecordings) && <label className="mb-3 block text-xs font-semibold">Tutor recording<select aria-label="Tutor recording" className={`${selectStyle} mt-2`} value={selected?.id ?? ''} onChange={event => { setSelectedId(event.target.value); conversation.onSelection?.(event.target.value); }}>
+        {(companions.length > 1 || hasPointRecordings) && <label className="mb-3 block text-xs font-semibold">Tutor recording<select data-studio-guide="reading-recording" aria-label="Tutor recording" className={`${selectStyle} mt-2`} value={selected?.id ?? ''} onChange={event => { setSelectedId(event.target.value); conversation.onSelection?.(event.target.value); }}>
           <option value="">Choose a recording</option>{(['reading', 'point'] as const).map(category => {
             const items = companions.filter(item => (item.category ?? 'reading') === category);
             return !!items.length && <optgroup key={category} label={category === 'reading' ? 'Linked to this reading' : 'Additional Point Recordings'}>

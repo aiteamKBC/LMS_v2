@@ -21,7 +21,7 @@ def learner_points(kind, pk):
           AND c.week_id=pw.curriculum_week_id AND c.module_catalogue_id=pm.curriculum_module_id
         JOIN curriculum.weeks w ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id
         JOIN curriculum.modules m ON m.module_catalogue_id=c.module_catalogue_id
-        WHERE pm.learner_id=%s
+        WHERE pm.learner_id=%s AND pm.retired_at IS NULL
           AND lower(btrim(coalesce(c.status,''))) NOT IN ('inactive','archived')
           AND lower(btrim(coalesce(w.status,''))) NOT IN ('inactive','archived')
           AND lower(btrim(coalesce(m.status,''))) NOT IN ('inactive','archived')

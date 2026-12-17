@@ -53,6 +53,9 @@ class CoachSessionBookingHoursTests(SimpleTestCase):
         patcher = patch("coach_api.booking_availability.ensure_coach_support_slot_available")
         self.support_availability = patcher.start()
         self.addCleanup(patcher.stop)
+        patcher = patch("coach_api.booking_availability.ensure_coach_outlook_available")
+        self.catchup_availability = patcher.start()
+        self.addCleanup(patcher.stop)
         patcher = patch.object(CoachCalendarEvent, "objects")
         self.manager = patcher.start()
         self.addCleanup(patcher.stop)
@@ -68,6 +71,7 @@ class CoachSessionBookingHoursTests(SimpleTestCase):
         request = self.factory.post(f"/coach_api/coach/timetable/events/{action}",
                                     json.dumps(payload), content_type="application/json",
                                     HTTP_IDEMPOTENCY_KEY="synthetic-booking")
+        request.coach_id = "synthetic-coach"
         request.coach_email = "coach@example.invalid"
         view = views.coach_timetable_book_event if action == "book" else views.coach_timetable_schedule_event
         return unwrap(view)(request)
@@ -134,6 +138,23 @@ class CoachSessionBookingHoursTests(SimpleTestCase):
         self.support_availability.side_effect = CoachAvailabilityUnavailable("Could not check the coach calendar.")
         response = self.request("book", "10:00")
         self.assertEqual(response.status_code, 503)
+        self.assert_no_booking_write()
+
+    def test_busy_outlook_time_blocks_new_and_template_catchups_before_any_write(self):
+        self.catchup_availability.side_effect = views.LearnerCalendarConflict("Coach is busy")
+        self.mocks["find_catchup_template_event"].return_value = (self.event, "Example Coach")
+        for action in ("book", "schedule"):
+            with self.subTest(action=action):
+                response = self.request(action, "10:30", source="catch-up")
+                self.assertEqual(response.status_code, 409)
+                self.assert_no_booking_write()
+
+    def test_unavailable_outlook_keeps_existing_catchup_at_original_time(self):
+        self.record.event_type = "catch-up"
+        self.mocks["find_catchup_calendar_record"].return_value = (self.record, "Example Coach")
+        self.catchup_availability.side_effect = CoachAvailabilityUnavailable("Calendar unavailable")
+        self.assertEqual(self.request("schedule", "11:00", source="catch-up").status_code, 503)
+        self.assertEqual(self.record.scheduled_time, time(10))
         self.assert_no_booking_write()
 
     def test_support_reschedule_checks_coach_before_changing_record(self):
@@ -303,6 +324,18 @@ class CoachSupportAvailabilityTests(SimpleTestCase):
 
 
 class RecordingRecoveryOccupancyTests(SimpleTestCase):
+    def test_placeholder_and_reservation_agree_between_availability_and_confirmation(self):
+        from .booking_reservations import occupied_calendar_slots
+        for event_type in ("mcr", "progress-review", "catch-up", "student-support", "first-session"):
+            record = CoachCalendarEvent(event_type=event_type, status="not-scheduled",
+                                        scheduled_date=date(2099, 1, 5), scheduled_time=time(11))
+            for reading in (True, False):
+                with self.subTest(event_type=event_type, reading=reading):
+                    self.assertFalse(occupied_calendar_slots(record, availability_read=reading))
+                    record.sync_state = "reconciliation"
+                    self.assertTrue(occupied_calendar_slots(record, availability_read=reading))
+                    record.sync_state = "pending"
+
     def setUp(self):
         self.record = CoachCalendarEvent(
             pk=17, event_type="recorded-recovery", status=CoachCalendarEvent.STATUS_SCHEDULED,
@@ -314,6 +347,7 @@ class RecordingRecoveryOccupancyTests(SimpleTestCase):
         manager = self.manager_patcher.start()
         self.addCleanup(self.manager_patcher.stop)
         query = manager.filter.return_value
+        query.filter.return_value = query
         query.exclude.return_value = query
         query.only.return_value = [self.record]
 

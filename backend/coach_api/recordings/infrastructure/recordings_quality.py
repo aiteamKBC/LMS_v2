@@ -211,7 +211,7 @@ def analyse(analysis):
                'max_completion_tokens': 4000, 'store': False,
                'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': json.dumps(
                    {key: analysis[key] for key in ('title', 'transcript', 'references', 'sampled')}, ensure_ascii=False)}]}
-    if analysis['model'].lower().startswith('gpt-5'):
+    if analysis['model'].lower().startswith(('gpt-5', 'gpt-6')):
         options['reasoning_effort'] = 'low'
     # One attempt, bounded time. An invalid/refused response is visible and is
     # never repaired by a hidden second paid request.

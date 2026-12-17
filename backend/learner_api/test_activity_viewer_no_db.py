@@ -269,7 +269,7 @@ class ActivityViewerProjectionTests(SimpleTestCase):
         content_reads = [call.args for call in cursor.execute.call_args_list if 'AS settings_json' in call.args[0]]
         self.assertEqual([params for _, params in content_reads], [[['M2']], [['M1']]])
 
-    def test_shared_projection_uses_exact_plan_components_and_saved_historical_placement(self):
+    def test_shared_projection_keeps_ownership_and_verified_active_saved_fallback(self):
         connection = MagicMock()
         cursor = connection.cursor.return_value.__enter__.return_value
         assigned = [{'moduleId': 'M1', 'moduleTitle': 'Assigned module', 'weeks': [
@@ -316,7 +316,7 @@ class ActivityViewerProjectionTests(SimpleTestCase):
 
         self.assertEqual(modules, ['Assigned module'])
         self.assertEqual([(row['moduleId'], row['weekId'], row['week']) for row in weeks],
-                         [('M1', 'W-OLD', 'Saved week')])
+                         [('M1', 'W-OLD', 'Current saved-week title')])
         self.assertEqual(
             [(row['componentId'], row['moduleId'], row['weekId']) for row in components],
             [('C-OWNED', 'M1', 'W-OLD'), ('C-MOVED', 'M1', 'W-OLD')],

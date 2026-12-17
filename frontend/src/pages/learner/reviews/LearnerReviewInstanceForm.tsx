@@ -1,3 +1,4 @@
+import { GuidanceScreenRegistration } from '@/features/studio/ai/GuidanceProvider';
 import { reviewDisplayTitle } from '@/lib/reviewDisplay';
 import { ReviewTopic } from '@/components/feature/ReviewTopic';
 import { useLearnerReviewInstance, type LearnerReviewInstanceState } from './LearnerReviewInstanceForm.helpers';
@@ -302,6 +303,11 @@ export function LearnerReviewInstanceForm({
 
   return (
     <section className="space-y-3" data-testid="learner-review-instance-form">
+      {(definition.template.reviewTypeCode === 'progress_review' || definition.template.reviewTypeCode === 'aptem_progress_review') && <GuidanceScreenRegistration workflow="progress-reviews" page="Progress Review" step={viewerSigned ? 'Your signature is saved' : signatureOpen ? 'Review and sign' : canSign ? 'Ready for your signature' : 'Review notes and questions'} priority={signatureOpen ? 90 : 30}
+        state={viewerSigned ? 'complete' : signing || savingAnswers ? 'loading' : 'available'} next={viewerSigned ? undefined : signatureOpen && savedSignature && !drawingSignature ? 'review-use-signature' : signatureOpen ? 'review-signature-section' : 'review-signatures'}
+        errors={signatureError || saveAnswersError ? ['Review the save or signature error on the page before retrying.'] : []}
+        actions={[{target:'review-use-signature',label:'Use saved signature',instruction:'Review your saved signature and select Use saved signature yourself if you agree to sign.',enabled:!signing}, { target: 'review-signatures', label: canSign ? 'Go to signature' : 'View signatures', instruction: canSign ? 'Read the review and agreed next steps, then open the signature section.' : 'Review the current signature state. The coach must complete the review before you can sign.' },
+          { target: 'review-signature-section', label: 'Signature section', instruction: 'Read the signature instructions. Only you may draw, choose or save your signature.' }]} />}
       <div className="rounded-2xl border border-primary-100 bg-primary-50/70 px-4 py-3.5">
         <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-primary-600">Review</p>
         <h2 className="mt-0.5 text-sm font-bold text-foreground-900" data-testid="learner-review-instance-title">
@@ -321,7 +327,7 @@ export function LearnerReviewInstanceForm({
           <h3 className="text-sm font-bold text-violet-950">{signatureTitle}</h3>
           <p className="mt-1 text-sm text-violet-900">{signatureHelp}</p>
         </div>
-        <button type="button" onClick={showSignatures} className="rounded-xl border border-violet-200 bg-white px-4 py-2.5 text-sm font-semibold text-violet-800 hover:bg-violet-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-600">
+        <button type="button" data-studio-guide="review-signatures" onClick={showSignatures} className="rounded-xl border border-violet-200 bg-white px-4 py-2.5 text-sm font-semibold text-violet-800 hover:bg-violet-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-600">
           {canSign ? 'Go to signature' : 'View signatures'}
         </button>
       </div>}
@@ -445,7 +451,7 @@ export function LearnerReviewInstanceForm({
         }}
       />
 
-      <div ref={signatureSection} tabIndex={-1} aria-label={signatureFreePersonalSupport ? 'Review documents' : 'Signature step'} className="scroll-mt-6 space-y-3 rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
+      <div data-studio-guide="review-signature-section" ref={signatureSection} tabIndex={-1} aria-label={signatureFreePersonalSupport ? 'Review documents' : 'Signature step'} className="scroll-mt-6 space-y-3 rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
         {definition.migratedForm && definition.instance && <MigratedReviewHistory entries={definition.reopenHistory} signatureFree={signatureFreePersonalSupport}
           onDownload={number => downloadMigratedRevisionForParty(definition.instance!.id, number)} />}
         <SavedProgressReviewSummary definition={definition} />
@@ -501,14 +507,14 @@ export function LearnerReviewInstanceForm({
                     <img src={savedSignature} alt="Your saved signature" className="mt-3 max-h-24 w-full rounded-lg border border-foreground-100 bg-white object-contain p-3" />
                     <p className="mt-3 text-[11px] text-foreground-500">Use this saved signature for this review, or draw a new one.</p>
                     <div className="mt-3 flex flex-wrap items-center gap-2">
-                      <button type="button" disabled={signing} onClick={() => { void saveSignature(savedSignature); }} className="rounded-xl bg-violet-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-50">Use saved signature</button>
+                      <button type="button" disabled={signing} data-studio-guide="review-use-signature" onClick={() => { void saveSignature(savedSignature); }} className="rounded-xl bg-violet-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-50">Use saved signature</button>
                       <button type="button" disabled={signing} onClick={() => setDrawingSignature(true)} className="rounded-xl border border-violet-200 bg-white px-4 py-2.5 text-sm font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-50">Draw new signature</button>
                       <button type="button" disabled={signing} onClick={() => setSignatureOpen(false)} className="rounded-xl border border-background-200 bg-white px-4 py-2.5 text-sm font-semibold text-foreground-600 hover:bg-background-100 disabled:opacity-50">Cancel</button>
                     </div>
                   </div>
                 ) : (
                   <fieldset disabled={signing} className="min-w-0 border-0 p-0">
-                    <SignaturePad signatoryName={signatoryName} onCommit={saveSignature} onCancel={() => { setSignatureOpen(false); setDrawingSignature(false); }} />
+                    <SignaturePad studioReviewGuidance={definition.template.reviewTypeCode === "progress_review" || definition.template.reviewTypeCode === "aptem_progress_review"} signatoryName={signatoryName} onCommit={saveSignature} onCancel={() => { setSignatureOpen(false); setDrawingSignature(false); }} />
                   </fieldset>
                 )}
               </div>
@@ -527,19 +533,19 @@ export function LearnerReviewInstanceForm({
               <img src={savedSignature} alt="Your saved signature" className="mt-3 max-h-24 w-full rounded-lg border border-foreground-100 bg-white object-contain p-3" />
               <p className="mt-3 text-[11px] text-foreground-500">Use this saved signature for this review, or draw a new one.</p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <button type="button" disabled={signing} onClick={() => { void saveSignature(savedSignature); }} className="rounded-xl bg-violet-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-50">Use saved signature</button>
+                <button type="button" disabled={signing} data-studio-guide="review-use-signature" onClick={() => { void saveSignature(savedSignature); }} className="rounded-xl bg-violet-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-50">Use saved signature</button>
                 <button type="button" disabled={signing} onClick={() => setDrawingSignature(true)} className="rounded-xl border border-violet-200 bg-white px-4 py-2.5 text-sm font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-50">Draw new signature</button>
                 <button type="button" disabled={signing} onClick={() => setSignatureOpen(false)} className="rounded-xl border border-background-200 bg-white px-4 py-2.5 text-sm font-semibold text-foreground-600 hover:bg-background-100 disabled:opacity-50">Cancel</button>
               </div>
             </div>
           ) : (
             <fieldset disabled={signing} className="min-w-0 border-0 p-0">
-              <SignaturePad signatoryName={signatoryName} onCommit={saveSignature} onCancel={() => { setSignatureOpen(false); setDrawingSignature(false); }} />
+              <SignaturePad studioReviewGuidance={definition.template.reviewTypeCode === "progress_review" || definition.template.reviewTypeCode === "aptem_progress_review"} signatoryName={signatoryName} onCommit={saveSignature} onCancel={() => { setSignatureOpen(false); setDrawingSignature(false); }} />
             </fieldset>
           )}
         </div>
       ) : null}
-      {canSign && !signatureOpen && <button type="button" onClick={showSignatures} className="rounded-xl bg-violet-700 px-4 py-3 text-sm font-semibold text-white hover:bg-violet-800">Review &amp; sign</button>}
+      {canSign && !signatureOpen && <button type="button" data-studio-guide="review-signatures" onClick={showSignatures} className="rounded-xl bg-violet-700 px-4 py-3 text-sm font-semibold text-white hover:bg-violet-800">Review &amp; sign</button>}
       </div>
     </section>
   );

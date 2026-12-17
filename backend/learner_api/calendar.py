@@ -10,6 +10,8 @@ import logging
 import hashlib
 from datetime import date, datetime
 
+from django.conf import settings
+from config.performance import stage as performance_stage
 from django.db import DatabaseError, connection, connections
 from django.db.models import Q
 from django.http import JsonResponse
@@ -44,6 +46,7 @@ from login.sessions import authenticate_request
 logger = logging.getLogger(__name__)
 
 
+@performance_stage('booking_identity')
 def _calendar_profile(learner, pk):
     if source_for_learner(learner, None).kind == "aptem":
         profile = review_profile_for_source(learner)
@@ -108,6 +111,14 @@ def assigned_curriculum_module_ids(learner):
     except DatabaseError:
         logger.warning("learner_calendar: module assignment lookup failed", exc_info=True)
         return []
+
+
+def _has_retired_plan_assignments(learner):
+    """A retired explicit plan must not regain lectures via placement fallback."""
+    from .models import LearnerTrainingPlanModule
+    return LearnerTrainingPlanModule.objects.using('enrolment').filter(
+        learner__enrolment_id=learner.pk, retired_at__isnull=False,
+    ).exists()
 
 # What a learner can book for themselves. Monthly coaching and progress reviews
 # must be booked against a generated programme-cycle eventKey so the learner and
@@ -456,9 +467,11 @@ def _serialize_event(record, *, review_types_by_template=None, templates_by_id=N
     if template_id and templates_by_id is None:
         template = review_infrastructure_template_rows.get_review_template_row(template_id, include_deleted=True)
     from coach_api.booking_reservations import review_occupies_slot
+    from coach_api.outlook_review_links import guest_booking
+    organizer_fields = {'organizerManaged': True} if guest_booking(record) else {}
     display_date = record.scheduled_date or record.target_date
     if compact:
-        return {'id': record.event_key, 'eventKey': record.event_key,
+        return {**organizer_fields, 'id': record.event_key, 'eventKey': record.event_key,
                 'title': (template or {}).get('name') or EVENT_TITLES.get(event_type, 'Coaching Session'),
                 'source': event_type, 'type': EVENT_JSON_TYPES.get(event_type, 'coaching'),
                 'status': record.status, 'bookingReserved': review_occupies_slot(record),
@@ -491,6 +504,7 @@ def _serialize_event(record, *, review_types_by_template=None, templates_by_id=N
                          source_review_id__isnull=False,
                      ).exists())
     return {
+        **organizer_fields,
         "id": record.event_key,
         "eventKey": record.event_key,
         "title": (template or {}).get('name') or EVENT_TITLES.get(event_type, "Coaching Session"),
@@ -534,6 +548,7 @@ def _serialize_event(record, *, review_types_by_template=None, templates_by_id=N
     }
 
 
+@performance_stage('booking_serialize')
 def _booking_response_event(record, imported_event=None):
     if not imported_event:
         return _serialize_event(record)
@@ -1721,7 +1736,8 @@ def learner_calendar(request, kind, pk):
             )
             for event in live_events:
                 events.append(_serialize_live_session_event(event))
-        elif mirror is not None and (_s(getattr(mirror, "group_id", "")) or _s(mirror.group_name)):
+        elif (mirror is not None and (_s(getattr(mirror, "group_id", "")) or _s(mirror.group_name))
+              and not _has_retired_plan_assignments(learner)):
             from coach_api.views import collect_live_session_events
 
             live_events = collect_live_session_events(
@@ -1740,6 +1756,14 @@ def learner_calendar(request, kind, pk):
             )
             for event in live_events:
                 events.append(_serialize_live_session_event(event))
+
+        # Presentation-only exclusions are deployment configuration, not a
+        # change to attendance, learning access, stored dates or Teams meetings.
+        excluded_occurrences = settings.LEARNER_CALENDAR_EXCLUDED_OCCURRENCE_IDS
+        events = [event for event in events if not (
+            event.get('source') == 'live-session'
+            and str(event.get('occurrenceId') or '') in excluded_occurrences
+        )]
 
         # A curriculum event can be reachable through more than one legacy
         # source. Keep one stable calendar item per event key.
@@ -1803,6 +1827,7 @@ def learner_calendar_book(request, kind, pk):
     return book_calendar_session(request, kind, pk)
 
 
+@performance_stage('booking_handler')
 def book_calendar_session(request, kind, pk, *, payload=None):
     """Book a session with the learner's assigned coach.
 
@@ -1845,8 +1870,12 @@ def book_calendar_session(request, kind, pk, *, payload=None):
 
     try:
         # all_learners: the default manager is scoped to apprenticeship rows.
-        learner = model.all_learners.filter(pk=pk).first()
-        mirror = _calendar_profile(learner, pk)
+        # Identity resolution must not transfer the legacy Training Plan JSON.
+        with performance_stage('booking_learner'):
+            learner = model.all_learners.filter(pk=pk).defer(
+                'learning_plan', 'training_plan', 'free_courses', 'modules', 'weeks', 'components',
+            ).first()
+            mirror = _calendar_profile(learner, pk)
     except DatabaseError as exc:
         logger.exception("learner_calendar_book: learner lookup failed")
         return _error(f"Database error: {exc}", 502)
@@ -1923,16 +1952,17 @@ def book_calendar_session(request, kind, pk, *, payload=None):
                 "Only Active learners can book coach sessions. "
                 "Book your first learning session first.", 400
             )
-        # The source learner carries the current assignment. A mirror can lag
-        # after reassignment, and an explicitly cleared source assignment must
-        # not silently send a new invite to the former coach.
+        # Native programme occurrences are generated for the canonical profile's
+        # coach_id. Created_users coach fields are an enrolment snapshot and can
+        # name another mailbox, whose timetable cannot resolve this event key.
+        # Other booking sources retain their established assignment selection.
+        booking_owner = (mirror if identity.kind == "curriculum"
+                         and session_type in {"mcr", "progress-review", "review"} else learner)
         owner_email = _s(
-            getattr(learner, "coach_email", mirror.coach_email)
-            if hasattr(learner, "coach_email") else mirror.coach_email
+            getattr(booking_owner, "coach_email", mirror.coach_email)
         )
         owner_name = _s(
-            getattr(learner, "coach_name", mirror.coach_name)
-            if hasattr(learner, "coach_name") else mirror.coach_name
+            getattr(booking_owner, "coach_name", mirror.coach_name)
         ) or "Coach"
         if not owner_email:
             return _error("No coach has been assigned to you yet. Please contact your programme team.", 400)
@@ -2292,6 +2322,21 @@ def book_calendar_session(request, kind, pk, *, payload=None):
                 record, needs_sync = reserve_imported_booking(
                     record, base_event, imported_expected_slot, notes=notes, expected_notes="",
                 )
+            elif (unchanged_review_replay and existing_booking.review_instance_id
+                  and existing_booking.notes == notes
+                  and existing_booking.sync_state == CoachCalendarEvent.SYNC_SYNCED):
+                # A confirmed identical retry still validates the locked Review
+                # link/lifecycle, but must not reset sync_state and PATCH Teams
+                # again. Changed inputs and failed sync retain the retry engine.
+                from coach_api.views import sync_scheduled_review_instance
+                confirmed = sync_scheduled_review_instance(existing_booking)
+                if ((confirmed.scheduled_date, confirmed.scheduled_time, confirmed.duration_minutes,
+                     confirmed.notes, confirmed.sync_state)
+                        == (scheduled_date, scheduled_time, duration_minutes, notes, CoachCalendarEvent.SYNC_SYNCED)):
+                    record, needs_sync = confirmed, False
+                else:
+                    record = persist_calendar_sync_reservation(record, review_event=base_event)
+                    needs_sync = True
             else:
                 record = persist_calendar_sync_reservation(record, review_event=base_event)
                 needs_sync = True
@@ -2601,6 +2646,9 @@ def learner_calendar_reschedule(request, kind, pk):
         record = _learner_booking_record(kind, pk, event_key)
         if record is None:
             return _error("Booking not found.", 404)
+        from coach_api.outlook_review_links import guest_booking, ORGANIZER_NOTICE
+        if guest_booking(record):
+            return _error(ORGANIZER_NOTICE, 409)
         pending_direct_booking = (record.event_type in DIRECT_COACH_BOOKING_TYPES
                                   and record.status == CoachCalendarEvent.STATUS_NOT_SCHEDULED)
         if record.status != CoachCalendarEvent.STATUS_SCHEDULED and not pending_direct_booking:

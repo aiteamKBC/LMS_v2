@@ -107,6 +107,9 @@ EXCLUDED = (
 def excluded(path):
     """True when this route is deliberately not recorded anywhere."""
     path = clean_path(path)
+    # Only the public QR entry. The /open route is part of the signed-in LMS.
+    if re.fullmatch(r'/feedback/assigned/[^/]+', path, re.IGNORECASE):
+        return True
     for prefix in EXCLUDED:
         if prefix.endswith('/'):
             if path.startswith(prefix.rstrip('/') + '/'):

@@ -21,7 +21,7 @@ ASSIGNMENTS_SQL = '''WITH source AS (
 ), assigned AS (
     SELECT source.id,source.email,m.curriculum_module_id
     FROM source JOIN "Learner".learners l ON l.enrolment_id=source.id
-    JOIN "Learner".learner_training_plan_modules m ON m.learner_id=l.id
+    JOIN "Learner".learner_training_plan_modules m ON m.learner_id=l.id AND m.retired_at IS NULL
 ), eligible AS (
     SELECT DISTINCT assigned.id,assigned.email,cm.module_catalogue_id
     FROM assigned JOIN curriculum.modules cm ON cm.module_catalogue_id=assigned.curriculum_module_id

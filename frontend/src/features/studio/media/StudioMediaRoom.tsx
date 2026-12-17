@@ -1,3 +1,4 @@
+import { GuidanceScreenRegistration } from '../ai/GuidanceProvider';
 import { StudioLoading } from '../shared/StudioLoading';
 import { StudioActivityNavigation, StudioAdjacentActivities } from '../shared/StudioActivityNavigation';
 import { Check, Headphones, Play, Timer } from 'lucide-react';
@@ -51,6 +52,13 @@ function MediaActivity({ kind, learnerId, componentId, title, navigation, presen
   const Icon = contentKind === 'video' ? Play : Headphones;
 
   return <div data-reference-media={presentation ? contentKind : undefined} data-compact-media={presentation === 'reading' || undefined} data-studio-tone={contentKind === 'audio' ? 'audio' : 'learning'} className="mx-auto max-w-6xl space-y-5 text-[var(--studio-text)]">
+    {presentation === 'reading' && <GuidanceScreenRegistration workflow="conversation" page="Reading Room" leave="reading-back" priority={30}
+      step={activity.loading ? 'Loading recording' : completed ? 'Conversation completed' : activity.elapsedSeconds > 0 ? 'Finish listening when ready' : 'Listen to the selected recording'}
+      state={activity.loading || activity.submitting ? 'loading' : !isOwner ? 'readonly' : completed ? 'complete' : !playable || activity.loadError || activity.submitError ? 'blocked' : 'available'}
+      next={!activity.loading && playable && !completed && activity.phase === 'consume' ? activity.elapsedSeconds > 0 ? 'conversation-finish' : 'reading-play' : undefined}
+      errors={activity.loadError || activity.submitError ? ['Review the recording or completion error on the page.'] : []}
+      actions={[{target:'reading-back',label:'Back to Week',instruction:'Use Back to Week when ready to leave this activity. Close any completion form using its own controls first.'},{target:'reading-play',label:'Play recording',instruction:'Start the assigned recording yourself and listen. You decide when to finish.'},
+        {target:'conversation-finish',label:'Finish listening',instruction:'When you have finished listening, select Finish listening yourself and follow the existing completion choice.',enabled:!activity.finishDisabled && !activity.submitting}]} />}
     <StudioActivityNavigation navigation={navigation} />
     <section aria-labelledby="studio-media-title" className="overflow-hidden rounded-3xl border border-[var(--studio-border)] bg-[var(--studio-surface)] shadow-sm">
       <header className="flex flex-wrap items-center gap-4 border-b border-[var(--studio-border)] p-5 sm:p-7">
@@ -93,7 +101,7 @@ function MediaActivity({ kind, learnerId, componentId, title, navigation, presen
                 <strong className="font-mono text-lg tabular-nums" aria-label="Activity time">{completed && !recordingAttempt ? formatRecordedClock(activity.completedTime) ?? 'Not recorded' : formatClock(activity.elapsedSeconds)}</strong>
               </div></div>
               {activity.plannedTimeLabel && <p className="text-sm text-[var(--studio-text-muted)]">Planned time: {activity.plannedTimeLabel}</p>}
-              {recordingAttempt ? <button className={action} disabled={activity.finishDisabled || activity.loading || activity.submitting || activity.phase !== 'consume'} onClick={activity.finishConsuming}>Finish {contentKind === 'video' ? 'video' : 'listening'}<Check size={16} aria-hidden="true" /></button>
+              {recordingAttempt ? <button data-studio-guide={presentation === "reading" ? "conversation-finish" : undefined} className={action} disabled={activity.finishDisabled || activity.loading || activity.submitting || activity.phase !== 'consume'} onClick={activity.finishConsuming}>Finish {contentKind === 'video' ? 'video' : 'listening'}<Check size={16} aria-hidden="true" /></button>
                 : <button className={action} onClick={() => activity.setRetakeOpen(true)}>Record another attempt</button>}
             </div>}
           <ActivityKsbMappings mappings={component?.ksbMappings} learnerKsbs={activity.learnerKsbs} />

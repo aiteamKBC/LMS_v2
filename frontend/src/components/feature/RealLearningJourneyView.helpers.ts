@@ -1,5 +1,5 @@
 import type { LearnerDetail } from '@/api/learnerDetail';
-import { completedComponentIds, isComponentComplete, hasComponentContent, isOpenableComponent, type JourneyModule } from '@/utils/learnerJourney';
+import { completedComponentIds, isComponentComplete, hasComponentContent, isOpenableComponent, isLearningWeek, trainingPlanWeekPosition, type JourneyModule } from '@/utils/learnerJourney';
 
 
 /* ═══════════════════════════════════════════════════════
@@ -89,7 +89,11 @@ export function buildStations(journey: JourneyModule[], real: LearnerDetail | nu
   const overallPct = totalTrackable > 0 ? Math.round((totalDone / totalTrackable) * 100) : 0;
 
   let currentWeek: string | null = null;
-  if (currentIndex >= 0 && stations[currentIndex]) {
+  if (real?.week?.some(week => 'startDate' in week)) {
+    const position = trainingPlanWeekPosition(real);
+    currentWeek = position?.state === 'active' && position.current != null
+      ? real.week.filter(isLearningWeek)[position.current - 1]?.week ?? null : null;
+  } else if (currentIndex >= 0 && stations[currentIndex]) {
     const dot = stations[currentIndex].weekDots.find((w) => w.total > 0 && w.done < w.total) || stations[currentIndex].weekDots[0];
     currentWeek = dot?.week ?? null;
   }

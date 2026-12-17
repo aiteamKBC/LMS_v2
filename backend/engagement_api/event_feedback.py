@@ -17,6 +17,7 @@ from login.invitations import frontend_base_url
 from login.models import LoginAccount
 from login.security import generate_token, hash_token
 
+from .assignment_notices import queue_confirmed_event_recipient
 from .event_emails import event_logo_attachment, render_email
 from .models import Event, EventAttendance, FeedbackEventCampaign, FeedbackEventRecipient, FeedbackForm
 
@@ -243,15 +244,22 @@ def send_event_invitations(event, recipients):
     results = []
     for recipient in recipients:
         if recipient.enrolment_id:
-            recipient.token_hash = None
-            recipient.token_expires_at = None
-            recipient.invite_status = 'sent'
-            recipient.invitation_sent_at = timezone.now()
-            recipient.invitation_error = ''
-            recipient.save(update_fields=[
-                'token_hash', 'token_expires_at', 'invite_status',
-                'invitation_sent_at', 'invitation_error', 'updated_at',
-            ])
+            with transaction.atomic():
+                current = FeedbackEventRecipient.objects.select_for_update().filter(
+                    pk=recipient.pk, enrolment_id=recipient.enrolment_id, revoked_at__isnull=True,
+                ).first()
+                if current is None:
+                    continue
+                current.token_hash = None
+                current.token_expires_at = None
+                current.invite_status = 'sent'
+                current.invitation_sent_at = timezone.now()
+                current.invitation_error = ''
+                current.save(update_fields=[
+                    'token_hash', 'token_expires_at', 'invite_status',
+                    'invitation_sent_at', 'invitation_error', 'updated_at',
+                ])
+                queue_confirmed_event_recipient(current)
             results.append({'id': recipient.id, 'email': recipient.attendee_email, 'sent': True, 'channel': 'lms'})
             continue
         token = generate_token()

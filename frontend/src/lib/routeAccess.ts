@@ -113,6 +113,7 @@ const RULES: ReadonlyArray<readonly [string, readonly Role[]]> = [
   // server already granted it.
   ['/choose-workspace', ANYONE],
   ['/communication', ANYONE],
+  ['/feedback/assigned', ANYONE],
   ['/home', ANYONE],
   ['/messages', ANYONE],
   ['/notifications', ANYONE],

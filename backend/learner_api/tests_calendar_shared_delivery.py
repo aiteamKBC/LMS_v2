@@ -81,6 +81,7 @@ class LearnerSharedCalendarIntegrationTests(SimpleTestCase):
         self.components = [dict(id=f'C{i}', module_catalogue_id='ASSIGNED', week_id=f'W{i}',
                                 type='live_session', live_sessions_link='', library_state='') for i in (0, 1, 3)]
         self.series, self.occurrences = [], []
+        self.module_start = None
         self.row = {'id': 'ASSIGNED', '_meta': {'module_catalogue_id': 'ASSIGNED', 'cohort_id': 'CO'},
                     'module_name': 'Assigned module', 'start_date': date(2026, 10, 7), 'sessions_number': 4,
                     'session_week_day': 'Wednesday', 'session_start_time': '09:00', 'session_end_time': '10:00'}
@@ -90,6 +91,7 @@ class LearnerSharedCalendarIntegrationTests(SimpleTestCase):
                 self.assertNotIn('settings_json', kwargs['columns'])
                 return [{key: row.get(key) for key in kwargs['columns']} for row in self.components]
             return {views.AUTHORING_WEEKS_TABLE: self.weeks, views.AUTHORING_COMPONENTS_TABLE: self.components,
+                    views.AUTHORING_MODULES_TABLE: [{'module_catalogue_id': 'ASSIGNED', 'start_date': self.module_start}],
                     views.LIVE_SESSIONS_TABLE: self.series, views.LIVE_SESSION_OCCURRENCES_TABLE: self.occurrences}[table]
         patches = [
             patch('curriculum_api.delivery_calendar.read_module_calendar_context',
@@ -125,6 +127,40 @@ class LearnerSharedCalendarIntegrationTests(SimpleTestCase):
         self.assertFalse(events[0]['meetingLink'])
         self.assertFalse(events[2]['meetingLink'])
         self.assertEqual(self.mocks[-1].call_args.args, (['ASSIGNED'], ['C0', 'C1', 'C3']))
+
+    def test_cohort_placement_alone_does_not_create_learner_lectures(self):
+        self.components = []
+        self.assertEqual(self.collect(), [])
+
+    def test_inactive_live_cards_do_not_authorize_cohort_generated_lectures(self):
+        for card in self.components:
+            card['status'] = 'inactive'
+        self.assertEqual(self.collect(), [])
+
+    def test_explicit_module_schedule_without_live_cards_is_preserved(self):
+        self.components = []
+        self.module_start = self.row['start_date']
+        self.assertEqual(len(self.collect()), 4)
+
+    def test_booked_occurrence_survives_missing_module_start_and_live_cards(self):
+        from datetime import datetime, timezone
+        self.components = []
+        self.series = [{'id': 'OWN', 'module_catalogue_id': 'ASSIGNED', 'timezone': 'Europe/London'}]
+        self.occurrences = [{'id': 'OWN-O', 'live_session_id': 'OWN', 'session_number': 1,
+            'scheduled_start': datetime(2026, 10, 8, 12, tzinfo=timezone.utc),
+            'scheduled_end': datetime(2026, 10, 8, 13, tzinfo=timezone.utc),
+            'join_url': 'https://teams.example.test/booked'}]
+        event = next(e for e in self.collect() if e['occurrenceId'] == 'OWN-O')
+        self.assertEqual(event['date'], '2026-10-08')
+        self.assertEqual(event['meetingLink'], self.occurrences[0]['join_url'])
+
+    def test_legitimate_test_named_module_with_authored_cards_is_preserved(self):
+        self.row['module_name'] = 'Software Test Practice'
+        self.assertEqual(len(self.collect()), 3)
+
+    def test_programme_deleted_delivery_remains_excluded(self):
+        self.row['isProgrammeDeleted'] = True
+        self.assertEqual(self.collect(), [])
 
     def test_date_filter_uses_moved_source_date(self):
         events = self.collect(start_date=date(2026, 10, 28), end_date=date(2026, 10, 28))

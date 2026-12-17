@@ -102,6 +102,10 @@ class GateTests(SimpleTestCase):
 
 
 class PhaseCoverageTests(SimpleTestCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch('learner_api.home_free_courses.actual_hours', return_value=0))
+
     def test_read_week_reports_identity_hours_progress_plan_and_week_phases(self):
         owner = {'id': 9, 'enrolment_id': 265}
         with tracing() as measurement, \
@@ -142,7 +146,7 @@ class PhaseCoverageTests(SimpleTestCase):
                 }), \
                 patch('learner_api.home_progress.canonical_learning.entries_for', return_value=[]), \
                 patch('learner_api.monthly_actuals.monthly_snapshot', return_value=None):
-            with patch('learner_api.monthly_actuals.monthly_snapshot', return_value=None):
+            with patch('learner_api.home_free_courses.connections', {'enrolment': MagicMock()}):
                 result = read_home_progress(
                     learner_source(), 'commercial', [], [], [], [('M1', 'One'), ('M2', 'Two')], date(2026, 10, 4),
                     attendance_module_ids=scope, canonical_metrics=metrics, reuse_attendance_register=True)
@@ -169,6 +173,7 @@ class PhaseCoverageTests(SimpleTestCase):
         metrics = {'otjh': {'actual': 3.0, 'planned': 175.0},
                    'programme': {'completed': 0, 'total': 0, 'status': 'ready'}}
         with Harness(), \
+                patch('learner_api.home_free_courses.connections', {'enrolment': MagicMock()}), \
                 patch('learner_api.home_progress.connections', {'enrolment': MagicMock()}), \
                 patch('learner_api.live_session_progress.connections', {'enrolment': top_up}), \
                 patch('learner_api.home_progress.rows', return_value=[]), \

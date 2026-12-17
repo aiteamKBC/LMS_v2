@@ -1,9 +1,11 @@
 import { useEffect, useId, useState } from 'react';
 import { feedbackApi, type FeedbackCoachRecipients } from '@/api/feedback';
 import { AppIcon } from '@/components/feature/AppIcon';
+import { positiveId, useFeedbackNavigation } from './useFeedbackNavigation';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import styles from './McmRecipients.module.css';
 import { McmDailyAssignments } from './McmDailyAssignments';
+import { AssignmentEmailStatus } from './AssignmentEmailStatus';
 
 const plural = (value: number, noun: string) => `${value} ${noun}${value === 1 ? '' : 's'}`;
 const reviewDate = (value: string | null) => value ? new Intl.DateTimeFormat('en-GB', {
@@ -11,7 +13,9 @@ const reviewDate = (value: string | null) => value ? new Intl.DateTimeFormat('en
 }).format(new Date(value)) : 'Date not recorded';
 
 export function McmRecipients({ formId }: { formId: number }) {
-  const [view, setView] = useState<'coach' | 'day'>('coach');
+  const { params, change } = useFeedbackNavigation();
+  const view = params.get('mcm') === 'day' ? 'day' : 'coach';
+  const setView = (value: string) => change({ mcm: value }, { replace: true });
   return <div className={styles.root}>
     <div className={styles.viewSwitch} role="group" aria-label="MCM assignment view">
       <button type="button" aria-pressed={view === 'coach'} onClick={() => setView('coach')}>By coach</button>
@@ -23,9 +27,11 @@ export function McmRecipients({ formId }: { formId: number }) {
 
 function CoachRecipients({ formId }: { formId: number }) {
   const prefix = useId();
-  const [search, setSearch] = useState('');
-  const [coach, setCoach] = useState('');
-  const [page, setPage] = useState(1);
+  const { params, privateFilters, change } = useFeedbackNavigation();
+  const search = privateFilters.coachSearch || '';
+  const coach = privateFilters.coachKey || '';
+  const page = positiveId(params.get('coachPage')) ?? 1;
+  const setPage = (value: number) => change({ coachPage: value }, { replace: true });
   const [revision, setRevision] = useState(0);
   const [data, setData] = useState<FeedbackCoachRecipients | null>(null);
   const [loading, setLoading] = useState(true);
@@ -47,7 +53,7 @@ function CoachRecipients({ formId }: { formId: number }) {
     <p className={styles.intro}>Grouped by each learner’s current coach. Open a coach, then a learner to see their reviews.</p>
     <div className={styles.toolbar}>
       <label className={styles.search}><span>Find a coach or learner</span><input type="search" value={search}
-        placeholder="Search name, email or programme…" onChange={event => { setSearch(event.target.value); setCoach(''); setPage(1); setData(null); }} /></label>
+        placeholder="Search name, email or programme…" onChange={event => { change({ coachPage: null }, { replace: true, privateFilters: { coachSearch: event.target.value, coachKey: '' } }); setData(null); }} /></label>
       <button type="button" className={styles.refresh} disabled={loading} onClick={() => setRevision(value => value + 1)}>Refresh</button>
     </div>
     {error && <div role="alert" className={styles.error}>{error}<button type="button" onClick={() => setRevision(value => value + 1)}>Try again</button></div>}
@@ -59,7 +65,7 @@ function CoachRecipients({ formId }: { formId: number }) {
           const panelId = `${prefix}-coach-${index}`;
           return <div className={styles.group} key={group.key}>
             <button type="button" className={styles.coach} aria-expanded={expanded} aria-controls={expanded ? panelId : undefined}
-              onClick={() => { setCoach(expanded ? '' : group.key); setPage(1); }}>
+              onClick={() => change({ coachPage: null }, { replace: true, privateFilters: { coachKey: expanded ? '' : group.key } })}>
               <span className={styles.avatar} aria-hidden="true"><AppIcon name="ri-user-star-line" /></span>
               <span className={styles.identity}><strong>{group.name}</strong><span>{group.email || (group.key === 'unlinked' ? 'Coach name recorded, but no linked email' : 'No current coach on the learner record')}</span></span>
               <span className={styles.counts}><span>{plural(group.learnerCount, 'student')} · {plural(group.reviewCount, 'review')}</span><span><b>{group.completedCount} completed</b> · {group.remainingCount} awaiting response</span></span>
@@ -78,6 +84,10 @@ function CoachRecipients({ formId }: { formId: number }) {
                     {learner.reviews.map(review => <li key={review.key}>
                       <div className={styles.identity}><strong>{review.sourceTitle || 'Monthly coaching review'}</strong><span>Review completed: {reviewDate(review.sourceStartsAt)}</span><span>Feedback assigned: {reviewDate(review.assignedAt)} · Form v{review.formVersion}</span></div>
                       <span className={styles.status} data-status={review.responseStatus}>{review.responseStatus === 'completed' ? 'Completed' : review.responseStatus === 'in_progress' ? 'In progress' : review.responseStatus === 'not_started' ? 'Not started' : review.responseStatus.replaceAll('_', ' ')}</span>
+                      <div>
+                        <span className="mb-1 block text-[11px] font-semibold">Email status</span>
+                        <AssignmentEmailStatus email={review.assignmentEmail} />
+                      </div>
                     </li>)}
                   </ul>
                 </details>)}

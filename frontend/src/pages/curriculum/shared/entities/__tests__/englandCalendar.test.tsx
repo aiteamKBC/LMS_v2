@@ -21,7 +21,31 @@ const egypt = { id: 'calendarific:eg', label: 'Synthetic Egypt holiday', startDa
 const status = { country: 'EG', year: 2026, count: 1, fetchedAt: '2026-12-02T00:00:00Z', due: false, expired: false, message: '' };
 const reply = (data: unknown, code = 200) => new Response(JSON.stringify(data), { status: code });
 
-describe('Country calendars retained from dev (merge decision)', () => {
+describe('official country delivery calendars', () => {
+  it('shows only holidays overlapping the cohort period, retaining hidden exclusions and the full calendar', () => {
+    const previous = { ...holidays[0], id: 'old', label: 'Older holiday', startDate: '2019-01-01', endDate: '2019-01-01' };
+    const boundary = { ...holidays[0], id: 'boundary', label: 'Across New Year', startDate: '2025-12-31', endDate: '2026-01-01' };
+    const last = { ...holidays[0], id: 'last', label: 'Last day', startDate: '2026-12-31', endDate: '2026-12-31' };
+    const future = { ...holidays[0], id: 'future', label: 'Next year', startDate: '2027-01-01', endDate: '2027-01-01' };
+    const input = { ...props(), legacyHolidays: [previous, boundary, ...holidays, last, future],
+      value: { ...calendarPreset(countries), excludedHolidayIds: ['old'] } };
+    const { rerender } = render(<DeliveryCalendarEditor {...input} />);
+    expect(screen.queryByText(/Older holiday|Next year/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Across New Year/)).toBeInTheDocument();
+    expect(screen.getByText(/Last day/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Easter Monday/ }));
+    expect(input.onChange).toHaveBeenCalledWith({ ...input.value, excludedHolidayIds: ['old', holidays[0].id] });
+    expect(input.onHolidaysChange).toHaveBeenCalledWith([boundary, ...holidays, last, future]);
+    rerender(<DeliveryCalendarEditor {...input} startDate="2019-01-01" endDate="2019-01-01" />);
+    expect(screen.getByRole('checkbox', { name: /Older holiday/ })).not.toBeChecked();
+    expect(screen.queryByText(/Easter Monday/)).not.toBeInTheDocument();
+    rerender(<DeliveryCalendarEditor {...input} startDate="" endDate="" />);
+    expect(screen.queryByText(/Older holiday|Easter Monday/)).not.toBeInTheDocument();
+    rerender(<DeliveryCalendarEditor {...input} module />);
+    expect(screen.getByRole('checkbox', { name: /Older holiday/ })).not.toBeChecked();
+    expect(screen.getByText(/Next year/)).toBeInTheDocument();
+  });
+
   it('ignores historical manual closures without altering the saved values', () => {
     const manual = { id: 'manual:one', label: 'Historical closure', startDate: '2026-04-07', endDate: '2026-04-07', source: 'authored' as const };
     const policy = { ...calendarPreset(countries), manualHolidays: [manual] };

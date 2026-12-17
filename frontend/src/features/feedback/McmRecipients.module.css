@@ -51,13 +51,14 @@
 .dayCounts { display: flex; flex-wrap: wrap; gap: 5px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .dayDetails { padding: 0 14px 14px; border-top: 1px solid var(--kbc-border, oklch(var(--foreground-200))); }
 .dailyTableScroll { overflow-x: auto; border: 1px solid var(--kbc-border, oklch(var(--foreground-200))); border-radius: 10px; }
-.dailyTable { width: 100%; min-width: 780px; table-layout: fixed; border-collapse: collapse; font-size: 13px; text-align: left; }
+.dailyTable { width: 100%; min-width: 880px; table-layout: fixed; border-collapse: collapse; font-size: 13px; text-align: left; }
 .dailyTable th { background: var(--kbc-purple-wash, oklch(var(--background-100))); font-size: 11px; font-weight: 600; }
 .dailyTable :is(th, td) { padding: 12px; vertical-align: top; overflow-wrap: anywhere; border-bottom: 1px solid var(--kbc-border, oklch(var(--foreground-200))); }
-.dailyTable th:nth-child(1) { width: 25%; }
-.dailyTable th:nth-child(2) { width: 20%; }
-.dailyTable th:nth-child(3) { width: 29%; }
-.dailyTable th:nth-child(4), .dailyTable th:nth-child(5) { width: 13%; }
+.dailyTable th:nth-child(1) { width: 22%; }
+.dailyTable th:nth-child(2) { width: 18%; }
+.dailyTable th:nth-child(3) { width: 22%; }
+.dailyTable th:nth-child(4), .dailyTable th:nth-child(5) { width: 11%; }
+.dailyTable th:nth-child(6) { width: 16%; }
 .dailyTable tr:last-child td { border-bottom: 0; }
 .dailyTable strong { display: block; font-weight: 700; }
 .dailyTable small { display: block; font-size: 11px; margin-top: 4px; color: var(--kbc-muted, oklch(var(--foreground-400))); }

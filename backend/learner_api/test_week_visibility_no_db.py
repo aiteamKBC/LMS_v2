@@ -33,7 +33,10 @@ READER_PATHS = {
     'coach_api/dashboard/infrastructure/overview_modules.py': 2,
     'coach_api/caseload/infrastructure/otjh_ksb.py': 1,
     'coach_api/caseload/infrastructure/learning_plan_projection.py': 3,
+    # Module count and current authored navigation. Explicit physical history
+    # keeps its saved scope; current/saved placements use the shared helper.
     'coach_api/caseload/infrastructure/weekly_learning.py': 2,
+    'learner_api/active_week_rail.py': 2,
 }
 
 CHILD_READER_PATHS = {

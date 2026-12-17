@@ -217,6 +217,8 @@ def register_coach_records():
 
     register_model(
         CoachCalendarEvent,
+        snapshot_manager='objects',
+        snapshot_fields=('owner_coach_id', 'learner_profile_id'),
         workspace='coach',
         entity_type='coach_meeting',
         label='Coaching meeting',

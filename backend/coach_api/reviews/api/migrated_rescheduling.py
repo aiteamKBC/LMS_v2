@@ -89,6 +89,9 @@ def reschedule(request, instance_id):
         # excluding this appointment, then revalidate identity/slot under locks.
         preview_overlay = v._owned_migrated_overlay(owner, definition)
         preview_record = booking_for_overlay(preview_overlay) if preview_overlay else None
+        from .outlook_review_links import guest_booking, ORGANIZER_NOTICE
+        if guest_booking(preview_record):
+            return conflict(ORGANIZER_NOTICE)
         family = v.migrated_review_family((definition.get('historicalReview') or {}).get('type'))
         if not can_reschedule(preview_overlay, preview_record, family=family,
                               source_status=definition.get('sourceStatus')) or definition.get("readOnly"):

@@ -16,11 +16,12 @@ import { ReferencePoster } from './ReferencePoster';
 import { StudioPageTimer } from './StudioPageTimer';
 import { StudioWeeklyReadingTimer } from './StudioWeeklyReadingTimer';
 import { StudioWeekCompletion } from './StudioWeekCompletion';
+import { StudioWeeklyActions } from './StudioWeeklyActions';
 import { canPreviewCompletedWeek, completedWeekPresentation, localCompletionPreview } from './completionPreview';
 import { EssentialTile, type Resource } from './EssentialTile';
 import { ActivityCard, PointSection, type ActivityHandlers } from './PointSection';
 import { StudioActivityHost } from './StudioActivityHost';
-import { isStudioNavigationOnly, studioActionableCounts } from '../week/presentation';
+import { isRiskModule, isStudioNavigationOnly, studioActionableCounts } from '../week/presentation';
 import { StudioGuidance, StudioGuidanceProvider } from './StudioGuidance';
 import { tutorConversationActivities } from './tutorConversationMapping';
 import { allocatedActivityHours, requiredActivityRows } from '@/utils/activityPlan';
@@ -95,7 +96,9 @@ export default function StudioWeeklyPage() {
   const groups = partition.groups.map(referencePoint);
   const caseStudies = partition.caseStudies.map(referencePoint);
   const activityPoster = assignedWeeklyPoster(selected);
-  const poster = activityPoster ?? (week.kind === 'reading-week' ? assignedReadingWeekCover(selected) : null);
+  const decorativeCover = week.kind === 'reading-week' || isRiskModule(week.moduleId) ? assignedReadingWeekCover(selected) : null;
+  const poster = activityPoster ?? decorativeCover;
+  const posterLabel = week.kind === 'reading-week' ? 'Reading Week' : !activityPoster ? decorativeCover?.title : undefined;
   const timerScope = `${identity.kind}:${identity.id}:${week.moduleId}:${week.id}`;
   const pageTimer = auth.account?.role === 'learner' && week.weekId && !developmentPreview
     ? <StudioWeeklyReadingTimer key={timerScope} kind={identity.kind} learnerId={String(identity.id)} moduleId={week.moduleId} weekId={week.weekId} paused={!!activeId} />
@@ -169,7 +172,7 @@ export default function StudioWeeklyPage() {
             </dl><p className="mt-2 text-xs text-muted-foreground">{counts.completed} of {counts.total} learning activities · {groups.length} Learning Points</p>
             {!!outcomes.length && <div className="mt-7"><h2 className="font-display text-lg italic text-primary">This week you will</h2><ol className="mt-3 grid gap-x-8 gap-y-2 sm:grid-cols-2">{outcomes.map((o, i) => <li key={`${i}:${o}`} className="flex gap-3 text-sm leading-relaxed"><span className="font-display text-base text-primary/70">{String(i + 1).padStart(2, '0')}</span><span>{o}</span></li>)}</ol></div>}
           </div>
-          {poster && <div className="studio-week-cover-column min-w-0"><div className="studio-week-cover-timer relative z-10 mx-auto mb-4 max-w-sm lg:max-w-none">{pageTimer}</div><ReferencePoster key={`${identity.id}:${poster.componentId}:${poster.version}`} poster={poster} weekNumber={displayWeekNumber} weekLabel={week.kind === 'reading-week' ? 'Reading Week' : undefined} /></div>}
+          {poster && <div className="studio-week-cover-column min-w-0"><div className="studio-week-cover-timer relative z-10 mx-auto mb-4 max-w-sm lg:max-w-none">{pageTimer}</div><ReferencePoster key={`${identity.id}:${poster.componentId}:${poster.version}`} poster={poster} weekNumber={displayWeekNumber} weekLabel={posterLabel} /></div>}
         </div>
       </section>
       <div className="studio-week-content mx-auto max-w-7xl space-y-14 px-4 pt-12 sm:px-6">
@@ -202,6 +205,7 @@ export default function StudioWeeklyPage() {
         <div className="relative">{shownGroups.map((p, index) => <PointSection key={p.id} point={p} index={index} handlers={handlers} readingScope={readingScope} visibleActivityIds={visibleIds} />)}{shownCases.map((p, index) => <PointSection key={p.id} point={p} index={groups.length + index} handlers={handlers} readingScope={readingScope} visibleActivityIds={visibleIds} label="Week's case study" feature />)}{other && pointVisible(other) && <PointSection point={other} index={groups.length + caseStudies.length} handlers={handlers} readingScope={readingScope} visibleActivityIds={visibleIds} label="Assigned resources" />}</div>
         <StudioWeekCompletion key={`${identity.kind}:${identity.id}:${week.moduleId}:${week.weekId}:${developmentPreview}`} week={week} nextWeek={nextWeek} developmentPreview={developmentPreview} />
       </div>
+      {!active && !developmentPreview && auth.account?.role === 'learner' && String(auth.account.subjectId) === identity.id && auth.account.learnerType === identity.kind && <div className="mx-auto mt-5 max-w-7xl px-4 sm:px-6"><StudioWeeklyActions key={`${identity.kind}:${identity.id}`} /></div>}
     </main>
     {!developmentPreview && activeId && !active && <section className="p-6" role="alert">{navigationRequested ? 'This is navigation guidance. Read it in the weekly introduction or Point summary.' : 'This resource is not assigned to the selected week.'} <button onClick={close}>Back to Week</button></section>}
     {active && !inlineAudio && <StudioActivityHost key={reading ? `reading:${identity.kind}:${identity.id}:${week.id}` : active.id} activity={referenceActivity(active)} week={week} onClose={close} readings={actionable.map(referenceActivity).filter(a => a.type === 'reading')} roomActivities={roomActivities ?? actionable.filter(a => a.id === active.id || a.sourceReadingComponentIds?.includes(active.id) || active.sourceReadingComponentIds?.includes(a.id)).map(referenceActivity)} onOpen={open} />}

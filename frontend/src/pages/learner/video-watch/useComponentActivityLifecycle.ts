@@ -1,3 +1,4 @@
+import { optionalVideoTimePrompt } from '@/utils/activityPlan';
 import { flushOwnedTiming } from '@/lib/ownedTiming';
 import { archiveTimingDraft, timingSessionExpired } from '@/lib/timingRecovery';
 import { useManualTimeConfirmation } from '@/hooks/useManualTimeConfirmation';
@@ -500,6 +501,12 @@ export function useComponentActivityLifecycle(identity?: { kind: string; id: str
   const finishConsuming = () => {
     if (!recordingAttempt || !canRecordTime) return;
     timerRef.current?.stop();
+    if (optionalVideoTimePrompt(component, submittedTimeSeconds)) {
+      // Embedded players may not report playback; ask for actual study time.
+      setTimeSource('input');
+      setPhase('time-entry');
+      return;
+    }
     if (isLiveSession && manualTimeMissing) {
       setPhase('time-entry');
       return;

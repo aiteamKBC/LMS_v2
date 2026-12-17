@@ -41,6 +41,15 @@ class DeliveryIdentityTests(unittest.TestCase):
             self.assertIsNone(resolve_occurrence({**self.settings, **changes}, self.rows, 'M'))
         self.assertIsNone(resolve_occurrence(self.settings, self.rows, 'OTHER'))
 
+    def test_occurrence_identity_wins_over_cached_session_number(self):
+        settings = {**self.settings, 'teamsSessionNumber': 11}
+        self.assertEqual(resolve_occurrence(settings, self.rows, 'M', calendar_identity=True)['id'], 'O10')
+        self.assertIsNone(resolve_occurrence(settings, self.rows, 'M'))
+        self.assertEqual(settings['teamsSessionNumber'], 11)
+        # Without an immutable occurrence key, the series ordinal is still required.
+        del settings['teamsOccurrenceId']
+        self.assertEqual(resolve_occurrence(settings, self.rows, 'M')['id'], 'O11')
+
     def test_ambiguous_and_unverified_bindings_remain_unresolved(self):
         self.assertIsNone(resolve_occurrence(self.settings, self.rows + [self.rows[0]], 'M'))
         for status in ('missing', 'ambiguous', 'unverified'):
@@ -224,6 +233,22 @@ class CalendarIdentityTests(unittest.TestCase):
         self.assertEqual((master['startHour'], master['durationMinutes']), (10, 90))
         self.assertEqual(master['timeLabel'], '10:00 - 11:30')
         self.assertEqual(len({e['id'] for e in events}), len(events))
+
+    def test_calendar_does_not_generate_a_replacement_for_a_missing_occurrence(self):
+        self.cards[1]['live_session_settings']['teamsOccurrenceId'] = 'MISSING'
+        self.cards[1]['live_session_settings']['sessionDate'] = '2026-12-23'
+        events = self.collect_events()
+        self.assertNotIn('live-session-M-component-C1', {e['id'] for e in events})
+        self.assertEqual(next(e for e in events if e['occurrenceId'] == 'O1')['date'], '2026-12-09')
+
+    def test_calendar_booked_date_survives_planner_warnings_and_stale_ordinal(self):
+        self.plan['warnings'] = ['Calendar policy needs review']
+        self.cards[1]['live_session_settings']['teamsSessionNumber'] = 99
+        events = self.collect_events()
+        booked = next(e for e in events if e['occurrenceId'] == 'O1')
+        self.assertEqual(booked['date'], '2026-12-09')
+        self.assertTrue(booked['title'].endswith('Scope Definition and WBS'))
+        self.assertTrue(all(e['occurrenceId'] for e in events))
 
 
     def test_own_additional_series_does_not_displace_a_verified_shared_delivery(self):
