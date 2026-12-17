@@ -114,7 +114,7 @@ export default function RecordingItem({
           </p>}
           {!playError && !playbackUrl && <p role="status" className="p-3 text-sm">Preparing video preview…</p>}
           {playbackUrl && <SessionRecordingPlayer seriesId={seriesId} file={savedMedia?.file || file} transcripts={savedMedia?.transcripts || []}
-            label={lecture.title} sourceUrl={playbackUrl} transcriptLoading={transcriptLoading} transcriptLoadError={transcriptError}
+            label={lecture.title} sourceUrl={playbackUrl} pictureInPicture transcriptLoading={transcriptLoading} transcriptLoadError={transcriptError}
             onTranscriptRetry={() => setTranscriptRetry(value => value + 1)} />}
         </div>
       ) : null}

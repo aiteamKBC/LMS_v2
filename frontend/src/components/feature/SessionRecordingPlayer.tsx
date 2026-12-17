@@ -5,6 +5,7 @@ import { BunnyRecordingVideo } from './BunnyRecordingVideo';
 import { isBunnyEmbed, type RecordingMedia } from './bunnyRecordingProtocol';
 import { useCaptionTrack } from './captionTrack';
 import { RecordingInsights } from './RecordingInsights';
+import { PictureInPictureButton } from './PictureInPictureButton';
 
 function cueTime(seconds: number) {
   const value = Math.max(0, Math.floor(seconds));
@@ -90,7 +91,7 @@ function useWatchTracking(video: RefObject<RecordingMedia | null>, seriesId: str
 }
 
 export function SessionRecordingPlayer({ seriesId, file, transcripts, learner, label, sourceUrl, trackWatch = false, onWatchTimeChange, onPlayingChange,
-  transcriptLoading = false, transcriptLoadError = '', onTranscriptRetry }: {
+  transcriptLoading = false, transcriptLoadError = '', onTranscriptRetry, pictureInPicture = false }: {
   seriesId: string; file: SessionFile; transcripts: SessionFile[]; learner?: SessionLearner; label: string; trackWatch?: boolean;
   sourceUrl?: string;
   onWatchTimeChange?: (seconds: number) => void;
@@ -98,6 +99,7 @@ export function SessionRecordingPlayer({ seriesId, file, transcripts, learner, l
   transcriptLoading?: boolean;
   transcriptLoadError?: string;
   onTranscriptRetry?: () => void;
+  pictureInPicture?: boolean;
 }) {
   const video = useRef<RecordingMedia | null>(null);
   const watch = useWatchTracking(video, seriesId, file, learner, trackWatch);
@@ -185,6 +187,7 @@ export function SessionRecordingPlayer({ seriesId, file, transcripts, learner, l
       onEnded={() => { watch.onStop(); onPlayingChange?.(false); }}>
         {captionSource && <track kind="captions" label="English" srcLang="en" src={captionSource} default />}
       </video>}
+    {pictureInPicture && file.playbackProvider !== 'bunny' && !isBunnyEmbed(sourceUrl) && <PictureInPictureButton getVideo={() => video.current instanceof HTMLVideoElement ? video.current : null} />}
     {videoFailed && file.playbackProvider !== 'bunny' && !isBunnyEmbed(sourceUrl) && (
       <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
         This recording could not be loaded. <button type="button" className="font-semibold underline" onClick={() => { setVideoFailed(false); setVideoRetry(value => value + 1); }}>Retry video</button>

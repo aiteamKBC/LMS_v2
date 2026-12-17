@@ -9,6 +9,7 @@ import { Download, Play, RefreshCw } from 'lucide-react';
 import type { EvidenceTab } from './location';
 import { prepareRecordingPlayback, type RecordingOccurrence } from './recordingPlayback';
 import detailsStyles from '@/components/feature/RecordingsDetails.module.css';
+import { PictureInPictureButton } from '@/components/feature/PictureInPictureButton';
 
 function durationLabel(seconds: number) {
   const value = Math.max(0, Math.floor(seconds));
@@ -34,7 +35,7 @@ export default function SessionDetails({ eventKey, analysisContext, analysisEven
   const playbackAttempt = useRef(0);
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
-    if (section && section !== 'recordings') video.current?.pause();
+    if (section && section !== 'recordings' && document.pictureInPictureElement !== video.current) video.current?.pause();
   }, [section, playback]);
   const [showTypeReview, setShowTypeReview] = useState(false);
   const [captionError, setCaptionError] = useState(false);
@@ -137,6 +138,7 @@ export default function SessionDetails({ eventKey, analysisContext, analysisEven
             src={`${playback.url}&format=captions&captionRetry=${captionRetry}`}
             onError={() => setCaptionError(true)} onLoad={() => setCaptionError(false)} />
         </video>}
+        {playback && playback.kind !== 'bunny' && <PictureInPictureButton getVideo={() => video.current} />}
         {playback && captionError && <p role="status" className="mt-2 text-sm leading-relaxed text-foreground-600">
           English captions are not available yet. You can continue watching.{' '}
           <RecordingButton type="button" className="min-h-11 rounded-md px-2 font-semibold text-primary-700 underline focus-visible:outline focus-visible:outline-2"

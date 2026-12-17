@@ -87,7 +87,7 @@ export default function LectureAttendance({ lecture, timeZone }: { lecture: Lect
               <div className="flex gap-3"><RecordingButton type="button" disabled={file.state !== 'ready'} aria-expanded={previewId === file.id} onClick={() => setPreviewId(current => current === file.id ? '' : file.id)} className="font-semibold text-primary-700 underline disabled:opacity-50">{previewId === file.id ? 'Hide preview' : 'Preview'}</RecordingButton>
                 <RecordingButton type="button" disabled={file.state !== 'ready' || Boolean(fileBusy)} onClick={() => void downloadFile(file)} className="font-semibold text-primary-700 underline disabled:opacity-50">{fileBusy === file.id ? 'Preparing...' : file.state === 'ready' ? 'Download file' : 'Not ready'}</RecordingButton></div>
             </div>
-            {previewId === file.id && (file.type === 'recording' ? <SessionRecordingPlayer seriesId={lecture.seriesId!} file={file} transcripts={data.artifacts.filter(item => item.type === 'transcript')} label={`Lecture recording ${index + 1}`} />
+            {previewId === file.id && (file.type === 'recording' ? <SessionRecordingPlayer seriesId={lecture.seriesId!} file={file} transcripts={data.artifacts.filter(item => item.type === 'transcript')} label={`Lecture recording ${index + 1}`} pictureInPicture />
               : <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap rounded bg-background-50 p-3">{file.text || 'Saved transcript text is not available yet.'}</pre>)}
           </div>)}
           {data.unplacedFileCount > 0 && <p className="mt-1 text-foreground-500">Other-day or undated files are excluded from this view.</p>}
