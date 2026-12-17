@@ -110,10 +110,13 @@ def _send(learner, origin, config):
         if not rows or len({row[6] for row in rows}) != 1:
             return 'unavailable'
         address = rows[0][6]
+        defer_until = None
         try:
             validate_email(address)
         except ValidationError:
-            return 'invalid_address'
+            # Give staff time to correct the account without blocking later
+            # recipients or consuming a delivery attempt.
+            defer_until = timezone.now() + timedelta(days=1)
         claims, batch = [], []
         for row in rows:
             notice, created = FeedbackAssignmentNotice.objects.select_for_update().get_or_create(
@@ -122,10 +125,15 @@ def _send(learner, origin, config):
             if not created and not (notice.state == 'retry' and notice.reason.startswith(TAG)
                                     and notice.next_attempt_at <= timezone.now()):
                 continue
+            if defer_until:
+                _state(notice, 'retry', TAG+'invalid_address', at=defer_until)
+                continue
             notice.attempts += 1
             _state(notice, 'sending', TAG+'claim')
             claims.append(notice)
             batch.append(row)
+        if defer_until:
+            return 'invalid_address'
         if not claims:
             return 'already_claimed'
         message = _message(batch, origin)

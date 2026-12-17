@@ -68,6 +68,26 @@ class ReviewMailTests(unittest.TestCase):
             sync.assert_called_with(self.lid, source_review_id=first, include_employer=False)
             self.assertEqual(worker._discover(self.now, None), before)
 
+    def test_invalid_address_defers_all_forms_and_rechecks_after_correction(self):
+        self.delivery()
+        self.delivery(True)
+        account = LoginAccount.objects.filter(pk=self.account.pk)
+        user = EnrolmentUser._base_manager.filter(pk=self.lid)
+        for records in (account, user):
+            records.update(email='invalid-address')
+        self.assertIn(self.lid, worker.candidates(ORIGIN, limit=100))
+        self.assertEqual(worker._send(self.lid, ORIGIN, {}), 'invalid_address')
+        self.send.assert_not_called()
+        self.assertNotIn(self.lid, worker.candidates(ORIGIN, limit=100))
+        deferred = FeedbackAssignmentNotice.objects.filter(kind='review', subject_id=self.lid,
+            state='retry', reason=worker.TAG+'invalid_address', attempts=0, next_attempt_at__gt=self.now)
+        self.assertEqual(deferred.count(), 2)
+        for records in (account, user):
+            records.update(email=self.email)
+        self.assertEqual(deferred.update(next_attempt_at=self.now), 2)
+        self.assertEqual(worker._send(self.lid, ORIGIN, {}), 'sent')
+        self.send.assert_called_once()
+
     def test_grouped_and_idempotent_after_success(self):
         a, b = self.delivery(), self.delivery(True)
         self.assertEqual(worker._send(self.lid, ORIGIN, {}), 'sent')
