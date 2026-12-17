@@ -16,13 +16,18 @@ export function CurriculumVideoUpload({ targetKind = 'module', targetId, compone
   const [busy, setBusy] = useState(false);
   const [available, setAvailable] = useState(true);
   const [saved, setSaved] = useState(false);
+  const [statusRefresh, setStatusRefresh] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const pendingFiles = useContext(PendingVideoFilesContext);
   const pending = pendingFiles?.files[componentId];
   const scope = useRef<Record<string, string>>({});
   const uploadController = useRef<AbortController | null>(null);
   const editor = useRef({ source, onUploaded });
   editor.current = { source, onUploaded };
-  const url = targetId ? `/curriculum_api/curriculum/videos/${targetKind}/${encodeURIComponent(targetId)}/${encodeURIComponent(componentId)}/` : '';
+  const freeCourse = targetKind === 'free_course';
+  // `new` is the builder's unsaved route, never a server-side course identity.
+  const url = targetId && (!freeCourse || targetId !== 'new')
+    ? `/curriculum_api/curriculum/videos/${targetKind}/${encodeURIComponent(targetId)}/${encodeURIComponent(componentId)}/` : '';
   const accept = (data: ResponseData) => {
     if (data.scope) scope.current = data.scope;
     setSaved(data.saved !== false);
@@ -31,11 +36,14 @@ export function CurriculumVideoUpload({ targetKind = 'module', targetId, compone
   const acceptRef = useRef(accept);
   acceptRef.current = accept;
   useEffect(() => {
-    if (!url) return;
+    setState(null); setError(''); setSaved(false); setAvailable(true);
+    scope.current = {};
+    if (!url) { setRefreshing(false); return; }
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
     const controller = new AbortController();
     const poll = async () => {
+      setRefreshing(true);
       try {
         const response = await coachFetch(url, { signal: controller.signal });
         const data = await response.json() as ResponseData;
@@ -50,12 +58,15 @@ export function CurriculumVideoUpload({ targetKind = 'module', targetId, compone
         }
       } catch {
         if (!disposed) setError('Video import status could not be loaded.');
+      } finally {
+        if (!disposed) setRefreshing(false);
       }
-      if (!disposed) timer = setTimeout(poll, 5000);
+      // Free Course status is read on opening the saved video or explicit refresh.
+      if (!disposed && !freeCourse) timer = setTimeout(poll, 5000);
     };
     void poll();
     return () => { disposed = true; controller.abort(); uploadController.current?.abort(); clearTimeout(timer); };
-  }, [url]);
+  }, [url, freeCourse, statusRefresh]);
   const upload = async (file: File) => {
     if (!url) return;
     setBusy(true); setError('');
@@ -102,6 +113,8 @@ export function CurriculumVideoUpload({ targetKind = 'module', targetId, compone
     {pending && !pending.uploading && <button type="button" className="text-xs underline" onClick={() => pendingFiles?.remove(componentId)}>Remove selected file</button>}
     {busy && <p role="status" className="text-xs">Saving MP4…</p>}
     {state && <p role="status" className="text-xs">{({ queued: 'Waiting to upload', uploading: 'Uploading to Bunny', processing: 'Bunny is processing the video', ready: 'Stored on Bunny', superseded: 'Source changed; the previous copy is retained on Bunny', failed: 'Import failed' } as Record<string, string>)[state.status] || state.status}</p>}
+    {freeCourse && url && <button type="button" className="text-xs underline disabled:opacity-50" disabled={refreshing || busy || pending?.uploading}
+      aria-busy={refreshing} onClick={() => setStatusRefresh(value => value + 1)}>Refresh video status</button>}
     {(error || pending?.error || state?.error) && <p role="alert" className="text-xs text-red-600">{error || pending?.error || state?.error}</p>}
     {state?.status === 'failed' && <p className="text-xs text-foreground-500">Save this video again to retry the Bunny copy.</p>}
   </div>;

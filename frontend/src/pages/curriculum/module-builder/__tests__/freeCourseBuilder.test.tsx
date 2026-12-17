@@ -18,6 +18,7 @@ vi.mock('../RichTextEditor', () => ({ RichTextDraft: ({ label, value, onChange }
 vi.mock('@/lib/curriculumApi', async original => ({
   ...(await original<typeof import('@/lib/curriculumApi')>()),
   fetchFreeCourseAuthoringCourse: vi.fn(), updateFreeCourseAuthoring: vi.fn(),
+  createFreeCourseAuthoring: vi.fn(), fetchFreeCourseAuthoringCatalogue: vi.fn(),
   createFreeCourseQuiz: vi.fn(), unlinkFreeCourseQuiz: vi.fn(),
 }));
 vi.mock('../../week-builder/weekTemplateData', async original => ({
@@ -37,6 +38,8 @@ function course(): api.FreeCourseAuthoringDocument {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(api.createFreeCourseAuthoring).mockReset();
+  vi.mocked(api.fetchFreeCourseAuthoringCatalogue).mockResolvedValue({ schemaVersion: 'free-course-authoring.v1', scope: 'catalogue', revision: 'catalogue-1', courses: [] });
   vi.mocked(api.fetchFreeCourseAuthoringCourse).mockResolvedValue(course());
   vi.mocked(api.updateFreeCourseAuthoring).mockResolvedValue(course());
   vi.mocked(coachFetch).mockImplementation(async () => new Response(JSON.stringify({ enabled: true, saved: false, import: null })));
@@ -45,6 +48,86 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 function open() { return render(<MemoryRouter initialEntries={['/curriculum/module-builder?freeCourse=FREE-1']}><FreeCourseBuilder courseId="FREE-1" /></MemoryRouter>); }
+
+async function openNewVideo() {
+  render(<MemoryRouter initialEntries={[{ pathname: '/curriculum/module-builder', search: '?freeCourse=new',
+    state: { freeCourseDraft: { courseName: 'New independent course', weeks: 1 } } }]}><FreeCourseBuilder courseId="new" /></MemoryRouter>);
+  // The shared authoring controls are lazy-loaded on the first editor visit.
+  await userEvent.click(await screen.findByRole('button', { name: /Add the first component/i }, { timeout: 10000 }));
+  await userEvent.click(screen.getByRole('button', { name: /^Video/i }));
+  return screen.findByLabelText('Upload MP4 to LMS and Bunny');
+}
+
+it('keeps a new course video local until the course has a saved identity', async () => {
+  vi.mocked(coachFetch).mockImplementation(async () => new Response(JSON.stringify({ error: 'This Free Course is no longer available.' }), { status: 400 }));
+  const picker = await openNewVideo();
+  fireEvent.change(picker, { target: { files: [new File(['video'], 'new-course.mp4', { type: 'video/mp4' })] } });
+  expect(screen.getByText(/new-course.mp4.*Selected/)).toBeVisible();
+  expect(coachFetch).not.toHaveBeenCalled();
+  expect(api.fetchFreeCourseAuthoringCourse).not.toHaveBeenCalled();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it.each(['new', 'saved'])('preserves a %s course draft and selected MP4 when its writer is disabled', async kind => {
+  const disabled = new api.CurriculumApiError('The canonical Free Course writer is disabled.', 503,
+    '/curriculum/free-courses/authoring/', { code: 'free_course_writer_disabled' });
+  vi.mocked(api.createFreeCourseAuthoring).mockRejectedValue(disabled);
+  vi.mocked(api.updateFreeCourseAuthoring).mockRejectedValue(disabled);
+  let picker: HTMLElement;
+  if (kind === 'new') picker = await openNewVideo();
+  else {
+    const original = course();
+    original.weeks[0].components[0] = { ...original.weeks[0].components[0], type: 'video', title: 'Existing video' };
+    vi.mocked(api.fetchFreeCourseAuthoringCourse).mockResolvedValue(original);
+    open();
+    await userEvent.click(await screen.findByText('Existing video'));
+    picker = await screen.findByLabelText('Upload MP4 to LMS and Bunny');
+  }
+  fireEvent.change(screen.getByLabelText('Course name'), { target: { value: 'Keep this draft' } });
+  fireEvent.change(picker, { target: { files: [new File(['video'], 'keep-this.mp4', { type: 'video/mp4' })] } });
+  await userEvent.click(screen.getByRole('button', { name: /^(Create free course|Save free course)$/ }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Free course saving is temporarily unavailable. Your draft and selected files have been kept.');
+  expect(screen.getByLabelText('Course name')).toHaveValue('Keep this draft');
+  expect(screen.getByText(/keep-this.mp4.*Selected/)).toBeVisible();
+  expect(vi.mocked(coachFetch).mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
+  expect(screen.queryByText('Free course saved')).not.toBeInTheDocument();
+});
+
+it('retries a new course MP4 on its saved identity without creating another course', async () => {
+  let saved = course();
+  vi.mocked(api.createFreeCourseAuthoring).mockImplementation(async input => {
+    const video = (input as ReturnType<typeof freeCourseSaveInput>).weeks[0].components[0];
+    saved = course();
+    saved.revision = 'fcv1:created';
+    saved.weeks[0].components = [{ ...video, id: 'C-VIDEO', freeCourseWeekId: 'W-1' }];
+    saved.clientIdMap = { components: { [video.clientId!]: 'C-VIDEO' } };
+    return saved;
+  });
+  vi.mocked(api.updateFreeCourseAuthoring).mockImplementation(async () => ({ ...saved, revision: 'fcv1:retry' }));
+  let uploads = 0;
+  vi.mocked(coachFetch).mockImplementation(async (url, options) => {
+    if (options?.method !== 'POST') return new Response(JSON.stringify({ enabled: true, saved: true, import: null }));
+    expect(String(url)).toContain('/videos/free_course/FREE-1/C-VIDEO/');
+    uploads += 1;
+    if (uploads === 1) return new Response(JSON.stringify({ error: 'Storage unavailable' }), { status: 503 });
+    expect((options.body as FormData).get('expectedRevision')).toBe('fcv1:retry');
+    const document = structuredClone(saved);
+    document.revision = 'fcv1:file';
+    document.weeks[0].components[0].settings = { videoUrl: '/synthetic.mp4', sourceType: 'HTML (MP4)' };
+    return new Response(JSON.stringify({ savedSettings: document.weeks[0].components[0].settings, course: document, import: { status: 'queued' } }), { status: 202 });
+  });
+  const picker = await openNewVideo();
+  fireEvent.change(picker, { target: { files: [new File(['video'], 'retry-new.mp4', { type: 'video/mp4' })] } });
+  await userEvent.click(screen.getByRole('button', { name: 'Create free course' }));
+  await waitFor(() => expect(screen.getAllByRole('alert').some(item => item.textContent?.includes('MP4 upload did not finish'))).toBe(true));
+  expect(screen.getByText(/retry-new.mp4.*Selected/)).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: /^(Create free course|Save free course)$/ }));
+  expect(await screen.findByText('Free course saved')).toBeVisible();
+  expect(api.createFreeCourseAuthoring).toHaveBeenCalledTimes(1);
+  expect(api.updateFreeCourseAuthoring).toHaveBeenCalledWith('FREE-1', expect.objectContaining({ expectedRevision: 'fcv1:created' }));
+  expect(uploads).toBe(2);
+  expect(screen.queryByText(/retry-new.mp4.*Selected/)).not.toBeInTheDocument();
+});
 
 describe('Free Course in Module Builder', () => {
   it('links an existing quiz ID to the saved Free Course component', async () => {

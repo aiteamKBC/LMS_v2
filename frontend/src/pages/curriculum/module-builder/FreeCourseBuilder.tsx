@@ -65,6 +65,7 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
   const isNew = courseId === NEW_FREE_COURSE_ID;
   const returnTo = freeCourseReturnTo(params.get('returnTo'));
   const [stored, setStored] = useState<FreeCourseAuthoringDocument | null>(null);
+  const creating = isNew && !stored?.course.courseId;
   const [draft, setDraft] = useState<FreeCourseAuthoringDocument | null>(null);
   const [weekId, setWeekId] = useState('');
   const [componentId, setComponentId] = useState('');
@@ -155,14 +156,14 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
     setError('');
     try {
       const input = freeCourseSaveInput(stored, draft);
-      let saved = isNew
+      let saved = creating
         ? await createFreeCourseAuthoring({
           expectedRevision: (await fetchFreeCourseAuthoringCatalogue()).revision,
           clientId: requestKey('course-client'),
           course: input.course,
           weeks: input.weeks,
         }, requestKey('create'))
-        : await updateFreeCourseAuthoring(courseId, {
+        : await updateFreeCourseAuthoring(stored.course.courseId || courseId, {
           ...input,
           importVideoComponentIds: component?.type === 'video' && !videoFiles.files[component.id] ? [component.id] : [],
         });
@@ -194,7 +195,9 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
       }
     } catch (reason) {
       const code = reason instanceof CurriculumApiError && reason.data && typeof reason.data === 'object' && 'code' in reason.data ? reason.data.code : undefined;
-      setError(reason instanceof CurriculumApiError && reason.status === 409 && (!code || code === 'stale_revision')
+      setError(code === 'free_course_writer_disabled'
+        ? 'Free course saving is temporarily unavailable. Your draft and selected files have been kept. Try again once saving is enabled.'
+        : reason instanceof CurriculumApiError && reason.status === 409 && (!code || code === 'stale_revision')
         ? 'This Free Course changed after you opened it. Your draft is still here. Reopen the course to read the latest version before saving.'
         : reason instanceof Error ? reason.message : 'Could not save this free course. Your draft is still here.');
     } finally { busy.current = false; setSaving(false); }
@@ -291,14 +294,14 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
     { label: 'OTJH', value: totalOtjh.toFixed(1), icon: 'ri-time-line' },
     { label: 'Points', value: String(totalPoints), icon: 'ri-trophy-line' },
   ];
-  const statusText = saving ? 'Saving...' : isNew ? 'Not saved yet: add at least one component, then create the course' : dirty ? 'Unsaved changes' : savedNotice || 'All changes saved';
+  const statusText = saving ? 'Saving...' : creating ? 'Not saved yet: add at least one component, then create the course' : dirty ? 'Unsaved changes' : savedNotice || 'All changes saved';
   const addWeek = () => {
     if (!draft) return;
     const next = newFreeCourseWeek(draft.weeks.length);
     setDraft({ ...draft, weeks: [...draft.weeks, next] }); setWeekId(next.freeCourseWeekId); setComponentId('');
   };
 
-  return <PendingVideoFilesContext.Provider value={videoFiles}><FreeCourseVideoScopeContext.Provider value={courseId}><WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems} workspaceLabel="Curriculum Studio"
+  return <PendingVideoFilesContext.Provider value={videoFiles}><FreeCourseVideoScopeContext.Provider value={stored?.course.courseId || courseId}><WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems} workspaceLabel="Curriculum Studio"
     pageTitle="Module Builder" pageSubtitle={`${draft?.course.courseName || 'Free course'} - authoring workspace`} userName="Rachel Myers" userRole="Curriculum Designer">
     <div className="min-h-[calc(100vh-96px)] bg-background-100 px-3 pb-24 pt-4 sm:px-5 lg:px-6">
       <div className="mx-auto flex max-w-[1840px] flex-col gap-4">
@@ -505,14 +508,14 @@ export default function FreeCourseBuilder({ courseId }: { courseId: string }) {
         {draft && <div className="fixed inset-x-0 bottom-0 z-30 border-t border-background-200 bg-white/95 px-4 py-3 shadow-[0_-4px_16px_rgba(15,23,42,0.06)] backdrop-blur lg:left-[240px]">
           <div className="mx-auto flex max-w-[1840px] flex-wrap items-center justify-between gap-3">
             <span role="status" className="inline-flex items-center gap-2 text-[12px] font-semibold text-foreground-600">
-              <AppIcon className={saving ? 'ri-loader-4-line animate-spin' : dirty || isNew ? 'ri-error-warning-line text-amber-600' : 'ri-checkbox-circle-line text-emerald-600'} />
+              <AppIcon className={saving ? 'ri-loader-4-line animate-spin' : dirty || creating ? 'ri-error-warning-line text-amber-600' : 'ri-checkbox-circle-line text-emerald-600'} />
               {statusText}
             </span>
             <button type="button" disabled={saving || Boolean(quiz)} onClick={() => { void save(); }}
-              aria-label={isNew ? 'Create free course' : dirty ? 'Save free course' : 'Free course saved'}
-              className={`inline-flex h-10 items-center gap-2 rounded-lg px-5 text-[12px] font-bold text-white shadow-sm disabled:opacity-50 ${dirty || isNew ? 'bg-primary-600 hover:bg-primary-700' : 'bg-emerald-500 hover:bg-emerald-600'}`}>
-              <AppIcon className={dirty || isNew ? 'ri-save-3-line' : 'ri-check-line'} />
-              {isNew ? 'Create free course' : dirty ? 'Save free course' : 'Saved'}
+              aria-label={creating ? 'Create free course' : dirty ? 'Save free course' : 'Free course saved'}
+              className={`inline-flex h-10 items-center gap-2 rounded-lg px-5 text-[12px] font-bold text-white shadow-sm disabled:opacity-50 ${dirty || creating ? 'bg-primary-600 hover:bg-primary-700' : 'bg-emerald-500 hover:bg-emerald-600'}`}>
+              <AppIcon className={dirty || creating ? 'ri-save-3-line' : 'ri-check-line'} />
+              {creating ? 'Create free course' : dirty ? 'Save free course' : 'Saved'}
             </button>
           </div>
         </div>}
