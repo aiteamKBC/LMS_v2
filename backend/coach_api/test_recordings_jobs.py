@@ -825,7 +825,7 @@ class RecordingJobsTests(unittest.TestCase):
     def test_all_processor_processes_only_metadata_even_with_old_archive_rows(self):
         with patch.object(process, 'run_one', return_value=None) as run:
             process.Command(stdout=StringIO()).handle(limit=5, coach_email=OWNER, kind='all')
-        run.assert_called_once_with(('calendar', 'evidence', 'attendance'), owner=OWNER)
+        run.assert_called_once_with(('calendar', 'evidence', 'attendance', 'review-evidence'), owner=OWNER)
 
     def test_native_booking_looks_up_the_same_microsoft_occurrence_job(self):
         source = self.make()

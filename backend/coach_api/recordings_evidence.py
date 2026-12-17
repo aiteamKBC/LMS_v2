@@ -4,6 +4,7 @@ from django.db import DatabaseError
 from .recordings_saved_evidence import saved_evidence as source_evidence
 from .recordings_transcripts import local_transcript, cached_microsoft_transcript, microsoft_transcript
 from .recordings_parts import merge_transcripts
+from .review_meeting_evidence import saved_linked_transcript
 
 log = logging.getLogger(__name__)
 
@@ -21,6 +22,11 @@ def saved_evidence(record, job, *, learner_ids=None, part='all'):
             transcript = saved_transcript(record, job) or cached_microsoft_transcript(record, job)
         except (DatabaseError, ValueError):
             transcript = cached_microsoft_transcript(record, job)
+    if not transcript:
+        try:
+            transcript = saved_linked_transcript(record)
+        except (DatabaseError, ValueError):
+            log.warning('Attached Teams transcript could not be read.')
     return {**data, 'state': 'matched', 'analysisState': data['state'], 'transcript': transcript} if transcript else data
 
 

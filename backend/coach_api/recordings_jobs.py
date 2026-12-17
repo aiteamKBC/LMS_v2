@@ -27,7 +27,7 @@ _threads = []
 _stop = threading.Event()
 _wake = threading.Event()
 ACCOUNT_FAILURES = ('calendar_not_found', 'calendar_mailbox_unavailable', 'calendar_access_denied')
-METADATA_JOB_CAPS = {'calendar': 1, 'evidence': 2, 'attendance': 1, 'review-link': 1, 'review-session': 1}
+METADATA_JOB_CAPS = {'calendar': 1, 'evidence': 2, 'attendance': 1, 'review-link': 1, 'review-session': 1, 'review-evidence': 1}
 
 
 def job_key(kind, context):
@@ -360,6 +360,10 @@ def execute_job(row):
         from .automatic_review_sessions import refresh_review_session
         refresh_review_session(row)
         return
+    if row.kind == 'review-evidence':
+        from .review_meeting_evidence import refresh_linked_evidence
+        refresh_linked_evidence(row)
+        return
     if row.kind == 'review-link':
         from .outlook_review_links import refresh_booking
         seconds = refresh_booking(context)
@@ -433,7 +437,7 @@ def execute_job(row):
     raise ValueError('Unknown recording job kind.')
 
 
-def run_one(kinds=('calendar', 'evidence', 'attendance', 'review-link'), *, owner=None, prefer_overdue=False, not_before=None):
+def run_one(kinds=('calendar', 'evidence', 'attendance', 'review-link', 'review-evidence'), *, owner=None, prefer_overdue=False, not_before=None):
     options = {'owner': owner}
     if prefer_overdue:
         options['prefer_overdue'] = True
@@ -451,7 +455,7 @@ def run_one(kinds=('calendar', 'evidence', 'attendance', 'review-link'), *, owne
                    else {'code': 'access_revoked', 'retryable': False} if isinstance(error, PermissionError)
                    else calendar_failure(error))
         code = failure['code'] if row.kind in ('calendar', 'evidence') else 'access_revoked' if isinstance(error, PermissionError) else f'{row.kind}_unavailable'
-        minimum = 300 if row.kind == 'review-session' else 30
+        minimum = 300 if row.kind in ('review-session', 'review-evidence') else 30
         delay = retry_delay(row.attempts + 1, identity=row.key, minimum=minimum, failure=error) if failure['retryable'] else 86400
         if row.kind in ('evidence', 'attendance') and failure['code'] in ('evidence_access_denied', 'calendar_access_denied'):
             # A rejected read remains an honest access error. Probe recovery on
@@ -507,7 +511,7 @@ def start_workers():
     with _lock:
         if any(thread.is_alive() for thread in _threads):
             return True
-        for index, kinds in enumerate([('calendar', 'review-link'), ('evidence',), ('evidence',), ('attendance', 'review-session')]):
+        for index, kinds in enumerate([('calendar', 'review-link'), ('evidence',), ('evidence',), ('attendance', 'review-session', 'review-evidence')]):
             thread = threading.Thread(target=_loop, args=(kinds,), daemon=True, name=f'coach-recordings-{index}')
             thread.start()
             _threads.append(thread)

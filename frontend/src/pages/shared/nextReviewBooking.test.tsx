@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ReviewFieldDefinition, ReviewSectionDefinition } from '@/api/reviewInstances';
-import { answersFromNextReviewBooking, confirmedNextMcmBooking, isNextMcmDateQuestion, isNextMeetingQuestion, NEXT_MCM_DELAY_REASON, NEXT_MEETING_QUESTION, NEXT_REVIEW_DELAY_REASON, nextReviewBooking, nextReviewBookingUrl, withNextReviewBookingLabels, type NextBookingEvent } from './nextReviewBooking';
+import { answersFromNextReviewBooking, aptemMcmBookingPlan, confirmedNextMcmBooking, isNextMcmDateQuestion, isNextMeetingQuestion, NEXT_MCM_DELAY_REASON, NEXT_MEETING_QUESTION, NEXT_REVIEW_DELAY_REASON, nextReviewBooking, nextReviewBookingUrl, withNextReviewBookingLabels, type NextBookingEvent } from './nextReviewBooking';
 import { NextReviewBookingLink } from './NextReviewBookingLink';
 import { NextMcmBookingDetails } from './NextMcmBookingDetails';
 
@@ -136,5 +136,32 @@ describe('next review booking action', () => {
     const current = meeting('review-1', { reviewInstanceId: 'REVI-1' });
     expect(nextReviewBooking([current], 'REVI-1').kind).toBe('unavailable');
     expect(nextReviewBooking([current], 'unknown').kind).toBe('unavailable');
+  });
+
+  it('offers eligible Aptem MCMs after the verified current appointment and follows the saved coach choice', () => {
+    const mcm = (id: string, fields: Partial<NextBookingEvent>) => meeting(id, {
+      source: 'mcr', reviewSource: 'aptem', occurrenceNumber: null, reviewTemplateId: null, ...fields,
+    });
+    const current = mcm('mcm-5', { targetDate: '2026-11-24', status: 'scheduled', sourceStatus: 'scheduled',
+      scheduledDate: '2026-12-17', scheduledTime: '12:00', bookingReserved: false });
+    const earlierCompleted = mcm('mcm-6', { targetDate: '2026-11-27', status: 'completed' });
+    const first = mcm('mcm-7', { targetDate: '2026-12-24' });
+    const later = mcm('mcm-8', { targetDate: '2027-01-23' });
+    const anotherLearner = mcm('mcm-9', { targetDate: '2026-12-20', learnerId: '23' });
+    const events = [current, earlierCompleted, later, first, anotherLearner];
+
+    const initial = aptemMcmBookingPlan(events, current.id, null);
+    expect(initial.choices.map(({ event }) => event.id)).toEqual([first.id, later.id]);
+    expect(initial.result.kind).toBe('unavailable');
+
+    const selected = { ...later, status: 'scheduled', calendarEventKey: 'appointment', bookingReserved: true,
+      syncState: 'synced', scheduledDate: '2027-01-28', scheduledTime: '09:00' };
+    const reopened = aptemMcmBookingPlan([...events.filter(event => event !== later), selected], current.id, later.id);
+    expect(reopened.choices.map(({ action }) => action)).toEqual(['book', 'reschedule']);
+    expect(confirmedNextMcmBooking(reopened.result)).toEqual(selected);
+
+    const pending = { ...selected, syncState: 'pending' };
+    const unconfirmed = aptemMcmBookingPlan([...events.filter(event => event !== later), pending], current.id, later.id);
+    expect(confirmedNextMcmBooking(unconfirmed.result)).toBeNull();
   });
 });
