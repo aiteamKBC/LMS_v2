@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clearCoachSessionCache } from '@/features/coach/shared/coachSessionCache';
 import CoachTimetablePage from './page';
@@ -46,7 +46,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it.each(['release', 'replace'])('manages a disputed support plan directly on the calendar card (%s)', async action => {
+it.each(['release', 'replace'])('manages a disputed support plan without a separate calendar card (%s)', async action => {
   const appointment = { ...review, eventKey: 'imported-review:plan', title: 'Personal Support Plan',
     importedReviewType: 'Personal Support Plan', reviewSource: 'aptem', learner: 'Jamie H (Test)',
     booked: true, bookingReserved: true, bookingVersion: 'original', syncState: 'reconciliation',
@@ -63,8 +63,9 @@ it.each(['release', 'replace'])('manages a disputed support plan directly on the
       ? [{ ...progress, reference: 'signed-occurrence' }] : saved ? [] : [appointment] }));
   });
   render(<MemoryRouter><CoachTimetablePage /></MemoryRouter>);
-  const card = await screen.findByTitle(appointment.title);
-  fireEvent.click(card);
+  const bookingIssues = within(await screen.findByRole('region', { name: 'LMS bookings needing attention' }));
+  expect(screen.queryByTitle(appointment.title)).toBeNull();
+  fireEvent.click(bookingIssues.getByRole('button', { name: /Manage Personal Support Plan/ }));
   const dialog = within(await screen.findByRole('dialog'));
   fireEvent.click(dialog.getByRole('button', { name: 'Manage booking' }));
   expect(saved).toBe(false);
@@ -77,10 +78,10 @@ it.each(['release', 'replace'])('manages a disputed support plan directly on the
   fireEvent.click(dialog.getByRole('button', { name: action === 'replace' ? 'Confirm replacement' : 'Confirm release' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(saved).toBe(true);
-  await waitFor(() => expect(screen.queryByTitle(appointment.title)).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'LMS bookings needing attention' })).toBeNull());
 });
 
-it('shows the reserved LMS slot until a successful background move is read, and counts the review once', async () => {
+it('shows the moved Outlook appointment once and explains the reserved LMS time in its details', async () => {
   const booked = { ...review, scheduledDate: review.date, scheduledTime: '11:00', durationMinutes: 60,
     startHour: 11, endHour: 12, bookingReserved: true };
   const moved = { ...progress, eventKey: review.eventKey, clock: '14:00', endClock: '15:00' };
@@ -94,23 +95,24 @@ it('shows the reserved LMS slot until a successful background move is read, and 
       ? { ...booked, scheduledTime: '14:00', startHour: 14, endHour: 15 } : booked], reviewBookingRevision }));
   });
   render(<MemoryRouter><CoachTimetablePage /></MemoryRouter>);
-  const held = await screen.findByRole('button', { name: /11:00 · Reserved in LMS/ });
   const cell = within(document.getElementById('coach-day-events-2026-12-15')!);
-  expect(cell.getByTitle(review.title)).toHaveTextContent('14:00');
+  const card = await cell.findByTitle(review.title);
+  expect(card).toHaveTextContent('14:00');
+  expect(cell.getAllByRole('button')).toEqual([card]);
   expect(screen.getByRole('button', { name: /All Sources/ })).toHaveTextContent('1');
-  fireEvent.click(held);
-  expect(within(screen.getByRole('dialog')).getByText(/LMS review currently records/)).toHaveTextContent('11:00');
+  fireEvent.click(card);
+  expect(within(screen.getByRole('dialog')).getByText(/LMS review currently records/))
+    .toHaveTextContent('11:00 UK time. This time stays reserved');
   const readsBeforeMove = timetableReads;
   synced = true;
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-  await waitFor(() => expect(screen.queryByRole('button', { name: /Reserved in LMS/ })).toBeNull());
-  expect(screen.queryByText(/LMS review currently records/)).toBeNull();
+  await waitFor(() => expect(screen.queryByText(/LMS review currently records/)).toBeNull());
   expect(timetableReads).toBe(readsBeforeMove + 1);
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
   expect(timetableReads).toBe(readsBeforeMove + 1);
 });
 
-it('shows the earliest three month cards and keeps mixed calendar events in time order when expanded', async () => {
+it('shows only Outlook cards in time order in the month and upcoming list', async () => {
   const local = [
     { ...review, title: 'Team review', startHour: 11, endHour: 12 },
     { ...review, id: 'late', eventKey: 'late', title: 'Afternoon review', startHour: 14.5, endHour: 15.5 },
@@ -119,21 +121,64 @@ it('shows the earliest three month cards and keeps mixed calendar events in time
     { ...outlook, id: 'morning', title: 'Morning session', clock: '09:00', endClock: '10:00' },
     { ...outlook, id: 'check-in', title: 'Check-in', clock: '11:00', endClock: '12:00' },
     { ...outlook, id: 'catch-up', title: 'Afternoon catch-up', clock: '14:00', endClock: '14:30' },
+    { ...outlook, id: 'coaching', title: 'Afternoon coaching', clock: '14:00', endClock: '14:30' },
   ];
   fetchCoach.mockImplementation((url: string) => Promise.resolve(Response.json({
     events: url.includes('/timetable/outlook?') ? remote : local,
   })));
   render(<MemoryRouter><CoachTimetablePage /></MemoryRouter>);
 
-  const expand = await screen.findByRole('button', { name: 'Show all 5 events for 15 December 2026' });
+  const expand = await screen.findByRole('button', { name: 'Show all 4 events for 15 December 2026' });
   const day = within(document.getElementById('coach-day-events-2026-12-15')!);
   const visibleTitles = () => day.getAllByRole('button').map(button => button.title).filter(Boolean);
-  const expected = ['Morning session', 'Team review', 'Check-in', 'Afternoon catch-up', 'Afternoon review'];
+  const expected = remote.map(meeting => meeting.title);
   expect(visibleTitles()).toEqual(expected.slice(0, 3));
   fireEvent.click(expand);
   expect(visibleTitles()).toEqual(expected);
   fireEvent.click(day.getByRole('button', { name: /Show fewer/ }));
   expect(visibleTitles()).toEqual(expected.slice(0, 3));
+  const upcoming = within(screen.getByRole('region', { name: 'Upcoming events' }));
+  expect(upcoming.getAllByRole('button')).toHaveLength(4);
+  expect(upcoming.queryByText('Team review')).toBeNull();
+  expect(upcoming.getByText('Afternoon coaching')).toBeVisible();
+});
+
+it('shows all-day and early Outlook appointments in the day and week views', async () => {
+  const meetings = [
+    { ...outlook, id: 'all-day', title: 'Outlook all-day appointment', allDay: true,
+      day: '2026-12-15', endDay: '2026-12-16', clock: '00:00', endClock: '00:00' },
+    { ...outlook, id: 'early', title: 'Early Outlook call', clock: '06:00', endClock: '06:30' },
+    { ...outlook, id: 'later', title: 'Later Outlook call', day: '2026-12-17', endDay: '2026-12-17' },
+  ];
+  fetchCoach.mockImplementation((url: string) => Promise.resolve(Response.json({
+    events: url.includes('/timetable/outlook?') ? meetings : [review],
+  })));
+  render(<MemoryRouter><CoachTimetablePage /></MemoryRouter>);
+  for (const view of ['Day', 'Week']) {
+    fireEvent.click(await screen.findByRole('button', { name: view }));
+    for (const name of [/Outlook all-day appointment/, /Early Outlook call/]) {
+      await waitFor(() => expect(screen.getAllByRole('button', { name })
+        .some(button => button.getAttribute('aria-haspopup') === 'dialog')).toBe(true));
+    }
+    expect(screen.queryByRole('button', { name: /Learner review 2/ })).toBeNull();
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Day' }));
+  const upcoming = within(screen.getByRole('region', { name: 'Upcoming events' }));
+  expect(await upcoming.findByText('Later Outlook call')).toBeVisible();
+  expect(screen.getAllByRole('button', { name: /Later Outlook call/ })).toHaveLength(1);
+  expect(fetchCoach).toHaveBeenCalledWith(expect.stringContaining('start=2026-12-15&end=2026-12-21'), expect.anything());
+});
+
+it('keeps a learner introduction request actionable outside the Outlook grid', async () => {
+  const request = { ...review, source: 'lms-introduction', title: 'Learner introduction request', status: 'not-scheduled' };
+  fetchCoach.mockImplementation((url: string) => Promise.resolve(Response.json({
+    events: url.includes('/timetable/outlook?') ? [] : [request],
+  })));
+  render(<MemoryRouter><CoachTimetablePage /></MemoryRouter>);
+  const awaitingApproval = await screen.findByRole('button', { name: 'Approve Learner introduction request' });
+  expect(screen.queryByTitle(request.title)).toBeNull();
+  fireEvent.click(awaitingApproval);
+  expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Approve & Schedule' })).toBeVisible();
 });
 
 it('filters eligible Outlook occurrences across meeting types and opens learner selection directly during a timetable outage', async () => {
@@ -234,22 +279,26 @@ it('keeps the original keyboard-scrollable rows for both filter groups when the 
   }
 });
 
-it('filters the calendar cards by Outlook category during an LMS outage and includes LMS reviews after retry', async () => {
+it('shows Outlook during an LMS outage and restores the linked learner and form after retry', async () => {
+  const linked = { ...review, eventKey: 'imported-review:pr2', reviewSource: 'aptem', learner: 'Example learner' };
   const lms = vi.fn()
     .mockResolvedValueOnce(new Response(null, { status: 502 }))
-    .mockResolvedValueOnce(Response.json({ events: [review] }));
-  const remote = vi.fn(() => Promise.resolve(Response.json({ events: [outlook, monthly, progress] })));
+    .mockResolvedValueOnce(Response.json({ events: [linked, { ...review, id: 'local-only', eventKey: 'local-only', title: 'LMS only' }] }));
+  const remote = vi.fn(() => Promise.resolve(Response.json({ events: [outlook, monthly, { ...progress, eventKey: linked.eventKey }] })));
   fetchCoach.mockImplementation((url: string) => {
     if (url.includes('include_live_sessions=0')) return Promise.resolve(new Response(null, { status: 503 }));
     return url.includes('/timetable/outlook?') ? remote() : lms();
   });
-  render(<MemoryRouter><CoachTimetablePage /></MemoryRouter>);
+  render(<MemoryRouter><Routes>
+    <Route path="/" element={<CoachTimetablePage />} />
+    <Route path="/coach/review-instances/:instanceId" element={<h1>Linked review form</h1>} />
+  </Routes></MemoryRouter>);
   expect(await screen.findByRole('alert')).toHaveTextContent('LMS timetable (HTTP 502)');
   const sources = within(screen.getByRole('region', { name: 'Filter by source' }));
   const progressFilter = await sources.findByRole('button', { name: /^Progress Review, 1 visible/ });
   const monthlyFilter = sources.getByRole('button', { name: /^Monthly Coaching Meeting, 1 visible/ });
   expect(sources.queryByRole('button', { name: /^Outlook meetings/ })).toBeNull();
-  const all = sources.getByRole('button', { name: /^All Sources, 3 visible/ });
+  const all = sources.getByRole('button', { name: 'All Sources, 3' });
   const day = within(document.getElementById('coach-day-events-2026-12-15')!);
   const cardTitles = () => day.getAllByRole('button').map(card => card.title);
   fireEvent.click(monthlyFilter);
@@ -262,12 +311,16 @@ it('filters the calendar cards by Outlook category during an LMS outage and incl
   expect(day.getByRole('button')).toHaveStyle({ backgroundColor: '#F0FDFA' });
   expect(day.getByRole('button')).toHaveTextContent('Scheduled');
   fireEvent.click(screen.getByRole('button', { name: 'Retry LMS timetable' }));
-  expect(await sources.findByRole('button', { name: 'Progress Review, 2' })).toHaveAttribute('aria-pressed', 'true');
+  expect(await sources.findByRole('button', { name: 'Progress Review, 1' })).toHaveAttribute('aria-pressed', 'true');
   expect(sources.getByRole('button', { name: 'Monthly Coaching Meeting, 1' })).toBeVisible();
-  expect(cardTitles().sort()).toEqual([review.title, progress.title].sort());
+  expect(cardTitles()).toEqual([review.title]);
+  expect(day.getByTitle(review.title)).toHaveTextContent('Example learner');
   expect(screen.queryByRole('alert')).toBeNull();
   expect(lms).toHaveBeenCalledTimes(2);
   expect(remote).toHaveBeenCalledTimes(1);
+  fireEvent.click(day.getByTitle(review.title));
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'View form' }));
+  expect(await screen.findByRole('heading', { name: 'Linked review form' })).toBeVisible();
 });
 
 it('recovers the selected coach’s full set of review types when the combined timetable fails on first load', async () => {
@@ -279,7 +332,9 @@ it('recovers the selected coach’s full set of review types when the combined t
     owner: { email: 'coach@example.invalid' }, events: [gateway, eligibility],
   })));
   fetchCoach.mockImplementation((url: string) => {
-    if (url.includes('/outlook?')) return Promise.resolve(Response.json({ events: [{ ...monthly, reference: 'signed' }] }));
+    if (url.includes('/outlook?')) return Promise.resolve(Response.json({ events: [
+      { ...monthly, reference: 'signed' }, { ...progress, eventKey: gateway.eventKey },
+    ] }));
     if (url.endsWith('?include_live_sessions=0&include_scheduler_queues=0')) return reduced();
     return Promise.resolve(new Response(null, { status: 502 }));
   });
@@ -340,13 +395,20 @@ it('uses the same calendar type for the card colour and the Live Sessions, Suppo
   expect(screen.queryByRole('button', { name: 'Link to a review' })).toBeNull();
 });
 
-it('keeps the LMS booking visible and marks incomplete counts when Outlook fails', async () => {
-  fetchCoach.mockImplementation((url: string) => Promise.resolve(url.includes('/timetable/outlook?')
-    ? new Response(null, { status: 503 }) : Response.json({ events: [review] })));
+it('shows the Outlook error without substituting LMS-only bookings', async () => {
+  const outlookRead = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ events: [progress] }));
+  fetchCoach.mockImplementation((url: string) => url.includes('/timetable/outlook?')
+    ? outlookRead() : Promise.resolve(Response.json({ events: [review] })));
   render(<MemoryRouter><CoachTimetablePage /></MemoryRouter>);
-  expect(await screen.findByRole('alert')).toHaveTextContent('Outlook could not be refreshed');
-  fireEvent.click(await screen.findByRole('button', { name: 'Progress Review, 1 visible, Outlook count unavailable' }));
-  expect(within(document.getElementById('coach-day-events-2026-12-15')!).getByRole('button')).toHaveAttribute('title', review.title);
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('Outlook could not be refreshed');
+  expect(screen.getByRole('button', { name: 'All Sources, 0 visible, Outlook count unavailable' })).toBeVisible();
+  const day = within(document.getElementById('coach-day-events-2026-12-15')!);
+  expect(day.queryByRole('button')).toBeNull();
+  fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+  expect(await day.findByTitle(progress.title)).toBeVisible();
+  expect(day.queryByTitle(review.title)).toBeNull();
 });
 
 it('keeps loaded Curriculum types across search results and shows only the review types present', () => {
@@ -393,7 +455,7 @@ it('keeps the last verified review count when refreshing a previously loaded coa
     .mockResolvedValueOnce(Response.json({ events: [review] }))
     .mockResolvedValueOnce(new Response(null, { status: 502 }));
   fetchCoach.mockImplementation((url: string) => url.includes('/timetable/outlook?')
-    ? Promise.resolve(Response.json({ events: [] })) : lms());
+    ? Promise.resolve(Response.json({ events: [{ ...progress, eventKey: review.eventKey }] })) : lms());
   const first = render(<MemoryRouter><CoachTimetablePage /></MemoryRouter>);
   expect(await screen.findByRole('button', { name: 'Progress Review, 1' })).toBeVisible();
   first.unmount();
