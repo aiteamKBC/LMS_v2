@@ -236,7 +236,7 @@ class Command(BaseCommand):
                 "or it is a historical/preview-only row)."
             )
         existing = ImportedReviewInstance.objects.filter(
-            learner_id=profile_id, source_review_id=int(definition["historicalReview"]["id"]),
+            learner_profile_id=profile_id, source_review_id=int(definition["historicalReview"]["id"]),
         ).first()
         if existing is not None:
             raise CommandError(

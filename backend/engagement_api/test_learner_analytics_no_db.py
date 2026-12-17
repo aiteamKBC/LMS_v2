@@ -250,12 +250,35 @@ class ProfileBatchTests(TestCase):
     def test_keys_skip_learners_without_a_name(self):
         from coach_api import views as coach_views
 
-        with mock.patch.object(coach_views.LearnerProfile, 'objects') as objects:
+        with mock.patch.object(coach_views.LearnerProfile, 'objects') as objects, \
+                mock.patch('coach_api.caseload_placement.placement_ids_named', return_value=['P-1']) as named:
             queryset = objects.exclude.return_value
             queryset.filter.return_value = queryset
             queryset.order_by.return_value.values_list.return_value = [(2, 20, 'Ann'), (1, 10, '  '), (3, 30, 'Bo')]
             self.assertEqual(coach_views.all_learner_profile_keys(programme='Data'), [(2, 20), (3, 30)])
-        queryset.filter.assert_called_once_with(programme__iexact='Data')
+        # The profile holds placement ids, not names: the name is matched in
+        # curriculum, exactly as fetch_all_learner_profiles does.
+        named.assert_called_once_with('programme_id', 'Data', queryset.db)
+        queryset.filter.assert_called_once_with(programme_id__in=['P-1'])
+
+    def test_profile_filters_and_prefetches_name_real_model_relations(self):
+        # Mocked querysets accept any name, so a renamed relation only failed
+        # live (HTTP 500). Resolve every name against the model itself.
+        from django.core.exceptions import FieldDoesNotExist
+        from coach_api import views as coach_views
+        from learner_api.models import LearnerProfile
+
+        LearnerProfile.objects.filter(programme_id__in=['P-1'], cohort_id__in=['C-1']).query
+        with mock.patch.object(coach_views, 'learner_activity_events_relation_exists', return_value=False):
+            lookups = coach_views._all_learner_profile_prefetches('default')
+        for lookup in lookups:
+            model = LearnerProfile
+            for part in lookup.split('__'):
+                try:
+                    field = model._meta.get_field(part)
+                except FieldDoesNotExist:
+                    self.fail(f'{lookup!r}: {model.__name__} has no relation {part!r}')
+                model = field.related_model
 
 
 @override_settings(CACHES=LOCMEM, LEARNER_ANALYTICS_WAIT_SECONDS=0)

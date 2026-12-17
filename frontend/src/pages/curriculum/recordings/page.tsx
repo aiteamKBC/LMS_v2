@@ -48,7 +48,7 @@ export default function CurriculumRecordingsPage() {
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [programme, setProgramme] = useState('all');
-  const [agendaFilter, setAgendaFilter] = useState<AgendaFilter>('ready');
+  const [agendaFilter, setAgendaFilter] = useState<AgendaFilter>('all');
   const statusFilter: RecordingFilter = agendaFilter === 'ready' || agendaFilter === 'attention' ? agendaFilter : 'all';
   const periodOnly = agendaFilter === 'ended' || agendaFilter === 'notEnded';
   const [includeInactive, setIncludeInactive] = useState(true);

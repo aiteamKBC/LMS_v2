@@ -23,6 +23,7 @@ from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
 from django.db import DatabaseError
+from learner_api.progress_rules import progress_record_counts_as_completed
 
 from .evidence_images import blob_image_ref
 from .identity import LearnerIdentityError
@@ -31,10 +32,6 @@ from .period import ReviewPeriod
 logger = logging.getLogger(__name__)
 
 NOT_AVAILABLE = "Not available"
-
-# Mirrors frontend/src/utils/learnerJourney.ts::progressCountsAsAchieved.
-GRADED_PROGRESS_KINDS = {"quiz"}
-
 
 # --------------------------------------------------------------------------- #
 # small shared helpers
@@ -122,15 +119,8 @@ def ksb_type_code(kind, code="") -> str:
 
 
 def progress_counts_as_achieved(record: dict) -> bool:
-    """Mirrors frontend/src/utils/learnerJourney.ts::progressCountsAsAchieved."""
-    if not record:
-        return False
-    if record.get("passed") is False:
-        return False
-    kind = _clean(record.get("kind")).lower()
-    if kind in GRADED_PROGRESS_KINDS:
-        return record.get("passed") is True
-    return True
+    """The shared learner-view rule; see learner_api.progress_rules."""
+    return progress_record_counts_as_completed(record)
 
 
 def completed_component_ids(detail: dict) -> set:

@@ -72,15 +72,25 @@ def reflection_rows(profile_ids, scoped_component_ids, columns, *, connection, l
     )
     where_parts = []
     params = []
+    # Set when the unlinked reflections are matched to the scope here, below.
+    unlinked_component_ids = None
     if profile_ids:
         where_parts.append('pe.learner_id::text = any(%s)')
         params.append(list(profile_ids))
     if scoped_component_ids and reflection_component_parts:
-        where_parts.append(
-            f'(r.{quote_ident("progress_entry_id")} is null'
-            f' and {reflection_component_sql} = any(%s))'
-        )
-        params.append(list(scoped_component_ids))
+        if len(scoped_component_ids) > 1000:
+            # A programme's ~27k component ids were ~0.9 MB of query text on
+            # every read (8-13 s from a remote client) only to pick out the few
+            # hundred reflections with no progress link. Read those and match
+            # them to the scope below: the same rows, in the same order.
+            unlinked_component_ids = set(scoped_component_ids)
+            where_parts.append(f'r.{quote_ident("progress_entry_id")} is null')
+        else:
+            where_parts.append(
+                f'(r.{quote_ident("progress_entry_id")} is null'
+                f' and {reflection_component_sql} = any(%s))'
+            )
+            params.append(list(scoped_component_ids))
     if not where_parts:
         return []
     order_column = 'submitted_at' if 'submitted_at' in columns else ('id' if 'id' in columns else '')
@@ -101,4 +111,16 @@ def reflection_rows(profile_ids, scoped_component_ids, columns, *, connection, l
     except Exception as exc:
         logger.warning('Could not load learning reflection KSB consumption: %s', exc)
         return None
+    if unlinked_component_ids is not None:
+        # A linked row is here because its learner is; an unlinked one only if
+        # coalesce(component_ref, activity_id) is a scope component, as in SQL.
+        reflection_component_columns = [column for column in ('component_ref', 'activity_id') if column in columns]
+        rows = [
+            row for row in rows
+            if row.get('progress_entry_id') is not None
+            or next(
+                (row.get(column) for column in reflection_component_columns if row.get(column) is not None),
+                None,
+            ) in unlinked_component_ids
+        ]
     return rows

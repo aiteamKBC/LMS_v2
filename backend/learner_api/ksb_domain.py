@@ -61,6 +61,37 @@ def official_progress_relation(*, progress_relation=None):
     """
     if progress_relation not in (None, 'canonical'):
         raise ValueError('Unsupported progress relation.')
+    if progress_relation == 'canonical':
+        # The learner's own KSB links are found first and materialized, then
+        # the pin/definition rules run over that small set. Left to plan the
+        # joins freely, Postgres estimates owner x definitions at one row,
+        # multiplies every scoped entry by it (559k rows for one 46-learner
+        # caseload on Dev) and probes the KSB table once per product row.
+        return f'''(WITH scoped AS MATERIALIZED (
+            SELECT k.progress_id,k.position,k.standard_ksb_id,k.classification,
+                k.weight,k.weight_class,k.source_type,k.source_id,k.mapping_status,
+                k.is_excluded,k.legacy_definition_snapshot,k.exclusion_reason,
+                k.exclusion_metadata,entry.learner_id
+            FROM canonical entry
+            JOIN "Learner".ksb_learner_progress k ON k.progress_id=entry.id
+            WHERE k.is_excluded=false AND k.mapping_status='verified'
+              AND entry.free_course_ref IS NULL
+              AND entry.free_component_ref IS NULL
+        ) SELECT entry.progress_id,entry.position,entry.standard_ksb_id,
+            d.ksb_code,d.ksb_description,entry.classification,entry.weight,entry.weight_class,
+            entry.source_type,entry.source_id,entry.mapping_status,entry.is_excluded,
+            entry.legacy_definition_snapshot,entry.exclusion_reason,entry.exclusion_metadata,
+            d.standard_ref,d.standard_version
+        FROM scoped entry
+        JOIN "Learner".learners owner ON owner.id=entry.learner_id
+        LEFT JOIN curriculum.programmes programme ON programme.programme_id=owner.programme_id
+        JOIN curriculum.ksb_standard_versions version
+          ON version.standard_ref=coalesce(owner.standard_ref,programme.standard_ref)
+         AND version.standard_version=coalesce(owner.standard_version,programme.standard_version)
+        JOIN curriculum.ksb_standard_definitions d ON d.id=entry.standard_ksb_id
+          AND d.standard_ref=version.standard_ref AND d.standard_version=version.standard_version
+        WHERE (owner.standard_ref IS NULL OR programme.standard_ref IS NULL
+               OR owner.standard_ref=programme.standard_ref))'''
     if progress_relation is None:
         source = '''FROM "Learner".ksb_learner_progress k
         JOIN "Learner".learner_progress_entries entry ON entry.id=k.progress_id'''

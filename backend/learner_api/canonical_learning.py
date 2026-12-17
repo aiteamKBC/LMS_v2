@@ -1822,16 +1822,19 @@ def metrics_bulk(learner_ids, *, learner_workspace=False, include_ksb_points=Fal
         return result
 
     learner_profile_ids = [int(owner['id']) for owner in valid_owners.values()]
+    # Only counts, hours and KSB points leave here: the learner's free-text
+    # feedback is never read, and absent lineage keys read the same as null
+    # ones (every consumer uses .get / `or {}`). A coach caseload is ~20k rows.
     progress_rows = query('''SELECT p.learner_id AS owner_id,p.id,p.kind,
         p.module_title,p.component_ref,p.component_title,p.component_type,p.quiz_ref,
-        p.passed,p.feedback,p.reported_time,p.submitted_at,p.declared_completed_at,p.started_at,
+        p.passed,p.reported_time,p.submitted_at,p.declared_completed_at,p.started_at,
         p.time_tracking_source,p.claimed_seconds,p.verified_seconds,p.expected_otjh,
         p.source_system,p.component_link_source,p.actual_seconds,p.accepted,
         p.reporting_started_at,p.reporting_ended_at,p.reporting_month,
         p.achieved_score,p.total_score,p.activity_status,
         p.free_course_ref,p.free_component_ref,
         CASE WHEN jsonb_typeof(p.source_payload)='object'
-             THEN jsonb_build_object('retakeTimeChoice',p.source_payload->'retakeTimeChoice','original_source_ref',p.source_payload->>'original_source_ref')
+             THEN jsonb_strip_nulls(jsonb_build_object('retakeTimeChoice',p.source_payload->'retakeTimeChoice','original_source_ref',p.source_payload->>'original_source_ref'))
              ELSE '{}'::jsonb END AS source_payload
         FROM "Learner".learner_progress_entries p
         WHERE p.learner_id=ANY(%s) AND p.deleted_at IS NULL

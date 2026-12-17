@@ -128,7 +128,7 @@ class EmployerDashboardMetricsTests(SimpleTestCase):
     def call(self, *, employer_id=7, method="get", error=None, section=None):
         with patch("learner_api.canonical_learning.profile", side_effect=lambda key: self.profiles.get(key)), \
                 patch.object(module_progress, 'canonical_module_progress', side_effect=error or
-                             (lambda source, profile: self.modules[source.pk])) as metrics, \
+                             (lambda source, profile, **_: self.modules[source.pk])) as metrics, \
                 patch("learner_api.canonical_learning.otjh_summary_bulk", return_value=self.hours) as hours:
             response = employer_portal.employer_dashboard_metrics(
                 getattr(RequestFactory(), method)("/dashboard-metrics/", {"section": section} if section else {}), employer_id=employer_id,
@@ -164,6 +164,13 @@ class EmployerDashboardMetricsTests(SimpleTestCase):
         self.assertEqual([call.args[0][0].id for call in self.attendance_reader.call_args_list], [1101, 1102, 1103])
         self.assertEqual(body["asOf"], "2026-10-21")
         self.assertEqual(response["Cache-Control"], "private, no-store")
+
+    def test_caseload_rollup_reads_live_credits_from_the_saved_register(self):
+        source, profile = SimpleNamespace(pk=101), SimpleNamespace(pk=1101, enrolment_id=101)
+        with patch.object(module_progress, 'canonical_module_progress', return_value=[]) as rollup, \
+                patch('django.db.close_old_connections'), patch('django.db.connections'):
+            employer_portal._read_employer_module_progress(source, profile)
+        rollup.assert_called_once_with(source, profile, compact_credits=True)
 
     def test_missing_identity_stays_unavailable_even_with_saved_status(self):
         self.profiles = {}
@@ -337,7 +344,7 @@ class EmployerDashboardMetricsTests(SimpleTestCase):
     def test_programme_reads_independent_learners_concurrently(self):
         barrier = Barrier(3)
 
-        def wait_for_other_learners(source, _profile):
+        def wait_for_other_learners(source, _profile, **_):
             barrier.wait(timeout=5)
             return self.modules[source.pk]
 
@@ -536,7 +543,9 @@ class EmployerLearnerListProgressTests(SimpleTestCase):
             'id', 'enrolment_id', 'start_date', 'end_date', 'email', 'aptem_id', 'otjh_status',
             'programme_id', 'programme_record__name',
         )
-        home_reader.assert_called_once_with(learners[2], home_kind='apprenticeship', home_summary=True)
+        # Only the plan is missing: Student Home reads the same programme plan
+        # value, so it is not rebuilt; the learner plan reader fills the gap.
+        home_reader.assert_not_called()
         plan_reader.assert_called_once_with(learners[2], {
             'id': 1119, 'enrolment_id': 1528, 'email': learners[2].email, 'aptem_id': None,
             'start_date': None, 'end_date': None, 'programme_id': 'P1',

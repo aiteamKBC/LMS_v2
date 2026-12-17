@@ -212,6 +212,8 @@ LOCAL_OPERATIONS = frozenset({
     'shared_series', 'credit_projection', 'assignment_placement', 'assignment_query', 'other',
     # Whether module progress reused the caller's lecture register (Home P1).
     'module_credits_register_reused', 'module_credits_register_built',
+    # Caseload rollups that read the saved register instead (employer).
+    'module_credits_compact',
 })
 
 

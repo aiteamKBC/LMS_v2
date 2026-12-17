@@ -118,7 +118,7 @@ class CoachContract(unittest.TestCase):
         identity = load("login.identity", "login/identity.py")
         permissions = load("login.permissions", "login/permissions.py")
         fixture("coach_api", __path__=[str(ROOT / "coach_api")])
-        self.auth = load("coach_api.auth", "coach_api/auth.py")
+        self.auth = load("coach_api.auth", "coach_api/shared/api/auth.py")
 
         class ServiceError(Exception):
             pass

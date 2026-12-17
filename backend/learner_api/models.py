@@ -922,7 +922,13 @@ class LearnerProfile(models.Model):
         time_choices = {}
         persisted = [entry.pk for entry in entries if entry.pk and entry._state.db and not entry._state.adding
                      and entry.deleted_at is None and entry.kind != 'activity_event']
-        if persisted:
+        preloaded = getattr(self, "_retake_time_choices", None)
+        if persisted and preloaded is not None:
+            # A caller that loads many profiles (the coach caseload) installs
+            # every profile's choices with one read; every other screen keeps
+            # the per-profile read below.
+            time_choices = {ident: preloaded[ident] for ident in persisted if ident in preloaded}
+        elif persisted:
             database = entries[0]._state.db or 'enrolment'
             connection = connections[database]
             extract = "source_payload->>'retakeTimeChoice'" if connection.vendor == 'postgresql' else "json_extract(source_payload,'$.retakeTimeChoice')"

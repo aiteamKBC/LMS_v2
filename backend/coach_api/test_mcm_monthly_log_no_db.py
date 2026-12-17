@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import coach_api
+from coach_api.tests_support.views_source import coach_views_source
 import learner_api
 
 
@@ -18,7 +19,9 @@ ROOT = Path(__file__).parent.parent
 
 
 def functions(path, scope, names):
-    nodes = [node for node in ast.parse((ROOT / path).read_text(encoding='utf-8')).body
+    # views.py is a facade; its code is read together with the modules it moved to.
+    source = coach_views_source(encoding='utf-8') if path == 'coach_api/views.py' else (ROOT / path).read_text(encoding='utf-8')
+    nodes = [node for node in ast.parse(source).body
              if isinstance(node, ast.FunctionDef) and node.name in names]
     for node in nodes:
         node.decorator_list = []
@@ -64,7 +67,7 @@ class CoachMcmMonthlyLogTests(unittest.TestCase):
         monthly_logs.signatures = Mock(return_value=[])
         scope = {'__name__': 'coach_api.mcm_monthly_log', '__package__': 'coach_api',
                  'date': date, 'logger': Mock(), 'FAILURE_MESSAGE': 'Retry the Monthly Log.'}
-        functions('coach_api/mcm_monthly_log.py', scope, {'reporting_month', 'sync', 'status'})
+        functions('coach_api/monthly_activity/application/mcm_monthly_log.py', scope, {'reporting_month', 'sync', 'status'})
         scope['linked_learner'] = Mock(return_value={'id': 17})
         with patch.dict(sys.modules, {'learner_api.monthly_logs': monthly_logs}), \
                 patch.object(learner_api, 'monthly_logs', monthly_logs, create=True):
@@ -84,7 +87,7 @@ class CoachMcmMonthlyLogTests(unittest.TestCase):
         canonical.require_profile = Mock(return_value={'id': 31, 'aptem_id': None})
         scope = {'__name__': 'coach_api.mcm_monthly_log', '__package__': 'coach_api',
                  'LearnerProfile': SimpleNamespace(objects=manager), 'date': date}
-        functions('coach_api/mcm_monthly_log.py', scope, {'reporting_month', 'linked_learner'})
+        functions('coach_api/monthly_activity/application/mcm_monthly_log.py', scope, {'reporting_month', 'linked_learner'})
         self.assertEqual(scope['reporting_month']('2026-10-15'), '2026-10')
         self.assertIsNone(scope['reporting_month']('invalid'))
         with patch.dict(sys.modules, {'learner_api.canonical_learning': canonical}), \
@@ -200,7 +203,7 @@ class CoachMcmMonthlyLogTests(unittest.TestCase):
             'JsonResponse': lambda value, status=200: {'body': value, 'status': status},
             '_response': lambda owner, review_id: {'body': definition, 'status': 200},
         }
-        functions('coach_api/migrated_completion_views.py', scope, {'migrated_review_coach_sign'})
+        functions('coach_api/completion/api/migrated_completion_views.py', scope, {'migrated_review_coach_sign'})
         request = SimpleNamespace(login_account=SimpleNamespace(role='staff', email='coach@example.test', pk=4))
         with patch.dict(sys.modules, {'coach_api.mcm_monthly_log': mcm, 'coach_api.views': views}), \
                 patch.object(coach_api, 'mcm_monthly_log', mcm, create=True), \

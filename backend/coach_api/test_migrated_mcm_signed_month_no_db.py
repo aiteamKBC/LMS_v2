@@ -11,7 +11,7 @@ import curriculum_api
 import old_otjh
 
 
-SOURCE = Path(__file__).with_name('migrated_otjh.py')
+SOURCE = Path(__file__).parent / 'reviews' / 'infrastructure' / 'migrated_otjh.py'
 
 
 def load_functions(scope, names):

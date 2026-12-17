@@ -21,6 +21,7 @@ from django.test import RequestFactory, SimpleTestCase
 from learner_api.models import EnrolmentUser, LearnerProfile
 from . import support_tickets, views
 from .caseload_placement import placement_ids_named
+from .tests_support.views_source import coach_views_source
 from .test_placement_query_compat_no_db import concrete, run_recorded
 
 BACKEND = pathlib.Path(__file__).resolve().parents[1]
@@ -151,7 +152,7 @@ class OtherReaderProjectionTests(SimpleTestCase):
 
     def test_remaining_reader_files_name_no_placement_property_in_orm_calls(self):
         files = {
-            'coach_api/views.py': PROFILE_NAMES | SOURCE_NAMES, 'coach_api/support_tickets.py': PROFILE_NAMES,
+            'coach_api/views.py': PROFILE_NAMES | SOURCE_NAMES, 'coach_api/support/api/support_tickets.py': PROFILE_NAMES,
             'coach_api/management/commands/audit_review_anchor_dates.py': PROFILE_NAMES,
             'progress_reviews_api/views.py': PROFILE_NAMES, 'login/advanced_admin.py': PROFILE_NAMES,
             'learner_api/mobile_coach.py': PROFILE_NAMES, 'engagement_api/module_feedback.py': SOURCE_NAMES,
@@ -255,8 +256,15 @@ class LearnerStatusCountsTests(SimpleTestCase):
         self.assertNotIn('curriculum.', flat)
 
 
+def _read(path):
+    # views.py is a facade; its code is read together with the modules it moved to.
+    if path == BACKEND / 'coach_api/views.py':
+        return coach_views_source(encoding='utf-8')
+    return path.read_text(encoding='utf-8')
+
+
 def _only_args_after(path, marker):
-    text = path.read_text(encoding='utf-8')
+    text = _read(path)
     start = text.index('.only(', text.index(marker)) + len('.only(')
     end = text.index(')', start)
     return '(' + text[start:end] + ')'
@@ -266,7 +274,7 @@ def _orm_placement_names(path, names):
     """``method(name)`` for ORM calls in ``path`` whose string args/kwargs name a placement property."""
     methods = {'only', 'defer', 'values', 'values_list', 'order_by', 'filter', 'exclude', 'update', 'create', 'save'}
     hits = []
-    for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+    for node in ast.walk(ast.parse(_read(path))):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in methods:
             receiver = ast.unparse(node.func.value)
             if node.func.attr in {'filter', 'exclude', 'update', 'create'} and not any(

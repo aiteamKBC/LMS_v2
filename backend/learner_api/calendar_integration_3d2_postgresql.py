@@ -17,6 +17,7 @@ from curriculum_api.catalogue.tests.module_calendar_postgresql import ModuleCale
 from curriculum_api.delivery_calendar import CalendarUnavailable, module_session_plan_for_count
 from learner_api.weekly_calendar import prepare_weekly_calendars
 from learner_api import response_cache
+from coach_api.tests_support.views_source import coach_views_source
 
 
 class LearnerCalendarIntegration3D2(ModuleCalendarPostgreSQL):
@@ -225,7 +226,7 @@ class LearnerCalendarIntegration3D2(ModuleCalendarPostgreSQL):
         # Compile the complete original function AST: no copied policy. Its
         # I/O and access dependencies are explicit doubles; calendar calls are real.
         path=Path(__file__).resolve().parents[1]/'coach_api/views.py'
-        tree=ast.parse(path.read_text(encoding='utf-8-sig'))
+        tree=ast.parse(coach_views_source())  # views.py is a facade over its moved modules
         names={'collect_live_session_events','build_live_session_calendar_event'}
         selected=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names]
         self.assertEqual({n.name for n in selected},names)
@@ -297,7 +298,8 @@ class LearnerCalendarIntegration3D2(ModuleCalendarPostgreSQL):
         # Execute the entire production body. Decorators are omitted only to
         # isolate error mapping; authentication remains covered by its tests.
         path=Path(__file__).resolve().parents[1]/path
-        node=next(n for n in ast.parse(path.read_text(encoding='utf-8-sig')).body if isinstance(n,ast.FunctionDef) and n.name==name)
+        source=coach_views_source() if path==Path(__file__).resolve().parents[1]/'coach_api/views.py' else path.read_text(encoding='utf-8-sig')
+        node=next(n for n in ast.parse(source).body if isinstance(n,ast.FunctionDef) and n.name==name)
         node.decorator_list=[]
         exec(compile(ast.Module(body=[node],type_ignores=[]),str(path),'exec'),env)
         return env[name]

@@ -2,6 +2,7 @@
 import ast
 from datetime import date, time
 from pathlib import Path
+import runpy
 from types import SimpleNamespace
 import unittest
 
@@ -15,7 +16,8 @@ class CoachNonDeliveryBookingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         source_path = Path(__file__).with_name('views.py')
-        tree = ast.parse(source_path.read_text(encoding='utf-8'))
+        coach_views_source = runpy.run_path(str(source_path.parent / 'tests_support/views_source.py'))['coach_views_source']
+        tree = ast.parse(coach_views_source(encoding='utf-8'))
         names = {
             'LearnerCalendarConflict',
             'reserve_coach_calendar_booking',

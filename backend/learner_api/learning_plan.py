@@ -278,7 +278,8 @@ def install_canonical_training_plan_modules_bulk(source_profiles):
             SELECT plan_module.learner_id,
                    plan_module.id,plan_module.curriculum_module_id,module.title,
                    plan_week.id,plan_week.curriculum_week_id,week.title,
-                   plan_component.id,plan_component.curriculum_component_id
+                   plan_component.id,plan_component.curriculum_component_id,
+                   week.status,component.status
             FROM "Learner".learner_training_plan_modules plan_module
             LEFT JOIN curriculum.modules module
               ON module.module_catalogue_id=plan_module.curriculum_module_id
@@ -288,6 +289,8 @@ def install_canonical_training_plan_modules_bulk(source_profiles):
               ON week.id=plan_week.curriculum_week_id
             LEFT JOIN "Learner".learner_training_plan_components plan_component
               ON plan_component.plan_week_id=plan_week.id
+            LEFT JOIN curriculum.components component
+              ON component.id=plan_component.curriculum_component_id
             WHERE plan_module.learner_id=ANY(%s) AND plan_module.retired_at IS NULL
             ORDER BY plan_module.learner_id,
                      plan_module.position,plan_module.id,
@@ -297,11 +300,16 @@ def install_canonical_training_plan_modules_bulk(source_profiles):
         rows = cursor.fetchall()
 
     plans = {profile_id: {} for profile_id in profile_ids}
+    inactive = {profile_id: (set(), set()) for profile_id in profile_ids}
     weeks = {}
     for (profile_id, module_pk, module_id, module_title, week_pk, week_id,
-         week_title, _component_pk, component_id) in rows:
+         week_title, _component_pk, component_id, week_status, component_status) in rows:
         if not module_id:
             continue
+        if week_id and _is_inactive_status(week_status):
+            inactive[profile_id][0].add(_s(week_id))
+        if component_id and _is_inactive_status(component_status):
+            inactive[profile_id][1].add(_s(component_id))
         module = plans[profile_id].setdefault(module_pk, {
             "moduleId": _s(module_id),
             "moduleTitle": _s(module_title),
@@ -326,8 +334,191 @@ def install_canonical_training_plan_modules_bulk(source_profiles):
     for source, profile_id in pairs:
         plan = list(plans[profile_id].values())
         source._canonical_training_plan = plan
+        source._canonical_plan_inactive = tuple(map(frozenset, inactive[profile_id]))
         installed[profile_id] = plan
     return installed
+
+
+def install_canonical_training_plan_from_prefetch(source, profile):
+    """Attach the compact plan from a profile whose plan tree is prefetched.
+
+    Builds exactly the tree ``install_canonical_training_plan_modules_bulk``
+    reads (same skips, ordering and titles), so a caller that already holds
+    ``plan_modules__weeks__components`` does not read the hierarchy twice.
+    Returns None, attaching nothing, when any level is not prefetched.
+    """
+    if source is None or profile is None or isinstance(profile, dict):
+        return None
+    cache = getattr(profile, "_prefetched_objects_cache", None) or {}
+    if "plan_modules" not in cache:
+        return None
+    plan_modules = list(cache["plan_modules"])
+    for plan_module in plan_modules:
+        module_cache = getattr(plan_module, "_prefetched_objects_cache", None) or {}
+        if "weeks" not in module_cache:
+            return None
+        for plan_week in module_cache["weeks"]:
+            week_cache = getattr(plan_week, "_prefetched_objects_cache", None) or {}
+            if "components" not in week_cache:
+                return None
+    source_id = getattr(source, "pk", None) or getattr(source, "id", None)
+    if source_id is None or profile.pk is None or profile.enrolment_id != source_id:
+        raise ValueError("The learner profile does not own this enrolment source.")
+
+    plan = []
+    for plan_module in plan_modules:
+        if not plan_module.curriculum_module_id:
+            continue
+        module = {
+            "moduleId": _s(plan_module.curriculum_module_id),
+            "moduleTitle": _s(plan_module.module_title),
+            "weeks": [],
+        }
+        plan.append(module)
+        for plan_week in plan_module._prefetched_objects_cache["weeks"]:
+            if not plan_week.curriculum_week_id:
+                continue
+            week = {
+                "weekId": _s(plan_week.curriculum_week_id),
+                "weekTitle": _s(plan_week.week_title),
+                "components": [],
+            }
+            module["weeks"].append(week)
+            for plan_component in plan_week._prefetched_objects_cache["components"]:
+                if plan_component.curriculum_component_id:
+                    week["components"].append(
+                        {"componentId": _s(plan_component.curriculum_component_id)}
+                    )
+    source._canonical_training_plan = plan
+    inactive = canonical_plan_inactive_from_prefetch(profile)
+    if inactive is not None:
+        source._canonical_plan_inactive = inactive
+    return plan
+
+
+def _is_inactive_status(status):
+    """Python twin of ``current_status_sql``: only ``inactive`` is hidden."""
+    return str(status or "").strip().lower() == "inactive"
+
+
+def _loaded_curriculum_status(plan_row, relation):
+    """The curriculum row's status when the prefetch already joined it.
+
+    Returns ``(True, status)`` or ``(False, None)``; never reads the database.
+    """
+    state = getattr(plan_row, "_state", None)
+    target = getattr(state, "fields_cache", {}).get(relation)
+    if target is None or not hasattr(target, "get_deferred_fields") or "status" in target.get_deferred_fields():
+        return False, None
+    return True, target.status
+
+
+def canonical_plan_inactive_from_prefetch(profile):
+    """Curriculum week/component ids in a prefetched plan that are inactive.
+
+    Learner detail resolves the plan live from Curriculum, where inactive
+    weeks and components are hidden; pacing readers drop the same ids from
+    the saved plan. Returns ``(week_ids, component_ids)`` as frozensets, or
+    None when any level's curriculum status was not loaded with the plan.
+    """
+    cache = getattr(profile, "_prefetched_objects_cache", None) or {}
+    if "plan_modules" not in cache:
+        return None
+    weeks, components = set(), set()
+    for plan_module in cache["plan_modules"]:
+        week_rows = (getattr(plan_module, "_prefetched_objects_cache", None) or {}).get("weeks")
+        if week_rows is None:
+            return None
+        for plan_week in week_rows:
+            component_rows = (getattr(plan_week, "_prefetched_objects_cache", None) or {}).get("components")
+            if component_rows is None:
+                return None
+            if plan_week.curriculum_week_id:
+                loaded, status = _loaded_curriculum_status(plan_week, "curriculum_week")
+                if not loaded:
+                    return None
+                if _is_inactive_status(status):
+                    weeks.add(_s(plan_week.curriculum_week_id))
+            for plan_component in component_rows:
+                if not plan_component.curriculum_component_id:
+                    continue
+                loaded, status = _loaded_curriculum_status(plan_component, "curriculum_component")
+                if not loaded:
+                    return None
+                if _is_inactive_status(status):
+                    components.add(_s(plan_component.curriculum_component_id))
+    return frozenset(weeks), frozenset(components)
+
+
+def canonical_plan_without_inactive(plan, inactive):
+    """A copy of ``plan`` without the ``(week_ids, component_ids)`` in
+    ``inactive``; the plan itself is never changed."""
+    if not inactive:
+        return list(plan or [])
+    weeks_off, components_off = inactive
+    if not weeks_off and not components_off:
+        return list(plan or [])
+    paced = []
+    for module in plan or []:
+        if not isinstance(module, dict):
+            paced.append(module)
+            continue
+        weeks = []
+        for week in module.get("weeks") or []:
+            if not isinstance(week, dict):
+                weeks.append(week)
+                continue
+            if str(week.get("weekId") or "") in weeks_off:
+                continue
+            components = [
+                component for component in week.get("components") or []
+                if not (isinstance(component, dict) and str(component.get("componentId") or "") in components_off)
+            ]
+            weeks.append({**week, "components": components})
+        paced.append({**module, "weeks": weeks})
+    return paced
+
+
+def install_plan_removed_videos(rows):
+    """Mark the removed videos in each row's pacing plan, in one read.
+
+    Learner detail drops a video component left with nothing to open (see
+    ``learner_detail.removed_video_component_ids``). Pacing readers set
+    ``row._plan_removed_videos`` here and leave those ids out of their counts.
+    Only plans already in memory are used: the source's installed plan, or
+    the profile's prefetched plan tree. Other rows are left unmarked.
+    """
+    from .learner_detail import removed_video_component_ids
+
+    marked = []
+    using = TRAINING_PLAN_DATABASE
+    for row in rows or ():
+        source = getattr(row, "_caseload_source", None)
+        if source is not None and hasattr(source, "_canonical_training_plan"):
+            plan = source._canonical_training_plan
+        elif "plan_modules" in (getattr(row, "_prefetched_objects_cache", None) or {}):
+            plan = row.training_plan
+        else:
+            continue
+        ids = {
+            _s(component.get("componentId"))
+            for module in plan or [] if isinstance(module, dict)
+            for week in module.get("weeks") or [] if isinstance(week, dict)
+            for component in week.get("components") or [] if isinstance(component, dict)
+        }
+        ids.discard("")
+        using = getattr(getattr(row, "_state", None), "db", None) or using
+        marked.append((row, ids))
+    every_id = set().union(*(ids for _row, ids in marked))
+    try:
+        removed = removed_video_component_ids(every_id, using) if every_id else frozenset()
+    except DatabaseError as exc:
+        # Pacing is an enrichment: keep the saved plan rather than fail the
+        # caseload, exactly as when the rows were never marked.
+        logger.warning("Could not read removed plan videos: %s", exc)
+        return
+    for row, ids in marked:
+        row._plan_removed_videos = frozenset(removed & ids)
 
 
 def install_canonical_training_plan_progress(source, profile):

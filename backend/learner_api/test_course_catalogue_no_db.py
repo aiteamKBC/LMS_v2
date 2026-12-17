@@ -232,7 +232,7 @@ class CourseCatalogueTests(unittest.TestCase):
         self.assertEqual(len(items), 4)
 
     def test_compact_coach_reader_keeps_the_same_learner_course_scope(self):
-        path = Path(__file__).parents[1] / 'coach_api' / 'learning_plan_projection.py'
+        path = Path(__file__).parents[1] / 'coach_api' / 'caseload' / 'infrastructure' / 'learning_plan_projection.py'
         node = next(node for node in ast.parse(path.read_text(encoding='utf-8')).body
                     if isinstance(node, ast.FunctionDef) and node.name == 'read_history')
         course = {**self.courses[0], 'id': 1,
