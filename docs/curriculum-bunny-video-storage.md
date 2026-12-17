@@ -28,6 +28,12 @@ explicit historical import.
 Unassigned templates need a programme before a collection can be selected.
 Templates attached to a free course use the same `Free course` collection.
 
+In the canonical Free Course editor, a successful save reads the selected video's
+import status once, including unchanged-link retries. The last import error must
+not remain displayed solely because the course revision or component ID stayed
+the same. Later transfer progress is read through **Refresh video status**;
+saving the course does not imply that its Bunny copy has completed.
+
 ## Standalone free-course videos
 
 For a saved module whose `source_type` is `free_course`, Bunny uses the shared
@@ -155,7 +161,7 @@ database target, retain a restore point and previous build, then deploy one
 release. Do not enable imports before the new table exists.
 
 1. Install the reviewed backend requirements. YouTube support pins
-   `yt-dlp==2026.10.26`, `yt-dlp-ejs==0.8.0` and `imageio-ffmpeg==0.8.1`.
+   `yt-dlp==2026.12.06`, `yt-dlp-ejs==0.9.0` and `imageio-ffmpeg==0.8.1`.
    The worker also needs Node.js 22+ on PATH (local verification used 24.11.1).
    The FFmpeg Python wheel supplies its executable; no system-wide FFmpeg install
    or runtime package downloading is performed by the importer.
@@ -198,6 +204,13 @@ renewal. Using an account with a downloader also carries a restriction risk; use
 a dedicated account, not an important personal or organization account. See the
 [yt-dlp YouTube export instructions](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies)
 and [cookie support](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp).
+
+A correctly formatted export with future expiry dates does not prove that YouTube
+still accepts the account session. The metadata check reports an explicit session
+rejection separately, including when public video metadata remains accessible.
+Metadata access alone does not verify the media transfer. For session/verification
+failures, refresh and check YouTube access before retrying Save, or upload the MP4;
+saving the same link does not renew the configured session.
 
 The session-file support described here must first be reviewed, merged and
 deployed through the existing process. No server configuration or media upload
@@ -826,3 +839,197 @@ update, merge, secret creation, task restart, deployment or media upload was
 performed. The user's restriction on publishing without an explicit request
 remains in force. Review, a successful image build, infrastructure secret mapping
 and any subsequently authorized production validation remain outstanding.
+
+## Local session-rejection diagnostics — 17 December 2026
+
+The configured export passed local format/expiry checks, but the downloader
+reported that YouTube no longer accepted its account cookies and removed the
+login marker after the response. Subsequent checks obtained video metadata and
+read 4 KiB each from the selected video/audio streams with HTTP 206. These bounded
+reads do not verify a complete download or Bunny upload, or make the rejected
+session valid. No database writes, persistent credential changes or deployment
+were performed. A fresh user-authenticated export is still required to repair
+the configured session.
+
+The downloader now retains only the safe session-rejection verdict and reports
+it when authentication fails or a metadata check succeeds despite rejection.
+The editor explains the access prerequisite instead of recommending an unchanged
+Save retry for YouTube session/verification errors. Existing polling-removal and
+authoring-dispatch work remains intact; this follow-up adds no recurring reads.
+
+Validation on the final local code:
+
+- From `backend`, `.\.venv\Scripts\python.exe -m unittest curriculum_api.catalogue.tests.test_youtube_download`: PASS, 35 tests; external sockets mocked/blocked.
+- From the repository root, `npm --prefix frontend run test -- src/pages/curriculum/shared/CurriculumVideoUpload.test.tsx src/pages/curriculum/shared/pendingVideoFiles.test.tsx src/pages/curriculum/module-builder/__tests__/freeCourseBuilder.test.tsx src/pages/curriculum/module-builder/__tests__/moduleAutoSave.test.tsx --maxWorkers=2`: PASS, 90 tests in four files, mocked API calls.
+- `npm --prefix frontend run type-check`: PASS.
+- `npm --prefix frontend run lint`: PASS.
+- `git diff --check`: PASS.
+- Teams baseline and expanded Teams checks: NOT REQUIRED; no listed Teams file or contract consumed by one changed. Live Teams: NOT RUN.
+- Live Bunny upload and browser validation against the external application database: NOT RUN. That database has not been verified as a test target. PostgreSQL suites were not rerun for this diagnostic/UI follow-up; the six previously reported legacy upload-test failures remain outside this result.
+
+## Fresh local session and downloader compatibility — 17 December 2026
+
+After the diagnostic above, the user supplied a fresh YouTube-only export.
+Its 23 cookies passed format/expiry checks. The ignored local `backend/.env`
+now contains that validated export in its existing `YOUTUBE_COOKIES_B64`
+setting; all unrelated settings and the original export remain unchanged.
+Read-back validation confirmed that the configured session matches the supplied
+export. No cookie values were included in logs, tracked files or this document.
+
+The new session exposed a separate downloader compatibility failure:
+`addOnDisposeCallback is not a function` during the YouTube JavaScript challenge,
+followed by unavailable video formats. A temporary comparison using the same
+video/session succeeded with `yt-dlp==2026.12.06` and `yt-dlp-ejs==0.9.0`.
+The latter includes the upstream
+[prototype-helper fix](https://github.com/yt-dlp/ejs/pull/81), listed in its
+[0.9.0 release notes](https://github.com/yt-dlp/ejs/releases/tag/0.9.0).
+Only these two packages were updated in the local backend virtual environment
+and pinned in `backend/requirements.txt`; FFmpeg and Node were unchanged.
+
+Validation after the update (commands run from `backend`):
+
+- `.\.venv\Scripts\python.exe -m unittest curriculum_api.catalogue.tests.test_youtube_download`:
+  PASS, 35 tests, external sockets blocked/mocked.
+- `.\.venv\Scripts\python.exe -m pip --isolated check`: PASS; no broken requirements.
+- `.\.venv\Scripts\python.exe -m curriculum_api.catalogue.tests.run_authoring_video_tests`:
+  FAIL, 119 tests: 113 passed, one failure and five errors. These are the same
+  six previously reproduced legacy `VideoUploadStorageTests` failures involving
+  changed Free Course upload scope/fixtures. No assertions or fixtures were
+  changed in this follow-up, and this result is not a passing full media suite.
+- A standalone `curriculum_api.youtube_download.main(['--check', video_url])`
+  call, with only the YouTube session variables loaded from the local `.env`,
+  passed using the installed versions. It did not load Django or access the
+  application database. The preceding temporary-package comparison retained
+  the login marker, reported no session rejection or JavaScript challenge
+  failure, and read exactly 4 KiB each from the selected video/audio streams
+  with HTTP 206 and MP4 headers. These checks do not verify a complete download
+  or upload to Bunny.
+- Frontend and Teams baseline/expanded checks: NOT REQUIRED for this follow-up;
+  no frontend or Teams code/consumed contract changed. Live Teams: NOT RUN.
+
+The running backend was not restarted because its external database has not
+been verified as a test target. A full stop/start of the developer's existing
+backend process is required to load the new session; the inherited environment
+can retain old values across the Django autoreloader. Then save the failed
+video again and explicitly refresh its status. End-to-end browser/Bunny
+validation remains outstanding. No AWS configuration, database records,
+deployment, polling or automatic retries were changed by this follow-up.
+
+## Free Course status refresh after Save — 17 December 2026
+
+The local backend had been restarted after the new cookie configuration, and a
+standalone metadata check of the same video still succeeded. A regression test
+reproduced a separate UI defect: successful Save requeued the selected video but
+left the widget showing its previous error, because neither its URL nor its
+manual-refresh counter changed. Before the fix, the test expected a second status
+read and observed only the initial one.
+
+`FreeCourseBuilder` now publishes a successful-save counter scoped by course and
+component through `FreeCourseVideoSavesContext` in `pendingVideoFiles.ts`.
+`CurriculumVideoUpload` reads that counter only for the matching Free Course
+video. It makes one fresh request, rejects stale in-flight responses, and keeps
+the returned queued/failed/ready state without inventing a successful transfer.
+Failed saves and saves of other entities do not trigger the request. Module and
+Template behavior is unchanged; no timer or polling was introduced.
+
+Validation:
+
+- `npm --prefix frontend run test -- src/pages/curriculum/shared/CurriculumVideoUpload.test.tsx src/pages/curriculum/shared/pendingVideoFiles.test.tsx src/pages/curriculum/module-builder/__tests__/freeCourseBuilder.test.tsx src/pages/curriculum/module-builder/__tests__/moduleAutoSave.test.tsx --maxWorkers=2`: PASS, 96 tests in four files. Six new cases cover repeated unchanged-revision saves, failed saves, entity isolation, unchanged Module/Template behavior, no recurring reads, and stale response rejection. All API calls are mocked.
+- `npm --prefix frontend run type-check`: PASS on the final code. The first run caught an `unknown` value in the new test assertion; the test now uses its explicit string fixture, preserving the assertion.
+- `npm --prefix frontend run lint`: PASS.
+- `git diff --check`: PASS.
+- Teams baseline and expanded Teams checks: NOT REQUIRED; no listed Teams file or consumed contract changed. Live Teams: NOT RUN.
+- The standalone YouTube metadata check initially passed without loading Django. A later bounded media-access diagnostic reported both session rejection and verification required; YouTube removed the login marker from that attempt's private cookie jar, and no media sample was obtained. Read-back comparison confirmed that `.env` still matches the user's supplied export. The earlier passing check therefore does not establish that the session remains accepted.
+- A bounded read-only database diagnostic could not establish a connection, so the live import's latest stored result was not obtained. No database changes or Bunny uploads were performed, and browser/end-to-end validation remains outstanding.
+
+The live YouTube rejection is separate from the repaired stale-status UI.
+Upstream [cookie export guidance](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies)
+explains that open YouTube tabs can rotate account cookies: use one fresh private
+session, navigate to `robots.txt` in that same and only private tab, export, then
+close the private window without reopening that browser session. Whether an open
+tab caused this particular rejection is not yet confirmed; the user was asked
+whether the private session remained open after export. No automatic credential
+refresh, anonymous fallback, background retry or additional deployment was added.
+
+## Follow-up comparison: session warnings are not a sole-cause diagnosis
+
+On 17 December 2026, the user challenged the conclusion that another cookie
+export would resolve the failure. Two explicit checks of the same video with
+the installed `yt-dlp==2026.12.06` compared the configured session with no
+account cookies. Both returned metadata; the configured-session check additionally
+reported the account-cookie warning. Direct 4 KiB range probes returned HTTP 403
+for the selected video stream and HTTP 206 for audio in both cases. A later
+configured-session request instead required bot verification before selection.
+The client clock was approximately two seconds from YouTube's uncached HTTP Date.
+
+Subsequent tests used yt-dlp's own bounded format downloader, including its normal
+request options, rather than only direct range requests. Both selected HTTPS
+formats (401 video and 140 audio) passed with the same cookie file on the installed
+2026.12.06 version and on an isolated temporary 2026.12.12 package. Both still
+reported the account-cookie warning. The temporary release was removed without
+installing it or changing requirements: these results do not establish that a
+new version resolves the intermittent failure. The direct range probes and
+native downloader samples are distinct checks and must not be conflated.
+
+The installed extractor emits that warning when authentication cookies are no
+longer present after a webpage response; browser rotation is an upstream
+explanation, not a proven cause of this particular incident. The comparisons
+show that the warning can coexist with readable public video/audio, and that
+metadata success alone cannot validate media delivery. A cookie-only diagnosis
+and repeated requests for fresh exports are therefore unsupported. The exact
+cause of the intermittent verification/media rejection remains unresolved.
+
+No application behavior, credentials, installed dependencies, database records,
+Bunny assets or deployment changed during this comparison. No automatic retries
+or recurring reads were added. Full media transfer (estimated around 600 MB for
+the selected formats) and the subsequent Bunny upload were not validated.
+Feature/Teams tests were not rerun for this read-only investigation and prose
+update; the preceding implementation's recorded checks remain unchanged.
+
+## Restored local session and backend condition checks — 17 December 2026
+
+At the user's request, the ignored local `backend/.env` now uses the earlier
+`www.youtube.com_cookies.txt` export again. Its format was validated and the
+configured value was verified against the original file; unrelated environment
+settings and both original exports were preserved. This supersedes the local
+session selection described above; it does not change AWS secrets or prove
+that YouTube accepts the authenticated session. The existing developer server
+predates this restoration and needs a full restart to load it.
+
+The backend audit found that an account-cookie warning alone does not reject
+a completed download. Explicit Save also requeues a failed unchanged source;
+cross-course deduplication retries the original failed import and clears its
+error after success, while reusing the remote video identity. Two added tests
+cover those reported conditions without changing production gates or contracts.
+
+Validation, from `backend`:
+
+- `.\.venv\Scripts\python.exe -m unittest curriculum_api.catalogue.tests.test_youtube_download`:
+  PASS, 36 tests; no external network access.
+- `.\.venv\Scripts\python.exe -m curriculum_api.catalogue.tests.run_authoring_video_tests`:
+  120 tests, 114 passed, one failure and five errors. The added shared-source
+  retry test passed. All six failures have the same test names as the 119-test
+  baseline rerun before these additions; they remain legacy upload-scope
+  fixture failures, not a passing full media suite. Both database aliases were
+  verified in-memory SQLite; external sockets were blocked.
+- Frontend checks, Teams baseline and expanded Teams checks: NOT REQUIRED;
+  this follow-up changes local cookie configuration and backend tests only.
+  Live Teams: NOT RUN. No production application code, database records,
+  provider assets, dependency versions or deployment changed in this follow-up.
+
+The live source-only check then completed using the restored session and the
+installed downloader, with the application's worker options and sanitized child
+environment. Temporary instrumentation recorded only progress counts and safe
+warning categories. It resumed a retained 113,006,996-byte partial download,
+completed the 592,652,923-byte video stream and 10,666,890-byte audio stream, and
+merged them into `video.mp4` (603,545,859 bytes). The resumed worker completed
+in 291.1 seconds; the application's uncapped YouTube video validation passed.
+The account-cookie warning occurred during this successful transfer, confirming
+that it is not a sufficient failure condition. Source access succeeded in this
+attempt; this does not explain every previous intermittent rejection.
+
+A bounded read-only lookup for this exact source identity could not connect to
+the application database. No import row was changed and no live Bunny upload
+was attempted. End-to-end editor/Bunny verification remains outstanding; the
+external application database is still unverified as a non-production test
+target. `git diff --check` passed. No recurring data access was introduced.

@@ -311,6 +311,9 @@ class ImportedReviewInstance(CoachOwned):
     # Phase E metadata only. Full transcripts and attendance remain in the
     # existing Teams snapshot tables keyed by this overlay's calendar event.
     meeting_intelligence = models.JSONField(default=dict, blank=True)
+    # Explicit responsibility for continuing a past meeting's review. Written
+    # only by the scoped handover command, never by form/booking payloads.
+    followup = models.JSONField(default=dict, blank=True, editable=False)
     status = models.CharField(
         max_length=32,
         choices=STATUS_CHOICES,

@@ -178,10 +178,40 @@ it.each(['commercial', 'apprenticeship'])('filters the whole week without changi
   expect(screen.getByRole('button', { name: 'Required only' })).toHaveAttribute('aria-pressed', 'true');
   expect([...page.container.querySelectorAll('[data-component-id]')].map(el => el.getAttribute('data-component-id')).sort()).toEqual(['CHAPTER', 'Q1', 'R1']);
   expect(screen.getByText('1/3')).toBeVisible();
-  expect(screen.getByText('25%')).toBeVisible();
+  expect(screen.getByText('66.67%')).toBeVisible();
+  expect(screen.getByText('2 of 3 required learning activities · 1 Learning Points')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Case study' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'All activities' }));
   expect(page.container.querySelectorAll('[data-component-id]')).toHaveLength(activities.length);
+  expect(screen.getByText('66.67%')).toBeVisible();
+  expect(JSON.stringify(assigned)).toBe(original);
+});
+
+it.each(['commercial', 'apprenticeship'])('counts only required completion and refreshes the weekly card (%s)', kind => {
+  const current = state();
+  const activities = [
+    activity,
+    { ...activity, id: 'Q1', title: 'Required Point quiz', type: 'quiz', isQuiz: true, expectedHours: 0, status: 'not-started' as const },
+    { ...activity, id: 'OPTIONAL-DONE', title: 'Optional completed reading', expectedHours: 0 },
+    { ...activity, id: 'OPTIONAL-TODO', title: 'Optional unfinished reading', expectedHours: null, status: 'not-started' as const },
+    { ...activity, id: 'OPTIONAL-VIDEO', title: 'Optional video', type: 'video', expectedHours: 1, optionalVideo: true },
+    { ...activity, id: 'GUIDE', title: 'Navigation guidance', studio: { navigationOnly: true } },
+  ];
+  const assigned = { ...plan, selectedWeek: { ...plan.selectedWeek!, activities } };
+  const original = JSON.stringify(assigned);
+  mocks.state = { ...current, identity: { kind, id: '42' }, weekly: { ...current.weekly, real: assigned } };
+  const page = view();
+  const summary = screen.getByText('Weekly progress').parentElement!;
+  expect(within(summary).getByText('50%')).toBeVisible();
+  expect(within(summary).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50');
+  expect(screen.getByText('1 of 2 required learning activities · 1 Learning Points')).toBeVisible();
+  const completed = { ...assigned, selectedWeek: { ...assigned.selectedWeek,
+    activities: activities.map(a => a.id === 'Q1' ? { ...a, status: 'completed' as const } : a) } };
+  mocks.state = { ...mocks.state, weekly: { ...current.weekly, real: completed } };
+  page.rerender(<MemoryRouter><Location /><Routes><Route path="/studio/week/:moduleId/:weekId" element={<StudioWeeklyPage />} /></Routes></MemoryRouter>);
+  expect(within(summary).getByText('100%')).toBeVisible();
+  expect(within(summary).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+  expect(screen.getByText('2 of 2 required learning activities · 1 Learning Points')).toBeVisible();
   expect(JSON.stringify(assigned)).toBe(original);
 });
 
@@ -207,6 +237,8 @@ it('offers a way back to all activities when no activities have allocated hours'
   const current = state();
   mocks.state = { ...current, weekly: { ...current.weekly, real: { ...plan, selectedWeek: { ...plan.selectedWeek!, activities: plan.selectedWeek!.activities.map(a => ({ ...a, expectedHours: null })) } } } };
   const page = view();
+  expect(screen.getByText('0 of 0 required learning activities · 1 Learning Points')).toBeVisible();
+  expect(within(screen.getByText('Weekly progress').parentElement!).getByText('0%')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Required only' }));
   expect(within(screen.getByRole('region', { name: 'Weekly activity filters' })).getByRole('status')).toHaveTextContent('No required activities in this week.');
   expect(page.container.querySelectorAll('[data-component-id]')).toHaveLength(0);
@@ -451,7 +483,7 @@ it.each(['?activity=G', '?resource=G', '/point/P1?tab=reading&activity=G', '/act
   expect(screen.getByRole('alert')).toHaveTextContent('This is navigation guidance');
   expect(page.container.querySelector('[data-component-id="G"]')).toBeNull();
   expect(screen.queryByRole('heading', { name: guide.title })).toBeNull();
-  expect(screen.getByText('1 of 4 learning activities · 1 Learning Points')).toBeVisible();
+  expect(screen.getByText('1 of 4 required learning activities · 1 Learning Points')).toBeVisible();
   expect(screen.getAllByText('25%').length).toBeGreaterThan(0);
   expect(mocks.mounted).not.toHaveBeenCalled();
 });

@@ -37,6 +37,11 @@ with patch.object(BaseDatabaseWrapper, 'ensure_connection', side_effect=Assertio
          patch.object(socket, 'create_connection', side_effect=AssertionError('Network forbidden')):
         suite = unittest.defaultTestLoader.loadTestsFromNames([
             'learner_api.tests_my_learning_no_db',
+            'learner_api.test_my_learning_completion_no_db',
+            'learner_api.test_course_catalogue_display_no_db',
+            'learner_api.test_course_catalogue_no_db',
+            'learner_api.test_current_learning_no_db',
+            'learner_api.test_canonical_learning_no_db',
             'learner_api.tests_my_learning_module_scope_no_db',
             'learner_api.tests_my_learning_performance_no_db',
             'learner_api.tests_my_learning_diagnostics_no_db',

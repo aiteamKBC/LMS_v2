@@ -598,7 +598,7 @@ def progress_records_with_completion(records, current):
         if record.get('kind') == 'weekly_page_reading':
             record = {**record, 'hours_only': True, 'completed': False}
         latest = by_id.get(str(record['id']), {})
-        fields = ('completed', 'achieved_score', 'total_score')
+        fields = ('completed', 'achieved_score', 'total_score', '_completed_quiz_routes')
         if is_unsynchronised_direct_save(record) or latest.get('retake_timing_applied'):
             fields += ('accepted', 'actual_seconds', 'activity_status', 'reporting_month',
                        'reporting_started_at', 'reporting_ended_at', 'reporting_timestamp_label',
@@ -1243,7 +1243,7 @@ def owned_source_courses(owner, *, course_ids=None, module_ids=None):
 
 
 def source_subjects(learner_id, summarize, *, owner=None, records=None, overview_only=False, include_totals=True, include_ledger=True,
-                    course_ids=None, module_ids=None):
+                    course_ids=None, module_ids=None, completion=None, preserve_undated_sections=False):
     """Owned course catalogue with progress, or a compact recorded overview."""
     from learner_api.course_catalogue_display import read_export_placements, catalogue_display_context
     owner = owner if owner is not None else profile(learner_id)
@@ -1272,10 +1272,12 @@ def source_subjects(learner_id, summarize, *, owner=None, records=None, overview
           AND a.source_system='old_lms'
         ORDER BY c.id,a.source_position NULLS LAST,a.id''', [[c['id'] for c in courses]]) if courses else []
     if not overview_only:
-        catalogue = catalogue_display_context(catalogue, read_export_placements(query, courses))
+        catalogue = catalogue_display_context(catalogue, read_export_placements(query, courses),
+            **({'preserve_undated_sections': True} if preserve_undated_sections else {}))
     records = entries_for(owner) if records is None else records
     items, subjects, links = recorded_course_items(courses, catalogue, records,
-        overview_only=overview_only, include_catalogue=not overview_only)
+        overview_only=overview_only, include_catalogue=not overview_only,
+        **({'completion': completion} if completion is not None else {}))
     if overview_only:
         return {'progress_basis': 'recorded_activities', 'subjects': subjects,
                 'activities': [{key: item[key] for key in ('activity_id', 'group_id', 'completed')}
@@ -1431,7 +1433,7 @@ def course_record_placements(definitions, records, *, include_catalogue=False):
         yield record, list(placements.values())
 
 
-def recorded_course_items(courses, catalogue, records, *, overview_only=False, include_catalogue=False):
+def recorded_course_items(courses, catalogue, records, *, overview_only=False, include_catalogue=False, completion=None):
     """Allocate a final record once per course, using exact catalogue lineage.
 
     Historical/component guesses do not substitute for learner source links.
@@ -1456,15 +1458,18 @@ def recorded_course_items(courses, catalogue, records, *, overview_only=False, i
         counted_courses = set()
         for definition in placements:
             course = str(definition['source_course_ref'])
+            completed = counts_as_completed(record, include_source_evidence='completed' in record)
+            if completion is not None:
+                completed = completion(record, definition, completed)
             if include_catalogue and not overview_only and not record.get('hours_only'):
                 retain_learner_schedule(definition, record,
-                    completed=counts_as_completed(record, include_source_evidence='completed' in record))
+                    completed=completed)
             if overview_only:
                 if record.get('hours_only'):
                     continue
                 by_course[course].append({'activity_id': f"record:{course}:{record['id']}",
                     'group_id': int(course),
-                    'completed': counts_as_completed(record, include_source_evidence='completed' in record)})
+                    'completed': completed})
                 continue
             kind, _, ident = definition['source_activity_id'].partition(':')
             numeric = ident.isdigit()
@@ -1481,7 +1486,7 @@ def recorded_course_items(courses, catalogue, records, *, overview_only=False, i
                 'section_title': definition.get('source_section_title'),
                 'position': definition.get('position') or 0,
                 **recorded_activity_schedule(record, course),
-                'completed': counts_as_completed(record, include_source_evidence='completed' in record),
+                'completed': completed,
                 'historical_completed': accepted,
                 'actual': recorded_seconds(record) / 3600 if accepted and count_hours else 0,
                 'hours_mapped': accepted and count_hours and any(p.get('actual_seconds') is not None for p in allocations(record)),

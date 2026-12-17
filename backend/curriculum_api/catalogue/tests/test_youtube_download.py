@@ -366,6 +366,84 @@ class YouTubeDownloadTests(unittest.TestCase):
         self.assertFalse(paths[0].exists())
         self.assertEqual(source.read_bytes(), original)
 
+    def test_rejected_session_warning_explains_failed_authentication_without_exposing_provider_text(self):
+        for reason in ('Sign in to confirm you are not a bot', 'Sign in to access this video'):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as temporary, \
+                    patch('imageio_ffmpeg.get_ffmpeg_exe', return_value='ffmpeg'), \
+                    patch('yt_dlp.YoutubeDL') as factory, \
+                    patch('sys.stdout', new_callable=io.StringIO) as output:
+                def rejected(*args, **kwargs):
+                    factory.call_args.args[0]['logger'].warning(
+                        'The provided YouTube account cookies are no longer valid. '
+                        + COOKIE_VALUE + ' https://example.invalid/?token=private')
+                    raise Exception(reason + ' ' + COOKIE_VALUE)
+                factory.return_value.__enter__.return_value.extract_info.side_effect = rejected
+                directory = Path(temporary)
+                youtube._worker(URL, directory, 'node', directory / 'session.txt')
+                result = json.loads((directory / 'result.json').read_text())
+                self.assertIn('YouTube rejected the configured session', result['error'])
+                self.assertIn('before retrying', result['error'])
+                self.assertNotIn('file', result)
+                self.assertFalse(factory.call_args.args[0]['no_warnings'])
+                self.assertNotIn(COOKIE_VALUE, json.dumps(result) + output.getvalue())
+                self.assertNotIn('https://', result['error'])
+
+    def test_session_warning_does_not_reject_a_completed_video_download(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch('imageio_ffmpeg.get_ffmpeg_exe', return_value='ffmpeg'), \
+                patch('yt_dlp.YoutubeDL') as factory:
+            directory = Path(temporary)
+
+            def downloaded(*args, **kwargs):
+                factory.call_args.args[0]['logger'].warning(
+                    'The provided YouTube account cookies are no longer valid. ' + COOKIE_VALUE)
+                (directory / 'video.mp4').write_bytes(MP4)
+                return {'id': 'abcdefghijk'}
+
+            extractor = factory.return_value.__enter__.return_value
+            extractor.extract_info.side_effect = downloaded
+            youtube._worker(URL, directory, 'node', directory / 'session.txt')
+            extractor.extract_info.assert_called_once_with(URL, download=True, ie_key='Youtube')
+            result = json.loads((directory / 'result.json').read_text())
+            self.assertEqual(result, {'file': 'video.mp4'})
+            self.assertEqual((directory / result['file']).read_bytes(), MP4)
+
+    def test_public_metadata_success_does_not_claim_rejected_session_is_valid(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch('imageio_ffmpeg.get_ffmpeg_exe', return_value='ffmpeg'), \
+                patch('yt_dlp.YoutubeDL') as factory:
+            def metadata(*args, **kwargs):
+                factory.call_args.args[0]['logger'].warning(
+                    'The provided YouTube account cookies are no longer valid. ' + COOKIE_VALUE)
+                return {'id': 'abcdefghijk'}
+            factory.return_value.__enter__.return_value.extract_info.side_effect = metadata
+            directory = Path(temporary)
+            youtube._worker(URL, directory, 'node', directory / 'session.txt', check_only=True)
+            result = json.loads((directory / 'result.json').read_text())
+            self.assertEqual(result, {'checked': True, 'session_rejected': True})
+            self.assertFalse(list(directory.glob('video.*')))
+        with patch.object(youtube, '_run_download', return_value=result), \
+                patch('sys.stdout', new_callable=io.StringIO) as output:
+            self.assertEqual(youtube.main(['--check', URL]), 0)
+        self.assertIn('rejected the configured session', output.getvalue())
+        self.assertIn('media transfer is not verified', output.getvalue())
+        self.assertNotIn(COOKIE_VALUE, output.getvalue())
+
+    def test_unrelated_warning_does_not_mislabel_session_rejection(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch('imageio_ffmpeg.get_ffmpeg_exe', return_value='ffmpeg'), \
+                patch('yt_dlp.YoutubeDL') as factory:
+            def failed(*args, **kwargs):
+                factory.call_args.args[0]['logger'].warning('Some formats may be missing. ' + COOKIE_VALUE)
+                raise Exception('Sign in to confirm you are not a bot')
+            factory.return_value.__enter__.return_value.extract_info.side_effect = failed
+            directory = Path(temporary)
+            youtube._worker(URL, directory, 'node', directory / 'session.txt', check_only=True)
+            result = json.loads((directory / 'result.json').read_text())
+        self.assertIn('still requires verification', result['error'])
+        self.assertNotIn('session_rejected', result)
+        self.assertNotIn(COOKIE_VALUE, json.dumps(result))
+
     def test_metadata_check_rejects_invalid_sources_without_starting_child(self):
         with patch.object(youtube.subprocess, 'Popen') as spawn, \
              patch('sys.stdout', new_callable=io.StringIO):

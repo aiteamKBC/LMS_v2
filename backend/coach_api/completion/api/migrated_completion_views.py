@@ -55,6 +55,11 @@ def _mirror_status(overlay):
     if overlay.status == ImportedReviewInstance.STATUS_COMPLETED:
         update["review_completed_at"] = overlay.completed_at
     calendar = booking_for_overlay(overlay, lock=True)
+    from coach_api.review_followup import follows_booking
+    if follows_booking(overlay, calendar):
+        from coach_api.review_followup import refresh_followup
+        refresh_followup(overlay)
+        return  # Review completion must not rewrite the original appointment.
     if calendar:
         CoachCalendarEvent.objects.filter(pk=calendar.pk).update(**update)
 

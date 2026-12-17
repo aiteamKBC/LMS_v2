@@ -1,4 +1,6 @@
 """Canonical video scope and durable enqueue adapter; no HTTP dependency."""
+from functools import partial
+
 from django.db import transaction
 from . import free_course_rows as catalogue
 from curriculum_api.bunny_stream import FREE_COURSE_COLLECTION, VideoImportError
@@ -27,7 +29,11 @@ def queue_saved_videos(course_id, before, document, requested_ids=()):
     mapping = document.get('clientIdMap', {}).get('components', {})
     requested = {mapping.get(value, value) for value in requested_ids if isinstance(value, str)} if isinstance(requested_ids, list) else set()
     _, rows, scope = target(course_id)
+    import_ids = []
     for row in rows:
         if row['id'] in requested or imports.source_url(imports._settings(row)) != previous.get(row['id'], ''):
-            imports.enqueue_saved_video('free_course', course_id, row, scope)
-    transaction.on_commit(imports.wake_worker)
+            asset = imports.enqueue_saved_video('free_course', course_id, row, scope)
+            if asset is not None:
+                import_ids.append(asset.pk)
+    if import_ids:
+        transaction.on_commit(partial(imports.wake_authoring_worker, tuple(import_ids)))

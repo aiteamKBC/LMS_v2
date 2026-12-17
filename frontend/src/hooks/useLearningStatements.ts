@@ -63,7 +63,7 @@ export function useLearningStatements(answer: string, learnerId: string, learner
     let timedOut = false;
     const timer = window.setTimeout(() => { timedOut = true; controller.abort(); }, GENERATION_TIMEOUT_MS);
     setGenerating(true); setPhase('loading');
-    setStatus(automatic
+    setStatus(automatic && useAnswerFile
       ? 'Reading your uploaded file and preparing learning statements… Scanned files can take up to a minute. You can carry on while this runs.'
       : 'Generating learning statements from your answer…');
     try {

@@ -21,6 +21,7 @@ export const statusLabels: Record<string, string> = {
   todo: 'To do', draft: 'Draft saved', submitted_for_tutor_review: 'Submitted for review',
   accepted: 'Accepted', completed: 'Completed', referred: 'Changes requested',
   returned: 'Changes requested', rejected: 'Changes requested', partial: 'Partially accepted',
+  pendingassessment: 'Awaiting assessment', tutorfeedbackreceived: 'Feedback received',
 };
 
 export function monthName(month: string) {
@@ -99,7 +100,7 @@ export function isOverdueAssignment(assignment: MonthlyAssignmentRow, today = as
     && ['todo', 'draft', 'referred', 'returned', 'rejected', 'partial'].includes(assignment.status));
 }
 
-export function defaultAssignmentMonth(groups: AssignmentMonth[], today = new Date()) {
+export function defaultAssignmentMonth<T extends AssignmentMonth>(groups: T[], today = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit' }).formatToParts(today);
   const month = `${parts.find(part => part.type === 'year')?.value}-${parts.find(part => part.type === 'month')?.value}`;
   return groups.find(group => group.month === month) || groups.find(group => group.month >= month)

@@ -170,7 +170,7 @@ def _run_download(url, directory, *, check_only=False):
     if check_only:
         if result.get('checked') is not True:
             raise VideoImportError('YouTube did not return video metadata. No video was downloaded.')
-        return None
+        return result
     media = directory / result.get('file', '')
     if media.resolve().parent != directory.resolve() or not media.is_file() or media.is_symlink():
         raise VideoImportError('YouTube did not return a downloadable video file.')
@@ -196,9 +196,18 @@ def _worker(url, directory, node, cookie_file=None, *, check_only=False):
     deadline = time.monotonic() + DOWNLOAD_TIMEOUT - 30
 
     class QuietLog:
+        session_rejected = False
+
         def debug(self, *_): pass
-        def warning(self, *_): pass
         def error(self, *_): pass
+
+        def warning(self, message, *_):
+            # Cookie expiry dates do not establish whether YouTube still accepts
+            # the session. Retain this explicit upstream verdict, never its text.
+            if 'youtube account cookies are no longer valid' in str(message).lower():
+                self.session_rejected = True
+
+    diagnostics = QuietLog()
 
     def guard(_):
         if time.monotonic() > deadline:
@@ -212,8 +221,8 @@ def _worker(url, directory, node, cookie_file=None, *, check_only=False):
     options = {
         'format': 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
         'merge_output_format': 'mp4', 'outtmpl': str(directory / 'video.%(ext)s'),
-        'noplaylist': True, 'cachedir': False, 'quiet': True, 'no_warnings': True,
-        'logger': QuietLog(), 'socket_timeout': 30, 'retries': 2, 'fragment_retries': 2,
+        'noplaylist': True, 'cachedir': False, 'quiet': True, 'no_warnings': False,
+        'logger': diagnostics, 'socket_timeout': 30, 'retries': 2, 'fragment_retries': 2,
         'extractor_retries': 2, 'skip_unavailable_fragments': False,
         'progress_hooks': [guard], 'match_filter': allow_video,
         'js_runtimes': {'node': {'path': node}}, 'remote_components': [],
@@ -245,6 +254,8 @@ def _worker(url, directory, node, cookie_file=None, *, check_only=False):
         message = str(exc).lower()
         if any(word in message for word in ('429', 'rate-limit', 'too many requests')):
             error = 'YouTube is limiting download requests. Wait before retrying or upload the MP4.'
+        elif cookie_file and diagnostics.session_rejected and any(word in message for word in ('not a bot', 'sign in')):
+            error = 'YouTube rejected the configured session. Ask an administrator to refresh the YouTube session before retrying, or upload the MP4.'
         elif 'not a bot' in message:
             error = ('YouTube still requires verification. Ask an administrator to refresh the YouTube session or check server access.'
                      if cookie_file else
@@ -256,6 +267,8 @@ def _worker(url, directory, node, cookie_file=None, *, check_only=False):
         else:
             error = 'YouTube could not provide the video. Retry later or upload its MP4.'
         result = {'error': error}
+    if check_only and diagnostics.session_rejected:
+        result['session_rejected'] = True
     (directory / 'result.json').write_text(json.dumps(result), encoding='utf-8')
 
 
@@ -270,10 +283,12 @@ def main(args=None):
             if not canonical:
                 raise VideoImportError('Use a YouTube video link.')
             with tempfile.TemporaryDirectory(prefix='lms-youtube-check-') as temporary:
-                _run_download(canonical, Path(temporary), check_only=True)
+                result = _run_download(canonical, Path(temporary), check_only=True)
         except VideoImportError as exc:
             print(str(exc))
             return 1
+        if result.get('session_rejected'):
+            print('YouTube rejected the configured session even though video metadata was returned. Refresh the session before relying on authenticated imports.')
         print('YouTube metadata accessible. No video downloaded or uploaded; media transfer is not verified by this check.')
         return 0
     if len(args) in (3, 4) or (len(args) == 5 and args[4] == '--check'):

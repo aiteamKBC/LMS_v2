@@ -259,11 +259,11 @@ class VideoImportTests(TestCase):
         return response
 
     def test_save_queues_the_selected_unchanged_video_only_and_wakes_after_commit(self):
-        with patch.object(imports, 'wake_worker') as wake, self.captureOnCommitCallbacks(execute=True):
+        with patch.object(imports, 'wake_authoring_worker') as wake, self.captureOnCommitCallbacks(execute=True):
             self.save_video_request(ids=['COMP1', 'COMP-IN-OTHER-MODULE'])
             self.assertEqual(list(CurriculumVideoImport.objects.values_list('component_id', flat=True)), ['COMP1'])
             wake.assert_not_called()
-        wake.assert_called_once()
+        wake.assert_called_once_with((CurriculumVideoImport.objects.get().pk,))
 
     def test_save_retries_failed_copy_and_reuses_ready_copy(self):
         asset = self.asset()
@@ -285,7 +285,7 @@ class VideoImportTests(TestCase):
         self.assertEqual((asset.target_kind, asset.target_id, asset.component_id), ('template', 'W1', 'COMP1'))
 
     def test_failed_save_never_requests_an_import(self):
-        with patch.object(imports, 'wake_worker') as wake, self.captureOnCommitCallbacks(execute=True):
+        with patch.object(imports, 'wake_authoring_worker') as wake, self.captureOnCommitCallbacks(execute=True):
             self.save_video_request(status=409)
         wake.assert_not_called()
         self.assertFalse(CurriculumVideoImport.objects.exists())

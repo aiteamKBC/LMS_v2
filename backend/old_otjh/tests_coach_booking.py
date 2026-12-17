@@ -6,18 +6,32 @@ from .coach_booking import COACH_BOOKINGS, booking_url
 class CoachBookingTests(SimpleTestCase):
     @override_settings(OLD_OTJH_COACH_BOOKING_URLS={})
     def test_bundled_links_work_without_deployment_configuration(self):
-        self.assertEqual(len(COACH_BOOKINGS), 13)
-        self.assertEqual(len({coach['email'] for coach in COACH_BOOKINGS}), 13)
+        self.assertEqual(len(COACH_BOOKINGS), 11)
+        self.assertEqual(len({coach['email'] for coach in COACH_BOOKINGS}), 11)
         for coach in COACH_BOOKINGS:
             with self.subTest(coach=coach['slug']):
                 self.assertEqual(booking_url(f" {coach['email'].upper()} "), coach['booking_page_url'])
+                self.assertEqual(booking_url(coach['email']),
+                                 f"https://lms.kentbusinesscollege.org/coach-booking/{coach['slug']}")
         self.assertEqual(booking_url('adeyemi.adeshina@kentbusinesscollege.com'),
-                         'https://kentbusinesscollege.com/coach-adey/')
+                         'https://lms.kentbusinesscollege.org/coach-booking/adey-2')
+        self.assertEqual(booking_url('femi.falodun@kentbusinesscollege.com'),
+                         'https://lms.kentbusinesscollege.org/coach-booking/femi')
         self.assertEqual(booking_url('omar.badr@kentbusinesscollege.com'),
-                         'https://kentbusinesscollege.com/coach-omar-badr/')
+                         'https://lms.kentbusinesscollege.org/coach-booking/omar-badr')
         self.assertEqual(booking_url('omar.elshafey@kentbusinesscollege.com'),
-                         'https://kentbusinesscollege.com/coach-omar-elshafey/')
+                         'https://lms.kentbusinesscollege.org/coach-booking/omar-elshafey')
         self.assertIsNone(booking_url('omar.ham@kentbusinesscollege.com'))
+
+    @override_settings(OLD_OTJH_COACH_BOOKING_URLS={})
+    def test_removed_coaches_have_no_bundled_booking_page(self):
+        for slug, email in (
+            ('elaf', 'elaf.mansour@kentbusinesscollege.com'),
+            ('olivia-evans', 'olivia.evans@kentbusinesscollege.com'),
+        ):
+            with self.subTest(coach=slug):
+                self.assertIsNone(booking_url(email))
+                self.assertNotIn(slug, {coach['slug'] for coach in COACH_BOOKINGS})
 
     @override_settings(OLD_OTJH_COACH_BOOKING_URLS={
         'med.maher@kentbusinesscollege.com': 'https://example.org/new-booking',
@@ -27,7 +41,7 @@ class CoachBookingTests(SimpleTestCase):
         self.assertEqual(booking_url('med.maher@kentbusinesscollege.com'), 'https://example.org/new-booking')
         self.assertIsNone(booking_url('radwa.samir@kentbusinesscollege.com'))
         self.assertEqual(booking_url('afaan.khan@kentbusinesscollege.com'),
-                         'https://kentbusinesscollege.com/coach-afaan/')
+                         'https://lms.kentbusinesscollege.org/coach-booking/afaan')
 
     @override_settings(OLD_OTJH_COACH_BOOKING_URLS='{" Coach@Example.org ": "https://example.org/book/coach"}')
     def test_matches_only_assigned_email_ignoring_case_and_whitespace(self):

@@ -53,6 +53,7 @@ from .employer_review_booking import employer_review_booking
 from . import progress_transfer
 from . import support_tickets
 from . import reading_ocr
+from .assignment_answer_import import import_assignment_answer
 from . import reading_workspaces
 from . import user_archive
 from . import learner_access
@@ -386,6 +387,7 @@ urlpatterns = [
     path("reflection/learning-statements/", reflection_ai.generate_learning_statements, name="learning-statements"),
     path("reflection/submissions/", reflection_submissions.create_reflection_submission, name="reflection-submission-create"),
     path("reflection/assignment/check/", monthly_assignment.check_assignment, name="monthly-assignment-check"),
+    path("reflection/assignment/<str:kind>/<int:pk>/read-answer/", import_assignment_answer, name="assignment-answer-import"),
     path("reflection/assignment/ai-check/", assignment_ai_check, name="monthly-assignment-ai-check"),
     path("reflection/assignment/legacy-document/<int:evidence_id>/", legacy_assignments.open_legacy_assignment_document, name="legacy-assignment-document"),
     path("reflection/assignment/presentation-design/", presentation_design.upload_design, name="presentation-design"),

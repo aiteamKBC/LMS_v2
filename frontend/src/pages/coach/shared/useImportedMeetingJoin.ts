@@ -5,6 +5,7 @@ type JoinEvent = {
   id?: string; eventKey?: string; calendarEventKey?: string | null; formEventKey?: string | null;
   reviewSource?: string; status?: string; meetingLink?: string | null; graphWebLink?: string | null;
   scheduledDate?: string | null; scheduledTime?: string | null;
+  followupOnly?: boolean;
 };
 
 export function isImportedJoin(event: JoinEvent) {
@@ -28,10 +29,10 @@ export function useImportedMeetingJoin({ contextKey, readOnly, onError, onStarte
   return useCallback((event: JoinEvent, navigate = true) => {
     const url = event.meetingLink || event.graphWebLink;
     if (!url) { current.current.onError('This meeting does not have a Teams link yet.'); return; }
-    if (navigate) window.open(url, '_blank', 'noopener,noreferrer');
+    if (navigate && !event.followupOnly) window.open(url, '_blank', 'noopener,noreferrer');
     if (!isImportedJoin(event) || !['scheduled', 'in-progress'].includes(event.status || '')) return;
     if (current.current.readOnly) {
-      current.current.onError('Teams can be opened, but this Review cannot be started while viewing as another Coach.');
+      current.current.onError(event.followupOnly ? 'This review follow-up cannot be started while viewing as another Coach.' : 'Teams can be opened, but this Review cannot be started while viewing as another Coach.');
       return;
     }
     const key = event.calendarEventKey || event.eventKey || event.id;
@@ -49,7 +50,7 @@ export function useImportedMeetingJoin({ contextKey, readOnly, onError, onStarte
       current.current.onStarted(event, review);
     }).catch(error => {
       if (active.current && current.current.contextKey === scope && !current.current.readOnly) {
-        current.current.onError(`Teams opened, but the Review could not be started. ${error instanceof Error ? error.message : 'Retry after checking the Review booking.'}`);
+        current.current.onError(`${event.followupOnly ? 'The review follow-up could not be started.' : 'Teams opened, but the Review could not be started.'} ${error instanceof Error ? error.message : 'Retry after checking the Review booking.'}`);
       }
     }).finally(() => { pending.current.delete(requestKey); });
   }, []);
