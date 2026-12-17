@@ -98,6 +98,36 @@ WHERE r.matches=1 AND r.finished AND r.valid_overlay AND r.completed BETWEEN %(s
 '''
 
 
+def _require_review_sources():
+    # These identity mirrors are supplied by the installation, not by Django.
+    # Fail before reserving notices or changing the state of an earlier batch.
+    with connection.cursor() as cursor:
+        cursor.execute('''
+            SELECT schema_name, relation_name, field_name
+            FROM (VALUES
+                ('enrolment', 'Employers', 'Portal_role'),
+                ('enrolment', 'Created_users', 'Employer_email'),
+                ('LMS', 'Aptem_users', 'ManagerEmail'),
+                ('LMS', 'Aptem_users', 'Program-Status'),
+                ('LMS', 'non_active_users', 'ID'),
+                ('Coach', 'coach_imported_review_instance', 'source_review_id'),
+                ('Coach', 'coach_imported_review_instance', 'learner_id'),
+                ('Learner', 'reviews', 'learner_id'),
+                ('Feedback', 'review_feedback_outbox', 'requested_at'),
+                ('Feedback', 'assignment_notices', 'reason'),
+                ('Feedback', 'feedback_employer_review_deliveries', 'source_review_id')
+            ) AS required(schema_name, relation_name, field_name)
+            WHERE NOT EXISTS (
+                SELECT 1 FROM information_schema.columns c
+                WHERE c.table_schema = required.schema_name
+                  AND c.table_name = required.relation_name AND c.column_name = required.field_name
+            )
+        ''')
+        missing = ['.'.join(row) for row in cursor.fetchall()]
+    if missing:
+        raise ValueError('Employer review notices disabled. Missing required fields: ' + ', '.join(missing))
+
+
 def _candidates(start, *, after=0, limit=25, manager=None):
     params = dict(start=start, now=timezone.now(), after=after, limit=limit, manager=manager, retry_prefix=TAG + ':')
     with connection.cursor() as cursor:
@@ -183,6 +213,7 @@ def dispatch_batch(*, start, origin, limit, after=0, send=False):
     if any(connection.settings_dict[key] != connections['enrolment'].settings_dict[key]
            for key in ('HOST', 'PORT', 'NAME')):
         raise ValueError('The LMS and enrolment connections must point to the same database.')
+    _require_review_sources()
     base = configured_origin(origin)
     config = quality_mail_config()
     if send and (not config or not email_azure.is_configured(config)):

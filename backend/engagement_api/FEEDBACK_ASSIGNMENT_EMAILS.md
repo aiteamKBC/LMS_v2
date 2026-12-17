@@ -10,6 +10,8 @@ Staff can check email status for every form type under **Reports â†’ Feedback â†
 
 ## Employer Progress Reviews only
 
+The sender stays off until separately activated. This mode requires the installation's verified manager data. The base employer setup alone does not supply it. Both preview and dispatch check for the external role and identity fields before processing any notices. If any are missing, keep the worker off until the installation has supplied the verified sources. Never give every contact a default manager role. A recipient must have an explicit manager role in enrolment."Employers"."Portal_role" and matching contact, login and Aptem manager addresses.
+
 Use the existing assignment worker with `--employers-only`. Keep `FEEDBACK_ASSIGNMENT_EMAILS_ENABLED` off and stop any general dispatch process across the deployment. In this mode the worker skips learner and module processing and leaves shared Review changes unacknowledged for their own consumer. It uses the assignment notice table from migration `0020` and the Review change table from `0015`. The default and enrolment connections must point to the same LMS PostgreSQL database with access to the Aptem and Coach mirrors.
 
 1. Set `FRONTEND_URL` to the LMS HTTPS origin and configure the dedicated Quality mail app. Set `EMPLOYER_REVIEW_EMAILS_START_AT` on the worker to the agreed timezone-aware ISO 8601 cutoff. Keep that instant unchanged across restarts. The form must have been published by the time of completion.

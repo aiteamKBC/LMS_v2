@@ -125,6 +125,23 @@ class EmployerReviewMailTests(unittest.TestCase):
     def notices(self):
         return FeedbackAssignmentNotice.objects.filter(kind='employer', subject_id=self.eid)
 
+    def test_unprovisioned_or_unconfirmed_manager_never_claims_a_notice(self):
+        self.review()
+        self.sql('UPDATE enrolment."Employers" SET "Portal_role"=NULL WHERE id=%s', self.eid)
+        self.assertEqual(self.dispatch()['eligible_managers'], 0)
+        # Simulate a fresh install without the external role projection.
+        self.sql('ALTER TABLE enrolment."Employers" RENAME COLUMN "Portal_role" TO "Unavailable_role"')
+        try:
+            with self.assertRaisesRegex(CommandError, 'Employers.Portal_role'):
+                call_command('process_feedback_assignment_emails', employers_only=True)
+            with self.assertRaisesRegex(ValueError, 'Employers.Portal_role'):
+                self.dispatch()
+        finally:
+            self.sql('ALTER TABLE enrolment."Employers" RENAME COLUMN "Unavailable_role" TO "Portal_role"')
+        self.assertFalse(self.deliveries().exists())
+        self.assertFalse(self.notices().exists())
+        self.mail.assert_not_called()
+
     def test_preview_no_writes_and_cutoff_and_global_guards(self):
         self.review()
         stdout = StringIO()
