@@ -211,6 +211,8 @@ def run(target, name):
                         self.assertEqual(first.result(timeout=10)['sent'] + second.result(timeout=10)['sent'], 1)
                     self.assertEqual(mail.call_count, 1)
         suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(PostgreSQLAttendeeTests))
+        suite.addTests(unittest.defaultTestLoader.loadTestsFromName('engagement_api.test_lecture_attribution'))
+        suite.addTests(unittest.defaultTestLoader.loadTestsFromName('engagement_api.test_lecture_mail'))
         return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
 
 
