@@ -256,8 +256,11 @@ export interface FeedbackDashboardReport extends FeedbackQuestionReport {
   modules?: { id: string; name: string }[];
   coverage: { assigned: number | null; submitted: number; rate: number | null };
 }
+export type FeedbackTicketReport = Pick<FeedbackDashboardReport, 'forms' | 'groups'> & {
+  insights: { classification: FeedbackClassificationReport };
+};
 export interface FeedbackDashboardFilters {
-  formId?: number; includeForms?: boolean; formType?: string; groupId?: string; moduleId?: string; classification?: FeedbackScoreClass;
+  formId?: number; includeForms?: boolean; classificationsOnly?: boolean; formType?: string; groupId?: string; moduleId?: string; classification?: FeedbackScoreClass;
   submittedFrom?: string; submittedTo?: string;
 }
 
@@ -393,7 +396,10 @@ async function request<T>(path: string, init?: globalThis.RequestInit, timeoutMs
     });
     const body = await response.json().catch(() => ({})) as { error?: string };
     if (!response.ok) throw Object.assign(new Error(body.error || `Request failed (${response.status})`), { status: response.status });
-    if (UNSAFE_METHODS.has(method)) reportingReads.invalidate();
+    if (UNSAFE_METHODS.has(method)) {
+      reportingReads.invalidate();
+      dashboardReads.invalidate();
+    }
     return body as T;
   } catch (error) {
     if (controller?.signal.aborted) throw new Error('Curriculum options took too long to load. Please try again.');
@@ -403,8 +409,10 @@ async function request<T>(path: string, init?: globalThis.RequestInit, timeoutMs
   }
 }
 
-// Share only in-flight reads: explicit refreshes always read current saved data.
-// The registered resource is also cleared by the normal account-change cleanup.
+// Reports survive the round trip from Analytics to a linked Quality ticket.
+// Account changes clear registered resources, and explicit refresh bypasses the snapshot.
+const dashboardReads = createCachedResource<unknown>('feedback-dashboard', path => request(path), 30000, 8);
+// Other reporting requests share in-flight reads only.
 const reportingReads = createCachedResource<unknown>('feedback-reporting', path => request(path), 0, 16);
 function reportingRead<T>(path: string, signal?: AbortSignal): Promise<T> {
   return withCallerSignal(reportingReads.read(path) as Promise<T>, signal);
@@ -414,6 +422,7 @@ function dashboardParams(filters: FeedbackDashboardFilters) {
   const params = new URLSearchParams();
   if (filters.formId) params.set('formId', String(filters.formId));
   if (filters.includeForms) params.set('includeForms', '1');
+  if (filters.classificationsOnly) params.set('classificationsOnly', '1');
   for (const key of ['formType', 'groupId', 'moduleId', 'classification', 'submittedFrom', 'submittedTo'] as const) {
     if (filters[key]) params.set(key, filters[key]);
   }
@@ -460,7 +469,7 @@ export const feedbackApi = {
   updateForm: (id: number, input: Partial<FeedbackFormInput>) => request<{ form: FeedbackForm }>(`/forms/${id}/`, { method: 'PATCH', body: JSON.stringify(input) }),
   qrPublication: (id: number) => request<{ publication: FeedbackQrPublication | null }>(`/forms/${id}/qr-publication/`),
   setQrPublication: (id: number, enabled: boolean) => request<{ publication: FeedbackQrPublication | null }>(`/forms/${id}/qr-publication/`, { method: 'PATCH', body: JSON.stringify({ enabled }) }),
-  qrResponse: (id: string) => request<{ response: FeedbackQrResponseDetail }>(`/qr-responses/${encodeURIComponent(id)}/`),
+  qrResponse: (id: string) => reportingRead<{ response: FeedbackQrResponseDetail }>(`/qr-responses/${encodeURIComponent(id)}/`),
   deleteForm: (id: number) => request<{ ok: true }>(`/forms/${id}/`, { method: 'DELETE' }),
   setStatus: (id: number, status: FeedbackFormStatus) => request<{ form: FeedbackForm }>(`/forms/${id}/status/`, { method: 'POST', body: JSON.stringify({ status }) }),
   duplicateForm: (id: number) => request<{ form: FeedbackForm }>(`/forms/${id}/duplicate/`, { method: 'POST' }),
@@ -468,8 +477,9 @@ export const feedbackApi = {
   assign: (id: number, targetType: 'all_learners' | 'learner', targetIds: string[], dueDate?: string | null) => request(`/forms/${id}/assignments/`, { method: 'POST', body: JSON.stringify({ targetType, targetIds, dueDate }) }),
   recipients: (id: number, search = '', page = 1, pageSize = 50, sourceKey?: string) => {
     const params = new URLSearchParams({ search, page: String(page), pageSize: String(pageSize) });
-    if (sourceKey) params.set('source', sourceKey);
-    return request<{ recipients: FeedbackRecipient[]; sources: FeedbackAssignmentSource[]; lectures: FeedbackLectureOption[]; total: number; page: number; pageSize: number }>(`/forms/${id}/recipients/?${params}`);
+    if (sourceKey === undefined) params.set('defaultSource', 'first');
+    else if (sourceKey) params.set('source', sourceKey);
+    return reportingRead<{ recipients: FeedbackRecipient[]; selectedSource?: string; sources: FeedbackAssignmentSource[]; lectures: FeedbackLectureOption[]; total: number; page: number; pageSize: number }>(`/forms/${id}/recipients/?${params}`);
   },
   recipientsByCoach: (id: number, search = '', coach = '', page = 1) => {
     const params = new URLSearchParams({ groupBy: 'coach', search, coach, page: String(page), pageSize: '25' });
@@ -480,7 +490,7 @@ export const feedbackApi = {
     Object.entries(filters).forEach(([key, value]) => params.set(key, String(value)));
     return request<FeedbackDailyRecipients>(`/forms/${id}/recipients/?${params}`);
   },
-  responses: (filters?: { formId?: number; status?: string; learner?: string; submittedFrom?: string; submittedTo?: string; includeQrResponses?: boolean }, signal?: AbortSignal) => {
+  responses: (filters?: { formId?: number; includeVersions?: boolean; status?: string; learner?: string; submittedFrom?: string; submittedTo?: string; includeQrResponses?: boolean }, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (filters?.formId) params.set('formId', String(filters.formId));
     if (filters?.status) params.set('status', filters.status);
@@ -488,9 +498,10 @@ export const feedbackApi = {
     if (filters?.submittedFrom) params.set('submittedFrom', filters.submittedFrom);
     if (filters?.submittedTo) params.set('submittedTo', filters.submittedTo);
     if (filters?.includeQrResponses) params.set('includeQrResponses', '1');
+    if (filters?.formId && filters.includeVersions) params.set('includeVersions', '1');
     return reportingRead<{ responses: FeedbackResponse[]; qrResponses?: FeedbackQrResponse[]; qrResponsesError?: string }>(`/responses/?${params}`, signal);
   },
-  response: (id: number) => request<{ response: FeedbackResponse }>(`/responses/${id}/`),
+  response: (id: number) => reportingRead<{ response: FeedbackResponse }>(`/responses/${id}/`),
   responseEmails: (id: number) => request<FeedbackResponseEmailContext>(`/responses/${id}/emails/`),
   retryEmailTicketClose: (id: number, emailId: string) => request<{ email: FeedbackResponseEmail }>(`/responses/${id}/emails/${emailId}/close-quality-ticket/`, { method: 'POST', body: '{}' }),
   sendResponseEmail: (id: number, payload: { requestId: string; subject: string; body: string; expectedRecipient: string }) => request<{ email: FeedbackResponseEmail }>(`/responses/${id}/emails/`, { method: 'POST', body: JSON.stringify(payload) }),
@@ -501,14 +512,14 @@ export const feedbackApi = {
     let automationReady: boolean | null = null;
     // Batch requests and bound concurrency rather than issuing one call per response.
     for (let index = 0; index < ids.length; index += 200) {
-      const page = await request<FeedbackQualityTicketCollection>(`/quality-tickets/?responses=${ids.slice(index, index + 200).join(',')}`);
+      const page = await reportingRead<FeedbackQualityTicketCollection>(`/quality-tickets/?responses=${ids.slice(index, index + 200).join(',')}`);
       Object.assign(tickets, page.tickets);
       if (page.automationReady === false) automationReady = false;
       else if (automationReady !== false && page.automationReady === true) automationReady = true;
     }
     return { tickets, automationReady };
   },
-  qualityTicketDetail: (id: number) => request<{ ticket: FeedbackQualityTicket | null; assignees: { id: number; name: string }[] }>(`/quality-tickets/${id}/`),
+  qualityTicketDetail: (id: number) => reportingRead<{ ticket: FeedbackQualityTicket | null; assignees: { id: number; name: string }[] }>(`/quality-tickets/${id}/`),
   updateQualityTicket: (id: number, payload: FeedbackQualityTicketAction & { requestId: string; expectedVersion: string }) =>
     request<{ ticket: FeedbackQualityTicket }>(`/quality-tickets/${id}/`, { method: 'POST', body: JSON.stringify(payload) }),
   analytics: (filters?: { formId?: number; formType?: FeedbackFormType }) => {
@@ -528,8 +539,9 @@ export const feedbackApi = {
     if (filters.submittedTo) params.set('submittedTo', filters.submittedTo);
     return request<{ analytics: FeedbackQuestionReport }>(`/analytics/questions/?${params}`);
   },
-  insightsDashboard: (filters: FeedbackDashboardFilters) => {
-    return reportingRead<{ analytics: FeedbackDashboardReport }>(`/analytics/insights/?${dashboardParams(filters)}`);
+  insightsDashboard: <T extends FeedbackDashboardFilters>(filters: T, refresh = false) => {
+    type Report = T extends { classificationsOnly: true } ? FeedbackTicketReport : FeedbackDashboardReport;
+    return dashboardReads.read(`/analytics/insights/?${dashboardParams(filters)}`, { revalidate: refresh }) as Promise<{ analytics: Report }>;
   },
   scoreClassifications: async (filters: FeedbackDashboardFilters, signal?: AbortSignal) => {
     const params = dashboardParams(filters);

@@ -60,20 +60,23 @@ export function EvidenceGroups({ items, expandMatches, onOpen }: { items: Eviden
 }
 
 function EvidenceFile({ item, onOpen }: { item: EvidenceItem; onOpen: (id: string) => void }) {
+  const descriptionId = useId();
   const status = item.historical ? item.rawStatus || 'Recorded' : item.status;
   const tone = item.status === 'Validated' ? 'validated' : item.status === 'Needs work' ? 'needsWork'
     : item.status === 'Submitted' || item.status === 'Pending tutor' ? 'pending' : 'neutral';
   const previous = item.historical;
-  return <button type="button" className={styles.file} aria-label={`Open evidence: ${item.title}`} onClick={() => onOpen(item.id)}>
+  return <button type="button" className={styles.file} aria-label={`Open evidence: ${item.title}`}
+    aria-describedby={item.activityTime ? `${descriptionId}-status ${descriptionId}-time` : `${descriptionId}-status`} onClick={() => onOpen(item.id)}>
     <span className={styles.fileIcon}>{previous && !previous.has_file && previous.has_note ? <MessageSquare size={18} /> : <FileText size={18} />}</span>
     <span className={styles.fileInfo}><span className={styles.fileTitle}>{item.title}</span>
       <span className={styles.fileMeta}><span>{previous ? item.date : `Uploaded ${item.date}`}</span><i /><span>{previous ? 'Previous evidence' : 'Uploaded here'}</span>
         <i /><span>{item.type}</span>{item.documents?.[0]?.size && <><i /><span>{item.documents[0].size}</span></>}
+        {item.activityTime && <><i /><span id={`${descriptionId}-time`}>Activity time {item.activityTime}</span></>}
         {previous?.has_report && <span className={styles.attachment}><Paperclip size={12} />Assessment report</span>}
         {previous?.has_note && <span className={styles.attachment}><MessageSquare size={12} />Note</span>}
       </span>
       {item.ksb.length > 0 && <span className={styles.ksbs}>{item.ksb.slice(0, 3).map(code => <span key={code}>{code}</span>)}{item.ksb.length > 3 && <span title={item.ksb.slice(3).join(', ')}>+{item.ksb.length - 3}</span>}</span>}
     </span>
-    <span className={`${styles.status} ${styles[tone]}`}><i />{status}</span><ArrowUpRight size={16} className={styles.fileArrow} />
+    <span id={`${descriptionId}-status`} className={`${styles.status} ${styles[tone]}`}><i />{status}</span><ArrowUpRight size={16} className={styles.fileArrow} />
   </button>;
 }

@@ -2,6 +2,7 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { feedbackApi, type FeedbackCoachRecipients, type FeedbackRecipient } from '@/api/feedback';
+import { MemoryRouter } from 'react-router-dom';
 import { McmRecipients } from './McmRecipients';
 
 vi.mock('@/api/feedback', () => ({ feedbackApi: { recipientsByCoach: vi.fn() } }));
@@ -19,7 +20,7 @@ beforeEach(() => {
 });
 
 it('opens coach and learner groups, preserves reviews and paginates students', async () => {
-  const user = userEvent.setup(); render(<McmRecipients formId={7} />);
+  const user = userEvent.setup(); render(<McmRecipients formId={7} />, { wrapper: MemoryRouter });
   const coach = await screen.findByRole('button', { name: /Example Coach/ });
   expect(coach).toHaveTextContent('26 students · 27 reviews');
   expect(screen.queryByText('Example Student')).not.toBeInTheDocument();
@@ -38,7 +39,7 @@ it('opens coach and learner groups, preserves reviews and paginates students', a
 });
 
 it('resets coach and page for a new search and shows an empty state', async () => {
-  const user = userEvent.setup(); render(<McmRecipients formId={7} />);
+  const user = userEvent.setup(); render(<McmRecipients formId={7} />, { wrapper: MemoryRouter });
   await user.click(await screen.findByRole('button', { name: /Example Coach/ }));
   await user.click(await screen.findByRole('button', { name: 'Next' }));
   await screen.findByText('Last Student');
@@ -51,7 +52,7 @@ it('resets coach and page for a new search and shows an empty state', async () =
 
 it('shows request failures and retries without inventing empty assignments', async () => {
   vi.mocked(feedbackApi.recipientsByCoach).mockRejectedValueOnce(new Error('Assignments unavailable'));
-  const user = userEvent.setup(); render(<McmRecipients formId={7} />);
+  const user = userEvent.setup(); render(<McmRecipients formId={7} />, { wrapper: MemoryRouter });
   expect(await screen.findByRole('alert')).toHaveTextContent('Assignments unavailable');
   expect(screen.queryByText('No MCM feedback assignments yet.')).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Try again' }));
@@ -65,7 +66,7 @@ it('ignores stale coach requests and includes the unassigned group', async () =>
     if (coach === group.key) return new Promise(resolve => { resolveOld = resolve; });
     return { ...base, coaches: [group, other], coachKey: coach || '', learners: coach ? [{ ...learner, learnerName: 'Unassigned Student' }] : [] };
   });
-  const user = userEvent.setup(); render(<McmRecipients formId={7} />);
+  const user = userEvent.setup(); render(<McmRecipients formId={7} />, { wrapper: MemoryRouter });
   await user.click(await screen.findByRole('button', { name: /Example Coach/ }));
   await waitFor(() => expect(resolveOld).toBeDefined());
   await user.click(screen.getByRole('button', { name: /No coach assigned/ }));
