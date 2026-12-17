@@ -1,5 +1,5 @@
 import { RecordingButton } from '@/components/feature/RecordingControls';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, X } from 'lucide-react';
 import { feedbackApi, type FeedbackQualityTicket, type FeedbackQualityTicketStatus } from '@/api/feedback';
@@ -8,9 +8,10 @@ import styles from './FeedbacksPage.module.css';
 
 const statuses: FeedbackQualityTicketStatus[] = ['Open', 'Pending', 'Closed'];
 
-export default function FeedbackStatusCell({ responseId, ticket, onSaved }: {
+export default function FeedbackStatusCell({ responseId, ticket, ticketLink, onSaved }: {
   responseId: number;
   ticket: FeedbackQualityTicket;
+  ticketLink?: ReactNode;
   onSaved: (ticket: FeedbackQualityTicket) => void;
 }) {
   const id = useId();
@@ -74,7 +75,7 @@ export default function FeedbackStatusCell({ responseId, ticket, onSaved }: {
       onClick={() => { if (open) close(); else { operation.current = null; setOpen(true); } }}>
       <span className={styles.statusDot} aria-hidden="true" />{ticket.status}<ChevronDown size={12} aria-hidden="true" />
     </RecordingButton>
-    <small>{ticket.publicId}{ticket.syncPending ? ' · Sync pending' : ''}</small>
+    <small>{ticketLink ?? ticket.publicId}{ticket.syncPending ? ' · Sync pending' : ''}</small>
     {open && createPortal(<div id={id} ref={panelRef} role="dialog" tabIndex={-1}
       aria-label={`Update ticket status for feedback response ${responseId}`} aria-busy={loading || saving}
       className={styles.statusPopover} style={style} onKeyDown={event => {

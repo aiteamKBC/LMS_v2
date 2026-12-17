@@ -35,6 +35,7 @@ import { LearningPlanModal } from './components/LearningPlanModal';
 import { ShiftModuleModal } from './components/ShiftModuleModal';
 import { BulkAttendanceModeModal } from './components/BulkAttendanceModeModal';
 import { UserArchiveModal, type UserArchiveAction } from './components/UserArchiveModal';
+import { LearnerAccessModal } from './components/LearnerAccessModal';
 import archiveStyles from './components/UserArchive.module.css';
 import { TableBodySkeleton } from '@/components/feature/Skeletons';
 
@@ -209,6 +210,7 @@ export default function UsersListPage() {
   const archivedCount = rows.filter(isArchived).length;
   const directoryRows = useMemo(() => rows.filter(row => isArchived(row) === archiveView), [rows, archiveView]);
   const [archiveAction, setArchiveAction] = useState<{ row: UserListRow; action: UserArchiveAction } | null>(null);
+  const [accessRow, setAccessRow] = useState<UserListRow | null>(null);
   // Saved attendance modes keyed by learner id; a learner with no entry is on
   // Live Sessions. null while loading; 'failed' shows a dash, not a guess.
   const [attendanceModes, setAttendanceModes] = useState<Record<string, SavedAttendanceMode> | 'failed' | null>(null);
@@ -652,6 +654,7 @@ export default function UsersListPage() {
                   const isLearner = isLearnerRow(row);
                   const isStaff = row.source === 'staff';
                   const isEmployer = row.source === 'employer';
+                  const suspended = isLearner && row.lmsAccess === 'suspended';
                   // Neither has a learner record, so their name never routes to
                   // one. Staff open their edit modal in place; an employer opens
                   // their own side page, which is where their learners and the
@@ -701,12 +704,21 @@ export default function UsersListPage() {
                         {row.subscriptionStatus && <span className={design.rowDot} role="img" aria-label={row.subscriptionVerified ? 'Verified' : 'Unverified'} />}
                         {row.subscriptionStatus}
                       </span>
+                      {suspended && <span className="block mt-1 text-[11px] font-semibold text-amber-800">
+                        LMS suspended
+                      </span>}
                     </td>
                     <td role="cell" data-label="Learning plan" className="py-2.5 px-3 text-center">
                       <FloatingMenu label={`More actions for ${row.name}`} panelLabel={`Actions for ${row.name}`}
                         trigger={<MoreVertical size={16} aria-hidden="true" />} triggerClassName={design.rowMoreTrigger}
                         panelClassName={`${design.shellFont} ${design.rowMoreMenu}`}>{close => <>
                         <button type="button" className={btnSecondary} onClick={() => { close({ restoreFocus: false }); (openInPlace ?? (() => openUser(row)))(); }}><AppIcon name="ri-user-line" aria-hidden="true" />Open record</button>
+                        {isLearner && !archiveView && row.lmsAccess && (
+                          <button type="button" className={btnSecondary} onClick={() => { close(); setAccessRow(row); }}>
+                            <AppIcon name={suspended ? 'ri-lock-unlock-line' : 'ri-forbid-line'} aria-hidden="true" />
+                            {suspended ? 'Restore LMS access' : 'Suspend LMS access'}
+                          </button>
+                        )}
                         {isLearner && (archiveView ? <>
                           <button type="button" className={btnSecondary} onClick={() => { close(); setArchiveAction({ row, action: 'restore' }); }}><AppIcon name="ri-arrow-go-back-line" aria-hidden="true" />Restore user</button>
                           <button type="button" className={`${btnSecondary} text-red-600`} onClick={() => { close(); setArchiveAction({ row, action: 'delete' }); }}><AppIcon name="ri-delete-bin-line" aria-hidden="true" />Delete permanently</button>
@@ -752,7 +764,7 @@ export default function UsersListPage() {
                             they have an account row). Hidden once they have
                             signed in — at that point a password reset is the
                             applicable action, not an invitation. */}
-                        {!archiveView && !row.hasSignedIn && (
+                        {!archiveView && !suspended && !row.hasSignedIn && (
                           <SendInvitationButton
                             subjectType={isStaff ? 'staff' : isEmployer ? 'employer' : 'learner'}
                             subjectId={Number(row.id)}
@@ -763,7 +775,7 @@ export default function UsersListPage() {
                         )}
                         {/* For learners whose employer blocks our email: staff
                             send the same single-use link another way. */}
-                        {!archiveView && !row.hasSignedIn && isLearner && (
+                        {!archiveView && !suspended && !row.hasSignedIn && isLearner && (
                           <CopyInvitationLinkButton subjectId={Number(row.id)} name={row.name} onIssued={refreshInPlace} />
                         )}
                       </>}</FloatingMenu>
@@ -861,6 +873,11 @@ export default function UsersListPage() {
       {importModalOpen && <ImportLearnersModal onClose={() => setImportModalOpen(false)} onImported={applyLearnerImport} />}
       {bulkOpen && <BulkAttendanceModeModal rows={rows.filter(row => !isArchived(row))} onClose={() => { setBulkOpen(false); loadAttendanceModes(); }} />}
       {archiveAction && <UserArchiveModal row={archiveAction.row} action={archiveAction.action} onClose={() => setArchiveAction(null)} onSaved={load} />}
+      {accessRow && <LearnerAccessModal row={accessRow} onClose={() => setAccessRow(null)} onSaved={lmsAccess => {
+        setRows(previous => previous.map(row => row.source === accessRow.source && row.id === accessRow.id
+          ? { ...row, lmsAccess } : row));
+        setAccessRow(null);
+      }} />}
       {createAdminOpen && <CreateStaffModal variant="admin" onClose={() => setCreateAdminOpen(false)} onCreated={loadPeopleCounts} createdAction={staffCreatedAction} />}
       {createTutorOpen && <CreateStaffModal variant="tutor" onClose={() => setCreateTutorOpen(false)} onCreated={loadPeopleCounts} createdAction={staffCreatedAction} />}
       {createCoachOpen && <CreateStaffModal variant="coach" onClose={() => setCreateCoachOpen(false)} onCreated={loadPeopleCounts} createdAction={staffCreatedAction} />}

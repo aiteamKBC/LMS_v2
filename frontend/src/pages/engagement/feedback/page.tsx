@@ -1,5 +1,7 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AuthContext } from '@/hooks/useAuth.helpers';
+import { FeedbackLeaveGuard, positiveId, useFeedbackNavigation, useFeedbackScroll } from '@/features/feedback/useFeedbackNavigation';
 import { useNavigate } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import { feedbackApi, type FeedbackAnalyticsData, type FeedbackAssignmentSource, type FeedbackForm, type FeedbackFormVersion, type FeedbackLearnerOption, type FeedbackQrResponseDetail, type FeedbackRecipient, type FeedbackResponse, type FeedbackResponseActivity } from '@/api/feedback';
@@ -28,14 +30,50 @@ const button = 'rounded-lg px-3 py-2 text-xs font-semibold transition-colors';
 const loadResponses = () => feedbackApi.responses({ includeQrResponses: true });
 
 export default function FeedbackPage() {
+  const auth = useContext(AuthContext);
+  return <FeedbackWorkspace key={auth?.auth.account?.id ?? 'preview'} />;
+}
+
+function FeedbackWorkspace() {
   const operator = useOperatorIdentity();
   const navigate = useNavigate();
-  const [tab, setTab] = useState<Tab>('overview');
+  const { params, change, open, close, remember, privateFilters } = useFeedbackNavigation();
+  const requestedTab = params.get('tab');
+  const tab: Tab = requestedTab === 'analytics' || requestedTab === 'insights' ? 'insights'
+    : requestedTab === 'forms' || requestedTab === 'responses' ? requestedTab : 'overview';
+  const setTab = (next: Tab, formId?: number) => {
+    if (next !== tab) change({ tab: next === 'insights' ? 'analytics' : next, ...(formId ? { formId, status: null } : {}) },
+      formId ? { privateFilters: { tutor: '', coach: '', learner: '' } } : {});
+  };
   const [revision, setRevision] = useState(0);
-  const [insightsOpened, setInsightsOpened] = useState(false);
-  const formData = useFeedbackTabResource(feedbackApi.listForms, tab !== 'insights', revision);
-  const responseData = useFeedbackTabResource(loadResponses, tab === 'responses', revision);
-  const analyticsData = useFeedbackTabResource(feedbackApi.analytics, tab === 'overview', revision);
+  const responseId = positiveId(params.get('response'));
+  const qr = params.get('qrResponse');
+  const qrId = qr && /^[\w-]{1,80}$/.test(qr) ? qr : null;
+  const hasDetail = Boolean(responseId || qrId);
+  // A pasted detail URL should never start the list or dashboard behind the dialog.
+  const [listMounted, setListMounted] = useState(!hasDetail);
+  useEffect(() => { if (!hasDetail) setListMounted(true); }, [hasDetail]);
+  const loadDetail = useCallback(async (): Promise<FeedbackResponse | FeedbackQrResponseDetail> => {
+    const { response } = responseId ? await feedbackApi.response(responseId) : await feedbackApi.qrResponse(qrId!);
+    if (response.id !== (responseId ?? qrId)) throw new Error('The requested response is unavailable.');
+    return response;
+  }, [responseId, qrId]);
+  const detail = useFeedbackTabResource(loadDetail, hasDetail, revision, responseId ? 'response-' + responseId : 'qr-' + qrId);
+  const viewing = hasDetail ? detail.data : null;
+  const [insightsOpened, setInsightsOpened] = useState(tab === 'insights' && listMounted);
+  useEffect(() => { if (tab === 'insights' && listMounted) setInsightsOpened(true); }, [tab, listMounted]);
+  const formData = useFeedbackTabResource(feedbackApi.listForms, listMounted && tab !== 'insights', revision);
+  const selectedForm = positiveId(params.get('formId'));
+  const showResponses = listMounted && tab === 'responses';
+  const allResponses = useFeedbackTabResource(loadResponses, showResponses && !selectedForm, revision);
+  const loadFormResponses = useCallback(() => feedbackApi.responses({
+    formId: selectedForm!, includeVersions: true, includeQrResponses: true,
+  }), [selectedForm]);
+  const useAll = useMemo(() => !selectedForm || Boolean(showResponses && allResponses.data
+    && Date.now() - (allResponses.loadedAt ?? 0) < 30000), [selectedForm, showResponses, allResponses.data, allResponses.loadedAt]);
+  const scopedResponses = useFeedbackTabResource(loadFormResponses, showResponses && !useAll, revision, String(selectedForm));
+  const responseData = useAll ? allResponses : scopedResponses;
+  const analyticsData = useFeedbackTabResource(feedbackApi.analytics, listMounted && tab === 'overview', revision);
   const forms = useMemo(() => formData.data?.forms || [], [formData.data]);
   const responses = useMemo<ResponseRow[]>(() => {
     if (!responseData.data) return [];
@@ -50,12 +88,18 @@ export default function FeedbackPage() {
   }, [responseData.data]);
   const analytics = analyticsData.data?.analytics || null;
   const summary = formData.data?.summary;
-  const [search, setSearch] = useState('');
-  const [status, setStatusFilter] = useState('all');
-  const [assigning, setAssigning] = useState<FeedbackForm | null>(null);
-  const [recipientForm, setRecipientForm] = useState<FeedbackForm | null>(null);
-  const [versionForm, setVersionForm] = useState<FeedbackForm | null>(null);
-  const [viewing, setViewing] = useState<FeedbackResponse | FeedbackQrResponseDetail | null>(null);
+  const search = privateFilters.formSearch ?? '';
+  const status = params.get('formStatus') || 'all';
+  const modalForm = (key: string) => tab === 'forms' ? forms.find(form => form.id === positiveId(params.get(key))) : undefined;
+  const assignment = modalForm('assign');
+  const assigning = assignment?.status === 'published' && ['general', 'attendee_feedback'].includes(assignment.formType)
+    ? assignment : undefined;
+  const recipientForm = modalForm('assigned');
+  const versionForm = modalForm('versions');
+  const missingForm = tab === 'forms' && formData.data && !assigning && !recipientForm && !versionForm
+    && ['assign', 'assigned', 'versions'].some(key => params.has(key));
+  const closeForm = () => close('assign', 'assigned', 'versions', 'source', 'recipientPage', 'mcm', 'period', 'day', 'dayPage', 'from', 'to', 'coachPage');
+  const closeResponse = () => close('response', 'qrResponse');
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   const required = tab === 'insights' ? [] : tab === 'responses' ? [formData, responseData] : [formData];
   const loading = required.some(resource => resource.loading);
@@ -76,15 +120,12 @@ export default function FeedbackPage() {
     } catch (error) { await Swal.fire({ icon: 'error', title: 'Action failed', text: error instanceof Error ? error.message : 'Unexpected error.' }); }
   }
 
-  async function openResponse(id: ResponseRow['id']) {
-    try {
-      const { response } = typeof id === 'string' ? await feedbackApi.qrResponse(id) : await feedbackApi.response(id);
-      setViewing(response);
-    } catch (error) { void Swal.fire({ icon: 'error', title: 'Could not open response', text: error instanceof Error ? error.message : '' }); }
+  function openResponse(id: ResponseRow['id']) {
+    open(typeof id === 'string' ? { qrResponse: id } : { response: id });
   }
 
   return <WorkspaceShell role="engagement" roleLabel={nav.label} navItems={nav.items} workspaceLabel={nav.workspaceLabel} pageTitle="Feedback" pageSubtitle="Create, assign, and analyse learner feedback forms" userName={operator.name} userRole={operator.role}>
-    <div className="space-y-5 p-6">
+    {listMounted && <div className="space-y-5 p-6">
       {tab !== 'insights' && <>
       <WorkspaceHeroBanner
         heading="h1"
@@ -92,38 +133,47 @@ export default function FeedbackPage() {
         eyebrow="Reports / Feedback"
         description="Build flexible forms, assign them to learners, monitor completion, and review responses."
         icon="ri-chat-3-line"
-        actions={<button onClick={() => navigate('/engagement/reports/feedback/create')} className="rounded-lg border border-foreground-200 bg-background-50 px-4 py-2.5 text-xs font-bold text-primary-700">+ Create Feedback Form</button>}
+        actions={<button onClick={() => navigate('/engagement/reports/feedback/create', { state: { fromFeedback: true } })} className="rounded-lg border border-foreground-200 bg-background-50 px-4 py-2.5 text-xs font-bold text-primary-700">+ Create Feedback Form</button>}
       />
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{[
         ['Total Forms', summary?.totalForms ?? '—', 'ri-file-list-3-line'], ['Published', summary?.publishedForms ?? '—', 'ri-send-plane-line'], ['Draft', summary?.draftForms ?? '—', 'ri-draft-line'], ['Responses', summary?.totalResponses ?? '—', 'ri-chat-check-line'],
       ].map(([label, value, icon]) => <div key={String(label)} className="rounded-xl border border-foreground-200/60 bg-background-50 p-4"><div className="flex items-center justify-between"><div><p className="text-xs text-foreground-500">{label}</p><p className="mt-1 text-2xl font-bold text-foreground-900">{value}</p></div><span className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary-50 text-primary-600"><i className={`${icon} text-lg`} /></span></div></div>)}</div>
       </>}
-      <div className="ui-page-tabs flex gap-1 overflow-x-auto rounded-lg bg-background-100 p-1">{(Object.keys(tabLabels) as Tab[]).map(value => <button key={value} aria-pressed={tab === value} onClick={() => { if (value === 'insights') setInsightsOpened(true); setTab(value); }} className={`${button} !transition-none whitespace-nowrap ${tab === value ? 'primary-action text-white shadow-sm' : 'bg-transparent text-foreground-600 hover:bg-background-50'}`}>{tabLabels[value]}</button>)}</div>
+      <div className="ui-page-tabs flex gap-1 overflow-x-auto rounded-lg bg-background-100 p-1">{(Object.keys(tabLabels) as Tab[]).map(value => <button key={value} aria-pressed={tab === value} onClick={() => setTab(value)} className={`${button} !transition-none whitespace-nowrap ${tab === value ? 'primary-action text-white shadow-sm' : 'bg-transparent text-foreground-600 hover:bg-background-50'}`}>{tabLabels[value]}</button>)}</div>
       {required.map((resource, index) => resource.error && <div key={index} role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{resource.error} <button type="button" className="font-semibold underline" onClick={resource.reload}>Retry feedback</button></div>)}
        {loading ? <div  className="rounded-xl border bg-white p-10 text-center text-sm text-foreground-400"><LoadingSkeleton label={"Loading feedback…"} variant="rows" /></div> : !unavailable && <>
         {tab === 'overview' && <><Overview analytics={analytics} forms={forms} analyticsLoading={analyticsData.loading} onViewForms={() => setTab('forms')} />{analyticsData.error && <div role="alert" className="text-sm text-rose-700">{analyticsData.error} <button type="button" onClick={analyticsData.reload}>Retry overview analytics</button></div>}</>}
-        {tab === 'forms' && <FormsTable forms={filtered} search={search} status={status} onSearch={setSearch} onStatus={setStatusFilter} onEdit={form => navigate(`/engagement/reports/feedback/forms/${form.id}/edit`)} onPreview={form => navigate(`/engagement/reports/feedback/forms/${form.id}/preview`)} onAssign={setAssigning} onViewRecipients={setRecipientForm} onViewVersions={setVersionForm} onResponses={() => setTab('responses')} onAction={action} />}
+        {tab === 'forms' && <FormsTable forms={filtered} search={search} status={status} onSearch={value => remember({ formSearch: value })} onStatus={value => change({ formStatus: value })} onEdit={form => navigate(`/engagement/reports/feedback/forms/${form.id}/edit`, { state: { fromFeedback: true } })} onPreview={form => navigate(`/engagement/reports/feedback/forms/${form.id}/preview`, { state: { fromFeedback: true } })} onAssign={form => open({ assign: form.id })} onViewRecipients={form => open({ assigned: form.id })} onViewVersions={form => open({ versions: form.id })} onResponses={form => setTab('responses', form.id)} onAction={action} />}
         {tab === 'responses' && <>
           {responseData.data?.qrResponsesError && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">{responseData.data.qrResponsesError}</p>}
           <ResponsesTable responses={responses} forms={forms} onOpen={id => void openResponse(id)} />
         </>}
       </>}
       {insightsOpened && <div hidden={tab !== 'insights'}><FeedbackDashboard active={tab === 'insights'} revision={revision} onViewResponse={id => void openResponse(id)} /></div>}
-    </div>
-    {assigning?.formType === 'attendee_feedback' && <AttendeeFeedbackManager form={assigning} onClose={() => setAssigning(null)} onChanged={refresh} />}
-    {assigning && assigning.formType !== 'attendee_feedback' && <AssignmentDialog form={assigning} onClose={() => setAssigning(null)} onAssigned={() => { setAssigning(null); void refresh(); }} />}
+    </div>}
+    {hasDetail && !viewing && (detail.error
+      ? <Modal title="Feedback response" onClose={closeResponse}>
+        <div role="alert">{detail.error} <button className={button} onClick={detail.reload}>Retry response</button></div>
+      </Modal>
+      : <div role="status" className="fixed inset-0 z-[100] flex items-center justify-center bg-black/30">
+        <div className="rounded-xl bg-background-50 p-5"><LoadingSkeleton label="Loading feedback response…" variant="rows" />
+          <button type="button" onClick={closeResponse} className={button}>Back</button></div>
+      </div>)}
+    {missingForm && <Modal title="Feedback form" onClose={closeForm}><p role="alert">This form or action is unavailable.</p></Modal>}
+    {assigning?.formType === 'attendee_feedback' && <AttendeeFeedbackManager form={assigning} onClose={closeForm} onChanged={refresh} />}
+    {assigning && assigning.formType !== 'attendee_feedback' && <AssignmentDialog form={assigning} onClose={closeForm} onAssigned={() => { closeForm(); refresh(); }} />}
     {recipientForm && (recipientForm.formType === 'post_mcm_review'
-      ? <Modal title={`Assigned learners — ${recipientForm.title}`} onClose={() => setRecipientForm(null)} hideClose wide>
+      ? <Modal title={`Assigned learners — ${recipientForm.title}`} onClose={closeForm} hideClose wide>
         <McmRecipients key={recipientForm.id} formId={recipientForm.id} />
         <div className="sticky bottom-4 z-10 ml-auto mt-5 flex w-fit flex-wrap justify-end gap-3">
-          <button type="button" onClick={() => setRecipientForm(null)} className={`${button} primary-action bg-primary-600 text-white shadow-sm hover:bg-primary-700 disabled:opacity-50`}>Back</button>
+          <button type="button" onClick={closeForm} className={`${button} primary-action bg-primary-600 text-white shadow-sm hover:bg-primary-700 disabled:opacity-50`}>Back</button>
         </div>
       </Modal>
-      : <RecipientsDialog form={recipientForm} onClose={() => setRecipientForm(null)} />)}
-    {versionForm && <VersionsDialog form={versionForm} onClose={() => setVersionForm(null)} onPreview={id => navigate(`/engagement/reports/feedback/forms/${id}/preview`)} />}
+      : <RecipientsDialog form={recipientForm} onClose={closeForm} />)}
+    {versionForm && <VersionsDialog form={versionForm} onClose={closeForm} onPreview={id => navigate(`/engagement/reports/feedback/forms/${id}/preview`, { state: { fromFeedback: true } })} />}
     {viewing && ('layout' in viewing
-      ? <PublicResponseDialog response={viewing} onClose={() => setViewing(null)} />
-      : <ResponseDialog response={viewing} onClose={() => setViewing(null)} />)}
+      ? <PublicResponseDialog response={viewing} onClose={closeResponse} />
+      : <ResponseDialog response={viewing} onClose={closeResponse} />)}
   </WorkspaceShell>;
 }
 
@@ -131,19 +181,23 @@ function Overview({ analytics, forms, onViewForms, analyticsLoading = false }: {
   return <div className="grid gap-5 xl:grid-cols-[1.4fr_1fr]"><div className="rounded-xl border border-foreground-200/60 bg-background-50 p-5"><div className="mb-4 flex items-center justify-between"><h2 className="font-heading text-sm font-semibold text-foreground-900">Recently updated forms</h2><button onClick={onViewForms} className="text-xs font-semibold text-primary-600">View all</button></div><div className="divide-y divide-background-200">{forms.slice(0, 5).map(form => <div key={form.id} className="flex items-center justify-between py-3"><div><p className="text-sm font-medium text-foreground-800">{form.title}</p><p className="text-[11px] text-foreground-400">Updated {formatDate(form.updatedAt)}</p></div><Status status={form.status} /></div>)}{!forms.length && <p className="py-8 text-center text-sm text-foreground-400">Create your first feedback form to get started.</p>}</div></div>{analytics ? <AnalyticsKpis data={analytics} compact /> : analyticsLoading && <p role="status" className="p-5 text-sm text-foreground-500">Loading overview analytics…</p>}</div>;
 }
 
-function FormsTable({ forms, search, status, onSearch, onStatus, onEdit, onPreview, onAssign, onViewRecipients, onViewVersions, onResponses, onAction }: { forms: FeedbackForm[]; search: string; status: string; onSearch: (v: string) => void; onStatus: (v: string) => void; onEdit: (f: FeedbackForm) => void; onPreview: (f: FeedbackForm) => void; onAssign: (f: FeedbackForm) => void; onViewRecipients: (f: FeedbackForm) => void; onViewVersions: (f: FeedbackForm) => void; onResponses: () => void; onAction: (f: FeedbackForm, a: 'publish' | 'draft' | 'close' | 'duplicate' | 'delete') => void }) {
+function FormsTable({ forms, search, status, onSearch, onStatus, onEdit, onPreview, onAssign, onViewRecipients, onViewVersions, onResponses, onAction }: { forms: FeedbackForm[]; search: string; status: string; onSearch: (v: string) => void; onStatus: (v: string) => void; onEdit: (f: FeedbackForm) => void; onPreview: (f: FeedbackForm) => void; onAssign: (f: FeedbackForm) => void; onViewRecipients: (f: FeedbackForm) => void; onViewVersions: (f: FeedbackForm) => void; onResponses: (form: FeedbackForm) => void; onAction: (f: FeedbackForm, a: 'publish' | 'draft' | 'close' | 'duplicate' | 'delete') => void }) {
+  const scroll = useFeedbackScroll<HTMLDivElement>('forms');
   return <div className={responseTableStyles.card}>
     <div className={`${responseTableStyles.toolbar} ${responseTableStyles.filters} ${responseTableStyles.formFilters}`}><input aria-label="Search forms" value={search} onChange={e => onSearch(e.target.value)} placeholder="Search forms…" className="min-w-56 flex-1 rounded-lg border border-foreground-200 px-3 py-2 text-xs" /><select aria-label="Filter forms by status" value={status} onChange={e => onStatus(e.target.value)} className="rounded-lg border border-foreground-200 px-3 py-2 text-xs"><option value="all">All statuses</option><option value="draft">Draft</option><option value="published">Published</option><option value="closed">Closed</option></select></div>
-    <div role="region" aria-label="Scroll feedback forms" tabIndex={0} className={responseTableStyles.scrollArea}><table aria-label="Feedback forms" className={`w-full text-left text-xs ${responseTableStyles.table} ${responseTableStyles.formsTable}`}><thead className="bg-background-100 text-foreground-500"><tr>{['Form Name', 'Status', 'Assigned', 'Responses', 'Created', 'Last Updated', 'Actions'].map(x => <th key={x} className="px-4 py-3 font-semibold">{x}</th>)}</tr></thead><tbody>{forms.map(form => {
+    <div ref={scroll} role="region" aria-label="Scroll feedback forms" tabIndex={0} className={responseTableStyles.scrollArea}><table aria-label="Feedback forms" className={`w-full text-left text-xs ${responseTableStyles.table} ${responseTableStyles.formsTable}`}><thead className="bg-background-100 text-foreground-500"><tr>{['Form Name', 'Status', 'Assigned', 'Responses', 'Created', 'Last Updated', 'Actions'].map(x => <th key={x} className="px-4 py-3 font-semibold">{x}</th>)}</tr></thead><tbody>{forms.map(form => {
       const versioned = ['post_lecture', 'post_mcm_review', 'post_progress_review', 'post_progress_review_employer', 'post_epa_review', 'mid_module', 'end_module'].includes(form.formType);
-      return <tr key={form.id}><td className="px-4 py-3 font-semibold text-foreground-900"><span>{form.title}</span>{versioned && <span className="ml-2 rounded-full bg-primary-50 px-2 py-0.5 text-[10px] text-primary-700">v{form.version}</span>}</td><td className="px-4 py-3"><span className={responseTableStyles.status} data-status={form.status}><Status status={form.status} /></span></td><td className="px-4 py-3"><button type="button" disabled={!form.assignedCount} onClick={() => onViewRecipients(form)} className="font-semibold text-primary-600 underline-offset-2 hover:underline disabled:text-foreground-400 disabled:no-underline">{form.assignedCount}</button></td><td className="px-4 py-3">{form.responseCount} / {form.assignedCount || '—'}</td><td className="px-4 py-3 text-foreground-500">{formatDate(form.createdAt)}</td><td className="px-4 py-3 text-foreground-500">{formatDate(form.updatedAt)}</td><td className="px-4 py-3"><div className={`flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-semibold ${responseTableStyles.formActions}`}><button onClick={() => onEdit(form)} className="text-primary-600">Edit</button><button onClick={() => onPreview(form)} className="text-primary-600">Preview</button>{versioned && <button onClick={() => onViewVersions(form)} className="text-primary-600">Versions</button>}<button onClick={() => void onAction(form, 'duplicate')} className="text-primary-600">Duplicate</button>{form.formType === 'attendee_feedback' && <button disabled={form.status !== 'published'} onClick={() => onAssign(form)} className="text-primary-600 disabled:text-foreground-300">Import attendees</button>}{form.formType === 'general' && <button disabled={form.status !== 'published'} onClick={() => onAssign(form)} className="text-primary-600 disabled:text-foreground-300">Assign</button>}{form.status === 'draft' && <button onClick={() => void onAction(form, 'publish')} className="text-emerald-600">Publish</button>}{form.status === 'published' && <><button onClick={() => void onAction(form, 'draft')} className="text-amber-600">Unpublish</button><button onClick={() => void onAction(form, 'close')} className="text-amber-700">Close</button></>}<button onClick={onResponses} className="text-primary-600">Responses</button><button onClick={() => void onAction(form, 'delete')} className="text-red-600">Delete</button></div></td></tr>;
+      return <tr key={form.id}><td className="px-4 py-3 font-semibold text-foreground-900"><span>{form.title}</span>{versioned && <span className="ml-2 rounded-full bg-primary-50 px-2 py-0.5 text-[10px] text-primary-700">v{form.version}</span>}</td><td className="px-4 py-3"><span className={responseTableStyles.status} data-status={form.status}><Status status={form.status} /></span></td><td className="px-4 py-3"><button type="button" disabled={!form.assignedCount} onClick={() => onViewRecipients(form)} className="font-semibold text-primary-600 underline-offset-2 hover:underline disabled:text-foreground-400 disabled:no-underline">{form.assignedCount}</button></td><td className="px-4 py-3">{form.responseCount} / {form.assignedCount || '—'}</td><td className="px-4 py-3 text-foreground-500">{formatDate(form.createdAt)}</td><td className="px-4 py-3 text-foreground-500">{formatDate(form.updatedAt)}</td><td className="px-4 py-3"><div className={`flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-semibold ${responseTableStyles.formActions}`}><button onClick={() => onEdit(form)} className="text-primary-600">Edit</button><button onClick={() => onPreview(form)} className="text-primary-600">Preview</button>{versioned && <button onClick={() => onViewVersions(form)} className="text-primary-600">Versions</button>}<button onClick={() => void onAction(form, 'duplicate')} className="text-primary-600">Duplicate</button>{form.formType === 'attendee_feedback' && <button disabled={form.status !== 'published'} onClick={() => onAssign(form)} className="text-primary-600 disabled:text-foreground-300">Import attendees</button>}{form.formType === 'general' && <button disabled={form.status !== 'published'} onClick={() => onAssign(form)} className="text-primary-600 disabled:text-foreground-300">Assign</button>}{form.status === 'draft' && <button onClick={() => void onAction(form, 'publish')} className="text-emerald-600">Publish</button>}{form.status === 'published' && <><button onClick={() => void onAction(form, 'draft')} className="text-amber-600">Unpublish</button><button onClick={() => void onAction(form, 'close')} className="text-amber-700">Close</button></>}<button onClick={() => onResponses(form)} className="text-primary-600">Responses</button><button onClick={() => void onAction(form, 'delete')} className="text-red-600">Delete</button></div></td></tr>;
     })}{!forms.length && <tr><td colSpan={7} className="p-10 text-center text-foreground-400">No feedback forms match these filters.</td></tr>}</tbody></table></div>
   </div>;
 }
 
 function ResponsesTable({ responses, forms, onOpen }: { responses: ResponseRow[]; forms: FeedbackForm[]; onOpen: (id: ResponseRow['id']) => void }) {
-  const [formId, setFormId] = useState('all'); const [status, setStatus] = useState('all'); const [tutor, setTutor] = useState('all'); const [learner, setLearner] = useState('');
-  const [coach, setCoach] = useState('all');
+  const { params, change, remember, privateFilters } = useFeedbackNavigation();
+  const scroll = useFeedbackScroll<HTMLDivElement>('responses');
+  const formId = String(positiveId(params.get('formId')) ?? 'all');
+  const status = params.get('status') || 'all';
+  const { tutor = 'all', learner = '', coach = 'all' } = privateFilters;
   const selectedTemplateKey = forms.find(form => form.id === Number(formId))?.templateKey;
   const formResponses = responses.filter(response => formId === 'all' || response.formId === Number(formId)
     || Boolean(selectedTemplateKey && response.templateKey === selectedTemplateKey));
@@ -162,14 +216,14 @@ function ResponsesTable({ responses, forms, onOpen }: { responses: ResponseRow[]
   return <div className={responseTableStyles.card}>
     <div className={responseTableStyles.toolbar}>
       <div className={responseTableStyles.filters}>
-      <select aria-label="Filter by form" value={formId} onChange={e => { setFormId(e.target.value); setTutor('all'); setCoach('all'); }} className="rounded-lg border px-3 py-2 text-xs"><option value="all">All forms</option>{forms.map(form => <option key={form.id} value={form.id}>{form.title}</option>)}</select>
-      <select aria-label="Filter by status" value={status} onChange={e => setStatus(e.target.value)} className="rounded-lg border px-3 py-2 text-xs"><option value="all">All statuses</option><option value="in_progress">In progress</option><option value="completed">Completed</option></select>
-      {hasLectures && <select aria-label="Filter by tutor" value={activeTutor} onChange={e => { setTutor(e.target.value); setCoach('all'); }} className="rounded-lg border px-3 py-2 text-xs"><option value="all">All tutors</option>{tutors.map(name => <option key={name} value={name}>{name}</option>)}</select>}
-      {reviewResponses.length > 0 && <select aria-label="Filter by coach" value={activeCoach} onChange={e => { setCoach(e.target.value); setTutor('all'); }} className="rounded-lg border px-3 py-2 text-xs"><option value="all">All coaches</option>{coaches.map(name => <option key={name} value={name}>{name}</option>)}</select>}
-      <input aria-label="Search respondent" value={learner} onChange={e => setLearner(e.target.value)} placeholder="Search respondent…" className="rounded-lg border px-3 py-2 text-xs" />
+      <select aria-label="Filter by form" value={formId} onChange={e => change({ formId: e.target.value === 'all' ? null : e.target.value }, { privateFilters: { coach: 'all', tutor: 'all' } })} className="rounded-lg border px-3 py-2 text-xs"><option value="all">All forms</option>{forms.map(form => <option key={form.id} value={form.id}>{form.title}</option>)}</select>
+      <select aria-label="Filter by status" value={status} onChange={e => change({ status: e.target.value })} className="rounded-lg border px-3 py-2 text-xs"><option value="all">All statuses</option><option value="in_progress">In progress</option><option value="completed">Completed</option></select>
+      {hasLectures && <select aria-label="Filter by tutor" value={activeTutor} onChange={e => remember({ tutor: e.target.value, coach: 'all' })} className="rounded-lg border px-3 py-2 text-xs"><option value="all">All tutors</option>{tutors.map(name => <option key={name} value={name}>{name}</option>)}</select>}
+      {reviewResponses.length > 0 && <select aria-label="Filter by coach" value={activeCoach} onChange={e => remember({ coach: e.target.value, tutor: 'all' })} className="rounded-lg border px-3 py-2 text-xs"><option value="all">All coaches</option>{coaches.map(name => <option key={name} value={name}>{name}</option>)}</select>}
+      <input aria-label="Search respondent" value={learner} onChange={e => remember({ learner: e.target.value })} placeholder="Search respondent…" className="rounded-lg border px-3 py-2 text-xs" />
       </div>
     </div>
-    <div role="region" aria-label="Scroll feedback responses" tabIndex={0} className={responseTableStyles.scrollArea}><table aria-label="Feedback responses" className={`w-full text-left text-xs ${responseTableStyles.table}`}>
+    <div ref={scroll} role="region" aria-label="Scroll feedback responses" tabIndex={0} className={responseTableStyles.scrollArea}><table aria-label="Feedback responses" className={`w-full text-left text-xs ${responseTableStyles.table}`}>
       <thead className="bg-background-100 text-foreground-500"><tr>{['Form', 'Related activity', 'Respondent', 'Programme', 'Status', 'Assigned', 'Started', 'Submitted'].map(label => <th key={label} className="px-4 py-3">{label}</th>)}</tr></thead>
       <tbody>{filtered.map(response => <tr key={response.id} onClick={() => onOpen(response.id)} className="cursor-pointer">
         <td className="px-4 py-3"><button type="button" className="text-left font-semibold text-foreground-900 hover:text-primary-700 focus-visible:outline-primary-500" onClick={event => { event.stopPropagation(); onOpen(response.id); }}>{response.formTitle}</button><p className="mt-1 text-[10px] text-foreground-500">{FEEDBACK_TYPE_LABELS[response.formType]}</p></td>
@@ -254,34 +308,32 @@ function VersionsDialog({ form, onClose, onPreview }: { form: FeedbackForm; onCl
 function RecipientsDialog({ form, onClose }: { form: FeedbackForm; onClose: () => void }) {
   const [recipients, setRecipients] = useState<FeedbackRecipient[]>([]);
   const [sources, setSources] = useState<FeedbackAssignmentSource[]>([]);
-  const [sourceKey, setSourceKey] = useState('');
+  const { params, change, privateFilters } = useFeedbackNavigation();
+  const [defaultSource, setDefaultSource] = useState('');
+  const selectedSource = params.get('source');
+  const sourceKey = selectedSource === 'all' ? '' : selectedSource ?? defaultSource;
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
+  const page = positiveId(params.get('recipientPage')) ?? 1;
+  const search = privateFilters.recipientSearch || '';
+  const setSource = (source: string) => change({ source: source || 'all', recipientPage: null }, { replace: true });
+  const setPage = (value: number) => change({ recipientPage: value, source: sourceKey || 'all' }, { replace: true });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const sourceFilterInitialised = useRef(false);
   const pageSize = 50;
   useEffect(() => {
     let active = true;
     setLoading(true); setError('');
     const timer = setTimeout(() => {
-      feedbackApi.recipients(form.id, search, page, pageSize, sourceKey || undefined).then(data => {
+      feedbackApi.recipients(form.id, search, page, pageSize, selectedSource === 'all' ? '' : selectedSource ?? undefined).then(data => {
         if (!active) return;
         setRecipients(data.recipients); setSources(data.sources); setTotal(data.total);
-        if (!sourceFilterInitialised.current) {
-          sourceFilterInitialised.current = true;
-          if (data.sources.length > 1 || data.sources[0]?.type !== 'manual') {
-            setSourceKey(data.sources[0]?.key || '');
-            setPage(1);
-          }
-        }
+        setDefaultSource(data.selectedSource || '');
       }).catch(reason => {
         if (active) setError(reason instanceof Error ? reason.message : 'Could not load assigned learners.');
       }).finally(() => { if (active) setLoading(false); });
     }, search ? 250 : 0);
     return () => { active = false; clearTimeout(timer); };
-  }, [form.id, page, search, sourceKey]);
+  }, [form.id, page, search, selectedSource]);
   const pages = Math.max(Math.ceil(total / pageSize), 1);
   const isEvent = form.formType === 'post_event' || form.formType === 'attendee_feedback' || form.formType === 'event_rsvp';
   const isEmployer = form.formType === 'post_progress_review_employer';
@@ -293,9 +345,9 @@ function RecipientsDialog({ form, onClose }: { form: FeedbackForm; onClose: () =
   return <Modal title={`${isEmployer ? 'Assigned employers' : isEvent ? 'Assigned attendees' : 'Assigned learners'} — ${form.title}`} onClose={onClose} hideClose wide>
     {isEmployer && <p className="mb-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">Each employer answers separately from the learner. Pending link means the employer profile or account needs to be linked before the request appears in their portal. The related learner is shown with each review.</p>}
     {sources.length > 0 && sources.some(source => source.type !== 'manual') && <div className="mb-3 rounded-xl border border-primary-100 bg-primary-50/40 p-3"><label htmlFor="feedback-source-filter" className="mb-1.5 block text-xs font-semibold text-foreground-700">{contextHeading}</label>{contextHeading === 'Lecture'
-      ? <GroupedLectureFilter sources={sources.filter(source => source.type === 'lecture')} value={sourceKey} onChange={value => { setSourceKey(value); setPage(1); }} />
-      : <select id="feedback-source-filter" aria-label={`Filter by ${contextHeading.toLowerCase()}`} value={sourceKey} onChange={event => { setSourceKey(event.target.value); setPage(1); }} className="w-full rounded-lg border border-foreground-200 bg-white px-3 py-2.5 text-xs text-foreground-800"><option value="">All {contextHeading.toLowerCase()}s ({sources.reduce((count, source) => count + source.assignedCount, 0)} assignments)</option>{sources.map(source => <option key={source.key} value={source.key}>{sourceOptionLabel(source)}</option>)}</select>}</div>}
-    <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-foreground-500">{total} assignment{total === 1 ? '' : 's'}{sourceKey ? ` for this ${contextHeading.toLowerCase()}` : ''}. Each recipient keeps the source that assigned this form.</p><input aria-label="Search assigned learners" value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} placeholder={`Search name, email, programme or ${contextHeading.toLowerCase()}…`} className="min-w-64 rounded-lg border px-3 py-2 text-xs" /></div>
+      ? <GroupedLectureFilter sources={sources.filter(source => source.type === 'lecture')} value={sourceKey} onChange={value => setSource(value)} />
+      : <select id="feedback-source-filter" aria-label={`Filter by ${contextHeading.toLowerCase()}`} value={sourceKey} onChange={event => setSource(event.target.value)} className="w-full rounded-lg border border-foreground-200 bg-white px-3 py-2.5 text-xs text-foreground-800"><option value="">All {contextHeading.toLowerCase()}s ({sources.reduce((count, source) => count + source.assignedCount, 0)} assignments)</option>{sources.map(source => <option key={source.key} value={source.key}>{sourceOptionLabel(source)}</option>)}</select>}</div>}
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-foreground-500">{total} assignment{total === 1 ? '' : 's'}{sourceKey ? ` for this ${contextHeading.toLowerCase()}` : ''}. Each recipient keeps the source that assigned this form.</p><input aria-label="Search assigned learners" value={search} onChange={event => change({ recipientPage: null, source: sourceKey || 'all' }, { replace: true, privateFilters: { recipientSearch: event.target.value } })} placeholder={`Search name, email, programme or ${contextHeading.toLowerCase()}…`} className="min-w-64 rounded-lg border px-3 py-2 text-xs" /></div>
     {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</div>}
     {loading ? <p className="py-10 text-center text-sm text-foreground-400"><LoadingSkeleton label="Loading assignments…" variant="rows" /></p> : (
       <div className="overflow-x-auto rounded-lg border">
@@ -328,7 +380,7 @@ function RecipientsDialog({ form, onClose }: { form: FeedbackForm; onClose: () =
         </table>
       </div>
     )}
-    {total > pageSize && <div className="mt-4 flex items-center justify-between"><button type="button" disabled={page === 1} onClick={() => setPage(value => value - 1)} className={`${button} border disabled:opacity-40`}>Previous</button><span className="text-xs text-foreground-500">Page {page} of {pages}</span><button type="button" disabled={page >= pages} onClick={() => setPage(value => value + 1)} className={`${button} border disabled:opacity-40`}>Next</button></div>}
+    {total > pageSize && <div className="mt-4 flex items-center justify-between"><button type="button" disabled={page === 1} onClick={() => setPage(page - 1)} className={`${button} border disabled:opacity-40`}>Previous</button><span className="text-xs text-foreground-500">Page {page} of {pages}</span><button type="button" disabled={page >= pages} onClick={() => setPage(page + 1)} className={`${button} border disabled:opacity-40`}>Next</button></div>}
     <div className="sticky bottom-4 z-10 ml-auto mt-5 flex w-fit flex-wrap justify-end gap-3">
       <button type="button" onClick={onClose} className={`${button} primary-action bg-primary-600 text-white shadow-sm hover:bg-primary-700 disabled:opacity-50`}>Back</button>
     </div>
@@ -445,7 +497,7 @@ function ResponseDialog({ response, onClose }: { response: FeedbackResponse; onC
   };
   const close = () => {
     if (emailSending) return;
-    if (!emailDirty || window.confirm('Discard your unsent email message?')) onClose();
+    onClose();
   };
   const download = async () => {
     setDownloading(true);
@@ -459,6 +511,7 @@ function ResponseDialog({ response, onClose }: { response: FeedbackResponse; onC
     }
   };
   return <Modal title="Feedback response" onClose={close} hideClose>
+    {(emailDirty || emailSending) && <FeedbackLeaveGuard busy={emailSending} message="Discard your unsent email message?" />}
     <div className="mb-4 grid grid-cols-3 gap-3 rounded-lg bg-background-100 p-3 text-xs">
       <div><span className="text-foreground-400">{feedbackRespondentLabel(response)}</span><p className="font-semibold">{response.learnerName}</p></div>
       <div><span className="text-foreground-400">Form</span><p className="font-semibold">{response.formTitle}</p></div>

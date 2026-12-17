@@ -63,7 +63,7 @@ export default function EvidencePage() {
     if (!kind || !id) return;
     const controller = new AbortController();
     setState(previous => ({ identity, records: previous?.identity === identity ? previous.records : [], loading: true, error: null }));
-    void fetchEvidence(kind, id, { signal: controller.signal })
+    void fetchEvidence(kind, id, { includeActivity: true, signal: controller.signal })
       .then(records => { if (!controller.signal.aborted) setState({ identity, records, loading: false, error: null }); })
       .catch(error => {
         if (!controller.signal.aborted) setState(previous => ({ identity, records: previous?.identity === identity ? previous.records : [], loading: false, error: error instanceof Error ? error.message : 'Could not load evidence.' }));
