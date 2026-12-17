@@ -29,6 +29,7 @@ from .response_emails import QUALITY_MAILBOX, quality_mail_config
 
 MAX_ATTEMPTS = 6
 PENDING_STATES = ('pending', 'retry')
+EMPLOYER_REVIEW_TAG = 'employer_pr'
 
 
 @dataclass(frozen=True)
@@ -181,9 +182,14 @@ def _already_completed(target):
     return FeedbackResponse.objects.filter(form_id=target.form.pk, status='completed', **target.response_scope).exists()
 
 
+def _general_notices():
+    # Employer retries need a fresh check of identity and invitation status.
+    return FeedbackAssignmentNotice.objects.exclude(kind='employer', reason__startswith=EMPLOYER_REVIEW_TAG)
+
+
 def _send_one(identifier, *, start, base, configuration):
     with transaction.atomic():
-        notice = FeedbackAssignmentNotice.objects.select_for_update(skip_locked=True).filter(
+        notice = _general_notices().select_for_update(skip_locked=True).filter(
             pk=identifier, state__in=PENDING_STATES, created_at__gte=start,
             next_attempt_at__lte=timezone.now(),
         ).first()
@@ -214,13 +220,13 @@ def _send_one(identifier, *, start, base, configuration):
     return _retry(notice, reason) if outcome == 'retry' else _state(notice, outcome, reason)
 
 
-def _deliver_mail(address, message, configuration):
+def _deliver_mail(address, message, configuration, *, save_to_sent=False):
     subject, text, html, attachments = message
     try:
         sent, detail = email_azure.send_mail(
             to=address, subject=subject, text_body=text, html_body=html,
             sender_name='KBC Quality Support', sender_mailbox=QUALITY_MAILBOX, reply_to=QUALITY_MAILBOX,
-            configuration=configuration, attachments=attachments, redact_logs=True,
+            configuration=configuration, attachments=attachments, redact_logs=True, save_to_sent=save_to_sent,
         )
     except Exception:
         return 'uncertain', 'transport_outcome_unknown'
@@ -243,10 +249,10 @@ def dispatch_notices(*, origin, limit):
     if not email_azure.is_configured(cfg):
         return {'mail_not_configured': 1}
     now = timezone.now()
-    stalled = FeedbackAssignmentNotice.objects.filter(
+    stalled = _general_notices().filter(
         state='sending', updated_at__lt=now - timedelta(minutes=15), created_at__gte=start,
     ).update(state='uncertain', reason='transport_outcome_unknown', updated_at=now)
-    ids = list(FeedbackAssignmentNotice.objects.filter(
+    ids = list(_general_notices().filter(
         state__in=PENDING_STATES, next_attempt_at__lte=now, created_at__gte=start,
     ).order_by('next_attempt_at', 'pk').values_list('pk', flat=True)[:limit])
     result = Counter({'uncertain': stalled})

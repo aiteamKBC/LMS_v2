@@ -99,7 +99,7 @@ def run(target, name):
         django.setup()
         from django.apps import apps
         from django.db import connections
-        from learner_api.models import Employer, EnrolmentUser, LearnerProfile
+        from learner_api.models import Employer, EnrolmentUser, LearnerProfile, PlacementProgramme, PlacementCohort, PlacementGroup, PlacementCoach
         from login.models import LoginAccount
         from .models import Event, FeedbackEventRecipient, FeedbackForm
         conn = connections['default']
@@ -108,7 +108,10 @@ def run(target, name):
             assert cursor.fetchone() == (name, '127.0.0.1', target['port'])
             cursor.execute("SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema')")
             assert cursor.fetchone()[0] == 0
-        models = list(apps.get_app_config('engagement_api').get_models()) + [LoginAccount, EnrolmentUser, LearnerProfile, Employer]
+        models = list(apps.get_app_config('engagement_api').get_models()) + [
+            LoginAccount, PlacementProgramme, PlacementCohort, PlacementGroup, PlacementCoach,
+            EnrolmentUser, LearnerProfile, Employer,
+        ]
         schemas = {model._meta.db_table.split('"."')[0].strip('"') for model in models if '"."' in model._meta.db_table}
         with conn.cursor() as cursor:
             for schema in schemas:
@@ -156,6 +159,7 @@ def run(target, name):
         print('PASS: migration applied twice; previous event recipient preserved; new columns verified.')
         suite = unittest.defaultTestLoader.loadTestsFromNames([
             'engagement_api.test_attendee_feedback', 'engagement_api.test_assignment_notices', 'engagement_api.test_qr_feedback',
+            'engagement_api.test_employer_review_emails',
         ])
         from concurrent.futures import ThreadPoolExecutor
         from threading import Event as ThreadEvent

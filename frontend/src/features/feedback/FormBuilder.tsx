@@ -1,7 +1,7 @@
 import { LoadingControl } from '@/components/feature/LoadingSkeleton';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as SelectPrimitive from '@radix-ui/react-select';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import { assignedFeedbackPath } from '@/lib/assignedFeedback';
 import { FeedbackQrCard } from './FeedbackQrCard';
@@ -58,6 +58,7 @@ const emptyForm = (): FeedbackFormInput => ({
 export function FormBuilder() {
   const { formId } = useParams();
   const navigate = useNavigate();
+  const { state } = useLocation();
   const [model, setModel] = useState<FeedbackFormInput>(emptyForm);
   const [curriculumOptions, setCurriculumOptions] = useState<FeedbackCurriculumOptions>(emptyCurriculumOptions);
   const [curriculumError, setCurriculumError] = useState('');
@@ -205,7 +206,7 @@ export function FormBuilder() {
         ? await feedbackApi.updateForm(Number(formId), locked ? { ...model, sections: undefined } : model)
         : await feedbackApi.createForm(model);
       await Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: result.form.version > 1 ? `Version ${result.form.version} saved` : 'Draft saved', timer: 1600, showConfirmButton: false });
-      navigate(`/engagement/reports/feedback/forms/${result.form.id}/edit`, { replace: true });
+      navigate(`/engagement/reports/feedback/forms/${result.form.id}/edit`, { replace: true, state });
     } catch (error) {
       await Swal.fire({ icon: 'error', title: 'Could not save form', text: error instanceof Error ? error.message : 'Unexpected error.' });
     } finally { setSaving(false); }
@@ -222,7 +223,7 @@ export function FormBuilder() {
   return <div className="mx-auto max-w-[1480px] space-y-6 p-4 sm:p-6">
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div>
-        <button type="button" onClick={() => navigate('/engagement/reports/feedback')} className="mb-3 inline-flex items-center gap-1.5 text-xs font-semibold text-primary-600 transition-colors hover:text-primary-800">
+        <button type="button" onClick={() => state?.fromFeedback ? navigate(-1) : navigate('/engagement/reports/feedback?tab=forms', { replace: true })} className="mb-3 inline-flex items-center gap-1.5 text-xs font-semibold text-primary-600 transition-colors hover:text-primary-800">
           <i className="ri-arrow-left-line text-sm" aria-hidden="true" /> Back to Feedback
         </button>
         <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground-900 sm:text-3xl">{formId ? 'Edit feedback form' : 'Create feedback form'}</h1>

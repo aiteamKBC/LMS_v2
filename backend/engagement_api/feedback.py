@@ -994,8 +994,14 @@ def responses_collection(request):
         Prefetch('event_recipient__event__feedback_campaigns', queryset=FeedbackEventCampaign.objects.only(
             'event_id', 'form_id', 'created_at'), to_attr='response_assignment_campaigns'),
     ).order_by('-updated_at')
-    if request.GET.get('formId'):
-        responses = responses.filter(form_id=request.GET['formId'])
+    template_key = None
+    form_id = request.GET.get('formId')
+    if form_id:
+        if not re.fullmatch(r'[1-9][0-9]{0,17}', form_id):
+            return json_error('Invalid feedback form.', status=400)
+        if request.GET.get('includeVersions') == '1':
+            template_key = FeedbackForm.objects.filter(pk=int(form_id)).values_list('template_key', flat=True).first()
+        responses = responses.filter(form__template_key=template_key) if template_key else responses.filter(form_id=form_id)
     if request.GET.get('status'):
         responses = responses.filter(status=request.GET['status'])
     if request.GET.get('learner'):
@@ -1023,7 +1029,7 @@ def responses_collection(request):
         from .qr_feedback import is_missing_qr_storage, response_summaries
         try:
             data['qrResponses'] = response_summaries(
-                form_id=request.GET.get('formId'), status=request.GET.get('status'), respondent=request.GET.get('learner'),
+                form_id=form_id, template_key=template_key, status=request.GET.get('status'), respondent=request.GET.get('learner'),
                 submitted_from=submitted_from, submitted_until=submitted_until,
             )
         except ProgrammingError as error:
@@ -1267,11 +1273,16 @@ def insights_dashboard(request):
     else:
         family_ids = list(FeedbackForm.objects.filter(form_type=kind).values_list('id', flat=True)) if kind else None
     if request.GET.get('classificationsOnly') == '1':
-        return JsonResponse({'analytics': question_analytics(
+        analytics = question_analytics(
             family_ids, group_id=group, module_id=module, classification=classification,
             classifications_only=True, **period,
             excluded_form_title_pattern=QUALITY_DASHBOARD_HIDDEN_FORM_TITLE_PATTERN,
-        )})
+        )
+        if request.GET.get('includeForms') == '1':
+            # The ticket workspace needs filter choices, but no charts or assignment coverage.
+            analytics['forms'] = dashboard_forms(excluded_form_title_pattern=QUALITY_DASHBOARD_HIDDEN_FORM_TITLE_PATTERN)
+            analytics['groups'] = dashboard_groups(family_ids, excluded_form_title_pattern=QUALITY_DASHBOARD_HIDDEN_FORM_TITLE_PATTERN)
+        return JsonResponse({'analytics': analytics})
     return JsonResponse({'analytics': {
         **question_analytics(family_ids, group_id=group, classification=classification, dashboard=True,
                              **({'module_id': module} if module else {}), **period,
@@ -1898,6 +1909,9 @@ def form_recipients(request, pk):
     lectures = _recipient_lecture_summaries(rows)
     sources = _recipient_source_summaries(rows)
     source_key = _clean(request.GET.get('source'))
+    default_first = request.GET.get('defaultSource') == 'first'
+    if default_first and not source_key and sources and (len(sources) > 1 or sources[0]['type'] != 'manual'):
+        source_key = sources[0]['key']
     if source_key:
         rows = [row for row in rows if row.get('sourceKey') == source_key]
     delivery_id = _clean(request.GET.get('deliveryId'))
@@ -1924,6 +1938,7 @@ def form_recipients(request, pk):
         'recipients': page_rows,
         'lectures': lectures,
         'sources': sources,
+        **({'selectedSource': source_key} if default_first else {}),
         'total': total, 'page': page, 'pageSize': page_size,
     })
 

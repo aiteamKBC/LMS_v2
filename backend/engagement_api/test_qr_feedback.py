@@ -98,6 +98,13 @@ class FeedbackQrTests(TestCase):
         self.assertEqual(common['qrResponses'][0]['templateKey'], str(self.form.template_key))
         self.assertNotIn('answers', common['qrResponses'][0])
         self.assertEqual(qr_feedback.response_summaries(status='in_progress'), [])
+        newer = FeedbackForm.objects.create(title='Next version', form_type=self.form.form_type,
+            template_key=self.form.template_key, version=self.form.version + 1, is_current=False, created_by='Synthetic')
+        scoped = json.loads(feedback.responses_collection(self.factory.get('/responses/', {
+            'formId': newer.pk, 'includeVersions': '1', 'includeQrResponses': '1',
+        })).content)
+        self.assertEqual([item['id'] for item in scoped['qrResponses']], [str(saved.pk)])
+        self.assertEqual([item['id'] for item in scoped['responses']], [private.pk])
 
     def test_replacement_changes_which_form_opens_and_invalidates_unsubmitted_tokens(self):
         self.publish()
