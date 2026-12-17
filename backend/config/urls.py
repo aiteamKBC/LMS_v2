@@ -20,10 +20,13 @@ from django.contrib import admin
 from django.urls import include, path
 
 from .batch import api_get_batch
+from curriculum_api import lecture_notifications
 from mcp_api import views as mcp_views
 from system_audit import performance as system_performance
 
 urlpatterns = [
+    path('curriculum_api/lecture-events/graph/', lecture_notifications.graph),
+    path('curriculum_api/lecture-events/bunny/', lecture_notifications.bunny),
     path('login_api/content-export/v2/', include('content_export.live_urls')),
     path('login_api/content-export/v1/', include('content_export.urls')),
     path('api/batch/', api_get_batch, name='api-get-batch'),

@@ -18,7 +18,7 @@ from django.utils import timezone
 from curriculum_api.recording_identities import policy, teaching_aliases
 from curriculum_api.session_media_policy import active_artifacts, prelecture_artifact
 from curriculum_api.tutor_video_evidence import saved_cues
-from curriculum_api.tutor_video_policy import ELECTION_REVISION, instant, lecturer_plan, name_key
+from curriculum_api.tutor_video_policy import ELECTION_REVISION, MIN_MARGIN, MIN_SCORE, instant, lecturer_plan, name_key
 from curriculum_api.tutor_video_staff import teaching_addresses
 from learner_api.models import StaffUser
 from login.identity import access_for_staff, parse_access_list
@@ -133,6 +133,10 @@ def decide(records, artifacts, directory, *, aliases=None):
     if not recordings:
         return Decision('pending', 'awaiting_recording')
     winners = {}
+    teaching_seconds = defaultdict(float)
+    weighted_scores = defaultdict(float)
+    total_seconds = 0
+    handover = False
     used_alias = False
     missing = False
     for part in recordings:
@@ -144,10 +148,9 @@ def decide(records, artifacts, directory, *, aliases=None):
         people = roster(records, start, directory)
         plan = lecturer_plan(people, cues, (end - start).total_seconds())
         speakers = {s['speaker_id'] for s in plan['segments'] if s['speaker_id']}
-        if len(speakers) > 1:
-            return Decision('review', 'multiple_teachers')
+        handover |= len(speakers) > 1
         if not plan['primary_id'] or not speakers:
-            return Decision('review', plan['reason'] or 'speaker_unverified')
+            return Decision('review', 'multiple_teachers' if handover else plan['reason'] or 'speaker_unverified')
         winner = next(p for p in people if p['id'] == plan['primary_id'])
         candidates = directory.get(winner['email'], {})
         if len(candidates) != 1:
@@ -163,10 +166,22 @@ def decide(records, artifacts, directory, *, aliases=None):
         if pk in winners and winners[pk] != label:
             return Decision('review', 'staff_name_mismatch')
         winners[pk] = label
-    if len(winners) > 1:
-        return Decision('review', 'multiple_teachers')
+        # Only count the globally elected teacher's actual segments. A weak
+        # handover or a long clip of silence cannot win by duration alone.
+        seconds = sum(s['end'] - s['start'] for s in plan['segments'] if s['speaker_id'] == winner['id'])
+        total_seconds += (end - start).total_seconds()
+        teaching_seconds[pk] += seconds
+        score = next(s['score'] for s in plan['scores'] if s['id'] == winner['id'])
+        weighted_scores[pk] += score * seconds
     if missing or not winners:
         return Decision('pending', 'awaiting_transcript')
+    if len(winners) > 1 or handover:
+        primary = max(weighted_scores, key=weighted_scores.get)
+        other_seconds = total_seconds - teaching_seconds[primary]
+        if (weighted_scores[primary] < MIN_SCORE * total_seconds or
+                weighted_scores[primary] - 100 * other_seconds < MIN_MARGIN * total_seconds):
+            return Decision('review', 'multiple_teachers')
+        return Decision('verified', 'dominant_sustained_teacher', winners[primary])
     reason = 'approved_speaker_alias' if used_alias else ELECTION_REVISION
     return Decision('verified', reason, next(iter(winners.values())))
 
@@ -211,7 +226,7 @@ def resolve(delivery_id, directory):
         ).first()
         if not delivery:
             return 'skipped'
-        cursor.execute(f'''SELECT created_at FROM {TABLE} WHERE delivery_id=%s AND state='pending'
+        cursor.execute(f'''SELECT created_at FROM {TABLE} WHERE delivery_id=%s AND state IN ('pending','review')
             AND next_check_at<=now() FOR UPDATE''', [delivery_id])
         row = cursor.fetchone()
         if not row:
@@ -231,6 +246,9 @@ def resolve(delivery_id, directory):
         if delivery.tutor_name and delivery.tutor_name != value.name:
             value = Decision('review', 'existing_label_changed')
             retry_at = None
+        if (value.state == 'review' and not delivery.tutor_name
+                and timezone.now() - row[0] < timedelta(hours=24)):
+            retry_at = timezone.now() + timedelta(hours=4)
         if value.state == 'verified':
             FeedbackDelivery.objects.filter(pk=delivery_id).update(tutor_name=value.name, updated_at=timezone.now())
         cursor.execute(f'''UPDATE {TABLE} SET state=%s,reason=%s,resolved_name=%s,next_check_at=%s,
@@ -244,7 +262,7 @@ def process_pending(limit=25):
     if connection.vendor != 'postgresql':
         return {}
     with connection.cursor() as cursor:
-        cursor.execute(f'''SELECT delivery_id FROM {TABLE} WHERE state='pending' AND next_check_at<=now()
+        cursor.execute(f'''SELECT delivery_id FROM {TABLE} WHERE state IN ('pending','review') AND next_check_at<=now()
             ORDER BY next_check_at,delivery_id LIMIT %s''', [limit])
         ids = [row[0] for row in cursor.fetchall()]
     if not ids:
@@ -258,7 +276,8 @@ def process_pending(limit=25):
             logger.warning('Could not match feedback lecturer for delivery %s (%s)', pk, type(exc).__name__)
             with connection.cursor() as cursor:
                 cursor.execute(f"""UPDATE {TABLE} SET state='review', reason='evidence_unavailable',
-                    next_check_at=NULL,revision=revision+1,updated_at=now()
-                    WHERE delivery_id=%s AND state='pending'""", [pk])
+                    next_check_at=CASE WHEN created_at>now()-interval '24 hours' THEN now()+interval '4 hours' END,
+                    revision=revision+1,updated_at=now()
+                    WHERE delivery_id=%s AND state IN ('pending','review') AND next_check_at<=now()""", [pk])
             result['failed'] += 1
     return dict(result)
