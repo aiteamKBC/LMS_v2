@@ -78,7 +78,7 @@ describe('Quality Feedbacks', () => {
     expect(screen.queryByRole('option', { name: /\(T\)/ })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Quality feedback date range')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Quality feedback group')).not.toBeInTheDocument();
-    expect(mocks.insightsDashboard).toHaveBeenCalledWith({ includeForms: true });
+    expect(mocks.insightsDashboard).toHaveBeenCalledWith({ includeForms: true, classificationsOnly: true });
   });
 
   it('filters report cards and responses by feedback type and form, then reads answers', async () => {
@@ -86,10 +86,10 @@ describe('Quality Feedbacks', () => {
     render(<MemoryRouter><FeedbacksPage /></MemoryRouter>);
     await screen.findByText('Session one');
     await user.selectOptions(screen.getByLabelText('Quality feedback type'), 'post_lecture');
-    await waitFor(() => expect(mocks.insightsDashboard).toHaveBeenLastCalledWith({ includeForms: true, formType: 'post_lecture' }));
+    await waitFor(() => expect(mocks.insightsDashboard).toHaveBeenLastCalledWith({ includeForms: true, classificationsOnly: true, formType: 'post_lecture' }));
     expect(screen.queryByRole('option', { name: 'End-of-Module Learner' })).not.toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText('Quality feedback form'), '48');
-    await waitFor(() => expect(mocks.insightsDashboard).toHaveBeenLastCalledWith({ includeForms: true, formType: 'post_lecture', formId: 48 }));
+    await waitFor(() => expect(mocks.insightsDashboard).toHaveBeenLastCalledWith({ includeForms: true, classificationsOnly: true, formType: 'post_lecture', formId: 48 }));
     await screen.findByText('Session one');
     expect(screen.queryByText('Session two')).not.toBeInTheDocument();
     expect(screen.getByText('1 of 1 responses shown', { exact: false })).toBeInTheDocument();
@@ -103,11 +103,11 @@ describe('Quality Feedbacks', () => {
     render(<MemoryRouter><FeedbacksPage /></MemoryRouter>);
     expect(await screen.findByRole('option', { name: 'custom pulse' })).toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText('Quality feedback type'), 'custom_pulse');
-    await waitFor(() => expect(mocks.insightsDashboard).toHaveBeenLastCalledWith({ includeForms: true, formType: 'custom_pulse' }));
+    await waitFor(() => expect(mocks.insightsDashboard).toHaveBeenLastCalledWith({ includeForms: true, classificationsOnly: true, formType: 'custom_pulse' }));
     expect(await screen.findByText('Pulse response')).toBeInTheDocument();
     expect(screen.queryByText('MCM response')).not.toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText('Quality feedback form'), '71');
-    await waitFor(() => expect(mocks.insightsDashboard).toHaveBeenLastCalledWith({ includeForms: true, formType: 'custom_pulse', formId: 71 }));
+    await waitFor(() => expect(mocks.insightsDashboard).toHaveBeenLastCalledWith({ includeForms: true, classificationsOnly: true, formType: 'custom_pulse', formId: 71 }));
   });
 
   it('filters the response list by clickable classification cards without changing the totals', async () => {
@@ -151,7 +151,7 @@ describe('Quality Feedbacks', () => {
     expect(await screen.findByText('Session one')).toBeInTheDocument();
     expect(screen.getByText('Showing negative responses.', { exact: false })).toBeInTheDocument();
     expect(screen.queryByText('Session two')).not.toBeInTheDocument();
-    expect(mocks.insightsDashboard).toHaveBeenCalledWith({ includeForms: true });
+    expect(mocks.insightsDashboard).toHaveBeenCalledWith({ includeForms: true, classificationsOnly: true });
     await userEvent.setup().click(screen.getByRole('button', { name: 'Show all responses' }));
     expect(await screen.findByText('Session two')).toBeInTheDocument();
   });

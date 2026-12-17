@@ -54,7 +54,7 @@ const data: CoachingCalendar = {
   coverage: { checkedCoachEmails: [coach], totalCoaches: 1, nextOffset: null },
 };
 function Location() { return <output aria-label="Current URL">{useLocation().search}</output>; }
-function mount(query = `coach=${coach}&learner=1`, workspace: 'curriculum' | 'coach' = 'curriculum') {
+function mount(query = `coach=${coach}&learner=1&status=ready`, workspace: 'curriculum' | 'coach' = 'curriculum') {
   return render(<MemoryRouter initialEntries={[`/?date=2026-12-02&zone=Europe%2FLondon&${query}`]}>
     <Page workspace={workspace} /><Location />
   </MemoryRouter>);

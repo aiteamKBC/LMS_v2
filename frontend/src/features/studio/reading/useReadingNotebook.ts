@@ -45,7 +45,7 @@ export function createReadingNote(text: string, passage: string): ReadingNote {
  * nothing is overwritten silently. `enabled` is false for any viewer who is
  * not the owning learner, so a preview never requests or writes notes.
  */
-export function useReadingNotebook(kind: LearnerKind, learnerId: string, componentId: string, enabled: boolean): ReadingNotebook {
+export function useReadingNotebook(kind: LearnerKind, learnerId: string, componentId: string, enabled: boolean, document?: string): ReadingNotebook {
   const [workspace, setWorkspace] = useState<ReadingWorkspace | null>(null);
   const [status, setStatus] = useState<NotebookStatus>(enabled ? 'loading' : 'private');
   const [message, setMessage] = useState('');
@@ -57,8 +57,8 @@ export function useReadingNotebook(kind: LearnerKind, learnerId: string, compone
   useEffect(() => {
     if (!enabled) { setStatus('private'); setWorkspace(null); return; }
     const controller = new AbortController();
-    setStatus('loading'); setMessage(''); setLatest(null);
-    fetchReadingWorkspace(kind, learnerId, componentId, controller.signal)
+    setStatus('loading'); setMessage(''); setLatest(null); setWorkspace(null);
+    fetchReadingWorkspace(kind, learnerId, componentId, controller.signal, document)
       .then(loaded => { setWorkspace(loaded); setStatus('ready'); })
       .catch(error => {
         if (controller.signal.aborted) return;
@@ -66,7 +66,7 @@ export function useReadingNotebook(kind: LearnerKind, learnerId: string, compone
         setMessage(error instanceof Error ? error.message : 'Your notes could not be loaded.');
       });
     return () => controller.abort();
-  }, [kind, learnerId, componentId, enabled, reload]);
+  }, [kind, learnerId, componentId, enabled, reload, document]);
 
   const save = useCallback(async (notes: ReadingNote[]) => {
     const current = workspaceRef.current;
@@ -75,7 +75,7 @@ export function useReadingNotebook(kind: LearnerKind, learnerId: string, compone
     try {
       const saved = await saveReadingWorkspace(kind, learnerId, componentId, {
         documentVersion: current.documentVersion, revision: current.revision, notes,
-      });
+      }, document);
       setWorkspace(saved); setLatest(null); setStatus('saved');
       return true;
     } catch (error) {
@@ -87,7 +87,7 @@ export function useReadingNotebook(kind: LearnerKind, learnerId: string, compone
       }
       return false;
     }
-  }, [kind, learnerId, componentId, enabled]);
+  }, [kind, learnerId, componentId, enabled, document]);
 
   const retry = useCallback(() => setReload(value => value + 1), []);
   const acceptLatest = useCallback(() => {

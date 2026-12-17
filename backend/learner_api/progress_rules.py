@@ -74,6 +74,19 @@ def progress_record_counts_as_achieved(record):
     return progress_counts_as_achieved(kind=record.get('kind'), passed=record.get('passed'))
 
 
+def progress_record_counts_as_completed(record):
+    """``progress_record_counts_as_achieved`` plus the learner-view eligibility gate.
+
+    Same predicate as frontend ``learnerJourney.ts::progressCountsAsAchieved``:
+    a row projected with ``completionEligible: False`` (a live session whose
+    attendance has not reached completion) is not a completed component, even
+    though its ``kind``/``passed`` pair alone would count.
+    """
+    if not isinstance(record, dict) or record.get('completionEligible') is False:
+        return False
+    return progress_record_counts_as_achieved(record)
+
+
 def progress_achievement_status(kind=None, passed=None):
     """Why a row does or does not count, for reporting payloads.
 

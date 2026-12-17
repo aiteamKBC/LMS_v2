@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from django.test import SimpleTestCase, override_settings
 from old_otjh.service import ServiceError
 from . import sources
-from .agent import INSTRUCTIONS, stream_answer, stream_answer_async
+from .agent import INSTRUCTIONS, Turn, stream_answer, stream_answer_async
 from .routing import educational_query
 from .tests import toolset, account
 from .tests_content import row, stream, chunk
@@ -16,6 +16,18 @@ from .tests_content import row, stream, chunk
 
 @override_settings(STUDIO_AI_CONTENT_PROVIDER_ENABLED=True)
 class EducationalRetrievalTests(SimpleTestCase):
+    def test_tool_retrieval_enables_grounding_reasoning_only_after_evidence(self):
+        tools = toolset()
+        turn = Turn(tools, [{'role': 'user', 'content': 'Compare PMO support and project reporting.'}])
+        self.assertNotIn('reasoning_effort', turn.request('gpt-5.4-mini', 0))
+        with patch.object(sources, 'read_rows', return_value=[row(text='A Project Management Office supports project reporting.')]):
+            turn.execute({0: {'id': 'call_evidence', 'type': 'function', 'function': {
+                'name': 'search_week_content', 'arguments': json.dumps({'query': 'What is PMO?', 'point_id': '', 'component_id': ''})}}})
+        self.assertIsNone(tools.prepared_evidence)
+        self.assertTrue(tools.retriever.citations)
+        self.assertEqual(turn.request('gpt-5.4-mini', 1)['reasoning_effort'], 'medium')
+        self.assertNotIn('reasoning_effort', turn.request('another-model', 1))
+
     def test_acronym_queries_find_expanded_text_without_a_term_specific_dictionary(self):
         for acronym, expanded in [('PMO', 'Project Management Office'), ('WBS', 'Work Breakdown Structure'),
                 ('KPI', 'Key Performance Indicator'), ('RACI', 'Responsible, Accountable, Consulted and Informed'),
@@ -111,6 +123,16 @@ class EducationalConversationTests(SimpleTestCase):
             self.assertEqual(events[-1]['sources'], [])
             self.assertEqual(tools.prepared_evidence['retrieval']['status'], 'searched')
             self.assertNotIn('General knowledge (not source evidence)', json.dumps(request))
+
+    def test_practical_and_named_case_questions_retrieve_before_one_model_request(self):
+        for prompt in ('How should management reports be tailored to their audience?',
+                'How can the team check whether a communication was understood?',
+                'What engagement problems does The Room Divided case illustrate?'):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(educational_query([{'role':'user','content':prompt}]),prompt)
+                events,_,_=self.answer(prompt,[row(text=prompt+' The teaching passage discusses stakeholder communication.')],
+                    'An authorized teaching passage is available [S1].')
+                self.assertEqual(events[-1]['sources'][0]['id'],'S1')
 
     def test_disabled_retrieval_never_claims_a_completed_search(self):
         client = MagicMock(); client.with_options.return_value = client

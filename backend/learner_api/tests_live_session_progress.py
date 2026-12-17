@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 from django.test import SimpleTestCase
 
 from .live_session_progress import (project_live_credits,
-    read_catalogue_live_credits, read_live_credits,
+    read_catalogue_live_credits, read_compact_live_credits, read_live_credits,
     project_completed_live_credits, read_completed_live_credits,
     supplement_component_progress, supplement_module_hours, LIVE_SESSION_CREDIT_MINUTES)
 from .module_progress import aggregate_module_progress
@@ -275,6 +275,59 @@ class LiveSessionProgressTests(SimpleTestCase):
         self.assertIn('teams_shared_source_module_id', sql)
         self.assertIn('r.module_catalogue_id=c.module_catalogue_id', sql)
         self.assertIn('HAVING count(*)=1', sql)
+
+    def test_catalogue_reader_gives_an_additional_week_meeting_its_own_series(self):
+        # The learner component resolver treats an additional week meeting as
+        # session 1 of its own one-off series, held on any date.
+        cursor = MagicMock()
+        cursor.fetchall.return_value = []
+        connection = MagicMock()
+        connection.cursor.return_value.__enter__.return_value = cursor
+        source = SimpleNamespace(id=7, _case_file_profile=SimpleNamespace(pk=70, enrolment_id=7),
+                                 _canonical_profile={'id': 70})
+        with patch('learner_api.live_session_progress.connections', {'enrolment': connection}):
+            read_catalogue_live_credits(source, [component()])
+        sql = ' '.join(cursor.execute.call_args.args[0].split())
+        self.assertIn("nullif(btrim(c.settings_json->>'extraTeamsMeetingUrl'),'') IS NOT NULL AS additional", sql)
+        self.assertIn("CASE WHEN extra.additional THEN NULL", sql)
+        self.assertIn("CASE WHEN extra.additional THEN '1'", sql)
+        self.assertIn("nullif(btrim(c.settings_json->>'extraTeamsLiveSessionId'),'')", sql)
+        self.assertIn('c.occurrence_ref=o.id', sql)
+        self.assertIn('c.series_ref=s.id AND c.session_ref=o.session_number::text', sql)
+
+    def test_compact_reader_uses_saved_register_and_keeps_completion_and_protection(self):
+        verified = [{'componentId': 'C1', 'moduleId': 'M1', 'title': 'Live', 'occurrenceId': 'O1',
+                     'hours': 2, 'verifiedSeconds': 7200, 'submittedAt': NOW.isoformat()}]
+        source = SimpleNamespace(pk=7)
+        with patch('learner_api.live_session_progress.read_catalogue_live_credits',
+                   return_value=verified) as catalogue, \
+             patch('learner_api.attendance_lectures.lecture_register') as register:
+            credits = read_compact_live_credits(source, [component(), component(componentId='V1', type='video')])
+        register.assert_not_called()
+        catalogue.assert_called_once_with(source, [component()])
+        self.assertEqual(credits, [{**verified[0], 'hours': LIVE_SESSION_CREDIT_MINUTES / 60}])
+        # Every live card already has verified credit: no completion read needed.
+        self.saved.assert_not_called()
+        with patch('learner_api.live_session_progress.read_catalogue_live_credits', return_value=[]):
+            read_compact_live_credits(source, [component()])
+        # An uncredited live card still falls back to the learner's saved completion.
+        self.saved.assert_called_once_with(source, [component()])
+
+    def test_compact_reader_keeps_the_full_register_for_recorded_delivery(self):
+        source = SimpleNamespace(pk=7)
+        with patch('learner_api.recorded_attendance.saved_delivery_mode', return_value='lazy'), \
+             patch('learner_api.live_session_progress.read_live_credits', return_value=['full']) as full, \
+             patch('learner_api.live_session_progress.read_catalogue_live_credits') as catalogue:
+            self.assertEqual(read_compact_live_credits(source, [component()]), ['full'])
+        full.assert_called_once_with(source, components=[component()])
+        catalogue.assert_not_called()
+
+    def test_compact_reader_skips_attendance_without_live_components(self):
+        with patch('learner_api.live_session_progress.read_catalogue_live_credits') as catalogue, \
+             patch('learner_api.recorded_attendance.saved_delivery_mode') as mode:
+            self.assertEqual(read_compact_live_credits(SimpleNamespace(pk=7), [component(type='video')]), [])
+        catalogue.assert_not_called()
+        mode.assert_not_called()
 
     def test_catalogue_reader_keeps_manual_override_and_rejects_ambiguous_profile(self):
         manual = {'componentId': 'C1', 'moduleId': 'M1', 'hours': 2.5, 'title': 'Live',

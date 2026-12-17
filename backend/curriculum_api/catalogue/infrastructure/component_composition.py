@@ -64,13 +64,14 @@ def validate_ksb_mapping_payload(mapping, path='ksbMappings', source_cache=None)
     )
 
 
-def component_builder_rows(module_catalogue_ids=None, omit_content=False, programme_view=False, types=()):
+def component_builder_rows(module_catalogue_ids=None, omit_content=False, programme_view=False, types=(), component_ids=()):
     from curriculum_api.catalogue.application.component_catalogue import component_builder_rows as read
     return read(
         module_catalogue_ids,
         omit_content,
         programme_view,
         types,
+        component_ids,
         COMPONENT_CONTENT_SETTING_KEYS=COMPONENT_CONTENT_SETTING_KEYS,
         COMPONENT_DB_OMITTED_KEYS_COLUMN=COMPONENT_DB_OMITTED_KEYS_COLUMN,
         COMPONENT_DERIVED_SETTING_KEYS=COMPONENT_DERIVED_SETTING_KEYS,
@@ -83,13 +84,14 @@ def component_builder_rows(module_catalogue_ids=None, omit_content=False, progra
     )
 
 
-def _component_builder_rows(catalogue_ids, component_rows=None, mapping_exclude_columns=None, component_types=()):
+def _component_builder_rows(catalogue_ids, component_rows=None, mapping_exclude_columns=None, component_types=(), component_ids=()):
     from curriculum_api.catalogue.application.component_catalogue import _component_builder_rows as read
     return read(
         catalogue_ids,
         component_rows,
         mapping_exclude_columns,
         component_types,
+        component_ids,
         AUTHORING_KSB_MAPPINGS_TABLE=AUTHORING_KSB_MAPPINGS_TABLE,
         AUTHORING_MODULES_TABLE=AUTHORING_MODULES_TABLE,
         AUTHORING_WEEKS_TABLE=AUTHORING_WEEKS_TABLE,
@@ -104,21 +106,25 @@ def _component_builder_rows(catalogue_ids, component_rows=None, mapping_exclude_
     )
 
 
-def live_component_rows_paged(module_ids=None, order_sql='display_order, id'):
+def live_component_rows_paged(module_ids=None, order_sql='display_order, id', *, types=(), component_ids=()):
     from curriculum_api.catalogue.infrastructure.component_reads import live_component_rows_paged as read
     return read(
         module_ids,
         order_sql,
         _live_component_rows_paged=_live_component_rows_paged,
+        types=types,
+        component_ids=component_ids,
     )
 
 
 @scoped_curriculum_read
-def _live_component_rows_paged(module_ids, order_sql):
+def _live_component_rows_paged(module_ids, order_sql, types=(), component_ids=()):
     from curriculum_api.catalogue.infrastructure.component_reads import _live_component_rows_paged as read
     return read(
         module_ids,
         order_sql,
+        types,
+        component_ids,
         AUTHORING_COMPONENTS_TABLE=AUTHORING_COMPONENTS_TABLE,
         COMPONENT_FULL_READ_PAGE_ROWS=COMPONENT_FULL_READ_PAGE_ROWS,
         archive_live_sql=lambda *args, **kwargs: archive_state.live_sql(*args, **kwargs),

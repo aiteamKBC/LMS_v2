@@ -1470,7 +1470,8 @@ class CoachCaseloadLegacyRelationTests(SimpleTestCase):
                 with patch("coach_api.views.learner_activity_events_relation_exists", return_value=events_exist):
                     with patch("coach_api.views.fetch_source_schedule_rows", return_value=({}, {})):
                         fetch_caseload_learner_profiles("coach@example.com")
-        return captured.get('names', [])
+        # A Prefetch object (e.g. one deferring a column) still names its lookup.
+        return [getattr(name, "prefetch_through", name) for name in captured.get('names', [])]
 
     def test_dropped_legacy_ksb_relation_is_not_prefetched(self):
         names = self._prefetches(ksbs_exists=False, events_exist=False)

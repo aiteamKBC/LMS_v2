@@ -46,7 +46,7 @@ export function useCompleteComponent<T extends ComponentRow>(component: T | unde
     }
     const controller = new AbortController();
     setState({ key, status: 'loading' });
-    fetchCurriculumComponents(controller.signal, { moduleCatalogueIds: [moduleId] })
+    fetchCurriculumComponents(controller.signal, { moduleCatalogueIds: [moduleId], componentIds: [componentId] })
       .then(rows => {
         if (controller.signal.aborted) return;
         const full = rows.find(row => clean(row.id) === componentId);

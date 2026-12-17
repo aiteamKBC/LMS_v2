@@ -508,11 +508,12 @@ export default function AdminDashboard() {
         {/* ============================================================ */}
         {/* Stat cards                                                    */}
         {/* ============================================================ */}
-        <section aria-label="Account access" className="super-admin-stat-grid grid grid-cols-1 gap-3 sm:grid-cols-2 min-[1600px]:grid-cols-4">
+        <section aria-label="Account access" className="super-admin-stat-grid grid grid-cols-1 gap-3 sm:grid-cols-2 sm:[&>a:first-child]:col-span-2 min-[1600px]:grid-cols-5 min-[1600px]:[&>a:first-child]:col-span-1">
           <MiniStat loading={loading} label="Sign-in accounts" value={acc?.total} sub={`${acc?.active ?? 0} able to sign in`} icon="ri-user-star-line" color="primary" href="/admin/users" />
           <MiniStat loading={loading} label="Active last 30 days" value={acc?.activeLast30d} sub={`${acc?.liveSessions ?? 0} live sessions`} icon="ri-activity-line" color="primary" href="/admin/access-logs" />
           <MiniStat loading={loading} label="Awaiting first sign-in" value={acc?.neverSignedIn} sub={`${overview?.invitations.pending ?? 0} invitations pending`} icon="ri-mail-line" color="amber" href="/admin/users?status=invited" />
-          <MiniStat loading={loading} label="Suspended or locked" value={(acc?.suspended ?? 0) + (acc?.locked ?? 0)} sub={`${acc?.suspended ?? 0} suspended · ${acc?.locked ?? 0} locked`} icon="ri-lock-line" color="danger" href="/admin/users?status=suspended" />
+          <MiniStat loading={loading} label="Locked accounts" value={acc?.locked} sub="Review and unlock" icon="ri-lock-line" color="amber" href="/admin/users?status=locked" />
+          <MiniStat loading={loading} label="Suspended accounts" value={acc?.suspended} sub="Review and restore" icon="ri-forbid-line" color="danger" href="/admin/users?status=suspended" />
         </section>
         <section aria-label="People and curriculum" className="super-admin-stat-grid grid grid-cols-1 gap-3 sm:grid-cols-2 min-[1600px]:grid-cols-4">
           <MiniStat loading={loading} label="Learner records" value={people?.available ? people.learners : undefined} sub={people?.available ? `${people.apprenticeship} apprenticeship · ${people.commercial} commercial` : 'Schema unavailable'} icon="ri-graduation-cap-line" color="primary" href="/users" />

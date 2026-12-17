@@ -77,6 +77,14 @@ class LearnerKsbAchievementTests(SimpleTestCase):
         self.assertEqual(summary['view'], 'summary')
         json.dumps(summary, allow_nan=False)
 
+    def test_summary_drops_the_per_ksb_lists_the_dialog_never_reads(self):
+        row = {'learnerId': 7, 'learnerName': 'Synthetic', 'progressPercentage': 40, 'ksbs': [{'code': 'K1'}]}
+        payload = {**PAYLOAD, 'learnerKsbConsumption': [row]}
+        summary = learner_impact_summary(payload)
+        self.assertEqual(summary['learnerKsbConsumption'],
+                         [{'learnerId': 7, 'learnerName': 'Synthetic', 'progressPercentage': 40}])
+        self.assertEqual(row['ksbs'], [{'code': 'K1'}])
+
     def test_an_unreadable_declared_weight_is_null_not_nan(self):
         payload = {'consumptionSources': {'progress': [progress(7, 'K1')]},
                    'learnerActivities': [{'learnerId': 7, 'declaredReflectionKsbs': [{'code': 'K1', 'weight': 'x'}]}]}

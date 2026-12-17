@@ -117,5 +117,12 @@ class MyLearningKsbTests(SimpleTestCase):
         self.assertEqual(result['EMPTY'], set())
         self.assertEqual(result['ENCODED'], {'K2'})
         sql = query.call_args.args[0]
-        self.assertIn(ksbs.component_ksb_codes_sql('c', eligibility_sql=ksbs.learner_definition_condition('standard_ksb','%s')), sql)
+        # The batch is grouped once instead of a per-component subquery, with the
+        # same eligibility rule, active-only mappings, code order and empty rows.
+        self.assertIn(ksbs.learner_definition_condition('standard_ksb', '%s'), sql)
+        self.assertIn(ksbs.standard_ksb_join_sql('mapping', 'standard_ksb'), sql)
+        self.assertIn("mapping.status='active'", sql)
+        self.assertIn('ORDER BY standard_ksb.ksb_code,mapping.id', sql)
+        self.assertIn("coalesce(mapped.codes,'[]'::jsonb) AS normalized_mappings", sql)
+        self.assertIn('FROM visible LEFT JOIN mapped', sql)
         self.assertNotIn('c.ksb_mappings', sql)

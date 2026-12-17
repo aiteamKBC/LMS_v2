@@ -415,6 +415,7 @@ INSTALLED_APPS = [
     'enrolment_api',
     'progress_reviews_api',
     'knowledge_base',
+    'studio_knowledge_index.apps.StudioKnowledgeIndexConfig',
     'mobile_comms',
     'studio_community',
     'integrations',
@@ -693,6 +694,9 @@ DATABASE_URL = NEW_ENDPOINT_URL if USE_NEW_ENDPOINT else (
 COACH_TEST_MODE = USE_SQLITE_FOR_TESTS
 if USE_SQLITE_FOR_TESTS:
     MIGRATION_MODULES = {
+        # Migration-only derived index needs the external canonical baseline.
+        # Its real graph/DDL is tested by test_studio_knowledge_postgres.py.
+        'studio_knowledge_index': None,
         'coach_api': None,
         # Same reason curriculum_api is skipped on the Neon test build below:
         # several of its migrations run raw DDL against externally owned
@@ -716,6 +720,8 @@ elif "test" in sys.argv and not USE_SECURITY_TEST_BRANCH:
     # ``"test" in sys.argv`` so it can never take effect outside ``manage.py test``.
     MIGRATION_MODULES = {
         'curriculum_api': None,
+        # This app depends on curriculum's real graph and existing tables.
+        'studio_knowledge_index': None,
     }
     if USE_DISPOSABLE_POSTGRES_TEST:
         # curriculum_api is intentionally unmigrated above because its current

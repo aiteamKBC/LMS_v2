@@ -251,9 +251,22 @@ def read_catalogue_live_credits(source, components):
     component_ids = sorted({str(component['componentId']) for component in live})
     module_ids = sorted({str(component['moduleId']) for component in live})
     with connections['enrolment'].cursor() as cur:
+        # An additional week meeting owns its own one-off series (session 1),
+        # as the resolved learner components describe it; the inherited module
+        # occurrence/number must not decide that card's attendance.
         cur.execute(f'''WITH RECURSIVE requested_components AS (
-            SELECT c.id,c.module_catalogue_id,c.title,c.settings_json
+            SELECT c.id,c.module_catalogue_id,c.title,c.settings_json,
+                   CASE WHEN extra.additional THEN NULL
+                        ELSE nullif(btrim(c.settings_json->>'teamsOccurrenceId'),'') END AS occurrence_ref,
+                   CASE WHEN extra.additional THEN coalesce(
+                            nullif(btrim(c.settings_json->>'extraTeamsLiveSessionId'),''),
+                            nullif(btrim(c.settings_json->>'teamsLiveSessionId'),''))
+                        ELSE nullif(btrim(c.settings_json->>'teamsLiveSessionId'),'') END AS series_ref,
+                   CASE WHEN extra.additional THEN '1'
+                        ELSE nullif(btrim(c.settings_json->>'teamsSessionNumber'),'') END AS session_ref
             FROM curriculum.components c
+            CROSS JOIN LATERAL (SELECT nullif(btrim(c.settings_json->>'extraTeamsMeetingUrl'),'')
+                                       IS NOT NULL AS additional) extra
             JOIN curriculum.weeks w ON w.id=c.week_id
              AND w.module_catalogue_id=c.module_catalogue_id
             WHERE c.id=ANY(%s) AND c.module_catalogue_id=ANY(%s)
@@ -283,21 +296,17 @@ def read_catalogue_live_credits(source, components):
              AND r.module_catalogue_id=c.module_catalogue_id
              AND r.learner_profile_id=%s
             WHERE (
-                nullif(btrim(c.settings_json->>'teamsOccurrenceId'),'')=o.id
+                c.occurrence_ref=o.id
                 OR (
-                    nullif(btrim(c.settings_json->>'teamsOccurrenceId'),'') IS NULL
-                    AND nullif(btrim(c.settings_json->>'teamsLiveSessionId'),'')=s.id
-                    AND c.settings_json->>'teamsSessionNumber'=o.session_number::text
+                    c.occurrence_ref IS NULL
+                    AND c.series_ref=s.id
+                    AND c.session_ref=o.session_number::text
                 ) OR (
-                    nullif(btrim(c.settings_json->>'teamsOccurrenceId'),'') IS NULL
-                    AND NOT (
-                        nullif(btrim(c.settings_json->>'teamsLiveSessionId'),'') IS NOT NULL
-                        AND nullif(btrim(c.settings_json->>'teamsSessionNumber'),'') IS NOT NULL
-                    )
+                    c.occurrence_ref IS NULL
+                    AND NOT (c.series_ref IS NOT NULL AND c.session_ref IS NOT NULL)
                     AND nullif(btrim(c.settings_json->>'sessionDate'),'')=
                         timezone('Europe/London',o.scheduled_start)::date::text
-                    AND (nullif(btrim(c.settings_json->>'teamsLiveSessionId'),'') IS NULL
-                         OR c.settings_json->>'teamsLiveSessionId'=s.id)
+                    AND (c.series_ref IS NULL OR c.series_ref=s.id)
                 )
             )
               AND r.attendance_status='present' AND r.attended_seconds>180
@@ -333,6 +342,26 @@ def read_catalogue_live_credits(source, components):
     states, manual = read_manual_live_credits(source, live)
     return [credit for credit in verified
             if (credit['componentId'], credit['moduleId']) not in states] + manual
+
+
+def read_compact_live_credits(source, components):
+    """Rollup credits from the saved register instead of rebuilding it.
+
+    Used by caseload rollups that read many learners. A learner on recorded
+    (lazy) delivery keeps the full register path, and completed-session and
+    closed-month protection are applied exactly as ``read_live_credits`` does.
+    """
+    components = list(components or [])
+    scope = {c['moduleId'] for c in components if c.get('moduleId')
+             and str(c.get('type') or '').replace('-', '_') in {'live_session', 'recording_placeholder'}}
+    if scope:
+        from .recorded_attendance import saved_delivery_mode
+        if saved_delivery_mode(getattr(source, 'pk', None) or source.id) == 'lazy':
+            return read_live_credits(source, components=components)
+    live = [c for c in components if _live(c) and c.get('componentId') and c.get('moduleId')]
+    if not live:
+        return []
+    return _with_completed_live_credits(source, live, read_catalogue_live_credits(source, live))
 
 
 def read_manual_live_credits(source, components, *, context=None):

@@ -92,12 +92,21 @@ MOVED = {
 
 
 class _AliasLoader(importlib.abc.Loader):
+    # The import system publishes whatever create_module returns in sys.modules
+    # before exec_module runs, and a thread importing the old name at that
+    # moment receives that very object. Returning the real module (instead of
+    # an empty placeholder swapped out later) gives every thread the same,
+    # fully imported module.
     def create_module(self, spec):
-        return None
+        module = importlib.import_module(MOVED[spec.name.rpartition(".")[2]])
+        spec.loader_state = module.__spec__
+        return module
 
     def exec_module(self, module):
-        old = module.__name__
-        sys.modules[old] = importlib.import_module(MOVED[old.rpartition(".")[2]])
+        # The import system stamps the alias spec onto the module it was
+        # given; hand the real module its own spec back (relative imports,
+        # reload and tooling read it).
+        module.__spec__ = module.__spec__.loader_state
 
 
 class _MovedFinder(importlib.abc.MetaPathFinder):

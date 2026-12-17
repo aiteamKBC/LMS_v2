@@ -13,6 +13,8 @@ def live_component_rows_paged(
     *,
     _live_component_rows_paged,
     clean_str=_default_clean_str,
+    types=(),
+    component_ids=(),
 ):
     """Every column of the live component rows of ``module_ids`` (all when None), in pages.
 
@@ -37,14 +39,25 @@ def live_component_rows_paged(
     structure reader and the component-builder reader of one detail build share
     one fetch whatever order each holds its ids in; the row order comes from
     ``order_sql`` alone.
+
+    ``types`` (normalised, see normalised_component_types) and
+    ``component_ids`` narrow the read in SQL to a subset of those rows, in the
+    same order. Callers still filter: these only stop the database shipping
+    rows they would drop. Left empty, the call -- and its memo key -- is
+    exactly the unfiltered one, so the structure and builder readers of a
+    detail build still share one fetch.
     """
     ids = None if module_ids is None else tuple(sorted({clean_str(value) for value in module_ids if clean_str(value)}))
     if ids is not None and not ids:
         return []
-    return _live_component_rows_paged(ids, order_sql)
+    types = normalised_component_types(types)
+    wanted = tuple(sorted({clean_str(value) for value in (component_ids or ()) if clean_str(value)}))
+    if not types and not wanted:
+        return _live_component_rows_paged(ids, order_sql)
+    return _live_component_rows_paged(ids, order_sql, types, wanted)
 
 
-def _live_component_rows_paged(module_ids, order_sql, *,
+def _live_component_rows_paged(module_ids, order_sql, types=(), component_ids=(), *,
     AUTHORING_COMPONENTS_TABLE,
     COMPONENT_FULL_READ_PAGE_ROWS,
     archive_live_sql,
@@ -56,8 +69,20 @@ def _live_component_rows_paged(module_ids, order_sql, *,
     if module_ids is not None:
         clauses.append(f'module_catalogue_id in ({", ".join(["%s"] * len(module_ids))})')
         params = list(module_ids)
+    if component_ids:
+        clauses.append(f'id in ({", ".join(["%s"] * len(component_ids))})')
+        params.extend(component_ids)
     if database_vendor() == 'postgresql':
         clauses.append(archive_live_sql())
+        if types:
+            # The caller's Python type filter, in SQL: strip, lower-case, one
+            # spelling. A full read of the largest programme filtered only in
+            # Python shipped every settings document (~90 s) to keep a quarter.
+            clauses.append(
+                "replace(lower(btrim(coalesce(type::text, ''), E' \\t\\n\\r\\x0b\\x0c')), '-', '_')"
+                f' in ({", ".join(["%s"] * len(types))})'
+            )
+            params.extend(types)
     where = ' and '.join(f'({clause})' for clause in clauses)
     rows = []
     seen_ids = set()

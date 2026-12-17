@@ -190,6 +190,32 @@ class SyncHealthTests(SimpleTestCase):
         self.assertEqual(connection.status, 'attention')
         save.assert_not_called()
 
+    def test_provider_is_paged_before_the_transaction_opens(self):
+        events = []
+        run = SimpleNamespace(connection_id='connection', resources=['employees', 'leave_requests'], dry_run=False, save=Mock())
+        connection = SimpleNamespace(external_account_id='42', save=Mock())
+        client = Mock()
+        client.account.return_value = {'id': 42}
+        client.list_resource.side_effect = lambda resource: events.append(f'fetch:{resource}') or [{'id': resource}]
+
+        class Atomic:
+            def __enter__(self):
+                events.append('atomic')
+
+            def __exit__(self, *exc):
+                return False
+
+        with patch('integrations.services.IntegrationSyncRun') as runs, \
+                patch('integrations.services.IntegrationConnection') as connections, \
+                patch('integrations.services.transaction.atomic', return_value=Atomic()), \
+                patch('integrations.services._save_employees', return_value=1), \
+                patch('integrations.services._save_leaves', return_value=1):
+            runs.objects.get.return_value = run
+            connections.objects.get.return_value = connection
+            process_sync_run('run', client=client)
+        self.assertEqual(events, ['fetch:employees', 'fetch:leave_requests', 'atomic'])
+        self.assertEqual(run.counts, {'employees': 1, 'leave_requests': 1})
+
     def test_dry_run_does_not_write_projections_or_claim_a_live_sync(self):
         run, connection, save = self.execute(dry_run=True)
         self.assertEqual(run.counts, {'employees': 1})

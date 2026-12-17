@@ -4,6 +4,8 @@ import re
 from curriculum_api.web_week_points import read_configurations
 from .activity_requirements import has_required_hours
 from .dashboard_weekly import read_dashboard_weekly
+from .risk_studio import RISK_MODULES
+from .weekly_presentation import STAKEHOLDER_MODULES
 
 
 def parse_week_ref(ref):
@@ -21,8 +23,17 @@ def point_progress(selected, configuration):
     optional activities and duplicated memberships cannot change the denominator.
     """
     containers = {'live & overview', "week's case study", 'weekly case study', 'other assigned activities'}
+    editorial = configuration.get('moduleId') in STAKEHOLDER_MODULES | RISK_MODULES
+
+    def lesson_point(point):
+        title = point['title'].strip().lower().replace('\u2019', "'")
+        # Match Studio's weeklyContainer partition for every supported week.
+        # These are display containers, not additional certificate prerequisites.
+        return title not in containers and not (editorial and (
+            title == 'live & week overview' or title.startswith("week's case study:")))
+
     members = {str(cid) for point in configuration.get('points', [])
-               if point['title'].strip().lower().replace('\u2019', "'") not in containers
+               if lesson_point(point)
                for cid in point['componentIds']}
     required = {str(row['id']): row for row in selected['activities']
                 if str(row['id']) in members and has_required_hours(row.get('expectedHours'))}

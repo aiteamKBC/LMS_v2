@@ -911,6 +911,14 @@ def flatten_plan_weeks(plan):
     return weeks
 
 
+def pacing_start_date(profile):
+    """The date pacing counts elapsed weeks from: the learner's own
+    learner_start_date when one is saved, else the profile start_date
+    (usually the cohort start). Learner detail and the coach screens both
+    read it here so their current week and targets stay the same."""
+    return getattr(profile, "learner_start_date", None) or getattr(profile, "start_date", None)
+
+
 def week_by_elapsed_time(weeks, start_date, today=None):
     """Index into an ordered (module, week) list by whole calendar weeks
     elapsed since start_date -- the same no-real-schedule approximation
@@ -936,7 +944,7 @@ def current_week_label(profile, today=None):
     real `start_date` DateField -- LearnerProfile.start_date qualifies;
     EnrolmentUser.start_date is legacy free text and does not."""
     weeks = flatten_plan_weeks(get_training_plan(profile))
-    result = week_by_elapsed_time(weeks, getattr(profile, "start_date", None), today=today)
+    result = week_by_elapsed_time(weeks, pacing_start_date(profile), today=today)
     if result is None:
         return None
     module_title, week_title = result
@@ -979,7 +987,7 @@ def components_target_to_date(profile, today=None):
     pacing assumption as current_week_label. None when there's no plan or
     start date to anchor it to."""
     counts = flatten_plan_component_counts(get_training_plan(profile))
-    return target_by_elapsed_time(counts, getattr(profile, "start_date", None), today=today)
+    return target_by_elapsed_time(counts, pacing_start_date(profile), today=today)
 
 
 def refresh_saved_session_dates(plan):
