@@ -8,7 +8,17 @@ Each lecture produces an individual email for each newly assigned learner once t
 
 Staff can check email status for every form type under **Reports → Feedback → Forms → Assigned**. The MCM lists show the status in both **By coach** and **Daily assignments**. In event reports, guest invitations and RSVP invitations use their invitation receipts, and LMS assignment notifications use their own send records. **Sent** records acceptance by the email provider, with the time shown in London time.
 
-## Activation
+## Employer Progress Reviews only
+
+Use the existing assignment worker with `--employers-only`. Keep `FEEDBACK_ASSIGNMENT_EMAILS_ENABLED` off and stop any general dispatch process across the deployment. In this mode the worker skips learner and module processing and leaves shared Review changes unacknowledged for their own consumer. It uses the assignment notice table from migration `0020` and the Review change table from `0015`. The default and enrolment connections must point to the same LMS PostgreSQL database with access to the Aptem and Coach mirrors.
+
+1. Set `FRONTEND_URL` to the LMS HTTPS origin and configure the dedicated Quality mail app. Set `EMPLOYER_REVIEW_EMAILS_START_AT` on the worker to the agreed timezone-aware ISO 8601 cutoff. Keep that instant unchanged across restarts. The form must have been published by the time of completion.
+2. From `backend`, preview the first batch with `python manage.py process_feedback_assignment_emails --employers-only`. This lists an aggregate count and does not assign forms or send mail. The default batch covers up to 25 managers.
+3. After release and send approval, run `python manage.py process_feedback_assignment_emails --employers-only --send --watch` as a managed process. It checks every 60 seconds by default. Stop this process to pause. The web application does not start it. A retry reserved for this mode stays with it even after a switch to general operation.
+
+An active learner needs a verified line manager whose contact matches Aptem, enrolment, the employer profile and a successfully sent invitation. An account awaiting activation needs an unexpired invitation. The email includes activation guidance only for that account. The worker groups all eligible reviews for one manager per poll and checks each link again before claiming it. Later reviews can generate another email. Existing campaign receipts, completed responses and ambiguous outcomes are excluded. Inspect failed and uncertain requests under **Reports → Feedback → Forms → Assigned** before any recovery. Only definite rejections are retried automatically. A stalled claim becomes uncertain after 15 minutes.
+
+## General assignment activation
 
 Migration `0020_feedback_assignment_notices` adds the queue without enqueuing records. Web startup does not launch a mail worker. After approval, apply the migration to the verified LMS database before enabling web producers or starting the worker. Verify that the worker role can read and reconcile the Review change outbox and read the enrolment and login identities.
 

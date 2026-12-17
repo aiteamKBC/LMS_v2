@@ -29,6 +29,7 @@ from .response_emails import QUALITY_MAILBOX, quality_mail_config
 
 MAX_ATTEMPTS = 6
 PENDING_STATES = ('pending', 'retry')
+EMPLOYER_REVIEW_TAG = 'employer_pr'
 
 
 @dataclass(frozen=True)
@@ -182,8 +183,10 @@ def _already_completed(target):
 
 
 def _general_notices():
-    # Only the lecture worker revalidates the register and confirmed tutor on retry.
-    return FeedbackAssignmentNotice.objects.exclude(kind='delivery', reason__startswith='lecture:')
+    # Specialist workers recheck attendance or employer identity before retrying.
+    return (FeedbackAssignmentNotice.objects
+            .exclude(kind='delivery', reason__startswith='lecture:')
+            .exclude(kind='employer', reason__startswith=EMPLOYER_REVIEW_TAG))
 
 
 def _send_one(identifier, *, start, base, configuration):

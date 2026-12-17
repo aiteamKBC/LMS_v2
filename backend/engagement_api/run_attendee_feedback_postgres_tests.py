@@ -156,6 +156,7 @@ def run(target, name):
         print('PASS: migration applied twice; previous event recipient preserved; new columns verified.')
         suite = unittest.defaultTestLoader.loadTestsFromNames([
             'engagement_api.test_attendee_feedback', 'engagement_api.test_assignment_notices', 'engagement_api.test_qr_feedback',
+            'engagement_api.test_employer_review_emails',
         ])
         from concurrent.futures import ThreadPoolExecutor
         from threading import Event as ThreadEvent
