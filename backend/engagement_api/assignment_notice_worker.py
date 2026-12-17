@@ -186,6 +186,7 @@ def _general_notices():
     # Specialist workers recheck attendance or employer identity before retrying.
     return (FeedbackAssignmentNotice.objects
             .exclude(kind='delivery', reason__startswith='lecture:')
+            .exclude(kind='review', reason__startswith='learner_review:')
             .exclude(kind='employer', reason__startswith=EMPLOYER_REVIEW_TAG))
 
 

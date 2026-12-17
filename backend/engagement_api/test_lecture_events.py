@@ -52,6 +52,10 @@ class EventTests(unittest.TestCase):
         for _ in range(2):
             with connection.schema_editor() as editor:
                 migration.install(None, editor)
+        automation = importlib.import_module('coach_api.migrations.0043_review_automation')
+        for _ in range(2):
+            with connection.schema_editor() as editor:
+                automation.install(None, editor)
         with connection.cursor() as cursor:
             cursor.execute("""CREATE TABLE curriculum.live_sessions(id text PRIMARY KEY,status text);
                 CREATE TABLE curriculum.session_result_jobs(live_session_id text PRIMARY KEY,
@@ -105,6 +109,25 @@ class EventTests(unittest.TestCase):
         events.drain('')
         self.assertEqual(self.sql('SELECT state FROM curriculum.session_result_jobs WHERE live_session_id=%s',
                                   [self.series]), ('queued',))
+
+    def test_review_hint_is_independent_authenticated_and_resumes_after_busy_claim(self):
+        from coach_api import review_events
+        key = 'review:1:' + 'a'*64
+        self.sql('UPDATE "Feedback".lecture_subscriptions SET series_id=%s WHERE subscription_id=%s', [key, self.sid])
+        self.assertEqual(self.callback(), 403)
+        self.sql('UPDATE "Coach".review_automation SET graph_on=true')
+        self.sql('UPDATE "Feedback".lecture_runtime SET graph_on=false')
+        self.assertEqual(self.callback(clientState='forged'), 403)
+        self.assertEqual(self.callback(), 202)
+        self.assertEqual(self.callback(), 202)
+        self.assertEqual(self.sql('SELECT count(*) FROM "Feedback".lecture_events WHERE series_id=%s', [key]), (0,))
+        with patch.object(review_events, '_wake', side_effect=[None, 'queued']) as wake:
+            review_events.drain(timezone.now())
+            self.assertEqual(self.sql('SELECT count(*) FROM "Coach".review_events WHERE finished_at IS NULL'), (1,))
+            review_events.drain(timezone.now())
+            review_events.drain(timezone.now())
+            self.assertEqual(wake.call_count, 2)
+        self.assertEqual(self.sql('SELECT count(*) FROM "Coach".review_events WHERE outcome=\'queued\''), (1,))
 
     def test_queue_replay_preserves_inflight_lease(self):
         self.sql("""INSERT INTO curriculum.session_result_jobs(live_session_id,state,attempts,force_refresh)

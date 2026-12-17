@@ -34,6 +34,13 @@ def _body(request):
 
 
 def _save(cursor, key, series, kind, asset=None):
+    if series.startswith('review:'):
+        cursor.execute("""INSERT INTO "Coach".review_events(event_key,binding)
+            VALUES (%s,%s) ON CONFLICT DO NOTHING""", [key, series])
+        if kind == 'lifecycle':
+            cursor.execute("""UPDATE "Coach".review_watch SET next_check=now() WHERE binding=%s""", [series])
+            cursor.execute("""UPDATE "Coach".review_automation SET next_scan=now() WHERE singleton""")
+        return
     cursor.execute("""INSERT INTO "Feedback".lecture_events(event_key,series_id,kind,asset_id)
         VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING""", [key, series, kind, asset])
 
@@ -48,20 +55,27 @@ def _receive_graph(cursor, item, tenant):
         sid = UUID(str(item.get('subscriptionId')))
     except ValueError:
         return False
-    cursor.execute("""SELECT s.series_id,s.kind,s.state_hash FROM "Feedback".lecture_subscriptions s
-        JOIN "Feedback".lecture_runtime r ON r.singleton AND r.graph_on
+    cursor.execute("""SELECT s.series_id,s.kind,s.state_hash,r.graph_on FROM "Feedback".lecture_subscriptions s
+        JOIN "Feedback".lecture_runtime r ON r.singleton
         WHERE s.subscription_id=%s AND s.expires_at>now()-interval '4 hours'""", [sid])
     row = cursor.fetchone()
     if not row or not hmac.compare_digest(row[2], fingerprint(state)):
         return False
-    series, kind, _ = row
+    series, kind, _, lecture_on = row
+    if series.startswith('review:'):
+        cursor.execute('SELECT graph_on FROM "Coach".review_automation WHERE singleton')
+        if cursor.fetchone() != (True,):
+            return False
+    elif not lecture_on:
+        return False
     lifecycle = item.get('lifecycleEvent')
     if lifecycle in ('subscriptionRemoved', 'reauthorizationRequired', 'missed'):
         if lifecycle == 'subscriptionRemoved':
             cursor.execute('DELETE FROM "Feedback".lecture_subscriptions WHERE subscription_id=%s', [sid])
         else:
             cursor.execute('UPDATE "Feedback".lecture_subscriptions SET renew_at=now() WHERE subscription_id=%s', [sid])
-        cursor.execute('UPDATE "Feedback".lecture_runtime SET next_renewal=now() WHERE singleton')
+        if not series.startswith('review:'):
+            cursor.execute('UPDATE "Feedback".lecture_runtime SET next_renewal=now() WHERE singleton')
         _save(cursor, fingerprint(str(sid), lifecycle, item.get('subscriptionExpirationDateTime')), series, 'lifecycle')
         return True
     resource = item.get('resource')
