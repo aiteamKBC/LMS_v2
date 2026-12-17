@@ -5,6 +5,7 @@ from coach_api.caseload.application.ksb_details import completed_ksb_codes
 from coach_api.caseload.application.ksb_details import ksb_target_lookup
 from coach_api.caseload.application.metrics import learner_activity_feed_entries
 from coach_api.caseload.application.otjh import build_otjh_completed_entries
+from coach_api.caseload.application.otjh import expected_otjh_from_batch
 from coach_api.caseload.domain.ksb_progress import count_completed_components
 from coach_api.caseload.domain.ksb_progress import count_planned_components
 from coach_api.caseload.domain.ksb_progress import derive_completed_evidence_count
@@ -32,6 +33,7 @@ from coach_api.shared.infrastructure.log import logger
 from learner_api.active_users import components_target_to_date
 from learner_api.active_users import current_curriculum_ksb_items_for_learner
 from learner_api.active_users import current_week_label
+from coach_api.caseload.application.plan_pacing import plan_pacing_source
 from learner_api.learner_detail import refresh_learner_otjh_snapshot
 from learner_api.models import EnrolmentUser
 from learner_api.models import LearnerProfile
@@ -60,12 +62,41 @@ def serialize_case_file_shell(profile, source) -> dict:
     return payload
 
 
+def caseload_curriculum_ksbs(rows) -> dict[int, list[dict]]:
+    """Programme KSB items for many caseload rows, read once per programme.
+
+    Mirrors ``current_curriculum_ksb_items_for_learner``: a pinned learner
+    (``standard_ref``) keeps its own prefetched standard and a learner with no
+    programme id keeps the per-learner name lookup, so neither is returned
+    here. Everyone else depends only on the programme id, which the
+    per-learner call read again for every row (two queries each). Each row
+    gets its own copy of the items.
+    """
+    from copy import deepcopy
+    from learner_api.active_users import _fetch_ksb_items_for_programme
+
+    by_programme: dict = {}
+    result: dict[int, list[dict]] = {}
+    for row in rows:
+        if getattr(row, "standard_ref", None):
+            continue
+        source_row = getattr(row, "_caseload_source", None)
+        programme_id = getattr(row, "programme_id", None) or getattr(source_row, "programme_id", None)
+        if not programme_id:
+            continue
+        if programme_id not in by_programme:
+            by_programme[programme_id] = _fetch_ksb_items_for_programme(programme_id)
+        result[id(row)] = deepcopy(by_programme[programme_id])
+    return result
+
+
 def serialize_caseload_learner(
     row: LearnerProfile | SimpleNamespace,
     *,
     refresh_live_snapshots: bool = True,
     expected_otjh_by_component_id: dict[str, float] | None = None,
     curriculum_ksbs: list[dict] | None = None,
+    expected_otjh_batch: SimpleNamespace | None = None,
 ) -> dict:
     live_snapshot = {}
     source_row = getattr(row, "_caseload_source", None)
@@ -87,6 +118,13 @@ def serialize_caseload_learner(
     progress_entries = [entry for entry in list_or_empty(row.training_plan_progress) if isinstance(entry, dict)]
     activity_entries = learner_activity_feed_entries(row)
     latest_activity = latest_learning_activity(progress_entries, activity_entries)
+    if expected_otjh_by_component_id is None and expected_otjh_batch is not None:
+        # The caseload-wide read; None (this learner's own read) when it did
+        # not look up every component id these entries name.
+        expected_otjh_by_component_id = expected_otjh_from_batch(
+            expected_otjh_batch,
+            [entry.get("componentId") for entry in progress_entries],
+        )
     otjh_completed_entries = build_otjh_completed_entries(
         progress_entries,
         activity_entries,
@@ -175,9 +213,9 @@ def serialize_caseload_learner(
     # docstring). /learner_api/learner-detail/<kind>/<pk>/ queries the latter
     # table directly, so callers that only had row.id would 404 against it.
     enrolment_id = str(row.enrolment_id) if getattr(row, "enrolment_id", None) else None
-    schedule_source = getattr(row, "_caseload_source", None) or row
-    current_week = current_week_label(schedule_source)
-    components_target = components_target_to_date(schedule_source)
+    pacing = plan_pacing_source(row)
+    current_week = current_week_label(pacing)
+    components_target = components_target_to_date(pacing)
 
     return apply_latest_learning_activity({
         "id": str(row.id),
@@ -299,12 +337,12 @@ def serialize_caseload_dashboard_learner(row: LearnerProfile | SimpleNamespace, 
     cohort_id = re.sub(r"[^a-z0-9]+", "-", cohort_name.lower()).strip("-") or "unassigned"
     learner_type = "commercial" if clean_text(getattr(row, "learner_type", "")).casefold() == "commercial" else "apprenticeship"
     enrolment_id = str(row.enrolment_id) if getattr(row, "enrolment_id", None) else None
-    # The dashboard source rows are loaded in one canonical enrolment query.
-    # Reading these values from LearnerProfile would lazy-load the full
-    # training-plan relation once per learner after the lean `.only()` query.
-    schedule_source = getattr(row, "_caseload_source", None) or row
-    current_week = current_week_label(schedule_source) if include_plan else None
-    components_target = components_target_to_date(schedule_source) if include_plan else None
+    # Canonical plan + profile start date, as learner detail paces it. The plan
+    # comes from the source row's installed normalized plan, or the caller's
+    # prefetched plan tree -- never a per-learner lazy load.
+    pacing = plan_pacing_source(row) if include_plan else None
+    current_week = current_week_label(pacing) if include_plan else None
+    components_target = components_target_to_date(pacing) if include_plan else None
 
     return {
         "id": str(row.id),

@@ -118,7 +118,13 @@ def progress_consumption_rows(
             if scope_predicate else ('', [])
         )
         excluded_ids = [int(value) for value in exclude_progress_ids if str(value).isdigit()]
-        excluded_sql = ' and not (p.id = any(%s))' if excluded_ids else ''
+        # An anti-join, not ``not (p.id = any(%s))``: Postgres does not hash a
+        # negated = ANY, so the programme summary's ~35k excluded ids were
+        # compared row by row (~4 s on PCP-L6). Same rows; ids are never null.
+        excluded_sql = (
+            ' and not exists (select 1 from unnest(%s::bigint[]) as excluded(id) where excluded.id = p.id)'
+            if excluded_ids else ''
+        )
         with connection.cursor() as cursor:
             cursor.execute(
                 '''

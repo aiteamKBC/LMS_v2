@@ -12,6 +12,7 @@ from curriculum_api.views import GROUPS_TABLE
 from curriculum_api.views import authoring_fetch_all
 from learner_api.active_users import components_target_to_date
 from learner_api.active_users import current_week_label
+from coach_api.caseload.application.plan_pacing import plan_pacing_source
 from learner_api.models import LearnerProfile
 
 
@@ -90,9 +91,9 @@ def serialize_attendance_source_learner(row: LearnerProfile) -> dict:
     program_status = get_lms_row_program_status(row)
     learner_type = "commercial" if clean_text(getattr(row, "learner_type", "")).casefold() == "commercial" else "apprenticeship"
     enrolment_id = str(row.enrolment_id) if getattr(row, "enrolment_id", None) else None
-    schedule_source = getattr(row, "_caseload_source", None) or row
-    current_week = current_week_label(schedule_source)
-    components_target = components_target_to_date(schedule_source)
+    pacing = plan_pacing_source(row)
+    current_week = current_week_label(pacing)
+    components_target = components_target_to_date(pacing)
 
     return {
         "id": str(row.id),

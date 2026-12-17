@@ -222,7 +222,8 @@ def _reusable_register(source, components, register, register_module_ids):
 
 
 def canonical_module_facts(source, profile, *, read_projection=None, as_of=None,
-                           register=None, register_module_ids=None, owner=None, counts_only=False):
+                           register=None, register_module_ids=None, owner=None, counts_only=False,
+                           compact_credits=False):
     """The shared calculation plus private metadata needed by Review targets.
 
     ``register`` is an already-built ``lecture_register`` for this ``source``,
@@ -264,14 +265,20 @@ def canonical_module_facts(source, profile, *, read_projection=None, as_of=None,
             # Only the module counts are returned: native card content is not.
             **({'counts_only': True} if counts_only else {}),
         )
-    from .live_session_progress import read_live_credits
+    from .live_session_progress import read_compact_live_credits, read_live_credits
     reusable = _reusable_register(source, detail['components'], register, register_module_ids)
     from .projection_performance import projection_operation
-    # Local trace only: records whether the caller's register was reused (P1).
-    with projection_operation('module_credits_register_reused' if reusable is not None
-                              else 'module_credits_register_built'):
-        credits = read_live_credits(source, components=detail['components'],
-                                    **({'register': reusable} if reusable is not None else {}))
+    if compact_credits and reusable is None and as_of is None:
+        # Caseload rollups read the saved register once instead of rebuilding
+        # the full lecture register per module and learner.
+        with projection_operation('module_credits_compact'):
+            credits = read_compact_live_credits(source, detail['components'])
+    else:
+        # Local trace only: records whether the caller's register was reused (P1).
+        with projection_operation('module_credits_register_reused' if reusable is not None
+                                  else 'module_credits_register_built'):
+            credits = read_live_credits(source, components=detail['components'],
+                                        **({'register': reusable} if reusable is not None else {}))
     if as_of is not None:
         from .progress_cutoff import records_as_of
         credits = records_as_of(credits, as_of)
@@ -285,12 +292,13 @@ def canonical_module_facts(source, profile, *, read_projection=None, as_of=None,
 
 
 def canonical_module_progress(source, profile, *, read_projection=None,
-                              register=None, register_module_ids=None, owner=None):
+                              register=None, register_module_ids=None, owner=None,
+                              compact_credits=False):
     """Keep the existing Dashboard/Coach response and counting rule unchanged."""
     return canonical_module_facts(
         source, profile, read_projection=read_projection,
         register=register, register_module_ids=register_module_ids, owner=owner,
-        counts_only=True,
+        counts_only=True, compact_credits=compact_credits,
     )['modules']
 
 

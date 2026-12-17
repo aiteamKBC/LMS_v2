@@ -77,6 +77,7 @@ def dashboard_review_history(
     aptem_by_profile: dict[int, int] | None = None,
     current_only: bool = False,
     absent_only: bool = False,
+    include_sections: bool = True,
 ) -> dict[int, dict]:
     """Read imported Aptem reviews for the dashboard caseload in one query.
 
@@ -92,10 +93,18 @@ def dashboard_review_history(
     profile_ids = sorted(aptem_by_profile)
     placeholders = ", ".join(["%s"] * len(profile_ids))
     absent_condition = f"AND COALESCE({confirmed_absent_sql('reviews')}, FALSE)" if absent_only else ""
+    # review_data.sections is the captured review form (~94 KB a review on
+    # Dev). Callers that only need dates/status/visibility skip it; the
+    # visibility and serializer keys (aptem_modern, source_metadata, ...) stay.
+    review_data_sql = (
+        "review_data" if include_sections else
+        "CASE WHEN jsonb_typeof(review_data) = 'object' THEN review_data - 'sections' "
+        "ELSE review_data END AS review_data"
+    )
     query = f"""
         SELECT learner_id, id, aptem_review_id, review_name, review_type,
                reviewer_name, learner_name, planned_scheduled_date,
-               completed_date, status, review_data, extraction_status, last_error
+               completed_date, status, {review_data_sql}, extraction_status, last_error
         FROM "Learner".reviews reviews
         WHERE learner_id IN ({placeholders})
           AND NULLIF(BTRIM(review_type), '') IS NOT NULL

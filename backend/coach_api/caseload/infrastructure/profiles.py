@@ -11,14 +11,37 @@ from coach_api.shared.domain.values import normalize_email
 from coach_api.shared.infrastructure.databases import get_learner_db_alias
 from coach_api.shared.infrastructure.log import logger
 from django.db import DatabaseError
+from django.db import connections
+from django.db.models import Prefetch
 from django.db.models.functions import Lower
 from django.db.models.functions import Trim
 from learner_api.dashboard_metrics import load_contracts_bulk
 from learner_api.models import CommercialUser
 from learner_api.models import EnrolmentUser
 from learner_api.models import LearnerProfile
+from learner_api.models import LearnerProgressKsb
+from learner_api.models import LearnerTrainingPlanComponent
+from learner_api.models import LearnerTrainingPlanModule
+from learner_api.models import LearnerTrainingPlanWeek
 from learner_api.models import learner_activity_events_relation_exists
 from types import SimpleNamespace
+
+
+# Created_users columns no caseload reader uses: the retired plan JSON
+# (Training_plan / Learning_plan, ~80 KB a learner), Free_courses and the
+# Modules / Weeks / Components text copies. Pacing and targets read the
+# canonical plan installed below, so loading these only shipped 12-24 MB per
+# coach (5-18 s on a slow link) for nothing.
+CASELOAD_SOURCE_SKIPPED_FIELDS = frozenset({
+    "training_plan", "learning_plan", "free_courses", "modules", "weeks", "components",
+})
+
+
+def caseload_source_fields() -> tuple[str, ...]:
+    return tuple(
+        field.name for field in EnrolmentUser._meta.concrete_fields
+        if field.name not in CASELOAD_SOURCE_SKIPPED_FIELDS
+    )
 
 
 def attach_caseload_source_rows(rows) -> None:
@@ -30,7 +53,7 @@ def attach_caseload_source_rows(rows) -> None:
     """
     if not rows:
         return
-    commercial_rows, enrolment_rows = fetch_source_schedule_rows(rows)
+    commercial_rows, enrolment_rows = fetch_source_schedule_rows(rows, fields=caseload_source_fields())
     # The verified training-plan contract is the authoritative source for the
     # programme total and its contractual start/end window.  Keep it attached
     # to the same request-local row as the Created_users source so serializers
@@ -81,17 +104,109 @@ def attach_caseload_source_rows(rows) -> None:
     # Current module/week and target counters consume the compact normalized
     # hierarchy from the source object. One query serves the whole caseload or
     # page; an empty canonical plan remains explicitly empty.
-    from learner_api.learning_plan import install_canonical_training_plan_modules_bulk
-    install_canonical_training_plan_modules_bulk(source_profiles)
+    # A profile that already holds its prefetched plan tree (the full
+    # caseload) builds the same compact plan from it; re-reading the hierarchy
+    # cost ~10.9 MB for one 46-learner caseload on Dev.
+    from learner_api.learning_plan import (
+        install_canonical_training_plan_from_prefetch,
+        install_canonical_training_plan_modules_bulk,
+        install_plan_removed_videos,
+    )
+    unread = [
+        (source, row) for source, row in source_profiles
+        if install_canonical_training_plan_from_prefetch(source, row) is None
+    ]
+    install_canonical_training_plan_modules_bulk(unread)
+    # Learner detail drops videos left with nothing to open; one read marks
+    # them for the whole caseload so pacing counts match the learner page.
+    install_plan_removed_videos(rows)
+
+
+def install_caseload_retake_time_choices(rows) -> None:
+    """Read every caseload profile's retake time choices in one query.
+
+    ``LearnerProfile.training_plan_progress`` otherwise reads them once per
+    learner (~20 queries for one caseload on Dev). The rows and the filter are
+    the property's own: choices on the learner's entries whose
+    ``retakeTimeChoice`` is set; the property keeps only its persisted entries.
+    """
+    by_alias: dict[str, dict] = {}
+    for row in rows:
+        if not isinstance(row, LearnerProfile):
+            continue
+        entries = getattr(row, "_prefetched_objects_cache", {}).get("progress_entries")
+        if entries is None:
+            continue
+        entries = list(entries)
+        if not entries:
+            continue
+        by_alias.setdefault(entries[0]._state.db or "enrolment", {})[row.pk] = row
+    for alias, profiles in by_alias.items():
+        connection = connections[alias]
+        if connection.vendor == "postgresql":
+            extract = "source_payload->>'retakeTimeChoice'"
+            previous = "source_payload->>'retakePreviousSeconds'"
+        else:
+            extract = "json_extract(source_payload,'$.retakeTimeChoice')"
+            previous = "json_extract(source_payload,'$.retakePreviousSeconds')"
+        learner_ids = list(profiles)
+        placeholders = ",".join(["%s"] * len(learner_ids))
+        choices = {learner_id: {} for learner_id in learner_ids}
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f'''SELECT learner_id,id,{extract},{previous} FROM "Learner".learner_progress_entries
+                    WHERE learner_id IN ({placeholders}) AND {extract} IS NOT NULL''',
+                learner_ids,
+            )
+            for learner_id, ident, mode, before in cursor.fetchall():
+                if learner_id in choices:
+                    choices[learner_id][ident] = (mode, before)
+        for learner_id, profile in profiles.items():
+            profile._retake_time_choices = choices[learner_id]
+
+
+def caseload_plan_prefetches() -> list[Prefetch]:
+    """The plan tree with only what ``LearnerProfile.training_plan`` reads.
+
+    Ids, parent keys, curriculum titles and statuses (pacing hides inactive
+    weeks/components as learner detail does); ordering still comes from each
+    model's Meta. The full rows (every curriculum column) were ~16.8 MB for
+    one 46-learner caseload on Dev.
+    """
+    return [
+        Prefetch("plan_modules", queryset=LearnerTrainingPlanModule.objects.only(
+            "id", "learner", "curriculum_module", "curriculum_module__title",
+        )),
+        Prefetch("plan_modules__weeks", queryset=LearnerTrainingPlanWeek.objects.only(
+            "id", "plan_module", "curriculum_week", "curriculum_week__title",
+            "curriculum_week__status",
+        )),
+        Prefetch("plan_modules__weeks__components", queryset=LearnerTrainingPlanComponent.objects.only(
+            "id", "plan_week", "curriculum_component", "curriculum_component__title",
+            "curriculum_component__status",
+        )),
+    ]
 
 
 def fetch_caseload_learner_profiles(owner_email: str) -> list[LearnerProfile | SimpleNamespace]:
     requested_owner = normalize_email(owner_email)
     learner_alias = get_learner_db_alias()
     prefetches = [
+        # Programme/cohort/group labels are read for every row (source choice,
+        # serializer): one query per relation instead of three lazy reads per
+        # learner (138 queries for a 46-learner caseload on Dev).
+        "programme_record",
+        "cohort_record",
+        "group_record",
         "ksb_standard__definitions",
-        "plan_modules__weeks__components",
-        "progress_entries__ksb_links",
+        *caseload_plan_prefetches(),
+        # The progress serializer reads code/description/source/weight from
+        # each KSB link, never its legacy_definition_snapshot JSON (~8.8 MB
+        # for one 46-learner caseload on Dev).
+        Prefetch(
+            "progress_entries__ksb_links",
+            queryset=LearnerProgressKsb.objects.defer("legacy_definition_snapshot"),
+        ),
         "progress_entries__quiz_answers__correct_answers",
         "progress_entries__quiz_answers__chosen_answers",
     ]
@@ -112,6 +227,14 @@ def fetch_caseload_learner_profiles(owner_email: str) -> list[LearnerProfile | S
         if clean_text(row.username)
     ]
     attach_caseload_source_rows(rows)
+    # The serializer reads the source row's placement labels too; resolve
+    # every enrolment bridge in one query, with the same ambiguity check as
+    # the per-learner lookup it replaces.
+    from learner_api.placement_links import with_placements
+    with_placements([
+        row._caseload_source for row in rows
+        if isinstance(getattr(row, "_caseload_source", None), EnrolmentUser)
+    ])
     return rows
 
 
@@ -135,7 +258,7 @@ def fetch_caseload_learner_profiles_by_ids(owner_email: str, profile_ids: list[i
             "cohort_id", "group_id", "lifecycle_status", "completed_hours",
             "target_hours", "minimum_hours", "planned_hours", "progress_hours",
             "progress_variance", "otjh_status", "coach_name", "coach_email",
-            "start_date", "end_date", "gateway_review_date", "learner_type",
+            "start_date", "learner_start_date", "end_date", "gateway_review_date", "learner_type",
             "enrolment_id", "aptem_id",
         )
         if clean_text(row.username)
@@ -263,6 +386,7 @@ def fetch_caseload_dashboard_profiles(owner_email: str) -> list[LearnerProfile]:
             "coach_name",
             "coach_email",
             "start_date",
+            "learner_start_date",
             "end_date",
             "gateway_review_date",
             "learner_type",
@@ -291,7 +415,7 @@ def fetch_caseload_timetable_profiles(owner_email: str) -> list[LearnerProfile]:
         .only(
             "id", "full_name", "email", "programme_id",
             "programme_status", "cohort_id", "group_id",
-            "lifecycle_status", "coach_name", "coach_email", "start_date", "end_date",
+            "lifecycle_status", "coach_name", "coach_email", "start_date", "learner_start_date", "end_date",
             "gateway_review_date", "learner_type", "enrolment_id", "aptem_id",
         )
         .order_by("full_name", "id")
@@ -322,7 +446,7 @@ def fetch_case_file_shell(owner_email: str, learner_id: int):
         .only(
             "id", "full_name", "email", "enrolment_id", "aptem_id", "learner_type",
             "programme_id", "programme_status", "cohort_id", "group_id", "lifecycle_status",
-            "coach_name", "coach_email", "start_date", "end_date",
+            "coach_name", "coach_email", "start_date", "learner_start_date", "end_date",
             "gateway_review_date",
         )
         .first()
@@ -373,6 +497,7 @@ def fetch_attendance_caseload_rows(owner_email: str, *, learner_id: str | None =
             "enrolment_id",
             "aptem_id",
             "start_date",
+            "learner_start_date",
             "end_date",
         )
         .order_by("full_name", "id")
@@ -404,6 +529,7 @@ def fetch_owner_active_learner_profiles(owner_email: str) -> list[LearnerProfile
             "coach_name",
             "coach_email",
             "start_date",
+            "learner_start_date",
             "end_date",
             "gateway_review_date",
             "minimum_hours",

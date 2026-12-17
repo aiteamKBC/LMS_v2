@@ -26,6 +26,8 @@ from coach_api.caseload.application.metrics import caseload_latest_learning_acti
 from coach_api.caseload.application.serializers import serialize_case_file_shell
 from coach_api.caseload.application.serializers import serialize_caseload_dashboard_learner
 from coach_api.caseload.application.serializers import serialize_caseload_learner
+from coach_api.caseload.application.serializers import caseload_curriculum_ksbs
+from coach_api.caseload.application.otjh import caseload_expected_otjh_batch
 from coach_api.caseload.domain.learner_rows import apply_aptem_variance_status
 from coach_api.caseload.domain.learner_rows import apply_attendance_summary
 from coach_api.caseload.domain.learner_rows import apply_evidenced_ksb_count
@@ -36,6 +38,7 @@ from coach_api.caseload.infrastructure.profiles import fetch_case_file_shell
 from coach_api.caseload.infrastructure.profiles import fetch_caseload_dashboard_profiles
 from coach_api.caseload.infrastructure.profiles import fetch_caseload_learner_profiles
 from coach_api.caseload.infrastructure.profiles import fetch_caseload_learner_profiles_by_ids
+from coach_api.caseload.infrastructure.profiles import install_caseload_retake_time_choices
 from coach_api.directory.infrastructure.staff import coach_staff_display_name
 from coach_api.errors import coach_error
 from coach_api.models import CoachCalendarEvent
@@ -348,8 +351,22 @@ def coach_caseload(request):
             ]
         else:
             rows = visible_coach_profiles(fetch_caseload_learner_profiles(owner_email))
+            # Programme KSB lists are read once per programme, not twice per
+            # learner (58 queries for a 46-learner caseload on Dev).
+            ksbs_by_row = caseload_curriculum_ksbs(rows)
+            # Expected OTJH per component is read once for the caseload, not
+            # once per learner.
+            expected_otjh_batch = caseload_expected_otjh_batch(rows)
+            # Retake time choices are read once for the caseload, not once
+            # per learner inside training_plan_progress.
+            install_caseload_retake_time_choices(rows)
             learners = [
-                serialize_caseload_learner(row, refresh_live_snapshots=refresh_live_snapshots)
+                serialize_caseload_learner(
+                    row,
+                    refresh_live_snapshots=refresh_live_snapshots,
+                    curriculum_ksbs=ksbs_by_row.get(id(row)),
+                    expected_otjh_batch=expected_otjh_batch,
+                )
                 for row in rows
             ]
         # These enrichments are independent. Running them serially made the
@@ -379,7 +396,11 @@ def coach_caseload(request):
             enrichments["latest"] = caseload_latest_learning_activities
         else:
             enrichments["ksb"] = caseload_evidenced_ksb_counts
-            enrichments["reviews"] = lambda selected: dashboard_review_history(selected, current_only=True)
+            # Only the latest completed MCM/PR dates are read from this
+            # history, so the captured review form sections are not loaded.
+            enrichments["reviews"] = lambda selected: dashboard_review_history(
+                selected, current_only=True, include_sections=False,
+            )
         with ThreadPoolExecutor(max_workers=min(4, len(enrichments))) as pool:
             futures = {
                 name: pool.submit(run_optional, reader)

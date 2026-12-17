@@ -264,6 +264,79 @@ def curriculum_expected_otjh_by_component_id(component_ids: list[str]) -> dict[s
     return {}
 
 
+def caseload_expected_otjh_batch(rows) -> SimpleNamespace | None:
+    """Expected OTJH for every component the given rows' progress can name.
+
+    One read for the whole caseload instead of one per learner.
+    ``expected_otjh_from_batch`` then gives each learner exactly what
+    ``curriculum_expected_otjh_by_component_id`` returns for its own ids.
+    ``ids`` is every id looked up, so a learner naming any other id keeps
+    its own read.
+    """
+    ids = set()
+    for row in rows:
+        cache = getattr(row, "_prefetched_objects_cache", None) or {}
+        for entry in cache.get("progress_entries") or ():
+            if getattr(entry, "kind", None) == "quiz_reading":
+                component_id = f"quiz-reading:{entry.quiz_ref}:{entry.attempt or entry.pk}"
+            else:
+                component_id = entry.component_ref
+            component_id = clean_text(component_id)
+            if component_id:
+                ids.add(component_id)
+    if not ids:
+        return None
+    ordered = sorted(ids)
+    return SimpleNamespace(ids=frozenset(ids), ordered=ordered, shared=_shared_expected_otjh(ordered), by_alias={})
+
+
+def _batch_alias_values(batch, alias):
+    """``{id: expected}`` (non-null) on one alias for the batch, or None on error."""
+    if alias not in batch.by_alias:
+        try:
+            with connections[alias].cursor() as cur:
+                cur.execute(
+                    "SELECT id, expected_otjh FROM curriculum.components WHERE id = ANY(%s)",
+                    [batch.ordered],
+                )
+                batch.by_alias[alias] = {
+                    component_id: float(expected)
+                    for component_id, expected in cur.fetchall()
+                    if expected is not None
+                }
+        except DatabaseError as exc:
+            logger.warning("Could not look up component expected_otjh on %s: %s", alias, exc)
+            batch.by_alias[alias] = None
+    return batch.by_alias[alias]
+
+
+def expected_otjh_from_batch(batch, component_ids) -> dict[str, float] | None:
+    """One learner's ``curriculum_expected_otjh_by_component_id`` from a batch.
+
+    None when the batch did not look up every one of these ids.
+    """
+    ids = sorted({clean_text(component_id) for component_id in component_ids if clean_text(component_id)})
+    if batch is None or not set(ids) <= batch.ids:
+        return None
+    if not ids:
+        return {}
+    if batch.shared is not None:
+        known = batch.shared
+        return {
+            component_id: float(known[component_id])
+            for component_id in ids
+            if component_id in known and known[component_id] is not None
+        }
+    for alias in ("default", "enrolment"):
+        values = _batch_alias_values(batch, alias)
+        if values is None:
+            continue
+        own = {component_id: values[component_id] for component_id in ids if component_id in values}
+        if own:
+            return own
+    return {}
+
+
 def build_otjh_completed_entries(
     progress_entries: list[dict],
     activity_entries: list[dict],

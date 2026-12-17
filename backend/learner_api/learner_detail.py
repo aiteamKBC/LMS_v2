@@ -33,7 +33,7 @@ from old_otjh.repository import request_read_scope
 from curriculum_api import content_cache
 from curriculum_api.session_component_identity import occurrence_fallbacks as _live_session_occurrence_fallbacks
 
-from .active_users import fmt_hours, target_by_elapsed_time, week_by_elapsed_time
+from .active_users import fmt_hours, pacing_start_date, target_by_elapsed_time, week_by_elapsed_time
 from .identity import learner_profile_for_source
 from .aptem_status import programme_status
 from .constants import DEFAULT_PROGRAMME_STATUS
@@ -1235,6 +1235,55 @@ def _review_otjh_hours(learner_profile):
     return planned, review_application_otjh_queries.completed_hours(learner_id)
 
 
+def _inactive_week_ids(detail):
+    """Curriculum week ids in ``detail`` whose week is inactive.
+
+    The summary projection keeps the learner's saved weeks, inactive ones
+    included; the coach screens leave those weeks out of pacing
+    (``coach_api.caseload.application.plan_pacing``), so the current week and
+    targets here leave them out too. Synthetic quiz buckets match no row.
+    """
+    week_ids = sorted({_s(week.get("weekId")) for week in detail.get("week") or [] if week.get("weekId")})
+    if not week_ids:
+        return frozenset()
+    try:
+        with connections["enrolment"].cursor() as cur:
+            cur.execute(
+                read_sql("SELECT weeks.id FROM curriculum.weeks weeks WHERE weeks.id = ANY(%s) "
+                f"AND NOT ({visible_week_sql('weeks')})", connections['enrolment']),
+                [week_ids],
+            )
+            return frozenset(_s(row[0]) for row in cur.fetchall())
+    except DatabaseError as exc:
+        logger.warning("Could not read week status for OTJ pacing: %s", exc)
+        return frozenset()
+
+
+# _module_assessment_week_id's prefix (that function keeps its literal: tests
+# copy it into an isolated scope).
+_MODULE_ASSESSMENTS_WEEK_PREFIX = "quiz-module-assessments::"
+
+
+def _is_module_assessment_week(week):
+    """The synthetic "Module assessments" bucket _append_week_quizzes adds
+    for module-level quizzes; it is not a week of the learner's plan."""
+    return _s(week.get("weekId")).startswith(_MODULE_ASSESSMENTS_WEEK_PREFIX)
+
+
+def _paced_detail(detail):
+    """``detail`` without inactive weeks or synthetic "Module assessments"
+    buckets in its week list, for pacing only; the coach screens pace over
+    the same saved plan weeks. The displayed detail is not changed."""
+    weeks = detail.get("week") or []
+    inactive = _inactive_week_ids(detail)
+    if not inactive and not any(_is_module_assessment_week(week) for week in weeks):
+        return detail
+    return {**detail, "week": [
+        week for week in weeks
+        if _s(week.get("weekId")) not in inactive and not _is_module_assessment_week(week)
+    ]}
+
+
 def _live_otjh_snapshot(detail, learner_profile=None):
     from .canonical_hours import profile_actual_hours
     # Keep the established plan projection; actuals use the same accepted
@@ -1247,22 +1296,23 @@ def _live_otjh_snapshot(detail, learner_profile=None):
         raise ServiceError('Current accepted OTJ hours are unavailable.', 'hours_unavailable', 503)
     completed = fmt_hours(completed_num)
 
-    learner_start_date = getattr(learner_profile, "start_date", None)
-    target_num = _cumulative_week_target(detail, learner_start_date=learner_start_date)
+    learner_start_date = pacing_start_date(learner_profile)
+    paced = _paced_detail(detail)
+    target_num = _cumulative_week_target(paced, learner_start_date=learner_start_date)
     # Same elapsed-weeks approximation as the OTJH target's own sequential
     # fallback -- reused here (active_users.week_by_elapsed_time) so the coach
     # caseload card/table and this page never disagree on what "current week"
     # means for the same learner.
     flat_weeks = [
         (row.get("module"), row.get("week"))
-        for row in _week_target_rows(detail)
+        for row in _week_target_rows(paced)
         if row.get("week")
     ]
     current_week = week_by_elapsed_time(flat_weeks, learner_start_date)
     # Same elapsed-weeks pacing, applied to component counts instead of hours,
     # so "Components: 4/7" reads the way "OTJH: 12/20 hrs" does -- against
     # what's expected by now, not the whole plan.
-    component_counts = [row.get("components", 0) for row in _week_component_count_rows(detail)]
+    component_counts = [row.get("components", 0) for row in _week_component_count_rows(paced)]
     components_target = target_by_elapsed_time(component_counts, learner_start_date)
     completed_num = float(completed) if completed else 0.0
     progress_hours_num = round(completed_num - target_num, 2)
@@ -1455,6 +1505,61 @@ _UPLOADED_FIRST_KEYS = (
     "externalUrl",
     "url",
 )
+# Python str.strip's exact Unicode whitespace set, used by _s.
+_PY_STRIP_CHARS = ("\t\n\v\f\r \x1c\x1d\x1e\x1f\x85\xa0\u1680" +
+                   ''.join(map(chr, range(0x2000, 0x200B))) + "\u2028\u2029\u202f\u205f\u3000")
+
+
+def video_playable_sql(settings="settings_json"):
+    """SQL twin of the removed-video rule's own content checks.
+
+    True when the settings still hold something a learner can open: a video
+    (URL or embed iframe), a resource/audio/live link, reading text or a
+    recording source. Shared by every reader that applies the rule in SQL.
+    """
+    keys = tuple(dict.fromkeys((*_RESOURCE_URL_KEYS, 'videoUrl',
+        'podcastUrl', 'audioUrl', 'uploadedFileUrl',
+        'liveSessionUrl', 'teamsMeetingUrl')))
+    playable = ' OR '.join(
+        f"coalesce(btrim({settings}->>'{key}','{_PY_STRIP_CHARS}'),'')<>''"
+        for key in keys)
+    return playable + (
+        f" OR coalesce({settings}->>'embedCode','') ~* "
+        "$$<iframe[^>]+src=[\"'][^\"']+[\"']$$"
+        f" OR coalesce(btrim({settings}->>'readingContent','{_PY_STRIP_CHARS}'),'')<>''"
+        f" OR (coalesce(btrim({settings}->>'recordingSeriesId'),'')<>''"
+        f" AND {settings}->'recordingSessionNumber' IS NOT NULL"
+        f" AND coalesce(btrim({settings}->>'recordingDate'),'')<>'')")
+
+
+def removed_video_component_ids(component_ids, using='enrolment'):
+    """The given components that learner detail drops as removed videos.
+
+    One read for any number of ids, applying the live tree's rule (see
+    ``_resolve_from_master``): a video with no playable content, no stored
+    live link, no live-link override and no existing linked quiz. Pacing
+    readers drop the same ids so their counts match the learner's page.
+    """
+    ids = sorted({_s(cid) for cid in component_ids or () if _s(cid)})
+    if not ids:
+        return frozenset()
+    settings = "c.settings_json::jsonb"
+    linked_quiz = (
+        f"CASE WHEN {settings} ? 'linkedQuizId' THEN EXISTS (SELECT 1 FROM curriculum.quizzes q "
+        f"WHERE q.id::text=btrim({settings}->>'linkedQuizId')) "
+        "ELSE EXISTS (SELECT 1 FROM curriculum.quiz_component_links link "
+        "JOIN curriculum.quizzes q ON q.id=link.quiz_id WHERE link.component_id=c.id) END")
+    with connections[using].cursor() as cur:
+        cur.execute(
+            "SELECT c.id FROM curriculum.components c "
+            "WHERE c.id=ANY(%s) AND lower(replace(btrim(c.type),'-','_'))='video' "
+            f"AND NOT ({video_playable_sql(settings)}) "
+            f"AND coalesce(btrim({settings}->>'liveSessionLinkOverride','{_PY_STRIP_CHARS}'),'')='' "
+            f"AND coalesce(btrim(c.live_sessions_link,'{_PY_STRIP_CHARS}'),'')='' "
+            f"AND NOT ({linked_quiz})",
+            [ids],
+        )
+        return frozenset(_s(row[0]) for row in cur.fetchall())
 
 
 def _component_resource_url(settings):
@@ -1804,9 +1909,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                 f"THEN settings_json::jsonb - ARRAY[{omitted_settings}] "
                 "ELSE settings_json::jsonb END"
             )
-            # Python str.strip's exact Unicode whitespace set, used by _s.
-            strip_chars = ("\t\n\v\f\r \x1c\x1d\x1e\x1f\x85\xa0\u1680" +
-                           ''.join(map(chr, range(0x2000, 0x200B))) + "\u2028\u2029\u202f\u205f\u3000")
+            strip_chars = _PY_STRIP_CHARS
             # Preserve absent versus explicitly cleared builder quiz links in
             # narrow projections too; only absent links use the legacy table.
             quiz_settings_sql = ("CASE WHEN settings_json::jsonb ? 'linkedQuizId' THEN "
@@ -1831,19 +1934,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                     # consumed by the removed-video rule. The catalogue never
                     # returns these settings, so transferring every URL key for
                     # thousands of rows only adds JSON work and network bytes.
-                    playable_keys = tuple(dict.fromkeys((*_RESOURCE_URL_KEYS, 'videoUrl',
-                        'podcastUrl', 'audioUrl', 'uploadedFileUrl',
-                        'liveSessionUrl', 'teamsMeetingUrl')))
-                    playable = ' OR '.join(
-                        f"coalesce(btrim(settings_json->>'{key}','{strip_chars}'),'')<>''"
-                        for key in playable_keys)
-                    playable += (
-                        " OR coalesce(settings_json->>'embedCode','') ~* "
-                        "$$<iframe[^>]+src=[\"'][^\"']+[\"']$$"
-                        f" OR coalesce(btrim(settings_json->>'readingContent','{strip_chars}'),'')<>''"
-                        " OR (coalesce(btrim(settings_json->>'recordingSeriesId'),'')<>''"
-                        " AND settings_json->'recordingSessionNumber' IS NOT NULL"
-                        " AND coalesce(btrim(settings_json->>'recordingDate'),'')<>'')")
+                    playable = video_playable_sql()
                     catalogue_quiz_settings_sql = (
                         "CASE WHEN settings_json::jsonb ? 'linkedQuizId' THEN "
                         "jsonb_build_object('linkedQuizId',settings_json->'linkedQuizId') "
@@ -1912,19 +2003,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                 # title, quiz identity and KSB facts. Avoid decoding and
                 # transferring every authored content/resource field for the
                 # complete plan merely to render the selected month.
-                playable_keys = tuple(dict.fromkeys((*_RESOURCE_URL_KEYS, 'videoUrl',
-                    'podcastUrl', 'audioUrl', 'uploadedFileUrl',
-                    'liveSessionUrl', 'teamsMeetingUrl')))
-                playable = ' OR '.join(
-                    f"coalesce(btrim(settings_json->>'{key}','{strip_chars}'),'')<>''"
-                    for key in playable_keys)
-                playable += (
-                    " OR coalesce(settings_json->>'embedCode','') ~* "
-                    "$$<iframe[^>]+src=[\"'][^\"']+[\"']$$"
-                    f" OR coalesce(btrim(settings_json->>'readingContent','{strip_chars}'),'')<>''"
-                    " OR (coalesce(btrim(settings_json->>'recordingSeriesId'),'')<>''"
-                    " AND settings_json->'recordingSessionNumber' IS NOT NULL"
-                    " AND coalesce(btrim(settings_json->>'recordingDate'),'')<>'')")
+                playable = video_playable_sql()
                 live_monthly_keys = (
                     'sessionDate', 'sessionTime', 'sessionDateTimeUtc',
                     'teamsStartDateTimeUtc', 'teamsLiveSessionId',

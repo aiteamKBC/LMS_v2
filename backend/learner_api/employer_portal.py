@@ -771,7 +771,7 @@ def _read_employer_module_progress(source, profile):
 
     close_old_connections()
     try:
-        return without_free_courses(canonical_module_progress(source, profile))
+        return without_free_courses(canonical_module_progress(source, profile, compact_credits=True))
     finally:
         connections.close_all()
 

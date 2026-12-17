@@ -545,6 +545,10 @@ from .directory.api.views import (  # noqa: F401 - compatibility exports
     coach_directory,
 )
 from .caseload.infrastructure.profiles import (  # noqa: F401 - compatibility exports
+    CASELOAD_SOURCE_SKIPPED_FIELDS,
+    caseload_source_fields,
+    caseload_plan_prefetches,
+    install_caseload_retake_time_choices,
     attach_caseload_source_rows,
     fetch_caseload_learner_profiles,
     fetch_caseload_learner_profiles_by_ids,
@@ -584,6 +588,9 @@ from .caseload.application.metrics import (  # noqa: F401 - compatibility export
     apply_audit_hour_totals,
 )
 from .caseload.application.otjh import (  # noqa: F401 - compatibility exports
+    caseload_expected_otjh_batch,
+    expected_otjh_from_batch,
+    _batch_alias_values,
     parse_month_bounds,
     monthly_target_training_plan,
     progress_entry_history_record,
@@ -595,10 +602,14 @@ from .caseload.application.otjh import (  # noqa: F401 - compatibility exports
     build_otjh_completed_entries,
 )
 from .caseload.application.serializers import (  # noqa: F401 - compatibility exports
+    caseload_curriculum_ksbs,
     serialize_case_file_shell,
     serialize_caseload_learner,
     serialize_caseload_dashboard_learner,
     build_caseload_matchers,
+)
+from .caseload.application.plan_pacing import (  # noqa: F401 - compatibility exports
+    plan_pacing_source,
 )
 from .reviews.infrastructure.templates import (  # noqa: F401 - compatibility exports
     TIMETABLE_PROGRESS_REVIEW_INTERVAL,

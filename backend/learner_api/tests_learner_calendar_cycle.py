@@ -570,13 +570,14 @@ class AssignedModuleLiveSessionTests(SimpleTestCase):
                 for i in range(1, 5)
             ],
         ]
+        # Every authoring component row carries its id, as the real read does.
         components = [
-            {'type': 'live_session', 'module_catalogue_id': 'MOD-1', 'week_id': week_id,
+            {'id': f'C-{week_id}', 'type': 'live_session', 'module_catalogue_id': 'MOD-1', 'week_id': week_id,
              'live_sessions_link': 'https://teams.microsoft.com/meet/one'}
             for week_id in ('W1', 'W2', 'W4')
         ]
         components.append({
-            'type': 'live_session', 'module_catalogue_id': 'MOD-1', 'week_id': 'W3',
+            'id': 'C-W3-OLD', 'type': 'live_session', 'module_catalogue_id': 'MOD-1', 'week_id': 'W3',
             'live_sessions_link': 'https://teams.microsoft.com/meet/old',
             'status': 'Inactive',
         })
@@ -615,6 +616,7 @@ class AssignedModuleLiveSessionTests(SimpleTestCase):
              patch.object(views, 'fetch_cohort_selected_holidays', return_value=[]), \
              patch.object(views, 'delivery_days_per_week', return_value=1), \
              patch('curriculum_api.delivery_calendar.module_session_plan_for_count', return_value=plan), \
+             patch('learner_api.calendar_shared_delivery.read_shared_calendar_slots', return_value={}), \
              patch.object(views, 'build_live_session_calendar_event', side_effect=lambda _row, session, **kwargs: {
                  'date': session['date'],
                  'sessionNumber': session['sessionNumber'],

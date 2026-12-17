@@ -133,6 +133,18 @@ class ActivityOnlyProgressReadTests(unittest.TestCase):
         self.assertNotIn('p.feedback', sql)
         self.assertEqual(params, [[1, 2], [3, 4]])
 
+    def test_activity_only_excludes_ids_through_an_anti_join(self):
+        (sql, params), = self.read(activity_only=True, exclude_progress_ids={3, 'x', 4})
+        flat = ' '.join(sql.split())
+        self.assertIn('not exists (select 1 from unnest(%s::bigint[]) as excluded(id) where excluded.id = p.id)', flat)
+        self.assertNotIn('= any(%s))', flat.split('learner_id = any(%s)')[1])
+        self.assertEqual(sorted(params[1]), [3, 4])
+
+    def test_activity_only_without_exclusions_has_no_anti_join(self):
+        (sql, params), = self.read(activity_only=True)
+        self.assertNotIn('not exists', sql)
+        self.assertEqual(params, [[1, 2]])
+
     def test_the_ksb_read_still_returns_the_reflection_text(self):
         (sql, _params), = self.read()
         self.assertIn('p.feedback', sql)
