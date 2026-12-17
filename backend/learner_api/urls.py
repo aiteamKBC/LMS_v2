@@ -49,6 +49,7 @@ from . import progress_transfer
 from . import support_tickets
 from . import reading_ocr
 from . import user_archive
+from . import learner_access
 
 from curriculum_api import session_results
 from .session_recovery import link_catchup
@@ -119,6 +120,7 @@ urlpatterns = [
     path("enrolment-users/options/", views.enrolment_user_options, name="enrolment-user-options"),
     path("enrolment-users/<int:pk>/", views.enrolment_user_detail, name="enrolment-user-detail"),
     path("enrolment-users/<int:pk>/archive/", user_archive.archive_user, name="enrolment-user-archive"),
+    path("enrolment-users/<int:pk>/access/", learner_access.change_learner_access, name="enrolment-user-access"),
     path("enrolment-users/<int:pk>/restore/", user_archive.restore_user, name="enrolment-user-restore"),
     path("enrolment-users/<int:pk>/fields/", views.enrolment_user_fields, name="enrolment-user-fields"),
     path("enrolment-users/<int:pk>/finish/", views.enrolment_user_finish, name="enrolment-user-finish"),

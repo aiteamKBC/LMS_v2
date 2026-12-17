@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Progress Review feedback</title>
+</head>
+<body style="margin:0;background:#f7f5ff;font-family:Segoe UI,Arial,sans-serif;color:#28223c;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f7f5ff">
+    <tr><td align="center" style="padding:24px 12px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="max-width:600px;border:1px solid #e5ddf1;border-radius:16px;">
+        <tr><td align="center" style="padding:24px;border-bottom:4px solid #7043bc;">
+          <img src="cid:{{ logo_cid }}" alt="Kent Business College" width="164" style="display:block;height:auto;">
+        </td></tr>
+        <tr><td style="padding:24px 28px;font-size:15px;line-height:1.6;">
+          <h1 style="margin:0 0 18px;font-size:24px;color:#481891;">Progress Review feedback</h1>
+          <p>Dear {{ name }},</p>
+          <p>{{ intro }}</p>
+          <p>{{ impact }}</p>
+          {% if note %}
+          <div style="padding:14px 18px;background:#f5f1ff;border-left:4px solid #7043bc;">
+            <strong style="color:#481891;">Please activate your account first</strong><br>{{ note }}
+          </div>
+          {% endif %}
+          <p>Please sign in to your employer account to give your feedback.</p>
+          {% for link in links %}
+          <table role="presentation" cellpadding="0" cellspacing="0" style="margin-bottom:12px;">
+            <tr><td bgcolor="#6030a5" style="border-radius:7px;padding:12px 22px;">
+              <a href="{{ link }}" style="color:white;text-decoration:none;font-weight:600;">Open feedback form{% if links|length > 1 %} {{ forloop.counter }} of {{ links|length }}{% endif %}</a>
+            </td></tr>
+          </table>
+          {% endfor %}
+          <p style="margin:24px 0 0;">Kind regards,<br><strong>Quality Support</strong><br>Kent Business College</p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>
