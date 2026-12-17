@@ -13,17 +13,21 @@ from coach_api.shared.domain.values import clean_email
 from coach_api.shared.domain.values import clean_text
 from coach_api.shared.infrastructure.log import logger
 from coach_api.timetable.infrastructure.calendar_records import calendar_record_has_launch_url
+from config.performance import stage as performance_stage
 from datetime import timedelta
 from django.db import transaction
 from django.utils import timezone
+from uuid import uuid4
 import curriculum_api.review_management.application.instance_lifecycle as review_application_instance_lifecycle
 import curriculum_api.review_management.domain.instance_rules as review_domain_instance_rules
 import curriculum_api.review_management.infrastructure.instance_rows as review_infrastructure_instance_rows
 
 
-def cancel_reserved_calendar_event(record: CoachCalendarEvent) -> tuple[CoachCalendarEvent, str]:
+def cancel_reserved_calendar_event(record: CoachCalendarEvent, *, release_version=None) -> tuple[CoachCalendarEvent, str]:
     """Cancel local booking state atomically, then reconcile Graph externally."""
     from coach_api import imported_meeting_ownership as meeting_ownership
+    from coach_api.booking_reservations import booking_version
+    from coach_api.outlook_review_links import ORGANIZER_NOTICE, clear_link_marker, guest_booking
     try:
         ownership_active = meeting_ownership.required_for_record(record)
         if ownership_active:
@@ -32,6 +36,10 @@ def cancel_reserved_calendar_event(record: CoachCalendarEvent) -> tuple[CoachCal
         raise LearnerCalendarConflict("This imported meeting needs ownership reconciliation before cancellation.") from None
     with transaction.atomic():
         current = CoachCalendarEvent.objects.select_for_update().get(pk=record.pk)
+        if release_version is not None and (not release_version or booking_version(current) != release_version):
+            raise LearnerCalendarConflict("The booking changed. Refresh the calendar before releasing it.")
+        if release_version is None and guest_booking(current):
+            raise LearnerCalendarConflict(ORGANIZER_NOTICE)
         if ownership_active:
             try:
                 if not meeting_ownership.required_for_record(current):
@@ -118,10 +126,27 @@ def cancel_reserved_calendar_event(record: CoachCalendarEvent) -> tuple[CoachCal
                     "The review status changed. Reload it before cancelling."
                 )
 
+        if release_version is not None:
+            from types import SimpleNamespace
+            from coach_api.review_rescheduling import archive_booking
+            archive_booking(current, SimpleNamespace(scheduled_date=None, scheduled_time=None, duration_minutes=0),
+                          retain_provider=True)
+            if ownership_active:
+                meeting_ownership.retire_after_cancel(current)
+            current.graph_event_id = current.graph_immutable_event_id = current.graph_organizer_email = ""
+            current.meeting_link = current.graph_web_link = current.meeting_provider = ""
+            # A future Graph create must not replay the old Outlook invitation.
+            current.operation_id = uuid4()
+            current.pending_previous_date = current.pending_previous_time = current.pending_previous_duration_minutes = None
+            current.last_graph_sync_error = ""
+            clear_link_marker(current)
         current.status = CoachCalendarEvent.STATUS_NOT_SCHEDULED
         current.scheduled_date = None
         current.scheduled_time = None
         current.sync_state = CoachCalendarEvent.SYNC_CANCELLED
+        if release_version is not None:
+            current.save()
+            return current, ""
         current.save(update_fields=[
             "status", "scheduled_date", "scheduled_time", "sync_state", "updated_at",
         ])
@@ -143,13 +168,16 @@ def cancel_reserved_calendar_event(record: CoachCalendarEvent) -> tuple[CoachCal
             current.meeting_link = ""
             current.graph_web_link = ""
             current.graph_event_id = ""
+            current.graph_immutable_event_id = ""
             current.graph_organizer_email = ""
             current.meeting_provider = ""
             current.sync_state = CoachCalendarEvent.SYNC_CANCELLED
+            clear_link_marker(current)
         current.save()
     return current, warning
 
 
+@performance_stage('calendar_sync')
 def synchronize_reserved_calendar_event(
     record_id: int,
     base_event: dict,
@@ -266,6 +294,14 @@ def synchronize_reserved_calendar_event(
             )
         raise
 
+    if record.event_type in {"mcr", "progress-review"}:
+        # A queue outage must not compensate/delete an already confirmed Graph meeting.
+        # The coach worker also discovers committed bookings independently of this request.
+        from coach_api.outlook_review_links import register_lms_review_bookings
+
+        def register_review():
+            register_lms_review_bookings(record_id=record.pk)
+        transaction.on_commit(register_review, robust=True)
     logger.info(
         "coach_calendar_graph_sync_completed",
         extra={

@@ -14,6 +14,7 @@ from coach_api.meetings.domain.sync_status import GRAPH_DELETE_SUCCESS
 from coach_api.meetings.domain.sync_status import TEAMS_SYNC_NOT_CONFIGURED_MESSAGE
 from coach_api.meetings.domain.sync_status import public_graph_sync_warning
 from coach_api.models import CoachCalendarEvent
+from config.performance import stage as performance_stage
 from coach_api.shared.domain.dates import format_date
 from coach_api.shared.domain.values import clean_email
 from coach_api.shared.domain.values import clean_text
@@ -288,7 +289,57 @@ def with_progress_review_employer(record: CoachCalendarEvent, base_event: dict) 
             "employerEmail": attendee["email"]}
 
 
+def translate_outlook_event_id(organizer_mailbox, source_id, source_type, target_type):
+    """Translate one Outlook ID, rejecting missing or ambiguous responses."""
+    owner_key = urllib_parse.quote(organizer_mailbox, safe="")
+    result = microsoft_graph_request(
+        "POST", f"users/{owner_key}/translateExchangeIds",
+        payload={"inputIds": [source_id], "sourceIdType": source_type,
+                 "targetIdType": target_type},
+    )
+    values = result.get("value") if isinstance(result, dict) else None
+    matches = [row for row in values or [] if isinstance(row, dict)
+               and row.get("sourceId") == source_id and clean_text(row.get("targetId"))]
+    if len(matches) != 1:
+        raise RuntimeError("The saved Outlook meeting identity could not be resolved.")
+    return clean_text(matches[0]["targetId"])
+
+
+def moved_outlook_event_id(record: CoachCalendarEvent, organizer_mailbox: str) -> str:
+    """Resolve a moved legacy event without mistaking a 404 for cancellation."""
+    from coach_api.graph_transport import GraphRequestError
+
+    owner_key = urllib_parse.quote(organizer_mailbox, safe="")
+    old_id = clean_text(record.graph_event_id)
+    stable_id = clean_text(record.graph_immutable_event_id)
+    if not stable_id:
+        stable_id = translate_outlook_event_id(organizer_mailbox, old_id,
+                                                "restId", "restImmutableEntryId")
+    current_id = translate_outlook_event_id(organizer_mailbox, stable_id,
+                                             "restImmutableEntryId", "restId")
+    if current_id == old_id:
+        raise RuntimeError("The saved Outlook meeting is unavailable. Its old time remains reserved.")
+    try:
+        current = microsoft_graph_request(
+            "GET", f"users/{owner_key}/events/{urllib_parse.quote(current_id, safe='')}?$select=id,onlineMeeting",
+        )
+    except GraphRequestError as exc:
+        if exc.status_code in {404, 410}:
+            raise RuntimeError("The saved Outlook meeting is unavailable. Its old time remains reserved.") from exc
+        raise
+    join_url = clean_text((current.get("onlineMeeting") or {}).get("joinUrl"))
+    if (clean_text(current.get("id")) != current_id
+            or not clean_text(record.meeting_link)
+            or join_url != clean_text(record.meeting_link)):
+        raise RuntimeError("The moved Outlook meeting could not be matched to this booking.")
+    return current_id
+
+
+@performance_stage('graph_teams')
 def sync_calendar_event_to_graph(record: CoachCalendarEvent, base_event: dict) -> str:
+    from coach_api.outlook_review_links import ORGANIZER_NOTICE, guest_booking
+    if guest_booking(record):
+        return ORGANIZER_NOTICE
     if not has_graph_credentials():
         return TEAMS_SYNC_NOT_CONFIGURED_MESSAGE
 
@@ -311,7 +362,8 @@ def sync_calendar_event_to_graph(record: CoachCalendarEvent, base_event: dict) -
             payload = {key: full_payload[key] for key in ('subject', 'start', 'end')}
             event_key = urllib_parse.quote(record.graph_event_id, safe="")
             event_path = f"users/{owner_key}/events/{event_key}"
-            if clean_text(base_event.get("source")).lower() == "progress-review":
+            if (clean_text(base_event.get("source")).lower() == "progress-review"
+                    and clean_text(base_event.get("importedReviewType")).casefold() != "personal support plan"):
                 try:
                     payload.update(refreshed_progress_review_fields(
                         record, event_path, full_payload,
@@ -321,11 +373,18 @@ def sync_calendar_event_to_graph(record: CoachCalendarEvent, base_event: dict) -
                     logger.warning("Could not refresh Progress Review meeting details for %s: %s",
                                    record.event_key, exc)
                     refresh_warning = PROGRESS_REVIEW_REFRESH_WARNING
-            response = microsoft_graph_request(
-                "PATCH",
-                event_path,
-                payload=payload,
-            )
+            try:
+                response = microsoft_graph_request("PATCH", event_path, payload=payload)
+            except RuntimeError as exc:
+                from coach_api.graph_transport import GraphRequestError
+                if not isinstance(exc, GraphRequestError) or exc.status_code not in {404, 410}:
+                    raise
+                # A regular Outlook ID can change after a move. Translate it
+                # and verify the Teams join URL before retrying the same PATCH.
+                current_id = moved_outlook_event_id(record, organizer_mailbox)
+                event_key = urllib_parse.quote(current_id, safe="")
+                event_path = f"users/{owner_key}/events/{event_key}"
+                response = microsoft_graph_request("PATCH", event_path, payload=payload)
             if not response:
                 response = microsoft_graph_request(
                     "GET",
@@ -364,6 +423,23 @@ def sync_calendar_event_to_graph(record: CoachCalendarEvent, base_event: dict) -
             response_join_url = clean_text(online_meeting.get("joinUrl"))
 
     record.graph_event_id = response_event_id
+    if response_event_id and record.event_type in {"mcr", "progress-review"}:
+        if response_event_id != previous_event_id:
+            record.graph_immutable_event_id = ""
+        if not record.graph_immutable_event_id:
+            try:
+                stable_event = microsoft_graph_request(
+                    "GET", f"users/{owner_key}/events/{urllib_parse.quote(response_event_id, safe='')}?$select=id",
+                    extra_headers={"Prefer": 'IdType="ImmutableId"'},
+                )
+                if isinstance(stable_event, dict):
+                    stable_id = clean_text(stable_event.get("id"))
+                    if stable_id and stable_id != response_event_id:
+                        record.graph_immutable_event_id = stable_id
+            except RuntimeError:
+                # The appointment itself succeeded. A missing stable ID means
+                # later external cancellation must be reviewed, not guessed.
+                logger.warning("Could not obtain stable Outlook event identity")
     record.graph_organizer_email = organizer_mailbox if response_event_id else ""
     record.meeting_provider = "Microsoft Teams" if (response_event_id or response_join_url or response_web_link) else ""
     record.meeting_link = response_join_url or record.meeting_link or response_web_link
@@ -418,6 +494,9 @@ def delete_calendar_event_from_graph_detailed(record: CoachCalendarEvent) -> tup
     """
     if not clean_text(record.graph_event_id):
         return GRAPH_DELETE_NOT_REQUIRED, ""
+    from coach_api.outlook_review_links import ORGANIZER_NOTICE, guest_booking
+    if guest_booking(record):
+        return GRAPH_DELETE_FAILED, ORGANIZER_NOTICE
     if not has_graph_credentials():
         return GRAPH_DELETE_FAILED, "Microsoft Graph credentials are not configured."
 

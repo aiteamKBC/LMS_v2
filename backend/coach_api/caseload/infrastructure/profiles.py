@@ -400,7 +400,24 @@ def fetch_caseload_dashboard_profiles(owner_email: str) -> list[LearnerProfile]:
     return rows
 
 
-def fetch_caseload_timetable_profiles(owner_email: str) -> list[LearnerProfile]:
+def fetch_caseload_learner_ids(owner_email: str) -> set[int]:
+    """Return only the caseload learner ids, without the dashboard datasets.
+
+    ``fetch_caseload_dashboard_profiles`` prefetches KSB, plan and activity
+    rows for the whole caseload; a caller that needs nothing but membership
+    must not pay for them (see ``fetch_caseload_timetable_profiles``).
+    ``username`` is a property over ``full_name``, so the same emptiness
+    filter is applied here and caseload membership is unchanged.
+    """
+    rows = (
+        LearnerProfile.objects.annotate(coach_email_key=Lower(Trim("coach_email")))
+        .filter(coach_email_key=normalize_email(owner_email))
+        .values_list("id", "full_name")
+    )
+    return {int(learner_id) for learner_id, full_name in rows if clean_text(full_name)}
+
+
+def fetch_caseload_timetable_profiles(owner_email: str, *, learner_id: int | None = None) -> list[LearnerProfile]:
     """Load only identity and review-schedule fields needed by the timetable.
 
     The dashboard loader also prefetches KSB evidence, quiz answers and learner
@@ -420,6 +437,9 @@ def fetch_caseload_timetable_profiles(owner_email: str) -> list[LearnerProfile]:
         )
         .order_by("full_name", "id")
     )
+    if learner_id is not None:
+        queryset = queryset.filter(pk=learner_id).select_related(
+            'programme_record', 'cohort_record', 'group_record')
     rows = [row for row in queryset if clean_text(row.username)]
     # Calendar projection needs identity, schedule and PR contacts, not full
     # training plans, evidence or dashboard contract metrics. Keep the source

@@ -33,6 +33,6 @@ def calendar_idempotency_key(request) -> str:
 
 
 CALENDAR_GRAPH_SYNC_FIELDS = [
-    "sync_state", "last_graph_sync_error", "graph_event_id", "graph_organizer_email",
+    "sync_state", "last_graph_sync_error", "graph_event_id", "graph_immutable_event_id", "graph_organizer_email",
     "meeting_provider", "meeting_link", "graph_web_link", "updated_at",
 ]

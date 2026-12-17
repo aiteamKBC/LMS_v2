@@ -1,6 +1,7 @@
 """Link calendar bookings to review instances."""
 
 from coach_api.models import CoachCalendarEvent
+from config.performance import stage as performance_stage
 from coach_api.shared.domain.values import clean_text
 import curriculum_api.review_management.application.instance_creation as review_application_instance_creation
 import curriculum_api.review_management.application.instance_lifecycle as review_application_instance_lifecycle
@@ -37,6 +38,7 @@ def require_review_template_for_first_linkage(review_template_id: str) -> dict:
     return template_row
 
 
+@performance_stage('review_instance')
 def ensure_review_instance_for_calendar_record(record: CoachCalendarEvent, base_event: dict) -> None:
     """Creates (idempotently) the durable curriculum.review_instances row for
     a Curriculum-driven occurrence the moment it is first scheduled, and

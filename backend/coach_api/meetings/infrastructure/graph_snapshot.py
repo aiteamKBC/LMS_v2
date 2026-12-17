@@ -50,8 +50,9 @@ def coach_meeting_graph_target(record: CoachCalendarEvent) -> tuple[str, dict | 
     # event still knows its onlineMeeting, so ask Graph for the Teams join URL
     # before trying to resolve the onlineMeeting by joinWebUrl.
     if graph_event_id and (not join_url or "teams.microsoft" not in join_url.casefold()):
+        from coach_api.outlook_review_links import event_mailbox
+        owner_key = urllib_parse.quote(event_mailbox(record, organizer), safe="")
         event_key = urllib_parse.quote(graph_event_id, safe="")
-        owner_key = urllib_parse.quote(organizer, safe="")
         event = microsoft_graph_request("GET", f"users/{owner_key}/events/{event_key}")
         online_meeting = event.get("onlineMeeting") or {}
         join_url = clean_text(online_meeting.get("joinUrl")) or join_url

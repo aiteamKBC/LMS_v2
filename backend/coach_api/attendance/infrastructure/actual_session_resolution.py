@@ -38,7 +38,7 @@ def strict_imported_meeting_target(record, *, identity_out=None):
     event_id = clean_text(record.graph_event_id)
     if not organizer or not event_id:
         return '', _target_error('MEETING_TARGET_UNVERIFIED')
-    from .outlook_review_links import event_mailbox
+    from coach_api.outlook_review_links import event_mailbox
     event = microsoft_graph_request('GET',
         f"users/{urlparse.quote(event_mailbox(record, organizer), safe='')}/events/{urlparse.quote(event_id, safe='')}")
     if not isinstance(event, dict) or clean_text(event.get('id')) != event_id:

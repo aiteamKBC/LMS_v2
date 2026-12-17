@@ -10,7 +10,7 @@ from coach_api.reviews.infrastructure.templates import resolve_review_display_ti
 from django.conf import settings
 
 
-COACH_MEETING_SUMMARY_MODEL = getattr(settings, "OPENAI_MEETING_SUMMARY_MODEL", "") or getattr(settings, "OPENAI_MODEL", "gpt-4o-mini")
+COACH_MEETING_SUMMARY_MODEL = getattr(settings, "OPENAI_MEETING_SUMMARY_MODEL", "") or getattr(settings, "OPENAI_MODEL", "gpt-6.1-terra")
 
 
 # How much transcript the recap prompt may carry. The previous 18,000 was

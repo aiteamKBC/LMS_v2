@@ -390,7 +390,7 @@ def build_catchup_calendar_event(
         )
     )
 
-    from coach_api.booking_reservations import review_occupies_slot
+    from coach_api.booking_reservations import booking_version, review_occupies_slot
     return {
         "eventKey": record.event_key,
         "id": record.event_key,
@@ -426,6 +426,7 @@ def build_catchup_calendar_event(
         "isTimeEstimated": is_time_estimated,
         "priority": generated_event_priority(record.status, target_date, display_date),
         "bookingReserved": review_occupies_slot(record),
+        "bookingVersion": booking_version(record),
         "status": record.status,
         "sourceStatus": schedule_status_label(record.status),
         "rawPlanned": target_date.isoformat(),
@@ -662,7 +663,10 @@ def event_note_lines(base_event: dict, record: CoachCalendarEvent | None) -> lis
 
 
 def overlay_calendar_record(base_event: dict, record: CoachCalendarEvent | None, imported_overlay=None, *, compact=False) -> dict:
+    from coach_api.outlook_review_links import guest_booking
     event = dict(base_event)
+    if guest_booking(record):
+        event["organizerManaged"] = True
     # Aptem's status remains provenance. A verified LMS meeting controls the
     # calendar display status, while sourceStatus keeps the imported value.
     aptem_review = clean_text(base_event.get("reviewSource")).casefold() == "aptem"
@@ -714,10 +718,11 @@ def overlay_calendar_record(base_event: dict, record: CoachCalendarEvent | None,
     graph_web_link = clean_text(record.graph_web_link) if meeting_visible else ""
     meeting_provider = clean_text(record.meeting_provider) if meeting_visible else ""
 
-    from coach_api.booking_reservations import review_occupies_slot
+    from coach_api.booking_reservations import booking_version, review_occupies_slot
     event.update(
         {
             "bookingReserved": review_occupies_slot(record),
+            "bookingVersion": booking_version(record),
             "id": base_event["eventKey"],
             "date": display_date.isoformat(),
             "year": display_date.year,

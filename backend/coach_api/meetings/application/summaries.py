@@ -144,7 +144,7 @@ def openai_meeting_summary(
         # JSON content when a GPT-5 reasoning model was configured.
         "max_completion_tokens": 4000,
     }
-    if COACH_MEETING_SUMMARY_MODEL.lower().startswith("gpt-5"):
+    if COACH_MEETING_SUMMARY_MODEL.lower().startswith(("gpt-5", "gpt-6")):
         completion_options["reasoning_effort"] = "low"
 
     response = client.chat.completions.create(

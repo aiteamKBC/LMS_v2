@@ -439,6 +439,23 @@ def collect_live_session_events(
         occurrences_by_series_and_number = {}
     today = date.today()
 
+    # A placement supplies a cohort date, but is not itself an authored lecture.
+    # Retain legacy explicitly dated module schedules, authored live cards and
+    # booked series. Only reject inferred learner slots with none of these.
+    undated_unconfigured_modules = set()
+    if not require_coach_access:
+        component_modules = {clean_text(card.get('module_catalogue_id')) for card in calendar_components}
+        fallback_modules = sorted(set(module_ids) - component_modules - set(active_series_by_module))
+        if fallback_modules:
+            undated_unconfigured_modules = {
+                clean_text(module.get('module_catalogue_id'))
+                for module in authoring_fetch_all(
+                    AUTHORING_MODULES_TABLE, 'module_catalogue_id = ANY(%s)', [fallback_modules],
+                    ensure_tables=False, columns=['module_catalogue_id', 'start_date'],
+                )
+                if not module.get('start_date')
+            }
+
     events: list[dict] = []
     scoped_rows = []
     for row, programme, cohort, group in scoped_training_rows:
@@ -447,6 +464,8 @@ def collect_live_session_events(
             continue
 
         module_catalogue_id = clean_text(row.get("_meta", {}).get("module_catalogue_id"))
+        if module_catalogue_id in undated_unconfigured_modules:
+            continue
         module_weeks = weeks_by_module.get(module_catalogue_id) or []
         # The stored session count leads: this builds a SESSION calendar, and a
         # module delivered Mon+Thu runs two sessions per authored week, so
@@ -467,8 +486,6 @@ def collect_live_session_events(
     ])}
     for row, programme, cohort, group, module_catalogue_id, module_weeks, session_count in scoped_rows:
         plan = module_session_plan_for_count(calendars[module_catalogue_id], session_count)
-        if plan["warnings"]:
-            continue
 
         identity_slots = authored_calendar_slots(
             module_catalogue_id, module_weeks, calendar_components, active_series, occurrences,
@@ -521,6 +538,15 @@ def collect_live_session_events(
                         event['meetingLink'] = ''
                         event = apply_shared_calendar_slot(event, shared_slot)
                         event['notes'] = f"{event['title']}."
+                    # A broken occurrence binding is not a new planned lecture.
+                    # Keep the stored card for review, but never invent a date
+                    # in the operational learner calendar. A verified shared
+                    # occurrence above remains eligible.
+                    if plan['warnings'] and not event.get('occurrenceId'):
+                        continue
+                    if (not require_coach_access and has_identity(settings)
+                            and not event.get('occurrenceId')):
+                        continue
                 if ((not include_past and date.fromisoformat(event['date']) < today)
                         or (start_date and date.fromisoformat(event['date']) < start_date)
                         or (end_date and date.fromisoformat(event['date']) > end_date)):
@@ -528,6 +554,8 @@ def collect_live_session_events(
                 events.append(event)
             continue
 
+        if plan["warnings"]:
+            continue
         ordered_weeks = sorted(module_weeks, key=lambda week: parse_int(week.get("week_number"), 0))
         delivery_days = delivery_days_per_week(row)
         tracked_series = active_series_by_module.get(module_catalogue_id) or {}

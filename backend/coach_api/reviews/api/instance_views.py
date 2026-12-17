@@ -54,6 +54,7 @@ from django.db import transaction
 from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
+from uuid import uuid4
 from learner_api.models import LearnerProfile
 from learner_api.review_progress_snapshot import UnresolvedTrainingPlanTarget
 from learner_api.review_progress_snapshot import build_progress_snapshot
@@ -328,7 +329,10 @@ def coach_review_instance_book(request, instance_id):
     from coach_api.review_sources import booking_for_imported_review, ReviewIdentityConflict
     try:
         record_preview = booking_for_imported_review(learner, source_review)
-        placeholder_preview = imported_booking_state.unreserved_placeholder(record_preview)
+        placeholder_preview = (imported_booking_state.unreserved_placeholder(record_preview)
+                               or bool(record_preview and record_preview.status == CoachCalendarEvent.STATUS_NOT_SCHEDULED
+                                       and record_preview.sync_state == CoachCalendarEvent.SYNC_CANCELLED
+                                       and not record_preview.scheduled_date))
         if not same_persisted_slot:
             from coach_api.booking_availability import ensure_coach_review_slot_available
             ensure_coach_review_slot_available(owner_email, scheduled_date, scheduled_time,
@@ -344,7 +348,10 @@ def coach_review_instance_book(request, instance_id):
             # An abandoned attempt can leave a row that never reserved a slot.
             # Reserving it is this booking, not a second appointment, so it
             # takes the reservation path instead of the "already booked" one.
-            placeholder = imported_booking_state.unreserved_placeholder(record)
+            placeholder = (imported_booking_state.unreserved_placeholder(record)
+                           or bool(record and record.status == CoachCalendarEvent.STATUS_NOT_SCHEDULED
+                                   and record.sync_state == CoachCalendarEvent.SYNC_CANCELLED
+                                   and not record.scheduled_date))
             if record and not placeholder:
                 if record.status != CoachCalendarEvent.STATUS_SCHEDULED:
                     return coach_error(request, code="BOOKING_CONFLICT", message="This booking is no longer in a schedulable state.", status=409)
@@ -373,11 +380,23 @@ def coach_review_instance_book(request, instance_id):
                     sync_state=CoachCalendarEvent.SYNC_PENDING,
                 )
                 if placeholder:
+                    was_cancelled = record.sync_state == CoachCalendarEvent.SYNC_CANCELLED
                     for field, value in reserved.items():
                         setattr(record, field, value)
+                    if was_cancelled:
+                        # A cancelled appointment needs a fresh Graph create identity.
+                        record.operation_id = uuid4()
+                        record.graph_event_id = ""
+                        record.graph_immutable_event_id = ""
+                        record.graph_organizer_email = ""
+                        record.graph_web_link = ""
+                        record.meeting_link = ""
+                        record.meeting_provider = ""
                     if not clean_text(record.idempotency_key):
                         record.idempotency_key = record.event_key
-                    record.save(update_fields=[*reserved, "idempotency_key", "updated_at"])
+                    record.save(update_fields=[*reserved, "operation_id", "idempotency_key",
+                        "graph_event_id", "graph_immutable_event_id", "graph_organizer_email",
+                        "graph_web_link", "meeting_link", "meeting_provider", "updated_at"])
                 else:
                     record = CoachCalendarEvent.objects.create(
                         event_key=instance_id, idempotency_key=instance_id,

@@ -75,6 +75,24 @@ import curriculum_api.review_management.domain.instance_rules as review_domain_i
 import curriculum_api.review_management.infrastructure.instance_rows as review_infrastructure_instance_rows
 
 
+def coach_session_availability_error(kind, owner, day, start, duration, record=None):
+    from coach_api.booking_availability import CoachAvailabilityUnavailable, ensure_coach_outlook_available, ensure_coach_support_slot_available
+    from coach_api.booking_reservations import calendar_record_occupies_slot
+    if kind not in {"student-support", "catch-up"}:
+        return None
+    if record and calendar_record_occupies_slot(record) and (
+            record.scheduled_date, record.scheduled_time, record.duration_minutes) == (day, start, duration):
+        return None
+    check = ensure_coach_support_slot_available if kind == "student-support" else ensure_coach_outlook_available
+    try:
+        check(owner, day, start, duration, **({"record": record} if record else {}))
+    except LearnerCalendarConflict as exc:
+        return JsonResponse({"detail": str(exc)}, status=409)
+    except CoachAvailabilityUnavailable as exc:
+        return JsonResponse({"detail": str(exc)}, status=503)
+    return None
+
+
 @coach_access_required
 @require_GET
 def coach_timetable_event_artifact_content(request, event_key, artifact_type, artifact_id):
@@ -152,18 +170,11 @@ def coach_timetable_schedule_event(request):
             exclude_record=catchup_record,
         ):
             return JsonResponse({"detail": "This learner is busy at that time. Choose another time."}, status=409)
-        if (catchup_record.event_type == "student-support"
-                and (catchup_record.scheduled_date, catchup_record.scheduled_time, catchup_record.duration_minutes)
-                != (scheduled_date, scheduled_time, duration_minutes)):
-            from coach_api.booking_availability import CoachAvailabilityUnavailable, ensure_coach_support_slot_available
-            try:
-                ensure_coach_support_slot_available(
-                    owner_email, scheduled_date, scheduled_time, duration_minutes, record=catchup_record,
-                )
-            except LearnerCalendarConflict as exc:
-                return JsonResponse({"detail": str(exc)}, status=409)
-            except CoachAvailabilityUnavailable as exc:
-                return JsonResponse({"detail": str(exc)}, status=503)
+        error = coach_session_availability_error(catchup_record.event_type, owner_email, scheduled_date,
+                                                scheduled_time, duration_minutes, catchup_record)
+        if error is not None:
+            return error
+        catchup_record.owner_name = owner_name or catchup_record.owner_name
         catchup_record.scheduled_date = scheduled_date
         catchup_record.scheduled_time = scheduled_time
         catchup_record.duration_minutes = duration_minutes
@@ -219,6 +230,9 @@ def coach_timetable_schedule_event(request):
             learner, scheduled_date, scheduled_time, duration_minutes, timezone_offset_minutes
         ):
             return JsonResponse({"detail": "This learner is busy at that time. Choose another time."}, status=409)
+        error = coach_session_availability_error("catch-up", owner_email, scheduled_date, scheduled_time, duration_minutes)
+        if error is not None:
+            return error
         target_date = scheduled_date
 
         record, _ = CoachCalendarEvent.objects.get_or_create(
@@ -300,12 +314,16 @@ def coach_timetable_schedule_event(request):
         current_session = CoachCalendarEvent.objects.filter(
             event_key=event_key, owner_email__iexact=owner_email,
             learner_profile_id=int(base_event["learnerId"]), event_type=session_type,
-        ).only("event_type", "status", "scheduled_date", "scheduled_time", "duration_minutes").first()
+        ).first()
         try:
             validate_coach_session_start(session_type, scheduled_date, scheduled_time, duration_minutes,
                                          existing=current_session)
         except ValueError as exc:
             return validation_error_response(ValidationError({"scheduledTime": [str(exc)]}))
+        error = coach_session_availability_error(session_type, owner_email, scheduled_date, scheduled_time,
+                                                duration_minutes, current_session)
+        if error is not None:
+            return error
     if (
         base_event.get("reviewSource") == "aptem"
         and base_event.get("status") == CoachCalendarEvent.STATUS_COMPLETED
@@ -621,14 +639,9 @@ def coach_timetable_book_event(request):
     ):
         return JsonResponse({"detail": "This learner is busy at that time. Choose another time."}, status=409)
 
-    if session_type == "student-support":
-        from coach_api.booking_availability import CoachAvailabilityUnavailable, ensure_coach_support_slot_available
-        try:
-            ensure_coach_support_slot_available(owner_email, scheduled_date, scheduled_time, duration_minutes)
-        except LearnerCalendarConflict as exc:
-            return JsonResponse({"detail": str(exc)}, status=409)
-        except CoachAvailabilityUnavailable as exc:
-            return JsonResponse({"detail": str(exc)}, status=503)
+    error = coach_session_availability_error(session_type, owner_email, scheduled_date, scheduled_time, duration_minutes)
+    if error is not None:
+        return error
 
     try:
         record, created = reserve_coach_calendar_booking(
@@ -749,7 +762,17 @@ def coach_timetable_event_action(request):
         return validation_error_response(exc)
 
     if event_key.startswith("imported-review:"):
-        return coach_error(request, code="BOOKING_CONFLICT", message="Open the migrated review for its meeting actions.", status=409)
+        if action != "cancel":
+            return coach_error(request, code="BOOKING_CONFLICT", message="Open the migrated review for its meeting actions.", status=409)
+        from coach_api.imported_review_cancellation import cancel, ImportedMeetingCancelConflict
+        try:
+            cancel(authenticated_coach_email(request), event_key)
+        except ImportedMeetingCancelConflict as exc:
+            return coach_error(request, code="BOOKING_CONFLICT", message=str(exc), status=409)
+        updated_event, _ = find_generated_timetable_event(authenticated_coach_email(request), event_key)
+        if not updated_event:
+            return coach_error(request, code="BOOKING_CONFLICT", message="Meeting cancelled. Reload the Review to see its current state.", status=409)
+        return JsonResponse({"event": updated_event, "warning": ""})
 
     owner_email = authenticated_coach_email(request)
 

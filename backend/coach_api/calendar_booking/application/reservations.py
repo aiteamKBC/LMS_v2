@@ -14,6 +14,7 @@ from coach_api.timetable.application.events import build_timetable_event_key
 from coach_api.timetable.domain.events import BOOKED_EVENT_TITLES
 from coach_api.timetable.domain.events import TIMETABLE_DEFAULT_DURATION_MINUTES
 from coach_api.timetable.infrastructure.calendar_records import imported_review_calendar_rows
+from config.performance import stage as performance_stage
 from curriculum_api.views import england_non_delivery_reason
 from datetime import date
 from datetime import datetime
@@ -94,6 +95,7 @@ class LearnerSessionAlreadyBooked(LearnerCalendarConflict):
     """The learner already has this session type in the requested week."""
 
 
+@performance_stage('learner_lock')
 def lock_learner_calendar(learner_id: int) -> None:
     """Serialize all booking types for one learner inside the current transaction."""
     CoachCalendarSequence.objects.select_for_update().get_or_create(
@@ -120,7 +122,7 @@ def find_learner_calendar_conflict(
     exclude_record_id: int | None = None,
 ) -> CoachCalendarEvent | None:
     """Return an existing LMS session whose local time overlaps this slot."""
-    from coach_api.booking_reservations import OCCUPANCY_FIELDS, calendar_record_occupies_slot
+    from coach_api.booking_reservations import OCCUPANCY_FIELDS, calendar_record_occupies_slot, occupied_calendar_slots
     requested_start = datetime.combine(scheduled_date, scheduled_time)
     requested_end = requested_start + timedelta(minutes=duration_minutes)
     identity = Q(learner_profile_id=learner_id)
@@ -130,10 +132,11 @@ def find_learner_calendar_conflict(
         # different numeric identity from the canonical learner profile.
         identity |= Q(learner_email__iexact=normalized_email)
 
-    candidates = CoachCalendarEvent.objects.filter(
-        identity,
-        scheduled_date__range=(scheduled_date - timedelta(days=1), requested_end.date()),
-        scheduled_time__isnull=False,
+    candidates = CoachCalendarEvent.objects.filter(identity).filter(
+        Q(scheduled_date__range=(scheduled_date - timedelta(days=1), requested_end.date()),
+          scheduled_time__isnull=False)
+        | Q(pending_previous_date__range=(scheduled_date - timedelta(days=1), requested_end.date()),
+            pending_previous_time__isnull=False)
     )
     if exclude_record_id is not None:
         candidates = candidates.exclude(pk=exclude_record_id)
@@ -143,12 +146,13 @@ def find_learner_calendar_conflict(
     ):
         if not calendar_record_occupies_slot(existing):
             continue
-        existing_start = datetime.combine(existing.scheduled_date, existing.scheduled_time)
-        existing_end = existing_start + timedelta(
-            minutes=existing.duration_minutes or TIMETABLE_DEFAULT_DURATION_MINUTES
-        )
-        if requested_start < existing_end and requested_end > existing_start:
-            return existing
+        for slot_day, slot_time, slot_duration in occupied_calendar_slots(existing):
+            existing_start = datetime.combine(slot_day, slot_time)
+            existing_end = existing_start + timedelta(
+                minutes=slot_duration or TIMETABLE_DEFAULT_DURATION_MINUTES
+            )
+            if requested_start < existing_end and requested_end > existing_start:
+                return existing
     return None
 
 
@@ -196,13 +200,15 @@ def find_learner_same_session_in_week(
     candidates = CoachCalendarEvent.objects.filter(
         identity,
         event_type__iexact=clean_text(session_type),
-        scheduled_date__range=(week_start, week_end),
-        scheduled_time__isnull=False,
         status__in=(
             CoachCalendarEvent.STATUS_SCHEDULED,
             CoachCalendarEvent.STATUS_IN_PROGRESS,
             CoachCalendarEvent.STATUS_AWAITING_SIGNATURE,
         ),
+    ).filter(
+        Q(scheduled_date__range=(week_start, week_end), scheduled_time__isnull=False)
+        | Q(pending_previous_date__range=(week_start, week_end),
+            pending_previous_time__isnull=False)
     )
     if exclude_record_id is not None:
         candidates = candidates.exclude(pk=exclude_record_id)
@@ -421,6 +427,7 @@ def reserve_coach_calendar_booking(
         raise
 
 
+@performance_stage('sync_finalize')
 def finalize_calendar_graph_sync(record: CoachCalendarEvent, warning: str) -> None:
     record.sync_state = CoachCalendarEvent.SYNC_SYNCED
     record.last_graph_sync_error = public_graph_sync_warning(warning)
@@ -478,6 +485,7 @@ def sync_scheduled_review_instance(record: CoachCalendarEvent, *, coach_reschedu
         return record
 
 
+@performance_stage('booking_persist')
 def persist_calendar_sync_reservation(
     candidate: CoachCalendarEvent, *, review_event: dict | None = None,
     coach_reschedule=False, expected_booking=None, overlay=None,
@@ -495,6 +503,9 @@ def persist_calendar_sync_reservation(
         "scheduled_date",
         "scheduled_time",
         "duration_minutes",
+        "pending_previous_date",
+        "pending_previous_time",
+        "pending_previous_duration_minutes",
         "status",
         "notes",
         # The Curriculum linkage travels with the scheduling inputs. It is set
@@ -514,6 +525,9 @@ def persist_calendar_sync_reservation(
     with transaction.atomic():
         lock_learner_calendar(candidate.learner_profile_id)
         record = CoachCalendarEvent.objects.select_for_update().get(pk=candidate.pk)
+        from coach_api.outlook_review_links import ORGANIZER_NOTICE, guest_booking
+        if guest_booking(record):
+            raise LearnerCalendarConflict(ORGANIZER_NOTICE)
         from coach_api.reconciliation_links import require_schedulable
         reconciliation = require_schedulable(record, **({'allow_started': True} if coach_reschedule else {}))
         if record.sync_state in {

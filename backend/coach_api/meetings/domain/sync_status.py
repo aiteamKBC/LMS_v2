@@ -45,6 +45,9 @@ def public_graph_sync_warning(raw_message: str | None) -> str:
     message = clean_text(raw_message)
     if not message:
         return ""
+    from coach_api.outlook_review_reconciliation import REVIEW_REQUIRED
+    if message == REVIEW_REQUIRED:
+        return message
     if message in {
         TEAMS_SYNC_PERMISSION_MESSAGE, TEAMS_SYNC_NOT_CONFIGURED_MESSAGE,
         TEAMS_SYNC_TEMPORARY_MESSAGE, TEAMS_SYNC_LINK_MISSING_MESSAGE,

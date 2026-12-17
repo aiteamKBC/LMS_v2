@@ -33,6 +33,10 @@ def coach_timetable(request):
     sync_catchup_outcomes(owner_email=owner_email)
 
     try:
+        # Read before projection: a concurrent booking change will trigger revalidation.
+        from coach_api.outlook_review_links import review_booking_revision
+        revision = (review_booking_revision(owner_email)
+                    if request.headers.get('X-Review-Booking-Revision') == '1' else None)
         timetable_payload = collect_generated_timetable(
             owner_email,
             start_date=start_date,
@@ -40,6 +44,7 @@ def coach_timetable(request):
             include_live_sessions=include_live_sessions,
             include_scheduler_queues=include_scheduler_queues,
             include_unlinked_bookings=True,
+            include_progress_review_signoff=request.GET.get('include_progress_review_signoff') == '1',
         )
         # Elapsed meetings show Ended, or Completed when the learner attended.
         from coach_api.meeting_outcomes import annotate_meeting_outcomes
@@ -63,5 +68,6 @@ def coach_timetable(request):
             "events": timetable_payload["events"],
             "reviewGenerationIssues": timetable_payload.get("reviewGenerationIssues", []),
             "schedulerQueues": timetable_payload.get("schedulerQueues", {}),
+            **({"reviewBookingRevision": revision} if revision is not None else {}),
         }
     )

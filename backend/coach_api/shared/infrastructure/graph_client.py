@@ -6,6 +6,7 @@ from coach_api.shared.infrastructure.graph_settings import MICROSOFT_GRAPH_DEFAU
 from coach_api.shared.infrastructure.graph_settings import MICROSOFT_GRAPH_DEFAULT_SCOPE
 from coach_api.shared.infrastructure.graph_settings import MICROSOFT_GRAPH_DEFAULT_TIMEZONE
 from config.observability import metric_event
+from config.performance import stage as performance_stage
 from config.retry import retry_call
 from time import monotonic
 from time import perf_counter
@@ -139,6 +140,7 @@ def _fetch_microsoft_graph_token(settings: dict, cache_key: str) -> str:
     return access_token
 
 
+@performance_stage('graph_http')
 def microsoft_graph_request(
     method: str, path: str, *, payload: dict | None = None,
     extra_headers: dict | None = None,

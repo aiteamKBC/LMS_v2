@@ -27,6 +27,7 @@ from coach_api.reviews.domain.imported_forms import _imported_review_field
 from coach_api.reviews.domain.imported_forms import _migrated_booking_adoption_version
 from coach_api.reviews.domain.types import REVIEW_TYPE_CODE_MCM
 from coach_api.shared.domain.dates import format_time_value
+from coach_api.shared.domain.values import clean_email
 from coach_api.shared.domain.values import clean_text
 from coach_api.shared.infrastructure.databases import get_learner_db_alias
 from coach_api.timetable.infrastructure.calendar_records import calendar_record_has_launch_url
@@ -506,4 +507,19 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
         _calendar, definition["booking"] = booking_state(
             canonical_owner, learner, review, saved_instance, preview_only=preview_only,
         )
+    from coach_api.review_sources import booking_for_imported_review, ReviewIdentityConflict
+    try:
+        cancellable = booking_for_imported_review(learner, review, saved_instance)
+    except ReviewIdentityConflict:
+        cancellable = None
+    # A read-only view-as still shows whether the assigned coach has this action.
+    # coach_access_required continues to reject view-as writes server-side.
+    definition["canCancelMeeting"] = bool(
+        cancellable
+        and family in {"MCM", "PR", "PR_SKILLS_RADAR", "PSP"}
+        and clean_email(cancellable.owner_email) == canonical_owner
+        and not cancellable.review_instance_id and not cancellable.review_template_id
+        and cancellable.sync_state in {CoachCalendarEvent.SYNC_SYNCED, CoachCalendarEvent.SYNC_FAILED}
+        and cancellable.graph_event_id and cancellable.scheduled_date and cancellable.scheduled_time
+    )
     return definition

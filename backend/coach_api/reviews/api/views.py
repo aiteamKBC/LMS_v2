@@ -4,6 +4,7 @@ from coach_api.auth import authenticated_coach_email
 from coach_api.auth import coach_access_required
 from coach_api.caseload.infrastructure.aptem_ids import resolve_effective_aptem_ids
 from coach_api.caseload.infrastructure.profiles import fetch_caseload_dashboard_profiles
+from coach_api.caseload.infrastructure.profiles import fetch_caseload_learner_ids
 from coach_api.caseload.infrastructure.profiles import fetch_owner_active_learner_profiles
 from coach_api.errors import coach_error
 from coach_api.errors import request_id_for
@@ -48,6 +49,7 @@ from django.db import DatabaseError
 from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_POST
 import curriculum_api.review_management.application.instance_creation as review_application_instance_creation
 import curriculum_api.review_management.application.instance_definitions as review_application_instance_definitions
 import curriculum_api.review_management.application.instance_lifecycle as review_application_instance_lifecycle
@@ -255,6 +257,51 @@ def coach_review_learner_additions_create(request):
         "targetDate": target_date.isoformat(),
         "status": instance.get("status"),
     }, status=201)
+
+
+@coach_access_required
+@require_POST
+def coach_review_outlook_reconcile(request):
+    """Check this coach's future Review reservations before showing a date's slots."""
+    owner_email = authenticated_coach_email(request).strip().casefold()
+    try:
+        payload = parse_json_body(request)
+        validator = ObjectValidator(payload)
+        day = validator.iso_date("date", required=True)
+        validator.check()
+    except ValidationError as exc:
+        return validation_error_response(exc)
+    from coach_api.outlook_review_reconciliation import (
+        OutlookReconciliationUnavailable, reconcile_owner_day,
+    )
+
+    def unverified(message: str) -> JsonResponse:
+        """Report an unfinished check in the body instead of as a 5xx.
+
+        The caller still refuses to show slots while this flag is set, so the
+        check stays fail-closed. A 503 was counted as a server error by the
+        load balancer, which failed the post-deploy error watch even when the
+        release itself was healthy.
+        """
+        body = {"released": 0, "releasedEventKeys": [], "needsReview": 0,
+                "unverified": True, "error": "AVAILABILITY_UNAVAILABLE",
+                "message": message, "request_id": request_id_for(request)}
+        response = JsonResponse(body)
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+    try:
+        allowed = fetch_caseload_learner_ids(owner_email)
+        result = reconcile_owner_day(owner_email, day, allowed_learner_ids=allowed)
+    except OutlookReconciliationUnavailable as exc:
+        logger.warning("coach_review_outlook_reconciliation_unavailable: %s", exc)
+        return unverified(str(exc))
+    except Exception:
+        logger.exception("coach_review_outlook_reconciliation_failed")
+        return unverified("Could not verify the Review bookings with Outlook. Retry.")
+    response = JsonResponse(result)
+    response["Cache-Control"] = "private, no-store"
+    return response
 
 
 @coach_access_required

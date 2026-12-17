@@ -29,6 +29,7 @@ from coach_api.timetable.domain.events import build_catchup_template_event_key
 from coach_api.timetable.infrastructure.calendar_records import fetch_calendar_event_records
 from coach_api.timetable.infrastructure.calendar_records import fetch_standalone_event_records
 from curriculum_api.views import curriculum_read_scope
+from config.performance import stage as performance_stage
 from datetime import date
 import curriculum_api.review_management.domain.occurrence_identity as review_domain_occurrence_identity
 
@@ -42,11 +43,20 @@ def collect_generated_timetable(
     include_live_sessions: bool = True,
     include_scheduler_queues: bool = True,
     include_unlinked_bookings: bool = False,
+    learner_id: int | None = None,
+    include_progress_review_signoff: bool = False,
 ) -> dict:
     from curriculum_api.delivery_calendar import CalendarUnavailable
 
-    active_rows = fetch_owner_active_learner_profiles(owner_email)
-    all_review_rows = fetch_caseload_timetable_profiles(owner_email)
+    if learner_id is None:
+        active_rows = fetch_owner_active_learner_profiles(owner_email)
+        all_review_rows = fetch_caseload_timetable_profiles(owner_email)
+    else:
+        # A canonical occurrence lookup still uses the complete timetable
+        # resolver (eligibility, legacy keys, persisted status), for its owner
+        # and learner only. It does not need the coach's other learners/plans.
+        all_review_rows = fetch_caseload_timetable_profiles(owner_email, learner_id=learner_id)
+        active_rows = [row for row in all_review_rows if clean_text(row.lifecycle_status).casefold() == 'active']
     withdrawn_learner_ids = {
         str(row.id) for row in all_review_rows
         if is_withdrawn_programme_status(row.programme_status)
@@ -115,7 +125,8 @@ def collect_generated_timetable(
     aptem_events = [event for event in generated_events if event.get("reviewSource") == "aptem"]
     aptem_record_map, aptem_overlay_map = load_imported_links(aptem_events)
     generated_keys.update(record.event_key for record in aptem_record_map.values() if record)
-    all_saved_records = fetch_standalone_event_records(owner_email)
+    all_saved_records = (fetch_standalone_event_records(owner_email) if learner_id is None
+                         else fetch_standalone_event_records(owner_email, learner_id=learner_id))
     # An older booking can still belong to this coach after the learner was
     # reassigned. Check those profiles too before projecting any saved row.
     uncached_learner_ids = {record.learner_id for record in all_saved_records} - {
@@ -226,6 +237,10 @@ def collect_generated_timetable(
             filtered_events.append(event)
         events = filtered_events
 
+    if include_progress_review_signoff:
+        from coach_api.progress_review_completion import annotate_signoff
+        annotate_signoff(events, aptem_overlay_map, owner_email)
+
     source_needs_scheduling = {
         "mcr": sum(1 for event in events if event["source"] == "mcr" and event["status"] == CoachCalendarEvent.STATUS_NOT_SCHEDULED),
         "progress-review": sum(1 for event in events if review_event_category(event) == "progress-review" and event["status"] == CoachCalendarEvent.STATUS_NOT_SCHEDULED),
@@ -261,8 +276,14 @@ def collect_generated_timetable(
     }
 
 
+@performance_stage('booking_resolve')
 def find_generated_timetable_event(owner_email: str, event_key: str) -> tuple[dict | None, str]:
-    payload = collect_generated_timetable(owner_email)
+    parts = event_key.split(':')
+    if len(parts) >= 4 and parts[0] == 'review' and parts[1].isdigit():
+        payload = collect_generated_timetable(owner_email, learner_id=int(parts[1]),
+            include_live_sessions=False, include_scheduler_queues=False)
+    else:
+        payload = collect_generated_timetable(owner_email)
     event = next((item for item in payload["events"] if event_key in {item.get("eventKey"), item.get("calendarEventKey")}), None)
     return event, payload["owner_name"]
 
