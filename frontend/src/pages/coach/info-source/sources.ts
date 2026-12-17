@@ -111,8 +111,8 @@ export const coachInfoSources: InfoSource[] = [
     id: 'marking', section: 'Marking', title: 'Pending marking & submission decisions',
     description: 'The marking queue, submitted evidence and the Dashboard pending-marking count.',
     sources: [
-      { table: '"Learner".learning_reflection_submissions', fields: 'id, learner_id, learner_kind, activity_type, component_ref, status, submitted_at, actual_time_hours', purpose: 'Official submissions and marking decisions. Here learner_id refers to the enrolment record.' },
-      { table: '"Learner".learners', fields: 'enrolment_id, accepted_assignments, rejected_assignments, accepted_reflections, rejected_reflections', purpose: 'Profile link and recomputed marking tallies.' },
+      { table: '"Learner".learning_reflection_submissions', fields: 'id, learner_id, learner_kind, activity_type, component_ref, plan_component_id, progress_entry_id, status, submitted_at, actual_time_hours', purpose: 'Official submissions and tutor decisions owned by the canonical Learner profile. Current programme assignment counts resolve the owned plan and count each assignment once.' },
+      { table: '"Learner".learners', fields: 'id, enrolment_id, learner_type', purpose: 'Canonical profile and enrolment identity. Accepted and rejected assignment counts come from submission decisions, not stored learner counters.' },
     ],
     explanation: 'The Dashboard counts submissions with status submitted_for_tutor_review or escalated for the coach’s linked enrolment IDs. Personal-course review endpoints are separate and do not contribute to official marking totals.',
     references: ['backend/coach_api/selectors/dashboard/marking.py', 'backend/learner_api/marking_tally.py', 'backend/coach_api/personal_learning.py'],

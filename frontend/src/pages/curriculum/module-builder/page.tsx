@@ -291,6 +291,7 @@ import { linkedRecordingsOf, moveComponentToWeek, relinkCopiedComponents, withLi
 } from '../shared/entities/liveSessionRecordingLink';
 import { LoadingControl, LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { ModuleListSkeleton } from './ModuleListSkeleton';
+import { withoutRemovedLearner } from './learnerProgressRemoval';
 
 // Course structure accordion: whether expanding a week collapses the others.
 // false = classic single-open accordion (the current default look/feel).
@@ -4570,22 +4571,23 @@ function ModuleBuilderContent() {
             }}
             onRemoveLearner={async learner => {
               const learnerId = String(learner.id);
-              const result = await unassignCurriculumLearners(learnerProgress.target, [learnerId]);
+              // Pin the module this removal is for before awaiting: the user
+              // can open another module's learners while it is in flight.
+              const target = learnerProgress.target;
+              const catalogueId = learnerAssignmentModuleIdRef.current;
+              const result = await unassignCurriculumLearners(target, [learnerId]);
               const failedIds = new Set((result.failedIds || []).map(String));
               if (failedIds.has(learnerId)) {
                 throw new Error(result.failureMessage || 'Unable to remove this learner from the module.');
               }
-              setLearnerProgress(current => current
-                ? { ...current, assignedLearners: current.assignedLearners.filter(row => String(row.id) !== learnerId) }
-                : current);
-              if (learnerProgress.target.scope !== 'free_course') {
+              setLearnerProgress(current => withoutRemovedLearner(current, target, learnerId));
+              if (target.scope !== 'free_course') {
                 learnerDirectory?.statusStore.refresh({
-                  scope: learnerProgress.target.scope,
-                  id: learnerProgress.target.id,
-                  name: learnerProgress.target.name,
+                  scope: target.scope,
+                  id: target.id,
+                  name: target.name,
                 });
               }
-              const catalogueId = learnerAssignmentModuleIdRef.current;
               if (catalogueId) {
                 refreshAssignedLearners?.({ scope: 'module', id: catalogueId, name: '' });
                 setLearnerCountOverrides(previous => ({

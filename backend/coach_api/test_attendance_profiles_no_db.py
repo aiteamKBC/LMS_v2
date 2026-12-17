@@ -2,6 +2,7 @@
 import ast
 from contextlib import nullcontext
 import json
+import runpy
 import re
 import sys
 import types
@@ -15,6 +16,7 @@ from unittest.mock import Mock, patch
 
 
 BACKEND = Path(__file__).resolve().parents[1]
+coach_views_source = runpy.run_path(str(BACKEND / 'coach_api/tests_support/views_source.py'))['coach_views_source']
 
 
 def load_functions(path, names, namespace):
@@ -27,7 +29,11 @@ def load_functions(path, names, namespace):
         for name in names:
             load_functions(BACKEND / owners[name], {name}, namespace)
         return
-    tree = ast.parse(path.read_text(encoding="utf-8-sig"))
+    if path == BACKEND / "coach_api/views.py":
+        # views.py is a facade; read it together with the modules its code moved to.
+        tree = ast.parse(coach_views_source())
+    else:
+        tree = ast.parse(path.read_text(encoding="utf-8-sig"))
     namespace.setdefault('RawSQL', lambda sql, params: (sql, params))
     namespace.setdefault('projection_operation', lambda *_a, **_kw: nullcontext())
     namespace.setdefault('projection_call', lambda _label, operation, *a, **kw: operation(*a, **kw))

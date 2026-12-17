@@ -1544,13 +1544,28 @@ def staff_user_detail(request, pk):
 # PATCH path (A23). Kept as plain staff-only, matching pre-M2 behaviour.
 def commercial_user_detail(request, pk):
     try:
-        profile = _learner_profiles_with_plan().filter(pk=pk).first()
+        if request.method == "GET":
+            # The plan comes from the bulk projection below (ids and titles
+            # only), not from the nested prefetch: that built ~18k model
+            # objects and read every component and week column for one
+            # learner's ~9k plan components. Same plan, same order.
+            profile = LearnerProfile.objects.select_related(
+                'programme_record', 'cohort_record', 'group_record',
+            ).filter(pk=pk).first()
+        else:
+            profile = _learner_profiles_with_plan().filter(pk=pk).first()
     except DatabaseError as exc:
         return _error(f"Database error: {exc}", 502)
     if profile is None:
         return _error("User not found.", 404)
     if request.method == "GET":
-        return JsonResponse(_profile_commercial_row(profile))
+        try:
+            plan = _commercial_training_plans(
+                [profile.id], using=getattr(profile._state, "db", None) or "enrolment",
+            )[profile.id]
+        except DatabaseError as exc:
+            return _error(f"Database error: {exc}", 502)
+        return JsonResponse(_profile_commercial_row(profile, plan))
     if request.method in ("PATCH", "PUT"):
         try:
             payload = _parse_body(request)

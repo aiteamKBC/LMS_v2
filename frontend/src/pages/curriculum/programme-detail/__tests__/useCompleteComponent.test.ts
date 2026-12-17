@@ -49,7 +49,7 @@ describe('useCompleteComponent', () => {
     expect(api.fetchCurriculumComponents).not.toHaveBeenCalled();
   });
 
-  it('loads the full settings of a trimmed row from its own module only', async () => {
+  it('loads the full settings of a trimmed row: that one component of its own module', async () => {
     const api = await import('@/lib/curriculumApi');
     vi.mocked(api.fetchCurriculumComponents).mockResolvedValueOnce([full]);
     const { useCompleteComponent } = await import('../useCompleteComponent');
@@ -59,7 +59,7 @@ describe('useCompleteComponent', () => {
     expect(result.current.component).toBeUndefined();
     await waitFor(() => expect(result.current.status).toBe('ready'));
     expect(api.fetchCurriculumComponents).toHaveBeenCalledTimes(1);
-    expect(api.fetchCurriculumComponents).toHaveBeenCalledWith(expect.any(AbortSignal), { moduleCatalogueIds: ['MOD-1'] });
+    expect(api.fetchCurriculumComponents).toHaveBeenCalledWith(expect.any(AbortSignal), { moduleCatalogueIds: ['MOD-1'], componentIds: ['COMP-1'] });
     expect(result.current.component?.settings).toEqual({ videoUrl: '', readingContent: '<p>The whole reading</p>' });
     expect(result.current.component?.settingsOmitted).toBeUndefined();
   });

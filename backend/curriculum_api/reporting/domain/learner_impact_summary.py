@@ -148,6 +148,13 @@ def learner_impact_summary(payload):
             for key in ('weight', 'declaredWeight', 'actualOtjh', 'plannedOtjh'):
                 line[key] = _json_number(line[key])
     summary = {key: payload[key] for key in SUMMARY_KEPT_KEYS if key in payload}
+    if isinstance(summary.get('learnerKsbConsumption'), list):
+        # The dialog draws each learner's totals; their per-KSB ``ksbs`` lists
+        # (about a third of the response on PCP-L6) are never read there. Copies,
+        # so a cached full payload keeps its rows.
+        summary['learnerKsbConsumption'] = [
+            {key: value for key, value in row.items() if key != 'ksbs'} if isinstance(row, dict) else row
+            for row in summary['learnerKsbConsumption']]
     summary['view'] = SUMMARY_VIEW
     summary['activityLabels'] = labels
     summary['learnerKsbAchievements'] = lines_by_learner

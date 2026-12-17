@@ -1,4 +1,4 @@
-﻿"""Read current progress KSB counts for learner_id=315 without historical targets.
+"""Read current progress KSB counts for learner_id=315 without historical targets.
 
 No Django app startup, schema repair, writes or external integration calls.
 """

@@ -181,7 +181,8 @@ class CalendarIdentityTests(unittest.TestCase):
         self.assertEqual(unbooked['session']['date'], '2026-12-11')
 
     def collect_events(self):
-        path = Path(__file__).parents[1] / 'coach_api' / 'views.py'
+        # The calendar builders moved out of the coach_api.views facade.
+        path = Path(__file__).parents[1] / 'coach_api' / 'timetable' / 'application' / 'live_sessions.py'
         nodes = [n for n in ast.parse(path.read_text(encoding='utf-8-sig')).body
                  if isinstance(n, ast.FunctionDef) and n.name in {'collect_live_session_events', 'build_live_session_calendar_event'}]
         row = dict(id='M', module_name='Example', start_date='2026-12-02', sessions_number=3,

@@ -969,10 +969,14 @@ def reconcile_training_plan(
         )
 
         pending_components = []
+        # Built once: rebuilding them per retained row made a large removal
+        # O(retained components x removed components) inside the learner lock.
+        removed_week_set = set(removed_week_ids)
+        removed_component_set = set(removed_component_ids)
         for requested_module, plan_module in zip(requested, plan_modules, strict=True):
             current_module_weeks = [
                 week for week in weeks_by_module.get(plan_module.id, [])
-                if week.id not in set(removed_week_ids)
+                if week.id not in removed_week_set
             ]
             week_index = _index_unique(
                 current_module_weeks, "curriculum_week_id", entity="week"
@@ -993,7 +997,7 @@ def reconcile_training_plan(
             for requested_week, plan_week in zip(requested_module.weeks, plan_weeks, strict=True):
                 current_week_components = [
                     component for component in components_by_week.get(plan_week.id, [])
-                    if component.id not in set(removed_component_ids)
+                    if component.id not in removed_component_set
                 ]
                 component_index = _index_unique(
                     current_week_components, "curriculum_component_id", entity="component"

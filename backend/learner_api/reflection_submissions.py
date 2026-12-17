@@ -630,16 +630,22 @@ def get_reflection_submission(request):
                                    "submittedAt": submitted_at.isoformat() if submitted_at else None})
                 return JsonResponse({"topics": states})
             if not activity_type:
+                from .assignment_marking import current_assignment_submissions_sql
                 cur.execute(
                     f"""
                     select activity_type, activity_id, status,
                            full_submission -> 'assignmentAttemptHistory'
                     from "Learner"."learning_reflection_submissions" AS submission
                     where learner_kind = %s and learner_id = %s
-                      and activity_type <> 'extra_activity'
+                      and activity_type NOT IN ('extra_activity','assignment')
                       and {VISIBLE_SUBMISSION_SQL}
+                    UNION ALL
+                    select activity_type,canonical_component_id,status,
+                           full_submission -> 'assignmentAttemptHistory'
+                    from {current_assignment_submissions_sql()} submission
+                    where learner_kind=%s and learner_id=%s
                     """,
-                    [learner_kind, owner_id],
+                    [learner_kind, owner_id, learner_kind, owner_id],
                 )
                 return JsonResponse(
                     {

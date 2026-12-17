@@ -982,6 +982,7 @@ def _component_marking_statuses(source, learner_profile):
     profile id and learner kind; the enrolment id is never a submission owner.
     """
     from django.db import DatabaseError, connections
+    from .assignment_marking import current_assignment_submissions_sql, decision_order_sql
 
     profile_id = getattr(learner_profile, "id", None)
     learner_kind = getattr(learner_profile, "learner_type", None) or getattr(source, "learner_type", None)
@@ -991,15 +992,12 @@ def _component_marking_statuses(source, learner_profile):
     try:
         with connections["enrolment"].cursor() as cur:
             cur.execute(
-                """
-                select distinct on (activity_id)
-                       activity_id, status, coach_feedback, reviewed_by, reviewed_at
-                  from "Learner"."learning_reflection_submissions"
+                f"""
+                select distinct on (submission.canonical_component_id)
+                       submission.canonical_component_id, status, coach_feedback, reviewed_by, reviewed_at
+                  from {current_assignment_submissions_sql()} submission
                  where learner_id = %s and learner_kind = %s
-                   and activity_type = 'assignment'
-                 order by activity_id, case when activity_type = 'assignment' then
-                     case status when 'accepted' then 0 when 'partial' then 1 when 'submitted_for_tutor_review' then 2 when 'rejected' then 3 else 4 end else 0 end,
-                     submitted_at desc nulls last
+                 order by submission.canonical_component_id,{decision_order_sql('submission')}
                 """,
                 [profile_id, learner_kind],
             )

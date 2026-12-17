@@ -10,7 +10,7 @@ from django.db import connections
 from django.utils import timezone
 
 from .live_session_policy import LIVE_SESSION_CREDIT_SECONDS
-from .monthly_log_attendance import SOURCE, UK, instant, metadata, represented
+from .monthly_log_attendance import SOURCE, UK, instant, metadata, represented, unique_attendance_titles
 from .monthly_log_sources import number, row
 
 
@@ -106,12 +106,13 @@ def read_bulk(owners, read, *, now=None):
         CAST(NULL AS date) AS session_date,CAST(NULL AS text) AS live_session_id,
         CAST(NULL AS integer) AS session_number,CAST(NULL AS timestamptz) AS scheduled_start,
         CAST(NULL AS timestamptz) AS scheduled_end,CAST(NULL AS text) AS module_title,
-        s.signed_at AS sort_at,CAST(s.id AS text) AS sort_id,CAST(NULL AS text) AS attendance_status
+        s.signed_at AS sort_at,CAST(s.id AS text) AS sort_id,CAST(NULL AS text) AS attendance_status,
+        CAST(NULL AS text) AS session_module_title
         FROM "Learner".learner_monthly_signatures s
         WHERE s.learner_id IN ({slots}) AND s.review_confirmed IS TRUE
         UNION ALL
         SELECT 'protected',locked.learner_id,locked.report_month,NULL,
-        NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL
+        NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL
         FROM (
           SELECT learner_id,report_month FROM "Learner".learner_monthly_targets
           WHERE learner_id IN ({slots}) AND month_status IN ('partially_signed','locked')
@@ -131,7 +132,8 @@ def read_bulk(owners, read, *, now=None):
         r.occurrence_id,r.module_catalogue_id,
         (o.scheduled_start AT TIME ZONE 'Europe/London')::date AS session_date,
         o.live_session_id,o.session_number,o.scheduled_start,o.scheduled_end,m.title,
-        o.scheduled_start,CAST(r.occurrence_id AS text),r.attendance_status
+        o.scheduled_start,CAST(r.occurrence_id AS text),r.attendance_status,
+        CASE WHEN s.module_catalogue_id=r.module_catalogue_id THEN s.module_title END
         FROM curriculum.live_session_learner_attendance r
         JOIN curriculum.live_session_occurrences o ON o.id=r.occurrence_id AND o.live_session_id=r.live_session_id
         JOIN curriculum.live_sessions s ON s.id=o.live_session_id
@@ -156,6 +158,7 @@ def read_bulk(owners, read, *, now=None):
                 if isinstance(item, dict) and item.get('source_system') == SOURCE
                 and item.get('reporting_month') == month)
     candidates = defaultdict(list)
+    registers = defaultdict(list)
     occurrences_by_day = defaultdict(set)
     for lecture in lectures:
         ident = int(lecture['learner_profile_id'])
@@ -163,6 +166,7 @@ def read_bulk(owners, read, *, now=None):
         if start is None or end is None or end <= start:
             continue
         day = str(lecture['session_date'] or start.astimezone(UK).date())
+        registers[ident].append(lecture)
         occurrences_by_day[ident, str(lecture['module_catalogue_id']), day].add(str(lecture['occurrence_id']))
         if lecture['attendance_status'] != 'present' or end > now or day[:7] in frozen.get(ident, {}):
             continue
@@ -220,13 +224,11 @@ def read_bulk(owners, read, *, now=None):
             cards_by_day[str(component['module_catalogue_id']), day].append(str(component['id']))
     for ident, items in candidates.items():
         occurrences = defaultdict(list)
-        kbc = defaultdict(set)
+        titles = unique_attendance_titles(registers[ident])
         for item in items:
             occurrences[str(item['occurrence_id'])].append(item)
-            kbc[item['session_date'], item['module_title']].add(str(item['occurrence_id']))
+            item['kbc_titles'] = tuple(sorted(titles[item['session_date'], str(item['occurrence_id'])]))
         for matches in occurrences.values():
-            for item in matches:
-                item['unique_kbc_match'] = len(kbc[item['session_date'], item['module_title']]) == 1
             # The same occurrence appears once for each learner in its group.
             # Curriculum component linkage is independent of learner evidence;
             # reuse only that linkage, keeping saved allocations owner-scoped.
@@ -320,6 +322,7 @@ def projection(records, facts, *, preserved_record_ids=()):
         primary.setdefault('ksb_evidence_accepted', primary.get('accepted') is True)
         primary.update(actual_seconds=LIVE_SESSION_CREDIT_SECONDS, accepted=True, completed=True,
             actual_basis='live_attendance_credit', attendance_occurrence_id=occurrence,
+            attendance_module_id=lecture['module_catalogue_id'],
             reporting_month=lecture['session_date'][:7], reporting_started_at=start, reporting_ended_at=end,
             reporting_timestamp_label=label, completion_reporting_date=lecture['session_date'],
             submitted_at=end, declared_completed_at=end)

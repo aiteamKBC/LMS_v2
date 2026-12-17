@@ -126,41 +126,6 @@ def _first_existing_curriculum_table(*tables):
     return next((table for table in tables if _curriculum_table_exists(table)), "")
 
 
-def _quote_ident(value):
-    return '"' + str(value).replace('"', '""') + '"'
-
-
-def _curriculum_table_name(table):
-    return f'curriculum.{_quote_ident(table)}'
-
-
-def _curriculum_table_exists(table):
-    # Cached like curriculum_api.views.table_exists: the list endpoints ask the
-    # same question hundreds of times per request. Only "exists" is cached, so a
-    # table created later is still found and a failed probe is retried.
-    if table in _TABLE_EXISTS_CACHE:
-        return True
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                select 1
-                from information_schema.tables
-                where table_schema = 'curriculum'
-                  and table_name = %s
-                limit 1
-                """,
-                [table],
-            )
-            exists = bool(cursor.fetchone())
-    except DatabaseError:
-        logger.exception("quiz_api _curriculum_table_exists: database read failed")
-        raise
-    if exists:
-        _TABLE_EXISTS_CACHE.add(table)
-    return exists
-
-
 def _ensure_quiz_assessment_type_column():
     """Verify the quizzes table exists. Read-only and memoised by the gate.
 

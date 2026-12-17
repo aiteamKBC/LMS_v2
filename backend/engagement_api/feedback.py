@@ -1058,7 +1058,7 @@ def _feedback_response_score(response):
     delivery = getattr(response, 'delivery', None) if delivery_id is not None else None
     if delivery is not None:
         recipient = FeedbackDeliveryRecipient.objects.filter(
-            delivery_id=delivery_id, learner_id=response.learner_id,
+            delivery_id=delivery_id, enrolment_id=response.learner_id,
         ).first()
         selected_ids = _selected_delivery_question_ids(delivery, recipient, response)
     weighted = []

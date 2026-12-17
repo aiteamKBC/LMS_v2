@@ -292,7 +292,8 @@ class ModuleShiftWriteTests(SimpleTestCase):
     def setUp(self):
         self.enterContext(patch('login.permissions.authenticate_request', return_value=SimpleNamespace(role='admin')))
 
-    def _shift(self, learner, body, preset=(), profile=None, archived=0):
+    def _shift(self, learner, body, preset=(), profile=None, archived=0,
+               completed_hours_error=None):
         request = RequestFactory().patch(
             "/learner_api/module-shift/62/",
             data=json.dumps(body),
@@ -320,7 +321,8 @@ class ModuleShiftWriteTests(SimpleTestCase):
             patch("learner_api.module_shift.advance_learner") as advance,
             patch("learner_api.module_shift.sync_active_user") as sync,
             patch("learner_api.module_shift.refresh_learner_ksb_snapshot"),
-            patch("learner_api.module_shift.recompute_completed_hours") as recompute,
+            patch("learner_api.monthly_actual_cache.sync_completed_hours",
+                  side_effect=completed_hours_error) as completed_sync,
             patch("learner_api.module_shift.learner_programme_modules",
                   return_value=[module_shift._module_payload(m) for m in MODULES.values()]),
             patch("learner_api.module_shift.learner_group_module_ids", return_value=list(preset)),
@@ -331,7 +333,7 @@ class ModuleShiftWriteTests(SimpleTestCase):
             self.sync = sync
             self.advance = advance
             self.archive = archive
-            self.recompute = recompute
+            self.completed_sync = completed_sync
         return response, json.loads(response.content)
 
     def test_the_chosen_entry_is_replaced_and_the_rest_kept_verbatim(self):
@@ -450,7 +452,7 @@ class ModuleShiftWriteTests(SimpleTestCase):
         self.sync.assert_called_once_with(learner)
         self.advance.assert_not_called()
 
-    def test_unmatched_progress_is_archived_and_completed_hours_are_recomputed(self):
+    def test_unmatched_progress_is_archived_and_completed_hours_sync_from_official_hours(self):
         learner = _learner([{"moduleId": "MOD-1"}])
         profile = SimpleNamespace(id=211, pk=211, learning_plan=None)
 
@@ -465,7 +467,39 @@ class ModuleShiftWriteTests(SimpleTestCase):
         self.assertEqual(body["progressMoved"], 0)
         self.assertEqual(body["progressArchived"], 2)
         self.archive.assert_called_once_with(profile, "MOD-1", set(), set(), [])
-        self.recompute.assert_called_once_with(profile.id)
+        # The snapshot coach screens quote is copied from the official hours,
+        # not recomputed from the shifted plan's own progress list.
+        self.completed_sync.assert_called_once_with(profile.id, database="enrolment")
+
+    def test_a_failed_completed_hours_sync_does_not_fail_the_saved_shift(self):
+        learner = _learner([{"moduleId": "MOD-1"}])
+        profile = SimpleNamespace(id=212, pk=212, learning_plan=None)
+
+        response, body = self._shift(
+            learner,
+            {"fromModuleId": "MOD-1", "toModuleId": "MOD-LISTED"},
+            profile=profile,
+            archived=1,
+            completed_hours_error=ValueError("Canonical accepted hours are unavailable."),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(body["progressArchived"], 1)
+        self.completed_sync.assert_called_once_with(profile.id, database="enrolment")
+
+    def test_an_identity_under_review_does_not_fail_the_saved_shift(self):
+        learner = _learner([{"moduleId": "MOD-1"}])
+        profile = SimpleNamespace(id=213, pk=213, learning_plan=None)
+
+        response, _body = self._shift(
+            learner,
+            {"fromModuleId": "MOD-1", "toModuleId": "MOD-LISTED"},
+            profile=profile,
+            archived=1,
+            completed_hours_error=LookupError("The consolidated learner identity needs review."),
+        )
+
+        self.assertEqual(response.status_code, 200)
 
     def test_a_pre_delivery_learner_still_gets_the_progression_check(self):
         learner = _learner([{"moduleId": "MOD-1"}])

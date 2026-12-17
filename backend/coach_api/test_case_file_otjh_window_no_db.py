@@ -1,5 +1,6 @@
 """Case File contract-window regression without Django, database or network."""
 import ast
+from coach_api.tests_support.views_source import coach_views_source
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -10,13 +11,14 @@ from coach_api.selectors.otjh import learner_programme_window
 class CaseFileOtjhWindowTests(unittest.TestCase):
     def test_source_window_matches_dashboard_without_contract_reads_for_each_learner_type(self):
         root = Path(__file__).resolve().parent
-        tree = ast.parse((root / 'views.py').read_text(encoding='utf-8-sig'))
+        tree = ast.parse(coach_views_source())
         shell = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
                      and node.name == 'serialize_case_file_shell')
         # Inject the actual pure serializer instead of importing Django views.
         shell.body = [node for node in shell.body if not isinstance(node, ast.ImportFrom)]
         serializer_tree = ast.parse((root / 'serializers/learner_profile.py').read_text(encoding='utf-8-sig'))
-        schedule = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+        rows_tree = ast.parse((root / 'caseload/domain/learner_rows.py').read_text(encoding='utf-8-sig'))
+        schedule = next(node for node in rows_tree.body if isinstance(node, ast.FunctionDef)
                         and node.name == 'caseload_schedule_values')
         loader = Mock(return_value={9001: {'program_start_date': '2025-10-01', 'planned_end_date': '2027-02-01'}})
         namespace = {

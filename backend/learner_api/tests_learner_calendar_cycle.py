@@ -602,6 +602,7 @@ class AssignedModuleLiveSessionTests(SimpleTestCase):
                 for i in range(1, 5)
             ],
         ]
+        # Every authoring component row carries its id, as the real read does.
         components = [
             {'id': f'LIVE-{week_id}', 'type': 'live_session', 'module_catalogue_id': 'MOD-1', 'week_id': week_id,
              'live_sessions_link': 'https://teams.microsoft.com/meet/one'}

@@ -40,7 +40,9 @@ class InProgressImportBookingTests(SimpleTestCase):
 
         def create_overlay(**kwargs):
             saved_defaults.update(kwargs['defaults'])
-            return ImportedReviewInstance(**kwargs['defaults']), True
+            # The model exposes learner_profile_id under its legacy learner_id name too.
+            defaults = kwargs['defaults']
+            return SimpleNamespace(**defaults, learner_id=defaults['learner_profile_id']), True
 
         with patch('coach_api.migrated_initialization.transaction.atomic', return_value=nullcontext()), \
                 patch('coach_api.views.lock_learner_calendar'), \
