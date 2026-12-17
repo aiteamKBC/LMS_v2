@@ -86,7 +86,8 @@ def graph(request):
         items = _body(request).get('value')
         if not isinstance(items, list) or not 1 <= len(items) <= 100:
             return HttpResponse(status=400)
-        tenant = os.environ.get('MICROSOFT_GRAPH_TENANT_ID', '').strip()
+        from coach_api.views import get_graph_settings
+        tenant = get_graph_settings()['tenant_id']
         with transaction.atomic(), connection.cursor() as cursor:
             valid = sum(_receive_graph(cursor, item, tenant) for item in items)
         return HttpResponse(status=202 if valid else 403)

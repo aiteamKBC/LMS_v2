@@ -83,6 +83,19 @@ class EventTests(unittest.TestCase):
         body = {'value': [{**self.item, **changes}]}
         return hooks.graph(RequestFactory().post('/', body, content_type='application/json')).status_code
 
+    def test_callback_uses_graph_client_tenant_precedence_and_fails_closed(self):
+        with patch('coach_api.views.load_env_file'), patch.dict(os.environ, {
+                'MICROSOFT_TENANT_ID': 'legacy', 'TENANTID': 'fallback'}):
+            self.assertEqual(self.callback(tenantId='legacy'), 403)
+            del os.environ['MICROSOFT_GRAPH_TENANT_ID']
+            self.assertEqual(self.callback(tenantId='legacy'), 202)
+            self.assertEqual(self.callback(tenantId='fallback'), 403)
+            del os.environ['MICROSOFT_TENANT_ID']
+            self.assertEqual(self.callback(tenantId='fallback'), 202)
+            del os.environ['TENANTID']
+            self.assertEqual(self.callback(tenantId=''), 403)
+        events.drain('')
+
     def test_graph_forgery_and_replay(self):
         for changed in [dict(clientState='no'), dict(subscriptionId=str(uuid4())), dict(tenantId='foreign')]:
             self.assertEqual(self.callback(**changed), 403)
