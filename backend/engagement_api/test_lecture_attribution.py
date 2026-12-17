@@ -13,7 +13,7 @@ from django.db import connection
 from django.test import RequestFactory
 from django.utils import timezone
 
-from . import lecture_attribution as lecturers, lecture_reviews as reviews
+from . import lecture_attribution as lecturers, lecture_reviews as reviews, lecture_visitors as visitors
 from .feedback_delivery import LectureOccurrence, QR_SCHEDULE_SOURCE, sync_post_lecture_feedback
 from .models import FeedbackDelivery, FeedbackDeliveryRecipient, FeedbackForm, FeedbackQuestion, FeedbackSection
 
@@ -34,6 +34,95 @@ def evidence():
 
 
 class LecturerTests(unittest.TestCase):
+    def test_shared_teaching_directory_does_not_override_disabled_or_different_primary_owners(self):
+        address = 'two@example.test'
+        staff = [SimpleNamespace(id=pk, pk=pk, email=address, username='Teacher Two',
+                                 access='tutor', access_extra='', status='Active') for pk in [12, 13]]
+        accounts = [dict(subject_id=12, email=address, is_active=True)]
+        with patch.object(lecturers.StaffUser.objects, 'using') as people, \
+                patch.object(lecturers.LoginAccount.objects, 'using') as logins, \
+                patch.object(lecturers, 'policy', return_value={}):
+            people.return_value.only.return_value = staff
+            logins.return_value.filter.return_value.values.return_value = accounts
+            self.assertEqual(lecturers.teaching_directory()[address], {12: 'Teacher Two', 13: 'Teacher Two'})
+            accounts.append(dict(subject_id=13, email=address, is_active=False))
+            self.assertNotIn(address, lecturers.teaching_directory())
+            accounts[1]['is_active'] = True
+            staff[1].email = 'another@example.test'
+            self.assertNotIn(address, lecturers.teaching_directory())
+
+    def test_shared_mailbox_requires_unanimous_label_and_signed_in_speaker(self):
+        records, parts, directory = evidence()
+        owners = directory['two@example.test']
+        owners[13] = 'Teacher Two'
+        self.assertEqual(lecturers.decide(records, parts, directory).reason, 'staff_identity_ambiguous')
+        records[1]['identity'].update(id=str(uuid4()), tenantId=str(uuid4()))
+        expected = lecturers.Decision('verified', 'shared_teaching_label', 'Teacher Two')
+        self.assertEqual(lecturers.decide(records, parts, directory), expected)
+        owners[13] = 'Other Teacher'
+        self.assertEqual(lecturers.decide(records, parts, directory).reason, 'staff_identity_ambiguous')
+        owners[12] = 'Other Teacher'
+        self.assertEqual(lecturers.decide(records, parts, directory).state, 'review')
+
+    def test_visiting_speaker_must_be_signed_in_and_unambiguous_on_the_final_report(self):
+        records, _, _ = evidence()
+        person = records[1]
+        person.update(attendanceReportId='report', rowId='row')
+        person['identity'].update(tenantId=str(uuid4()), id=str(uuid4()))
+        delivery = SimpleNamespace(group_id='group', attendance_reference='report')
+
+        def visitor():
+            speaker = lecturers.roster(records, timezone.now(), {})[1]
+            return visitors._visitor(delivery, speaker, records, {})
+
+        with patch.object(visitors, '_external', return_value=True):
+            self.assertEqual(visitor().name, 'Teacher Two')
+            for values in [{'tenantId': ''}, {'id': str(uuid4())[:8]}, {'tenantId': '0' * 32},
+                           {'@odata.type': '#microsoft.graph.applicationIdentity'},
+                           {'@odata.type': '#microsoft.graph.guestIdentity'},
+                           {'displayName': 'Note Taker'}, {'displayName': 'Name\nhttps://example.test'}]:
+                with self.subTest(values=values), patch.dict(person['identity'], values):
+                    self.assertIsNone(visitor())
+            for values in [{'attendanceReportId': 'other'}, {'identityAmbiguous': True},
+                           {'emailAddress': 'invalid'}, {'emailAddress': ''}]:
+                with self.subTest(values=values), patch.dict(person, values):
+                    self.assertIsNone(visitor())
+            with patch.dict(records[0]['identity'], {'displayName': 'Teacher Two'}):
+                self.assertIsNone(visitor())
+            with patch.dict(records[0], {'emailAddress': person['emailAddress']}):
+                self.assertIsNone(visitor())
+
+    def test_visiting_speaker_requires_sustained_dominance_across_all_recordings(self):
+        records, parts, _ = evidence()
+        cues = parts[1]['metadata']['lmsTranscriptTimeline']['cues']
+        choices = {r['identity']['id']: visitors.Visitor(str(i), str(i), r['identity']['displayName'])
+                   for i, r in enumerate(records)}
+        with patch.object(visitors, 'candidates', return_value=choices):
+            def assess():
+                return lecturers.visiting_speakers(None, records, parts, {})
+
+            for cue in cues[:4]:
+                cue['speaker'] = 'Other Voice'
+            self.assertEqual(assess()[1].name, 'Teacher Two')
+            with patch.dict(records[1], {'attendanceIntervals': []}):
+                self.assertIsNone(assess()[1])
+            with patch.dict(parts[1], {'metadata': {}}):
+                self.assertIsNone(assess()[1])
+            extra = [dict(part, id=part['id'] + 2, content_correlation_id='second') for part in parts]
+            extra[1]['metadata'] = {'lmsTranscriptTimeline': dict(
+                version=1, cues=[dict(cue, speaker='Teacher One') for cue in cues])}
+            self.assertIsNone(lecturers.visiting_speakers(None, records, parts + extra, {})[1])
+            with patch.dict(extra[1], {'metadata': {}}):
+                self.assertIsNone(lecturers.visiting_speakers(None, records, parts + extra, {})[1])
+            for cue in cues[:12]:
+                cue['speaker'] = 'Other Voice'
+            self.assertIsNone(assess()[1])
+            for cue in cues[:12]:
+                cue['speaker'] = 'Teacher One'
+            speakers, winner = assess()
+            self.assertEqual(len(speakers), 2)
+            self.assertIsNone(winner)
+
     def test_reviewed_alias_is_bound_to_active_staff_tenant_subject_email_and_label(self):
         register, parts, staff = evidence()
         identity = register[1]['identity']

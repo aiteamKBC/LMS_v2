@@ -431,15 +431,17 @@ function dashboardParams(filters: FeedbackDashboardFilters) {
 
 export type LectureReviewQueue = {
   lectures: { id: number; session: string; startsAt: string | null; scheduled: string;
-    group: string; reason: string; revision: number }[];
+    group: string; reason: string; revision: number; speakersUnavailable?: boolean;
+    speakers?: { key: string; name: string; displayName: string; visiting: boolean }[] }[];
   teachers: { id: number; name: string }[];
 };
 
 export const feedbackApi = {
   lectureReviews: () => reportingRead<LectureReviewQueue>('/lecture-reviews/'),
-  confirmLecturer: (deliveryId: number, revision: number, staffId: number) =>
+  confirmLecturer: (deliveryId: number, revision: number, choice: number | { speakerKey: string }) =>
     request<{ confirmed: number; teacher: string }>('/lecture-reviews/', {
-      method: 'POST', body: JSON.stringify({ deliveryId, revision, staffId }),
+      method: 'POST', body: JSON.stringify({ deliveryId, revision,
+        ...(typeof choice === 'number' ? { staffId: choice } : { speakerKey: choice.speakerKey }) }),
     }),
   attendeeEmail: (id: number) => request<AttendeeEmailContext>(`/forms/${id}/attendee-email/`),
   saveAttendeeEmail: (id: number, copy: AttendeeEmailCopy) => request<{ setting: AttendeeEmailCopy }>(`/forms/${id}/attendee-email/`, { method: 'PATCH', body: JSON.stringify(copy) }),
