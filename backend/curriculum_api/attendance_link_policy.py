@@ -3,8 +3,8 @@ from collections import defaultdict
 import json
 import re
 
-from .session_results_policy import attendance_display_name, attendance_identity, attendance_name_key, session_roster
-from .attendance_identity import teams_identity
+from .session_results_policy import attendance_display_name, attendance_identity, attendance_name_key, instant, session_roster
+from .attendance_identity import raw_of, teams_identity
 
 
 def attendance_bot(record):
@@ -24,9 +24,12 @@ def record_key(record):
     return 'record', str(record.get('occurrence_id') or '') + ':' + str(record.get('id') or '')
 
 
-def _source_identity_keys(record):
+def _source_identity_keys(record, rejoins=None):
     """Correlate rejoins using reported account evidence, never a display name."""
     kind, object_id, tenant, _name = teams_identity(record)
+    # An anonymous joiner's id is issued per connection, so reconnects proven
+    # to be one person share the identity their group was collapsed onto.
+    object_id = (rejoins or {}).get(str(record.get('id') or ''), object_id)
     keys = set()
     if object_id:
         keys.add(('account', kind, tenant.casefold(), object_id))
@@ -52,17 +55,93 @@ def series_identity_emails(series):
     return {str(value).strip().casefold() for value in values if value}
 
 
-def ambiguous_guest_names(records):
+def _record_intervals(record):
+    """Join/leave pairs for one row, from the saved column or the raw report."""
+    visits = record.get('intervals')
+    if not isinstance(visits, list) or not visits:
+        visits = raw_of(record).get('attendanceIntervals')
+    spans = []
+    for item in visits or []:
+        if not isinstance(item, dict):
+            continue
+        start, end = instant(item.get('joinDateTime')), instant(item.get('leaveDateTime'))
+        if start and end and end >= start:
+            spans.append((start, end))
+    return sorted(spans)
+
+
+def _anonymous_joiner(record):
+    """Teams never signed this joiner in, so its identity id is per connection."""
+    if str(record.get('email') or '').strip():
+        return False
+    kind, object_id, tenant, _name = teams_identity(record)
+    return bool(object_id) and not tenant and kind != 'user'
+
+
+def anonymous_rejoin_identities(records):
+    """Collapse one anonymous person's reconnects onto a single identity.
+
+    Teams issues a fresh identity id every time an anonymous joiner connects,
+    so a learner who drops and comes back reads as several participants. That
+    alone made their own name look ambiguous and lost the whole session.
+
+    Rows sharing a display name are the same person only when their visits
+    never overlap: nobody attends one meeting twice at once. Overlapping rows
+    stay separate, so two real namesakes are still reviewed by hand, and rows
+    without times stay separate because a reconnect cannot then be told from a
+    namesake. Returns {record id: shared identity id} for collapsed rows only.
+    """
+    by_name = defaultdict(list)
+    for record in records:
+        name = attendance_name_key(attendance_display_name(record))
+        if name and _anonymous_joiner(record):
+            by_name[name].append(record)
+    collapsed = {}
+    for rows in by_name.values():
+        if len(rows) < 2 or any(not str(row.get('id') or '') for row in rows):
+            continue
+        spans = []
+        for row in rows:
+            visits = _record_intervals(row)
+            if not visits:
+                spans = []
+                break
+            spans.extend((start, end, str(row['id'])) for start, end in visits)
+        if not spans:
+            continue
+        spans.sort()
+        reach, owner, overlapping = None, None, False
+        for start, end, row_id in spans:
+            if reach is not None and start < reach and row_id != owner:
+                overlapping = True
+                break
+            if reach is None or end > reach:
+                reach, owner = end, row_id
+        if overlapping:
+            continue
+        identities = sorted({attendance_identity(row)[1] for row in rows if attendance_identity(row)[1]})
+        if not identities:
+            continue
+        for row in rows:
+            collapsed[str(row['id'])] = identities[0]
+    return collapsed
+
+
+def ambiguous_guest_names(records, rejoins=None):
     """Different reported identities with one name must be reviewed separately.
 
     Repeated rows for the same Teams identity are reconnects. Without an identity
-    ID, different source rows cannot be proven to be the same person.
+    ID, different source rows cannot be proven to be the same person -- except
+    for an anonymous joiner, whose id Teams reissues on every connection: see
+    anonymous_rejoin_identities for the non-overlapping visits that prove one.
     """
+    rejoins = anonymous_rejoin_identities(records) if rejoins is None else rejoins
     identities = defaultdict(set)
     for record in records:
         value = attendance_name_key(attendance_display_name(record))
         if value:
             _name, identity_id = attendance_identity(record)
+            identity_id = rejoins.get(str(record.get('id') or ''), identity_id)
             identities[value].add(identity_id or str(record.get('email') or '').casefold() or 'row:' + str(record.get('id') or ''))
     return {name for name, values in identities.items() if len(values) > 1}
 
@@ -121,7 +200,8 @@ def apply_reviewed_identities(records, aliases=(), legacy_links=(), rules=(), *,
     aliases = {str(row['alias_email']).strip().casefold(): row for row in aliases}
     legacy = {(str(row['occurrence_id']), str(row['attendance_row_id'])): row for row in legacy_links}
     rules = {(row['identity_kind'], row['identity_value']): row for row in rules}
-    ambiguous = ambiguous_guest_names(records)
+    rejoins = anonymous_rejoin_identities(records)
+    ambiguous = ambiguous_guest_names(records, rejoins)
     protected = {str(email).strip().casefold() for email in protected_emails}
     candidates = defaultdict(dict)
     emails_by_profile = defaultdict(set)
@@ -158,7 +238,7 @@ def apply_reviewed_identities(records, aliases=(), legacy_links=(), rules=(), *,
     for source in records:
         row = dict(source)
         key = identity_key(row)
-        source_keys = _source_identity_keys(source)
+        source_keys = _source_identity_keys(source, rejoins)
         specific = rules.get(record_key(row))
         rule = specific or rules.get(key)
         collision = key[0] == 'guest_name' and key[1] in ambiguous
