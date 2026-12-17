@@ -7,6 +7,7 @@ from uuid import UUID
 from django.core.management.base import BaseCommand, CommandError
 
 from engagement_api.quality_ticket_automation import reconcile_all, retry_pending
+from engagement_api.lecture_attribution import process_pending
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +34,15 @@ class Command(BaseCommand):
         try:
             while True:
                 try:
+                    lecturers = process_pending(limit=min(options['limit'], 25))
+                except Exception as exc:
+                    # A late transcript or an unavailable identity source must
+                    # never hold up unrelated feedback tickets.
+                    logger.warning('Lecture attribution unavailable (%s)', type(exc).__name__)
+                    lecturers = {'failed': 1}
+                try:
                     result = {'creation': retry_pending(limit=options['limit']),
+                              'lecturers': lecturers,
                               'closures': reconcile_all(limit=options['limit'], after_id=cursor)}
                 except Exception:  # noqa: BLE001 - in watch mode the worker keeps running.
                     if not options['watch']:
@@ -45,6 +54,8 @@ class Command(BaseCommand):
                 if result is not None:
                     self.stdout.write(json.dumps(result, sort_keys=True))
                 if not options['watch']:
+                    if lecturers.get('failed'):
+                        raise CommandError('Some feedback lecturers could not be matched. Check the review queue.')
                     if (result['creation']['failed'] or result['closures']['unavailable']
                             or result['closures']['skipped']):
                         raise CommandError('Some ticket synchronizations are still pending; inspect the counts above.')

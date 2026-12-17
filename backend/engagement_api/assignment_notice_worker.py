@@ -183,8 +183,10 @@ def _already_completed(target):
 
 
 def _general_notices():
-    # Employer retries need a fresh check of identity and invitation status.
-    return FeedbackAssignmentNotice.objects.exclude(kind='employer', reason__startswith=EMPLOYER_REVIEW_TAG)
+    # Each specialist worker must revalidate its own recipients before retrying.
+    return (FeedbackAssignmentNotice.objects
+            .exclude(kind='employer', reason__startswith=EMPLOYER_REVIEW_TAG)
+            .exclude(kind='delivery', reason__startswith='lecture:'))
 
 
 def _send_one(identifier, *, start, base, configuration):

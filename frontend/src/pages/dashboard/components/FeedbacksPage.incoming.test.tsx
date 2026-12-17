@@ -6,7 +6,7 @@ import FeedbacksPage from '@/pages/curriculum/hubs/QualityFeedbacks';
 
 vi.mock('@/api/feedback', () => ({ feedbackApi: {
   insightsDashboard: vi.fn(), qualityTickets: vi.fn(), qualityTicketDetail: vi.fn(), updateQualityTicket: vi.fn(),
-  response: vi.fn(), createQualityTicket: vi.fn(),
+  response: vi.fn(), createQualityTicket: vi.fn(), lectureReviews: vi.fn(), confirmLecturer: vi.fn(),
 } }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account: { id: 7 } } }) }));
 
@@ -43,6 +43,90 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('Feedbacks workspace', () => {
+  const reviews = {
+    lectures: [{ id: 5, revision: 3, session: 'Design workshop', scheduled: 'Other Tutor',
+      group: 'Group A', reason: 'multiple_teachers', startsAt: '2026-07-01T09:00:00Z' }],
+    teachers: [{ id: 17, name: 'Sample Teacher' }],
+  };
+  it('limits verified speakers to their lecture and submits the selected speaker key', async () => {
+    const speakers = [
+      { key: 'visit', visiting: true, name: 'Visiting Teacher', displayName: 'Current Name' },
+      { key: 'shared', visiting: false, name: 'Shared Name', displayName: 'Shared Name' },
+    ];
+    vi.mocked(feedbackApi.lectureReviews).mockResolvedValue({ ...reviews, lectures: [
+      { ...reviews.lectures[0], speakers }, { ...reviews.lectures[0], id: 6, session: 'Another lecture', speakersUnavailable: true },
+    ] });
+    vi.mocked(feedbackApi.confirmLecturer).mockRejectedValueOnce(new Error('Reload the list.'))
+      .mockResolvedValueOnce({ confirmed: 5, teacher: 'Visiting Teacher' });
+    show('/curriculum/quality-demo?view=feedbacks&lecturers=review');
+    const [first, second] = await screen.findAllByRole('combobox', { name: 'Lecturer' });
+    const visitors = within(first).getByRole('group', { name: 'Visiting lecturers from this lecture' });
+    expect(within(visitors).getByRole('option', { name: /Visiting Teacher.*Current Name/ })).toBeVisible();
+    expect(within(first).getByRole('group', { name: 'Verified staff name' })).toHaveTextContent('Shared Name');
+    expect(screen.getByText(/Could not check the speakers/)).toBeVisible();
+    expect(within(second).queryByRole('option', { name: /Visiting Teacher/ })).toBeNull();
+    expect(within(second).getByRole('option', { name: 'Sample Teacher' })).toBeVisible();
+    fireEvent.change(first, { target: { value: 'speaker:visit' } });
+    expect(screen.getByText(/Visiting lecturer .* Visiting Teacher .*shown as Current Name/)).toBeVisible();
+    const [save] = screen.getAllByRole('button', { name: 'Confirm lecturer' });
+    fireEvent.click(save);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Reload the list.');
+    expect(first).toHaveValue('speaker:visit');
+    expect(feedbackApi.confirmLecturer).toHaveBeenCalledWith(5, 3, { speakerKey: 'visit' });
+    fireEvent.click(save);
+    expect(await screen.findByText(/Saved Visiting Teacher/)).toBeVisible();
+    expect(screen.queryByText('Design workshop')).toBeNull();
+    expect(screen.getByText('Another lecture')).toBeVisible();
+  });
+
+  it('defers the linked response and list until their respective overlays close', async () => {
+    vi.mocked(feedbackApi.lectureReviews).mockResolvedValue(reviews);
+    show('/curriculum/quality-demo?view=feedbacks&response=1&lecturers=review');
+    await screen.findByRole('combobox', { name: 'Lecturer' });
+    expect(feedbackApi.response).not.toHaveBeenCalled();
+    expect(feedbackApi.qualityTicketDetail).not.toHaveBeenCalled();
+    expect(feedbackApi.insightsDashboard).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Review lecturers' }));
+    await screen.findByRole('region', { name: 'Quality ticket management' });
+    expect(feedbackApi.response).toHaveBeenCalledWith(1);
+    expect(feedbackApi.insightsDashboard).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Feedback response' }));
+    await loaded();
+    expect(feedbackApi.insightsDashboard).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens lecturer review on demand and returns to the cached list', async () => {
+    vi.mocked(feedbackApi.lectureReviews).mockResolvedValue(reviews);
+    show(); await loaded();
+    expect(feedbackApi.lectureReviews).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Review lecturers' }));
+    expect(await screen.findByText('Design workshop')).toBeVisible();
+    expect(screen.getByText(/confirmation can trigger feedback emails/i)).toBeVisible();
+    expect(screen.getByText(/10:00 · Group A/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Review lecturers' }));
+    await waitFor(() => expect(screen.queryByText('Design workshop')).toBeNull());
+    expect(feedbackApi.insightsDashboard).toHaveBeenCalledTimes(1);
+    expect(feedbackApi.confirmLecturer).not.toHaveBeenCalled();
+  });
+
+  it('deep links without fetching the report and keeps the selection on a failed save', async () => {
+    vi.mocked(feedbackApi.lectureReviews).mockResolvedValue(reviews);
+    vi.mocked(feedbackApi.confirmLecturer).mockRejectedValueOnce(new Error('Try again'))
+      .mockResolvedValueOnce({ confirmed: 5, teacher: 'Sample Teacher' });
+    show('/curriculum/quality-demo?view=feedbacks&lecturers=review');
+    const select = await screen.findByRole('combobox', { name: 'Lecturer' });
+    const save = screen.getByRole('button', { name: 'Confirm lecturer' });
+    expect(save).toBeDisabled();
+    fireEvent.change(select, { target: { value: '17' } });
+    fireEvent.click(save);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Try again');
+    expect(select).toHaveValue('17');
+    expect(feedbackApi.confirmLecturer).toHaveBeenCalledWith(5, 3, 17);
+    fireEvent.click(save);
+    expect(await screen.findByText('No lectures need review.')).toBeVisible();
+    expect(feedbackApi.insightsDashboard).not.toHaveBeenCalled();
+    expect(feedbackApi.qualityTickets).not.toHaveBeenCalled();
+  });
   it('counts and shows only positive responses without tickets while preserving all responses in All', async () => {
     const responses = [
       ...rows,
