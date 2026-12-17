@@ -48,9 +48,25 @@ def educational_query(messages):
         previous = next((m['content'] for m in reversed(messages[:-1]) if m['role'] == 'user'), '')
         if previous and educational_query([{'role': 'user', 'content': previous}]):
             return previous[:240]
-    if re.search(r'^(?:please\s+)?(?:what (?:is|are)\b|what does\b.+\b(?:mean|stand for|do)\b|define\b|meaning of\b|explain\b|tell me about\b|why\b|how (?:does|do)\b)', text, re.I) or re.fullmatch(r'[A-Z]{2,8}\??', text):
+    if (re.search(r'^(?:please\s+)?(?:what (?:is|are)\b|what does\b.+\b(?:mean|stand for|do)\b|define\b|meaning of\b|explain\b|tell me about\b|why\b|how (?:does|do|can|should)\b)', text, re.I)
+            or re.search(r'^what\b.*\b(?:case|reading|chapter)\b.*\b(?:illustrate|teach|show)\b',text,re.I)
+            or re.fullmatch(r'[A-Z]{2,8}\??', text)):
         return text
     return None
+
+def teaching_query(messages):
+    """Short teaching turns can retrieve before a single generation request."""
+    text=messages[-1]['content'].strip() if messages else ''
+    if not text or len(text)>240 or platform_features(text):
+        return None
+    if re.search(r'\b(example|simpler|simplify|explain that|explain it|how does that|why is that)\b',text,re.I):
+        prior=next((i for i in range(len(messages)-2,-1,-1) if messages[i]['role']=='user'),None)
+        if prior is not None:
+            topic=teaching_query(messages[:prior+1])
+            if topic:return topic
+    return educational_query(messages) or (text if re.search(
+        r'^(?:please\s+)?(?:compare|contrast|summari[sz]e|summary|what is the difference)\b',text,re.I) else None)
+
 
 def prepare(tools, messages):
     """Return local final text, or seed verified evidence for one streamed answer."""
@@ -80,6 +96,15 @@ def prepare(tools, messages):
             return f"Use the button below to open {point['title']} in {context['weekTitle']}."
     summary = bool(re.search(r'\b(summari[sz]e|summary)\b', text, re.I))
     transcript = bool(re.search(r'\btranscripts?\b', text, re.I))
+    if context.get('_teachingOnly') and re.search(r'\b(?:learning\s+)?point\s+\d+\b', text, re.I) and not point:
+        return 'That Learning Point is not uniquely verified in your selected week. Choose an assigned Point or name the exact resource.'
+    if context.get('_teachingOnly'):
+        query = teaching_query(messages)
+        if query:
+            tools.prepared_evidence = tools.execute('search_week_content', {
+                'query': query, 'point_id': point['id'] if point else '',
+                'component_id': '' if summary and re.search(r'\bweek\b',text,re.I) else context.get('activeActivityId') or ''})
+            return None
     educational = educational_query(messages)
     if not (summary or transcript or educational): return None
     if re.search(r'\b(?:learning\s+)?point\s+\d+\b', text, re.I) and not point:

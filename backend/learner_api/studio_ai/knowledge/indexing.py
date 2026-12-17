@@ -78,13 +78,22 @@ class Indexer:
     def approve(self, entries):
         """Explicit review manifest; no default grant and no inferred page range."""
         with self.store.atomic():
+            ids = [str(entry['source_id']) for entry in entries]
+            if len(ids) != len(set(ids)):
+                raise NeedsReview('duplicate_approval_source')
+            rows = self.store.rows('''SELECT s.*,d.environment_namespace,d.resolver_kind,d.canonical_key,
+                studio_knowledge.source_revision(s.module_id,s.week_id,s.component_id) AS live_revision
+                FROM studio_knowledge.source_associations s JOIN studio_knowledge.documents d ON d.id=s.document_id
+                WHERE s.id=ANY(%s::uuid[]) ORDER BY s.id FOR UPDATE OF s''',[ids])
+            by_id = {str(row['id']):row for row in rows}
+            approved = []
             for entry in entries:
-                row = self.association(entry['source_id'], lock=True)
+                row = by_id.get(str(entry['source_id']))
                 if not row or row['state'] == 'quarantined' or row['environment_namespace'] != self.namespace:
                     raise NeedsReview('source_not_approvable')
                 scope = validate_scope(entry['scope'], file=row['resolver_kind'] == 'curriculum_upload')
                 if (entry['revision'] != bytes(row['canonical_revision_sha256']).hex()
-                        or self.store.revision(row) != bytes(row['canonical_revision_sha256'])
+                        or row['live_revision'] is None or bytes(row['live_revision']) != bytes(row['canonical_revision_sha256'])
                         or entry.get('storage_stamp') != row['storage_stamp']):
                     raise NeedsReview('approval_revision_conflict')
                 if not entry.get('approval_ref') or type(entry.get('external_processing')) is not bool:
@@ -94,14 +103,20 @@ class Indexer:
                     raise NeedsReview('approval_source_changed')
                 if row['resolver_kind'] == 'curriculum_upload' and digest(row['canonical_key']).hex() in withheld():
                     raise NeedsReview('withheld_source')
-                self.store.rows('''UPDATE studio_knowledge.source_associations SET scope_manifest=%s::jsonb,scope_manifest_sha256=%s,
-                    approval_ref=%s,local_index_state='approved',external_processing_state=%s,state='stale',invalidated_at=now()
-                    WHERE id=%s''', [canonical(scope),digest(canonical(scope)),entry['approval_ref'],
-                    'approved' if entry['external_processing'] else 'denied',row['id']])
-                self.store.rows('''UPDATE studio_knowledge.index_jobs SET state='queued',attempts=0,next_attempt_at=now(),last_error_code=NULL
-                    WHERE source_association_id=%s AND expected_source_revision=%s AND recipe_sha256=%s
-                    AND checkpoint->>'expected_stamp' IS NOT DISTINCT FROM %s AND state IN ('needs_review','dead')''',
-                    [row['id'],row['canonical_revision_sha256'],recipe(scope)[0],row['storage_stamp']])
+                approved.append(dict(id=str(row['id']),scope=scope,scope_hash=digest(canonical(scope)).hex(),
+                    reference=entry['approval_ref'],external='approved' if entry['external_processing'] else 'denied',
+                    revision=bytes(row['canonical_revision_sha256']).hex(),recipe=recipe(scope)[0].hex(),stamp=row['storage_stamp']))
+            payload = canonical(approved)
+            self.store.rows('''UPDATE studio_knowledge.source_associations s SET scope_manifest=x.scope,
+                scope_manifest_sha256=decode(x.scope_hash,'hex'),approval_ref=x.reference,local_index_state='approved',
+                external_processing_state=x.external,state='stale',invalidated_at=now()
+                FROM jsonb_to_recordset(%s::jsonb) x(id uuid,scope jsonb,scope_hash text,reference text,external text)
+                WHERE s.id=x.id''',[payload])
+            self.store.rows('''UPDATE studio_knowledge.index_jobs j SET state='queued',attempts=0,next_attempt_at=now(),last_error_code=NULL
+                FROM jsonb_to_recordset(%s::jsonb) x(id uuid,revision text,recipe text,stamp text)
+                WHERE j.source_association_id=x.id AND j.expected_source_revision=decode(x.revision,'hex')
+                AND j.recipe_sha256=decode(x.recipe,'hex') AND j.checkpoint->>'expected_stamp' IS NOT DISTINCT FROM x.stamp
+                AND j.state IN ('needs_review','dead')''',[payload])
 
     def association(self, source_id, lock=False):
         return self.store.one('''SELECT s.*,d.environment_namespace,d.resolver_kind,d.canonical_key FROM studio_knowledge.source_associations s
@@ -223,14 +238,24 @@ class Indexer:
                     chunker_version,recipe_sha256,extracted_text_sha256,state,coverage,completed_at)
                     VALUES(%s,%s,%s,%s,%s,%s,'ready',%s::jsonb,now()) RETURNING *''',
                     [raw_hash,extractor_version,NORMALIZER,CHUNKER,recipe_hash,digest(canonical([o['text_sha256'].hex() for o in occurrences])),canonical(coverage)])
-                for ordinal, occurrence in enumerate(occurrences):
-                    chunk = self.store.one('''INSERT INTO studio_knowledge.chunk_texts(text_sha256,text,tokenizer_version,token_count)
-                        VALUES(%s,%s,%s,%s) ON CONFLICT(text_sha256) DO UPDATE SET text_sha256=excluded.text_sha256 RETURNING id''',
-                        [occurrence['text_sha256'],occurrence['text'],'cl100k_base/tiktoken-0.14.0',occurrence['token_count']])
-                    self.store.rows('''INSERT INTO studio_knowledge.chunk_occurrences(extraction_id,chunk_text_id,stable_occurrence_sha256,ordinal,
-                        locator_kind,page_start,page_end,section_path,char_start,char_end,printed_label,reference_status)
-                        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)''', [extracted['id'],chunk['id'],occurrence['stable_occurrence_sha256'],ordinal,
-                        *[occurrence[k] for k in ('locator_kind','page_start','page_end','section_path','char_start','char_end','printed_label','reference_status')]])
+                payload = canonical([dict(o, ordinal=n, text_sha256=o['text_sha256'].hex(),
+                    stable_occurrence_sha256=o['stable_occurrence_sha256'].hex()) for n,o in enumerate(occurrences)])
+                # Send the potentially large text payload once. This transaction-
+                # local value is isolated per connection and cleared at commit.
+                self.store.rows("SELECT length(set_config('studio.rag_extraction_batch',%s,true))",[payload])
+                # Retain every occurrence, deduplicating only identical text.
+                self.store.rows('''INSERT INTO studio_knowledge.chunk_texts(text_sha256,text,tokenizer_version,token_count)
+                    SELECT DISTINCT ON (x.text_sha256) decode(x.text_sha256,'hex'),x.text,'cl100k_base/tiktoken-0.14.0',x.token_count
+                    FROM jsonb_to_recordset(current_setting('studio.rag_extraction_batch')::jsonb) x(text_sha256 text,text text,token_count integer)
+                    ORDER BY x.text_sha256 ON CONFLICT(text_sha256) DO NOTHING''')
+                self.store.rows('''INSERT INTO studio_knowledge.chunk_occurrences(extraction_id,chunk_text_id,stable_occurrence_sha256,ordinal,
+                    locator_kind,page_start,page_end,section_path,char_start,char_end,printed_label,reference_status)
+                    SELECT %s,t.id,decode(x.stable_occurrence_sha256,'hex'),x.ordinal,x.locator_kind,x.page_start,x.page_end,
+                    x.section_path,x.char_start,x.char_end,x.printed_label,x.reference_status
+                    FROM jsonb_to_recordset(current_setting('studio.rag_extraction_batch')::jsonb) x(text_sha256 text,stable_occurrence_sha256 text,ordinal integer,
+                      locator_kind text,page_start integer,page_end integer,section_path text,char_start integer,char_end integer,
+                      printed_label text,reference_status text)
+                    JOIN studio_knowledge.chunk_texts t ON t.text_sha256=decode(x.text_sha256,'hex')''',[extracted['id']])
             version = self.store.one('''INSERT INTO studio_knowledge.document_versions(document_id,raw_sha256,media_type,byte_length,storage_stamp,source_revision,current_extraction_id)
                 VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(document_id,raw_sha256)
                 DO UPDATE SET current_extraction_id=excluded.current_extraction_id,storage_stamp=excluded.storage_stamp RETURNING id''',
@@ -264,6 +289,14 @@ class Indexer:
             self.store.rows("UPDATE studio_knowledge.index_jobs SET state='complete',stage='complete',lease_id=NULL,lease_expires_at=NULL,last_error_code=NULL,updated_at=now() WHERE id=%s AND lease_id=%s", [job['id'],job['lease_id']])
 
     def embed(self, job, extraction_id, embedding_profile, provider):
+        # Reused extractions need no provider lock. This read is only a cache
+        # fast path: build still verifies current authorization/revision before
+        # activating the association, and misses are rechecked under the lock.
+        if not self.store.one('''SELECT 1 FROM studio_knowledge.chunk_occurrences o
+            WHERE o.extraction_id=%s AND NOT EXISTS(SELECT 1 FROM studio_knowledge.embeddings e
+              WHERE e.chunk_text_id=o.chunk_text_id AND e.profile_id=%s) LIMIT 1''',
+                [extraction_id,embedding_profile['id']]):
+            return
         while True:
             with self.store.atomic():
                 self.fence(job)
@@ -290,7 +323,5 @@ class Indexer:
                 vectors, billed = provider.embed([row['text'] for row in pending])
                 vectors = validate_vectors(vectors, len(pending), embedding_profile['dimensions'])
                 self.fence(job)
-                for row, vector in zip(pending, vectors):
-                    self.store.rows('''INSERT INTO studio_knowledge.embeddings(chunk_text_id,profile_id,dimensions,input_sha256,vector,input_tokens)
-                        VALUES(%s,%s,%s,%s,%s::vector,%s)''', [row['id'],embedding_profile['id'],embedding_profile['dimensions'],row['text_sha256'],json.dumps(vector),row['token_count']])
+                self.store.insert_embeddings(embedding_profile,pending,vectors)
                 self.store.rows("UPDATE studio_knowledge.index_jobs SET checkpoint=checkpoint || jsonb_build_object('last_batch_inputs',%s,'last_batch_provider_tokens',%s,'provider_tokens_total',coalesce((checkpoint->>'provider_tokens_total')::bigint,0)+%s),updated_at=now() WHERE id=%s AND lease_id=%s", [len(pending),billed,billed,job['id'],job['lease_id']])

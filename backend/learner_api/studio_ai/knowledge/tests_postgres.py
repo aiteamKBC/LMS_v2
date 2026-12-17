@@ -22,7 +22,7 @@ from .indexing import Indexer, LeaseLost, profile
 from .integration import HybridRetriever, make_retriever
 from .provider import OpenAIEmbeddings, ProviderDisabled
 from .search import rrf, retrieve, scope_params
-from .store import Store
+from .store import Store, decoded
 from .text import digest, normalize, chunks, tokens
 
 STORE = Store()
@@ -227,9 +227,10 @@ class Integration(unittest.TestCase):
             vector=self.provider.embed([question])[0][0]
             args=params+[ids]
             lexical=STORE.rows(prefix+'''SELECT chunk_text_id,ts_rank_cd(tsv_english,websearch_to_tsquery('english',%s))+
-              ts_rank_cd(tsv_simple,websearch_to_tsquery('simple',%s)) AS score FROM unique_text
+              ts_rank_cd(tsv_simple,websearch_to_tsquery('simple',%s)) AS score
+              FROM unique_text u JOIN studio_knowledge.chunk_texts t ON t.id=u.chunk_text_id
               WHERE tsv_english@@websearch_to_tsquery('english',%s) OR tsv_simple@@websearch_to_tsquery('simple',%s)
-              ORDER BY score DESC,chunk_text_id LIMIT 64''',args+[question]*4)
+              ORDER BY score DESC,chunk_text_id LIMIT 64''',args+[{'residual risk':'residual OR risk','RAF':'raf','remaining exposure':'exposure OR remaining'}[question]]*4)
             semantic=STORE.rows(prefix+'''SELECT t.chunk_text_id,1-(e.vector<=>%s::vector) AS score FROM unique_text t
               JOIN studio_knowledge.embeddings e ON e.chunk_text_id=t.chunk_text_id AND e.profile_id=%s
               AND e.input_sha256=t.text_sha256 AND e.dimensions=256 ORDER BY e.vector<=>%s::vector,t.chunk_text_id LIMIT 64''',
@@ -241,9 +242,192 @@ class Integration(unittest.TestCase):
             expected=rrf([[r['chunk_text_id'] for r in lexical],[r['chunk_text_id'] for r in semantic if r['score']>0],[r[1] for r in terms]])
             with patch.object(STORE,'rows',wraps=STORE.rows) as queries:
                 rows,_=retrieve(STORE,params,ids,question,self.profile,vector)
-            self.assertEqual(queries.call_count,2)
+            self.assertEqual(queries.call_count,1)
             self.assertEqual(list(dict.fromkeys(r['chunk_text_id'] for r in rows)),expected)
             self.assertTrue(all('tsv_english' not in r and 'tsv_simple' not in r for r in rows))
+
+    def test_acronyms_after_old_scan_budget_and_expanded_queries(self):
+        component(text=('Unrelated teaching passage. ' * 7000) +
+            ' Project Management Office coordinates governance. Responsible Accountable Consulted Informed clarifies roles.'
+            ' Project Risk Analysis and Management assesses uncertainty.')
+        component('C3', 'WBS organises deliverables.')
+        self.build()
+        with override_settings(STUDIO_KNOWLEDGE_QUERY_PROFILE=''), patch('learner_api.canonical_learning.require_profile',return_value={'id':101,'learner_type':'commercial'}):
+            for question in ('PMO', 'RACI', 'PRAM', 'pmo'):
+                answer=HybridRetriever(tools()).search(question)
+                self.assertTrue(answer['sources'],answer)
+                self.assertNotIn('acronym_scan_limit',answer['limitations'])
+            answer=HybridRetriever(tools(context(ids=['C3']))).search('Work Breakdown Structure')
+            self.assertIn('WBS',answer['sources'][0]['excerpt'])
+
+    def test_deduplicated_hydration_keeps_winning_source_windows(self):
+        from .search import retrieve,scope_params,authorized_cte
+        component(text=('Project risk management controls uncertainty. '*1000))
+        self.build()
+        params=scope_params(101,self.indexer.namespace,context(),['C1'],True)
+        ids=[r['id'] for r in STORE.rows(authorized_cte()+' SELECT id FROM authorized',params)]
+        original,_=retrieve(STORE,params,ids,'project risk')
+        reduced,_=retrieve(STORE,params,ids,'project risk',deduplicate_sources=True)
+        winners={}
+        for row in original:
+            key=tuple(row[k] for k in ('source_id','locator_kind','page_start','page_end','section_path'))
+            winners.setdefault(key,row)
+        self.assertGreater(len(original),len(reduced))
+        self.assertEqual(reduced,list(winners.values()))
+
+    def test_binary_vector_copy_preserves_pgvector_float32_values(self):
+        import struct
+        component(text='Synthetic vector transport check.')
+        self.provider.dims=1536
+        self.profile=profile(STORE,provider='mock',model=self.provider.model,dimensions=1536,revision=self.provider.revision)
+        self.build()
+        row=STORE.one('SELECT e.*,t.text FROM studio_knowledge.embeddings e JOIN studio_knowledge.chunk_texts t ON t.id=e.chunk_text_id')
+        vector=self.provider.embed([row['text']])[0][0]
+        from .provider import validate_vectors
+        vector=validate_vectors([vector],1,1536)[0]
+        reference=STORE.one('SELECT %s::vector AS value',[json.dumps(vector)])['value']
+        self.assertEqual(row['vector'],reference)
+        self.assertEqual(row['dimensions'],1536)
+
+    def test_compact_query_vector_preserves_exact_pgvector_values(self):
+        import random,math
+        from .search import query_vector_text
+        rng=random.Random(810)
+        vector=[rng.uniform(-1,1) for _ in range(1536)]
+        norm=math.sqrt(sum(v*v for v in vector));vector=[v/norm for v in vector]
+        compact=query_vector_text(vector)
+        self.assertTrue(STORE.one('SELECT %s::vector=%s::vector AS same',[json.dumps(vector),compact])['same'])
+        self.assertLess(len(compact),len(json.dumps(vector)))
+
+    def test_large_page_manifest_transfer_keeps_exact_ranked_evidence_and_gaps(self):
+        import fitz
+        from .search import retrieve,scope_params,authorized_cte
+        with fitz.open() as document:
+            for page in range(1,101):
+                text='Unapproved secret page.' if page in (2,50) else f'Residual risk remains after controls. Page {page}.'
+                document.new_page().insert_text((72,72),text)
+            raw=document.tobytes()
+        self.indexer=Indexer(files=MemoryFiles(raw))
+        component(settings_json={'resourceUrl':'/curriculum_api/curriculum/uploads/synthetic.pdf'})
+        scope={'spans':[dict(section='pdf',page_start=p,page_end=p,char_start=0,char_end=10000)
+            for p in range(1,101) if p not in (2,50)]}
+        self.build(file_scope=scope)
+        params=scope_params(101,self.indexer.namespace,context(),['C1'],True)
+        ids=[r['id'] for r in STORE.rows(authorized_cte()+" SELECT id FROM authorized WHERE resolver_kind='curriculum_upload'",params)]
+        full,_=retrieve(STORE,params,ids,'residual risk',deduplicate_sources=True,compact_scope=False)
+        compact,_=retrieve(STORE,params,ids,'residual risk',deduplicate_sources=True)
+        self.assertTrue(compact)
+        self.assertEqual([{k:v for k,v in r.items() if k!='scope_manifest'} for r in full],
+            [{k:v for k,v in r.items() if k!='scope_manifest'} for r in compact])
+        self.assertLess(len(json.dumps(compact,default=str)),len(json.dumps(full,default=str))/4)
+        self.assertTrue(all(len(decoded(r['scope_manifest'])['spans'])==1 for r in compact))
+        self.assertTrue(all(r['page_start'] not in (2,50) and 'secret' not in r['text'] for r in compact))
+
+    def test_context_expansion_keeps_complete_definition_and_approved_boundaries(self):
+        text=('Background sentence. ' * 65)+'PMO means Project Management Office. It coordinates governance and reporting.'
+        component(text=text);self.build()
+        _,answer=self.search('PMO')
+        self.assertIn('It coordinates governance and reporting.',answer['sources'][0]['excerpt'])
+        self.assertGreater(len(answer['sources'][0]['excerpt']),1000)
+        self.assertIn(answer['sources'][0]['excerpt'],text)
+
+    def test_rights_revocation_during_question_embedding_denies_expansion(self):
+        component();self.build()
+        original=self.provider.embed
+        def revoked(texts):
+            STORE.rows("UPDATE studio_knowledge.source_associations SET external_processing_state='denied'")
+            return original(texts)
+        with patch.object(self.provider,'embed',side_effect=revoked):
+            self.assertFalse(self.search()[1]['sources'])
+
+    def test_comparison_preserves_both_authorized_topics(self):
+        component(text='Listening resolves conflict through facilitation.')
+        component('C3', 'Dashboards communicate evidence for their audience.')
+        component('C4', 'Communication reaches an audience. '*150)
+        STORE.rows("UPDATE curriculum.components SET title='Listening and facilitation' WHERE id='C1'")
+        STORE.rows("UPDATE curriculum.components SET title='Tailored dashboards' WHERE id='C3'")
+        self.build()
+        _,answer=self.search('Compare listening and facilitation with dashboards for their audience.',context(ids=['C1','C3','C4']))
+        self.assertTrue({'C1','C3'} <= {s['componentId'] for s in answer['sources']})
+
+    def test_standard_search_is_two_index_statements_with_separate_embedding_timing(self):
+        component();self.build()
+        with patch.object(STORE,'rows',wraps=STORE.rows) as calls:
+            retriever=HybridRetriever(tools(),store=STORE,provider_factory=lambda _:self.provider)
+            with override_settings(STUDIO_KNOWLEDGE_QUERY_PROFILE=str(self.profile['id'])),patch('learner_api.canonical_learning.require_profile',return_value={'id':101,'learner_type':'commercial'}):
+                answer=retriever.search('remaining exposure')
+        self.assertTrue(answer['sources'])
+        self.assertEqual(calls.call_count,2)  # Canonical profile is the third service query.
+        self.assertGreaterEqual(answer['queryEmbeddingMs'],0)
+
+    def test_point_recheck_uses_canonical_assignment_projection_and_rejects_moves(self):
+        component();component('C3',owner=2)
+        self.build()
+        authored=[dict(id='P1',title='Learning Point',componentIds=['C1','C3'])]
+        STORE.rows('INSERT INTO curriculum.web_week_points VALUES(%s,%s,%s,1)',
+            ['W1','M1',json.dumps(authored)])
+        retriever=HybridRetriever(tools(),store=STORE,provider_factory=lambda _:self.provider)
+        self.assertTrue(retriever.point_current(context()['learningPoints'][0]))
+        with patch('learner_api.canonical_learning.require_profile',return_value={'id':101,'learner_type':'commercial'}):
+            result=retriever.search('remaining exposure',point_id='P1')
+        self.assertEqual({s['componentId'] for s in result['sources']},{'C1'})
+        authored.insert(0,dict(id='P2',title='Moved group',componentIds=['C1']))
+        STORE.rows('UPDATE curriculum.web_week_points SET points_json=%s',[json.dumps(authored)])
+        self.assertFalse(retriever.point_current(context()['learningPoints'][0]))
+        authored.pop(0)
+        STORE.rows('UPDATE curriculum.web_week_points SET points_json=%s',[json.dumps(authored)])
+        STORE.rows('DELETE FROM "Learner".learner_training_plan_components WHERE curriculum_component_id=%s',['C1'])
+        with patch('learner_api.canonical_learning.require_profile',return_value={'id':101,'learner_type':'commercial'}):
+            self.assertFalse(HybridRetriever(tools(),store=STORE).search('remaining exposure',point_id='P1')['sources'])
+
+    def test_runtime_teaching_projection_is_owned_compact_and_revocation_safe(self):
+        from ..teaching_context import resolve_teaching
+        from old_otjh.service import ServiceError
+        STORE.rows('ALTER TABLE curriculum.weeks ADD COLUMN week_number integer DEFAULT 1, ADD COLUMN display_order integer DEFAULT 1')
+        STORE.rows('ALTER TABLE curriculum.components ADD COLUMN expected_otjh numeric')
+        STORE.rows('ALTER TABLE "Learner".learner_training_plan_modules ADD COLUMN retired_at timestamptz')
+        STORE.rows('CREATE TABLE curriculum.quiz_component_links(component_id text,quiz_id bigint)')
+        try:
+            component(settings_json={'readingContent':'Visible curriculum text.','legacySettings':json.dumps({'pointNumber':3})})
+            component('C3',owner=2)
+            selection={'moduleId':'M1','weekId':'slot:M1:1'}
+            with patch('learner_api.canonical_learning.require_profile',return_value={'id':101,'learner_type':'commercial'}):
+                result=resolve_teaching(tools().account,'commercial',101,selection)
+                self.assertEqual([a['id'] for a in result['activities']],['C1'])
+                self.assertTrue(result['activities'][0]['available'])
+                self.assertEqual(result['activities'][0]['pointNumber'],3)
+                self.assertNotIn('Visible curriculum text',json.dumps(result))
+                STORE.rows('DELETE FROM "Learner".learner_training_plan_components WHERE curriculum_component_id=%s',['C1'])
+                self.assertEqual(resolve_teaching(tools().account,'commercial',101,selection)['activities'],[])
+                STORE.rows('UPDATE "Learner".learner_training_plan_modules SET retired_at=now() WHERE learner_id=101')
+                with self.assertRaises(ServiceError):resolve_teaching(tools().account,'commercial',101,selection)
+            with self.assertRaises(ServiceError):resolve_teaching(tools().account,'commercial',202,selection)
+        finally:
+            STORE.rows('DROP TABLE curriculum.quiz_component_links')
+            STORE.rows('ALTER TABLE curriculum.weeks DROP COLUMN week_number,DROP COLUMN display_order')
+            STORE.rows('ALTER TABLE curriculum.components DROP COLUMN expected_otjh')
+            STORE.rows('ALTER TABLE "Learner".learner_training_plan_modules DROP COLUMN retired_at')
+
+    def test_runtime_deferred_identity_rechecks_stale_winner_before_provider_context(self):
+        self.indexer=Indexer(files=MemoryFiles(pdf()))
+        component(settings_json={'resourceUrl':'/curriculum_api/curriculum/uploads/synthetic.pdf'})
+        self.build(file_scope={'spans':[dict(section='pdf',page_start=1,page_end=1,char_start=0,char_end=10000)]})
+        ctx=dict(context(),_teachingOnly=True)
+        self.indexer.files.stamp_value='changed'
+        retriever=HybridRetriever(tools(ctx),files=self.indexer.files,provider_factory=lambda p:self.provider)
+        with override_settings(STUDIO_KNOWLEDGE_QUERY_PROFILE=str(self.profile['id'])),patch('learner_api.canonical_learning.require_profile',return_value={'id':101,'learner_type':'commercial'}):
+            answer=retriever.search('Residual risk')
+        self.assertEqual(answer['sources'],[])
+        self.assertIn('document_changed_during_search',answer['limitations'])
+
+    def test_runtime_bounded_transfer_preserves_final_diverse_sources(self):
+        for i in range(1,10):component('C'+str(i),('Project risk management controls uncertainty. '*100)+str(i))
+        self.build()
+        ctx=context(ids=['C'+str(i) for i in range(1,10)])
+        full=self.search('Explain project risk.',ctx)[1]
+        bounded=self.search('Explain project risk.',dict(ctx,_teachingOnly=True))[1]
+        self.assertEqual(full['sources'],bounded['sources'])
+        self.assertEqual(len(bounded['sources']),4)
 
     def test_selected_week_learner_and_duplicate_assignment_isolation(self):
         component();component('C2','Stakeholder secret.',module='M2',week='W2',owner=2)

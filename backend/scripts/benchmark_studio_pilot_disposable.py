@@ -5,6 +5,7 @@ connection is permitted. --live permits only OpenAI question embeddings and
 bounded answer generation from verified approved excerpts; it never indexes.
 """
 import argparse
+from decimal import Decimal
 from contextlib import ExitStack
 import importlib
 import json
@@ -37,7 +38,17 @@ QUESTIONS=[
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--live',action='store_true')
+    parser.add_argument('--budget-usd',type=Decimal,help='Explicitly approved paid-call cap; required with --live (maximum 0.75 USD)')
+    parser.add_argument('--optimization',action='store_true',help='No-paid-call final retrieval comparison and scale measurements')
+    parser.add_argument('--skip-scale',action='store_true',help='Run the optimization pilot comparison without repeating synthetic index construction')
+    parser.add_argument('--report-name',help='Local JSON report basename; preserves prior acceptance evidence')
     args=parser.parse_args()
+    if args.report_name and not re.fullmatch(r'[a-z0-9-]+\.json',args.report_name):
+        parser.error('--report-name must be a simple JSON basename.')
+    if args.optimization and args.live:
+        parser.error('Optimization benchmarks forbid paid calls.')
+    if args.live and (args.budget_usd is None or not 0 < args.budget_usd <= Decimal('0.75')):
+        parser.error('--live requires an explicitly approved --budget-usd between 0 and 0.75.')
     capsule=json.loads((PRIVATE/'persisted-pilot-capsule.json').read_text(encoding='utf-8'))
     assert len(capsule['index']['embeddings'])==103
     values=dict(os.environ)
@@ -100,24 +111,43 @@ def main():
         import httpx
         original_send=httpx.Client.send
         sent={'/v1/embeddings':0,'/v1/chat/completions':0}
+        reserved_usd=Decimal(0)
         def http_guard(client,request,*a,**kw):
+            nonlocal reserved_usd
             assert args.live and request.url.scheme=='https' and request.url.host=='api.openai.com'
             assert request.url.path in ('/v1/embeddings','/v1/chat/completions')
             sent[request.url.path]+=1
             assert sent[request.url.path] <= (18 if request.url.path=='/v1/embeddings' else 12), 'Live benchmark request budget'
+            body=json.loads(request.content)
+            if request.url.path=='/v1/embeddings':
+                assert body['model']=='text-embedding-3-small'
+                reserve=Decimal(sum(len(t.encode('utf-8')) for t in body['input']))*Decimal('0.02')/1000000
+            else:
+                assert body['model']=='gpt-5.4-mini' and body['max_completion_tokens']<=1200
+                # Byte count bounds byte-token inputs; 256 reserves message framing.
+                # Reserve full output capacity and never release reservations, even
+                # after a timeout. No automatic retries are enabled by this runner.
+                reserve=(Decimal(len(json.dumps(body['messages'],ensure_ascii=False).encode('utf-8'))+256)*Decimal('0.75')+
+                         Decimal(body['max_completion_tokens'])*Decimal('4.50'))/1000000
+            assert reserved_usd+reserve<=args.budget_usd,'Approved dollar budget exhausted before send'
+            reserved_usd+=reserve
             return original_send(client,request,*a,**kw)
         with patch.object(psycopg,'connect',database_guard),patch.object(socket.socket,'connect',network_guard),patch.object(httpx.Client,'send',http_guard):
             import django
             django.setup()
             report=run(capsule,args.live,values)
+            if args.optimization:
+                from benchmark_studio_optimization import compare, scale
+                report={'pilot_regression':report,'comparison':compare(capsule),'scalability':None if args.skip_scale else scale()}
             report['http_requests']=sent
+            report['reserved_cost_upper_bound_usd']=str(reserved_usd)
             from django.db import connections
             connections.close_all()
         report['disposable_database']=database
         report['database_location']='local Docker; latency is not Neon or deployed HTTP latency'
-        path=OUT/('live-synthetic-benchmark.json' if args.live else 'synthetic-benchmark-preflight.json')
+        path=OUT/(args.report_name or ('optimization-local.json' if args.optimization else 'live-synthetic-benchmark.json' if args.live else 'synthetic-benchmark-preflight.json'))
         path.write_text(json.dumps(report,indent=2,default=str),encoding='utf-8')
-        print(json.dumps({'result_file':str(path),'live':args.live,'authorization':report['authorization'],'summary':report.get('summary')},default=str),flush=True)
+        print(json.dumps({'result_file':str(path),'live':args.live,'authorization':report.get('authorization'),'summary':report.get('summary')},default=str),flush=True)
     finally:
         if started:
             details=json.loads(docker('inspect',name))[0]
@@ -256,9 +286,10 @@ def run(capsule,live,values):
         wrong={**context,'_physicalWeekId':'UNASSIGNED-WEEK'}
         assert not HybridRetriever(AuthorizedTools(account,'commercial',account.subject_id,wrong)).search(QUESTIONS[0][1])['sources']
         report['authorization']['wrong_selected_week']='zero sources and zero provider calls'
+        stale_component = next(s['component_id'] for s in approved['sources'] if s['component_id'])
         with transaction.atomic(using='enrolment'):
-            store.rows("UPDATE curriculum.components SET description=description||' Synthetic stale revision' WHERE id=%s",[QUESTIONS[0][0]])
-            stale=HybridRetriever(AuthorizedTools(account,'commercial',account.subject_id,context)).search(QUESTIONS[0][1],component_id=QUESTIONS[0][0])
+            store.rows("UPDATE curriculum.components SET description=description||' Synthetic stale revision' WHERE id=%s",[stale_component])
+            stale=HybridRetriever(AuthorizedTools(account,'commercial',account.subject_id,context)).search(QUESTIONS[0][1],component_id=stale_component)
             assert not stale['sources'] and not report['query_embedding_calls']
             transaction.set_rollback(True,using='enrolment')
         report['authorization']['stale_source']='zero sources and zero provider calls; synthetic edit rolled back'
@@ -300,10 +331,10 @@ def run(capsule,live,values):
                 item['blocked_document_operation_attempts']={k:blocked_operations[k]-blocked_before[k] for k in blocked_operations}
                 if lane=='hybrid':assert not any(item['blocked_document_operation_attempts'].values())
                 report['queries'].append(item);checkpoint()
-                tools.prepared_evidence={**answer,'sources':[{k:s.get(k) for k in ('id','title','reference','componentId','excerpt')} for s in answer['sources']]}
+                tools.prepared_evidence={**answer,'sources':[{k:s.get(k) for k in ('id','title','reference','componentId','excerpt','contextComplete')} for s in answer['sources']]}
                 turn=Turn(tools,[{'role':'user','content':question}])
                 request=turn.request('gpt-5.4-mini',0)
-                item['request_budget_preflight_bytes']=turn.input_bound
+                item['request_budget_preflight_tokens_estimate']=turn.input_bound
                 if live:
                     item['generation_status']='started';checkpoint()
                     with client.chat.completions.create(**request) as stream:
@@ -327,7 +358,7 @@ def run(capsule,live,values):
         report['blocked_document_operation_attempts']=blocked_operations
         report['limitations'].append('Legacy baseline is restricted to approved inline text; its upload-read attempts are blocked and reported as retrieval gaps')
     report['summary']={lane:{'expected_component_hits_at_4':sum(r['expected_component_hit_at_4'] for r in report['queries'] if r['lane']==lane),
-        'questions':6,'median_retrieval_ms':statistics.median(t for r in report['queries'] if r['lane']==lane for t in r['retrieval_ms']),
+        'questions':len(QUESTIONS),'median_retrieval_ms':statistics.median(t for r in report['queries'] if r['lane']==lane for t in r['retrieval_ms']),
         'sql_counts':sorted({n for r in report['queries'] if r['lane']==lane for n in r['sql_counts']})} for lane in ('legacy','hybrid')}
     return report
 

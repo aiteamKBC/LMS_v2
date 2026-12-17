@@ -11,6 +11,19 @@ class NeedsReview(ValueError):
     pass
 
 
+class _TextLayerPage:
+    """Preserve text/layout and image-only detection without decoding image bytes."""
+    def __init__(self, page):
+        self.page = page
+
+    def __getattr__(self, name):
+        return getattr(self.page, name)
+
+    def get_text(self, kind):
+        import fitz
+        return self.page.get_text(kind, flags=fitz.TEXTFLAGS_DICT & ~fitz.TEXT_PRESERVE_IMAGES)
+
+
 def recipe(scope):
     versions = {name: version(name) for name in ('PyMuPDF', 'python-pptx', 'tiktoken')}
     return digest(canonical([versions, NORMALIZER, CHUNKER, scope])), canonical(versions)
@@ -87,7 +100,7 @@ def sections(raw, source, scope, heartbeat=lambda: None):
                 if not wanted(number, 'pdf'):
                     continue
                 heartbeat()
-                page = extract_page(document[number - 1], number)
+                page = extract_page(_TextLayerPage(document[number - 1]), number)
                 yield dict(section_path='pdf', page_start=number, page_end=number, locator_kind='pdf_page',
                     printed_label=page.printed_label, text=normalize(page.text), status=page.status)
     else:
@@ -108,6 +121,7 @@ def sections(raw, source, scope, heartbeat=lambda: None):
 
 def extract(raw, source, scope, recipe_hash, heartbeat=lambda: None):
     result, coverage, seen = [], {}, set()
+    raw_hash = digest(raw).hex()
     for section in sections(raw, source, scope, heartbeat):
         status = section.pop('status')
         coverage[status] = coverage.get(status, 0) + 1
@@ -123,7 +137,7 @@ def extract(raw, source, scope, recipe_hash, heartbeat=lambda: None):
             for chunk in chunks(text[span['char_start']:span['char_end']]):
                 chunk['char_start'] += span['char_start']
                 chunk['char_end'] += span['char_start']
-                key = digest(canonical([digest(raw).hex(), recipe_hash.hex(), section, chunk['char_start'], chunk['char_end'], chunk['text_sha256'].hex()]))
+                key = digest(canonical([raw_hash, recipe_hash.hex(), section, chunk['char_start'], chunk['char_end'], chunk['text_sha256'].hex()]))
                 if key in seen:
                     continue
                 seen.add(key)

@@ -3,7 +3,9 @@ import os
 
 
 class ProviderUnavailable(Exception):
-    pass
+    def __init__(self, message, *, code='provider_unavailable'):
+        super().__init__(message)
+        self.code = code
 
 
 def configured_client(*, async_mode=False):

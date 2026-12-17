@@ -99,6 +99,18 @@ def main():
                 return 0
             from learner_api.studio_ai.knowledge.tests_postgres import install, benchmark
             install()
+            if '--optimization-vector-scale' in sys.argv:
+                from benchmark_studio_optimization import scale
+                scale()
+                from django.db import connections
+                connections.close_all()
+                return 0
+            if '--optimization-retrieval-scale' in sys.argv:
+                from benchmark_studio_optimization import retrieval_scale
+                retrieval_scale()
+                from django.db import connections
+                connections.close_all()
+                return 0
             if '--pilot-rehearsal' in sys.argv:
                 from rehearse_studio_pilot import review
                 review()
@@ -123,7 +135,8 @@ def main():
                 from django.db import connections
                 connections.close_all()
                 return 0
-            suite = unittest.defaultTestLoader.loadTestsFromName('learner_api.studio_ai.knowledge.tests_postgres')
+            labels = sys.argv[sys.argv.index('--test-label')+1].split(',') if '--test-label' in sys.argv else ['learner_api.studio_ai.knowledge.tests_postgres']
+            suite = unittest.defaultTestLoader.loadTestsFromNames(labels)
             result = unittest.TextTestRunner(verbosity=2,stream=sys.stdout).run(suite)
             if result.wasSuccessful() and '--skip-benchmark' not in sys.argv:
                 benchmark()

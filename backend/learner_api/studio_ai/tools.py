@@ -7,6 +7,8 @@ from .routing import REGISTRY
 
 def compact_context(context):
     """No content bodies/private scope; compact authoritative metadata once per turn."""
+    if context.get('_teachingOnly'):
+        return {k:context[k] for k in ('moduleTitle','weekTitle','weekNumber')}
     active = next((a for a in context['activities'] if a['id'] == context.get('activeActivityId')), None)
     visible = [a for a in context['activities'] if a['id'] == active['id'] or a['id'] in active.get('readingComponentIds', [])] if active else context['activities'][:12]
     points = [p for p in context['learningPoints'] if active['id'] in p['componentIds']] if active else context['learningPoints'][:20]
@@ -76,7 +78,7 @@ class AuthorizedTools:
             # scope once, rather than repeating its action payload per excerpt.
             return {**result, 'moduleId': self.context['moduleId'], 'weekId': self.context['weekId'],
                 'sources': [{k: source[k] for k in ('id', 'title', 'pointId', 'pointTitle', 'pointNumber',
-                    'reference', 'componentId', 'excerpt')} for source in result['sources']]}
+                    'reference', 'componentId', 'excerpt', 'contextComplete') if k in source} for source in result['sources']]}
         if name == 'get_learning_points':
             return self.context['learningPoints']
         if name == 'find_assigned_activity':

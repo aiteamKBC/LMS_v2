@@ -1,5 +1,6 @@
 """Explicitly gated small-model boundary. Mocks never share an OpenAI profile."""
 import math
+from contextlib import nullcontext
 from . import config
 from .text import tokens
 
@@ -26,7 +27,7 @@ class OpenAIEmbeddings:
     provider = 'openai'
     model = 'text-embedding-3-small'
 
-    def __init__(self, profile):
+    def __init__(self, profile, *, client=None, compact=False):
         if profile['provider'] != self.provider or profile['model'] != self.model:
             raise ValueError('embedding_profile_mismatch')
         self.dims = profile['dimensions']
@@ -34,6 +35,7 @@ class OpenAIEmbeddings:
         if self.dims not in (256,512,1024,1536) or not self.revision:
             raise ValueError('embedding_profile_mismatch')
         self.calls = 0
+        self.client, self.compact = client, compact
 
     def embed(self, texts):
         if not (config.enabled('STUDIO_KNOWLEDGE_ALLOW_PAID') and config.enabled('STUDIO_AI_CONTENT_PROVIDER_ENABLED')):
@@ -44,10 +46,10 @@ class OpenAIEmbeddings:
         key = config.option('STUDIO_AI_API_KEY')
         if not key:
             raise ProviderDisabled('embedding_credentials_missing')
-        with OpenAI(api_key=key, timeout=15, max_retries=0) as client:
+        with (nullcontext(self.client) if self.client is not None else OpenAI(api_key=key, timeout=15, max_retries=0)) as client:
             self.calls += 1
             response = client.embeddings.create(model=self.model, dimensions=self.dims,
-                encoding_format='float', input=texts)
+                input=texts, **({} if self.compact else {'encoding_format':'float'}))
         items = sorted(response.data, key=lambda item: item.index)
         if [item.index for item in items] != list(range(len(texts))) or response.model != self.model:
             raise ValueError('embedding_response_identity')

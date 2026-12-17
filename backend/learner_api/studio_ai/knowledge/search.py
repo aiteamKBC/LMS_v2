@@ -1,9 +1,10 @@
 """Authorized SQL candidate sets, exact pgvector, FTS and acronym RRF."""
-import json
+import struct
+import re
 from .catalog import VISIBLE
 from .text import scope_allows
 from .store import decoded
-from ..retrieval import MAX_SOURCE_CHARS, query_matcher
+from ..retrieval import STOP, terms
 
 
 def authorized_cte():
@@ -51,7 +52,7 @@ def scope_params(owner, namespace, context, component_ids, include_week):
 
 CANDIDATES = ''' , candidates AS MATERIALIZED (
  SELECT a.id AS source_id,a.component_id,a.field_locator,a.source_kind,a.scope_manifest,a.source_title,a.canonical_key,
-   o.*,t.text,t.text_sha256,t.token_count,t.tsv_simple,t.tsv_english
+   o.*,t.text,t.text_sha256
  FROM authorized a JOIN studio_knowledge.document_versions v ON v.id=a.current_version_id AND v.document_id=a.document_id
  JOIN studio_knowledge.extractions x ON x.id=a.current_extraction_id AND x.raw_sha256=v.raw_sha256 AND x.state='ready'
  JOIN studio_knowledge.chunk_occurrences o ON o.extraction_id=x.id
@@ -61,13 +62,36 @@ CANDIDATES = ''' , candidates AS MATERIALIZED (
      AND (span->>'char_end')::integer>=o.char_end AND (o.page_start IS NULL OR
       ((span->>'page_start')::integer<=o.page_start AND (span->>'page_end')::integer>=o.page_end)))
 ), unique_text AS MATERIALIZED (
- SELECT DISTINCT ON (chunk_text_id) chunk_text_id,text,text_sha256,token_count,tsv_simple,tsv_english
+ SELECT DISTINCT ON (chunk_text_id) chunk_text_id,text_sha256
  FROM candidates ORDER BY chunk_text_id)
 '''
 
 # Only fields required to validate scope and construct the existing citation.
 # Search vectors and redundant extraction metadata must not cross the DB boundary.
 OCCURRENCE_FIELDS = 'source_id,component_id,canonical_key,locator_kind,page_start,page_end,section_path,char_start,char_end,text,chunk_text_id,scope_manifest'
+
+
+def occurrence_projection(alias, compact_scope=True):
+    fields = [alias+'.'+field for field in OCCURRENCE_FIELDS.split(',') if field != 'scope_manifest']
+    if compact_scope:
+        # SQL authorization and neighbour selection still use the full manifest.
+        # Python rechecks only this section/page, so return its exact original
+        # spans instead of repeating every approved page for every search hit.
+        fields.append(f"""jsonb_build_object('spans',COALESCE((
+            SELECT jsonb_agg(s.span ORDER BY s.ordinal_no)
+            FROM jsonb_array_elements({alias}.scope_manifest->'spans') WITH ORDINALITY s(span,ordinal_no)
+            WHERE s.span->>'section'={alias}.section_path AND ({alias}.page_start IS NULL OR
+              ((s.span->>'page_start')::integer<={alias}.page_start AND (s.span->>'page_end')::integer>={alias}.page_end))
+            ),'[]'::jsonb)) AS scope_manifest""")
+    else:
+        fields.append(alias+'.scope_manifest')
+    return ','.join(fields)
+
+
+def query_vector_text(vector):
+    """Nine significant digits round-trip pgvector's exact float32 values."""
+    values = struct.unpack('!'+str(len(vector))+'f',struct.pack('!'+str(len(vector))+'f',*vector))
+    return '['+','.join(format(value,'.9g') for value in values)+']'
 
 
 def rrf(lanes, constant=60):
@@ -82,62 +106,172 @@ def rrf(lanes, constant=60):
     return sorted(scores, key=lambda key: (-scores[key], str(key)))
 
 
-def retrieve(store, params, source_ids, question, profile=None, vector=None, *, overview=False, transcript=False):
+def acronym_patterns(question):
+    """Query-derived initials, never a dictionary asserting curriculum definitions."""
+    raw = re.findall(r'[a-z]+', question.casefold())
+    words = [word for word in raw if word not in STOP]
+    abbreviations = {word.lower() for word in re.findall(r'\b[A-Z]{2,8}\b', question)}
+    if len(words) == 1 and 2 <= len(words[0]) <= 8:
+        abbreviations.add(words[0])
+    initials = set()
+    for sequence in (raw, words):
+        for size in range(2, 9):
+            for start in range(len(sequence)-size+1):
+                phrase = sequence[start:start+size]
+                if phrase[0] not in STOP and phrase[-1] not in STOP and sum(w not in STOP for w in phrase)>=2:
+                    initials.add(''.join(w[0] for w in phrase))
+    # A separator cannot cross sentences. Optional stop words allow e.g.
+    # "Project and Risk ..." as well as consecutive word initials.
+    separator = r"[ ,:()/-]+(?:(?:" + '|'.join(sorted(STOP)) + r")[ ,:()/-]+)*"
+    expanded = [r"\m" + separator.join(letter+r"[a-z]*" for letter in abbr) + r"\M" for abbr in sorted(abbreviations)]
+    patterns = expanded + ([r"\m(?:"+'|'.join(sorted(initials))+r")\M"] if initials else [])
+    return '|'.join(patterns) or '(?!)'
+
+
+def lexical_query(question):
+    # Natural questions should not require every question word to occur in the
+    # same chunk. English stemming covers communicate/communication; the simple
+    # vector preserves exact abbreviations. Only word tokens enter tsquery text.
+    words = terms(question) - {'should', 'whether', 'was', 'were', 'do', 'did', 'help', 'check', 'give', 'their', 'its'}
+    return ' OR '.join(sorted(words))
+
+
+def comparison_queries(question):
+    if not re.search(r'\b(compare|comparison|difference|versus|vs)\b', question, re.I):
+        return []
+    parts = re.split(r'\b(?:with|versus|vs\.?|and)\b', question, maxsplit=3, flags=re.I)
+    queries = [lexical_query(re.sub(r'\b(compare|comparison|difference|between)\b','',p,flags=re.I)) for p in parts]
+    return [q for q in queries if q] if len(queries)>1 else []
+
+
+def expand_context(row):
+    """Join overlapping authorized neighbours; preserve exact source characters."""
+    pieces = decoded(row.pop('context_parts', None)) or [row]
+    pieces = sorted((p for p in pieces if scope_allows(decoded(row['scope_manifest']), p)), key=lambda p:p['char_start'])
+    if not pieces:
+        return row
+    anchor = next(i for i,p in enumerate(pieces) if p['char_start']==row['char_start'] and p['char_end']==row['char_end'])
+    left, right = anchor, anchor
+    while left > 0 and pieces[left-1]['char_end'] >= pieces[left]['char_start']:
+        left -= 1
+    while right+1 < len(pieces) and pieces[right]['char_end'] >= pieces[right+1]['char_start']:
+        right += 1
+    disconnected = left > 0 or right+1 < len(pieces)
+    pieces = pieces[left:right+1]
+    text, end = pieces[0]['text'], pieces[0]['char_end']
+    for piece in pieces[1:]:
+        if piece['char_start'] > end:
+            # Never silently join across a withheld interval.
+            break
+        text += piece['text'][max(0, end-piece['char_start']):]
+        end = max(end, piece['char_end'])
+    complete = bool(row.pop('section_complete', False)) and not disconnected
+    # Neighbour windows may still start/end mid-sentence. Discard those boundary
+    # fragments instead of inviting the model to complete a clipped definition.
+    if pieces[0]['char_start'] > 0:
+        boundary = re.search(r'[.!?](?:\s+|$)', text)
+        if boundary:
+            text = text[boundary.end():]
+    if not complete and text and text[-1] not in '.!?':
+        boundaries = list(re.finditer(r'[.!?](?:\s+|$)', text))
+        if boundaries:
+            text = text[:boundaries[-1].end()].rstrip()
+    row['text'] = text
+    row['context_complete'] = complete
+    return row
+
+
+def retrieve(store, params, source_ids, question, profile=None, vector=None, *, overview=False, transcript=False, deduplicate_sources=False, compact_scope=True, result_limit=None):
     prefix = authorized_cte() + CANDIDATES
     if transcript:
         prefix = prefix.replace('WHERE a.id=ANY', "WHERE a.field_locator='transcript' AND a.id=ANY")
     args = params + [source_ids]
     if overview:
-        return store.rows(prefix + f'SELECT {OCCURRENCE_FIELDS} FROM candidates ORDER BY ordinal,source_id LIMIT 64',args), []
-    # One materialized, freshly authorized candidate set for all three lanes.
-    # This preserves every ranking formula/limit while removing repeated work
-    # and two round trips. Occurrences and final authorization are still re-read.
-    lexical_sql = '''SELECT chunk_text_id,
+        return store.rows(prefix + f'SELECT {occurrence_projection("h",compact_scope)} FROM candidates h ORDER BY ordinal,source_id LIMIT 64',args), []
+    lexical_sql = """SELECT u.chunk_text_id,
       ts_rank_cd(tsv_english,websearch_to_tsquery('english',%s)) + ts_rank_cd(tsv_simple,websearch_to_tsquery('simple',%s)) AS score
-      FROM unique_text WHERE tsv_english@@websearch_to_tsquery('english',%s) OR tsv_simple@@websearch_to_tsquery('simple',%s)
-      ORDER BY score DESC,chunk_text_id LIMIT 64'''
+      FROM studio_knowledge.chunk_texts t JOIN unique_text u ON u.chunk_text_id=t.id
+      WHERE tsv_english@@websearch_to_tsquery('english',%s) OR tsv_simple@@websearch_to_tsquery('simple',%s)
+      ORDER BY score DESC,chunk_text_id LIMIT 64"""
     semantic_sql = 'SELECT NULL::uuid AS chunk_text_id,NULL::float8 AS score,NULL::bigint AS embedded_total,NULL::bigint AS total_candidates WHERE false'
-    lane_args = args + [question]*4
+    lane_args = list(args)
     if profile and vector is not None:
-        semantic_sql = '''SELECT t.chunk_text_id,1-(e.vector <=> %s::vector) AS score,
+        prefix += ', query_vector AS MATERIALIZED (SELECT %s::vector AS value)'
+        lane_args.append(query_vector_text(vector))
+    lane_args += [lexical_query(question)]*4
+    if profile and vector is not None:
+        semantic_sql = """SELECT t.chunk_text_id,1-(e.vector <=> q.value) AS score,
           count(*) OVER() AS embedded_total,(SELECT count(*) FROM unique_text) AS total_candidates FROM unique_text t
+          CROSS JOIN query_vector q
           JOIN studio_knowledge.embeddings e ON e.chunk_text_id=t.chunk_text_id AND e.profile_id=%s
           AND e.input_sha256=t.text_sha256 AND e.dimensions=%s
-          ORDER BY e.vector <=> %s::vector,t.chunk_text_id LIMIT 64'''
-        lane_args += [json.dumps(vector),profile['id'],profile['dimensions'],json.dumps(vector)]
-    # Independent lane: FTS cannot find an expanded phrase from initials alone.
-    text_sql = '''SELECT chunk_text_id,text,string_agg(DISTINCT source_title,' ') AS titles
-        FROM candidates GROUP BY chunk_text_id,text ORDER BY chunk_text_id LIMIT 1001'''
-    lane_rows = store.rows(prefix + f''', lexical AS MATERIALIZED ({lexical_sql}),
-      semantic AS MATERIALIZED ({semantic_sql}), terms AS MATERIALIZED ({text_sql})
-      SELECT 'lexical' AS lane,chunk_text_id,score::float8,NULL::bigint AS embedded_total,NULL::bigint AS total_candidates,NULL::text AS text,NULL::text AS titles FROM lexical
-      UNION ALL SELECT 'semantic',chunk_text_id,score,embedded_total,total_candidates,NULL,NULL FROM semantic
-      UNION ALL SELECT 'terms',chunk_text_id,NULL,NULL,NULL,text,titles FROM terms''',lane_args)
-    # UNION ALL branch ordering is not a contract; reapply the original ties.
-    lexical = sorted((r for r in lane_rows if r['lane']=='lexical'),key=lambda r:(-r['score'],str(r['chunk_text_id'])))
-    semantic = sorted((r for r in lane_rows if r['lane']=='semantic'),key=lambda r:(-r['score'],str(r['chunk_text_id'])))
-    texts = sorted((r for r in lane_rows if r['lane']=='terms'),key=lambda r:str(r['chunk_text_id']))
-    matcher = query_matcher(question)
-    acronym, scanned, limited = [], 0, False
-    for row in texts:
-        if scanned + len(row['text']) > MAX_SOURCE_CHARS:
-            limited = True
-            break
-        scanned += len(row['text'])
-        score = matcher(row['text'] + ' ' + (row['titles'] or ''))
-        if score:
-            acronym.append((score, row['chunk_text_id']))
-    acronym.sort(key=lambda value: (-value[0], str(value[1])))
-    limitations = ['acronym_scan_limit'] if limited or len(texts)>1000 else []
-    if vector is not None and texts and (not semantic or semantic[0]['embedded_total'] != semantic[0]['total_candidates']):
-        limitations.append('semantic_coverage_incomplete')
-    ranked = rrf([[r['chunk_text_id'] for r in lexical], [r['chunk_text_id'] for r in semantic if r['score']>0], [r[1] for r in acronym[:64]]])
-    if not ranked:
-        return [], limitations
-    occurrences = store.rows(prefix + f'SELECT {OCCURRENCE_FIELDS} FROM candidates WHERE chunk_text_id=ANY(%s::uuid[]) ORDER BY source_id,page_start,char_start', args + [ranked[:32]])
-    by_chunk = {}
-    for row in occurrences:
-        # Defense in depth against malformed or changed manifests.
-        if scope_allows(decoded(row['scope_manifest']), row):
-            by_chunk.setdefault(row['chunk_text_id'], []).append(row)
-    return [row for key in ranked for row in by_chunk.get(key, [])], limitations
+          JOIN studio_knowledge.embedding_profiles p ON p.id=e.profile_id AND p.state='active'
+          ORDER BY e.vector <=> q.value,t.chunk_text_id LIMIT 64"""
+        lane_args += [profile['id'],profile['dimensions']]
+    # Evaluate the independent initials/OR-term lane in SQL over ALL authorized
+    # candidates. No UUID-prefix scan, text transfer or character-budget cutoff.
+    term_patterns = [r'\m'+re.escape(term)+r'\M' for term in sorted(terms(question))]
+    lane_args += [term_patterns, acronym_patterns(question), comparison_queries(question)]
+    # The adapter exposes only the highest ranked window for each source section
+    # or physical page. Eliminate its duplicate windows BEFORE expanding and
+    # transferring text, retaining exactly the same winning window and ordering.
+    hit_projection = ('''SELECT DISTINCT ON(c.source_id,c.locator_kind,c.page_start,c.page_end,c.section_path) c.*,r.rank
+        FROM ranked r JOIN candidates c USING(chunk_text_id)
+        ORDER BY c.source_id,c.locator_kind,c.page_start,c.page_end,c.section_path,r.rank DESC,c.chunk_text_id,c.char_start'''
+        if deduplicate_sources else 'SELECT c.*,r.rank FROM ranked r JOIN candidates c USING(chunk_text_id)')
+    # Select the same component-diverse winning windows before transporting
+    # expanded passages. Ranking still covers every authorized exact candidate.
+    if result_limit is not None:
+        if type(result_limit) is not int or not 4 <= result_limit <= 32:
+            raise ValueError('result_limit')
+        hit_projection = f"""SELECT * FROM (
+          SELECT h.*,row_number() OVER(PARTITION BY h.component_id ORDER BY h.rank DESC,
+            h.chunk_text_id,h.source_id,h.page_start,h.char_start) AS diversity FROM ({hit_projection}) h
+          ) d ORDER BY CASE WHEN diversity=1 THEN 0 ELSE 1 END,rank DESC,chunk_text_id,source_id,page_start,char_start
+          LIMIT {result_limit}"""
+    sql = prefix + f""", lexical AS MATERIALIZED ({lexical_sql}),
+      semantic AS MATERIALIZED ({semantic_sql}),
+      term_text AS MATERIALIZED (SELECT chunk_text_id,max(text) || ' ' || string_agg(DISTINCT source_title,' ') AS body,
+        string_agg(DISTINCT source_title,' ') AS titles
+        FROM candidates GROUP BY chunk_text_id),
+      term_scores AS (SELECT chunk_text_id,
+        2*(SELECT count(*) FROM unnest(%s::text[]) pattern WHERE body ~* pattern)
+        + 3*CAST(body ~* %s AS integer) AS score FROM term_text),
+      acronym AS MATERIALIZED (SELECT * FROM term_scores WHERE score>0 ORDER BY score DESC,chunk_text_id LIMIT 64),
+      facet_best AS MATERIALIZED (
+        SELECT best.chunk_text_id FROM unnest(%s::text[]) q(query)
+        CROSS JOIN LATERAL (SELECT u.chunk_text_id FROM unique_text u JOIN studio_knowledge.chunk_texts t ON t.id=u.chunk_text_id
+          JOIN term_text tt ON tt.chunk_text_id=u.chunk_text_id
+          WHERE t.tsv_english@@websearch_to_tsquery('english',q.query) OR t.tsv_simple@@websearch_to_tsquery('simple',q.query)
+          ORDER BY ts_rank_cd(to_tsvector('simple',tt.titles),websearch_to_tsquery('simple',q.query)) DESC,
+            (t.tsv_english@@plainto_tsquery('english',replace(q.query,' OR ',' '))) DESC,
+            ts_rank_cd(t.tsv_english,websearch_to_tsquery('english',q.query))+
+            ts_rank_cd(t.tsv_simple,websearch_to_tsquery('simple',q.query)) DESC,u.chunk_text_id LIMIT 1) best),
+      lanes AS (
+        SELECT chunk_text_id,1.0/(60+row_number() OVER(ORDER BY score DESC,chunk_text_id)) AS score FROM lexical
+        UNION ALL SELECT chunk_text_id,1.0/(60+row_number() OVER(ORDER BY score DESC,chunk_text_id)) FROM semantic WHERE score>0
+        UNION ALL SELECT chunk_text_id,1.0/(60+row_number() OVER(ORDER BY score DESC,chunk_text_id)) FROM acronym),
+      ranked AS MATERIALIZED (SELECT chunk_text_id,sum(score) AS rank FROM (
+        SELECT * FROM lanes UNION ALL SELECT chunk_text_id,1.0 FROM facet_best) balanced
+        GROUP BY chunk_text_id ORDER BY rank DESC,chunk_text_id LIMIT 32),
+      hits AS MATERIALIZED ({hit_projection})
+      SELECT {occurrence_projection('h',compact_scope)},h.rank,
+        (SELECT jsonb_agg(jsonb_build_object('text',nt.text,'char_start',n.char_start,'char_end',n.char_end,
+          'section_path',n.section_path,'page_start',n.page_start,'page_end',n.page_end) ORDER BY n.ordinal)
+         FROM studio_knowledge.chunk_occurrences n JOIN studio_knowledge.chunk_texts nt ON nt.id=n.chunk_text_id
+         WHERE n.extraction_id=h.extraction_id
+         AND n.section_path=h.section_path AND n.page_start IS NOT DISTINCT FROM h.page_start
+         AND n.page_end IS NOT DISTINCT FROM h.page_end AND n.ordinal BETWEEN h.ordinal-1 AND h.ordinal+1
+         AND EXISTS(SELECT 1 FROM jsonb_array_elements(h.scope_manifest->'spans') span
+           WHERE span->>'section'=n.section_path AND (span->>'char_start')::integer<=n.char_start
+             AND (span->>'char_end')::integer>=n.char_end AND (n.page_start IS NULL OR
+               ((span->>'page_start')::integer<=n.page_start AND (span->>'page_end')::integer>=n.page_end)))) AS context_parts,
+        NOT EXISTS(SELECT 1 FROM studio_knowledge.chunk_occurrences n WHERE n.extraction_id=h.extraction_id
+          AND n.section_path=h.section_path AND n.page_start IS NOT DISTINCT FROM h.page_start
+          AND n.page_end IS NOT DISTINCT FROM h.page_end AND n.ordinal NOT BETWEEN h.ordinal-1 AND h.ordinal+1) AS section_complete,
+        EXISTS(SELECT 1 FROM unique_text) AND NOT EXISTS(SELECT 1 FROM semantic WHERE embedded_total=total_candidates) AS semantic_incomplete
+      FROM hits h ORDER BY h.rank DESC,h.chunk_text_id,h.source_id,h.page_start,h.char_start"""
+    rows = store.rows(sql,lane_args)
+    limitations = ['semantic_coverage_incomplete'] if vector is not None and rows and rows[0]['semantic_incomplete'] else []
+    expanded = [expand_context(row) for row in rows if scope_allows(decoded(row['scope_manifest']), row)]
+    return [row for row in expanded if row['text'].strip()], limitations

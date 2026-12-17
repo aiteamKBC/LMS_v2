@@ -10,6 +10,83 @@ from ..agent import stream_answer
 
 
 class Boundaries(SimpleTestCase):
+    def test_large_extraction_hashes_the_file_once_and_preserves_occurrence_identity(self):
+        from . import extraction
+        from .text import digest, canonical
+        raw=('Synthetic curriculum teaching passage. '*500).encode()
+        scope={'spans':[dict(section='readingContent',char_start=0,char_end=len(raw))]}
+        with patch.object(extraction,'digest',wraps=digest) as hashed:
+            rows,_=extraction.extract(raw,{'resolver':'inline','field':'readingContent','value':raw.decode()},scope,b'recipe')
+        self.assertGreater(len(rows),1)
+        self.assertEqual(sum(c.args[0] is raw for c in hashed.call_args_list),1)
+        for row in rows:
+            section={k:row[k] for k in ('section_path','page_start','page_end','locator_kind','printed_label')}
+            self.assertEqual(row['stable_occurrence_sha256'],digest(canonical([digest(raw).hex(),
+                b'recipe'.hex(),section,row['char_start'],row['char_end'],row['text_sha256'].hex()])))
+
+    def test_text_only_pdf_extraction_preserves_text_and_visual_gap_status(self):
+        import fitz
+        from knowledge_base.extract import extract_page
+        from .extraction import sections
+        from .text import normalize
+        pixmap = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 2, 2), False)
+        pixmap.clear_with(255)
+        with fitz.open() as document:
+            page = document.new_page()
+            page.insert_text((40, 40), 'Synthetic complete definition.')
+            page.insert_image(fitz.Rect(40, 80, 60, 100), stream=pixmap.tobytes('png'))
+            document.new_page().insert_image(fitz.Rect(40, 80, 60, 100), stream=pixmap.tobytes('png'))
+            document.new_page()
+            expected = [extract_page(document[n], n+1) for n in range(3)]
+            raw = document.tobytes()
+        actual = list(sections(raw, {'resolver':'curriculum_upload','key':'synthetic.pdf'},
+            {'spans':[dict(section='pdf',page_start=1,page_end=3,char_start=0,char_end=500)]}))
+        self.assertEqual([p['status'] for p in actual], ['text','image_only','blank'])
+        self.assertEqual([(p['text'],p['printed_label']) for p in actual],
+            [(normalize(p.text),p.printed_label) for p in expected])
+
+    def test_named_case_scope_preserves_comparisons_and_ambiguity(self):
+        from .integration import named_case_activities
+        rows = {'case': {'title': 'Week 13 - The Room Divided'},
+            'chapter': {'title': 'Stakeholder engagement'}}
+        self.assertEqual(list(named_case_activities('What does The Room Divided case illustrate?', rows)), ['case'])
+        displayed = {**rows, 'case': {'title': 'Reading — Week 13 - The Room Divided'}}
+        self.assertEqual(list(named_case_activities('What does The Room Divided case illustrate?', displayed)), ['case'])
+        canonical = {**rows, 'case': {'title': 'Reading \u00b7 Week 13 - The Room Divided'}}
+        self.assertEqual(list(named_case_activities('What does The Room Divided case illustrate?', canonical)), ['case'])
+        self.assertEqual(named_case_activities('Compare The Room Divided case with stakeholder engagement.', displayed), displayed)
+        self.assertEqual(named_case_activities('Compare The Room Divided case with stakeholder engagement.', rows), rows)
+        self.assertEqual(named_case_activities('Explain an unfamiliar case.', rows), rows)
+        ambiguous = {**rows, 'duplicate': rows['case']}
+        self.assertEqual(named_case_activities('Explain The Room Divided case.', ambiguous), ambiguous)
+        self.assertEqual(named_case_activities('Explain The Room Divided case.', {}), {})
+
+    def test_expansion_does_not_bridge_an_unapproved_character_gap(self):
+        from .search import expand_context
+        def part(start,text):
+            return dict(char_start=start,char_end=start+len(text),text=text,section_path='readingContent',page_start=None,page_end=None)
+        before=part(0,'Separate approved paragraph.')
+        anchor=part(100,'Boundary fragment. PMO coordinates governance.')
+        row={**anchor,'scope_manifest':{'spans':[dict(section='readingContent',char_start=0,char_end=30),
+            dict(section='readingContent',char_start=100,char_end=200)]},'context_parts':[before,anchor], 'section_complete':True}
+        expanded=expand_context(row)
+        self.assertEqual(expanded['text'],'PMO coordinates governance.')
+        self.assertFalse(expanded['context_complete'])
+
+    def test_expanded_evidence_fits_token_budget_without_losing_source_text(self):
+        from ..agent import Turn
+        actual=toolset()
+        excerpt='Project Management Office coordinates governance. '*100
+        actual.prepared_evidence={'sources':[dict(id='S1',excerpt=excerpt,contextComplete=True)]}
+        turn=Turn(actual,[dict(role='user',content='What is PMO?')])
+        request=turn.request('mock',0)
+        self.assertIn(excerpt,request['messages'][-1]['content'])
+        self.assertLess(turn.input_bound,16000)
+        self.assertNotIn('reasoning_effort',request)
+        self.assertEqual(Turn(actual,[]).request('gpt-5.4-mini',0)['reasoning_effort'],'medium')
+        with patch('learner_api.studio_ai.knowledge.text.tokens',side_effect=RuntimeError('missing local tokenizer')):
+            self.assertTrue(Turn(toolset(),[]).request('mock',0))
+
     @override_settings(STUDIO_KNOWLEDGE_MODE='hybrid')
     def test_platform_navigation_and_screen_guidance_remain_zero_provider_calls(self):
         # These are existing registry features, not new catch-all routing intents.
