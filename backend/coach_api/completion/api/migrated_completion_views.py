@@ -68,8 +68,7 @@ def _sign_and_complete(overlay, role, *, account, signature):
     """
     sign(overlay, role, account=account, signature=signature)
     signed = set(overlay.migrated_signatures.values_list("role", flat=True))
-    from coach_api.progress_review_completion import completion_ready
-    if not (set(required_roles(overlay)) - signed) and completion_ready(overlay):
+    if not (set(required_roles(overlay)) - signed):
         complete(overlay)
         _mirror_status(overlay)
 
@@ -250,6 +249,8 @@ def _party_definition(overlay, account):
     definition.pop("historicalReview", None)
     definition.pop("ragHistory", None)
     definition.pop("summaryBinding", None)
+    if definition.get('progressReviewCompletion'):
+        definition['progressReviewCompletion'] = {**definition['progressReviewCompletion'], 'canAddSummary': False}
     if definition["readOnly"]:
         definition.pop("answerVersion", None)
     return definition
@@ -384,13 +385,12 @@ def migrated_review_complete(request, review_id):
 @coach_access_required
 @require_POST
 def progress_review_summary_save(request, review_id):
-    """Save only the coach's PR summary; drafts never complete the review."""
-    from coach_api.progress_review_completion import pending_summary, summary_field, accept_summary, saved_state
-    from coach_api.migrated_reviews import validate_answers
+    """Approve a dated summary addition to the submitted Progress Review."""
+    from coach_api.progress_review_completion import add_summary, summary_addendum, summary_field, summary_saved
     owner, definition = _coach_review(request, review_id)
     account = request.login_account
     if account.role != 'staff' or account.email.strip().casefold() != (owner or ''):
-        return JsonResponse({'detail': 'Only the assigned coach can finalise this summary.'}, status=403)
+        return JsonResponse({'detail': 'Only the assigned coach can approve a summary addition.'}, status=403)
     if not definition or definition.get('previewOnly'):
         return JsonResponse({'detail': 'Progress Review not found.'}, status=404)
     if (definition.get('templateSync') or {}).get('status') == 'conflict':
@@ -405,26 +405,14 @@ def progress_review_summary_save(request, review_id):
             if not overlay:
                 return JsonResponse({'detail': 'Progress Review association changed.'}, status=409)
             check_revision(overlay, payload)
+            existing = summary_addendum(overlay)
             field = summary_field(overlay)
-            preparing = bool(field and overlay.status in {'scheduled', 'in-progress'} and not definition.get('readOnly'))
-            # A network retry of the completed save is read-only and idempotent.
-            if not (overlay.status == 'completed' and saved_state(overlay) and field
-                    and (overlay.answers or {}).get(field['key']) == payload['summary']):
-                if not pending_summary(overlay) and not preparing:
-                    return JsonResponse({'detail': 'Submit this Progress Review for signatures before finalising its summary.'}, status=409)
+            legacy_retry = (overlay.status == 'completed' and summary_saved(overlay) and field
+                            and (overlay.answers or {}).get(field['key']) == payload['summary'])
+            if not (legacy_retry or (existing and existing['text'] == payload['summary'])):
                 check_answer_version(overlay, payload)
-                answers = {**(overlay.answers or {}), field['key']: payload['summary']}
-                validate_answers(overlay.template_snapshot, active_answers(overlay.template_snapshot, answers), completing=not preparing)
-                record_answer_edit(overlay, answers, actor=owner, edited_fields=[field['key']], account_id=account.pk)
-                overlay.answers = answers
-                if not preparing:
-                    accept_summary(overlay, owner)
-                overlay.save(update_fields=['answers', 'meeting_intelligence', 'updated_at'])
-                if not preparing:
-                    signed = set(overlay.migrated_signatures.values_list('role', flat=True))
-                    if not (set(required_roles(overlay)) - signed):
-                        complete(overlay)
-                        _mirror_status(overlay)
+                add_summary(overlay, payload['summary'], owner)
+                overlay.save(update_fields=['meeting_intelligence', 'updated_at'])
     except (ValueError, AnswerConflict) as exc:
         return JsonResponse({'detail': str(exc)}, status=409)
     return _response(owner, review_id)

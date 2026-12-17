@@ -140,11 +140,14 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
   const supportPlanWithoutTeams = Boolean(selectedEvent && isImportedPersonalSupportPlan(selectedEvent)
     && selectedEvent.status === 'in-progress'
     && !selectedEvent.meetingLink && !selectedEvent.graphWebLink);
+  const scheduledImportedMcm = Boolean(selectedEvent?.eventKey?.startsWith('imported-review:')
+    && selectedEvent.reviewSource === 'aptem' && selectedEvent.source === 'mcr' && selectedEvent.status === 'scheduled'
+    && !selectedEvent.bookingOnly && !selectedEvent.meetingLink && !selectedEvent.graphWebLink);
   const showBooking = Boolean(bookingAction && selectedEvent
     && (selectedEvent.eventKey || selectedEvent.reviewSource === 'aptem' || selectedEvent.aptemReviewId));
   const canOpenBooking = showBooking && !viewingAsCoach && !outlookMeeting;
   const canLink = Boolean(outlookMeeting?.reference && (category !== 'review' || (selectedEvent && isImportedPersonalSupportPlan(selectedEvent)))
-    && selectedEvent?.eventKey && (selectedEvent.status === 'not-scheduled' || supportPlanWithoutTeams)
+    && selectedEvent?.eventKey && (selectedEvent.status === 'not-scheduled' || scheduledImportedMcm || supportPlanWithoutTeams)
     && !selectedEvent.bookingReserved);
   async function linkMeeting() {
     if (!canLink || !outlookMeeting?.reference || !selectedEvent || linkPending.current) return;
@@ -302,6 +305,9 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
                 {selectedEvent && <p className={styles.extraDetail}>Meeting coach: {meetingCoach}</p>}
                 {selectedEvent?.organizerManaged && <p className={styles.contextNote}>The Outlook organizer manages changes to this booking.</p>}
                 {supportPlanWithoutTeams && <p role="status" className={styles.contextNote}>Imported from Aptem. No confirmed Teams meeting link is available for this Personal Support Plan.</p>}
+                {canLink && scheduledImportedMcm && selectedEvent?.scheduledDate && selectedEvent.scheduledTime && (
+                  <p className={styles.contextNote}>Aptem lists this review for {dateLabel(selectedEvent.scheduledDate)} at {selectedEvent.scheduledTime.slice(0, 5)} UK time.</p>
+                )}
                 {(selectedEvent?.syncWarning || selectedEvent?.syncState === 'failed' || selectedEvent?.syncState === 'reconciliation')
                   && <p role="status" className={styles.syncWarning}>Meeting sync needs attention{selectedEvent.syncWarning ? `: ${selectedEvent.syncWarning}` : '.'}</p>}
                 {canOpenBooking && bookingAction === 'Schedule' && <p className={styles.nextStep}>Next step: choose a date and time for this review.</p>}

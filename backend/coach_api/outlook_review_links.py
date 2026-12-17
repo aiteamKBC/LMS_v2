@@ -541,21 +541,33 @@ def link_review(owner, learner_id, review_key, context, event, mailbox, *, linke
         from .personal_support_booking import is_personal_support_plan
         support_plan = bool(base and base.get('reviewSource') == 'aptem' and
                             is_personal_support_plan(base.get('importedReviewType')))
+        # Aptem can supply a scheduled time before an LMS calendar booking exists.
+        scheduled_imported_mcm = bool(
+            base and review_key.startswith('imported-review:')
+            and base.get('reviewSource') == 'aptem' and base.get('source') == 'mcr'
+            and base.get('status') == 'scheduled'
+            and not (base.get('meetingLink') or base.get('graphWebLink'))
+        )
         if (not base or base.get('eventKey') != review_key or str(base.get('learnerId')) != str(learner_id)
-                or base.get('source') not in ('mcr', 'progress-review') or (
-                    base.get('status') != 'not-scheduled' and not (support_plan and base.get('status') == 'in-progress'))
+                or base.get('source') not in ('mcr', 'progress-review')
+                or (base.get('status') != 'not-scheduled' and not scheduled_imported_mcm
+                    and not (support_plan and base.get('status') == 'in-progress'))
                 or base.get('bookingReserved') or base.get('bookingOnly')):
             raise ValueError('Choose an unbooked MCM or progress review on this learner’s timeline.')
         overlay = None
         if review_key.startswith('imported-review:'):
             definition = v._imported_review_definition(owner, review_key)
             source = (definition or {}).get('historicalReview') or {}
-            if (not definition or v.migrated_review_family(source.get('type')) not in ('MCM','PR','PR_SKILLS_RADAR','PSP')
+            family = v.migrated_review_family(source.get('type'))
+            if (not definition or family not in ('MCM', 'PR', 'PR_SKILLS_RADAR', 'PSP')
+                    or (scheduled_imported_mcm and family != 'MCM')
                     or source.get('modernVisibility') == v.ABSENT or v.migrated_source_is_completed(source)):
                 raise ValueError('This imported review is no longer available.')
             if not support_plan and definition.get('canInitialize'):
                 initialize_imported_review(owner, definition)
                 definition = v._imported_review_definition(owner, review_key)
+                if not definition:
+                    raise ValueError('The imported review changed. Refresh the timeline.')
             if support_plan:
                 if not is_personal_support_plan(source.get('type')) or not (definition.get('booking') or {}).get('canBook'):
                     raise ValueError('This Personal Support Plan is no longer available for booking.')
@@ -566,7 +578,9 @@ def link_review(owner, learner_id, review_key, context, event, mailbox, *, linke
                     raise ValueError('The Personal Support Plan association or status changed.')
             else:
                 overlay = v._owned_migrated_overlay(owner, definition, lock=True)
-                if not overlay or overlay.status != 'not-scheduled' or definition.get('readOnly'):
+                linkable_statuses = {'not-scheduled', 'scheduled'} if scheduled_imported_mcm else {'not-scheduled'}
+                if (not overlay or definition.get('readOnly') or overlay.status not in linkable_statuses
+                        or (scheduled_imported_mcm and overlay.completed_at)):
                     raise ValueError('An approved, unbooked review form is required.')
             record = booking_for_imported_review(profile, source, overlay, lock=True)
         else:

@@ -28,6 +28,7 @@ from learner_api.monthly_actual_scheduler import MonthlyActualASGI
 from engagement_api.quality_ticket_runtime import FeedbackQualityASGI
 from coach_api.monthly_effectiveness_scheduler import MonthlyEffectivenessASGI
 from curriculum_api.module_collaboration_consumer import ModuleCollaborationASGI
+from learner_api.voice_live import VoiceLiveASGI
 
 
 async def websocket_not_found(_scope, _receive, send):
@@ -47,6 +48,6 @@ application = with_load_metric(with_health_check(with_bulkhead(with_request_time
     {
         'http': MonthlyEffectivenessASGI(FeedbackQualityASGI(CountryCalendarASGI(
             MonthlyActualASGI(CatchupReminderASGI(SessionSyncASGI(django_application)))))),
-        'websocket': ModuleCollaborationASGI(websocket_not_found),
+        'websocket': VoiceLiveASGI(ModuleCollaborationASGI(websocket_not_found)),
     }
 )))))

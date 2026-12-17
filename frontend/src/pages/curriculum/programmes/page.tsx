@@ -1,4 +1,7 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
+import styles from './programmes.module.css';
+import { ProgrammeActionMenu } from './ProgrammeActionMenu';
+import { LearnerStatusScroll } from './LearnerStatusScroll';
 import { LearnerDirectoryProvider } from '../shared/entities/AssignedLearners';
 import { LearnerStatusCounts } from '../shared/entities/LearnerStatusCounts';
 import { type CSSProperties, type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -276,14 +279,9 @@ function ArrangeArrows({ id, name, position, total, columns, onMove }: {
   );
 }
 
-/**
- * How many cards the grid is fitting on a row right now. The grid is
- * `grid-cols-1 md:grid-cols-2 xl:grid-cols-3`, so the arrows have to read the
- * same breakpoints, or "up" would move a card somewhere other than the row above
- * the one the reader is looking at.
- */
+// Keep the arrangement controls aligned with the visible card grid.
 function useProgrammeGridColumns() {
-  const [columns, setColumns] = useState(3);
+  const [columns, setColumns] = useState(1);
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
     const wide = window.matchMedia('(min-width: 1280px)');
@@ -851,26 +849,25 @@ function CurriculumProgrammesContent() {
 
   return (
     <WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems} workspaceLabel="Curriculum Studio" pageTitle="Programmes" pageSubtitle={pageSubtitle} userName="Rachel Myers" userRole="Curriculum Designer">
-      <div className="programmes-page min-h-full bg-background-50 p-4 sm:p-5 lg:p-6 space-y-4">
-        <section className="curriculum-department-hero overflow-hidden rounded-2xl border border-white/10 bg-primary-950 text-white shadow-xl">
-          <div className="curriculum-programme-hero-body relative p-5 sm:p-7">
-            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_20%_0%,rgba(255,255,255,0.18),transparent_34%),linear-gradient(135deg,rgba(109,40,217,0.35),rgba(15,23,42,0))]" />
-            <div className="curriculum-programme-hero-content relative z-10 flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
-              <span className="curriculum-programme-hero-icon flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-white/20 ring-1 ring-white/30 backdrop-blur-sm">
-                <AppIcon className="ri-stack-line text-2xl text-white" />
+      <div className={`programmes-page ${styles.page} min-h-full p-4 sm:p-5 lg:p-6 space-y-4`}>
+        <section className={styles.hero}>
+          <div className={styles.heroBody}>
+            <div className={styles.heroContent}>
+              <span className={styles.heroIcon}>
+                <AppIcon className="ri-stack-line text-2xl" />
               </span>
-              <div className="curriculum-programme-hero-copy max-w-3xl">
-                <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-white/60">Curriculum Studio</p>
-                <h2 className="mt-2 text-2xl font-heading font-bold text-white sm:text-3xl">Programme planning workspace</h2>
-                <p className="mt-2 max-w-2xl text-[13px] leading-6 text-white/75">
+              <div className={styles.heroCopy}>
+                <p className={styles.eyebrow}>Curriculum Studio</p>
+                <h2 className={styles.heroTitle}>Programme planning workspace</h2>
+                <p className={styles.heroDescription}>
                   Build programme structures, manage cohorts and groups, and keep module delivery plans connected to live LMS records.
                 </p>
-                <p className="mt-2 text-[12px] font-semibold text-white/70">{loading ? <LoadingSkeleton label="Loading live LMS programmes..." variant="text" /> : heroSummary}</p>
+                <p className={styles.heroSummary}>{loading ? <LoadingSkeleton label="Loading live LMS programmes..." variant="text" /> : heroSummary}</p>
                 <p className="mt-1 max-w-2xl text-[11px] leading-5 text-white/60">
                   The module count includes only modules linked to a programme. Unassigned catalogue modules are managed in Module Builder.
                 </p>
               </div>
-              <div className="curriculum-programme-hero-actions flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className={styles.heroActions}>
                 {/* A programme is independently saveable: this creates one from
                     programme-level details alone. Its cohorts, groups and modules
                     are then added from their own pages, each through the one form
@@ -878,7 +875,7 @@ function CurriculumProgrammesContent() {
                 <button
                   type="button"
                   onClick={() => { setProgrammeDrawerTarget(null); setProgrammeDrawerOpen(true); }}
-                  className="primary-action inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-xl bg-white px-4 text-[12px] font-bold text-primary-900 shadow-lg shadow-black/10 transition-smooth hover:bg-primary-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2"
+                  className={styles.primaryAction}
                 >
                   <AppIcon className="ri-add-line text-base"></AppIcon>
                   Add Programme
@@ -890,7 +887,7 @@ function CurriculumProgrammesContent() {
                 <button
                   type="button"
                   onClick={() => setWizardRun({ from: 'programme' })}
-                  className="inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border border-white bg-white px-4 text-[12px] font-bold text-foreground-950 shadow-lg shadow-black/10 transition-smooth hover:bg-primary-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2"
+                  className={styles.secondaryAction}
                 >
                   <AppIcon className="ri-route-line text-base"></AppIcon>
                   Guided setup
@@ -898,7 +895,7 @@ function CurriculumProgrammesContent() {
                 <button
                   type="button"
                   onClick={() => reload()}
-                  className="inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border border-white bg-white px-4 text-[12px] font-bold text-foreground-950 shadow-lg shadow-black/10 transition-smooth hover:bg-primary-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2"
+                  className={styles.secondaryAction}
                 >
                   <AppIcon className="ri-refresh-line text-base"></AppIcon>
                   Refresh
@@ -912,6 +909,7 @@ function CurriculumProgrammesContent() {
             </div>
           </div>
         </section>
+
 
         {error && (
           <div className="rounded-xl border border-red-200/60 bg-red-50 px-4 py-3 text-[12px] font-medium text-red-700">
@@ -990,7 +988,7 @@ function CurriculumProgrammesContent() {
             fact about one card: a programme with no KSB source is unfinished,
             and the button that finishes it is right here. */}
         {!loading && programmesMissingKsbSource.length > 0 && (
-          <div className="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className={`${styles.warning} flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 sm:flex-row sm:items-start sm:justify-between`}>
             <div className="flex items-start gap-2.5">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-200 text-amber-700 shadow-sm shadow-amber-900/10">
                 <AppIcon className="ri-error-warning-fill text-lg"></AppIcon>
@@ -1061,7 +1059,7 @@ function CurriculumProgrammesContent() {
                 openProgramme(prog, tab, view);
               };
               return (
-              <div key={prog.id} className="relative h-full">
+              <div key={prog.id} className={`${styles.cardContainer} relative h-full`}>
               {/* While the grid is being arranged the card is a thing to move,
                   not a thing to open, so the arrows sit over it and its own
                   buttons are taken out of the way behind them. */}
@@ -1095,47 +1093,32 @@ function CurriculumProgrammesContent() {
                 title={`Open ${prog.name} — its cohorts, groups, modules, sessions and KSB coverage`}
               >
                 <div className="programme-card-accent absolute inset-x-0 top-0 h-1" />
-                <div className="mb-2.5 flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2.5">
+                <div className={styles.programmeOverview}>
+                <div className={`${styles.cardHeader} mb-2.5 flex items-start justify-between gap-2`}>
+                  <div className="flex min-w-0 items-start gap-2.5">
                     <span className="programme-card-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white shadow-sm" style={{ backgroundColor: cardColor }}>
                       <AppIcon className="ri-book-2-line text-base"></AppIcon>
                     </span>
-                    <div className="min-w-0">
-                      <p className="truncate text-[15px] font-heading font-bold text-foreground-950">{prog.name}</p>
+                    <div className="flex min-w-0 flex-col items-start">
+                      <p className={styles.programmeName}>{prog.name}</p>
                       <p className="text-[11px] text-foreground-400">{formatProgrammeLevel(prog.level)}</p>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                        <span className="programme-type-badge inline-flex items-center gap-1 rounded-full bg-primary-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-primary-700 ring-1 ring-primary-100">
-                          <AppIcon className="ri-calendar-event-line text-[10px]"></AppIcon>
-                          Programme
-                        </span>
+                      {(isDraftProgramme || !hasAppliedKsbSource || ksbSourceIsEmpty) && <div className="mt-1 flex flex-wrap items-center gap-1.5">
                         {isDraftProgramme && (
                           <span className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[9px] font-black uppercase tracking-wide text-amber-700 ring-1 ring-amber-200">
                             Draft
                           </span>
                         )}
-                        {/* Up beside the name, because a grid of cards is read
-                            by its headings: the panel below says the same thing
-                            in full, but only once the eye has stopped here. */}
                         {(!hasAppliedKsbSource || ksbSourceIsEmpty) && (
                           <span className="programme-warning-badge inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[9px] font-black uppercase tracking-wide text-amber-800 ring-1 ring-amber-300">
                             <AppIcon className="ri-error-warning-line text-[10px]"></AppIcon>
                             {ksbSourceIsEmpty ? 'Needs KSB codes' : 'Needs KSB source'}
                           </span>
                         )}
-                      </div>
+                      </div>}
                     </div>
                   </div>
-                  {/* The card is clickable; say so rather than leaving it to be
-                      discovered. Dimmed at rest so a grid of six is not six
-                      arrows competing with the programme names. */}
-                  <span
-                    aria-hidden="true"
-                    className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-foreground-300 opacity-0 transition-smooth group-hover:bg-primary-50 group-hover:text-primary-600 group-hover:opacity-100 group-focus-within:opacity-100"
-                  >
-                    <AppIcon className="ri-arrow-right-line text-sm"></AppIcon>
-                  </span>
-                </div>
-                <button
+                  <div className={styles.cardHeaderActions}>
+                    <button
                   type="button"
                   onClick={e => {
                     e.stopPropagation();
@@ -1186,46 +1169,51 @@ function CurriculumProgrammesContent() {
                     </span>
                   </div>
                 </button>
+                  {/* The card is clickable; say so rather than leaving it to be
+                      discovered. Dimmed at rest so a grid of six is not six
+                      arrows competing with the programme names. */}
+                  <span
+                    aria-hidden="true"
+                    className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-foreground-300 opacity-0 transition-smooth group-hover:bg-primary-50 group-hover:text-primary-600 group-hover:opacity-100 group-focus-within:opacity-100"
+                  >
+                    <AppIcon className="ri-arrow-right-line text-sm"></AppIcon>
+                  </span>
+                  </div>
+                </div>
                 {appliedSource.standard && (
-                  <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
+                  <div className={`${styles.standardDetails} mb-2.5 flex flex-wrap items-center gap-1.5`}>
                     {appliedSource.standard.minimumHours && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-cyan-200 bg-cyan-50 px-2 py-0.5 text-[10px] font-bold text-cyan-800" title="Minimum hours for funding compliance">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-cyan-200 bg-cyan-50 px-2 py-0.5 text-[10px] font-bold text-cyan-800" data-label="Minimum hours" title="Minimum hours for funding compliance">
                         <AppIcon className="ri-time-line text-[11px]"></AppIcon>
                         {appliedSource.standard.minimumHours} hrs min
                       </span>
                     )}
                     {appliedSource.standard.maxFunding && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800" title="Maximum government funding">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800" data-label="Maximum funding" title="Maximum government funding">
                         <AppIcon className="ri-price-tag-3-line text-[11px]"></AppIcon>
                         {appliedSource.standard.maxFunding} max funding
                       </span>
                     )}
-                    {appliedSource.standard.duration && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold text-foreground-600" title="Typical duration">
-                        <AppIcon className="ri-hourglass-line text-[11px]"></AppIcon>
-                        {appliedSource.standard.duration}
-                      </span>
-                    )}
                     {appliedSource.standard.route && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold text-foreground-600" title="Route">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold text-foreground-600" data-label="Route" title="Route">
                         <AppIcon className="ri-route-line text-[11px]"></AppIcon>
                         {appliedSource.standard.route}
                       </span>
                     )}
                     {appliedSource.standard.degree && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold text-foreground-600" title="Qualification type">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold text-foreground-600" data-label="Qualification" title="Qualification type">
                         <AppIcon className="ri-graduation-cap-line text-[11px]"></AppIcon>
                         {appliedSource.standard.degree}
                       </span>
                     )}
                     {appliedSource.standard.larsCode && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold text-foreground-600" title="LARS code">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold text-foreground-600" data-label="LARS code" title="LARS code">
                         <AppIcon className="ri-barcode-line text-[11px]"></AppIcon>
                         LARS {appliedSource.standard.larsCode}
                       </span>
                     )}
                     {appliedSource.standard.eqaProvider && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold text-foreground-600" title="External quality assurance provider">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold text-foreground-600" data-label="EQA provider" title="External quality assurance provider">
                         <AppIcon className="ri-shield-check-line text-[11px]"></AppIcon>
                         {appliedSource.standard.eqaProvider}
                       </span>
@@ -1237,30 +1225,44 @@ function CurriculumProgrammesContent() {
                             ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
                             : 'border-amber-200 bg-amber-50 text-amber-800'
                         }`}
-                        title="Approved for delivery"
+                        data-label="Approved for delivery" title="Approved for delivery"
                       >
                         <AppIcon className="ri-checkbox-circle-line text-[11px]"></AppIcon>
                         {appliedSource.standard.approvedForDelivery}
                       </span>
                     )}
+                    {appliedSource.standard.duration && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-background-200 bg-background-50 px-2 py-0.5 text-[10px] font-bold text-foreground-600" data-label="Duration" title="Typical duration">
+                        <AppIcon className="ri-hourglass-line text-[11px]"></AppIcon>
+                        <span>{appliedSource.standard.duration}</span>
+                      </span>
+                    )}
                   </div>
                 )}
+                </div>
                 {/* Every figure here is a way in, not a read-out: each opens the
                     tab of the programme workspace that owns it. */}
                 <div className="programmes-metrics mb-3 grid grid-cols-2 gap-2.5 rounded-xl border border-primary-100/70 bg-primary-50/65 p-2.5 sm:grid-cols-5">
+                  <div className={styles.structure}>
+                    <p className={styles.sectionLabel}>Structure &amp; reference</p>
+                    <div className={styles.structureCounts}>
                   <Metric label="Cohorts" value={String(prog.cohorts)} onOpen={openTab('delivery')} hint={`Open the ${prog.cohorts} cohorts of ${prog.name}`} />
                   <Metric label="Groups" value={String(prog.groups || 0)} onOpen={openTab('delivery')} hint={`Open the groups of ${prog.name}`} />
                   <Metric label="Modules" value={String(prog.modules)} onOpen={openTab('design')} hint={`Open the ${prog.modules} modules of ${prog.name}`} />
                   <Metric label="Weeks" value={`${prog.weeks}`} onOpen={openTab('design')} hint={`Open the module plan of ${prog.name}`} />
-                  <div className="col-span-2 py-1 sm:col-span-5"><p className="mb-1 text-[9px] uppercase text-foreground-400">Learners</p><LearnerStatusCounts target={{ scope: 'programme', id: prog.sourceId || prog.id, name: prog.name }} refreshKey={listedProgrammeById.get(prog.id) ?? prog} /></div>
+                    </div>
+                  </div>
+                  <div className={`${styles.learners} col-span-2 py-1 sm:col-span-5`}>
+                    <p className="mb-1 text-[9px] uppercase text-foreground-400">Learners</p>
+                    <LearnerStatusScroll label={`${prog.name}: scroll learner statuses`}>
+                      <LearnerStatusCounts target={{ scope: 'programme', id: prog.sourceId || prog.id, name: prog.name }} refreshKey={listedProgrammeById.get(prog.id) ?? prog} iconOverrides={{ onboarding: 'ri-user-add-line' }} />
+                    </LearnerStatusScroll>
+                  </div>
+
                 </div>
-                {prog.description && <p className="mb-2.5 line-clamp-2 text-[12px] leading-5 text-foreground-500">{prog.description}</p>}
-                {/* Two tiers, because six equal chips gave the reader nothing to
-                    aim at. The top row is what a curriculum designer came to the
-                    card to do - open the programme, or build the next piece of
-                    it. The bottom row is upkeep on the record itself. */}
-                <div className="mt-auto space-y-1.5 border-t border-primary-100/70 pt-2.5">
-                  <div className="flex items-center gap-1.5">
+                {prog.description && <p className={styles.description}>{prog.description}</p>}
+                <div className={`${styles.cardActions} mt-auto border-t border-primary-100/70 pt-2.5`}>
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={e => { e.stopPropagation(); openCard(); }}
@@ -1272,35 +1274,18 @@ function CurriculumProgrammesContent() {
                     </button>
                     <button
                       type="button"
-                      onClick={e => { e.stopPropagation(); openWizardForCard(); }}
-                      title={`Guided setup for ${prog.name} — its next cohort, group and module in one run`}
-                      className="programme-action-button programme-action-structure inline-flex items-center justify-center gap-1.5 rounded-lg border border-primary-200 bg-primary-50 px-2 py-1.5 text-[11px] font-bold text-primary-700 transition-smooth hover:bg-primary-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-300"
+                      className="programme-action-button programme-action-learners inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1.5 text-[11px] font-bold text-emerald-700 transition-smooth hover:bg-emerald-100"
+                      onClick={e => { e.stopPropagation(); void openProgrammeLearnerImpact(prog); }}
                     >
-                      <AppIcon className="ri-route-line text-sm"></AppIcon>
-                      Add structure
+                      <AppIcon className="ri-user-follow-line text-sm"></AppIcon>
+                      Learners
                     </button>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1">
-                    <button className="programme-action-button programme-action-source inline-flex items-center justify-center gap-1 rounded-lg border border-primary-200 bg-primary-50 px-1.5 py-1 text-[10px] font-bold text-primary-700 transition-smooth hover:bg-primary-100" onClick={e => { e.stopPropagation(); setApplyProgramme(prog); }}>
-                      <AppIcon className="ri-node-tree text-sm"></AppIcon>KSB Source
-                    </button>
-                    <button className="programme-action-button programme-action-learners inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-1.5 py-1 text-[10px] font-bold text-emerald-700 transition-smooth hover:bg-emerald-100" onClick={e => { e.stopPropagation(); void openProgrammeLearnerImpact(prog); }}>
-                      <AppIcon className="ri-user-follow-line text-sm"></AppIcon>Learners
-                    </button>
-                    <button className="programme-action-button programme-action-edit inline-flex items-center justify-center gap-1 rounded-lg border border-background-200 bg-background-50 px-1.5 py-1 text-[10px] font-bold text-foreground-700 transition-smooth hover:bg-background-100" onClick={e => { e.stopPropagation(); openEdit(prog); }}>
-                      <AppIcon className="ri-pencil-line text-sm"></AppIcon>Edit
-                    </button>
-                    <button
-                      className="programme-action-button programme-action-delete inline-flex items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-1.5 py-1 text-[10px] font-bold text-red-600 transition-smooth hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60"
-                      disabled={deletingProgrammeId === (prog.sourceId || prog.id)}
-                      onClick={e => { e.stopPropagation(); void archiveProgramme(prog); }}
-                      title="Archive this programme; it can be restored or deleted permanently from Curriculum > Archive"
-                    >
-                      <AppIcon className={deletingProgrammeId === (prog.sourceId || prog.id)
-                        ? 'ri-loader-4-line animate-spin text-sm'
-                        : 'ri-archive-line text-sm'}></AppIcon>
-                      Archive
-                    </button>
+                    <ProgrammeActionMenu programmeName={prog.name} actions={[
+                      { label: 'Add structure', icon: 'ri-route-line', title: `Guided setup for ${prog.name} — its next cohort, group and module in one run`, onSelect: openWizardForCard },
+                      { label: 'KSB Source', icon: 'ri-node-tree', onSelect: () => setApplyProgramme(prog) },
+                      { label: 'Edit', icon: 'ri-pencil-line', onSelect: () => openEdit(prog) },
+                      { label: 'Archive', icon: deletingProgrammeId === (prog.sourceId || prog.id) ? 'ri-loader-4-line animate-spin' : 'ri-archive-line', disabled: deletingProgrammeId === (prog.sourceId || prog.id), title: 'Archive this programme; it can be restored or deleted permanently from Curriculum > Archive', destructive: true, onSelect: () => { void archiveProgramme(prog); } },
+                    ]} />
                   </div>
                 </div>
               </article>
@@ -2142,13 +2127,13 @@ function ProgrammeKsbEmptyState({ icon, title, message }: { icon: string; title:
 
 function DashboardStat({ icon, label, value, detail }: { icon: string; label: string; value: string; detail: string }) {
   return (
-    <div className="coach-metric-card">
-      <div className="flex items-center gap-2 text-primary-900/70">
+    <div className={styles.stat}>
+      <div className={styles.statHeading}>
         <AppIcon className={`${icon} text-sm`}></AppIcon>
         <span className="truncate text-[10px] font-bold uppercase tracking-wide">{label}</span>
       </div>
-      <p className="mt-2 text-2xl font-heading font-bold text-foreground-950">{value}</p>
-      <p className="mt-0.5 truncate text-[11px] font-semibold text-foreground-600" title={detail}>{detail}</p>
+      <p className={styles.statValue}>{value}</p>
+      <p className={styles.statDetail}>{detail}</p>
     </div>
   );
 }
@@ -2159,7 +2144,7 @@ function ProgrammePagination({ currentPage, totalPages, onPageChange }: {
   onPageChange: (page: number) => void;
 }) {
   return (
-    <nav aria-label="Programme pages" className="flex flex-col gap-3 rounded-2xl border border-foreground-200/70 bg-background-50 p-3 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+    <nav aria-label="Programme pages" className={`${styles.pagination} flex flex-col gap-3 rounded-2xl border border-foreground-200/70 bg-background-50 p-3 shadow-sm sm:flex-row sm:items-center sm:justify-between`}>
       <span className="text-xs font-semibold text-foreground-500">
         Page {currentPage} of {totalPages}
       </span>

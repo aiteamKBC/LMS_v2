@@ -94,14 +94,14 @@ def submit(overlay, answers):
     overlay.signature_requirements = requirements_for_overlay(overlay, family)
     overlay.answers = preserve_inactive_answers(overlay.template_snapshot, overlay.answers or {}, answers)
     overlay.status = ImportedReviewInstance.STATUS_AWAITING_SIGNATURE
-    deferred_summary = begin_signing(overlay)
+    begin_signing(overlay)
     # Completion and any configured hours allocation must roll back together if
     # submission fails, including endpoints which catch validation errors.
-    if required_roles(overlay) or deferred_summary:
+    if required_roles(overlay):
         overlay.save(update_fields=["answers", "signature_requirements", "status", "meeting_intelligence", "updated_at"])
     else:
         with transaction.atomic():
-            overlay.save(update_fields=["answers", "signature_requirements", "status", "updated_at"])
+            overlay.save(update_fields=["answers", "signature_requirements", "status", "meeting_intelligence", "updated_at"])
             complete(overlay)
 
 
@@ -130,9 +130,8 @@ def validate_signature_image(signature):
 def sign(overlay, role, *, account, signature):
     if overlay.status != ImportedReviewInstance.STATUS_AWAITING_SIGNATURE:
         raise ValueError("Only a submitted migrated review can be signed.")
-    from coach_api.progress_review_completion import saved_state, assert_signed_content
-    if saved_state(overlay):
-        assert_signed_content(overlay)
+    from coach_api.progress_review_completion import assert_signed_content
+    assert_signed_content(overlay)
     if role not in required_roles(overlay):
         raise ValueError("This signature role is not required for this review.")
     if overlay.migrated_signatures.filter(role=role).exists():
@@ -149,16 +148,19 @@ def sign(overlay, role, *, account, signature):
     )
 
 
-def complete(overlay):
+def validate_completion(overlay):
     if overlay.status != ImportedReviewInstance.STATUS_AWAITING_SIGNATURE:
         raise ValueError("Only a review awaiting signatures can be completed.")
-    from coach_api.progress_review_completion import completion_ready
-    if not completion_ready(overlay):
-        raise ValueError('The coach must save the Meeting Summary before this review can be completed.')
-    validate_answers(overlay.template_snapshot, active_answers(overlay.template_snapshot, overlay.answers), completing=True)
+    from coach_api.progress_review_completion import assert_signed_content, signing_definition
+    assert_signed_content(overlay)
+    validate_answers(signing_definition(overlay), active_answers(overlay.template_snapshot, overlay.answers), completing=True)
     signed = set(overlay.migrated_signatures.values_list("role", flat=True))
     if set(required_roles(overlay)) - signed:
         raise ValueError("All required signatures must be saved before completion.")
+
+
+def complete(overlay):
+    validate_completion(overlay)
     from coach_api.migrated_otjh import hours_for
     # Reopening corrects the review document, not its original hours allocation.
     # A previously completed zero-credit review must not be backfilled either.
@@ -186,7 +188,8 @@ def build_pdf(overlay, *, learner_name, learner_email, programme, scheduled_date
 
     if overlay.status != ImportedReviewInstance.STATUS_COMPLETED or not overlay.completed_at:
         raise ValueError("The migrated review must be completed before PDF generation.")
-    validate_answers(overlay.template_snapshot, active_answers(overlay.template_snapshot, overlay.answers), completing=True)
+    from coach_api.progress_review_completion import signing_definition
+    validate_answers(signing_definition(overlay), active_answers(overlay.template_snapshot, overlay.answers), completing=True)
     signatures = {row.role: row for row in overlay.migrated_signatures.all()}
     rules = overlay.signature_requirements or requirements_for_family(pdf_family(overlay, source_family))
     required = {role for role in ROLES if rules.get(role) is True}

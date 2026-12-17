@@ -903,4 +903,6 @@ from .reviews.api.instance_views import (  # noqa: F401 - compatibility exports
     coach_review_instance_signature,
 )
 
+from .reviews.api.views import coach_automatic_review_session
+
 forward_attribute_writes(__name__)

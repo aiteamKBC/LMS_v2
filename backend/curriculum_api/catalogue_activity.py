@@ -19,9 +19,6 @@ from curriculum_api.catalogue.infrastructure.authoring_sql import live_authoring
 from curriculum_api.catalogue.domain.archive_policy import programme_deleted_row
 
 
-CANCELLED = {'cancelled', 'canceled'}
-
-
 def teaching_day(value):
     if isinstance(value, datetime):
         instant = value
@@ -63,9 +60,9 @@ def catalogue_facts(modules, series):
             last_dates[module_id] = max(last_dates.get(module_id, ''), day)
 
     for row in series:
-        if str(row.get('status') or '').lower() in CANCELLED:
+        if str(row.get('status') or '').strip().lower() in views.TEAMS_OFF_CALENDAR_OCCURRENCE_STATUSES:
             continue
-        # A series with cancelled occurrences must not fall back to its old
+        # A series with withdrawn occurrences must not fall back to its old
         # start date and manufacture another teaching session.
         last = row.get('last_live_end') or row.get('last_live_start')
         if not row.get('occurrence_count'):
@@ -105,17 +102,18 @@ def read_catalogue_facts():
     series = []
     # Bound SQL parameters even for a large catalogue; never a read per card.
     ids = [str(row['module_catalogue_id']) for row in modules]
-    for offset in range(0, len(ids), 400):
-        batch = ids[offset:offset + 400]
+    excluded = sorted(views.TEAMS_OFF_CALENDAR_OCCURRENCE_STATUSES)
+    status_slots = ','.join(['%s'] * len(excluded))
+    batch_size = 400 - len(excluded)
+    for offset in range(0, len(ids), batch_size):
+        batch = ids[offset:offset + batch_size]
         slots = ','.join(['%s'] * len(batch))
         live_table = authoring_table_name(LIVE_SESSIONS_TABLE)
         occurrences = authoring_table_name(LIVE_SESSION_OCCURRENCES_TABLE)
         series.extend(fetch_all(f'''
             SELECT s.id, s.module_catalogue_id, s.status, s.start_datetime, s.duration_minutes,
                 COUNT(o.id) AS occurrence_count,
-                MAX(CASE WHEN lower(coalesce(o.status, '')) NOT IN ('cancelled','canceled')
-                    THEN o.scheduled_start END) AS last_live_start,
-                MAX(CASE WHEN lower(coalesce(o.status, '')) NOT IN ('cancelled','canceled')
+                MAX(CASE WHEN lower(trim(coalesce(o.status, ''))) NOT IN ({status_slots})
                     THEN coalesce(o.scheduled_end, o.scheduled_start) END) AS last_live_end
             FROM {live_table} s LEFT JOIN {occurrences} o ON o.live_session_id = s.id
             WHERE s.module_catalogue_id IN ({slots})
@@ -124,7 +122,7 @@ def read_catalogue_facts():
                    OR trim(coalesce(s.online_meeting_id, '')) <> ''
                    OR trim(coalesce(s.join_url, '')) <> '')
             GROUP BY s.id, s.module_catalogue_id, s.status, s.start_datetime, s.duration_minutes
-        ''', batch))
+        ''', [*excluded, *batch]))
     # The tracked Teams calendar is authoritative. Draft component dates can
     # lag a reschedule, or exist without any meeting, so never read them here.
     return catalogue_facts(modules, series)

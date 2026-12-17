@@ -89,7 +89,7 @@ export interface CoachCalendarEvent {
   syncAttemptCount?: number;
   reviewResponses?: Record<string, string>;
   reviewCompletedAt?: string | null;
-  progressReviewSignoff?: { pendingRoles: ReviewParticipantRole[]; summaryPending: boolean };
+  progressReviewSignoff?: { pendingRoles: ReviewParticipantRole[] };
   reviewSource?: 'aptem' | 'curriculum' | string;
   aptemReviewId?: string | null;
   reviewId?: string;

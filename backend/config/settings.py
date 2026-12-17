@@ -358,6 +358,16 @@ EVIDENCE_AUDIT_SERVICE_URL = os.environ.get(
     "EVIDENCE_AUDIT_SERVICE_URL", "https://fetch-evidence.kentbusinesscollege.net"
 ).rstrip("/")
 OPENAI_TRANSCRIPTION_MODEL = os.environ.get("OPENAI_TRANSCRIPTION_MODEL", "gpt-transcribe")
+# Live listening for the learner app's hands-free quiz (learner_api/voice_live.py).
+# Off unless VOICE_LIVE_ENABLED=true. The LMS relays the audio to OpenAI, so
+# these limits are enforced here; OPENAI_LIVE_API_KEY may name a separate
+# OpenAI project with its own budget (falls back to OPENAI_API_KEY).
+VOICE_LIVE_ENABLED = os.environ.get("VOICE_LIVE_ENABLED", "false").lower() == "true"
+OPENAI_LIVE_TRANSCRIPTION_MODEL = os.environ.get("OPENAI_LIVE_TRANSCRIPTION_MODEL", "gpt-live-transcribe")
+OPENAI_LIVE_API_KEY = os.environ.get("OPENAI_LIVE_API_KEY", "")
+VOICE_LIVE_MAX_SECONDS = int(os.environ.get("VOICE_LIVE_MAX_SECONDS", "15"))
+VOICE_LIVE_DAILY_SECONDS = int(os.environ.get("VOICE_LIVE_DAILY_SECONDS", "1200"))
+VOICE_LIVE_MAX_CONCURRENT = int(os.environ.get("VOICE_LIVE_MAX_CONCURRENT", "40"))
 OPENAI_REFLECTION_MODEL = os.environ.get("OPENAI_REFLECTION_MODEL", "gpt-6.1-terra")
 # Assignment proofreading uses the existing OpenAI API key again. Ignore any
 # leftover local-trial environment setting when starting the application.
@@ -1001,8 +1011,10 @@ if USE_SECURITY_TEST_BRANCH:
     # than making a real call, and route Django mail to memory. (The runner also
     # forces AZURE_MAIL_ENABLED=false for the Azure Graph path.)
     OPENAI_API_KEY = ""
+    OPENAI_LIVE_API_KEY = ""
     KBC_LMS_API_KEY = ""
     os.environ.pop("OPENAI_API_KEY", None)
+    os.environ.pop("OPENAI_LIVE_API_KEY", None)
     os.environ.pop("KBC_LMS_API_KEY", None)
     EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 

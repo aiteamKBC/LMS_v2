@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { TimetableEvent } from './page';
-import { mergeOutlookCalendar, type OutlookMeeting } from './outlookCalendar';
+import { calendarCardKey, isUnlinkedOutlookMeeting, mergeOutlookCalendar, type OutlookMeeting } from './outlookCalendar';
 import { buildCoachSourceOptions } from './sourceFilters';
 
 const day = '2026-12-16';
@@ -14,15 +14,26 @@ const booked: TimetableEvent = {
   dayOfWeek: 2, startHour: 16, endHour: 17, priority: 'normal', type: 'review', source: 'progress-review', status: 'scheduled',
 };
 
-it('keeps an unlinked name match out of learner reviews', () => {
-  const rows = mergeOutlookCalendar([booked], [meeting], day, day);
-  expect(rows).toHaveLength(2);
-  const external = rows.find(row => row.source === 'outlook');
-  expect(external?.learnerId).toBeUndefined();
+it('shows the Outlook appointment without the unlinked LMS review at the same time', () => {
+  const local = { ...booked, learner: 'Jamie H (Test)', learnerId: '1' };
+  const rows = mergeOutlookCalendar([local], [meeting], day, day);
+  expect(rows).toHaveLength(1);
+  expect(rows[0].title).toBe(meeting.title);
+  expect(isUnlinkedOutlookMeeting(rows[0])).toBe(true);
+  expect(rows[0].learnerId).toBeUndefined();
   const options = buildCoachSourceOptions(rows, rows);
-  expect(options.find(chip => chip.value === 'all')?.count).toBe(2);
+  expect(options.find(chip => chip.value === 'all')?.count).toBe(1);
   expect(options.find(chip => chip.label === 'Progress Review')?.count).toBe(1);
   expect(options.some(chip => chip.label === 'Outlook meetings')).toBe(false);
+});
+
+it('keeps separate Outlook invitations at the same time and collapses copies of the same occurrence', () => {
+  const first = { ...meeting, eventKey: booked.eventKey ?? null };
+  const second = { ...first, id: 'second-occurrence' };
+  const rows = mergeOutlookCalendar([booked], [first, second, first], day, day);
+  expect(rows.map(row => row.outlook.id)).toEqual([first.id, second.id]);
+  expect(new Set(rows.map(calendarCardKey)).size).toBe(2);
+  expect(rows.every(row => row.eventKey === booked.eventKey)).toBe(true);
 });
 
 it('renders the linked occurrence once at its Outlook time with its LMS review identity', () => {

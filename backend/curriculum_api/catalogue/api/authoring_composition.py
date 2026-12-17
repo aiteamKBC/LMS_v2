@@ -3,6 +3,7 @@
 Owns HTTP/decorator and runtime capability composition. Application operations,
 domain policies, SQL and transaction behavior remain in their existing owners.
 Public signatures and response contracts are unchanged."""
+from curriculum_api.catalogue.infrastructure.withdrawn_sessions import supersede_withdrawn_sessions
 from curriculum_api import archive_state
 from curriculum_api.catalogue.infrastructure import free_course_pricing as free_course_pricing
 from curriculum_api import ksb_mapping_placement
@@ -287,6 +288,7 @@ def save_module_authoring_structure(module_catalogue_id, payload, *, repair_link
         validate_module_authoring_payload=validate_module_authoring_payload,
         without_retired_components=without_retired_components,
         write_changed_authoring_rows=write_changed_authoring_rows,
+        supersede_withdrawn_sessions=supersede_withdrawn_sessions,
     )
 
 

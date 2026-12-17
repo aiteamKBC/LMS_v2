@@ -38,9 +38,9 @@ def review_pdf_data(overlay, signatures, *, learner_name, learner_email,
     snapshot = overlay.template_snapshot
     family = pdf_family(overlay, source_family)
     sections, _warnings = render_sections(snapshot, active_answers(snapshot, overlay.answers))
-    from coach_api.progress_review_completion import saved_state, summary_field
+    from coach_api.progress_review_completion import saved_state, summary_field, summary_saved
     completion = saved_state(overlay)
-    if completion:
+    if summary_saved(overlay):
         summary_key = summary_field(overlay)['key']
         for section in sections:
             for field in section['fields']:

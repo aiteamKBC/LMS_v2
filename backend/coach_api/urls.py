@@ -50,6 +50,7 @@ from .dashboard_activity_plan import coach_dashboard_activity_plan, coach_dashbo
 from .activity_plan_stream import activity_plan_stream
 from .case_file import case_file_section, case_file_ksb_detail, case_file_learning_module
 from .views import (
+    coach_automatic_review_session,
     coach_attendance,
     coach_attendance_details,
     coach_manual_attendance,
@@ -246,6 +247,7 @@ urlpatterns = [
          name='coach-previous-review-transcript-pdf'),
     path('coach/reviews/<str:instance_id>/answers', coach_review_instance_answers, name='coach-review-instance-answers'),
     path('coach/reviews/<str:instance_id>/meeting-summary', coach_review_instance_meeting_summary, name='coach-review-instance-meeting-summary'),
+    path('coach/reviews/<str:instance_id>/automatic-session', coach_automatic_review_session, name='coach-automatic-review-session'),
     path('coach/reviews/<str:instance_id>/complete', coach_review_instance_complete, name='coach-review-instance-complete'),
     # Reopens a completed/awaiting-signature review for correction. Clears every
     # signature already collected -- see reopen_review_instance_for_editing.

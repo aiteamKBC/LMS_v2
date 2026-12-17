@@ -422,11 +422,11 @@ describe('submitted migrated review signatures', () => {
     expect(presentReview(row, undefined, '2026-12-17', definition)).toMatchObject({ label: 'Waiting for other signatures', action: 'view', needsAttention: false });
   });
 
-  it('shows the remaining coach step when the learner and employer have signed', () => {
+  it('shows that a fully signed legacy review is awaiting completion', () => {
     const definition = { instance: { status: 'awaiting-signature' }, signatures: {
       participant: { required: true, signed: true }, employer: { required: true, signed: true },
-    }, progressReviewCompletion: { stage: 'awaiting-summary' } } as LearnerReviewDefinition;
-    expect(presentReview(row, undefined, '2026-12-17', definition)).toMatchObject({ label: 'Awaiting Meeting Summary', action: 'view', needsAttention: false });
+    }, progressReviewCompletion: { enabled: true, stage: 'awaiting-signatures' } } as LearnerReviewDefinition;
+    expect(presentReview(row, undefined, '2026-12-17', definition)).toMatchObject({ label: 'Awaiting completion', action: 'view', needsAttention: false });
   });
 });
 

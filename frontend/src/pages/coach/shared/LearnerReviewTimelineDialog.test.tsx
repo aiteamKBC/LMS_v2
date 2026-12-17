@@ -115,6 +115,41 @@ describe('coach review timeline dialog', () => {
     expect(screen.getByRole('button', { name: 'Link meeting to this review' })).toBeEnabled();
   });
 
+  it('links the selected Outlook invitation to a scheduled Aptem MCM without scheduling a second meeting', async () => {
+    const save = vi.spyOn(transport, 'coachFetch').mockResolvedValue(new Response('{}'));
+    const onLinked = vi.fn();
+    const reviewKey = 'imported-review:scheduled-mcm';
+    fetchCoachCalendarEvents.mockResolvedValue({ events: [{ ...event('scheduled'), learnerId: '7',
+      id: reviewKey, eventKey: reviewKey, reviewSource: 'aptem', calendarEventKey: null, bookingReserved: false }] });
+    render(<LearnerReviewTimelineDialog learnerId="7" learnerName="Example Learner" initialCategory="mcr"
+      initialEventId="" viewingAsCoach={false} onClose={vi.fn()} onEventUpdated={vi.fn()} onLinked={onLinked}
+      outlookMeeting={{ id: 'existing-invite', reference: 'signed-occurrence', title: 'Existing Teams meeting', day: '2027-01-07',
+        clock: '11:00', endDay: '2027-01-07', endClock: '12:00', allDay: false, cancelled: false,
+        startsAt: '', endsAt: '', eventKey: null, category: 'MCM', organizerManaged: false, meetingLink: '' }} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: /Monthly Coaching Meeting,/i }));
+    expect(screen.getByText(/Aptem lists this review/)).toHaveTextContent('11:00 UK time');
+    await userEvent.click(screen.getByRole('button', { name: 'Link meeting to this review' }));
+    await waitFor(() => expect(onLinked).toHaveBeenCalledOnce());
+    expect(save).toHaveBeenCalledWith('/coach_api/coach/timetable/outlook/link', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ reference: 'signed-occurrence', learnerId: 7, reviewKey }),
+    }));
+    expect(scheduleCoachCalendarEvent).not.toHaveBeenCalled();
+  });
+
+  it('keeps Link disabled for a scheduled Aptem MCM with an active LMS reservation', async () => {
+    const reviewKey = 'imported-review:booked-mcm';
+    fetchCoachCalendarEvents.mockResolvedValue({ events: [{ ...event('scheduled'), learnerId: '7',
+      id: reviewKey, eventKey: reviewKey, reviewSource: 'aptem', calendarEventKey: reviewKey, bookingReserved: true }] });
+    render(<LearnerReviewTimelineDialog learnerId="7" learnerName="Example Learner" initialCategory="mcr"
+      initialEventId={reviewKey} viewingAsCoach={false} onClose={vi.fn()} onEventUpdated={vi.fn()}
+      outlookMeeting={{ id: 'other-invite', reference: 'signed-occurrence', title: 'Other Teams meeting', day: '2027-01-07',
+        clock: '11:00', endDay: '2027-01-07', endClock: '12:00', allDay: false, cancelled: false,
+        startsAt: '', endsAt: '', eventKey: null, category: 'MCM', organizerManaged: false, meetingLink: '' }} />);
+
+    expect(await screen.findByRole('button', { name: 'Link meeting to this review' })).toBeDisabled();
+  });
+
   it('loads current reviews when opened and again when refreshed', async () => {
     fetchCoachCalendarEvents.mockResolvedValueOnce({ events: [{ ...event('scheduled'), durationMinutes: 60,
       reviewerName: 'Example Reviewer', syncWarning: 'Connection needs retry' }] })
