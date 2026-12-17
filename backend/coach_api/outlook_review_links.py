@@ -17,7 +17,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from .auth import attributed_write_view, authenticated_coach_email, coach_access_required, is_coach_view_as
 from .booking_hours import validate_review_interval
-from .models import CoachCalendarEvent, ImportedReviewInstance
+from .models import CoachCalendarEvent, ImportedReviewInstance, ReviewMeetingEvidenceLink
 from .recordings_calendar import FAMILIES, _event_instant, load_coach_calendar
 from .recordings_calendar_media import calendar_reference, event_context, read_reference
 from .recordings_categories import category, lecture_occurrences
@@ -393,6 +393,36 @@ def slot(event):
     return local.date(), local.time(), int((end-start).total_seconds() // 60)
 
 
+def verify_linkable_occurrence(context, event):
+    start, end = (_event_instant(event.get(key)) for key in ('start', 'end'))
+    if not linkable(event) or not event.get('id') or not start or not end or end <= start or (
+            start.isoformat(), end.isoformat()) != (context['start'], context['end']):
+        raise ValueError('This Outlook meeting changed or is unavailable. Refresh the calendar.')
+    if category({}, event, lecture_occurrences(start, end))[0] == 'LECTURE':
+        raise ValueError('This meeting belongs to a curriculum live session.')
+
+
+def lock_review_occurrence(owner, learner_id, occurrence_key):
+    from .booking_availability import lock_coach_calendar
+    from .views import lock_learner_calendar
+
+    lock_learner_calendar(learner_id)
+    lock_coach_calendar(owner)
+    if connection.vendor == 'postgresql':
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', [occurrence_key])
+
+
+def bookings_for_occurrence(owner, context, event, keys, booking_slot):
+    matches = (Q(idempotency_key__in=keys)
+               | Q(owner_email__iexact=owner, graph_event_id=context['event'])
+               | Q(graph_immutable_event_id=event['id']))
+    if booking_slot:
+        day, clock, _ = booking_slot
+        matches |= Q(meeting_link=teams_url(event), scheduled_date=day, scheduled_time=clock)
+    return CoachCalendarEvent.objects.filter(matches).exclude(sync_state='cancelled')
+
+
 @coach_access_required
 @require_GET
 def calendar_feed(request):
@@ -413,6 +443,8 @@ def calendar_feed(request):
         catchups = learner_catchup_ids(owner, events)
         ids = [event.get('id') for event in events]
         keys = [key for event in events for key in occurrence_keys(event)]
+        evidence_keys = set(ReviewMeetingEvidenceLink.objects.filter(
+            occurrence_key__in=keys).values_list('occurrence_key', flat=True))
         rows = CoachCalendarEvent.objects.filter(owner_email__iexact=owner).filter(
             Q(graph_event_id__in=ids) | Q(idempotency_key__in=keys)
             | Q(scheduled_date__range=(first-timedelta(days=1), last))
@@ -448,6 +480,7 @@ def calendar_feed(request):
                 booking_slot = None
             hidden = event.get('sensitivity', 'normal') != 'normal'
             keypair = occurrence_keys(event)
+            evidence_linked = not hidden and bool(keypair and keypair[0] in evidence_keys)
             row = by_id.get(event['id']) or next((by_key[k] for k in keypair if k in by_key), None)
             matches = by_slot.get((teams_url(event), *booking_slot), []) if booking_slot else []
             if not row and len(matches) == 1:
@@ -470,7 +503,10 @@ def calendar_feed(request):
                 'eventKey': row['event_key'] if row else None,
                 'organizerManaged': bool(row and (row['idempotency_key'] or '').startswith(PREFIX + 'guest:')),
                 'meetingLink': '' if hidden else teams_url(event),
-                'reference': calendar_reference(context) if booking_slot and not row and not matches and kind != 'LECTURE' and linkable(event) else None,
+                'evidenceLinked': evidence_linked,
+                'bookingLinkAllowed': booking_slot is not None,
+                'reference': calendar_reference(context) if not evidence_linked and not row and not matches
+                and kind != 'LECTURE' and linkable(event) else None,
             })
         if jobs:
             ensure_jobs(jobs, include_result=False, background=True)
@@ -498,14 +534,8 @@ def link_review(owner, learner_id, review_key, context, event, mailbox, *, linke
                 released_record=None, checked_profile=None):
     from . import views as v, imported_meeting_ownership as ownership
     from .migrated_initialization import initialize_imported_review
-    from .booking_availability import lock_coach_calendar
     from .recordings_jobs import ensure_jobs
-    start, end = (_event_instant(event.get(k)) for k in ('start', 'end'))
-    if not linkable(event) or not event.get('id') or not start or not end or (
-            start.isoformat(), end.isoformat()) != (context['start'], context['end']):
-        raise ValueError('This Outlook meeting changed or is unavailable. Refresh the calendar.')
-    if category({}, event, lecture_occurrences(start, end))[0] == 'LECTURE':
-        raise ValueError('This meeting belongs to a curriculum live session.')
+    verify_linkable_occurrence(context, event)
     day, clock, duration = slot(event)
     keys = occurrence_keys(event)
     key = keys[0] if event.get('isOrganizer', organizer(event) == mailbox.casefold()) else keys[1]
@@ -516,22 +546,16 @@ def link_review(owner, learner_id, review_key, context, event, mailbox, *, linke
             return
         check_outlook_review_slot(mailbox, event, checked_profile, day, clock, duration)
     with transaction.atomic():
-        v.lock_learner_calendar(learner_id)
-        lock_coach_calendar(owner)
-        if connection.vendor == 'postgresql':
-            with connection.cursor() as cursor:
-                cursor.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', [keys[0]])
+        lock_review_occurrence(owner, learner_id, keys[0])
         profile = assigned_profile(owner, learner_id)
         if (profile.enrolment_id != checked_profile.enrolment_id or profile.aptem_id != checked_profile.aptem_id
                 or profile.learner_type != checked_profile.learner_type):
             raise ValueError('The learner account changed. Refresh the calendar.')
         if invites_another_learner(owner, profile.email, event):
             raise ValueError('The invitation names another learner on your caseload.')
-        same = CoachCalendarEvent.objects.filter(Q(idempotency_key__in=keys)
-            | Q(owner_email__iexact=owner, graph_event_id=context['event'])
-            | Q(graph_immutable_event_id=event['id'])
-            | Q(meeting_link=teams_url(event), scheduled_date=day, scheduled_time=clock)
-        ).exclude(sync_state='cancelled')
+        if ReviewMeetingEvidenceLink.objects.filter(occurrence_key=keys[0]).exists():
+            raise ValueError('This Outlook meeting is already attached to a review as evidence.')
+        same = bookings_for_occurrence(owner, context, event, keys, (day, clock, duration))
         if same.exists():
             if same.count() == 1 and same.filter(event_key=review_key, owner_email__iexact=owner,
                                                  learner_id=learner_id, idempotency_key=key, sync_state='synced').exists():
@@ -644,6 +668,7 @@ def link(request):
     from .booking_availability import CoachAvailabilityUnavailable
     from . import views as v
     from .imported_meeting_ownership import MeetingOwnershipError
+    from .review_meeting_evidence import attach_evidence
     owner = authenticated_coach_email(request).strip().casefold()
     try:
         data = v.parse_json_body(request)
@@ -652,6 +677,9 @@ def link(request):
         key = validator.text('reviewKey', required=True, max_length=255)
         token = validator.text('reference', required=True, max_length=8192)
         validator.check()
+        purpose = data.get('purpose', 'booking')
+        if purpose not in ('booking', 'evidence'):
+            raise ValueError('Invalid meeting link purpose.')
         context = read_reference(token)
     except (v.ValidationError, signing.BadSignature, KeyError, ValueError, TypeError):
         return JsonResponse({'detail': 'Refresh the calendar and select a meeting and review.'}, status=400)
@@ -661,7 +689,10 @@ def link(request):
         mailbox = microsoft_user(owner)
         event = read_occurrence(mailbox, context['event'])
         admin_id = request.coach_view_as_admin.id if is_coach_view_as(request) else None
-        link_review(owner, learner_id, key, context, event, mailbox, linked_by_admin_id=admin_id)
+        if purpose == 'evidence':
+            attach_evidence(owner, learner_id, key, context, event, linked_by_admin_id=admin_id)
+        else:
+            link_review(owner, learner_id, key, context, event, mailbox, linked_by_admin_id=admin_id)
     except (ReviewIdentityConflict, IntegrityError, MeetingOwnershipError):
         return JsonResponse({'detail': 'The meeting association could not be confirmed. Refresh the timeline.'}, status=409)
     except (ValueError, v.LearnerCalendarConflict, ReviewCreationBlocked, v.ReviewTemplateUnavailableError) as exc:

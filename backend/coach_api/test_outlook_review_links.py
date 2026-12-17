@@ -12,7 +12,10 @@ from django.db.backends.sqlite3.base import DatabaseWrapper
 from django.test import RequestFactory
 
 from . import outlook_review_links as links, views
-from .models import CoachCalendarEvent, CoachCalendarSequence, CoachingRecordingJob, ImportedReviewInstance, MigratedReviewTemplate, ReviewBookingReschedule
+from .models import (
+    CoachCalendarEvent, CoachCalendarSequence, CoachingRecordingJob, ImportedReviewInstance,
+    MigratedReviewTemplate, ReviewBookingReschedule, ReviewMeetingEvidenceLink,
+)
 
 
 class OutlookReviewLinkTests(TestCase):
@@ -28,7 +31,8 @@ class OutlookReviewLinkTests(TestCase):
         self.addCleanup(lambda: db.connection.close() if db.connection is not None else None)
         self.enterContext(patch.object(connections._connections, 'default', db))
         with db.schema_editor() as editor:
-            for model in (CoachCalendarEvent, CoachCalendarSequence, CoachingRecordingJob, MigratedReviewTemplate, ImportedReviewInstance, ReviewBookingReschedule):
+            for model in (CoachCalendarEvent, CoachCalendarSequence, CoachingRecordingJob, MigratedReviewTemplate,
+                          ImportedReviewInstance, ReviewBookingReschedule, ReviewMeetingEvidenceLink):
                 editor.create_model(model)
         self.enterContext(patch('socket.socket', side_effect=AssertionError('Unexpected network access')))
         self.graph = self.enterContext(patch.object(views, 'microsoft_graph_request'))
@@ -158,7 +162,8 @@ class OutlookReviewLinkTests(TestCase):
         self.assertEqual((overlay.status, overlay.answers), ('in-progress', {'saved': 'answer'}))
         self.assertEqual(ReviewBookingReschedule.objects.get().graph_event_id, 'old-regular')
 
-    def post_as_staff(self, access, *, selected_coach=None, staff_id=21, learner_id=7, context=None, release_version=None):
+    def post_as_staff(self, access, *, selected_coach=None, staff_id=21, learner_id=7, context=None,
+                      release_version=None, purpose=None):
         actor_email = self.owner if access == 'coach' else 'staff@example.invalid'
         actor = SimpleNamespace(id=staff_id, email=actor_email, access=access, access_extra='')
         coach = SimpleNamespace(id=31, email=self.owner, access='coach', access_extra='')
@@ -166,6 +171,8 @@ class OutlookReviewLinkTests(TestCase):
                 'reviewKey': self.key, 'linkedByAdminStaffId': 999}
         if selected_coach:
             body['viewAsCoach'] = selected_coach
+        if purpose:
+            body['purpose'] = purpose
         if release_version is not None:
             body.update(action='release', bookingVersion=release_version)
         path = '/booking/manage' if release_version is not None else '/outlook/link'
@@ -204,6 +211,103 @@ class OutlookReviewLinkTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(CoachCalendarEvent.objects.get().owner_email, self.owner)
         self.assertNotIn('linkedByAdminStaffId', CoachingRecordingJob.objects.get().context)
+
+    def test_completed_source_review_links_historical_evidence_without_opening_a_form_or_booking(self):
+        from .review_meeting_evidence import review_evidence
+
+        self.key = 'imported-review:historical'
+        self.base.update(eventKey=self.key, source='review', status='completed', reviewSource='aptem')
+        self.base.pop('reviewTemplateId')
+        public_event = {**self.event, 'id': 'regular'}
+        for field, stamp in [('start', '2024-04-08T09:00:12Z'), ('end', '2024-04-08T10:00:12Z')]:
+            public_event[field] = self.event[field] = {'dateTime': stamp}
+        self.context = links.event_context(self.owner, public_event)
+        for actor in (21, 22):
+            response = self.post_as_staff('super-admin', selected_coach=self.owner, staff_id=actor, purpose='evidence')
+            self.assertEqual(response.status_code, 200, response.content)
+        attachment = ReviewMeetingEvidenceLink.objects.get()
+        self.assertEqual((attachment.review_key, attachment.linked_by_admin_id), (self.key, 21))
+        self.assertEqual(CoachingRecordingJob.objects.get(kind='review-evidence').context, self.context)
+        self.assertFalse(CoachCalendarEvent.objects.exists())
+        self.assertFalse(ImportedReviewInstance.objects.exists())
+        self.assertEqual([call.args[0] for call in self.graph.call_args_list], ['GET', 'GET'])
+
+        request = RequestFactory().get('/outlook', {'start': '2024-04-08', 'end': '2024-04-08'})
+        request.coach_email = self.owner
+        with patch.object(links, 'load_coach_calendar', return_value=[public_event]):
+            event, = json.loads(unwrap(links.calendar_feed)(request).content)['events']
+        self.assertEqual((event['evidenceLinked'], event['reference'], event['eventKey']), (True, None, None))
+
+        for param in ('reviewKey', 'instanceId'):
+            request = RequestFactory().get('/review-meeting-evidence', {param: self.key})
+            request.coach_email = self.owner
+            result = json.loads(unwrap(review_evidence)(request).content)['link']
+            self.assertEqual(result['eventKey'], attachment.calendar_key)
+            self.assertEqual(links.read_reference(result['reference']), self.context)
+            request.coach_email = 'other@example.invalid'
+            self.assertIsNone(json.loads(unwrap(review_evidence)(request).content)['link'])
+
+    def test_evidence_attachment_preserves_a_review_awaiting_signature_and_cannot_be_reused(self):
+        self.key = 'imported-review:submitted'
+        self.base.update(eventKey=self.key, status='awaiting-signature', reviewSource='aptem')
+        overlay = ImportedReviewInstance.objects.create(event_key=self.key, learner_id=7, owner_email=self.owner,
+            source_review_id=100, status='awaiting-signature', answers={'meeting:summary': 'Saved by the coach'})
+        snapshot = ImportedReviewInstance.objects.values().get(pk=overlay.pk)
+        self.assertEqual(self.post_as_staff('coach', purpose='evidence').status_code, 200)
+        self.assertEqual(ImportedReviewInstance.objects.values().get(pk=overlay.pk), snapshot)
+
+        self.key = 'another-review'
+        self.base.update(eventKey=self.key, status='not-scheduled')
+        for purpose in ('evidence', 'booking'):
+            self.assertEqual(self.post_as_staff('coach', purpose=purpose).status_code, 409)
+        self.assertFalse(CoachCalendarEvent.objects.exists())
+        self.assertEqual(ReviewMeetingEvidenceLink.objects.count(), 1)
+
+    def test_native_custom_review_resolves_an_attachment_by_manual_occurrence_after_form_creation(self):
+        from .review_meeting_evidence import review_evidence
+
+        self.key = 'review:7:template-1:manual:addition-1'
+        self.base.update(eventKey=self.key, source='review', status='completed')
+        self.assertEqual(self.post_as_staff('coach', purpose='evidence').status_code, 200)
+        request = RequestFactory().get('/review-meeting-evidence', {'instanceId': 'custom-instance'})
+        request.coach_email = self.owner
+        instance = dict(id='custom-instance', learner_id=7, coach_email=self.owner,
+                        review_template_id='template-1', occurrence_ref='manual:addition-1')
+        with patch.object(views.curriculum_review_instances, 'get_review_instance', return_value=instance), \
+             patch('coach_api.reconciliation_links.for_native', return_value=None):
+            data = json.loads(unwrap(review_evidence)(request).content)
+        self.assertEqual(links.read_reference(data['link']['reference']), self.context)
+
+    def test_background_worker_fetches_then_reuses_exact_historical_transcript(self):
+        from django.utils import timezone
+        from . import recordings_api, recordings_jobs, recordings_transcripts
+        from .recordings_calendar_media import calendar_record
+        from .recordings_evidence import saved_evidence
+
+        self.event.update(start={'dateTime': '2024-04-08T09:00:00Z'}, end={'dateTime': '2024-04-08T10:00:00Z'})
+        self.context = links.event_context(self.owner, {**self.event, 'id': 'regular'})
+        self.base.update(status='completed')
+        self.assertEqual(self.post_as_staff('coach', purpose='evidence').status_code, 200)
+        with patch.object(recordings_api, '_coaches', return_value=[{'email': self.owner}]):
+            recordings_jobs.execute_job(recordings_jobs.claim_job(('review-evidence',)))
+            source = CoachingRecordingJob.objects.get(kind='evidence')
+            self.assertEqual(source.context, CoachingRecordingJob.objects.get(kind='attendance').context)
+            self.assertEqual(source.context, self.context)
+            source.result = {'base': 'users/test-organizer/onlineMeetings/meeting-id'}
+            source.save(update_fields=['result'])
+            CoachingRecordingJob.objects.filter(kind='review-evidence').update(next_run_at=timezone.now())
+            transcript = {'content': 'WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nSynthetic text', 'source': 'microsoft'}
+            with patch.object(recordings_transcripts, 'microsoft_transcript', return_value={'transcript': transcript}) as fetch:
+                recordings_jobs.execute_job(recordings_jobs.claim_job(('review-evidence',)))
+            self.assertEqual(fetch.call_args.args[0].event_key, calendar_record(self.context).event_key)
+            self.assertEqual(fetch.call_args.args[1].pk, source.pk)
+        self.assertIsNone(CoachingRecordingJob.objects.get(kind='review-evidence').next_run_at)
+        with patch('coach_api.recordings_evidence.source_evidence', return_value={'state': 'not-found', 'transcript': None}), \
+             patch('coach_api.recordings_evidence.local_transcript', return_value=None), \
+             patch('coach_api.recordings_bunny.saved_transcript', return_value=None):
+            self.assertEqual(saved_evidence(calendar_record(self.context), source)['transcript'], transcript)
+            other = {**self.context, 'start': '2024-04-08T10:00:00+00:00', 'end': '2024-04-08T11:00:00+00:00'}
+            self.assertIsNone(saved_evidence(calendar_record(other), source)['transcript'])
 
     def test_attributed_link_requires_authorized_role_selected_coach_and_matching_occurrence(self):
         for role, selected, status in [('curriculum', self.owner, 403), ('tenant-admin', self.owner, 403),

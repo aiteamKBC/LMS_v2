@@ -5,7 +5,7 @@ import { canRescheduleReconciledReview, isImportedPersonalSupportPlan, reviewAct
 import ImportedReviewBookingDialog from '../shared/ImportedReviewBookingDialog';
 import { LinkOutlookMeetingDialog } from './components/LinkOutlookMeetingDialog';
 import { ReviewBookingControls } from './components/ReviewBookingControls';
-import { calendarCardKey, isUnlinkedOutlookMeeting, mergeOutlookCalendar, useOutlookCalendar, type OutlookMeeting } from './outlookCalendar';
+import { calendarCardKey, isUnlinkedOutlookMeeting, mergeOutlookCalendar, useOutlookCalendar, type OutlookMeeting, type OutlookReviewLinkPurpose } from './outlookCalendar';
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import Swal from 'sweetalert2';
@@ -1642,14 +1642,15 @@ export default function CoachTimetablePage() {
     setSelectedEvent(event);
   }, [setCalendarDate]);
 
-  function closeReviewLink(linked = false) {
+  function closeReviewLink(purpose?: OutlookReviewLinkPurpose) {
     const trigger = linkTrigger.current;
     setSelectedEvent(null);
-    if (linked) {
-      setLinkNotice('Outlook meeting linked to the selected review.');
+    if (purpose) {
+      setLinkNotice(purpose === 'evidence' ? 'Teams evidence attached to the selected review. Available files will be retrieved automatically.'
+        : 'Outlook meeting linked to the selected review.');
       setCalendarRevision(value => value + 1);
     }
-    requestAnimationFrame(() => (trigger?.isConnected && !linked ? trigger : unlinkedToggle.current)?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => (trigger?.isConnected && !purpose ? trigger : unlinkedToggle.current)?.focus({ preventScroll: true }));
   }
 
   const handlePrev = () => {
@@ -2951,10 +2952,12 @@ export default function CoachTimetablePage() {
               <LinkOutlookMeetingDialog key={`${coach.email}-${selectedEvent.id}`} coachEmail={coach.email}
                 viewingAsCoach={coachWorkspaceReadOnly}
                 meeting={selectedEvent.outlook} dateLabel={formatEventDateLabel(selectedEvent)}
-                onClose={() => closeReviewLink()} onLinked={() => closeReviewLink(true)} />
+                onClose={() => closeReviewLink()} onLinked={closeReviewLink} />
             ) : selectedEvent?.source === 'outlook' && selectedEvent.outlook && (
               <CalendarEventDialog title={selectedEvent.title} badges={selectedEventBadges} onClose={() => setSelectedEvent(null)}>
-                <p className="mb-2 text-sm text-foreground-500">From Outlook calendar{selectedEvent.outlook.eventKey ? ' · Linked LMS booking' : selectedEvent.outlook.reference ? ' · Not linked to a review' : ''}</p>
+                <p className="mb-2 text-sm text-foreground-500">From Outlook calendar{selectedEvent.outlook.eventKey ? ' · Linked LMS booking'
+                  : selectedEvent.outlook.evidenceLinked ? ' · Teams evidence linked to a review'
+                  : selectedEvent.outlook.reference ? ' · Not linked to a review' : ''}</p>
                 <p>{formatEventDateLabel(selectedEvent)} · {selectedEvent.outlook.allDay ? 'All day' : selectedEvent.outlook.clock + ' UK time'}</p>
                 {selectedEvent.outlook.meetingLink && !selectedEvent.outlook.cancelled && <a
                   href={selectedEvent.outlook.meetingLink} target="_blank" rel="noreferrer"

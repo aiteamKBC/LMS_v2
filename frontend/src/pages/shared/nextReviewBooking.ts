@@ -95,8 +95,12 @@ export interface NextBookingEvent {
   bookingStatus?: string | null;
   syncState?: string | null;
   calendarEventKey?: string | null;
+  calendarEventId?: string | null;
   meetingLink?: string | null;
   bookingReserved?: boolean;
+  bookingOnly?: boolean;
+  organizerManaged?: boolean;
+  sourceStatus?: string | null;
 }
 
 export type NextBookingResult<T> =
@@ -110,6 +114,67 @@ export function confirmedNextMcmBooking<T extends NextBookingEvent>(result: Next
 }
 
 const dateOf = (event: NextBookingEvent) => event.targetDate || event.date || '';
+
+export function confirmedAptemMcmAppointment(event: NextBookingEvent) {
+  // For an active, source-only MCM the calendar adapter emits a time only
+  // from Aptem's verified current appointment. A plan date has no such slot.
+  if (event.reviewSource !== 'aptem' || event.source !== 'mcr' || event.calendarEventKey || event.calendarEventId
+      || !['scheduled', 'in-progress'].includes(event.status)
+      || !['scheduled', 'in-progress'].includes(event.sourceStatus || '')) return null;
+  return event.scheduledDate && event.scheduledTime ? { date: event.scheduledDate, time: event.scheduledTime } : null;
+}
+
+function confirmedLmsMcmAppointment(event: NextBookingEvent) {
+  return (event.calendarEventKey || event.calendarEventId) && event.syncState === 'synced'
+    && event.bookingReserved !== false && event.scheduledDate && event.scheduledTime
+    && ['scheduled', 'in-progress', 'awaiting-signature', 'completed'].includes(event.status)
+    ? { date: event.scheduledDate, time: event.scheduledTime } : null;
+}
+
+function mcmOrder(event: NextBookingEvent) {
+  const slot = confirmedLmsMcmAppointment(event) || confirmedAptemMcmAppointment(event);
+  return slot ? `${slot.date}T${slot.time}` : dateOf(event);
+}
+
+export type AptemMcmOption<T extends NextBookingEvent> = { event: T; action: 'book' | 'reschedule' };
+
+export function aptemMcmBookingPlan<T extends NextBookingEvent>(events: T[], currentId: string, savedKey: string | null): {
+  choices: AptemMcmOption<T>[];
+  result: NextBookingResult<T>;
+} {
+  const matches = (event: T, key: string) => [event.id, event.eventKey, event.formEventKey].includes(key);
+  const current = events.find(event => matches(event, currentId));
+  if (!current || !current.learnerId || current.source !== 'mcr' || current.reviewSource !== 'aptem') {
+    return { choices: [], result: { kind: 'unavailable', reason: 'This review could not be matched to the booking calendar.' } };
+  }
+  const sameSeries = events.filter(event => event !== current && event.reviewSource === 'aptem'
+    && event.source === 'mcr' && event.learnerId === current.learnerId && !event.bookingOnly);
+  const reference = mcmOrder(current);
+  const choices: AptemMcmOption<T>[] = [];
+  for (const event of sameSeries) {
+    if (event.organizerManaged || !reference || (mcmOrder(event) <= reference && !(savedKey && matches(event, savedKey)))) continue;
+    if (confirmedLmsMcmAppointment(event) && event.status === 'scheduled') {
+      choices.push({ event, action: 'reschedule' });
+    } else if (!event.bookingReserved && (event.status === 'not-scheduled' || event.status === 'scheduled')) {
+      choices.push({ event, action: 'book' });
+    }
+  }
+  choices.sort((left, right) => mcmOrder(left.event).localeCompare(mcmOrder(right.event)));
+
+  // Continue to show an existing immediate booking on forms saved before
+  // manual selection. Only an explicit coach choice can set the saved key.
+  const legacy = savedKey ? null : nextReviewBooking(events, currentId);
+  const selected = savedKey
+    ? sameSeries.find(event => matches(event, savedKey))
+    : legacy?.kind === 'booked' && sameSeries.includes(legacy.event) ? legacy.event : undefined;
+  if (selected && confirmedLmsMcmAppointment(selected)) {
+    return { choices, result: { kind: 'booked', event: selected } };
+  }
+  const reason = savedKey ? 'The selected meeting has no confirmed LMS booking.'
+    : choices.length ? 'Choose an upcoming Monthly Coaching Meeting.'
+      : 'There are no eligible upcoming Monthly Coaching Meetings for this learner.';
+  return { choices, result: { kind: 'unavailable', reason } };
+}
 
 /** Select only the immediate next occurrence of the same review for this learner. */
 export function nextReviewBooking<T extends NextBookingEvent>(events: T[], currentInstanceId: string): NextBookingResult<T> {

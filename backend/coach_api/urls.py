@@ -16,6 +16,8 @@ from .attendance_loading import coach_attendance_options, coach_attendance_group
 from . import personal_learning
 from . import monthly_logs
 from . import outlook_review_links
+from .review_meeting_evidence import review_evidence
+from .next_mcm_selection import next_mcm_selection
 from . import extra_activities
 from . import unmatched_attendance
 from . import presentations
@@ -204,6 +206,7 @@ urlpatterns = [
     path('coach/timetable', coach_timetable, name='coach-timetable'),
     path('coach/timetable/outlook', outlook_review_links.calendar_feed),
     path('coach/timetable/outlook/link', outlook_review_links.link),
+    path('coach/review-meeting-evidence', review_evidence, name='coach-review-meeting-evidence'),
     path('coach/timetable/booking/manage', outlook_review_links.manage_booking),
     path('coach/timetable/events/book', coach_timetable_book_event, name='coach-timetable-event-book'),
     path('coach/timetable/events/schedule', coach_timetable_schedule_event, name='coach-timetable-event-schedule'),
@@ -237,6 +240,7 @@ urlpatterns = [
     path('coach/reviews/<str:instance_id>/initialize', coach_review_instance_initialize, name='coach-review-instance-initialize'),
     path('coach/reviews/<str:instance_id>/adopt-booking', coach_review_instance_adopt_booking, name='coach-review-instance-adopt-booking'),
     path('coach/reviews/<str:instance_id>/book', coach_review_instance_book, name='coach-review-instance-book'),
+    path('coach/reviews/<str:review_id>/next-mcm', next_mcm_selection, name='coach-review-next-mcm'),
     path('coach/reviews/<str:instance_id>/local-status', coach_review_instance_local_status, name='coach-review-instance-local-status'),
     path('coach/reviews/<str:instance_id>/previous', coach_review_instance_previous, name='coach-review-instance-previous'),
     path('coach/reviews/<str:instance_id>/previous/transcript-pdf', previous_review_transcript_pdf,

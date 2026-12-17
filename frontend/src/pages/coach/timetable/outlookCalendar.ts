@@ -15,14 +15,19 @@ export interface OutlookMeeting {
   cancelled: boolean;
   category: string;
   eventKey: string | null;
+  evidenceLinked?: boolean;
+  bookingLinkAllowed?: boolean;
   organizerManaged: boolean;
   meetingLink: string;
   reference: string | null;
 }
 
+export type OutlookReviewLinkPurpose = 'booking' | 'evidence';
+
 /** A reference is issued by the server only for an eligible, unmatched occurrence. */
 export function isUnlinkedOutlookMeeting(event: TimetableEvent | null): event is TimetableEvent & { outlook: OutlookMeeting } {
-  return event?.source === 'outlook' && Boolean(event.outlook?.reference) && !event.outlook.eventKey && !event.outlook.cancelled;
+  return event?.source === 'outlook' && Boolean(event.outlook?.reference) && !event.outlook.eventKey
+    && !event.outlook.cancelled && !event.outlook.evidenceLinked;
 }
 
 export function useOutlookCalendar(owner: string, start: string, end: string, revision: number) {

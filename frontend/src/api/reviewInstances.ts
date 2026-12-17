@@ -352,6 +352,19 @@ async function readJsonResponse<T>(response: Response): Promise<T> {
 const instanceUrl = (instanceId: string) => `/coach_api/coach/reviews/${encodeURIComponent(instanceId)}`;
 const migratedUrl = (instanceId: string) => `/coach_api/migrated-reviews/${encodeURIComponent(instanceId)}`;
 
+export async function fetchNextMcmSelection(instanceId: string, signal?: AbortSignal) {
+  return readJsonResponse<{ reviewKey: string | null }>(await coachFetch(`${instanceUrl(instanceId)}/next-mcm`, {
+    signal, cache: 'no-store',
+  }));
+}
+
+export async function saveNextMcmSelection(instanceId: string, reviewKey: string, expectedReviewKey: string | null) {
+  return readJsonResponse<{ reviewKey: string }>(await coachFetch(`${instanceUrl(instanceId)}/next-mcm`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reviewKey, expectedReviewKey }),
+  }));
+}
+
 export async function saveProgressReviewSummary(instanceId: string, summary: string, answerVersion?: string, reviewRevision?: number) {
   return readJsonResponse<ReviewInstanceFormDefinition>(await coachFetch(`${migratedUrl(instanceId)}/summary/finalise`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
