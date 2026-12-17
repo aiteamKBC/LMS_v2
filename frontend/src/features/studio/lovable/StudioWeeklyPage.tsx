@@ -148,7 +148,8 @@ export default function StudioWeeklyPage() {
   const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
   const outcomes = selected.learningOutcomes?.filter(Boolean) ?? [];
   const actionable = selected.activities.filter(a => !isStudioNavigationOnly(a));
-  const counts = studioActionableCounts((presented ?? selected).activities);
+  const counts = studioActionableCounts((presented ?? selected).activities.filter(a => requiredIds.has(a.id)));
+  const requiredProgress = counts.total ? Math.round(counts.completed / counts.total * 10000) / 100 : 0;
   const moduleWeeks = plan.weeks.filter(item => item.moduleId === week.moduleId);
   const nextWeek = moduleWeeks[moduleWeeks.findIndex(item => item.id === week.id) + 1];
   const exitPreview = () => { const next = new URLSearchParams(query); next.delete('previewCompletedWeek'); navigate({ pathname: location.pathname, search: next.toString() }, { replace: true }); };
@@ -168,8 +169,8 @@ export default function StudioWeeklyPage() {
             <dl className="mt-8 grid max-w-2xl grid-cols-3 divide-x divide-border border-y py-4">
               <div className="pr-4"><dt className="flex items-center gap-1.5 text-xs text-muted-foreground"><CalendarDays size={14} />Dates</dt><dd className="mt-1 text-sm font-semibold">{formatStudioWeekRange(week.startDate, week.endDate)}</dd></div>
               <div className="px-4"><dt className="flex items-center gap-1.5 text-xs text-muted-foreground"><Clock size={14} />Learning hours</dt><dd className="mt-1 text-sm font-semibold">{selected.summary.otjhHours == null ? 'Unavailable' : selected.summary.otjhHours.toLocaleString('en-GB', { maximumFractionDigits: 2 })} / {selected.summary.plannedOtjhHours} h</dd></div>
-              <div className="pl-4"><dt className="text-xs text-muted-foreground">Weekly progress</dt><dd className="mt-1 flex items-center gap-2"><span className="font-display text-xl leading-none">{developmentPreview ? 100 : week.progress}%</span><ProgressBar value={developmentPreview ? 100 : week.progress} className="h-1" /></dd></div>
-            </dl><p className="mt-2 text-xs text-muted-foreground">{counts.completed} of {counts.total} learning activities · {groups.length} Learning Points</p>
+              <div className="pl-4"><dt className="text-xs text-muted-foreground">Weekly progress</dt><dd className="mt-1 flex items-center gap-2"><span className="font-display text-xl leading-none">{requiredProgress}%</span><ProgressBar value={requiredProgress} className="h-1" /></dd></div>
+            </dl><p className="mt-2 text-xs text-muted-foreground">{counts.completed} of {counts.total} required learning activities · {groups.length} Learning Points</p>
             {!!outcomes.length && <div className="mt-7"><h2 className="font-display text-lg italic text-primary">This week you will</h2><ol className="mt-3 grid gap-x-8 gap-y-2 sm:grid-cols-2">{outcomes.map((o, i) => <li key={`${i}:${o}`} className="flex gap-3 text-sm leading-relaxed"><span className="font-display text-base text-primary/70">{String(i + 1).padStart(2, '0')}</span><span>{o}</span></li>)}</ol></div>}
           </div>
           {poster && <div className="studio-week-cover-column min-w-0"><div className="studio-week-cover-timer relative z-10 mx-auto mb-4 max-w-sm lg:max-w-none">{pageTimer}</div><ReferencePoster key={`${identity.id}:${poster.componentId}:${poster.version}`} poster={poster} weekNumber={displayWeekNumber} weekLabel={posterLabel} /></div>}
