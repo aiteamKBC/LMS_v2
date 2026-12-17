@@ -1,6 +1,7 @@
 """Opt-in adapter retaining the existing tool and citation contracts."""
 import time
 import re
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from . import config
 from .extraction import NativeFiles
@@ -10,6 +11,19 @@ from .search import authorized_cte, retrieve, scope_params
 from .text import INPUT_RECIPE, digest
 from .. import sources
 from ..navigation import destination
+
+logger = logging.getLogger(__name__)
+
+
+def requests_book_chapter(question):
+    return bool(re.search(r'\bbook\s+chapter\b|\b(?:full|textbook)\s+chapter\b|\bchapter\s+(?:text|content|reading)\b', question, re.I))
+
+
+def chapter_components(activities):
+    # Authored role and reading type distinguish a book from a podcast whose
+    # title happens to say "Narrated Section of the Book".
+    return {cid for cid, activity in activities.items() if activity['type'] == 'reading'
+        and 'chapter_reading' in (activity.get('weeklyRole'), activity.get('sourceContentType'))}
 
 
 def make_retriever(tools, legacy):
@@ -82,7 +96,8 @@ class HybridRetriever:
         started = time.monotonic()
         try:
             return self._search(owner['id'], query, point_id, component_id, started)
-        except Exception:
+        except Exception as error:
+            logger.warning('Studio Hybrid retrieval failed type=%s', type(error).__name__)
             # No fallback to parsing documents on a hybrid request. The explicit
             # legacy mode is the operator-controlled rollout/rollback fallback.
             return self.empty('unavailable', 'persistent_index_unavailable')
@@ -108,7 +123,9 @@ class HybridRetriever:
             activities = narrowed
         params = scope_params(owner, config.namespace(), context, list(activities), not point_id and not component_id and not case_scoped)
         profile_id = config.option('STUDIO_KNOWLEDGE_QUERY_PROFILE')
-        authorized = self.store.rows(authorized_cte() + ''' SELECT a.id,component_id,resolver_kind,canonical_key,
+        book_request = requests_book_chapter(question)
+        book_components = chapter_components(activities) if book_request else set()
+        authorized = self.store.rows(authorized_cte() + ''' SELECT a.id,component_id,resolver_kind,canonical_key,field_locator,
             storage_stamp,extraction_coverage,to_jsonb(p) AS query_profile FROM authorized a
             LEFT JOIN studio_knowledge.embedding_profiles p ON p.id=%s::uuid AND p.state='active' ''', params + [profile_id or None])
         if not authorized:
@@ -120,6 +137,10 @@ class HybridRetriever:
         if set(activities) - {source['component_id'] for source in authorized}:
             gaps.append('some_assigned_sources_not_indexed_or_approved')
         for source in authorized:
+            if book_request and source['resolver_kind'] != 'curriculum_upload' and source.get('field_locator') not in ('readingContent', 'lessonContent', 'transcript'):
+                # Descriptions/overview metadata are not the requested chapter
+                # or case text, even when their titles match every query term.
+                continue
             if any(value for key,value in (decoded(source['extraction_coverage']) or {}).items() if key not in ('text','blank')):
                 gaps.append('resource_extraction_incomplete')
             if source['resolver_kind'] == 'curriculum_upload':
@@ -170,6 +191,20 @@ class HybridRetriever:
                 overview=overview,transcript=transcript,deduplicate_sources=True,
                 result_limit=8 if deferred else None)
             gaps += limits
+            if book_request:
+                chapter_rows = [r for r in rows if r['component_id'] in book_components]
+                chapter_sources = [s['id'] for s in authorized
+                    if s['id'] in approved and s['component_id'] in book_components]
+                if not chapter_rows and chapter_sources:
+                    # A title-heavy or semantic lane may have crowded the book
+                    # out of the bounded hit list. Reuse the query vector and
+                    # recheck the same authorization SQL; no extra provider call.
+                    chapter_rows, chapter_limits = retrieve(self.store, params, chapter_sources,
+                        question, embedding_profile, vector, deduplicate_sources=True, result_limit=4)
+                    gaps += chapter_limits
+                if chapter_rows:
+                    preferred = chapter_rows[0]
+                    rows = [preferred] + [r for r in rows if r is not preferred]
             used={row['source_id'] for row in rows}
             checked=identity_stamps(self.files,[s['canonical_key'] for s in authorized
                 if s['id'] in used and s['resolver_kind']=='curriculum_upload'])
@@ -224,6 +259,11 @@ class HybridRetriever:
                 break
         if not result:
             gaps.append('no_matching_authorized_text')
+        if book_request and not any(s['componentId'] in book_components for s in result):
+            gaps.append('requested_book_chapter_no_verified_excerpt')
+        logger.info('Studio Hybrid retrieval persisted_vector=%s profile=%s dimensions=%s sources=%s query_embedding_ms=%.2f limitations=%s',
+            vector is not None, str(profile_id or ''), embedding_profile.get('dimensions') if embedding_profile else None,
+            len(result), embedding_ms, sorted(set(gaps)))
         return {'sources':result,'retrieval':{'attempted':True,'status':'partial' if gaps else 'searched'},
             'limitations':sorted(set(gaps)), 'retrievalMs':round((time.monotonic()-started)*1000,2),
             'queryEmbeddingMs':round(embedding_ms,2)}
