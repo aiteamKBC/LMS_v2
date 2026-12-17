@@ -184,6 +184,13 @@ def sections(row, allow_file=True):
     path = next((p for url in urls if (p := upload_path(url))), None)
     gaps = []
     if path and allow_file:
+        # The reviewed AI-08 withheld objects are also excluded in explicit
+        # legacy fallback mode; a rollout switch must not bypass this block.
+        from .knowledge.catalog import withheld
+        from .knowledge.text import digest
+        from curriculum_api.catalogue.infrastructure.upload_paths import COMPONENT_UPLOAD_ROOT
+        if digest(f'{COMPONENT_UPLOAD_ROOT}/{path}').hex() in withheld():
+            return result, ['withheld_document']
         try:
             extracted, gaps = document_sections(read_upload(path), path.rsplit('.', 1)[-1].lower())
             result.extend(extracted)

@@ -168,6 +168,12 @@ def curriculum_component_collection(
             types = normalised_component_types(
                 part for value in query_list(request, 'types') for part in str(value).split(',')
             )
+            # ``component_ids=A,B``: only those components of the modules, each
+            # with its full detail (e.g. one row the programme page trimmed),
+            # instead of every component of the module. Opt-in; needs
+            # ``module_catalogue_ids``, the scope every other read here has.
+            raw_component_ids = request.GET.get('component_ids') or request.GET.get('componentIds') or ''
+            component_ids = tuple(sorted({clean_str(value) for value in raw_component_ids.split(',') if clean_str(value)}))
             project = (
                 component_rows_for_programme_page if programme_view
                 else component_rows_without_content if omit_content else (lambda rows: rows)
@@ -176,7 +182,7 @@ def curriculum_component_collection(
                 if query_value(request, 'page') or query_value(request, 'pageSize'):
                     return curriculum_results_response(component_builder_rows(
                         module_catalogue_ids, omit_content=omit_content, programme_view=programme_view,
-                        types=types,
+                        types=types, **({'component_ids': component_ids} if component_ids else {}),
                     ), request=request)
                 # The programme page reads every component of the programme
                 # here on each open -- ~17k rows with their settings for the
@@ -193,12 +199,14 @@ def curriculum_component_collection(
                 variant = 'programme' if programme_view else 'nocontent' if omit_content else 'full'
                 if types:
                     variant += ':types=' + ','.join(types)
+                if component_ids:
+                    variant += ':ids=' + hashlib.sha256('\x1f'.join(component_ids).encode()).hexdigest()[:16]
                 entry = cached_curriculum_value(
                     f'components-response:{variant}:{len(ids)}:{digest}',
                     lambda: encode_json_bytes(
                         curriculum_results_response(component_builder_rows(
                             module_catalogue_ids, omit_content=omit_content, programme_view=programme_view,
-                            types=types,
+                            types=types, **({'component_ids': component_ids} if component_ids else {}),
                         )).content,
                     ),
                     ttl=60,

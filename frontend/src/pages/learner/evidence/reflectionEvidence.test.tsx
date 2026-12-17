@@ -28,7 +28,7 @@ const storedFile = (): EvidenceRecord => ({
   canDelete: true, markingStatus: '',
 });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-const evidenceReads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url) === `/learner_api/evidence/${mocks.identity.kind}/${mocks.identity.id}/`);
+const evidenceReads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url) === `/learner_api/evidence/${mocks.identity.kind}/${mocks.identity.id}/?include_activity=1`);
 const historyReads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('/historical/'));
 
 function show(children: ReactNode = <EvidencePage />) {
@@ -58,7 +58,7 @@ beforeEach(() => {
       return json({ id: record.id, filename: file.name, status: 'approved', scanResult: 'clean', sectionRef: record.sectionRef }, 201);
     }
     if (url.includes('/historical/')) return json({ items: [] });
-    if (url === `/learner_api/evidence/${mocks.identity.kind}/${mocks.identity.id}/`) return json({ results: records });
+    if (url === `/learner_api/evidence/${mocks.identity.kind}/${mocks.identity.id}/?include_activity=1`) return json({ results: records });
     throw new Error(`Unexpected test request: ${url}`);
   }));
 });

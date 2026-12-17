@@ -33,7 +33,7 @@ const fixture = (): CoachingCalendar => ({
       media: { state: 'pending', readyCount: 0, recordings: [] } },
   ], lmsOnly: [], cancelledBookings: [], coverage: { checkedCoachEmails: ['one@example.invalid', 'two@example.invalid'], totalCoaches: 2, nextOffset: null },
 });
-const mount = (workspace: 'coach' | 'curriculum' = 'curriculum') => render(<MemoryRouter initialEntries={['/?coach=one%40example.invalid']}><CoachingRecordingsPage workspace={workspace} /></MemoryRouter>);
+const mount = (workspace: 'coach' | 'curriculum' = 'curriculum') => render(<MemoryRouter initialEntries={['/?coach=one%40example.invalid&status=ready']}><CoachingRecordingsPage workspace={workspace} /></MemoryRouter>);
 const details = (): CoachingSessionDetails => ({ eventKey: 'mcr:1', media: fixture().meetings[0].media, partial: false,
   attendance: { state: 'available', reportCount: 1, rows: [{ name: 'Verified Participant', status: 'attended', role: 'learner', totalAttendanceSeconds: 600 }] } });
 
@@ -306,7 +306,14 @@ describe('Coaching recordings calendar', () => {
     expect(vi.mocked(loadCoachingCalendar).mock.lastCall?.[0].coachEmail).toBe('two@example.invalid');
   });
 
-  it('shows Ready to action by default without the recording library buttons', async () => {
+  it('shows All meetings by default so upcoming meetings stay on the calendar', async () => {
+    render(<MemoryRouter initialEntries={['/?coach=one%40example.invalid']}><CoachingRecordingsPage /></MemoryRouter>);
+    expect(await screen.findByRole('heading', { name: 'Monthly Coaching Meeting' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Meeting status' })).toHaveTextContent('All meetings');
+    expect(screen.queryByRole('region', { name: 'Ready to action summary' })).not.toBeInTheDocument();
+  });
+
+  it('shows Ready to action on request without the recording library buttons', async () => {
     mount();
     expect(await screen.findByRole('heading', { name: 'Monthly Coaching Meeting' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Progress Review' })).not.toBeInTheDocument();

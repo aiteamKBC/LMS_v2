@@ -770,6 +770,40 @@ class MyLearningIdentityProjectionTests(SimpleTestCase):
         self.assertIsNone(learning.session_instant('invalid'))
 
 
+class MyLearningCardLiveCreditTests(SimpleTestCase):
+    """Cards credit live sessions by the learner's saved delivery mode, like the module page."""
+    live = [component('L1', type='live_session')]
+
+    def read(self, mode, components):
+        from . import live_session_progress, recorded_attendance
+        source = SimpleNamespace(pk=7, id=7)
+        with patch.object(recorded_attendance, 'saved_delivery_mode', return_value=mode) as saved, \
+             patch.object(live_session_progress, 'read_catalogue_live_credits', return_value=['catalogue']) as catalogue, \
+             patch.object(live_session_progress, 'read_live_credits', return_value=['recorded']) as full:
+            result = learning.catalogue_live_credits(source, components)
+        return source, result, saved, catalogue, full
+
+    def test_live_delivery_keeps_the_set_based_catalogue_read(self):
+        source, result, saved, catalogue, full = self.read('live', self.live)
+        self.assertEqual(result, ['catalogue'])
+        saved.assert_called_once_with(7)
+        catalogue.assert_called_once_with(source, self.live)
+        full.assert_not_called()
+
+    def test_recorded_delivery_uses_the_module_page_rules(self):
+        source, result, saved, catalogue, full = self.read('lazy', self.live)
+        self.assertEqual(result, ['recorded'])
+        full.assert_called_once_with(source, components=self.live)
+        catalogue.assert_not_called()
+
+    def test_no_live_cards_skips_the_delivery_mode_read(self):
+        source, result, saved, catalogue, full = self.read('lazy', [])
+        self.assertEqual(result, ['catalogue'])
+        saved.assert_not_called()
+        full.assert_not_called()
+        catalogue.assert_called_once_with(source, [])
+
+
 class MyLearningModuleTests(SimpleTestCase):
     def setUp(self):
         self.source=SimpleNamespace(pk=7,id=7,email='synthetic@example.test',programme='Programme',cohort='',group='',_case_file_profile=SimpleNamespace(pk=9))

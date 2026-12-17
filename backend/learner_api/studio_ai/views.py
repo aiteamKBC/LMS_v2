@@ -1,5 +1,6 @@
 """Private CSRF-protected streaming endpoint; no persistence or write tools."""
 import json
+import logging
 import threading
 import time
 from collections import OrderedDict
@@ -19,6 +20,14 @@ from .tools import AuthorizedTools
 from .provider import configured_client, ProviderUnavailable
 from .agent import stream_answer, stream_answer_async
 from . import intelligence
+
+logger = logging.getLogger(__name__)
+
+
+def log_stream_failure(error):
+    code = error.code if isinstance(error, ProviderUnavailable) else 'provider_or_transport'
+    logger.warning('Studio AI stream failed: type=%s code=%s', type(error).__name__, code)
+
 
 _lock = threading.Lock()
 _rates = OrderedDict()
@@ -112,8 +121,21 @@ def chat(request, kind, pk):
                 safe_messages.append(message)
         messages = safe_messages
         client, model = configured_client(async_mode=async_mode)
-        context = resolve(account, kind, pk, selection)
+        from .knowledge.config import option
+        from .routing import teaching_query
+        context = None
+        if option('STUDIO_KNOWLEDGE_MODE', 'legacy') == 'hybrid' and teaching_query(messages):
+            from .teaching_context import resolve_teaching
+            context = resolve_teaching(account, kind, pk, selection)
+        if context is None:
+            context = resolve(account, kind, pk, selection)
         tools = AuthorizedTools(account, kind, pk, context)
+        from .knowledge.config import enabled
+        logger.info('Studio AI runtime mode=%s retriever=%s curriculum_enabled=%s query_embeddings_enabled=%s model=%s',
+            option('STUDIO_KNOWLEDGE_MODE', 'legacy'), type(tools.retriever).__name__,
+            enabled('STUDIO_AI_CONTENT_PROVIDER_ENABLED'), enabled('STUDIO_KNOWLEDGE_ALLOW_PAID'), model)
+        if not async_mode:
+            tools.query_client = client
     except ServiceError as error:
         if client: async_to_sync(client.close)() if async_mode else client.close()
         return private(JsonResponse({'error': str(error)}, status=error.status))
@@ -127,10 +149,14 @@ def chat(request, kind, pk):
             yield json.dumps({'type': 'status', 'text': 'Checking your selected week…'}) + '\n'
             with closing(stream_answer(client, model, tools, messages)) as answers:
                 for event in answers:
+                    if event.get('type') == 'done':
+                        logger.info('Studio AI stream completed retriever=%s sources=%s metrics=%s',
+                            type(tools.retriever).__name__, len(event.get('sources', [])), event.get('metrics', {}))
                     yield json.dumps(event) + '\n'
         except GeneratorExit:
             raise
-        except Exception:
+        except Exception as error:
+            log_stream_failure(error)
             # Provider exceptions may include request data; never log or return them.
             yield json.dumps({'type': 'error', 'message': 'Studio AI could not finish this answer. Please retry.'}) + '\n'
         finally:
@@ -140,8 +166,12 @@ def chat(request, kind, pk):
             yield json.dumps({'type': 'status', 'text': 'Checking your selected week…'}) + '\n'
             async with aclosing(stream_answer_async(client, model, tools, messages)) as answers:
                 async for event in answers:
+                    if event.get('type') == 'done':
+                        logger.info('Studio AI stream completed retriever=%s sources=%s metrics=%s',
+                            type(tools.retriever).__name__, len(event.get('sources', [])), event.get('metrics', {}))
                     yield json.dumps(event) + '\n'
-        except Exception:
+        except Exception as error:
+            log_stream_failure(error)
             yield json.dumps({'type': 'error', 'message': 'Studio AI could not finish this answer. Please retry.'}) + '\n'
         finally:
             await client.close()

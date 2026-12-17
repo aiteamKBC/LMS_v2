@@ -39,7 +39,7 @@ describe('legacy activities use the native time controls', () => {
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
     respond(material({ media: [{ kind: 'video', title: 'Synthetic recording',
       url: '/learner_api/student-activity/commercial/9/50/60/source-file/' }] }));
-    const key = 'legacy-study:v1:commercial:9:50:material:60';
+    const key = 'legacy-study:v2:commercial:9:50:material:60';
     const initial = draft === 'restored' ? 12 : 0;
     if (draft === 'restored') localStorage.setItem(key, JSON.stringify({ key, attemptId: 'draft', timing,
       elapsedSeconds: initial, answers: {}, confirmed: false }));
@@ -73,7 +73,8 @@ describe('legacy activities use the native time controls', () => {
   });
 
   it('explains manual timing for a video player that cannot report playback', async () => {
-    respond(material({ media: [{ kind: 'video', title: 'Synthetic Vimeo recording', url: 'https://vimeo.com/123456789' }] }));
+    respond(material({ media: [{ kind: 'video', title: 'External recording', can_embed: false,
+      url: 'https://example.org/recording.mp4' }] }));
     render(activity());
     await finishReady();
     expect(screen.getByText('This video cannot report playback time. Enter your study time manually.')).toBeVisible();

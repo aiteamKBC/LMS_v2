@@ -112,7 +112,7 @@ class LegacyAttemptEndpointTests(unittest.TestCase):
         load(ROOT / 'student_activity.py', {'start_subject_attempt', 'submit_subject_attempt'}, self.scope, decorated=True)
 
     def request(self, name='submit_subject_attempt', role='learner', learner=9, kind='commercial', payload=None, **kwargs):
-        request = SimpleNamespace(method='POST', path='/attempts/',
+        request = SimpleNamespace(method='POST', path='/attempts/', META={},
             account=SimpleNamespace(role=role, subject_id=learner) if role else None,
             GET={'catalogue_kind': 'quiz'}, body=json.dumps(payload if payload is not None else {'answers': {'1': ['1']},
                 'aptem_id': 999, 'completed': True, 'score_percent': 100}).encode())
@@ -171,8 +171,18 @@ class LegacyAttemptEndpointTests(unittest.TestCase):
                 {'option_order': 1, 'option_text': 'Yes'}, {'option_order': 2, 'option_text': 'No'}]}],
             'solutions': [{'question_id': 1, 'correct_answer': ['Yes']}]}
         self.scope['_connection'] = lambda: SimpleNamespace(cursor=lambda: nullcontext(Mock()))
-        with patch('learner_api.subject_quiz.imported_quiz', return_value=original):
-            response = self.request('start_subject_attempt', payload={'track_time': True})
+        with patch('learner_api.subject_quiz.imported_quiz', return_value=original), \
+                patch('learner_api.time_tracking.enforce_component_access_window'), \
+                patch('learner_api.owned_timing.start', return_value={'timingProtocol': 1}) as ownership, \
+                patch('learner_api.timing_drafts.checkpoint', return_value={}) as checkpoint:
+            stale = self.request('start_subject_attempt', payload={'track_time': True})
+            self.assertEqual(stale.status_code, 409)
+            self.store.start.assert_not_called()
+            checkpoint.assert_not_called()
+            ownership.assert_not_called()
+            response = self.request('start_subject_attempt', payload={'track_time': True, 'timingProtocol': 1})
+            checkpoint.assert_called_once()
+            ownership.assert_called_once()
         self.assertEqual(response.status_code, 201)
         snapshot = self.store.start.call_args.args[-1]
         self.assertEqual(snapshot['catalogue_kind'], 'quiz')

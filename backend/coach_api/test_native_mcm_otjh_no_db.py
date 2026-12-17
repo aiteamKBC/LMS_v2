@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 import curriculum_api.review_management.infrastructure as infrastructure
 
 
-SOURCE = Path(__file__).with_name('native_mcm_otjh.py')
+SOURCE = Path(__file__).parent / 'monthly_activity' / 'infrastructure' / 'native_mcm_otjh.py'
 
 
 def load_functions(scope, names):

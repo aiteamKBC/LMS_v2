@@ -111,9 +111,9 @@ class ReminderTests(unittest.TestCase):
             'coach_api.dashboard_refresh': SimpleNamespace(schedule_coach_dashboard_refresh=Mock()),
         }))
         root = Path(__file__).parent
-        load_functions(root / 'auth.py', self.ns, {'_invalidate_dashboard_after_mutation', '_forbidden', '_json_payload', '_request_values', '_legacy_owner_mismatch', '_legacy_owner_values',
+        load_functions(root / 'shared/api/auth.py', self.ns, {'_invalidate_dashboard_after_mutation', '_forbidden', '_json_payload', '_request_values', '_legacy_owner_mismatch', '_legacy_owner_values',
             '_requested_view_as_email', '_install_coach_identity', 'coach_access_required', 'authenticated_coach_email'})
-        load_functions(root / 'meeting_reminders.py', self.ns)
+        load_functions(root / 'meetings/api/meeting_reminders.py', self.ns)
         self.request = SimpleNamespace(method='POST', login_account=SimpleNamespace(subject_type='staff', subject_id=1),
             content_type='application/json', body=b'{}', GET=QueryParams(), path='/reminder')
 

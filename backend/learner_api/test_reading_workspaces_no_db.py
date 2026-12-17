@@ -4,13 +4,15 @@ Run with DJANGO_USE_SQLITE=true. Every path below returns before a cursor is
 opened, and any database or network access fails the test.
 """
 import json
+import hashlib
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from django.conf import settings
 from django.test import RequestFactory, SimpleTestCase
 
 from learner_api import reading_workspaces as workspaces
+from learner_api import reading_document_identity as identity
 
 COMPONENT = 'READING-1'
 CONTENT = '<p>Synthetic canonical reading.</p>'
@@ -39,9 +41,12 @@ class ReadingWorkspaceGateTests(SimpleTestCase):
         self.reading = self.enterContext(patch.object(
             workspaces, '_authorised_reading', return_value={'componentId': COMPONENT, 'contentHtml': CONTENT}))
 
-    def call(self, method='get', learner_id=42, body=None, xhr=True):
+    def call(self, method='get', learner_id=42, body=None, xhr=True, document=None):
         factory = RequestFactory()
         path = f'/learner_api/reading-workspaces/apprenticeship/{learner_id}/{COMPONENT}/'
+        if document:
+            from urllib.parse import urlencode
+            path += '?' + urlencode({'document': document})
         headers = {'HTTP_X_REQUESTED_WITH': 'XMLHttpRequest'} if xhr else {}
         if method == 'put':
             request = factory.put(path, data=json.dumps(body or {}), content_type='application/json', **headers)
@@ -53,6 +58,31 @@ class ReadingWorkspaceGateTests(SimpleTestCase):
         self.account = None
         self.assertEqual(self.call().status_code, 401)
         self.reading.assert_not_called()
+
+    def test_multiple_documents_keep_independent_rows_and_reject_cross_document_saves(self):
+        first = '/curriculum_api/curriculum/uploads/module/component/case.pdf'
+        second = first.replace('case.pdf', 'walkthrough.pdf')
+        self.reading.return_value = {'contentHtml': f'<iframe src="{first}"></iframe><iframe src="{second}"></iframe>'}
+        data = b'%PDF-same bytes but different documents'
+        cursor, connection = MagicMock(), MagicMock()
+        cursor.fetchone.return_value = ([{'id': 'n1', 'text': 'Retained', 'colour': 'pink'}], 2, None)
+        connection.cursor.return_value.__enter__.return_value = cursor
+        with patch.object(workspaces, 'connections', {'enrolment': connection}), \
+                patch.object(identity.upload_storage, 'open_stream', side_effect=lambda _path: (iter([data]), len(data), 'application/pdf')):
+            versions = []
+            for document in (first, second):
+                response = self.call(document=document)
+                self.assertEqual(response.status_code, 200)
+                payload = json.loads(response.content)
+                versions.append(payload['documentVersion'])
+                self.assertEqual(payload['notes'][0]['text'], 'Retained')
+                self.assertEqual(cursor.execute.call_args.args[1], [501, COMPONENT, versions[-1]])
+            self.assertNotEqual(*versions)
+            with patch.object(workspaces, '_save') as save:
+                response = self.call('put', document=second, body={'documentVersion': versions[0], 'revision': 2, 'notes': []})
+                self.assertEqual(response.status_code, 409)
+                save.assert_not_called()
+            self.assertEqual(self.call(document=first.replace('case', 'unassigned')).status_code, 409)
 
     def test_another_learner_cannot_confirm_or_read_a_notebook(self):
         self.assertEqual(self.call(learner_id=43).status_code, 404)
@@ -108,6 +138,43 @@ class ReadingWorkspaceGateTests(SimpleTestCase):
         request = RequestFactory().delete(f'/learner_api/reading-workspaces/apprenticeship/42/{COMPONENT}/')
         response = workspaces.reading_workspace(request, kind='apprenticeship', pk=42, component_id=COMPONENT)
         self.assertEqual(response.status_code, 405)
+
+    def test_embedded_pdf_get_preserves_saved_notes_and_put_rechecks_bytes(self):
+        data = b'%PDF-synthetic handbook'
+        version = hashlib.sha256(data).hexdigest()
+        self.reading.return_value = {'componentId': COMPONENT, 'contentHtml':
+            '<iframe src="https://lms.kentbusinesscollege.org/curriculum_api/curriculum/uploads/MOD/COMP/book.pdf#view=Fit"></iframe>'}
+        anchor = dict(surface='pdf:0:2', start=4, end=11, prefix='The ', suffix=' continues')
+        notes = [dict(id='n1', text='Keep', passage='passage', colour='green', anchor=anchor,
+                      createdAt='2026-01-01T00:00:00Z', updatedAt='2026-01-01T00:00:00Z')]
+        cursor = MagicMock()
+        cursor.fetchone.return_value = (notes, 3, None)
+        connection = MagicMock()
+        connection.cursor.return_value.__enter__.return_value = cursor
+        with patch.object(workspaces, 'connections', {'enrolment': connection}), \
+                patch.object(identity.upload_storage, 'open_stream', side_effect=lambda _path: (iter([data]), len(data), 'application/pdf')) as opened:
+            for kind in ('commercial', 'apprenticeship'):
+                request = RequestFactory().get('/notebook/')
+                response = workspaces.reading_workspace(request, kind=kind, pk=42, component_id=COMPONENT)
+                self.assertEqual(response.status_code, 200)
+                payload = json.loads(response.content)
+                self.assertEqual(payload['documentVersion'], version)
+                self.assertEqual(payload['notes'], notes)
+                self.assertEqual(payload['revision'], 3)
+                self.assertEqual(cursor.execute.call_args.args[1], [501, COMPONENT, version])
+                self.assertTrue(cursor.execute.call_args.args[0].startswith('SELECT'))
+            with patch.object(workspaces, '_save', return_value=((notes, 4, None), None)) as save:
+                response = self.call('put', body={'documentVersion': version, 'revision': 3, 'notes': notes})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(json.loads(response.content)['notes'], notes)
+                self.assertEqual(save.call_args.args[1:], (501, COMPONENT, version, 3, notes))
+                save.reset_mock()
+                changed = b'%PDF-different book'
+                opened.side_effect = lambda _path: (iter([changed]), len(changed), '')
+                response = self.call('put', body={'documentVersion': version, 'revision': 3, 'notes': notes})
+                self.assertEqual(response.status_code, 409)
+                self.assertEqual(json.loads(response.content)['code'], 'document_version_changed')
+                save.assert_not_called()
 
 
 class ReadingWorkspaceContractTests(SimpleTestCase):

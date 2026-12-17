@@ -25,8 +25,8 @@ def main():
         'attendance_risk_from_rate': lambda rate: 'green',
         'should_include_in_attendance_metrics': lambda row: row['enrollmentStatus'] == 'active',
     }
-    serialize = pure_function(BACKEND / 'coach_api/views.py', 'serialize_attendance_learner', namespace)
-    options_for = pure_function(BACKEND / 'coach_api/attendance_loading.py', 'placement_options', {})
+    serialize = pure_function(BACKEND / 'coach_api/attendance/domain/metrics.py', 'serialize_attendance_learner', namespace)
+    options_for = pure_function(BACKEND / 'coach_api/attendance/api/attendance_loading.py', 'placement_options', {})
     metrics = {'present': 41, 'absent': 2, 'sessions': 43}
     placements, old_learners, recent = [], [], []
     for index in range(100):

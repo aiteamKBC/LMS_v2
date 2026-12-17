@@ -27,9 +27,11 @@ def load_profiles(owner_emails, *, plans=True):
         from django.db.models import Prefetch
         from learner_api.models import LearnerTrainingPlanModule, LearnerTrainingPlanWeek, LearnerTrainingPlanComponent
         components = LearnerTrainingPlanComponent.objects.only(
-            'id', 'plan_week_id', 'position', 'curriculum_component_id', 'curriculum_component__title')
+            'id', 'plan_week_id', 'position', 'curriculum_component_id', 'curriculum_component__title',
+            'curriculum_component__status')
         weeks = LearnerTrainingPlanWeek.objects.only(
-            'id', 'plan_module_id', 'position', 'curriculum_week_id', 'curriculum_week__title').prefetch_related(
+            'id', 'plan_module_id', 'position', 'curriculum_week_id', 'curriculum_week__title',
+            'curriculum_week__status').prefetch_related(
                 Prefetch('components', queryset=components))
         modules = LearnerTrainingPlanModule.objects.only(
             'id', 'learner_id', 'position', 'curriculum_module_id', 'curriculum_module__title').prefetch_related(
@@ -41,10 +43,17 @@ def load_profiles(owner_emails, *, plans=True):
         'learner_start_date', 'learner_end_date', 'apprenticeship_end_date',
         'practical_period_end_date', 'employer_id', 'line_manager', 'employer',
         'organization', 'contacts',
+        # Current week/target pace from the prefetched canonical plan and the
+        # profile start date (plan_pacing_source); the retired enrolment
+        # Training_plan JSON (~80 KB a learner) is not loaded.
     ))
     for row in rows:
         row._caseload_source = domain.resolve_caseload_source_row(
             row, commercial_rows=source_rows[0], enrolment_rows=source_rows[1])
+    if plans:
+        # Removed videos leave pacing as they leave learner detail: one read.
+        from learner_api.learning_plan import install_plan_removed_videos
+        install_plan_removed_videos(rows)
     return rows
 
 

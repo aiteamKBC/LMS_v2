@@ -1,11 +1,16 @@
 import { cloneElement, type ReactElement } from 'react';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { act, render as renderTestingLibrary, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { feedbackApi, type FeedbackDashboardReport } from '@/api/feedback';
 import { FeedbackDashboard } from './FeedbackDashboard';
 import { dashboardPeriod, negativeCategories, rankedQuestions, ukCalendarDate, weeklyClassifications } from './feedbackDashboardData';
 import { notifyQualityTicketClosed } from './qualityTicketEvents';
+
+function render(element: ReactElement) {
+  return renderTestingLibrary(element, { wrapper: MemoryRouter });
+}
 
 vi.mock('@/api/feedback', async original => ({ ...await original<typeof import('@/api/feedback')>(), feedbackApi: { insightsDashboard: vi.fn(), qualityTickets: vi.fn(), createQualityTicket: vi.fn().mockResolvedValue({ ticket: { id: 'quality-ticket', assignedTeam: 'Quality Team', status: 'Open' } }), qualityTicketStatus: vi.fn().mockResolvedValue({ ticket: { id: 'quality-ticket', assignedTeam: 'Quality Team', status: 'Open' } }) } }));
 // jsdom supplies no layout; keep real Recharts and supply only missing dimensions.
@@ -201,7 +206,7 @@ describe('independent feedback insights dashboard', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Report unavailable');
     await userEvent.click(screen.getByRole('button', { name: 'Retry analytics' }));
     expect(await screen.findByText('No submitted feedback in this selection.')).toBeVisible();
-    expect(screen.getByText('No negative responses in this selection.')).toBeVisible();
+    expect(screen.getByText('No negative or neutral responses in this selection.')).toBeVisible();
     expect(screen.getByText('No scored category')).toBeVisible();
     expect(within(screen.getByRole('region', { name: 'Response rate' })).getByText('—')).toBeVisible();
   });

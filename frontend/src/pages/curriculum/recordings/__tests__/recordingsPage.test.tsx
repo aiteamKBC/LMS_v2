@@ -405,13 +405,16 @@ describe('Session recordings calendar', () => {
     expect(lectures.find(item => item.source === 'recording-review')?.date).toBe(addDays(date, -1));
   });
 
-  it('defaults to ready downloads and switching status uses one active filter with matching counts', async () => {
+  it('defaults to all lectures and switching status uses one active filter with matching counts', async () => {
     const user = userEvent.setup();
     window.localStorage.setItem('lms-recordings-calendar-zone', 'UTC');
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(at(12)));
     try {
       await renderPage(false);
-      expect(await screen.findByRole('button', { name: 'Ready to download (1)' })).toHaveAttribute('aria-pressed', 'true');
+      expect(await screen.findByRole('button', { name: 'All lectures (2)' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByRole('button', { name: /Introduction \(Live Teams Session\)/ })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Cleaning \(Live Teams Session\)/ })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Ready to download (1)' }));
       expect(screen.getByRole('button', { name: /Introduction \(Live Teams Session\)/ })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /Cleaning \(Live Teams Session\)/ })).not.toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'Not ended (1)' }));
@@ -434,7 +437,7 @@ describe('Session recordings calendar', () => {
       ...library.sessions![0], occurrenceId: 'TOMORROW', title: 'Tomorrow lecture', weekId: 'W-TOMORROW', weekTitle: 'Tomorrow lecture', displayWeekTitle: 'Tomorrow lecture', startsAt: `${addDays(date, 1)}T09:00:00Z`, endsAt: `${addDays(date, 1)}T10:00:00Z`,
     }] });
     await renderPage(false);
-    await screen.findByRole('button', { name: 'Ready to download (1)' });
+    await user.click(await screen.findByRole('button', { name: 'Ready to download (1)' }));
     await user.selectOptions(screen.getByRole('combobox', { name: 'Calendar view' }), 'day');
     await user.click(screen.getByRole('button', { name: 'Next day' }));
     expect(screen.getByRole('button', { name: 'Ready to download (0)' })).toHaveAttribute('aria-pressed', 'true');
@@ -546,6 +549,7 @@ describe('Session recordings calendar', () => {
     await renderPage(false);
     const account = await screen.findByRole('combobox', { name: 'Teams calendar account' });
     expect(await screen.findByRole('button', { name: /Introduction \(Live Teams Session\)/ })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Ready to download (1)' }));
     await user.selectOptions(account, 'calendar@example.invalid');
     expect(await screen.findByRole('button', { name: /Introduction \(Live Teams Session\)/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Ready to download (1)' })).toHaveAttribute('aria-pressed', 'true');

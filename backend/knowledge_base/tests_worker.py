@@ -241,7 +241,9 @@ class WorkerTests(SimpleTestCase):
         self.upload()
         failing = CountingProvider(fail_on_call=2)
         original_batch = pipeline.EMBED_BATCH
-        pipeline.EMBED_BATCH = 5
+        # Exercise a second batch with both exact tiktoken counting and the
+        # optional character estimate; they produce different chunk counts.
+        pipeline.EMBED_BATCH = 1
         try:
             self.assertEqual(jobs.run_one(self.repo, self.store, failing), "retry")
             pages_after_first_run = self.repo.page_writes

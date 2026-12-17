@@ -10,7 +10,7 @@ from secrets import SystemRandom
 from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 
-from .assignment_notices import queue_delivery_recipient
+from .assignment_notices import activation_time, queue_delivery_recipient
 from learner_api.models import EnrolmentUser, LearnerProfile
 
 from .models import FeedbackDelivery, FeedbackDeliveryQuestion, FeedbackDeliveryRecipient, FeedbackForm, FeedbackResponse
@@ -209,16 +209,43 @@ def sync_post_lecture_feedback(occurrence, attendees, *, attendance_finalized=Fa
                 'available_at': available_at,
                 'status': 'open',
             }
+            from .lecture_attribution import ATTENDANCE, attribution_ready, enqueue
+            scheduled_name = str(occurrence.tutor_name or '').strip()
+            use_evidence = occurrence.attendance_source == ATTENDANCE and attribution_ready()
+            existing = FeedbackDelivery.objects.select_for_update().filter(occurrence_key=occurrence_key).first()
+            if existing and existing.status == 'cancelled':
+                # A later attendance import must not restore withdrawn assignments.
+                audit('skipped', occurrence_key=occurrence_key, form=form, starts_at=occurrence.starts_at,
+                      delivery_id=existing.pk, reason='lecture_cancelled')
+                return {'deliveryIds': [], 'formsMatched': 0, 'recipientsMatched': 0,
+                        'recipientsRevoked': 0, 'missingLearnerIds': missing}
+            provisional = existing and existing.attendance_source == QR_SCHEDULE_SOURCE
             delivery, created = FeedbackDelivery.objects.update_or_create(
                 occurrence_key=occurrence_key,
                 defaults=delivery_defaults,
-                create_defaults={**delivery_defaults, 'tutor_name': str(occurrence.tutor_name or '').strip()},
+                create_defaults={**delivery_defaults, 'tutor_name': '' if use_evidence else scheduled_name},
             )
+            # Reconciliation of an existing final register must never overwrite a
+            # verified teacher or a Quality decision, or reopen historical work.
+            if use_evidence and (created or provisional):
+                if provisional:
+                    scheduled_name = existing.tutor_name or scheduled_name
+                    delivery.tutor_name = ''
+                    delivery.save(update_fields=['tutor_name'])
+                enqueue(delivery, scheduled_name)
             if created:
                 _pin_delivery_questions(delivery, form)
             else:
                 ensure_delivery_questions(delivery)
             deliveries.append(delivery.id)
+            dedicated_mail = False
+            if use_evidence and activation_time() is not None:
+                # Once a rollout owns this lecture, even a temporary pause must
+                # not route its recipients through the general assignment worker.
+                with connection.cursor() as cursor:
+                    cursor.execute('''SELECT 1 FROM "Feedback".lecture_mail_activation
+                                      WHERE starts_at <= %s''', [delivery.starts_at])
+                    dedicated_mail = cursor.fetchone() is not None
             revoked_count += FeedbackDeliveryRecipient.objects.filter(
                 delivery=delivery, revoked_at__isnull=True, public_claimed_at__isnull=True,
             ).exclude(enrolment_id__in=learners).update(revoked_at=timezone.now())
@@ -238,7 +265,7 @@ def sync_post_lecture_feedback(occurrence, attendees, *, attendance_finalized=Fa
                         'revoked_at': None,
                     },
                 )
-                if added and delivery.attendance_source != QR_SCHEDULE_SOURCE:
+                if added and delivery.attendance_source != QR_SCHEDULE_SOURCE and not dedicated_mail:
                     queue_delivery_recipient(recipient, delivery, occurrence.ends_at or occurrence.starts_at)
                 recipient_count += 1
     if forms:

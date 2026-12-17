@@ -1,25 +1,12 @@
-"""Per-learner counts of what a coach has accepted and rejected.
+"""Read marking decisions; stored learner counters are not authoritative.
 
-Four columns on ``Learner.learners`` -- accepted/rejected assignments and
-accepted/rejected reflections -- so a learner's marking record can be read
-without aggregating the submissions table on every screen that wants it.
-
-Recomputed, never incremented
------------------------------
-Each recount reads the current state of ``learning_reflection_submissions`` and
-writes the totals. A coach can change a decision, a submission can be resubmitted
-and marked again, and rows are edited outside this path; a counter that was
-nudged up on each decision would drift away from the truth and there would be no
-way to tell that it had. Recomputing is a few rows per learner and always agrees
-with the submissions themselves.
-
-Assignment or reflection is decided by the component's authored type, matching
-``coach_api.views.ASSIGNMENT_ACTIVITY_TYPES`` and the SPA's
-``frontend/src/lib/markingKind.ts`` -- keep the three in step.
+Current programme assignments count once per canonical component using the
+tutor's submission verdict. Reflection counts retain their existing scope.
 """
 import logging
 
 from django.db import DatabaseError, connections
+from .assignment_marking import current_assignment_submissions_sql, decision_order_sql
 
 logger = logging.getLogger(__name__)
 
@@ -55,8 +42,7 @@ def compute_tally(profile_id):
     """The learner's marking counts, read from the submissions themselves.
 
     Returns a dict keyed by TALLY_COLUMNS, or None when the counts could not be
-    read -- the caller then leaves the stored values alone rather than writing
-    zeroes over a real record.
+    read. No caller should interpret unavailable counts as zero.
     """
     try:
         with connections["enrolment"].cursor() as cur:
@@ -65,16 +51,26 @@ def compute_tally(profile_id):
                 return None
 
             cur.execute(
-                """
+                f"""
+                WITH decisions AS (
+                    SELECT DISTINCT ON (s.canonical_component_id) s.status
+                    FROM {current_assignment_submissions_sql()} s
+                    WHERE s.learner_id=%s AND s.learner_kind=%s
+                    ORDER BY s.canonical_component_id,{decision_order_sql('s')}
+                )
+                SELECT 'assignment',status,count(*) FROM decisions GROUP BY status
+                UNION ALL
                 select coalesce(lower(btrim(c.type)), lower(btrim(s.activity_type))) as kind,
                        s.status,
                        count(*)
                   from "Learner"."learning_reflection_submissions" s
                   left join curriculum.components c on c.id = s.activity_id
                  where s.learner_id = %s and s.learner_kind = %s
+                   and coalesce(lower(btrim(c.type)), lower(btrim(s.activity_type))) <> 'assignment'
+                   and lower(btrim(s.activity_type)) <> 'assignment'
                  group by 1, 2
                 """,
-                [owner[0], owner[1]],
+                [owner[0], owner[1], owner[0], owner[1]],
             )
             rows = cur.fetchall()
     except DatabaseError as exc:
@@ -97,27 +93,8 @@ def compute_tally(profile_id):
 
 
 def refresh_tally(profile_id):
-    """Recompute and store one learner's counts. Returns the tally, or None.
-
-    Never raises: this runs after a coach has already saved their decision, and
-    a counter that could not be updated must not turn a successful marking into
-    an error the coach sees.
-    """
-    tally = compute_tally(profile_id)
-    if tally is None:
-        return None
-    try:
-        with connections["enrolment"].cursor() as cur:
-            cur.execute(
-                'update "Learner".learners set '
-                + ", ".join(f"{column} = %s" for column in TALLY_COLUMNS)
-                + " where id = %s",
-                [*(tally[column] for column in TALLY_COLUMNS), profile_id],
-            )
-    except DatabaseError as exc:
-        logger.warning("Could not store the marking tally for %s: %s", profile_id, exc)
-        return None
-    return tally
+    """Compatibility entry point: recount without writing legacy counters."""
+    return compute_tally(profile_id)
 
 
 def refresh_tally_for_submission(learner_kind, learner_id):

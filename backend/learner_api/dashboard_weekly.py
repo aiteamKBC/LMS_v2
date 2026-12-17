@@ -146,15 +146,18 @@ def read_dashboard_weekly(source, pk, *, week_id=None, module_id=None, module_na
             module for module in routing_plan or []
             if str(module.get('moduleId') or '') == str(navigation['moduleId'])
         ), None)
+        # Shared cards need their source occurrence for the access decision in
+        # both views. Only Studio exposes the additional occurrence metadata.
+        from .live_session_access import annotate_access, is_live
+        resolve_live = home_projection or any(is_live(item.get('type')) for item in selected['activities'])
         _, _, components = _resolve_from_master([], [], [],
             assigned_modules=[assigned_module] if assigned_module else [], strict=True, compact=True,
-            live_session_ids=home_projection, week_ids=[str(navigation['weekId'])],
+            live_session_ids=resolve_live, week_ids=[str(navigation['weekId'])],
             resolved_metadata=getattr(source, '_weekly_resolved_metadata', None), routing_only=True,
             plan_owned_only=True,
             **({'selected_component_ids': [str(activity['id']) for activity in selected['activities']]}
                if home_projection else {}))
         components = _apply_programme_assignment_template(components, source.programme)
-        from .live_session_access import annotate_access
         components = annotate_access(source, components, **({'include_identity': True} if home_projection else {}))
         session_identities = {str(row['componentId']): row['_studioLiveSession']
                               for row in components if home_projection and row.get('_studioLiveSession')}

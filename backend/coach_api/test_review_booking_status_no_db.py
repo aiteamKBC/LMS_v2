@@ -19,10 +19,13 @@ from unittest.mock import Mock, patch
 
 
 BACKEND = Path(__file__).resolve().parents[1]
+coach_views_source = runpy.run_path(str(BACKEND / 'coach_api/tests_support/views_source.py'))['coach_views_source']
 
 
 def load(path, names, namespace):
-    tree = ast.parse(path.read_text(encoding='utf-8-sig'))
+    # views.py is a facade; its code is read together with the modules it moved to.
+    source = coach_views_source() if path == BACKEND / 'coach_api/views.py' else path.read_text(encoding='utf-8-sig')
+    tree = ast.parse(source)
     nodes = [node for node in tree.body
              if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in names]
     assert {node.name for node in nodes} == set(names)
@@ -46,7 +49,7 @@ class ReviewBookingStatusTests(unittest.TestCase):
         self.addCleanup(self.base.doCleanups)
         ownership = SimpleNamespace(settings=SimpleNamespace(APTEM_MEETING_OWNERSHIP_ENABLED=True),
             MeetingOwnershipError=type('MeetingOwnershipError', (Exception,), {}))
-        load(BACKEND / 'coach_api/imported_meeting_ownership.py', {'required_for_record'}, ownership.__dict__)
+        load(BACKEND / 'coach_api/meetings/infrastructure/imported_meeting_ownership.py', {'required_for_record'}, ownership.__dict__)
         catchup = SimpleNamespace(CATCHUP_CHANGE_CLOSED_MESSAGE='Catch-up change window closed.',
             catchup_change_closed=Mock(side_effect=AssertionError('Native review must not invoke catch-up timing')))
         reconciliation_storage = patch.dict(sys.modules, {
@@ -214,7 +217,7 @@ class ReviewBookingStatusTests(unittest.TestCase):
     def prepare_coach_endpoint(self):
         ns = self.coach.__dict__
         ns.update(json=json, re=re, timedelta=timedelta, JsonResponse=self.response)
-        load(BACKEND / 'coach_api/validation.py',
+        load(BACKEND / 'coach_api/shared/api/validation.py',
              {'ObjectValidator', 'ValidationError', 'parse_json_object', 'validation_error_response'}, ns)
         ns.update(
             parse_int=lambda value, default=0: int(value) if value is not None else default,

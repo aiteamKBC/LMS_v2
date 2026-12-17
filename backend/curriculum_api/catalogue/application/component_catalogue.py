@@ -16,6 +16,7 @@ def component_builder_rows(
     omit_content=False,
     programme_view=False,
     types=(),
+    component_ids=(),
     *,
     COMPONENT_CONTENT_SETTING_KEYS,
     COMPONENT_DB_OMITTED_KEYS_COLUMN,
@@ -39,8 +40,13 @@ def component_builder_rows(
 
     ``types`` (normalised: ``live_session``, ``video``) keeps only components of
     those types, with only their own KSB mappings read. Empty reads every type.
+
+    ``component_ids`` keeps only those components of the modules (one row's
+    full detail without its whole module), with only their KSB mappings read.
+    Empty reads every component.
     """
     catalogue_ids = [clean_str(value) for value in (module_catalogue_ids or []) if clean_str(value)]
+    component_ids = tuple(sorted({clean_str(value) for value in (component_ids or ()) if clean_str(value)}))
     omit_content = omit_content or programme_view
     keep_keys = (PROGRAMME_PAGE_SETTING_KEYS + COMPONENT_DERIVED_SETTING_KEYS) if programme_view else None
     stripped_rows = (
@@ -51,8 +57,12 @@ def component_builder_rows(
         )
         if omit_content else None
     )
+    if stripped_rows is not None and component_ids:
+        wanted = set(component_ids)
+        stripped_rows = [row for row in stripped_rows if clean_str(row.get('id')) in wanted]
+    narrowed = {'component_ids': component_ids} if component_ids else {}
     if stripped_rows is None:
-        rows = _component_builder_rows(catalogue_ids, component_types=types)
+        rows = _component_builder_rows(catalogue_ids, component_types=types, **narrowed)
         if programme_view:
             return component_rows_for_programme_page(rows)
         return component_rows_without_content(rows) if omit_content else rows
@@ -72,12 +82,12 @@ def component_builder_rows(
         return component_rows_for_programme_page(
             _component_builder_rows(
                 catalogue_ids, stripped_rows, mapping_exclude_columns=PROGRAMME_VIEW_EXCLUDED_MAPPING_COLUMNS,
-                component_types=types,
+                component_types=types, **narrowed,
             ),
             already_omitted=already_omitted,
         )
     projected = []
-    for row in _component_builder_rows(catalogue_ids, stripped_rows, component_types=types):
+    for row in _component_builder_rows(catalogue_ids, stripped_rows, component_types=types, **narrowed):
         db_omitted = db_omitted_by_id.get(str(row.get('id'))) or []
         # Anything the database could not strip (a settings document stored
         # as a JSON string) is still taken out here, so the result never
@@ -98,6 +108,7 @@ def _component_builder_rows(
     component_rows=None,
     mapping_exclude_columns=None,
     component_types=(),
+    component_ids=(),
     *,
     AUTHORING_KSB_MAPPINGS_TABLE,
     AUTHORING_MODULES_TABLE,
@@ -126,19 +137,29 @@ def _component_builder_rows(
     # Paged and live-only on the database side; see live_component_rows_paged.
     # Same arguments as the structure reader, so a detail build shares the read.
     if component_rows is None:
-        component_rows = live_component_rows_paged(catalogue_ids or None, 'display_order, id')
+        # The filters go to SQL only when asked for: unfiltered, this is the
+        # very call (and memo key) the structure reader makes.
+        filters = {
+            key: value for key, value in (('types', tuple(component_types or ())), ('component_ids', tuple(component_ids or ())))
+            if value
+        }
+        component_rows = live_component_rows_paged(catalogue_ids or None, 'display_order, id', **filters)
     component_rows = active_component_rows(component_rows)
     if component_types:
-        # Already filtered in SQL on the stripped read; the full read is not.
+        # Filtered in SQL on Postgres already; kept here as the one rule for
+        # every read (sqlite, and rows a caller passes in).
         component_rows = [
             row for row in component_rows
             if str(row.get('type') or '').strip().lower().replace('-', '_') in component_types
         ]
+    if component_ids:
+        wanted = {str(value) for value in component_ids}
+        component_rows = [row for row in component_rows if str(row.get('id')) in wanted]
     component_rows = sort_rows_by_updated_at_desc(component_rows)
     module_rows = authoring_fetch_all(AUTHORING_MODULES_TABLE, where_sql, params) if catalogue_ids else authoring_fetch_all(AUTHORING_MODULES_TABLE)
     week_rows = active_week_rows(authoring_fetch_all(AUTHORING_WEEKS_TABLE, where_sql, params) if catalogue_ids else authoring_fetch_all(AUTHORING_WEEKS_TABLE))
     mapping_where, mapping_params = where_sql, params
-    if component_types and catalogue_ids:
+    if (component_types or component_ids) and catalogue_ids:
         # Only the kept components' mappings: the programme-wide mapping read
         # is the slowest statement of this builder.
         mapping_where = f'{where_sql} and component_id = any(%s)'

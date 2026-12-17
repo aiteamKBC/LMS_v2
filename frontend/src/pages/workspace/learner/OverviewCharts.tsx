@@ -1,8 +1,8 @@
+import type { OfficialTarget } from '@/pages/learner/training-plan-timeline/OtjHoursChart';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import type { DashboardOverviewPayload } from '@/api/dashboardTabs';
 import { ProgressCharts, type DisplayProgressModule } from '@/pages/learner/training-plan-timeline/ProgressCharts';
-import type { OfficialTarget } from '@/pages/learner/training-plan-timeline/OtjHoursChart';
 import { dateKey } from '@/pages/learner/training-plan-timeline/model';
 import { monthRange } from '@/pages/learner/training-plan-timeline/monthlyHours';
 import styles from '@/pages/learner/training-plan-timeline/trainingPlan.module.css';
@@ -11,10 +11,11 @@ import { summaryModuleProgress, type LectureProgressSummary } from '@/api/lectur
 import { lectureProgressBreakdown } from '@/pages/learner/attendance/lectureProgress';
 import { overviewMeasures, overviewModulesForDisplay, overviewRatio } from './overviewFacts';
 
-export function OverviewCharts({ payload, programmeStartDate, programmeEndDate, targetAsOfToday, officialTarget, lectureSummary }: {
+export function OverviewCharts({ payload, programmeStartDate, programmeEndDate, targetAsOfToday, officialTarget, officialRequest, lectureSummary }: {
   payload: DashboardOverviewPayload; programmeStartDate?: string | null; programmeEndDate?: string | null;
   targetAsOfToday?: number | null;
   officialTarget?: OfficialTarget;
+  officialRequest?: OfficialTarget['request'];
   /** Learner progress opts into full-plan lecture totals; other consumers retain their metrics. */
   lectureSummary?: LectureProgressSummary | null;
 }) {
@@ -67,7 +68,8 @@ export function OverviewCharts({ payload, programmeStartDate, programmeEndDate, 
     <div className={`${layout.topRow} ${layout.activityOverviewTopRow} ${layout.overviewSingle}`} data-layout="split">
       <div className={layout.activityOverviewMain}><ProgressCharts displayModules={displayed} selectedDisplayId={selected?.id}
         onDisplaySelect={setSelection} programmeRows={programmeRows} hourPoints={points} plannedHours={payload.hours.planned}
-        targetAsOfToday={targetAsOfToday} officialTarget={officialTarget} /></div>
+        targetAsOfToday={targetAsOfToday} officialTarget={officialTarget}
+        officialProgramme={officialRequest ? { actual: payload.metrics.otjh.actual, planned: payload.metrics.otjh.officialPlannedHours, target: payload.metrics.otjh.targetToDate, request: officialRequest } : undefined} /></div>
     </div>
   </div></div>;
 }

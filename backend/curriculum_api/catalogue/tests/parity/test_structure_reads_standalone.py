@@ -58,6 +58,50 @@ def without_type_filter(new, old):
     return ast.fix_missing_locations(Strip().visit(new))
 
 
+FULL_READ_FILTER_NAMES = {'types', 'wanted', 'component_ids'}
+
+
+def without_full_read_filters(new, old):
+    """The paged full reader minus its opt-in ``types``/``component_ids``
+    narrowing (PERF-02A, 2026-12-14).
+
+    With both empty the call, its memo key and the statement are the original
+    ones; removing the filters' own lines must give back the frozen body exactly.
+    """
+    new.args.args = [a for a in new.args.args if a.arg not in FULL_READ_FILTER_NAMES]
+    new.args.defaults = old.args.defaults
+    docstring = lambda body: bool(body) and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], 'value', None), ast.Constant)
+    if docstring(new.body) and docstring(old.body):
+        new.body[0] = old.body[0]
+
+    def filter_names(node):
+        return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+
+    class Strip(ast.NodeTransformer):
+        def visit_Assign(self, n):
+            if all(isinstance(t, ast.Name) and t.id in FULL_READ_FILTER_NAMES for t in n.targets):
+                return None
+            return self.generic_visit(n)
+
+        def visit_If(self, n):
+            names = filter_names(n.test)
+            if names and names <= FULL_READ_FILTER_NAMES:
+                # ``if not types and not wanted:`` guards the unfiltered call:
+                # keep its body. Any other filter-only test is a filter's own block.
+                negated = isinstance(n.test, ast.BoolOp) or isinstance(n.test, ast.UnaryOp)
+                return [self.visit(s) for s in n.body] if negated else None
+            return self.generic_visit(n)
+
+        def visit_Return(self, n):
+            call = n.value
+            if isinstance(call, ast.Call) and any(
+                    isinstance(a, ast.Name) and a.id in FULL_READ_FILTER_NAMES for a in call.args):
+                return None
+            return self.generic_visit(n)
+
+    return ast.fix_missing_locations(Strip().visit(new))
+
+
 class StructureReadContracts(unittest.TestCase):
     def test_five_bodies_preserve_original_sql_and_payloads(self):
         self.assertEqual(len(SNAPSHOT), 5)
@@ -82,6 +126,8 @@ class StructureReadContracts(unittest.TestCase):
                 new = Restore().visit(new)
                 if key == 'live_component_rows_without_content':
                     new = without_type_filter(new, old)
+                if key in ('live_component_rows_paged', '_live_component_rows_paged'):
+                    new = without_full_read_filters(new, old)
                 old = RemoveLocalImport().visit(old)
                 self.assertEqual([ast.dump(n) for n in old.body], [ast.dump(n) for n in new.body])
 

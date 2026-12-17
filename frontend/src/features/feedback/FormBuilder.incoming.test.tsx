@@ -1,12 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Swal from 'sweetalert2';
 import { feedbackApi, type FeedbackForm } from '@/api/feedback';
 import { FormBuilder } from './FormBuilder';
 
-vi.mock('@/api/feedback', () => ({ feedbackApi: { createForm: vi.fn(), getForm: vi.fn(), updateForm: vi.fn() } }));
+vi.mock('@/api/feedback', () => ({ feedbackApi: { createForm: vi.fn(), getForm: vi.fn(), updateForm: vi.fn(), qrPublication: vi.fn() } }));
 vi.mock('sweetalert2', () => ({ default: { fire: vi.fn() } }));
 afterEach(cleanup);
 beforeEach(() => vi.resetAllMocks());
@@ -56,10 +56,22 @@ it('loads an existing link question and preserves its scores and unrelated setti
   };
   vi.mocked(feedbackApi.getForm).mockResolvedValue({ form: form as FeedbackForm });
   vi.mocked(feedbackApi.updateForm).mockResolvedValue({ form: form as FeedbackForm });
-  render(<MemoryRouter initialEntries={['/forms/9/edit']}><Routes><Route path="/forms/:formId/edit" element={<FormBuilder />} /></Routes></MemoryRouter>);
+  vi.mocked(feedbackApi.qrPublication).mockResolvedValue({ publication: null });
+  function SavedForm() {
+    const { state } = useLocation();
+    return <output>{state?.fromFeedback ? 'Return to filtered forms' : 'Direct link'}</output>;
+  }
+  render(<MemoryRouter initialEntries={[{ pathname: '/forms/9/edit', state: { fromFeedback: true } }]}>
+    <Routes>
+      <Route path="/forms/:formId/edit" element={<FormBuilder />} />
+      <Route path="/engagement/reports/feedback/forms/9/edit" element={<SavedForm />} />
+    </Routes>
+  </MemoryRouter>);
   expect(await screen.findByDisplayValue('Book now')).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Link text'), { target: { value: 'New label' } });
   await userEvent.click(screen.getByRole('button', { name: 'Save draft' }));
   await waitFor(() => expect(feedbackApi.updateForm).toHaveBeenCalled());
+  expect(await screen.findByText('Return to filtered forms')).toBeInTheDocument();
+  expect(feedbackApi.qrPublication).toHaveBeenCalledWith(9);
   expect(vi.mocked(feedbackApi.updateForm).mock.calls[0][1].sections?.[0].questions[0]).toEqual({ ...form.sections![0].questions[0], config: { ...form.sections![0].questions[0].config, linkLabel: 'New label' } });
 });

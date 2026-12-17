@@ -838,6 +838,20 @@ def card_totals(cards):
             'subjectCount': sum(not c.get('previousLearningFor') for c in cards)}
 
 
+def catalogue_live_credits(source, components):
+    """Card credits follow the learner's saved delivery mode, as the module page does.
+
+    Live delivery keeps the set-based catalogue read. Recorded (lazy) delivery
+    uses the same recorded-session rules as the module page and learner detail.
+    """
+    from .live_session_progress import read_catalogue_live_credits, read_live_credits
+    if components:
+        from .recorded_attendance import saved_delivery_mode
+        if saved_delivery_mode(getattr(source, 'pk', None) or source.id) == 'lazy':
+            return read_live_credits(source, components=components)
+    return read_catalogue_live_credits(source, components)
+
+
 def load_context(source, owner, subject_id=None, *, purpose='catalogue', records_override=None, include_personal_replacements=False, approved_replacements_only=False):
     """One request-local owner/assignment/ledger snapshot; no write-on-read path."""
     from .weekly_learning import build_learning_content_summary
@@ -847,7 +861,7 @@ def load_context(source, owner, subject_id=None, *, purpose='catalogue', records
     from .previous_learning_groups import read_previous_learning_groups
     from .builder_activity_dates import read_builder_activity_dates
     from .models import LearnerProfile
-    from .live_session_progress import read_catalogue_live_credits, supplement_component_progress
+    from .live_session_progress import supplement_component_progress
     install_request_caches(source)
     source._canonical_profile = owner
     with projection_stage('profile'):
@@ -932,7 +946,7 @@ def load_context(source, owner, subject_id=None, *, purpose='catalogue', records
     if resolved is not None:
         apply_catalogue_session_counts(modules, native['components'], resolved['weeks'])
     with projection_stage('live_credits'):
-        credits = read_catalogue_live_credits(
+        credits = catalogue_live_credits(
             source, sorted(resolved['live_credit_components'], key=lambda c:c['componentId']),
         ) if subject_id is None and purpose == 'catalogue' else []
     native['componentProgress'] = supplement_component_progress(native['componentProgress'], credits)

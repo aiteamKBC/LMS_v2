@@ -65,13 +65,22 @@ class EmployerListAvailabilityTests(SimpleTestCase):
         plan.assert_called_once()
 
     def test_partial_bulk_values_are_filled_without_replacing_known_zero(self):
-        for bulk, expected in (({'actual': 0, 'planned': None}, (0, 100, 0)),
-                               ({'actual': None, 'planned': 50}, (12.5, 50, 25))):
-            with self.subTest(bulk=bulk), self.fixture({101: {'otjh': bulk}}) as (learner, fallback, plan):
-                progress = self.attach(learner)['otjhProgress']
-                self.assertEqual((progress['actual'], progress['planned'], progress['percent']), expected)
-                fallback.assert_called_once_with(learner)
-                plan.assert_not_called()
+        with self.subTest(bulk='missing actual'), \
+                self.fixture({101: {'otjh': {'actual': None, 'planned': 50}}}) as (learner, fallback, plan):
+            progress = self.attach(learner)['otjhProgress']
+            self.assertEqual((progress['actual'], progress['planned'], progress['percent']), (12.5, 50, 25))
+            fallback.assert_called_once_with(learner)
+            plan.assert_not_called()
+
+    def test_missing_plan_alone_skips_student_home_and_reads_the_plan(self):
+        # Student Home's planned is the same programme_planned_hours value the
+        # bulk read returned, so rebuilding it cannot supply a plan; the known
+        # zero actual is kept and only the plan reader fills the gap.
+        with self.fixture({101: {'otjh': {'actual': 0, 'planned': None}}}) as (learner, fallback, plan):
+            progress = self.attach(learner)['otjhProgress']
+        self.assertEqual((progress['actual'], progress['planned'], progress['percent']), (0, 80, 0))
+        fallback.assert_not_called()
+        plan.assert_called_once()
 
     def test_absent_or_ambiguous_owner_cannot_supply_fallback_values(self):
         for profiles in ([], [{'enrolment_id': 101}, {'enrolment_id': 101}]):

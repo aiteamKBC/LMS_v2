@@ -116,6 +116,16 @@ def _save_training(connection, rows):
     return count
 
 
+# Resolved at call time so the module-level writers stay the single binding.
+_SAVERS = {
+    "employees": lambda: _save_employees,
+    "departments": lambda: _save_departments,
+    "divisions": lambda: _save_departments,
+    "leave_requests": lambda: _save_leaves,
+    "training_courses": lambda: _save_training,
+}
+
+
 def process_sync_run(run_id, *, client=None):
     run = IntegrationSyncRun.objects.get(pk=run_id)
     connection = IntegrationConnection.objects.get(pk=run.connection_id)
@@ -128,18 +138,21 @@ def process_sync_run(run_id, *, client=None):
         account = client.account()
         if str(account.get("id")) != str(connection.external_account_id):
             raise BreatheApiError("The API key belongs to a different Breathe account.")
-        with transaction.atomic():
-            for resource in run.resources:
-                if resource == "employees":
-                    counts[resource] = _save_employees(connection, list(client.list_resource(resource))) if not run.dry_run else sum(1 for _ in client.list_resource(resource))
-                elif resource in {"departments", "divisions"}:
-                    counts[resource] = _save_departments(connection, list(client.list_resource(resource))) if not run.dry_run else sum(1 for _ in client.list_resource(resource))
-                elif resource == "leave_requests":
-                    counts[resource] = _save_leaves(connection, list(client.list_resource(resource))) if not run.dry_run else sum(1 for _ in client.list_resource(resource))
-                elif resource == "training_courses":
-                    counts[resource] = _save_training(connection, list(client.list_resource(resource))) if not run.dry_run else sum(1 for _ in client.list_resource(resource))
-                elif resource == "working_patterns":
-                    counts[resource] = sum(1 for _ in client.list_resource(resource))
+        # Fetch every resource before opening the transaction: paging a slow or
+        # rate-limited provider must not hold a database transaction open. Any
+        # fetch failure still raises before anything is written, so the import
+        # stays all-or-nothing.
+        fetched = {}
+        for resource in run.resources:
+            if resource in _SAVERS or resource == "working_patterns":
+                fetched[resource] = list(client.list_resource(resource))
+        if run.dry_run:
+            counts = {resource: len(rows) for resource, rows in fetched.items()}
+        else:
+            with transaction.atomic():
+                for resource, rows in fetched.items():
+                    saver = _SAVERS.get(resource)
+                    counts[resource] = saver()(connection, rows) if saver else len(rows)
         run.status = "completed"
         run.counts = counts
         run.finished_at = datetime.now(timezone.utc)

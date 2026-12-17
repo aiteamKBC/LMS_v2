@@ -256,6 +256,18 @@ export async function updateEnrolmentUser(id: string, patch: Partial<CreateEnrol
   return board;
 }
 
+export type SuspensionReason = 'payment' | 'administrative' | 'other';
+
+export function changeLearnerAccess(
+  id: string,
+  change: { action: 'suspend'; reason: SuspensionReason } | { action: 'restore' },
+) {
+  return request<{ id: string; lmsAccess: 'enabled' | 'suspended' }>(
+    `${BASE}/${encodeURIComponent(id)}/access/`,
+    { method: 'POST', body: JSON.stringify(change) },
+  );
+}
+
 /** Archive or restore a learner while retaining their previous subscription status. */
 export async function setEnrolmentUserArchived(id: string, archived: boolean): Promise<void> {
   await request(`${BASE}/${id}/${archived ? 'archive' : 'restore'}/`, { method: 'POST' });
