@@ -353,7 +353,8 @@ def defer_to_worker(asset):
 def exclude_deferred_imports(rows):
     """Keep dispatcher-owned rows from filling the material uploader's batch."""
     if os.environ.get('TUTOR_VIDEO_DISPATCH_ENABLED', '').lower() == 'true':
-        return rows
+        from .recording_retry import without_held_transfers
+        return without_held_transfers(rows)
     protected = Q(scope__tutor_video_version=VERSION)
     try:
         config = configuration()

@@ -43,6 +43,80 @@ class TutorVideoJobsTests(TestCase):
     def transfer(self):
         return jobs.transfer_if_required(self.asset, {}, self.asset.source_at_start)
 
+    def held_import(self):
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='false'):
+            self.transfer()
+        self.asset.status = 'failed'
+        self.asset.scope['recording_retry'] = {'failures': 223}
+        self.asset.save()
+        job = CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
+        job.scope.update(state='review_required', reason='shared_content_not_confirmed')
+        job.save()
+        return job
+
+    def test_privacy_hold_does_not_spend_retry_budget_or_starve_next_recording(self):
+        from .recording_retry import run_pending
+        job = self.held_import()
+        next_asset = CurriculumVideoImport.objects.create(
+            target_kind='live_session', target_id='series', component_id='next',
+            title='Next part', fingerprint=uuid.uuid4().hex, status='queued')
+        with patch('curriculum_api.video_imports.process') as process:
+            self.assertEqual(run_pending(1, kinds=('live_session',), series_ids=['series']), 1)
+            process.assert_called_once_with(next_asset.pk)
+        self.asset.refresh_from_db()
+        self.assertEqual(self.asset.scope['recording_retry'], {'failures': 223})
+        self.assertIsNone(self.asset.lease_until)
+        # The normal recovery path makes a repaired job eligible immediately.
+        job.scope.update(state='waiting', reason='')
+        job.save()
+        with patch('curriculum_api.video_imports.process') as process:
+            self.assertEqual(run_pending(), 2)
+            process.assert_any_call(self.asset.pk)
+
+    def test_reviewed_opening_can_still_reach_the_normal_publisher(self):
+        from .recording_retry import run_pending
+        from .tutor_video_evidence import PART_KIND
+        self.held_import()
+        review = CurriculumVideoImport.objects.create(
+            target_kind=PART_KIND, target_id=str(self.asset.pk), component_id=self.asset.component_id,
+            fingerprint=uuid.uuid4().hex, status=jobs.JOURNAL_STATUS, scope={'binding': 'different'})
+        with patch('curriculum_api.video_imports.process') as process:
+            self.assertEqual(run_pending(), 0)
+            review.scope = {'binding': binding(self.asset)}
+            review.save()
+            self.assertEqual(run_pending(), 1)
+            process.assert_called_once_with(self.asset.pk)
+
+    def test_dispatcher_material_batch_does_not_pick_queued_review(self):
+        from . import video_imports
+        self.held_import()
+        self.asset.status = 'queued'
+        self.asset.save()
+        material = CurriculumVideoImport.objects.create(
+            target_kind='module', target_id='module', component_id='material',
+            fingerprint=uuid.uuid4().hex, status='queued')
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'), \
+                patch('curriculum_api.video_changes.capture_pending'), \
+                patch.object(video_imports, 'process') as process:
+            self.assertEqual(video_imports.run_pending(limit=1), 1)
+            process.assert_called_once_with(material.pk)
+
+    def test_hold_is_limited_to_the_exact_parent_and_binding(self):
+        from .recording_retry import run_pending
+        job = self.held_import()
+        self.asset.status = 'queued'
+        self.asset.save()
+        with patch('curriculum_api.video_imports.process') as process:
+            self.assertEqual(run_pending(), 0)
+            job.target_id = str(uuid.uuid4())
+            job.save()
+            self.assertEqual(run_pending(), 1)
+            job.target_id = str(self.asset.pk)
+            job.scope['binding'] = 'different'
+            job.save()
+            self.assertEqual(run_pending(), 1)
+            self.assertEqual(process.call_count, 2)
+
     def test_web_process_only_queues_and_never_runs_heavy_work(self):
         with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='false'):
             self.assertTrue(self.transfer())
