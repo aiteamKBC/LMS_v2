@@ -59,7 +59,10 @@ def _receive_graph(cursor, item, tenant):
         JOIN "Feedback".lecture_runtime r ON r.singleton
         WHERE s.subscription_id=%s AND s.expires_at>now()-interval '4 hours'""", [sid])
     row = cursor.fetchone()
-    if not row or not hmac.compare_digest(row[2], fingerprint(state)):
+    if not row:
+        from coach_api.calendar_notification_pilot import receive
+        return receive(cursor, sid, fingerprint(state), item)
+    if not hmac.compare_digest(row[2], fingerprint(state)):
         return False
     series, kind, _, lecture_on = row
     if series.startswith('review:'):
