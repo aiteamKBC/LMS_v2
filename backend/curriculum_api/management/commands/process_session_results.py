@@ -289,6 +289,12 @@ class Command(BaseCommand):
             except Exception as health_failure:
                 logger.warning('Video worker health reporting is unavailable (%s); session outcomes are unchanged.',
                                type(health_failure).__name__)
+        if options['scheduled'] and not requested_ids:
+            try:
+                from curriculum_api.montage_incidents import report_due
+                report_due(limit=options['limit'])
+            except Exception as error:
+                logger.warning('Video incident reporting needs retry (%s).', type(error).__name__)
         if failed:
             error = CommandError('Some session jobs need retry; saved results remain available.')
             error.session_jobs_need_retry = True

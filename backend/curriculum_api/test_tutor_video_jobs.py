@@ -955,3 +955,104 @@ class TutorVideoJobsTests(TestCase):
                 result = jobs.dispatch(self.asset, self.config)
                 self.assertEqual(result.scope['state'], 'review_required')
         self.aws.run_task.assert_not_called()
+
+    def test_expired_image_pauses_at_first_confirmed_stop_and_wakes_only_on_new_revision(self):
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true', APP_SECRETS_VERSION='first'):
+            self.transfer()
+            self.aws.describe_tasks.return_value = {'tasks': [{'lastStatus': 'STOPPED',
+                'stopCode': 'TaskFailedToStart',
+                'stoppedReason': 'CannotPullContainerError: manifest unknown at private.example.invalid'}]}
+            with self.assertRaises(VideoImportError):
+                self.transfer()
+            job = CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
+            self.assertEqual(job.scope['attempt'], 1)
+            self.assertEqual(job.scope['reason'], 'processor_image_missing')
+            self.assertNotIn('private.example.invalid', str(job.scope))
+            self.assertEqual(jobs.stopped_review(jobs._task_state(job)), 'processor_image_missing')
+            with patch.dict('os.environ', APP_SECRETS_VERSION='second'):
+                self.assertFalse(jobs._adopt_processor_revision(job, self.config))
+            self.assertEqual(self.aws.run_task.call_count, 1)
+            next_config = {**self.config, 'task_definition': self.config['task_definition'].rsplit(':', 1)[0]+':2'}
+            self.assertTrue(jobs._adopt_processor_revision(job, next_config))
+            self.assertEqual(job.scope['state'], 'waiting')
+            self.assertEqual(job.scope['revision_recoveries'][0]['reason'], 'processor_image_missing')
+            self.client.upload.assert_not_called()
+
+    def test_transient_pull_and_unknown_stops_do_not_claim_an_expired_image(self):
+        for reason in ('CannotPullContainerError: connection timed out', 'AccessDenied: not found'):
+            self.assertEqual(jobs.stopped_review({'lastStatus': 'STOPPED', 'stopCode': 'TaskFailedToStart',
+                                                  'stoppedReason': reason}), '')
+
+    def held_incident(self):
+        from . import montage_incidents as alerts
+        job = jobs._job(self.asset, self.config)
+        job.scope.update(state='review_required', reason='shared_content_not_confirmed', attempt=1)
+        job.save()
+        route = {'enabled': True, 'login_id': 7, 'operator_id': 42,
+                 'since': (timezone.now() - timedelta(days=1)).isoformat()}
+        control = CurriculumVideoImport.objects.create(pk=alerts.CONTROL, target_kind=alerts.CONTROL_KIND,
+            fingerprint='6' * 64, status=jobs.JOURNAL_STATUS, scope=route)
+        return job, control
+
+    @patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true')
+    def test_terminal_hold_reports_once_even_when_scheduler_repeats(self):
+        from . import montage_incidents as alerts
+        job, control = self.held_incident()
+        with patch.object(alerts, 'sync_ticket', return_value='KBC-000017') as sync:
+            self.assertEqual(alerts.report_due(), 1)
+            control.lease_until = None
+            control.save(update_fields=['lease_until'])
+            self.assertEqual(alerts.report_due(), 0)
+            sync.assert_called_once()
+        job.refresh_from_db()
+        self.assertEqual(job.scope['montage_ticket'], 'KBC-000017')
+        self.assertEqual(job.scope['state'], 'review_required')
+        self.assertEqual(job.scope['attempt'], 1)
+        self.aws.run_task.assert_not_called()
+
+    @patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true')
+    def test_portal_interruption_preserves_hold_and_redacts_details(self):
+        from . import montage_incidents as alerts
+        job, control = self.held_incident()
+        original = job.scope.copy()
+        with patch.object(alerts, 'sync_ticket', side_effect=RuntimeError('sensitive.example.invalid')):
+            with self.assertLogs(alerts.logger, 'WARNING') as logs:
+                self.assertEqual(alerts.report_due(), 0)
+            self.assertNotIn('sensitive.example.invalid', str(logs.output))
+        job.refresh_from_db()
+        self.assertEqual(job.scope, original)
+        control.lease_until = None
+        control.save(update_fields=['lease_until'])
+        with patch.object(alerts, 'sync_ticket', return_value='KBC-000027'):
+            self.assertEqual(alerts.report_due(), 1)
+
+    @patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true')
+    def test_no_notification_for_published_or_rebound_or_disabled_import(self):
+        from . import montage_incidents as alerts
+        job, control = self.held_incident()
+        with patch.object(alerts, 'sync_ticket') as sync:
+            self.asset.status = 'ready'
+            self.asset.save()
+            self.assertEqual(alerts.report_due(), 0)
+            self.asset.status = 'failed'
+            self.asset.source_url = 'different'
+            self.asset.save()
+            self.assertFalse(alerts._dispatch(job.pk, control.scope, timezone.now()))
+            alerts.configure()
+            self.assertEqual(alerts.report_due(), 0)
+            sync.assert_not_called()
+
+    def test_automatic_ticket_is_advisory_and_never_includes_raw_metadata(self):
+        from . import montage_incidents as alerts
+        job, _ = self.held_incident()
+        job.scope['diagnostics'] = {'body': 'sensitive'}
+        self.asset.scope.update(session_number='11', private='raw source')
+        title, detail = alerts.case_details(self.asset, job, 'Example Operator')
+        self.assertIn('LMS server', title)
+        self.assertIn('Session 11', title)
+        self.assertIn('Recommended operator: Example Operator', detail)
+        self.assertIn('Any authorised team member', detail)
+        self.assertIn('Shared content', detail)
+        self.assertNotIn('sensitive', detail)
+        self.assertNotIn('raw source', detail)
+        self.assertNotIn('https://', detail)

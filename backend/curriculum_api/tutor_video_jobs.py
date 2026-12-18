@@ -26,7 +26,7 @@ MEDIA_KIND = 'tutor_media'
 JOURNAL_STATUS = 'reserved'
 MAX_RUNNING = 6
 TERMINAL = ('uploaded', 'review_required')
-REVISION_RECOVERABLE = frozenset({'processing_retries_exhausted',
+REVISION_RECOVERABLE = frozenset({'processing_retries_exhausted', 'processor_image_missing',
     'processor_memory_limit_or_forced_stop', 'processor_disk_space_exhausted',
     'processor_progress_or_time_limit', 'provider_access_requires_review', 'processor_code_requires_review'})
 POST_ENCODE_REVIEWS = frozenset({'prepared_video_frame_metadata_changed', 'shared_content_not_confirmed'})
@@ -68,6 +68,15 @@ def completed_encoder_review(job, config):
 
 
 def stopped_review(task):
+    # Preserve only a closed classification, never the registry URL or provider body.
+    # A transient pull timeout still follows the existing bounded retry policy.
+    if task.get('lastStatus') == 'STOPPED' and task.get('failure_class') == 'processor_image_missing':
+        return 'processor_image_missing'
+    if task.get('lastStatus') == 'STOPPED' and task.get('stopCode') == 'TaskFailedToStart':
+        reason = str(task.get('stoppedReason') or '').casefold()
+        if ('cannotpullcontainererror' in reason and
+                any(marker in reason for marker in ('not found', 'manifest unknown', 'manifest_unknown'))):
+            return 'processor_image_missing'
     codes = {row.get('exitCode') for row in task.get('containers', [])}
     if 124 in codes:
         return 'processor_progress_or_time_limit'
@@ -86,7 +95,10 @@ def _task_state(job):
             and identity['task_arn'] and instant(proof.get('observed_at'))
             and isinstance(proof.get('exit_codes'), list)
             and all(type(code) is int for code in proof['exit_codes'])):
-        return {'lastStatus': 'STOPPED', 'containers': [{'exitCode': code} for code in proof['exit_codes']]}
+        result = {'lastStatus': 'STOPPED', 'containers': [{'exitCode': code} for code in proof['exit_codes']]}
+        if proof.get('failure_class') == 'processor_image_missing':
+            result['failure_class'] = proof['failure_class']
+        return result
     response = _ecs(scope['region']).describe_tasks(cluster=scope['cluster'], tasks=[scope['task_arn']])
     tasks = response.get('tasks', [])
     failures = response.get('failures') or []
@@ -102,6 +114,8 @@ def _task_state(job):
         proof = {**identity, 'observed_at': timezone.now().isoformat(),
                  'exit_codes': sorted({item['exitCode'] for item in task.get('containers', [])
                                        if type(item.get('exitCode')) is int})}
+        if stopped_review(task) == 'processor_image_missing':
+            proof['failure_class'] = 'processor_image_missing'
         job.scope = {**scope, 'stopped_task': proof}
         job.save(update_fields=['scope', 'updated_at'])
     return task
@@ -410,6 +424,10 @@ def _adopt_processor_revision(job, config):
     eligible = (state in ('waiting', 'failed') or
                 (state == 'review_required' and scope.get('reason') in REVISION_RECOVERABLE)
                 or approved_review_recovery(job, config))
+    # Rotating credentials cannot repair an expired registry digest.
+    if (scope.get('reason') == 'processor_image_missing'
+            and scope.get('task_definition') == config['task_definition']):
+        return False
     if not changed or not eligible:
         return False
     history = list(scope.get('revision_recoveries') or [])
