@@ -61,7 +61,8 @@ import {
 import { ModalHeader, ModalShell } from './ModalHeader';
 import { UnsavedReviewChangesDialog } from './UnsavedReviewChangesDialog';
 import { useUnsavedReviewGuard } from './useUnsavedReviewGuard';
-import { fetchCoachCalendarEvents, formatDateLabel, type CoachCalendarEvent } from './calendarEvents';
+import { eventIdentity, fetchCoachCalendarEvents, formatDateLabel, type CoachCalendarEvent } from './calendarEvents';
+import { coachFetch } from '@/lib/coachFetch';
 import ImportedReviewBookingDialog from './ImportedReviewBookingDialog';
 import { CoachNextReviewBookingDialog } from './CoachNextReviewBookingDialog';
 import { NextMcmChoiceDialog } from './NextMcmChoiceDialog';
@@ -339,10 +340,14 @@ function ReviewInstanceContent({
     result: NextBookingResult<CoachCalendarEvent> | null;
     error: string;
     choices?: AptemMcmOption<CoachCalendarEvent>[];
+    learnerCalendarEvents?: CoachCalendarEvent[];
+    recommendedKey?: string | null;
+    historyUnavailable?: boolean;
     selectedKey?: string | null;
   } | null>(null);
   const mcmInstanceId = definition && reviewBookingFamily(definition.template.reviewTypeCode) ? definition.instance.id : '';
   const manualNextMcm = definition?.migratedForm === true && definition.template.reviewTypeCode === 'aptem_mcm';
+  const mcmLearnerId = definition?.instance.learnerId;
   const mcmFields = useMemo(() => definition && mcmInstanceId ? flattenReviewFields(definition.sections) : [], [definition, mcmInstanceId]);
   const mcmConfirmationField = mcmFields.find(field => isNextMeetingQuestion(field, definition?.template.reviewTypeCode));
   const mcmConfirmationFieldId = mcmConfirmationField?.id || '';
@@ -354,18 +359,38 @@ function ReviewInstanceContent({
     if (!mcmInstanceId || !mcmConfirmationFieldId) return;
     const controller = new AbortController();
     setMcmBookingState(null);
+    async function loadReviewHistory() {
+      if (!manualNextMcm || !mcmLearnerId) return { events: [], unavailable: false };
+      try {
+        const response = await coachFetch(`/coach_api/coach/learners/${encodeURIComponent(mcmLearnerId)}/reviews`,
+          { signal: controller.signal, cache: 'no-store' });
+        if (!response.ok) throw new Error('Review history could not be loaded.');
+        const data: { events?: CoachCalendarEvent[] } = await response.json();
+        if (!Array.isArray(data.events)) throw new Error('Review history is incomplete.');
+        return { events: data.events, unavailable: false };
+      } catch {
+        return { events: [], unavailable: true };
+      }
+    }
     void Promise.all([
       fetchCoachCalendarEvents(controller.signal, { includeLiveSessions: false, includeSchedulerQueues: false }),
       manualNextMcm ? fetchNextMcmSelection(mcmInstanceId, controller.signal) : null,
+      loadReviewHistory(),
     ])
-      .then(([calendar, selection]) => {
+      .then(([calendar, selection, history]) => {
         if (controller.signal.aborted) return;
-        const events = normalizeResolvedReviews(calendar.events || []);
+        const learnerCalendarEvents = manualNextMcm
+          ? [...(calendar.events || []), ...history.events].filter(event => String(event.learnerId) === String(mcmLearnerId))
+          : undefined;
+        // Timetable rows take priority when the case file also has the same event.
+        const events = normalizeResolvedReviews(learnerCalendarEvents ?? calendar.events ?? []);
         const selectedKey = selection?.reviewKey ?? null;
-        const plan = manualNextMcm ? aptemMcmBookingPlan(events, mcmInstanceId, selectedKey)
-          : { result: nextReviewBooking(events, mcmInstanceId) };
+        const plan = manualNextMcm ? aptemMcmBookingPlan(events, mcmInstanceId, selectedKey) : null;
         setMcmBookingState({ instanceId: mcmInstanceId, revision: mcmBookingRevision,
-          ...plan, selectedKey, error: '' });
+          result: plan?.result ?? nextReviewBooking(events, mcmInstanceId),
+          choices: plan?.choices, learnerCalendarEvents: manualNextMcm ? events : undefined,
+          recommendedKey: plan?.recommended ? eventIdentity(plan.recommended) : null,
+          historyUnavailable: history.unavailable, selectedKey, error: '' });
       })
       .catch(reason => {
         if (controller.signal.aborted) return;
@@ -373,12 +398,12 @@ function ReviewInstanceContent({
           error: reason instanceof Error ? reason.message : 'Unable to verify the next MCM booking.' });
       });
     return () => controller.abort();
-  }, [mcmInstanceId, mcmConfirmationFieldId, mcmBookingRevision, manualNextMcm]);
+  }, [mcmInstanceId, mcmLearnerId, mcmConfirmationFieldId, mcmBookingRevision, manualNextMcm]);
 
   const bookNextMeeting = async (currentInstanceId: string) => {
     if (isViewingAsCoach || findingNextBookingRef.current) return;
     if (manualNextMcm) {
-      if (currentMcmBooking?.choices?.length) setChoosingNextMcm(true);
+      if (currentMcmBooking) setChoosingNextMcm(true);
       return;
     }
     findingNextBookingRef.current = true;
@@ -1966,12 +1991,12 @@ function ReviewInstanceContent({
                 if (!family || !isNextMeetingQuestion(field, code) || isViewingAsCoach || definition.previewOnly
                     || !currentMcmBooking || currentMcmBooking.error
                     || (manualNextMcm ? formReadOnly : bookingResult?.kind === 'booked' && bookingResult.event.status !== 'scheduled')) return null;
-                const noChoices = manualNextMcm && !currentMcmBooking.choices?.length;
                 const notice = savingNextMcm ? 'Saving the selected meeting…' : nextBookingNotice || (
-                  noChoices && bookingResult?.kind === 'unavailable' ? bookingResult.reason : ''
+                  manualNextMcm && !currentMcmBooking.historyUnavailable
+                    && !currentMcmBooking.choices?.length && bookingResult?.kind === 'unavailable' ? bookingResult.reason : ''
                 );
                 return <NextReviewBookingLink family={family} booked={bookingResult?.kind === 'booked'} busy={findingNextBooking}
-                  disabled={noChoices || pendingNextMcm !== null}
+                  disabled={pendingNextMcm !== null}
                   feedback={notice && <p role="status" className="mt-2 font-semibold">{notice}
                     {pendingNextMcm && !savingNextMcm && <button type="button" className="ml-2 underline"
                       onClick={() => void persistNextMcm(pendingNextMcm)}>Retry saving selection</button>}
@@ -2315,8 +2340,19 @@ function ReviewInstanceContent({
     </>
   );
 
-  const chooseNextMcmDialog = choosingNextMcm && currentMcmBooking?.choices?.length ? (
-    <NextMcmChoiceDialog choices={currentMcmBooking.choices} selectedKey={currentMcmBooking.selectedKey ?? null}
+  const currentMcmEvent = currentMcmBooking?.learnerCalendarEvents?.find(event =>
+    [event.id, event.eventKey, event.formEventKey].includes(mcmInstanceId));
+  const currentMcmAction = currentMcmEvent && !bookingReadOnly && !currentMcmEvent.organizerManaged
+    ? definition?.booking?.canReschedule ? 'reschedule' : definition?.booking?.canBook ? 'book' : null
+    : null;
+  const currentMcmChoice = currentMcmEvent && currentMcmAction ? { event: currentMcmEvent, action: currentMcmAction } as const : null;
+  const nextMcmChoices = currentMcmBooking?.choices ?? [];
+  const chooseNextMcmDialog = choosingNextMcm && currentMcmBooking ? (
+    <NextMcmChoiceDialog choices={currentMcmChoice ? [currentMcmChoice, ...nextMcmChoices] : nextMcmChoices} calendarEvents={currentMcmBooking.learnerCalendarEvents ?? []}
+      learnerId={String(mcmLearnerId ?? '')} selectedKey={currentMcmBooking.selectedKey ?? null}
+      recommendedKey={currentMcmBooking.recommendedKey ?? null} historyUnavailable={currentMcmBooking.historyUnavailable}
+      currentReviewKey={currentMcmEvent ? eventIdentity(currentMcmEvent) : null}
+      onRetryHistory={() => setMcmBookingRevision(value => value + 1)}
       onClose={() => setChoosingNextMcm(false)} onChoose={event => {
         setChoosingNextMcm(false);
         setNextBookingNotice('');
@@ -2330,6 +2366,18 @@ function ReviewInstanceContent({
           event={nextBookingEvent} viewingAsCoach={isViewingAsCoach}
           onClose={() => setNextBookingEvent(null)}
           onSaved={(updated, notice, options) => {
+            if (manualNextMcm && options.definition.instance.id === mcmInstanceId) {
+              const saved = options.definition;
+              setDefinition(current => current?.instance.id === saved.instance.id ? {
+                ...current, booking: saved.booking, localStatus: saved.localStatus, readOnly: saved.readOnly,
+                canCancelMeeting: saved.canCancelMeeting, instance: { ...current.instance, status: saved.instance.status },
+              } : current);
+              onStatusChanged?.(updated.status);
+              setNextBookingNotice(notice);
+              setMcmBookingRevision(value => value + 1);
+              if (!options.keepOpen) setNextBookingEvent(null);
+              return;
+            }
             if (manualNextMcm) {
               if (!options?.keepOpen) setNextBookingEvent(null);
               void persistNextMcm({ reviewKey: updated.formEventKey || updated.eventKey || updated.id, notice });

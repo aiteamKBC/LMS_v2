@@ -87,6 +87,7 @@ export interface NextBookingEvent {
   source?: string;
   reviewSource?: string | null;
   occurrenceNumber?: number | null;
+  sequence?: number | null;
   targetDate?: string | null;
   date?: string | null;
   status: string;
@@ -140,26 +141,35 @@ export type AptemMcmOption<T extends NextBookingEvent> = { event: T; action: 'bo
 
 export function aptemMcmBookingPlan<T extends NextBookingEvent>(events: T[], currentId: string, savedKey: string | null): {
   choices: AptemMcmOption<T>[];
+  recommended: T | null;
   result: NextBookingResult<T>;
 } {
   const matches = (event: T, key: string) => [event.id, event.eventKey, event.formEventKey].includes(key);
   const current = events.find(event => matches(event, currentId));
   if (!current || !current.learnerId || current.source !== 'mcr' || current.reviewSource !== 'aptem') {
-    return { choices: [], result: { kind: 'unavailable', reason: 'This review could not be matched to the booking calendar.' } };
+    return { choices: [], recommended: null, result: { kind: 'unavailable', reason: 'This review could not be matched to the booking calendar.' } };
   }
-  const sameSeries = events.filter(event => event !== current && event.reviewSource === 'aptem'
-    && event.source === 'mcr' && event.learnerId === current.learnerId && !event.bookingOnly);
+  const sameSeries = events.filter(event => !matches(event, currentId) && event.reviewSource === 'aptem'
+    && event.source === 'mcr' && String(event.learnerId) === String(current.learnerId) && !event.bookingOnly);
   const reference = mcmOrder(current);
   const choices: AptemMcmOption<T>[] = [];
   for (const event of sameSeries) {
-    if (event.organizerManaged || !reference || (mcmOrder(event) <= reference && !(savedKey && matches(event, savedKey)))) continue;
-    if (confirmedLmsMcmAppointment(event) && event.status === 'scheduled') {
+    if (event.organizerManaged) continue;
+    if (confirmedLmsMcmAppointment(event) && ['scheduled', 'in-progress'].includes(event.status)) {
       choices.push({ event, action: 'reschedule' });
-    } else if (!event.bookingReserved && (event.status === 'not-scheduled' || event.status === 'scheduled')) {
+    } else if (!event.bookingReserved && ['not-scheduled', 'scheduled', 'in-progress'].includes(event.status)) {
       choices.push({ event, action: 'book' });
     }
   }
   choices.sort((left, right) => mcmOrder(left.event).localeCompare(mcmOrder(right.event)));
+  const programmeNumber = (event: T) => event.occurrenceNumber ?? event.sequence;
+  const currentNumber = programmeNumber(current);
+  const programmeRecommendation = currentNumber != null
+    ? choices.filter(({ event }) => programmeNumber(event) > currentNumber)
+      .sort((left, right) => programmeNumber(left.event) - programmeNumber(right.event))[0]?.event
+    : undefined;
+  const recommended = programmeRecommendation ?? choices.find(({ event }) =>
+    (currentNumber == null || programmeNumber(event) == null) && reference && mcmOrder(event) > reference)?.event;
 
   // Continue to show an existing immediate booking on forms saved before
   // manual selection. Only an explicit coach choice can set the saved key.
@@ -168,12 +178,12 @@ export function aptemMcmBookingPlan<T extends NextBookingEvent>(events: T[], cur
     ? sameSeries.find(event => matches(event, savedKey))
     : legacy?.kind === 'booked' && sameSeries.includes(legacy.event) ? legacy.event : undefined;
   if (selected && confirmedLmsMcmAppointment(selected)) {
-    return { choices, result: { kind: 'booked', event: selected } };
+    return { choices, recommended: recommended ?? null, result: { kind: 'booked', event: selected } };
   }
   const reason = savedKey ? 'The selected meeting has no confirmed LMS booking.'
-    : choices.length ? 'Choose an upcoming Monthly Coaching Meeting.'
-      : 'There are no eligible upcoming Monthly Coaching Meetings for this learner.';
-  return { choices, result: { kind: 'unavailable', reason } };
+    : choices.length ? 'Choose a Monthly Coaching Meeting.'
+      : 'There are no other eligible Monthly Coaching Meetings for this learner.';
+  return { choices, recommended: recommended ?? null, result: { kind: 'unavailable', reason } };
 }
 
 /** Select only the immediate next occurrence of the same review for this learner. */

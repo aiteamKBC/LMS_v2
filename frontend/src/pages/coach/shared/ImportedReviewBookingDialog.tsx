@@ -11,7 +11,7 @@ interface Props {
   event: CoachCalendarEvent;
   viewingAsCoach: boolean;
   onClose: () => void;
-  onSaved: (event: CoachCalendarEvent, notice: string, options?: { keepOpen: boolean }) => void;
+  onSaved: (event: CoachCalendarEvent, notice: string, options: { keepOpen?: boolean; definition: ReviewInstanceFormDefinition }) => void;
 }
 
 const fieldClass = 'mt-1.5 block h-10 w-full min-w-0 rounded-lg border border-foreground-200 bg-white px-3 text-sm font-medium text-foreground-800 focus-visible:border-primary-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-200';
@@ -78,7 +78,7 @@ export default function ImportedReviewBookingDialog({ event, viewingAsCoach, onC
             calendarEventKey: saved.eventKey, scheduledDate: saved.scheduledDate, scheduledTime: saved.scheduledTime,
             durationMinutes: saved.durationMinutes ?? undefined, meetingLink: saved.meetingLink ?? undefined,
             syncState: saved.syncState as CoachCalendarEvent['syncState'], syncWarning: undefined,
-          }), 'Existing meeting linked automatically.', { keepOpen: true });
+          }), 'Existing meeting linked automatically.', { keepOpen: true, definition: updated });
         },
       })
         .then(data => {
@@ -196,9 +196,9 @@ export default function ImportedReviewBookingDialog({ event, viewingAsCoach, onC
         setDate(saved.scheduledDate);
         setTime(saved.scheduledTime);
         setDuration(saved.durationMinutes ?? 60);
-        onSaved(savedEvent, notice, { keepOpen: true });
+        onSaved(savedEvent, notice, { keepOpen: true, definition: updated });
       } else {
-        onSaved(savedEvent, notice);
+        onSaved(savedEvent, notice, { definition: updated });
       }
     } catch (err) {
       if (activeRef.current) setError(err instanceof Error ? err.message : 'Unable to save this review booking.');

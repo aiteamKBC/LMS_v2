@@ -133,7 +133,7 @@ it('moves an in-progress Personal Support Plan meeting without changing its plan
     definition.booking));
   expect(bookMigratedReview).not.toHaveBeenCalled();
   expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ status: 'in-progress', scheduledTime: '11:00' }),
-    'Review rescheduled.');
+    'Review rescheduled.', expect.objectContaining({ definition: expect.any(Object) }));
 });
 
 it('books an in-progress imported Progress Review only when the server allows it', async () => {
@@ -166,7 +166,7 @@ it('books an in-progress imported Progress Review only when the server allows it
   await userEvent.click(confirm);
   await waitFor(() => expect(bookMigratedReview).toHaveBeenCalledTimes(1));
   expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ status: 'in-progress' }),
-    'Review scheduled.');
+    'Review scheduled.', expect.objectContaining({ definition: expect.any(Object) }));
 });
 
 it('explains why an Outlook conflict still reserves LMS time', async () => {
