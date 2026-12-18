@@ -134,8 +134,13 @@ def without_held_transfers(rows):
     held = related.filter(target_kind=JOB_KIND, scope__state='review_required',
                           scope__reason__in=POST_ENCODE_REVIEWS)
     opening = related.filter(target_kind=PART_KIND, scope__revoked_at__isnull=True)
+    # The encoder finishes independently. A processing parent still has to
+    # publish the delay to the learner, as does an interrupted publication.
+    # Only suppress settled holds. Lease expiry and backoff are checked by
+    # the caller, and dispatch never relaunches a terminal review.
     return rows.exclude(Exists(held), ~Exists(opening), target_kind='live_session',
-                        scope__tutor_video_version=VERSION)
+                        scope__tutor_video_version=VERSION, status__in=('failed', 'queued'),
+                        lease_until__isnull=True, scope__tutor_publication_pending__isnull=True)
 
 
 def run_pending(limit=10, *, kinds=KINDS, series_ids=()):

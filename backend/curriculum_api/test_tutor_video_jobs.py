@@ -73,6 +73,57 @@ class TutorVideoJobsTests(TestCase):
             self.assertEqual(run_pending(), 2)
             process.assert_any_call(self.asset.pk)
 
+    def test_new_hold_publishes_one_delay_and_retries_failed_publication_without_encoding(self):
+        from . import recording_retry, session_bunny
+
+        job = self.held_import()
+        self.asset.status = 'processing'
+        self.asset.scope['recording_retry'] = {'failures': 0}
+        self.asset.save()
+        now = timezone.now()
+        states = []
+
+        def transfer(asset, **kwargs):
+            jobs.transfer_if_required(asset, {}, asset.source_at_start)
+
+        def publish(asset):
+            states.append(asset.status)
+            if len(states) == 1:
+                raise RuntimeError('Synthetic publication outage')
+
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'), \
+                patch.object(session_bunny, 'transfer_recording', side_effect=transfer), \
+                patch.object(session_bunny, 'publish_outcome', side_effect=publish), \
+                patch.object(recording_retry, 'clock', return_value=now) as clock:
+            self.assertEqual(recording_retry.run_pending(), 1)
+            self.assertEqual(states, ['failed'])
+            self.assertEqual(recording_retry.run_pending(), 0)
+            clock.return_value = now + timedelta(hours=2)
+            self.assertEqual(recording_retry.run_pending(), 1)
+            self.assertEqual(states, ['failed', 'failed'])
+            clock.return_value = now + timedelta(hours=4)
+            self.assertEqual(recording_retry.run_pending(), 0)
+        self.asset.refresh_from_db()
+        job.refresh_from_db()
+        self.assertEqual(self.asset.status, 'failed')
+        self.assertIn('privacy review', self.asset.error)
+        self.assertIsNone(self.asset.lease_until)
+        self.assertEqual(job.scope['state'], 'review_required')
+        self.aws.run_task.assert_not_called()
+        self.client.upload.assert_not_called()
+
+    def test_expired_parent_lease_cannot_strand_the_first_review_notice(self):
+        from .recording_retry import run_pending
+        self.held_import()
+        self.asset.lease_until = timezone.now() + timedelta(minutes=5)
+        self.asset.save()
+        with patch('curriculum_api.video_imports.process') as process:
+            self.assertEqual(run_pending(), 0)
+            self.asset.lease_until = timezone.now() - timedelta(minutes=1)
+            self.asset.save()
+            self.assertEqual(run_pending(), 1)
+            process.assert_called_once_with(self.asset.pk)
+
     def test_reviewed_opening_can_still_reach_the_normal_publisher(self):
         from .recording_retry import run_pending
         from .tutor_video_evidence import PART_KIND

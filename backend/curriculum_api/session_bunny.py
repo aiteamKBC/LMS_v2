@@ -205,7 +205,7 @@ def enqueue_recording(series, occurrence, artifact, module):
     if not created and asset.status == 'failed':
         from .recording_retry import without_held_transfers
         # Seeing the original in Teams again is not approval to clear its error.
-        failed = CurriculumVideoImport.objects.filter(pk=asset.pk, status='failed')
+        failed = CurriculumVideoImport.objects.filter(pk=asset.pk, status='failed', lease_until__isnull=True)
         without_held_transfers(failed).update(status='queued', error='')
         asset.refresh_from_db()
     return asset
