@@ -23,7 +23,7 @@ ERROR_TYPES = frozenset({'Unknown','MissingBunnyCredential','VideoImportError','
 REASONS=frozenset({'none','configuration','provider','source_unavailable','code_failure','privacy_review'})
 CODE_ERRORS=frozenset({'KeyError','TypeError','AttributeError','ProgrammingError','IntegrityError','AssertionError'})
 REVIEW_REASONS=frozenset({'unknown','prepared_video_frame_metadata_changed','shared_content_not_confirmed',
-    'processing_retries_exhausted','processor_memory_limit_or_forced_stop','processor_disk_space_exhausted',
+    'processing_retries_exhausted','processor_image_missing','processor_memory_limit_or_forced_stop','processor_disk_space_exhausted',
     'processor_progress_or_time_limit','provider_access_requires_review','launch_confirmation_expired',
     'processor_code_requires_review','lecturer_identity_unverified','lecturer_camera_unconfirmed','prelecture_excluded',
     'verified_render_replacement'})

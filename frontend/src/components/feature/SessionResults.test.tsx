@@ -518,6 +518,41 @@ describe('Saved session results', () => {
     await waitFor(() => expect(coachFetch).toHaveBeenCalledTimes(1));
   });
 
+  it('offers permitted material when a learner recording fails and recovers on a saved refresh', async () => {
+    const failed = { id: 'failed', type: 'recording', state: 'failed' };
+    fetchMock.mockImplementation(() => ok({ sessions: [{ ...session, artifacts: [
+      failed, session.artifacts[1], { id: 'slides', type: 'attachment', state: 'ready', fileName: 'Slides.pdf' },
+    ] }] }));
+    render(<MemoryRouter><SessionResults seriesId="S1" sessionNumber={1} learner={{ kind: 'commercial', id: '7' }} /></MemoryRouter>);
+    expect(await screen.findByText(/taking longer than expected/)).toBeInTheDocument();
+    expect(screen.queryByText(/administrator can request/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Session recording 1')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Download Slides.pdf' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View available transcripts' }));
+    expect(screen.getByText('Speaker: Saved lesson.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'recordings' }));
+    fetchMock.mockImplementation(() => ok({ sessions: [session] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh saved results' }));
+    await screen.findByLabelText('Session recording 1');
+    expect(screen.queryByText(/taking longer than expected/)).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.every(([url]) => !String(url).includes('/sync'))).toBe(true);
+  });
+
+  it('keeps playable parts and hides unavailable and private alternatives', async () => {
+    fetchMock.mockImplementation(() => ok({ sessions: [{ ...session, artifacts: [
+      session.artifacts[0], { id: 'held', type: 'recording', state: 'failed' },
+      { ...session.artifacts[1], hiddenFromLearners: true },
+      { id: 'hidden', type: 'attachment', fileName: 'Hidden.pdf', state: 'ready', hiddenFromLearners: true },
+    ] }] }));
+    render(<MemoryRouter><SessionResults seriesId="S1" sessionNumber={1} learner={{ kind: 'apprenticeship', id: '8' }} /></MemoryRouter>);
+    await screen.findByText('1 of 2 recording parts available');
+    expect(screen.getByLabelText('Session recording 1')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Session recording 2')).not.toBeInTheDocument();
+    expect(screen.queryByText('View available transcripts')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Hidden.pdf/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/session files below/)).not.toBeInTheDocument();
+  });
+
   it('shows a failed archive without attempting playback', async () => {
     fetchMock.mockImplementation(() => ok({ sessions: [{ ...session, artifacts: [{ id: 'A', type: 'recording', state: 'failed' }] }],
       job: { live_session_id: 'S1', state: 'failed', last_error: 'Recording storage needs retry.' } }));
