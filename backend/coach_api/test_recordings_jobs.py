@@ -749,6 +749,46 @@ class RecordingJobsTests(unittest.TestCase):
             jobs.ensure_jobs([('attendance', context)], refresh=True)
             self.assertEqual(jobs.claim_job(('attendance',)).pk, job.pk)
 
+    def test_failed_evidence_pauses_attendance_and_recovery_without_video_wakes_one_waiter(self):
+        now = clock.now()
+        context = {**CONTEXT, 'start': '2026-12-01T09:00:00+00:00', 'end': '2026-12-01T10:00:00+00:00'}
+        source = self.make(context=context, state='failed', retryable=False, error_code='evidence_external_tenant',
+                           next_run_at=now + timedelta(hours=12))
+        waiting = self.make('attendance', context, next_run_at=now)
+        other = self.make('attendance', {**context, 'event': 'other'}, state='idle',
+                          result={}, next_run_at=now + timedelta(hours=2))
+        with patch.object(jobs.timezone, 'now', return_value=now), patch.object(sync, 'fetch_attendance') as read:
+            jobs.execute_job(jobs.claim_job(('attendance',)))
+            waiting.refresh_from_db()
+            source.refresh_from_db()
+            read.assert_not_called()
+            self.assertEqual(waiting.next_run_at, now + timedelta(hours=4))
+            self.assertEqual(source.state, 'failed')
+            self.assertEqual(source.next_run_at, now + timedelta(hours=12))
+            self.assertIsNone(jobs.claim_job(('attendance',)))
+            jobs.ensure_jobs([('evidence', context)], refresh=True)
+            with patch.object(sync, 'fetch_recordings', return_value=('users/coach/onlineMeetings/meeting', OWNER, [])):
+                jobs.execute_job(jobs.claim_job(('evidence',)))
+            waiting.refresh_from_db()
+            other.refresh_from_db()
+            self.assertEqual(waiting.next_run_at, now)
+            self.assertEqual(other.next_run_at, now + timedelta(hours=2))
+            self.assertEqual(jobs.claim_job(('attendance',)).key, waiting.pk)
+
+    def test_queued_or_transient_evidence_still_rechecks_quickly_and_manual_refresh_wins(self):
+        now = clock.now()
+        with patch.object(jobs.timezone, 'now', return_value=now):
+            for index, (state, retryable, delay) in enumerate([
+                    ('queued', True, 30), ('failed', True, 30), ('failed', False, 14400)]):
+                context = {**CONTEXT, 'event': str(index)}
+                self.make(context=context, state=state, retryable=retryable)
+                row = self.make('attendance', context, next_run_at=now)
+                jobs.execute_job(jobs.claim_job(('attendance',)))
+                row.refresh_from_db()
+                self.assertEqual(row.next_run_at, now + timedelta(seconds=delay))
+            jobs.ensure_jobs([('attendance', context)], refresh=True)
+            self.assertEqual(jobs.claim_job(('attendance',)).pk, row.pk)
+
     def test_late_recording_wakes_only_matching_idle_attendance_once(self):
         context = {**CONTEXT, 'start': '2026-12-01T09:00:00+00:00', 'end': '2026-12-01T10:00:00+00:00'}
         self.make(context=context)
