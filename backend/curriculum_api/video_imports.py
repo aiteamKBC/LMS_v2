@@ -313,10 +313,13 @@ def process(import_id, file_obj=None, *, session_lease_id=None):
                 if asset.target_kind == 'live_session':
                     from .session_bunny import publish_outcome
                     publish_outcome(asset)
+                    asset.scope.pop('tutor_publication_pending', None)
                 else:
                     from coach_api.recordings_bunny import publish
                     publish(asset)
             except Exception as failure:
+                if asset.target_kind == 'live_session' and asset.scope.get('tutor_video_binding'):
+                    asset.scope['tutor_publication_pending'] = True
                 if failure_for_retry is None:
                     failure_stage = 'publication'
                 failure_for_retry = failure_for_retry or failure
