@@ -20,8 +20,10 @@ import { roleNavMap } from '@/mocks/navigation';
 import responseTableStyles from './ResponsesTable.module.css';
 import { useFeedbackTabResource } from '@/features/feedback/useFeedbackTabResource';
 
-type Tab = 'overview' | 'forms' | 'responses' | 'insights';
-const tabLabels: Record<Tab, string> = { overview: 'Overview', forms: 'Forms', responses: 'Responses', insights: 'Analytics' };
+import { SatisfactionInbox } from './SatisfactionInbox';
+
+type Tab = 'overview' | 'forms' | 'responses' | 'insights' | 'satisfaction';
+const tabLabels: Record<Tab, string> = { overview: 'Overview', forms: 'Forms', responses: 'Responses', insights: 'Analytics', satisfaction: 'Satisfaction' };
 type ResponseRow = Omit<FeedbackResponse, 'id' | 'formId' | 'templateKey' | 'startedAt'> & {
   id: number | string; formId: number | null; templateKey: string | null; startedAt: string | null; enteredEmail?: string;
 };
@@ -40,10 +42,10 @@ function FeedbackWorkspace() {
   const { params, change, open, close, remember, privateFilters } = useFeedbackNavigation();
   const requestedTab = params.get('tab');
   const tab: Tab = requestedTab === 'analytics' || requestedTab === 'insights' ? 'insights'
-    : requestedTab === 'forms' || requestedTab === 'responses' ? requestedTab : 'overview';
+    : requestedTab === 'forms' || requestedTab === 'responses' || requestedTab === 'satisfaction' ? requestedTab : 'overview';
   const setTab = (next: Tab, formId?: number) => {
-    if (next !== tab) change({ tab: next === 'insights' ? 'analytics' : next, ...(formId ? { formId, status: null } : {}) },
-      formId ? { privateFilters: { tutor: '', coach: '', learner: '' } } : {});
+    if (next !== tab) change({ satisfactionId: null, tab: next === 'insights' ? 'analytics' : next, ...(formId ? { formId, status: null } : {}) },
+      formId ? { privateFilters: { tutor: '', coach: '', learner: '' } } : { overlay: false });
   };
   const [revision, setRevision] = useState(0);
   const responseId = positiveId(params.get('response'));
@@ -62,7 +64,7 @@ function FeedbackWorkspace() {
   const viewing = hasDetail ? detail.data : null;
   const [insightsOpened, setInsightsOpened] = useState(tab === 'insights' && listMounted);
   useEffect(() => { if (tab === 'insights' && listMounted) setInsightsOpened(true); }, [tab, listMounted]);
-  const formData = useFeedbackTabResource(feedbackApi.listForms, listMounted && tab !== 'insights', revision);
+  const formData = useFeedbackTabResource(feedbackApi.listForms, listMounted && tab !== 'insights' && tab !== 'satisfaction', revision);
   const selectedForm = positiveId(params.get('formId'));
   const showResponses = listMounted && tab === 'responses';
   const allResponses = useFeedbackTabResource(loadResponses, showResponses && !selectedForm, revision);
@@ -101,7 +103,7 @@ function FeedbackWorkspace() {
   const closeForm = () => close('assign', 'assigned', 'versions', 'source', 'recipientPage', 'mcm', 'period', 'day', 'dayPage', 'from', 'to', 'coachPage');
   const closeResponse = () => close('response', 'qrResponse');
   const refresh = useCallback(() => setRevision(value => value + 1), []);
-  const required = tab === 'insights' ? [] : tab === 'responses' ? [formData, responseData] : [formData];
+  const required = tab === 'insights' || tab === 'satisfaction' ? [] : tab === 'responses' ? [formData, responseData] : [formData];
   const loading = required.some(resource => resource.loading);
   const unavailable = required.some(resource => !resource.data);
 
@@ -126,7 +128,7 @@ function FeedbackWorkspace() {
 
   return <WorkspaceShell role="engagement" roleLabel={nav.label} navItems={nav.items} workspaceLabel={nav.workspaceLabel} pageTitle="Feedback" pageSubtitle="Create, assign, and analyse learner feedback forms" userName={operator.name} userRole={operator.role}>
     {listMounted && <div className="space-y-5 p-6">
-      {tab !== 'insights' && <>
+      {tab !== 'insights' && tab !== 'satisfaction' && <>
       <WorkspaceHeroBanner
         heading="h1"
         title="Feedback Forms"
@@ -140,6 +142,7 @@ function FeedbackWorkspace() {
       ].map(([label, value, icon]) => <div key={String(label)} className="rounded-xl border border-foreground-200/60 bg-background-50 p-4"><div className="flex items-center justify-between"><div><p className="text-xs text-foreground-500">{label}</p><p className="mt-1 text-2xl font-bold text-foreground-900">{value}</p></div><span className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary-50 text-primary-600"><i className={`${icon} text-lg`} /></span></div></div>)}</div>
       </>}
       <div className="ui-page-tabs flex gap-1 overflow-x-auto rounded-lg bg-background-100 p-1">{(Object.keys(tabLabels) as Tab[]).map(value => <button key={value} aria-pressed={tab === value} onClick={() => setTab(value)} className={`${button} !transition-none whitespace-nowrap ${tab === value ? 'primary-action text-white shadow-sm' : 'bg-transparent text-foreground-600 hover:bg-background-50'}`}>{tabLabels[value]}</button>)}</div>
+      {tab === 'satisfaction' && <SatisfactionInbox />}
       {required.map((resource, index) => resource.error && <div key={index} role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{resource.error} <button type="button" className="font-semibold underline" onClick={resource.reload}>Retry feedback</button></div>)}
        {loading ? <div  className="rounded-xl border bg-white p-10 text-center text-sm text-foreground-400"><LoadingSkeleton label={"Loading feedback…"} variant="rows" /></div> : !unavailable && <>
         {tab === 'overview' && <><Overview analytics={analytics} forms={forms} analyticsLoading={analyticsData.loading} onViewForms={() => setTab('forms')} />{analyticsData.error && <div role="alert" className="text-sm text-rose-700">{analyticsData.error} <button type="button" onClick={analyticsData.reload}>Retry overview analytics</button></div>}</>}

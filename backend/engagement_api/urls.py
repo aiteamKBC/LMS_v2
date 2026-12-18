@@ -1,5 +1,5 @@
 from django.urls import path
-from . import employer_feedback
+from . import employer_feedback, learner_satisfaction
 from . import response_emails
 from . import lecture_recipient_links
 from . import lecture_reviews
@@ -11,6 +11,8 @@ from . import qr_feedback
 from . import event_checkin, event_emails, event_feedback_views, event_rsvp_views, feedback, lecture_public_feedback, shared_reward_views, views, learning_policy_views
 
 urlpatterns = [
+    path('feedback/satisfaction/', learner_satisfaction.collection, name='learner-satisfaction'),
+    path('feedback/satisfaction/<int:pk>/', learner_satisfaction.detail, name='learner-satisfaction-detail'),
     path('feedback/lecture-reviews/', lecture_reviews.review, name='feedback-lecture-reviews'),
     path('feedback/quality-tickets/', quality_ticket_management.collection, name='feedback-quality-ticket-management-list'),
     path('feedback/quality-tickets/<int:pk>/', quality_ticket_management.detail, name='feedback-quality-ticket-management-detail'),
