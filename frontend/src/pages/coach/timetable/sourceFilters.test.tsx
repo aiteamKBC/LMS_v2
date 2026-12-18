@@ -217,6 +217,26 @@ it('filters eligible Outlook occurrences across meeting types and opens learner 
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
+it('shows Outlook appointments and restores review linking after an evidence outage', async () => {
+  let available = false;
+  fetchCoach.mockImplementation((url: string) => Promise.resolve(url.includes('/timetable/outlook?')
+    ? Response.json({
+      events: [{ ...progress, reference: available ? 'review-ref' : null }],
+      evidenceLinksAvailable: available,
+    })
+    : Response.json({ events: [] })));
+  render(<MemoryRouter><CoachTimetablePage /></MemoryRouter>);
+  const day = within(document.getElementById('coach-day-events-2026-12-15')!);
+  await day.findByTitle(progress.title);
+  expect(screen.getByText(/Review linking is temporarily unavailable/)).toBeVisible();
+  expect(screen.getByRole('button', { name: /^Not linked to a review/ })).toBeDisabled();
+  available = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Retry linking' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Not linked to a review/ })).toBeEnabled());
+  expect(screen.queryByText(/Review linking is temporarily unavailable/)).not.toBeInTheDocument();
+  expect(day.getByTitle(progress.title)).toBeVisible();
+});
+
 it('explains read-only access on an unlinked meeting without opening the linking workflow', async () => {
   identity.readOnly = true;
   fetchCoach.mockImplementation((url: string) => Promise.resolve(Response.json({ events:

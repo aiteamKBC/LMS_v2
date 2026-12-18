@@ -1,9 +1,18 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { AppIcon } from '@/components/feature/AppIcon';
 import type { McmPlanning, McmTarget, McmTargetOutcome } from '@/api/reviewInstances';
+import { BUSINESS_TIME_ZONE } from '@/lib/timeZones';
 import { dueLabel, firstTargetGap, type TargetGap } from './McmPlanningSection.helpers';
 
 const MAX_TARGETS = 10;
+const monthFormat = new Intl.DateTimeFormat('en-GB', { month: 'long', timeZone: 'UTC' });
+const monthOptions = Array.from({ length: 12 }, (_, index) => ({
+  value: String(index + 1).padStart(2, '0'),
+  label: monthFormat.format(new Date(Date.UTC(2020, index, 1))),
+}));
+const dateFieldClass = 'mt-1 block h-10 w-full rounded-lg border border-background-300 bg-white px-2 text-sm font-normal focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500';
+
+type TargetMonthDraft = { month: string; year: string };
 
 const outcomes: { value: McmTargetOutcome; label: string }[] = [
   { value: 'not-reviewed', label: 'Not reviewed yet' },
@@ -33,11 +42,15 @@ export function McmPlanningSection({ planning, targets, previousOutcomes, onTarg
 }) {
   const [previousOpen, setPreviousOpen] = useState(false);
   const [openTargetId, setOpenTargetId] = useState<string | null>(null);
+  const [monthDrafts, setMonthDrafts] = useState<Record<string, TargetMonthDraft>>({});
+  const [customYearTargets, setCustomYearTargets] = useState<Record<string, boolean>>({});
+  const currentYear = Number(new Intl.DateTimeFormat('en-GB', { year: 'numeric', timeZone: BUSINESS_TIME_ZONE }).format(new Date()));
+  const suggestedYears = Array.from({ length: 16 }, (_, offset) => String(currentYear - 5 + offset));
   const panelId = useId();
   const invalidWasShown = useRef(false);
   const pendingNewTargetId = useRef<string | null>(null);
   const addTargetRef = useRef<HTMLButtonElement>(null);
-  const missingFieldRef = useRef<HTMLTextAreaElement | HTMLInputElement | null>(null);
+  const missingFieldRef = useRef<HTMLTextAreaElement | HTMLSelectElement | HTMLInputElement | null>(null);
   useEffect(() => {
     if (invalid && !invalidWasShown.current) {
       const gap = firstTargetGap(targets);
@@ -55,6 +68,17 @@ export function McmPlanningSection({ planning, targets, previousOutcomes, onTarg
   }, [focusRequest, openTargetId, readOnly]);
   const updateTarget = (index: number, change: Partial<McmTarget>) => {
     onTargetsChange(targets.map((target, position) => position === index ? { ...target, ...change } : target));
+  };
+  const updateTargetMonth = (index: number, date: TargetMonthDraft) => {
+    const target = targets[index];
+    const dueMonth = date.month && /^[1-9]\d{3}$/.test(date.year) ? `${date.year}-${date.month}` : '';
+    setMonthDrafts(drafts => {
+      const next = { ...drafts };
+      if (dueMonth) delete next[target.id];
+      else next[target.id] = date;
+      return next;
+    });
+    if (dueMonth || target.dueMonth) updateTarget(index, { dueMonth, dueAt: '', dueLocal: undefined });
   };
   const addTarget = (legacy?: McmTarget) => {
     const target = newTarget(legacy);
@@ -107,6 +131,13 @@ export function McmPlanningSection({ planning, targets, previousOutcomes, onTarg
         {targets.map((target, index) => {
           const open = openTargetId === target.id;
           const detailsId = `${panelId}-target-${index}`;
+          const [savedYear = '', savedMonth = ''] = target.dueMonth?.split('-') ?? [];
+          const { month, year } = monthDrafts[target.id] ?? { month: savedMonth, year: savedYear };
+          const missingDate = focusRequest?.targetId === target.id && focusRequest.field === 'dueAt';
+          const customYear = customYearTargets[target.id];
+          const yearOptions = /^[1-9]\d{3}$/.test(year) && !suggestedYears.includes(year)
+            ? [...suggestedYears, year].sort()
+            : suggestedYears;
           return <article key={target.id}>
             <button type="button" aria-expanded={open} aria-controls={open ? detailsId : undefined} aria-label={`${readOnly ? 'View' : 'Edit'} target ${index + 1}: ${target.focus.trim() || 'New target'}`} onClick={() => setOpenTargetId(open ? null : target.id)} className={`flex w-full items-center gap-3 px-3 py-3 text-left hover:bg-primary-50/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary-500 sm:px-4 ${open ? 'bg-primary-50/40' : ''}`}>
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary-50 text-xs font-bold text-primary-700">{index + 1}</span>
@@ -133,10 +164,42 @@ export function McmPlanningSection({ planning, targets, previousOutcomes, onTarg
                   </label>
                 </div>
                 <div className="mt-4 flex flex-wrap items-end justify-between gap-3 border-t border-background-200 pt-3">
-                  <label className="block w-full text-xs font-semibold text-foreground-800 sm:w-auto">Target month and year *
-                    <input ref={element => { if (focusRequest?.targetId === target.id && focusRequest.field === 'dueAt') missingFieldRef.current = element; }} type="month" value={target.dueMonth || ''} onChange={event => updateTarget(index, { dueMonth: event.target.value, dueAt: '', dueLocal: undefined })} className="mt-1 block h-10 w-full rounded-lg border border-background-300 bg-white px-3 text-sm font-normal focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 sm:w-64" />
+                  <fieldset className="min-w-0 w-full text-xs font-semibold text-foreground-800 sm:w-72">
+                    <legend>Target month and year *</legend>
+                    <div className="mt-1 grid grid-cols-2 gap-2">
+                      <label className="min-w-0">Month
+                        <select ref={element => { if (missingDate && !month) missingFieldRef.current = element; }}
+                          value={month} onChange={event => updateTargetMonth(index, { month: event.target.value, year })}
+                          aria-required="true" aria-invalid={invalid && missingDate && !month} className={dateFieldClass}>
+                          <option value="">Select month</option>
+                          {monthOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                        </select>
+                      </label>
+                      <div className="min-w-0">
+                        <label className="block">Year
+                          <select ref={element => { if (missingDate && month && !customYear) missingFieldRef.current = element; }}
+                            value={customYear ? 'other' : year}
+                            onChange={event => {
+                              const selection = event.target.value;
+                              setCustomYearTargets(current => ({ ...current, [target.id]: selection === 'other' }));
+                              if (selection !== 'other') updateTargetMonth(index, { month, year: selection });
+                            }}
+                            aria-required="true" aria-invalid={invalid && missingDate && !customYear && !year} className={dateFieldClass}>
+                            <option value="">Select year</option>
+                            {yearOptions.map(option => <option key={option} value={option}>{option}</option>)}
+                            <option value="other">Other year</option>
+                          </select>
+                        </label>
+                        {customYear && <label className="mt-2 block">Enter year
+                          <input ref={element => { if (missingDate && month) missingFieldRef.current = element; }}
+                            inputMode="numeric" maxLength={4} placeholder="YYYY" value={year}
+                            onChange={event => updateTargetMonth(index, { month, year: event.target.value.replace(/\D/g, '') })}
+                            aria-required="true" aria-invalid={invalid && missingDate && !/^[1-9]\d{3}$/.test(year)} className={dateFieldClass} />
+                        </label>}
+                      </div>
+                    </div>
                     {(target.dueMonth || target.dueAt) && <span className="mt-1 block text-xs font-medium text-foreground-600">{target.dueAt && !target.dueMonth ? 'Previously saved exact deadline' : 'Selected'}: {dueLabel(target)}</span>}
-                  </label>
+                  </fieldset>
                   <button type="button" aria-label={`Remove target ${index + 1}`} onClick={() => { onTargetsChange(targets.filter((_, position) => position !== index)); setOpenTargetId(null); }} className="rounded-lg px-2 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-600">Remove target</button>
                 </div>
               </>}

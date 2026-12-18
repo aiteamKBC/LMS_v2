@@ -6,7 +6,7 @@ from django.views.decorators.http import require_http_methods
 from .auth import coach_access_required
 from .booking_reservations import review_occupies_slot
 from .migrated_completion_views import _coach_review, _locked_overlay, _payload
-from .migrated_reviews import EDITABLE_STATUSES
+from .migrated_reviews import EDITABLE_STATUSES, review_family
 from .review_sources import ReviewIdentityConflict, booking_for_overlay
 
 
@@ -15,7 +15,7 @@ IMPORTED_PREFIX = "imported-review:"
 
 
 def _is_imported_mcm(definition):
-    return bool(definition and definition.get("template", {}).get("reviewTypeCode") == "aptem_mcm")
+    return bool(definition and review_family(definition["historicalReview"].get("type")) == "MCM")
 
 
 def _valid_key(value):
@@ -41,8 +41,6 @@ def next_mcm_selection(request, review_id):
         if not overlay:
             return JsonResponse({"detail": "Monthly Coaching Meeting not found for this coach."}, status=404)
         return _selection_response(overlay)
-    if current.get("readOnly"):
-        return JsonResponse({"detail": "This review is read-only."}, status=409)
 
     data = _payload(request)
     selected_key = data.get("reviewKey") if data else None
