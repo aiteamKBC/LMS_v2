@@ -11,6 +11,7 @@ from django.test import RequestFactory, SimpleTestCase, override_settings
 from django.urls import resolve
 
 from curriculum_api import catalogue_activity as activity
+from curriculum_api.catalogue.infrastructure import authoring_runtime, database_reads
 
 
 @override_settings(TIME_ZONE='Europe/London')
@@ -79,7 +80,7 @@ class CatalogueActivityReadTests(TestCase):
             raise RuntimeError('Catalogue tests require verified isolated SQLite settings.')
         self.db = DatabaseWrapper(config, alias='catalogue_activity_test')
         self.addCleanup(self.db.close)
-        for target in ['curriculum_api.views.connection']:
+        for target in ['curriculum_api.catalogue.infrastructure.database_reads.connection']:
             patcher = patch(target, self.db)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -100,10 +101,10 @@ class CatalogueActivityReadTests(TestCase):
                 columns[table] = {row[1] for row in cursor.fetchall()}
             cursor.execute("INSERT INTO modules VALUES ('A','2026-09-01','mba-legacy','published',NULL,NULL,0),('B','2026-10-01','module_authoring','draft',NULL,NULL,0)")
             cursor.execute("INSERT INTO weeks VALUES ('W1','A',NULL,0,NULL),('W2','B',NULL,0,NULL),('deleted','B','2026-10-01',0,NULL)")
-        patcher = patch.object(activity.views, 'has_column', side_effect=lambda table, key: key in columns.get(table, set()))
+        patcher = patch.object(database_reads, 'column_names', side_effect=lambda table: columns.get(table, set()))
         patcher.start()
         self.addCleanup(patcher.stop)
-        patcher = patch.object(activity.views, 'ensure_module_authoring_tables', side_effect=AssertionError('No DDL on reads'))
+        patcher = patch.object(authoring_runtime, 'ensure_module_authoring_tables', side_effect=AssertionError('No DDL on reads'))
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -121,7 +122,7 @@ class CatalogueActivityReadTests(TestCase):
         with self.db.cursor() as cursor:
             cursor.execute("INSERT INTO live_sessions (id,module_catalogue_id,status,start_datetime,duration_minutes,graph_event_id) VALUES ('S1','A','active','2026-09-01',60,'event-1')")
             cursor.execute("INSERT INTO live_session_occurrences VALUES ('O1','S1','scheduled','2026-11-05T10:00:00Z','2026-11-05T11:00:00Z'),('O2','S1','cancelled','2099-01-01','2099-01-01')")
-        with patch.object(activity.views, 'fetch_all', wraps=activity.views.fetch_all) as fetch:
+        with patch.object(activity, 'fetch_all', wraps=activity.fetch_all) as fetch:
             result = activity.read_catalogue_facts()
         self.assertEqual(fetch.call_count, 1)
         self.assertNotIn('settings_json', fetch.call_args.args[0])
@@ -155,11 +156,18 @@ class CatalogueActivityReadTests(TestCase):
         with self.db.cursor() as cursor:
             cursor.executemany('INSERT INTO modules (module_catalogue_id,start_date,source_type,status,is_programme_deleted) VALUES (%s,%s,%s,%s,%s)',
                                [(f'M{i}', '2026-10-01', 'module_authoring', 'draft', 0) for i in range(801)])
-        with patch.object(activity.views, 'fetch_all', wraps=activity.views.fetch_all) as fetch:
+        with patch.object(activity, 'fetch_all', wraps=activity.fetch_all) as fetch:
             facts = activity.read_catalogue_facts()
         self.assertEqual(len(facts), 803)
         self.assertEqual(fetch.call_count, 3)
         self.assertTrue(all(len(call.args[1]) <= 400 for call in fetch.call_args_list))
+
+    def test_empty_catalogue_returns_an_empty_result_without_reading_sessions(self):
+        with self.db.cursor() as cursor:
+            cursor.execute('DELETE FROM modules')
+        with patch.object(activity, 'fetch_all', wraps=activity.fetch_all) as fetch:
+            self.assertEqual(activity.read_catalogue_facts(), {})
+        fetch.assert_not_called()
 
     def test_endpoint_requires_curriculum_access_and_reports_failure_instead_of_empty_success(self):
         factory = RequestFactory()

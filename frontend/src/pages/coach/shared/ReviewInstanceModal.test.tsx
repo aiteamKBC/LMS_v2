@@ -85,6 +85,30 @@ function migratedDefinition(status = 'in-progress'): ReviewInstanceFormDefinitio
   };
 }
 
+describe('past meeting review follow-up', () => {
+  afterEach(cleanup);
+
+  it('starts the review without joining or replacing the original meeting', async () => {
+    const current = migratedDefinition('scheduled');
+    current.template.reviewTypeCode = 'aptem_mcm';
+    current.booking = { followupOnly: true, booked: true, conflict: false,
+      canBook: false, canAttach: false, canReschedule: false, eventKey: current.instance.id,
+      scheduledDate: '2026-11-24', scheduledTime: '10:00', durationMinutes: 60,
+      meetingLink: 'https://example.invalid/original', syncState: 'synced' };
+    vi.mocked(fetchReviewInstanceForm).mockResolvedValue(current);
+    vi.mocked(startMigratedReview).mockResolvedValue({ ...current, localStatus: 'in-progress',
+      instance: { ...current.instance, status: 'in-progress' } });
+    render(<ReviewInstanceModal instanceId={current.instance.id} onClose={() => {}} />);
+    expect(await screen.findByText('Review follow-up')).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Join Teams' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Book Meeting' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Start follow-up' }));
+    await waitFor(() => expect(startMigratedReview).toHaveBeenCalled());
+    expect(bookMigratedReview).not.toHaveBeenCalled();
+    expect(rescheduleMigratedReview).not.toHaveBeenCalled();
+  });
+});
+
 function migratedPrDefinition(status: string, family: 'PR' | 'PR_SKILLS_RADAR'): ReviewInstanceFormDefinition {
   const base = migratedDefinition(status);
   const type = family === 'PR_SKILLS_RADAR' ? 'Progress Review (+ Skills Radar)' : 'Progress Review';

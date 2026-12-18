@@ -54,7 +54,7 @@ export function standardMonthlyPresentation(title: string, answer: string, learn
     ? `${activities.length} completed or submitted activities in ${monthly.month}. Full activity accounts are in speaker notes.`
     : 'No completed activities recorded for this month.',
   activities.length ? activities.map(monthlyActivityText).join('\n\n') : 'No completed activities recorded for this month.'], ['Skills to develop', monthly.epaPreparedness]]);
-  section(7, 'Full-month reflection', [['Reflection', [monthly.lmsReflection, monthly.integratedReflection].filter(Boolean).join('\n')], ['Next month & EPA', [monthly.actionPlan, monthly.epaPreparedness].filter(Boolean).join('\n')]]);
+  section(7, 'Full-month activities & reflections', [['Reflection', [monthly.lmsReflection, monthly.integratedReflection].filter(Boolean).join('\n')], ['Next month & EPA', [monthly.actionPlan, monthly.epaPreparedness].filter(Boolean).join('\n')]]);
   if (slides.reduce((total, slide) => total + (slide.notes?.length || 0), 0) > 2000000) {
     throw new Error('The full detail exceeds the PowerPoint speaker-notes limit. Your answers and existing slides are unchanged. Upload your own MCM PowerPoint instead.');
   }

@@ -29,6 +29,7 @@ from .bunny_stream import BunnyStream, FREE_COURSE_COLLECTION, VideoImportError,
 from .models import CurriculumVideoImport
 from .catalogue.infrastructure.video_sources import download_url, download_video, source_url, validate_video, youtube_url
 from .video_uploads import save_mp4, stored_video, stored_video_path
+from .catalogue.infrastructure.authoring_video_dispatch import wake_authoring_worker
 
 logger = logging.getLogger(__name__)
 _worker_lock = threading.Lock()
@@ -471,14 +472,18 @@ def tracked_save(view, kind):
                 if kind == 'component':
                     rows = [r for r in rows if r['id'] == changed_component_id]
                 changed_scope = any(scope.get(k) != old_scope.get(k) for k in ('programme_id', 'cohort_id', 'group_id'))
+                import_ids = []
                 for row in rows:
                     # Explicit Save also requests the open video even when its
                     # link is unchanged. Only saved rows in this scope qualify;
                     # never import sibling historical videos merely on page load.
                     if (changed_scope or kind == 'component' or row['id'] in requested_ids
                             or source_url(_settings(row)) != before.get(row['id'], '')):
-                        enqueue_saved_video(actual_kind, target_id, row, scope)
-                transaction.on_commit(wake_worker)
+                        asset = enqueue_saved_video(actual_kind, target_id, row, scope)
+                        if asset is not None:
+                            import_ids.append(asset.pk)
+                if import_ids:
+                    transaction.on_commit(functools.partial(wake_authoring_worker, tuple(import_ids)))
         return response
     return wrapped
 
@@ -519,7 +524,7 @@ def _component_video(request, kind, target_id, component_id, *, expected_revisio
             assets = CurriculumVideoImport.objects.filter(target_kind=kind, target_id=target_id, component_id=component_id).order_by('-requested_at')
             asset = assets.first()
             if asset and asset.status in ('queued', 'uploading', 'processing'):
-                transaction.on_commit(wake_worker)
+                transaction.on_commit(functools.partial(wake_authoring_worker, (asset.pk,)))
             return JsonResponse({'enabled': True, 'saved': True, 'import': public_asset(asset) if asset else None, 'scope': scope})
         for key in ('programme_id', 'cohort_id', 'group_id'):
             if key in request.POST and request.POST[key] != scope.get(key, ''):
@@ -537,10 +542,10 @@ def _component_video(request, kind, target_id, component_id, *, expected_revisio
                                              title=request.POST.get('title', '')[:500], **extra)
             # The durable LMS file lets the supervised worker retry after a web
             # timeout or restart. Do not hold the upload request for Bunny IO.
-            transaction.on_commit(wake_worker)
         else:
             asset = enqueue_saved_video(kind, target_id, component, scope)
-            transaction.on_commit(wake_worker)
+        if asset is not None:
+            transaction.on_commit(functools.partial(wake_authoring_worker, (asset.pk,)))
         result = {'enabled': True, 'import': public_asset(asset) if asset else None}
         if saved_settings is not None:
             result['savedSettings'] = saved_settings

@@ -74,9 +74,8 @@ INSTRUCTIONS = (
 
 LETTERS = "ABCDEF"
 
-#: The word said for each option's letter: each clearly its own sound (the
-#: radio alphabet), where letters alone (B, D, E) sound alike, more so in a car.
-OPTION_WORDS = dict(zip(LETTERS, ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"]))
+#: Match the option commands recognised on the learner's phone.
+OPTION_WORDS = {letter: f"Option {letter}" for letter in LETTERS}
 
 #: Every fixed line the app may ask for, word for word as the app's own
 #: (the phone speaks the same words when a clip can't be had).
@@ -98,7 +97,7 @@ PHRASES = {
     "choose_all": "Choose all that apply.",
     "option": "{word}.",
     "say_option": "Say {options}.",
-    "say_options_multiple": "Say every option you choose, like Alpha and Charlie.",
+    "say_options_multiple": "Say every option you choose, like option A and option C.",
     "did_not_catch": "Sorry, I didn't catch that.",
     "you_chose": "You chose {letters}.",
     "confirm_hint": "Say yes, or no to choose again.",

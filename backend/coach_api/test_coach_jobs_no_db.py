@@ -72,10 +72,14 @@ class RunCoachJobsTests(SimpleTestCase):
         with mock.patch.object(recordings_jobs, 'start_workers', return_value=True) as start_recordings, \
                 mock.patch.object(recordings_jobs, '_threads', threads), \
                 mock.patch.object(activity_plan_snapshots, 'request_refresh') as refresh, \
+                mock.patch('coach_api.automatic_review_sessions.register_due_reviews') as register_sessions, \
+                mock.patch('coach_api.outlook_review_links.register_lms_review_bookings'), \
+                mock.patch('coach_api.review_events.tick'), \
                 self.assertRaises(CommandError) as raised:
             call_command('run_coach_jobs', check_seconds=0.01)
         start_recordings.assert_called_once()
         refresh.assert_not_called()
+        register_sessions.assert_called_once()
         self.assertIn('coach-recordings-1', str(raised.exception))
         self.assertTrue(recordings_jobs._stop.is_set())
         recordings_jobs._stop.clear()

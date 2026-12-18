@@ -183,7 +183,7 @@ export function ExtraActivityForm({ kind, learnerId, savedId, initialActivityId,
       setFailedSnapshot('');
       setSavedVersion(value => value + 1);
       onSaved?.(activityId);
-      if (mode === 'submit') setNotice(`Extra activity submitted for ${monthly.month}. It now appears in that month's full-month reflection, awaiting coach review.`);
+      if (mode === 'submit') setNotice(`Extra activity submitted for ${monthly.month}. It now appears in that month's Full-month activities & reflections, awaiting coach review.`);
       return true;
     } catch (reason) {
       if (mode === 'draft') { setFailedSnapshot(savingSnapshot); setSaveState('error'); }

@@ -102,6 +102,19 @@ class HomeMonthlyActualsTests(SimpleTestCase):
             home_progress.apply_monthly_home_hours(self.home, self.owner, records=[])
         self.refresh.assert_not_called()
 
+    def test_home_counts_projected_register_credit_without_module_ref_once(self):
+        home = {'otjh': {'actual': 2.5, 'planned': 20, 'freeCourseActual': 1.5}}
+        row = dict(module_ref=None, component_ref='journal:1', actual_seconds=9000,
+                   accepted=True, attendance_occurrence_id='O1', attendance_module_id='M1')
+        credit = dict(componentId='C1', moduleId='M1', occurrenceId='O1', hours=2.5, verifiedSeconds=9000)
+        with patch('learner_api.live_session_progress.read_live_credits', return_value=[credit]):
+            for saved, expected in [(row, 2.5), (dict(row, attendance_occurrence_id='O2'), 5),
+                                    (dict(row, attendance_module_id='M2'), 5)]:
+                result = home_progress._assigned_home_hours(home, None, self.owner, ['M1'], [], [saved])
+                self.assertEqual(result['otjh']['actual'], expected)
+                self.assertEqual(result['otjh']['freeCourseActual'], 1.5)
+                self.assertIsNone(saved['module_ref'])
+
     def test_assigned_live_hours_use_ledger_and_exclude_free_even_without_catalogue_cards(self):
         source = SimpleNamespace(pk=7, _canonical_profile=self.owner)
         metrics = {'otjh': {'completed_actual': 12, 'planned': 20},

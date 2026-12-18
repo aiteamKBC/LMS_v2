@@ -6,6 +6,8 @@ import Page from './page';
 import { deleteCoach, emptyLinks, listCoaches, saveCoach } from '@/api/coachBookingDirectory';
 
 vi.mock('../_shared/AdminPage', () => ({ AdminPage: ({ children, actions }: { children: ReactNode; actions?: ReactNode }) => <section data-testid="shared-frame">{actions}{children}</section> }));
+vi.mock('@/components/feature/WorkspaceShell', () => ({ WorkspaceShell: ({ children }: { children: ReactNode }) => <section data-testid="curriculum-frame">{children}</section> }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account: { displayName: 'Synthetic staff' } } }) }));
 vi.mock('@/pages/users/presentation/EnrolmentPage', () => ({ EnrolmentPage: ({ children, actions }: { children: ReactNode; actions?: ReactNode }) => <section data-testid="enrolment-frame">{actions}{children}</section> }));
 vi.mock('@/api/coachBookingDirectory', async original => ({ ...await original<typeof import('@/api/coachBookingDirectory')>(), listCoaches: vi.fn(async () => ({ coaches: [] })), saveCoach: vi.fn(), deleteCoach: vi.fn() }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.restoreAllMocks(); });
@@ -13,12 +15,16 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); vi.restoreAllMocks(); });
 it.each(['admin', 'curriculum', 'compliance'] as const)('isolates the Enrollment frame from the %s directory', async workspaceRole => {
   render(<MemoryRouter><Page workspaceRole={workspaceRole} /></MemoryRouter>);
   await screen.findByText('No coaches found.');
-  expect(screen.getByTestId(workspaceRole === 'compliance' ? 'enrolment-frame' : 'shared-frame')).toBeInTheDocument();
+  expect(screen.getByTestId(workspaceRole === 'compliance' ? 'enrolment-frame' : workspaceRole === 'curriculum' ? 'curriculum-frame' : 'shared-frame')).toBeInTheDocument();
   expect(screen.queryByTestId(workspaceRole === 'compliance' ? 'shared-frame' : 'enrolment-frame')).not.toBeInTheDocument();
   if (workspaceRole === 'compliance') {
     expect(screen.getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Cards' }));
     expect(screen.getByRole('button', { name: 'Cards' })).toHaveAttribute('aria-pressed', 'true');
+  } else if (workspaceRole === 'curriculum') {
+    expect(screen.getByRole('button', { name: 'Cards' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'List' }));
+    expect(screen.getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
   } else {
     expect(screen.queryByRole('group', { name: 'Coach directory layout' })).not.toBeInTheDocument();
   }

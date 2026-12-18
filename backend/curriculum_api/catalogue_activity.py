@@ -13,8 +13,10 @@ from django.views.decorators.http import require_GET
 
 from login.permissions import require_access
 from curriculum_api.catalogue.infrastructure.database_reads import AUTHORING_MODULES_TABLE, authoring_table_name, fetch_all
-from curriculum_api.meetings.domain.read_contracts import LIVE_SESSIONS_TABLE, LIVE_SESSION_OCCURRENCES_TABLE
-from curriculum_api.meetings.domain.read_contracts import TEAMS_OFF_CALENDAR_OCCURRENCE_STATUSES
+from curriculum_api.meetings.domain.read_contracts import (
+    LIVE_SESSIONS_TABLE, LIVE_SESSION_OCCURRENCES_TABLE,
+    TEAMS_OFF_CALENDAR_OCCURRENCE_STATUSES,
+)
 from curriculum_api.catalogue.infrastructure.authoring_runtime import authoring_fetch_all
 from curriculum_api.catalogue.infrastructure.authoring_sql import live_authoring_rows_sql
 from curriculum_api.catalogue.domain.archive_policy import programme_deleted_row

@@ -14,7 +14,7 @@
 }
 
 .watermark { position: fixed; pointer-events: none; z-index: 0; top: 50%; right: -18px; width: clamp(360px, 38vw, 700px); height: min(82vh, 1000px); transform: translateY(-43%); background: url('/assets/patterns/delivery-winged-horse.jpg') right center / contain no-repeat; opacity: .28; mix-blend-mode: multiply; mask-image: linear-gradient(to left, #000 0%, #000 50%, transparent 100%); }
-.content { position: relative; z-index: 1; width: 100%; max-width: 1680px; margin: 0 auto; container: delivery / inline-size; }
+.content { position: relative; z-index: 1; width: 100%; min-width: 0; container: delivery / inline-size; }
 .hero {
   position: relative;
   display: grid;

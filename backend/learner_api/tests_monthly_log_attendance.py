@@ -27,7 +27,7 @@ class MonthlyLogAttendanceTests(SimpleTestCase):
             CREATE TABLE curriculum.live_session_learner_attendance (
                 occurrence_id text,live_session_id text,module_catalogue_id text,learner_profile_id integer,
                 attendance_status text,attended_seconds integer);
-            CREATE TABLE curriculum.live_sessions (id text,module_catalogue_id text,status text);
+            CREATE TABLE curriculum.live_sessions (id text,module_catalogue_id text,status text,module_title text);
             CREATE TABLE curriculum.modules (module_catalogue_id text PRIMARY KEY,title text);
             INSERT INTO curriculum.modules VALUES ('M1','Synthetic module'),('M2','Second module');
             CREATE TABLE curriculum.live_session_occurrences (
@@ -90,7 +90,7 @@ class MonthlyLogAttendanceTests(SimpleTestCase):
 
     def lecture(self, occurrence='O1', *, owner=70, status='present', start='2026-10-15T09:00:00+00:00',
                 end='2026-10-15T11:00:00+00:00', module='M1', state='completed'):
-        self.db.execute('INSERT INTO curriculum.live_sessions VALUES (?,?,?)',
+        self.db.execute('INSERT INTO curriculum.live_sessions (id,module_catalogue_id,status) VALUES (?,?,?)',
                         [occurrence, module, 'active'])
         self.db.execute('INSERT INTO curriculum.live_session_occurrences VALUES (?,?,?,?,?,?)',
                         [occurrence, occurrence, 1, start, end, state])
@@ -221,6 +221,17 @@ class MonthlyLogAttendanceTests(SimpleTestCase):
         self.assertEqual(len(self.rows()), 1)
         self.db.execute('UPDATE Learner.source_lms_attendance SET learner_id=70')
         self.db.execute("UPDATE curriculum.modules SET title='Other module' WHERE module_catalogue_id='M1'")
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_renamed_module_keeps_verified_credit_without_changing_display_title(self):
+        self.lecture()
+        self.db.execute("UPDATE curriculum.live_sessions SET module_title='Original title'")
+        self.assertEqual(self.rows()[0]['group_name'], 'Synthetic module')
+        self.allocation(payload={'original_source_ref': 'att:known-key',
+            'kbc_attendance': {'date': '2026-10-15', 'module': 'Original title'}})
+        self.db.execute("INSERT INTO Learner.source_lms_attendance VALUES ('known-key',7001,70)")
+        self.assertEqual(self.rows(), [])
+        self.db.execute("UPDATE curriculum.live_sessions SET module_catalogue_id='M2'")
         self.assertEqual(len(self.rows()), 1)
 
     def test_kbc_date_module_match_is_refused_for_multiple_live_occurrences(self):

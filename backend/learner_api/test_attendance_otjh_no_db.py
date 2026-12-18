@@ -39,6 +39,19 @@ class AttendanceHoursTests(TestCase):
         with patch.object(attendance_otjh, 'protected_months', return_value={}):
             return attendance_otjh.read_bulk(owners or [self.owner], read, now=self.now)
 
+    def test_original_session_title_requires_unique_owner_date_and_verified_key(self):
+        lecture = dict(self.lecture, session_module_title='Previous title')
+        saved = dict(self.saved, component_ref='journal:1', settings_json={}, kbc_attendance_key='import',
+                     source_payload={'original_source_ref': 'att:import',
+                                     'kbc_attendance': {'module': 'Previous title', 'date': self.day}})
+        facts = self.read_facts(lectures=[lecture], records=[saved])[1]
+        self.assertEqual(attendance_otjh.aggregate_delta(facts, []), 9000 - saved['actual_seconds'])
+        other = dict(self.lecture, occurrence_id='OTHER', module_title='Previous title', attendance_status='absent')
+        ambiguous = self.read_facts(lectures=[lecture, other], records=[saved])[1]
+        self.assertEqual(ambiguous['lectures'][0]['records'], [])
+        unverified = self.read_facts(lectures=[lecture], records=[dict(saved, kbc_attendance_key=None)])[1]
+        self.assertEqual(unverified['lectures'][0]['records'], [])
+
     def test_shared_date_card_replaces_saved_time_with_one_live_credit(self):
         original = deepcopy(self.saved)
         facts = self.read_facts()[1]
@@ -46,6 +59,7 @@ class AttendanceHoursTests(TestCase):
         self.assertEqual(sum(row['actual_seconds'] for row in result), 9000)
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]['attendance_occurrence_id'], 'OCC')
+        self.assertEqual(result[0]['attendance_module_id'], 'MODULE')
         self.assertEqual(facts['lectures'][0]['component_ids'], ['LIVE'])
         self.assertEqual(self.saved, original)
 

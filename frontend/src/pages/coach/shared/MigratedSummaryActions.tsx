@@ -8,7 +8,7 @@ function bindingRevision(instanceId: string, binding: MigratedSummaryBinding) {
 }
 
 export function MigratedSummaryActions({ instanceId, binding, editable, showActions = editable, disabledReason = 'Available to the assigned Coach only.', teamsAvailable, automaticTeamsSource = false, answerVersion, reviewRevision, busy, reviewAnswers, allowManualTranscript = false,
-  onResult, onBusyChange, onGenerationBusyChange, onApplySuggestion, onTranscriptChange }: {
+  transcriptValue, summaryAddition = false, onResult, onBusyChange, onGenerationBusyChange, onApplySuggestion, onTranscriptChange }: {
   instanceId: string;
   binding: MigratedSummaryBinding;
   editable: boolean;
@@ -21,6 +21,8 @@ export function MigratedSummaryActions({ instanceId, binding, editable, showActi
   busy: boolean;
   reviewAnswers?: Record<string, unknown>;
   allowManualTranscript?: boolean;
+  transcriptValue?: string;
+  summaryAddition?: boolean;
   onTranscriptChange?: (text: string) => void;
   onResult: (result: CoachMeetingArtifactsResponse) => void;
   onBusyChange: (busy: boolean) => void;
@@ -33,7 +35,7 @@ export function MigratedSummaryActions({ instanceId, binding, editable, showActi
   const [action, setAction] = useState<'teams' | 'upload' | null>(null);
   const [error, setError] = useState('');
   const [manualOpen, setManualOpen] = useState(false);
-  const [transcript, setTranscript] = useState('');
+  const transcript = transcriptValue ?? '';
   const completedRevision = useRef<string | undefined>(undefined);
   const currentRevision = bindingRevision(instanceId, binding);
   // A successful Check Session can update this field from another control.
@@ -47,7 +49,7 @@ export function MigratedSummaryActions({ instanceId, binding, editable, showActi
     : 'The transcript was processed, but the AI summary could not be generated. You can enter the answer manually.';
   const disabled = !editable || busy || !!action;
   const canGenerateTeams = teamsAvailable || automaticTeamsSource;
-  const generate = async (file?: File) => {
+  const generate = async (file?: File, fromPastedTranscript = false) => {
     if (!editable || disabled || running.current || (!file && !canGenerateTeams)) return;
     setError('');
     if (file && (!/\.(vtt|txt)$/i.test(file.name) || file.size === 0 || file.size > 5 * 1024 * 1024)) {
@@ -64,6 +66,7 @@ export function MigratedSummaryActions({ instanceId, binding, editable, showActi
         : await fetchMigratedReviewIntelligence(instanceId, undefined, { refresh: true, generateSummary: true, reviewAnswers });
       completedRevision.current = result.summaryBinding ? bindingRevision(instanceId, result.summaryBinding) : undefined;
       onResult(result);
+      if (fromPastedTranscript && result.summaryBinding?.suggestionText) onTranscriptChange?.('');
       if ((result.summaryBinding?.generationStatus ?? result.intelligence?.summaryStatus) === 'failed') {
         setError(failureMessage(result.summaryBinding?.generationError ?? result.intelligence?.generationError ?? undefined));
       } else if (result.intelligence?.transcriptStatus === 'available'
@@ -134,11 +137,11 @@ export function MigratedSummaryActions({ instanceId, binding, editable, showActi
       </div>
       {allowManualTranscript && manualOpen && <div className="space-y-2">
         <label className="block text-xs font-semibold">Transcript text
-          <textarea value={transcript} onChange={event => { setTranscript(event.target.value); onTranscriptChange?.(event.target.value); }} disabled={disabled}
+          <textarea value={transcript} onChange={event => onTranscriptChange?.(event.target.value)} disabled={disabled}
             className="mt-2 min-h-40 w-full rounded-lg border border-primary-200 bg-white p-3" />
         </label>
         <button type="button" disabled={disabled || !transcript.trim()}
-          onClick={() => void generate(new File([transcript], 'manual-transcript.txt', { type: 'text/plain' }))}
+          onClick={() => void generate(new File([transcript], 'manual-transcript.txt', { type: 'text/plain' }), true)}
           className="rounded-lg bg-primary-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Generate from pasted transcript</button>
       </div>}
       {!editable && <p id={actionHelpId} className="text-xs text-foreground-600">{disabledReason}</p>}
@@ -155,10 +158,10 @@ export function MigratedSummaryActions({ instanceId, binding, editable, showActi
       <summary className="cursor-pointer font-semibold">View latest AI suggestion</summary>
       <p className="my-2">Review the suggestion. Your current answer has been kept.</p>
       <textarea readOnly aria-label="Latest AI suggestion" value={binding.suggestionText} className="min-h-40 w-full rounded border bg-white p-2" />
-      {binding.replacementAvailable && !binding.summaryTooLong && <button type="button"
-        className="mt-2 rounded-lg border border-primary-300 bg-white px-3 py-2 text-xs font-bold text-primary-700"
+      {binding.replacementAvailable && !binding.summaryTooLong && <button type="button" disabled={disabled}
+        className="mt-2 rounded-lg border border-primary-300 bg-white px-3 py-2 text-xs font-bold text-primary-700 disabled:opacity-50"
         onClick={() => onApplySuggestion(binding.suggestionText!)}>
-        Replace answer with updated summary
+        {summaryAddition ? 'Use in summary addition' : 'Replace answer with updated summary'}
       </button>}
     </details>}
   </div>;

@@ -1,10 +1,10 @@
+import { WorkspaceHeroBanner } from '@/components/feature/WorkspaceHeroBanner';
 import { useQualityAlerts } from './qualityAlertsContext';
 import { useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import QualityWorkspace, { QualityNavigation, QualityAlerts, QualityProvider } from './QualityWorkspace';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
-import { WorkspaceHeroBanner } from '@/components/feature/WorkspaceHeroBanner';
 import { useCurriculumData } from '@/hooks/useCurriculumData';
 import { useCurriculumProgrammes } from '@/hooks/useCurriculumProgrammes';
 import type { CurriculumProgramme } from '@/lib/curriculumApi';
@@ -12,8 +12,10 @@ import type { ReactNode } from 'react';
 import { curriculumNavItems } from '@/mocks/navigation';
 import DeliveryHubContent from './DeliveryHubContent';
 import { useDeliveryOverview } from './useDeliveryData';
+import deliveryStyles from './DeliveryWorkspace.module.css';
 
 type HubKind = 'library' | 'delivery' | 'quality';
+const isLibraryHub = (kind: HubKind): boolean => kind === 'library';
 type HubCard = {
   title: string;
   description: string;
@@ -176,6 +178,7 @@ function CurriculumHubView({ kind, programmes, programmesLoading = false, progra
     issues: programmesWithoutKsb.length + modulesWithoutKsb.length + unassignedTutors.length + unassignedCoaches.length,
   });
 
+  if (isLibraryHub(kind)) {
   return (
     <HubShell kind={kind}>
       <main className={`min-h-full bg-background-100 p-4 sm:p-5 lg:p-6 ${kind === 'library' ? 'curriculum-library-page curriculum-library-overview' : ''}`}>
@@ -237,6 +240,82 @@ function CurriculumHubView({ kind, programmes, programmesLoading = false, progra
           )}
 
           {kind === 'quality' && <NotBuiltPanel />}
+        </div>
+      </main>
+    </HubShell>
+  );
+  }
+
+  const accents = ['violet', 'green', 'green', 'sky', 'violet', 'sky', 'gold'] as const;
+  const attentionItems = [
+    { label: 'Programmes without a KSB source', value: programmesWithoutKsb.length, href: '/curriculum/programmes', icon: 'ri-node-tree' },
+    { label: 'Modules without KSB mappings', value: modulesWithoutKsb.length, href: '/curriculum/ksb-mapping', icon: 'ri-link-unlink' },
+    { label: 'Modules not yet published', value: draftModules.length, href: '/curriculum/published', icon: 'ri-draft-line' },
+  ];
+
+  return (
+    <HubShell kind="quality">
+      <main className={deliveryStyles.page}>
+        <div className={deliveryStyles.watermark} aria-hidden="true" />
+        <div className={deliveryStyles.content}>
+          <QualityNavigation /><QualityAlerts />
+          <section className={`${deliveryStyles.hero} ${deliveryStyles.glassHero}`} aria-labelledby="quality-title">
+            <div className={deliveryStyles.campusPhoto} aria-hidden="true" />
+            <div className={deliveryStyles.heroHeading}>
+              <span className={deliveryStyles.heroIcon}><AppIcon className="ri-shield-check-line" size={25} /></span>
+              <div><p className={deliveryStyles.eyebrow}>Quality workspace</p><h1 id="quality-title">{copy.title}</h1></div>
+            </div>
+            <p className={deliveryStyles.heroDescription}>{copy.description}</p>
+            <Link className={deliveryStyles.primaryAction} to={primary.href}>
+              <AppIcon className={primary.icon} size={17} /> Open {primary.title}<AppIcon className="ri-arrow-right-line" size={16} />
+            </Link>
+          </section>
+          {error && <div className={deliveryStyles.error} role="alert">Some live curriculum counts could not be loaded: {error}</div>}
+          <section className={deliveryStyles.stats} aria-label="Quality numbers" aria-busy={loading}>
+            {summaryStats.map((stat, index) => (
+              <article key={stat.label} className={deliveryStyles.stat} data-accent={accents[index]}>
+                <div className={deliveryStyles.statHeading}>
+                  <div><h2>{stat.label}</h2><p className={deliveryStyles.value}>{stat.value}</p></div>
+                  <span className={deliveryStyles.icon}><AppIcon className={stat.icon} size={20} /></span>
+                </div>
+              </article>
+            ))}
+          </section>
+          <section aria-labelledby="quality-workspaces-title">
+            <div className={deliveryStyles.sectionHeading}>
+              <div><p className={deliveryStyles.eyebrow}>Workspaces</p><h2 id="quality-workspaces-title">Choose what you want to do</h2><p>Each destination owns one job, so you always know where a change will be saved.</p></div>
+              <span className={deliveryStyles.workspaceCount}><span aria-hidden="true" />{cards.length} workspaces</span>
+            </div>
+            <div className={deliveryStyles.grid}>
+              {cards.map((card, index) => (
+                <Link to={card.href} key={card.href} className={deliveryStyles.card} data-accent={accents[index]}>
+                  <div className={deliveryStyles.cardTop}>
+                    <span className={deliveryStyles.icon}><AppIcon className={card.icon} size={23} /></span>
+                    <div className="flex flex-wrap justify-end gap-1.5">
+                      {card.meta && <span className={deliveryStyles.badge}>{card.meta}</span>}
+                      {card.comingSoon && <span className={deliveryStyles.badge}>Coming soon</span>}
+                    </div>
+                  </div>
+                  <h3>{card.title}</h3><p>{card.description}</p>
+                  <span className={deliveryStyles.cardAction}>Open workspace <AppIcon className="ri-arrow-right-line" size={16} /></span>
+                </Link>
+              ))}
+            </div>
+          </section>
+          <section className={deliveryStyles.readiness} aria-labelledby="quality-attention-title">
+            <div className={deliveryStyles.readinessHeading}>
+              <div><p className={deliveryStyles.eyebrow}>Quality checks</p><h2 id="quality-attention-title">Checks that need attention</h2><p>Counts come from live curriculum records, not a simulated approval workflow.</p></div>
+            </div>
+            <ul>{attentionItems.map(item => <li key={item.label}>
+              <Link to={item.href} className={deliveryStyles.attention} data-clear={item.value === 0 || undefined}>
+                <span className={deliveryStyles.attentionIcon}><AppIcon className={item.value ? item.icon : 'ri-checkbox-circle-line'} size={20} /></span>
+                <span className={deliveryStyles.attentionLabel}>{item.label}</span>
+                <span className={deliveryStyles.attentionValue}>{item.value || 'Clear'}</span>
+                <AppIcon className={`ri-arrow-right-s-line ${deliveryStyles.chevron}`} size={18} />
+              </Link>
+            </li>)}</ul>
+          </section>
+          <div className="mt-7"><NotBuiltPanel /></div>
         </div>
       </main>
     </HubShell>
@@ -368,7 +447,7 @@ function LiveAttentionPanel({ title, description, items }: {
 function moduleTotalsNote(inGroups: number, totals?: { all: number; cohortOnly: number; unplaced: number }) {
   if (!totals || totals.all === inGroups) return undefined;
   const parts = [totals.cohortOnly && `${totals.cohortOnly} in a cohort with no group`, totals.unplaced && `${totals.unplaced} not placed yet`].filter(Boolean);
-  return `${totals.all} in Module Builder${parts.length ? ` · ${parts.join(', ')}` : ''}`;
+  return `${totals.all} in Module Builder${parts.length ? ` Â· ${parts.join(', ')}` : ''}`;
 }
 
 function clean(value: unknown) {

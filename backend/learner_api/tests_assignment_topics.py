@@ -9,6 +9,13 @@ from .assignment_topics import aggregate_statuses, definitions, prepare_topic_sa
 
 
 class AssignmentTopicTests(SimpleTestCase):
+    def test_optional_draft_does_not_hide_a_referred_decision(self):
+        for rows in ([('assignment', 'A', 'referred'), ('assignment', 'A', 'draft')],
+                     [('assignment', 'A', 'draft'), ('assignment', 'A', 'referred')]):
+            self.assertEqual(aggregate_statuses(rows), [{
+                'activityType': 'assignment', 'activityId': 'A',
+                'status': 'referred', 'submissionCount': 1}])
+
     def setUp(self):
         self.enterContext(patch('learner_api.live_session_access.access_refusal', return_value=None))
 
@@ -200,10 +207,12 @@ class AssignmentTopicTests(SimpleTestCase):
         self.assertEqual(response.status_code, 400)
 
     def test_topic_upload_does_not_replace_component_or_other_topic_files(self):
+        from curriculum_api import views
+        from curriculum_api.catalogue.tests.parity.composition_test_support import composition_fixture
         from django.core.files.uploadedfile import SimpleUploadedFile
         from curriculum_api.views import curriculum_component_upload, COMPONENT_UPLOAD_EXTENSIONS
         resource = {"fileName": "guide.mp4", "url": "/curriculum_api/curriculum/uploads/guide.mp4", "size": 5, "contentType": "video/mp4"}
-        with patch("curriculum_api.views.component_upload_metadata", return_value=(resource, "")), patch("curriculum_api.views.update_component_upload_settings") as update:
+        with composition_fixture(views, "component_upload_metadata", return_value=(resource, "")), composition_fixture(views, "update_component_upload_settings") as update:
             response = unwrap(curriculum_component_upload)(RequestFactory().post("/", {
                 "componentType": "assignment", "topicResource": "true",
                 "file": SimpleUploadedFile("guide.mp4", b"video", content_type="video/mp4")}), "COMP-TOPICS")

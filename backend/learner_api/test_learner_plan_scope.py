@@ -1,4 +1,5 @@
 from copy import deepcopy
+import sqlite3
 from unittest import TestCase
 from unittest.mock import Mock
 
@@ -6,6 +7,45 @@ from learner_api.learner_plan_scope import read_scope, scoped_plan
 
 
 class LearnerPlanScopeTests(TestCase):
+    def test_moved_activity_requires_two_owned_weeks_in_the_same_plan_module(self):
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.create_function('btrim', 1, str.strip)
+        db.executescript("""
+            ATTACH ':memory:' AS curriculum;
+            ATTACH ':memory:' AS Learner;
+            CREATE TABLE curriculum.modules(module_catalogue_id, status);
+            CREATE TABLE curriculum.weeks(id, module_catalogue_id, status);
+            CREATE TABLE curriculum.components(id, module_catalogue_id, week_id, status);
+            CREATE TABLE Learner.learner_training_plan_modules(
+                id, learner_id, curriculum_module_id, position, retired_at);
+            CREATE TABLE Learner.learner_training_plan_weeks(
+                id, plan_module_id, curriculum_week_id, position);
+            CREATE TABLE Learner.learner_training_plan_components(
+                id, plan_week_id, curriculum_component_id, position);
+            INSERT INTO curriculum.modules VALUES ('M','active');
+            INSERT INTO curriculum.weeks VALUES ('A','M','active'), ('B','M','active');
+            INSERT INTO curriculum.components VALUES ('C','M','B','active');
+            INSERT INTO Learner.learner_training_plan_modules VALUES
+                (1,101,'M',1,NULL), (2,102,'M',1,NULL);
+            INSERT INTO Learner.learner_training_plan_weeks VALUES (1,1,'A',1), (2,2,'B',1);
+            INSERT INTO Learner.learner_training_plan_components VALUES (1,1,'C',1);
+        """)
+        cursor = Mock()
+        def query(sql, params):
+            cursor.fetchall.return_value = db.execute(sql.replace('%s', '?'), params).fetchall()
+        cursor.execute.side_effect = query
+        def owned(active=True):
+            return [row for row in read_scope(cursor, 101, active_only=active) if row[2]]
+        self.assertEqual(owned(), [])
+        db.execute("INSERT INTO Learner.learner_training_plan_weeks VALUES (3,1,'B',2)")
+        self.assertEqual(owned(), [('M', 'A', 'C')])
+        db.execute("UPDATE curriculum.weeks SET status='inactive' WHERE id='B'")
+        self.assertEqual(owned(), [])
+        self.assertEqual(owned(False), [('M', 'A', 'C')])
+        db.execute("UPDATE curriculum.weeks SET module_catalogue_id='other' WHERE id='B'")
+        self.assertEqual(owned(False), [])
+
     def test_parent_identity_preserves_complete_module_and_empty_weeks(self):
         plan = [{'moduleId': 'M1', 'weeks': [
             {'weekId': 'W1', 'components': [{'componentId': 'A'}, {'componentId': 'B'}]},

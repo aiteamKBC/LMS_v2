@@ -1,5 +1,4 @@
 .page {
-  max-width: 1680px;
   --attendance-muted: var(--kbc-muted, #637388);
   --attendance-border: var(--kbc-border, #dee2e8);
   --attendance-surface: var(--kbc-surface, #fff);

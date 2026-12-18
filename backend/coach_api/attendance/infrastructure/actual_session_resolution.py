@@ -25,7 +25,7 @@ class VerifiedMeetingTarget:
     join_url: str = ''
 
 
-def strict_imported_meeting_target(record, *, identity_out=None):
+def strict_imported_meeting_target(record, *, identity_out=None, native=False):
     """Resolve one onlineMeeting through the owned booking's Graph calendar event.
 
     The shared resolver intentionally retains its older first-result contract.
@@ -101,7 +101,7 @@ def strict_imported_meeting_target(record, *, identity_out=None):
 
         tenant_id = canonical(provider_tenant)
         organizer_id = canonical(provider_owner_id)
-        if (not tenant_id or not organizer_id or not record.graph_organizer_email
+        if (not tenant_id or not organizer_id or not (record.graph_organizer_email or native)
                 or not remote_organizer or not isinstance(record.pk, int) or record.pk <= 0):
             return '', _target_error('MEETING_TARGET_UNVERIFIED')
         user = microsoft_graph_request('GET',
@@ -116,7 +116,7 @@ def strict_imported_meeting_target(record, *, identity_out=None):
     return base, None
 
 
-def review_meeting_target(record, *, identity_out=None):
+def review_meeting_target(record, *, identity_out=None, native=False):
     """Resolve the imported Review's exact Teams meeting and known local reuse.
 
     This transient check does not reserve a call or create an ownership record.
@@ -127,9 +127,11 @@ def review_meeting_target(record, *, identity_out=None):
     from coach_api.models import CoachCalendarEvent
 
     identity = {}
-    base, error = strict_imported_meeting_target(record, identity_out=identity)
+    base, error = strict_imported_meeting_target(record, identity_out=identity, **({'native': True} if native else {}))
     target = identity.get('target')
-    if error or not target or not record.meeting_link or record.meeting_link != target.join_url:
+    # Older native rows can hold only an Outlook URL. The Graph event above
+    # then supplies the join URL and its organizer must match the saved mailbox.
+    if error or not target or (not native and record.meeting_link != target.join_url):
         return '', _target_error('MEETING_TARGET_UNVERIFIED')
     duplicates = (CoachCalendarEvent.objects.filter(
         Q(meeting_link=target.join_url) | Q(graph_event_id=record.graph_event_id))

@@ -3623,7 +3623,7 @@ function ModuleBuilderContent() {
       <EditScope kind="module" id={workingModule.catalogueId}>
       <WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems} workspaceLabel="Curriculum Studio" pageTitle="Module Builder" pageSubtitle={`${workingModule.title} - authoring workspace`} userName="Rachel Myers" userRole="Curriculum Designer">
         <div className="min-h-[calc(100vh-96px)] bg-background-100 px-3 py-4 sm:px-5 lg:px-6">
-          <div className="mx-auto flex w-full max-w-[1840px] flex-col gap-4">
+          <div className="flex w-full min-w-0 flex-col gap-4">
           <WorkspaceHeader
             module={workingModule}
             programmeOptions={programmeOptions}

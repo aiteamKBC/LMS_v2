@@ -154,7 +154,7 @@ def inherit_coaching_booking(payload, rows):
             return
 
 
-STATUS_PRIORITY = {'accepted': 5, 'partial': 4, 'submitted_for_tutor_review': 3, 'rejected': 2, 'needs_revision': 2, 'draft': 1}
+STATUS_PRIORITY = {'accepted': 5, 'partial': 4, 'submitted_for_tutor_review': 3, 'rejected': 2, 'referred': 2, 'needs_revision': 2, 'draft': 1}
 
 
 def aggregate_statuses(rows):

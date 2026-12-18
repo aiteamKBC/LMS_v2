@@ -26,7 +26,7 @@ export function isUnlinkedOutlookMeeting(event: TimetableEvent | null): event is
 }
 
 export function useOutlookCalendar(owner: string, start: string, end: string, revision: number) {
-  const scope = JSON.stringify([owner, start, end, revision]);
+  const scope = JSON.stringify([owner, start, end]);
   const [result, setResult] = useState<{ scope: string; events: OutlookMeeting[]; reviewBookingRevision?: string; error?: string }>();
   useEffect(() => {
     if (!owner) return;
@@ -37,7 +37,8 @@ export function useOutlookCalendar(owner: string, start: string, end: string, re
       if (pending || document.visibilityState === 'hidden') return;
       pending = true;
       try {
-        const response = await coachFetch('/coach_api/coach/timetable/outlook?' + query, { signal: controller.signal, cache: 'no-store' });
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]);
+        const response = await coachFetch('/coach_api/coach/timetable/outlook?' + query, { signal, cache: 'no-store' });
         if (!response.ok) throw new Error('Outlook meetings could not be loaded.');
         const data = await response.json();
         if (!Array.isArray(data.events)) throw new Error('Outlook returned an incomplete calendar.');
@@ -59,7 +60,7 @@ export function useOutlookCalendar(owner: string, start: string, end: string, re
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [owner, start, end, scope]);
+  }, [owner, start, end, revision, scope]);
   return result?.scope === scope ? result : undefined;
 }
 
@@ -68,19 +69,22 @@ function hour(clock: string) {
   return h + m / 60;
 }
 
+export function calendarCardKey(event: TimetableEvent) {
+  return event.outlook ? `outlook:${event.outlook.id}:${event.date}` : event.id;
+}
+
 export function mergeOutlookCalendar(local: TimetableEvent[], remote: OutlookMeeting[], first: string, last: string) {
   const byKey = new Map<string, TimetableEvent>();
   for (const row of local) {
     for (const key of [row.id, row.eventKey, row.calendarEventKey]) if (key) byKey.set(key, row);
   }
-  const result = new Map(local.map(row => [row.id, row]));
+  const result = new Map<string, TimetableEvent & { outlook: OutlookMeeting }>();
   for (const meeting of remote) {
     const linked = meeting.eventKey ? byKey.get(meeting.eventKey) : undefined;
     const lecture = !linked && meeting.category === 'LECTURE' && local.find(row =>
       row.source === 'live-session' && meeting.meetingLink && row.meetingLink === meeting.meetingLink
       && (row.date || row.scheduledDate) === meeting.day && row.startHour === hour(meeting.clock));
     const existing = linked || lecture;
-    if (existing) result.delete(existing.id);
     const begin = meeting.day < first ? first : meeting.day;
     const end = meeting.endDay < last ? meeting.endDay : last;
     for (let date = begin; date <= end;) {
@@ -90,7 +94,7 @@ export function mergeOutlookCalendar(local: TimetableEvent[], remote: OutlookMee
       const startHour = firstDay ? hour(meeting.clock) : 0;
       const endHour = date === meeting.endDay ? hour(meeting.endClock) : 24;
       const id = firstDay && existing ? existing.id : 'outlook:' + meeting.id + ':' + date;
-      result.set(id, {
+      const card = {
         ...(existing || { title: meeting.title, type: 'admin', source: 'outlook', priority: 'normal' }),
         id, date, year: stamp.getUTCFullYear(), month: stamp.getUTCMonth(), dayOfMonth: stamp.getUTCDate(),
         dayOfWeek: ((stamp.getUTCDay() + 6) % 7) as TimetableEvent['dayOfWeek'],
@@ -98,7 +102,8 @@ export function mergeOutlookCalendar(local: TimetableEvent[], remote: OutlookMee
         status: meeting.cancelled ? 'cancelled' : existing?.status || 'scheduled',
         organizerManaged: meeting.organizerManaged || existing?.organizerManaged,
         outlook: meeting,
-      });
+      } satisfies TimetableEvent;
+      result.set(calendarCardKey(card), card);
       stamp.setUTCDate(stamp.getUTCDate() + 1);
       date = stamp.toISOString().slice(0, 10);
     }

@@ -803,3 +803,36 @@ def coach_review_instance_meeting_summary(request, instance_id):
             status=502,
         )
     return JsonResponse({"meetingSummarySource": _review_instance_meeting_summary_source(instance_row, definition)})
+
+
+@coach_access_required
+@require_GET
+def coach_automatic_review_session(request, instance_id):
+    """Return the coach's saved Teams draft and evidence status for this review."""
+    from coach_api.calendar_booking.application.reservations import _owned_migrated_overlay
+    from coach_api.migrated_completion_views import _coach_review
+    from coach_api.automatic_review_sessions import eligible_bookings, session_for_coach
+    from coach_api.bound_actual_session import BoundSessionConflict
+    from coach_api.review_sources import booking_for_overlay, ReviewIdentityConflict
+
+    try:
+        if instance_id.startswith('imported-review:'):
+            owner, definition = _coach_review(request, instance_id, pdf_only=True)
+            overlay = _owned_migrated_overlay(owner, definition) if definition else None
+            if not overlay:
+                return JsonResponse({'detail': 'Review not found.'}, status=404)
+            record = booking_for_overlay(overlay)
+        else:
+            instance, error = _authorized_review_instance(request, instance_id)
+            if error is not None:
+                return error
+            record = _review_instance_calendar_record(instance)
+        if record:
+            record = eligible_bookings().filter(
+                pk=record.pk, owner_email__iexact=authenticated_coach_email(request)).first()
+        session = session_for_coach(record, instance_id) if record else None
+    except (ReviewIdentityConflict, BoundSessionConflict):
+        return JsonResponse({'detail': 'This review booking could not be verified.'}, status=409)
+    response = JsonResponse({'session': session})
+    response['Cache-Control'] = 'private, no-store'
+    return response

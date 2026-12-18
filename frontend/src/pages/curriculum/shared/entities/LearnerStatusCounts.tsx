@@ -18,7 +18,7 @@ function statusMeta(status: string) {
   return { icon: status === 'all' ? 'ri-group-line' : 'ri-information-line', tone: 'border-foreground-200 bg-background-100 text-foreground-600' };
 }
 
-export function LearnerStatusCounts({ target, onManage, refreshKey }: { target: LearnerTarget; onManage?: () => void | Promise<unknown>; refreshKey?: unknown }) {
+export function LearnerStatusCounts({ target, onManage, refreshKey, iconOverrides }: { target: LearnerTarget; onManage?: () => void | Promise<unknown>; refreshKey?: unknown; iconOverrides?: Record<string, string> }) {
   const context = useContext(Context);
   const [state, setState] = useState<StatusCountState>({ value: null, loading: true, error: '' });
   const { scope, id, name } = target;
@@ -50,7 +50,7 @@ export function LearnerStatusCounts({ target, onManage, refreshKey }: { target: 
       return <button key={status} type="button" title={`${label}: ${count} learners`} aria-label={`${name}: ${count} ${label.toLowerCase()} learners`}
         onClick={event => { event.stopPropagation(); context?.open(target, onManage, status); }}
         className={`inline-flex min-h-7 items-center gap-1 rounded-lg border px-1.5 py-1 text-[11px] font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 ${meta.tone}`}>
-        <AppIcon className={meta.icon} aria-hidden="true" /><span>{count}</span>
+        <AppIcon className={iconOverrides?.[status] || meta.icon} aria-hidden="true" /><span>{count}</span>
       </button>;
     })}
     {state.error && <button type="button" title={state.error} aria-label={`${name}: retry learner counts`} onClick={event => { event.stopPropagation(); context?.statusStore.refresh(target); }} className="text-red-700"><AppIcon className="ri-error-warning-line" /></button>}

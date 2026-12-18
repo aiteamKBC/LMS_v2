@@ -15,13 +15,13 @@ from coach_api.migrated_summary_errors import summary_generation_error
 from coach_api.migrated_template_sync import active_answers, snapshot_fingerprint
 from coach_api.migrated_summary_attempts import claim, owns, release, SummaryInProgress
 from coach_api.meeting_summary_context import build_review_context, request_answers
-from coach_api.progress_review_completion import pending_summary
+from coach_api.progress_review_completion import can_add_summary
 
 EDITABLE = {"scheduled", "in-progress"}
 
 
 def _can_generate(overlay):
-    return bool(overlay and (overlay.status in EDITABLE or pending_summary(overlay)))
+    return bool(overlay and (overlay.status in EDITABLE or can_add_summary(overlay)))
 
 
 def _identity(overlay):
@@ -46,7 +46,7 @@ def migrated_review_summary_upload(request, review_id):
     overlay = _owned_migrated_overlay(owner, definition) if definition else None
     if not overlay:
         return JsonResponse({"detail": "Migrated review not found for this coach."}, status=404)
-    if (not _can_generate(overlay) or (definition.get("readOnly") and not pending_summary(overlay)) or definition.get('previewOnly')
+    if (not _can_generate(overlay) or (definition.get("readOnly") and not can_add_summary(overlay)) or definition.get('previewOnly')
             or (definition.get('templateSync') or {}).get('status') == 'conflict'):
         return JsonResponse({"detail": "Meeting Summary is read-only at this review stage."}, status=409)
     error = _binding_error(overlay)
@@ -96,7 +96,7 @@ def _generate_upload(request, review_id, overlay, owner, context, transcript, pr
         generation_error = summary_generation_error(request, exc)
     # No upload body is stored, and generation holds no database lock.
     current_owner, definition = _coach_review(request, review_id)
-    if (current_owner != owner or not definition or (definition.get('readOnly') and not pending_summary(overlay)) or definition.get('previewOnly')
+    if (current_owner != owner or not definition or (definition.get('readOnly') and not can_add_summary(overlay)) or definition.get('previewOnly')
             or (definition.get('templateSync') or {}).get('status') == 'conflict'):
         return JsonResponse({'detail': 'Review ownership or availability changed during generation.'}, status=409)
     with transaction.atomic():

@@ -472,6 +472,67 @@ class OutlookReviewLinkTests(TestCase):
         self.assertFalse(links.guest_booking(row))
         self.assert_availability_read()
 
+    def test_scheduled_imported_mcm_adopts_existing_invitation_and_preserves_the_draft(self):
+        from .automatic_review_sessions import eligible_bookings
+
+        self.key = 'imported-review:scheduled-mcm'
+        self.base.update(eventKey=self.key, source='mcr', reviewSource='aptem', status='scheduled',
+                         scheduledDate='2099-04-08', scheduledTime='10:00')
+        answers = {'agenda:summary': 'Draft saved by the coach'}
+        overlay = ImportedReviewInstance.objects.create(event_key=self.key, learner_id=7, owner_email=self.owner,
+            source_review_id=100, template_snapshot={'sections': [{'name': 'agenda'}]}, status='scheduled', answers=answers)
+        source = dict(id='100', aptemReviewId='scheduled-mcm', type='Monthly Coaching Meeting', status='scheduled')
+        definition = dict(instance={'id': self.key, 'learnerId': 7}, historicalReview=source, readOnly=False)
+
+        with patch.object(views, '_imported_review_definition', return_value=definition):
+            self.link()
+            operation_id = CoachCalendarEvent.objects.get().operation_id
+            self.link()
+
+        overlay.refresh_from_db()
+        row = CoachCalendarEvent.objects.get()
+        self.assertEqual((overlay.status, overlay.answers), ('scheduled', answers))
+        self.assertEqual((row.event_key, row.learner_id, row.event_type), (self.key, 7, 'mcr'))
+        self.assertEqual((row.graph_event_id, row.graph_immutable_event_id, row.meeting_link),
+                         ('regular', self.event['id'], self.event['onlineMeeting']['joinUrl']))
+        self.assertEqual((row.scheduled_date, row.scheduled_time, row.duration_minutes), (date(2099, 4, 8), time(10), 60))
+        self.assertEqual(row.operation_id, operation_id)
+        self.assertTrue(eligible_bookings().filter(pk=row.pk).exists())
+        self.assert_availability_read()
+
+    def test_scheduled_imported_mcm_can_link_before_its_form_is_opened(self):
+        from learner_api.models import LearnerProfile
+
+        self.key = 'imported-review:scheduled-mcm'
+        self.base.update(eventKey=self.key, source='mcr', reviewSource='aptem', status='scheduled')
+        source = dict(id='100', aptemReviewId='scheduled-mcm', type='Monthly Coaching Meeting', status='scheduled')
+        template = MigratedReviewTemplate.objects.create(scope='GLOBAL', review_family='MCM', name='Monthly Coaching Meeting',
+            is_active=True, definition_json={'sections': [{'key': 'agenda', 'title': 'Agenda', 'fields': [
+                {'key': 'agenda:summary', 'title': 'Meeting Summary', 'aptemType': 13},
+            ]}]})
+        LearnerProfile.objects.filter.return_value.values_list.return_value.first.return_value = self.owner
+        definition = dict(instance={'id': self.key, 'learnerId': 7}, historicalReview=source,
+                          sourceStatus='scheduled', migratedProgrammeKey='id:synthetic-programme')
+        with patch.object(views, '_imported_review_definition', side_effect=[
+            {**definition, 'canInitialize': True, 'readOnly': True},
+            {**definition, 'canInitialize': False, 'readOnly': False},
+        ]):
+            self.link()
+
+        overlay = ImportedReviewInstance.objects.get(event_key=self.key)
+        self.assertEqual((overlay.status, overlay.source_review_id, overlay.migrated_template), ('scheduled', 100, template))
+        self.assertEqual(CoachCalendarEvent.objects.get(event_key=self.key).sync_state, 'synced')
+        self.assert_availability_read()
+
+    def test_scheduled_link_does_not_replace_an_existing_mcm_reservation(self):
+        self.key = 'imported-review:scheduled-mcm'
+        self.base.update(eventKey=self.key, source='mcr', reviewSource='aptem', status='scheduled', bookingReserved=True)
+        with patch.object(views, '_imported_review_definition') as definition:
+            with self.assertRaisesRegex(ValueError, 'unbooked MCM'):
+                self.link()
+        definition.assert_not_called()
+        self.assertFalse(CoachCalendarEvent.objects.exists())
+
     def test_other_coach_cannot_consume_a_signed_occurrence(self):
         request = RequestFactory().post('/link', {'learnerId': 7, 'reviewKey': self.key,
             'reference': links.calendar_reference(self.context)}, content_type='application/json')

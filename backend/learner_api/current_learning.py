@@ -181,6 +181,14 @@ def merge_attempts(records, attempts):
             by_route.setdefault(ref,[]).append(len(result)-1)
         for p in matches:
             p['completed'] = bool(p.get('completed', p.get('accepted')) or attempt['completed'])
+            if catalogue_kind == 'quiz' and attempt['completed'] is True:
+                # Keep scoped passing evidence separate from accepted study time.
+                # The original failed attempt and its hours remain unchanged.
+                routes = [list(value) for value in p.get('_completed_quiz_routes', [])]
+                key = [route['source_course_ref'], route['source_activity_id']]
+                if key not in routes:
+                    routes.append(key)
+                p['_completed_quiz_routes'] = routes
             if attempt.get('best_percent') is not None:
                 maximum = p.get('total_score')
                 old = float(p['achieved_score']) / float(maximum) * 100 if maximum and p.get('achieved_score') is not None else None

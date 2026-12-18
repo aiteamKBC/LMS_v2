@@ -150,12 +150,12 @@ class VideoUploadStorageTests(TestCase):
         request._dont_enforce_csrf_checks = True
         with patch('login.permissions.authenticate_request', return_value=SimpleNamespace(role='staff')), \
              patch.object(imports, 'enabled', return_value=True), \
-             patch.object(imports, 'wake_worker') as wake, \
+             patch.object(imports, 'wake_authoring_worker') as wake, \
              patch.object(imports, 'BunnyStream') as bunny:
             with self.captureOnCommitCallbacks(execute=True):
                 response = imports.component_video(request, 'module', 'FREE1', 'VIDEO1')
                 wake.assert_not_called()
-            wake.assert_called_once_with()
+            wake.assert_called_once_with((CurriculumVideoImport.objects.get().pk,))
             bunny.assert_not_called()
         self.assertEqual(response.status_code, 202)
         data = json.loads(response.content)

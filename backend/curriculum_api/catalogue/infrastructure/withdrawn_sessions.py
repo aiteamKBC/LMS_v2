@@ -11,6 +11,14 @@ from curriculum_api.catalogue.domain.component_policy import component_builder_s
 from curriculum_api.catalogue.domain.component_types import normalise_component_type
 from curriculum_api.catalogue.domain.row_values import authoring_row_is_active
 from curriculum_api.catalogue.domain.values import clean_str, parse_int
+from curriculum_api.catalogue.infrastructure.authoring_schema_runtime import MODULE_TEAMS_SHARES_TABLE
+from curriculum_api.catalogue.infrastructure.authoring_storage import update_authoring_rows
+from curriculum_api.catalogue.infrastructure.database_reads import (
+    AUTHORING_MODULES_TABLE, authoring_table_name, curriculum_in_clause)
+from curriculum_api.meetings.domain.read_contracts import (
+    LIVE_SESSIONS_TABLE, LIVE_SESSION_ARTIFACTS_TABLE, LIVE_SESSION_OCCURRENCES_TABLE)
+from curriculum_api.meetings.infrastructure.session_runtime import live_session_meeting_scope
+from curriculum_api.meetings.infrastructure.tracking_runtime import LIVE_SESSION_ATTENDANCE_TABLE
 
 LIBRARY_STATE_DETACHED = 'detached'
 
@@ -26,15 +34,6 @@ def supersede_withdrawn_sessions(module_id, stored_components, saved_components)
     Compare the final structure with the pre-save rows. A full save temporarily
     withdraws every component, and a move can change its week or position.
     """
-    from curriculum_api.catalogue.infrastructure.authoring_schema_runtime import MODULE_TEAMS_SHARES_TABLE
-    from curriculum_api.catalogue.infrastructure.authoring_storage import update_authoring_rows
-    from curriculum_api.catalogue.infrastructure.database_reads import (
-        AUTHORING_MODULES_TABLE, authoring_table_name, curriculum_in_clause)
-    from curriculum_api.meetings.domain.read_contracts import (
-        LIVE_SESSIONS_TABLE, LIVE_SESSION_ARTIFACTS_TABLE, LIVE_SESSION_OCCURRENCES_TABLE)
-    from curriculum_api.meetings.infrastructure.session_runtime import live_session_meeting_scope
-    from curriculum_api.meetings.infrastructure.tracking_runtime import LIVE_SESSION_ATTENDANCE_TABLE
-
     live = [row for row in saved_components if row['type'] == 'live_session']
     kept_ids = {row['id'] for row in live}
     removed = defaultdict(set)

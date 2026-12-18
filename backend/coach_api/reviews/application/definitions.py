@@ -447,8 +447,10 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
             calendar = None
             booking_conflict = True
         booking_template = getattr(saved_instance, "migrated_template", None) if saved_instance else None
+        from coach_api.review_followup import follows_booking
+        followup = bool(saved_instance and follows_booking(saved_instance, calendar))
         association_valid = bool(
-            calendar and calendar.owner_email.casefold() == canonical_owner
+            calendar and (calendar.owner_email.casefold() == canonical_owner or followup)
             and (calendar.event_key != canonical_event_key or (not calendar.review_instance_id and not calendar.review_template_id))
             and calendar.event_type == migrated_booking_event_type(family)
         )
@@ -462,11 +464,12 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
         definition["bookingCalendar"] = booking_calendar_payload()
         from coach_api.booking_reservations import review_occupies_slot
         definition["booking"] = {
+            **({"followupOnly": True} if followup else {}),
             "reserved": bool(association_valid and review_occupies_slot(calendar)),
             "booked": booked,
             "conflict": booking_conflict or bool(calendar and not association_valid),
             "canReschedule": bool(
-                review.get("modernVisibility") != ABSENT
+                not followup and review.get("modernVisibility") != ABSENT
                 and bookable_source_status(review.get("status"))
                 and association_valid and not booking_conflict and not preview_only
                 and migrated_form and booking_template
@@ -475,7 +478,7 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
                                    source_status=review.get("status"))
             ),
             "canAttach": bool(
-                booked and bookable_source_status(review.get("status"))
+                not followup and booked and bookable_source_status(review.get("status"))
                 and migrated_form and saved_instance and booking_template
                 and snapshot_assignment_valid(saved_instance, family, local_programme_key)
                 and (saved_instance.status == ImportedReviewInstance.STATUS_NOT_SCHEDULED
@@ -484,7 +487,8 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
                 and not preview_only
             ),
             "canBook": bool(
-                review.get("modernVisibility") != ABSENT and bookable_source_status(review.get("status"))
+                not followup and review.get("modernVisibility") != ABSENT
+                and bookable_source_status(review.get("status"))
                 and migrated_form and saved_instance and booking_template
                 and snapshot_assignment_valid(saved_instance, family, local_programme_key)
                 and saved_instance.status in {

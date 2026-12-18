@@ -183,10 +183,11 @@ def _already_completed(target):
 
 
 def _general_notices():
-    # Each specialist worker must revalidate its own recipients before retrying.
+    # Specialist workers recheck attendance or employer identity before retrying.
     return (FeedbackAssignmentNotice.objects
-            .exclude(kind='employer', reason__startswith=EMPLOYER_REVIEW_TAG)
-            .exclude(kind='delivery', reason__startswith='lecture:'))
+            .exclude(kind='delivery', reason__startswith='lecture:')
+            .exclude(kind='review', reason__startswith='learner_review:')
+            .exclude(kind='employer', reason__startswith=EMPLOYER_REVIEW_TAG))
 
 
 def _send_one(identifier, *, start, base, configuration):

@@ -90,7 +90,7 @@ def apply_suggestion(overlay, state, summary, provenance):
 def summary_binding_response(overlay):
     """Coach-only presentation; party detail already removes summaryBinding."""
     from coach_api.views import meeting_summary_plain_text
-    from coach_api.progress_review_completion import pending_summary
+    from coach_api.progress_review_completion import can_add_summary
 
     result = binding_state(overlay)
     if not result.get("fieldKey"):
@@ -106,7 +106,7 @@ def summary_binding_response(overlay):
                       summaryTooLong=limit is not None and len(text) > limit,
                       generatedAt=provenance.get("generatedAt"), transcriptTruncated=bool(provenance.get("transcriptTruncated")),
                       replacementAvailable=bool(text and text != result.get("answer")
-                                                and (result["state"] != "NEVER_POPULATED" or pending_summary(overlay))))
+                                                and (result["state"] != "NEVER_POPULATED" or can_add_summary(overlay))))
     elif result.get("status") == "summary-too-long":
         result["suggestionText"] = meeting_summary_plain_text(state.get("aiSummaryOriginal") or {})
     generation = state.get("summaryGeneration") or {}

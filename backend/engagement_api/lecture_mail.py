@@ -189,6 +189,11 @@ def _loop():
             if mode == 'standby':
                 delay = 150
                 continue
+            try:
+                from .learner_review_mail import tick
+                tick(os.environ['FRONTEND_URL'])
+            except Exception as exc:
+                logger.warning('Learner review mail will retry (%s).', type(exc).__name__)
             if mode == 'idle':
                 continue
             try:

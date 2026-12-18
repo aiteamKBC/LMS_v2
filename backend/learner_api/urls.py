@@ -10,7 +10,6 @@ from . import learner_import
 from . import monthly_reflection_ai
 from . import voice_answer
 from . import voice_speak
-from . import voice_live
 from .assignment_ai_check import assignment_ai_check
 from . import ksb_generation
 from django.urls import include, path
@@ -54,6 +53,7 @@ from .employer_review_booking import employer_review_booking
 from . import progress_transfer
 from . import support_tickets
 from . import reading_ocr
+from .assignment_answer_import import import_assignment_answer
 from . import reading_workspaces
 from . import user_archive
 from . import learner_access
@@ -381,13 +381,13 @@ urlpatterns = [
     # The learner app's hands-free quiz: a short spoken answer as text (one transcription call)
     path("voice/answer/", voice_answer.transcribe_voice_answer, name="voice-answer"),
     path("voice/speak/", voice_speak.speak_clips, name="voice-speak"),
-    path("voice/live/", voice_live.live_session, name="voice-live"),
     path("reflection/proofread/", reflection_ai.proofread_reflection, name="reflection-proofread"),
     path("reflection/ksb-explanations/", ksb_generation.generate_ksb_explanations, name="ksb-explanations"),
     path("reflection/monthly-reflections/", monthly_reflection_ai.generate_monthly_reflections, name="monthly-reflections"),
     path("reflection/learning-statements/", reflection_ai.generate_learning_statements, name="learning-statements"),
     path("reflection/submissions/", reflection_submissions.create_reflection_submission, name="reflection-submission-create"),
     path("reflection/assignment/check/", monthly_assignment.check_assignment, name="monthly-assignment-check"),
+    path("reflection/assignment/<str:kind>/<int:pk>/read-answer/", import_assignment_answer, name="assignment-answer-import"),
     path("reflection/assignment/ai-check/", assignment_ai_check, name="monthly-assignment-ai-check"),
     path("reflection/assignment/legacy-document/<int:evidence_id>/", legacy_assignments.open_legacy_assignment_document, name="legacy-assignment-document"),
     path("reflection/assignment/presentation-design/", presentation_design.upload_design, name="presentation-design"),

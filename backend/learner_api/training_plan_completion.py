@@ -25,10 +25,22 @@ def annotate_source_completion(owner, components, records, *, excluded_modules=(
     courses = canonical.owned_source_courses(owner, module_ids=module_ids)
     if not courses:
         return components
-    definitions = canonical.query(f'''WITH exports AS (
+    # Expand each historical crosswalk once. A lateral scan inside the plan
+    # join can otherwise reparse the whole export per owned component.
+    definitions = canonical.query(f'''WITH exports AS MATERIALIZED (
         SELECT course_id,CASE WHEN jsonb_typeof(curriculum)='string'
             THEN (curriculum #>> '{{}}')::jsonb ELSE curriculum END AS payload
-        FROM "MBA".course_curriculum WHERE course_id=ANY(%s))
+        FROM "MBA".course_curriculum WHERE course_id=ANY(%s)),
+        placements AS MATERIALIZED (
+            SELECT e.course_id::text AS course_ref, section->>'week_id' AS week_id,
+                   material->>'component_id' AS component_id,
+                   (CASE
+                       WHEN material->>'component_kind'='quiz' OR material->>'post_type'='stm-quizzes' THEN 'quiz:'
+                       WHEN material->>'component_kind'='lesson' OR material->>'post_type'='stm-lessons' THEN 'material:'
+                   END) || (material->>'source_component_id') AS activity_id
+            FROM exports e
+            CROSS JOIN LATERAL jsonb_array_elements(e.payload->'sections') section
+            CROSS JOIN LATERAL jsonb_array_elements(section->'materials') material)
         SELECT DISTINCT sc.source_course_ref,a.source_activity_id,
             c.id AS component_id,c.module_catalogue_id AS module_id
         FROM "Learner".learner_training_plan_modules pm
@@ -39,20 +51,15 @@ def annotate_source_completion(owner, components, records, *, excluded_modules=(
         JOIN curriculum.source_courses sc ON sc.curriculum_module_ref=m.module_catalogue_id
             AND sc.source_course_ref=m.source_id::text AND sc.source_system='old_lms'
             AND sc.deleted_at IS NULL AND sc.id=ANY(%s)
-        JOIN exports e ON e.course_id::text=sc.source_course_ref
-        CROSS JOIN LATERAL jsonb_array_elements(e.payload->'sections') section
-        CROSS JOIN LATERAL jsonb_array_elements(section->'materials') material
+        JOIN placements p ON p.course_ref=sc.source_course_ref
         JOIN curriculum.weeks w ON w.id=pw.curriculum_week_id
-            AND w.id=section->>'week_id' AND w.module_catalogue_id=m.module_catalogue_id
+            AND w.id=p.week_id AND w.module_catalogue_id=m.module_catalogue_id
         JOIN curriculum.components c ON c.id=pc.curriculum_component_id
-            AND c.id=material->>'component_id' AND c.week_id=w.id
+            AND c.id=p.component_id AND c.week_id=w.id
             AND c.module_catalogue_id=m.module_catalogue_id
         JOIN curriculum.source_activities a ON a.source_course_id=sc.id
             AND a.source_system='old_lms' AND a.deleted_at IS NULL
-            AND a.source_activity_id=(CASE
-                WHEN material->>'component_kind'='quiz' OR material->>'post_type'='stm-quizzes' THEN 'quiz:'
-                WHEN material->>'component_kind'='lesson' OR material->>'post_type'='stm-lessons' THEN 'material:'
-                END)|| (material->>'source_component_id')
+            AND a.source_activity_id=p.activity_id
         WHERE pm.learner_id=%s AND c.id=ANY(%s)
           AND {visible_week_sql('w')} AND {visible_child_sql('c')}
         ORDER BY sc.source_course_ref,a.source_activity_id,c.id''',

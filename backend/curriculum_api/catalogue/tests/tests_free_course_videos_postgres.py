@@ -38,6 +38,7 @@ class FreeCourseVideoPostgresTests(SimpleTestCase):
         CurriculumVideoChange.objects.all().delete()
         for mocked in (patch.object(imports, 'enabled', return_value=True),
                        patch.object(imports, 'wake_worker'),
+                       patch.object(imports, 'wake_authoring_worker'),
                        patch.object(uploads.upload_storage, 'exists', return_value=False),
                        patch.object(uploads.upload_storage, 'store', side_effect=lambda _file, name, _mime: name)):
             mocked.start(); self.addCleanup(mocked.stop)

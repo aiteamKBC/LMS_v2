@@ -1,5 +1,6 @@
 """One short, renewable lease across ECS replicas. PostgreSQL triggers wake due work."""
 from django.db import connection
+from curriculum_api.lecture_events import installed
 
 
 def claim(owner):
@@ -7,8 +8,7 @@ def claim(owner):
     if connection.vendor != 'postgresql':
         return 'legacy'
     with connection.cursor() as cursor:
-        cursor.execute("""SELECT to_regclass('"Feedback".lecture_runtime') IS NOT NULL""")
-        if not cursor.fetchone()[0]:
+        if not installed(cursor):
             return 'legacy'
         cursor.execute("""UPDATE "Feedback".lecture_runtime SET
             mail_owner=%s, mail_lease=now()+interval '100 seconds',
