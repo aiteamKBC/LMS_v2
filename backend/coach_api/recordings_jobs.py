@@ -418,27 +418,43 @@ def execute_job(row):
                 artifact['sourceAvailable'] = False
         delay = _history_delay(context)
         from .recordings_bunny import enqueue_evidence
+        recovered_base = bool(base) and not row.result.get('base')
         row.result = {**row.result, 'base': base, 'organizer': organizer}
         artifacts = enqueue_evidence(row, artifacts)
         changed = complete(row, {**row.result, 'event': event, 'base': base, 'organizer': organizer, 'artifacts': artifacts}, seconds=delay)
         from .recordings_bunny import eligible
-        if changed and eligible(context):
+        automatic = eligible(context)
+        if changed and automatic:
             # The worker must save attendance even when nobody opens the drawer.
             # Existing requests/leases coalesce and Microsoft I/O remains separate.
             ensure_jobs([('attendance', context)], background=True)
-            # A newly discovered part can bring a late attendance report.
-            # Never disturb a lease, a failed job's backoff or an explicit retry.
-            if any(item['graph_artifact_id'] not in previous for item in artifacts):
-                now = timezone.now()
-                CoachingRecordingJob.objects.filter(
-                    pk=job_key('attendance', context), owner_email=row.owner_email,
-                    kind='attendance', state='idle', lease_until__isnull=True,
-                    claim__isnull=True, next_run_at__gt=now,
-                ).update(next_run_at=now, updated_at=now)
+        # Recovery can make attendance available even without a recording.
+        # Wake an existing waiter only. Never disturb a lease or manual retry.
+        late_part = automatic and any(item['graph_artifact_id'] not in previous for item in artifacts)
+        if changed and (recovered_base or late_part):
+            now = timezone.now()
+            waiting = CoachingRecordingJob.objects.filter(
+                pk=job_key('attendance', context), owner_email=row.owner_email,
+                kind='attendance', state='idle', lease_until__isnull=True,
+                claim__isnull=True, next_run_at__gt=now,
+            )
+            if not late_part:
+                waiting = waiting.filter(result={})
+            waiting.update(next_run_at=now, updated_at=now)
         return
     if row.kind == 'attendance':
         source = CoachingRecordingJob.objects.filter(pk=job_key('evidence', context)).first()
         if not source or not source.result.get('base'):
+            if source and source.state == 'failed' and not source.retryable:
+                # A failed lookup cannot yield attendance until evidence recovers.
+                # Serialise with the evidence commit so its wake cannot be lost.
+                database = router.db_for_write(CoachingRecordingJob) or 'default'
+                with transaction.atomic(using=database):
+                    current = CoachingRecordingJob.objects.using(database).select_for_update().filter(
+                        pk=source.pk, owner_email=row.owner_email, kind='evidence').first()
+                    if current and current.state == 'failed' and not current.retryable and not current.result.get('base'):
+                        complete(row, {}, seconds=86400 if current.result.get('noTeams') else 4 * 3600)
+                        return
             ensure_jobs([('evidence', context)])
             complete(row, {}, seconds=86400 if source and source.result.get('noTeams') else 30)
             return
