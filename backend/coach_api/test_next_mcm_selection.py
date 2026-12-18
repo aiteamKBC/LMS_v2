@@ -87,7 +87,9 @@ class NextMcmSelectionTests(TestCase):
         self.assertEqual(self.save().status_code, 409)
         self.current.save.assert_not_called()
 
-    def test_saves_durable_appointment_identity_without_touching_answers(self):
+    def test_saves_an_earlier_planned_review_appointment_without_touching_answers(self):
+        self.definitions[self.current_key]["instance"]["targetDate"] = "2027-01-15"
+        self.definitions[self.next_key]["instance"]["targetDate"] = "2026-12-15"
         self.assertEqual(self.save().status_code, 200)
         self.assertEqual(self.current.meeting_intelligence, {"existingMetadata": True, selection.STATE_KEY: self.next_key})
         self.current.save.assert_called_once_with(update_fields=["meeting_intelligence"])
