@@ -139,10 +139,10 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
     if not supports_visual_request(requested_visual, VISUAL_REVISION):
         raise PrivacyReview('unsupported_requested_visual_revision')
     allow_content_faces = shared_content_faces_allowed()
-    from .tutor_video_layouts import WIDE_SHARE, approved_wide_share
+    from .tutor_video_layouts import DARK_SLIDES, WIDE_SHARE, approved_profile
     if previous:
         validate_shared_content_receipt(previous, allow_faces=allow_content_faces)
-        if previous.get('layout_profile') == WIDE_SHARE and not approved_wide_share(asset, previous.get('source_sha256')):
+        if previous.get('layout_profile') and previous['layout_profile'] != approved_profile(asset, previous.get('source_sha256')):
             raise PrivacyReview('prepared_layout_approval_changed')
         verify_visual_source(asset, previous.get('source_sha256'))
     cv2.setNumThreads(2)
@@ -224,9 +224,11 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
         names = {row['id']: row['name'] for row in people}
         camera_enabled = any(row['speaker_id'] is not None for row in plan['segments'])
         tracker = CameraTracker(width, height)
-        wide_share = approved_wide_share(asset, source_hash)
-        if wide_share:
+        profile = approved_profile(asset, source_hash)
+        if profile == WIDE_SHARE:
             tracker.layout = {**tracker.layout, 'approved_wide_share': True}
+        elif profile == DARK_SLIDES:
+            tracker.layout = {**tracker.layout, 'approved_dark_slides': True}
         output = root / 'prepared.mp4'
         log = (root / 'encode.log').open('wb')
         command = encoder_command(ffmpeg, source, output, width, height, fps, frames, offset=offset)
@@ -315,6 +317,8 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
             raise PrivacyReview('prepared_video_decode_failed')
         heartbeat()
         current_recording(asset)  # Recheck authorization and placement after the long CPU work.
+        if profile and approved_profile(asset, source_hash) != profile:
+            raise PrivacyReview('prepared_layout_approval_changed')
         receipt = {'version': VERSION, 'binding': binding(asset), 'output_sha256': sha256(output, heartbeat),
             'source_sha256': source_hash, 'decode_verified': True, 'duration_seconds': processed/fps,
             'source_width': width, 'source_height': height, 'source_fps': fps,
@@ -324,7 +328,8 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
             'collection_id': asset.collection_id,
             'mode': ('screen_and_tutor' if tracker.stats['screen_frames'] else 'tutor_only') if tracker.stats['camera_frames'] else 'screen_only',
             'visual_revision': VISUAL_REVISION,
-            **({'layout_profile': WIDE_SHARE} if wide_share else {}),
+            **({'layout_profile': profile} if profile else {}),
+            **({'reviewed_slide_frames': tracker.stats.get('dark_slide_frames', 0)} if profile == DARK_SLIDES else {}),
             'requested_visual_revision': requested_visual,
             'camera_visible_seconds': tracker.stats['camera_frames']/fps,
             'speaker_only_seconds': tracker.stats.get('speaker_frames', 0)/fps,

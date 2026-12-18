@@ -129,6 +129,37 @@ def shared_layout(frame, layout):
     return shared_rect(frame, layout) is not None
 
 
+def reviewed_dark_slide(frame):
+    """Recognise a specific dark deck inside the standard 1080p share pane.
+
+    A Teams gallery, title slate and blank screen can all be predominantly
+    dark. Require the observed navy slide border on all four sides, light
+    heading, footer and body text, and the separate participant rail gap.
+    This detector is only used on an independently reviewed source hash.
+    """
+    import cv2
+    if frame.shape != (1080, 1920, 3):
+        return False
+
+    def fraction(mask):
+        return cv2.countNonZero(mask) / mask.size
+
+    pane = frame[90:986, :1592]
+    navy = cv2.inRange(pane, (22, 11, 2), (34, 23, 14))
+    if (fraction(navy[:, :32]) < .91 or fraction(navy[:, -32:]) < .90
+            or fraction(navy[:24]) < .90 or fraction(navy[-24:]) < .90
+            or fraction(navy) < .40):
+        return False
+    for area, floor in ((frame[:88, :1592], .97), (frame[988:, :1592], .95),
+                        (frame[324:389, 1592:], .95)):
+        if fraction(cv2.inRange(area, (0, 0, 0), (44, 44, 44))) < floor:
+            return False
+    ink = cv2.inRange(pane, (112, 112, 112), (255, 255, 255))
+    return (fraction(ink[28:176]) >= .012 and fraction(ink[800:]) >= .003
+            and fraction(ink[176:800]) >= .004
+            and sum(cv2.countNonZero(ink[y:y+22]) > 50 for y in range(22, 880, 22)) >= 8)
+
+
 def wide_geometry(width, height):
     def rect(values):
         return tuple(round(v * (width / 1920 if i % 2 == 0 else height / 1080))
@@ -348,6 +379,10 @@ class CameraTracker:
         cv, np = self.cv, self.np
         screen = shared_rect(frame, self.layout)
         camera_tracker = self
+        if (screen is None and self.layout.get('approved_dark_slides') is True
+                and reviewed_dark_slide(frame) and self.content_without_faces(frame)):
+            screen = self.layout['screen']
+            self.stats['dark_slide_frames'] = self.stats.get('dark_slide_frames', 0) + 1
         if self.layout.get('approved_wide_share') is True and screen == wide_geometry(self.width, self.height)['screen']:
             if getattr(self, 'wide_view', None) is None:
                 self.wide_view = WideShareTracker(self)
@@ -405,16 +440,6 @@ class CameraTracker:
         return canvas
 
 
-class WideShareTracker(CameraTracker):
-    def __init__(self, parent):
-        self.__dict__ = parent.__dict__.copy()
-        self.parent = parent
-        self.layout = wide_geometry(parent.width, parent.height)
-        self.active = self.last_slot = self.last_signature = None
-        self.last_verified = -100
-        self.next_names = self.next_reacquire = 0
-        self.names = {}
-
     def content_without_faces(self, frame):
         """A speaker transition must use face verification, never the share crop.
 
@@ -433,6 +458,17 @@ class WideShareTracker(CameraTracker):
         self.content_face_key = key
         self.content_face_free = faces is None or len(faces) == 0
         return self.content_face_free
+
+
+class WideShareTracker(CameraTracker):
+    def __init__(self, parent):
+        self.__dict__ = parent.__dict__.copy()
+        self.parent = parent
+        self.layout = wide_geometry(parent.width, parent.height)
+        self.active = self.last_slot = self.last_signature = None
+        self.last_verified = -100
+        self.next_names = self.next_reacquire = 0
+        self.names = {}
 
     def presenter_matches(self, frame, speaker_name):
         from .tutor_video_names import NameReader

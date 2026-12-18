@@ -388,6 +388,29 @@ class TutorVideoJobsTests(TestCase):
         self.control.save()
         return job
 
+    def test_scoped_recovery_ignores_another_review_on_the_same_old_image(self):
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+        from io import StringIO
+        job = self.approve_post_encode(reason='shared_content_not_confirmed')
+        self.asset.status = 'failed'
+        self.asset.save()
+        options = dict(enable=True, recover_from_task_definition=job.scope['task_definition'],
+                       recover_review_reason=['shared_content_not_confirmed'], stdout=StringIO())
+        with self.assertRaises(CommandError):
+            call_command('configure_tutor_video', recover_import_id=[str(uuid.uuid4())], **options)
+        call_command('configure_tutor_video', recover_import_id=[str(self.asset.pk)], **options)
+        config = jobs.configuration()
+        self.assertTrue(jobs.approved_review_recovery(job, config))
+        job.target_id = str(uuid.uuid4())
+        self.assertFalse(jobs.approved_review_recovery(job, config))
+        job.target_id = str(self.asset.pk)
+        job.scope['binding'] = 'changed'
+        self.assertFalse(jobs.approved_review_recovery(job, config))
+        config['review_recovery']['imports'] = {}
+        self.assertFalse(jobs.approved_review_recovery(job, config))
+        self.aws.run_task.assert_not_called()
+
     def test_post_encode_review_requires_explicit_fixed_release_approval(self):
         self.transfer()
         job = CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
