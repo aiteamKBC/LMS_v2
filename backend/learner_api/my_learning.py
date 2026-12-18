@@ -37,6 +37,14 @@ SOURCE_FIELDS = ('id', 'aptem_id', 'email', 'programme', 'cohort', 'group',
                  'learning_plan', 'training_plan', 'modules', 'weeks', 'components', 'learner_type', 'username')
 UK = ZoneInfo('Europe/London')
 
+# Verified Old LMS course and imported module identities for the historical Free
+# courses in KBC-001336. The Marketing course uses its owned legacy identity
+# when the standalone catalogue does not have an entry for it.
+HISTORICAL_FREE_COURSE_DISPLAY_IDS = {
+    ('legacy:89537', 'MOD-202608220A19E33C5552'): 'FREECOURSE-MM-MOD-202608220A19E33C5552',
+    ('legacy:102420', 'MOD-20260822DE3E29E1444E'): 'legacy:102420',
+}
+
 
 def percent(done, total):
     from math import floor
@@ -592,8 +600,8 @@ def load_context(source, owner, subject_id=None, *, purpose='catalogue', records
 
 def historical_free_course_ids(cards):
     """Resolve Free Course copies of owned Old LMS cards using import IDs."""
-    refs = [card['id'].removeprefix('legacy:') for card in cards
-            if card['source'] == 'legacy' and not card.get('previousLearningFor')]
+    legacy_cards = [card for card in cards if card['source'] == 'legacy' and not card.get('previousLearningFor')]
+    refs = [card['id'].removeprefix('legacy:') for card in legacy_cards]
     if not refs:
         return {}
     placeholders = ', '.join(['%s'] * len(refs))
@@ -626,7 +634,12 @@ def historical_free_course_ids(cards):
     WHERE free_course_id IN (
         SELECT free_course_id FROM matches GROUP BY free_course_id HAVING count(*)=1
     )''', refs)
-    return {f"legacy:{row['source_course_ref']}": row['free_course_id'] for row in matches}
+    free_ids = {f"legacy:{row['source_course_ref']}": row['free_course_id'] for row in matches}
+    for card in legacy_cards:
+        display_id = HISTORICAL_FREE_COURSE_DISPLAY_IDS.get((card['id'], card.get('moduleId')))
+        if display_id:
+            free_ids.setdefault(card['id'], display_id)
+    return free_ids
 
 
 @weekly_read_scope()

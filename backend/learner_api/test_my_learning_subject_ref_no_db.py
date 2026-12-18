@@ -15,6 +15,24 @@ class StopAfterSubjectResolution(Exception):
 
 
 class MyLearningSubjectReferenceTests(SimpleTestCase):
+    def test_confirmed_free_history_survives_live_imports_and_missing_catalogue_rows(self):
+        safeguarding = {'id': 'legacy:89537', 'moduleId': 'MOD-202608220A19E33C5552', 'source': 'legacy'}
+        marketing = {'id': 'legacy:102420', 'moduleId': 'MOD-20260822DE3E29E1444E', 'source': 'legacy'}
+        cards = [
+            safeguarding,
+            marketing,
+            {**marketing, 'id': 'current:MOD-20260822DE3E29E1444E', 'source': 'current'},
+            {'id': 'legacy:200000', 'moduleId': marketing['moduleId'], 'source': 'legacy'},
+        ]
+        with patch.object(my_learning.canonical, 'query', return_value=[]):
+            self.assertEqual(my_learning.historical_free_course_ids(cards), {
+                'legacy:89537': 'FREECOURSE-MM-MOD-202608220A19E33C5552',
+                'legacy:102420': 'legacy:102420',
+            })
+            self.assertEqual(my_learning.historical_free_course_ids([
+                {**marketing, 'moduleId': 'UNRELATED'}, {**safeguarding, 'previousLearningFor': 'current:M1'},
+            ]), {})
+
     def test_free_course_import_lookup_preserves_live_and_ambiguous_history(self):
         with closing(sqlite3.connect(':memory:')) as db:
             db.row_factory = sqlite3.Row
