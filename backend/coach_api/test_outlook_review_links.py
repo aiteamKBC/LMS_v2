@@ -212,6 +212,22 @@ class OutlookReviewLinkTests(TestCase):
         self.assertEqual(CoachCalendarEvent.objects.get().owner_email, self.owner)
         self.assertNotIn('linkedByAdminStaffId', CoachingRecordingJob.objects.get().context)
 
+    def test_official_outlook_booking_is_available_as_evidence_from_its_review(self):
+        from .review_meeting_evidence import review_evidence
+
+        self.link()
+        for params in ({'reviewKey': self.key}, {'instanceId': 'review-instance'}):
+            request = RequestFactory().get('/review-meeting-evidence', params)
+            request.coach_email = self.owner
+            data = json.loads(unwrap(review_evidence)(request).content)
+            self.assertEqual(data, {'link': None, 'booking': {
+                'eventKey': self.key, 'startsAt': self.context['start'],
+            }})
+        self.assertFalse(ReviewMeetingEvidenceLink.objects.exists())
+        request = RequestFactory().get('/review-meeting-evidence', {'reviewKey': self.key})
+        request.coach_email = 'other@example.invalid'
+        self.assertEqual(json.loads(unwrap(review_evidence)(request).content), {'link': None})
+
     def test_completed_source_review_links_historical_evidence_without_opening_a_form_or_booking(self):
         from .review_meeting_evidence import review_evidence
 

@@ -17,6 +17,7 @@ from . import progress_review_completion as policy
 from .migrated_intelligence_views import _check_writable
 from .migrated_summary_generation import apply_suggestion, summary_binding_response
 from .migrated_summary_upload import _can_generate
+from .review_sources import ReviewIdentityConflict
 
 
 def review(family='PR'):
@@ -157,6 +158,59 @@ class ProgressReviewCompletionTests(SimpleTestCase):
         mirror.assert_called_once_with(self.overlay)
         self.assertEqual(self.overlay.status, 'completed')
         self.assertIsNotNone(self.overlay.completed_at)
+
+    def test_party_sign_reports_the_booking_conflict_after_leaving_the_transaction(self):
+        account = SimpleNamespace(pk=4, role='learner')
+        request = RequestFactory().post('/party-sign', {'signature': 'synthetic'}, content_type='application/json')
+        conflict = ReviewIdentityConflict('More than one booking matches the imported Review.')
+        with patch.object(endpoints, 'authenticate_request', return_value=account), \
+                patch.object(endpoints.transaction, 'atomic') as atomic, \
+                patch.object(endpoints, '_party_overlay', side_effect=conflict), \
+                patch.object(endpoints, '_sign_and_complete') as sign, \
+                self.assertLogs(endpoints.logger, level='WARNING'):
+            response = unwrap(endpoints.migrated_review_party_sign)(request, self.overlay.event_key)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(json.loads(response.content)['code'], 'review_association_conflict')
+        self.assertIn(str(conflict), json.loads(response.content)['detail'])
+        self.assertIs(atomic.return_value.__exit__.call_args.args[1], conflict)
+        sign.assert_not_called()
+
+    def test_party_sign_provides_a_support_reference_without_exposing_error_data(self):
+        account = SimpleNamespace(pk=4, role='learner')
+        request = RequestFactory().post('/party-sign', {'signature': 'synthetic'}, content_type='application/json')
+        request.request_id = 'test-request-id'
+        with patch.object(endpoints, 'authenticate_request', return_value=account), \
+                patch.object(endpoints.transaction, 'atomic', side_effect=nullcontext), \
+                patch.object(endpoints, '_party_overlay', side_effect=RuntimeError('sensitive error data')), \
+                self.assertLogs(endpoints.logger, level='ERROR') as logs:
+            response = unwrap(endpoints.migrated_review_party_sign)(request, self.overlay.event_key)
+        self.assertEqual(response.status_code, 500)
+        self.assertIn('test-request-id', json.loads(response.content)['detail'])
+        self.assertNotIn('sensitive error data', response.content.decode())
+        self.assertNotIn('sensitive error data', '\n'.join(logs.output))
+
+    def test_party_sign_reports_monthly_log_failure_after_the_review_signature(self):
+        account = SimpleNamespace(pk=4, role='learner')
+        request = RequestFactory().post('/party-sign', {
+            'signature': 'synthetic', 'applyMonthlyLogSignature': True,
+        }, content_type='application/json')
+        with patch.object(endpoints, 'authenticate_request', return_value=account), \
+                patch.object(endpoints.transaction, 'atomic', side_effect=nullcontext), \
+                patch.object(endpoints, '_party_overlay', return_value=self.overlay), \
+                patch.object(endpoints, 'check_revision'), \
+                patch.object(endpoints, '_sign_and_complete') as sign, \
+                patch('coach_api.views._imported_review_definition', return_value={}), \
+                patch.object(endpoints.migrated_monthly_log, 'signing_option', return_value={'month': '2026-12'}), \
+                patch.object(endpoints.migrated_monthly_log, 'record_request') as record, \
+                patch.object(endpoints.migrated_monthly_log, 'sync_request', side_effect=RuntimeError), \
+                self.assertLogs(endpoints.logger, level='ERROR'):
+            response = unwrap(endpoints.migrated_review_party_sign)(request, self.overlay.event_key)
+        self.assertEqual(response.status_code, 200)
+        result = json.loads(response.content)
+        self.assertTrue(result['signed'])
+        self.assertEqual(result['monthlyLogSync']['status'], 'failed')
+        sign.assert_called_once_with(self.overlay, 'participant', account=account, signature='synthetic')
+        record.assert_called_once_with(self.overlay, account, '2026-12')
         self.assertNotIn('summary', self.overlay.answers)
 
     def test_explicit_complete_requires_every_required_signature(self):

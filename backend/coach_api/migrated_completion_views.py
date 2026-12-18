@@ -1,5 +1,7 @@
 """Dedicated lifecycle endpoints for Aptem migrated reviews."""
 import json
+import logging
+from traceback import format_tb
 
 from django.db import connections, transaction
 from django.http import JsonResponse
@@ -18,8 +20,17 @@ from coach_api.migrated_summary_binding import AnswerConflict, check_answer_vers
 from coach_api.migrated_reopening import check_revision
 from coach_api.migrated_template_sync import TemplateSyncConflict, active_answers, synchronize_definition_locked
 from learner_api.models import EnrolmentUser, LearnerProfile
-from .review_sources import booking_for_overlay
+from .review_sources import ReviewIdentityConflict, booking_for_overlay
 from login.permissions import authenticate_request
+
+logger = logging.getLogger(__name__)
+
+
+def _log_party_sign_error(stage, error):
+    # Database exception text can contain submitted signature data and row values.
+    logger.error('Migrated review %s failed (%s, SQLSTATE %s).\n%s',
+                 stage, type(error).__name__, getattr(error.__cause__, 'sqlstate', None),
+                 ''.join(format_tb(error.__traceback__)).rstrip())
 
 
 def _payload(request):
@@ -330,12 +341,12 @@ def migrated_review_party_sign(request, review_id):
     retry_log = payload.get("retryMonthlyLogSignature") is True
     if (copy_log or retry_log) and account.role != "learner":
         return JsonResponse({"detail": "Only the learner can sign their Monthly Log."}, status=403)
-    with transaction.atomic():
-        overlay = _party_overlay(review_id, account, lock=True, lock_calendar=True)
-        if not overlay:
-            return JsonResponse({"detail": "Review not found for this account."}, status=404)
-        role = "participant" if account.role == "learner" else "employer"
-        try:
+    role = "participant" if account.role == "learner" else "employer"
+    try:
+        with transaction.atomic():
+            overlay = _party_overlay(review_id, account, lock=True, lock_calendar=True)
+            if not overlay:
+                return JsonResponse({"detail": "Review not found for this account."}, status=404)
             already_signed = overlay.migrated_signatures.filter(role=role, signer_account_id=account.pk).exists()
             if retry_log or (copy_log and migrated_monthly_log.saved_state(overlay) and already_signed):
                 migrated_monthly_log.validate_retry(overlay, account, payload)
@@ -352,11 +363,28 @@ def migrated_review_party_sign(request, review_id):
                 _sign_and_complete(overlay, role, account=account, signature=payload.get("signature"))
                 if month:
                     migrated_monthly_log.record_request(overlay, account, month)
-        except ValueError as exc:
-            return JsonResponse({"detail": str(exc)}, status=409)
+    except ReviewIdentityConflict as exc:
+        logger.warning('Migrated review signature blocked: %s', exc)
+        return JsonResponse({
+            "detail": f"{exc} Ask your coach to check the review before signing.",
+            "code": "review_association_conflict",
+        }, status=409)
+    except ValueError as exc:
+        return JsonResponse({"detail": str(exc)}, status=409)
+    except Exception as exc:
+        _log_party_sign_error("signing", exc)
+        reference = getattr(request, "request_id", "")
+        detail = "The LMS could not confirm your review signature. Refresh the review and contact support if the problem continues."
+        if reference:
+            detail += f" Support reference: {reference}."
+        return JsonResponse({"detail": detail, "code": "review_signing_failed"}, status=500)
     response = {"signed": True, "role": role}
     if copy_log or retry_log:
-        response["monthlyLogSync"] = migrated_monthly_log.sync_request(overlay)
+        try:
+            response["monthlyLogSync"] = migrated_monthly_log.sync_request(overlay)
+        except Exception as exc:
+            _log_party_sign_error("Monthly Log signature copy", exc)
+            response["monthlyLogSync"] = {"status": "failed", "message": migrated_monthly_log.FAILURE_MESSAGE}
     return JsonResponse(response)
 
 
