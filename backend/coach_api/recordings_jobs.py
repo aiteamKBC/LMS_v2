@@ -345,6 +345,17 @@ def complete(row, result, *, seconds=None):
     return changed
 
 
+def _history_delay(context, *, attendance=False, has_reports=False):
+    """Keep recent discovery responsive and reconcile older evidence at most every four hours."""
+    end = _instant(context.get('end'))
+    age = timezone.now() - end if end else timedelta(0)
+    if age < timedelta(days=2):
+        return 3600 if attendance and has_reports else 300
+    if not attendance and age >= timedelta(days=7):
+        return 86400
+    return 4 * 3600
+
+
 def execute_job(row):
     from .recordings_api import _coaches
     from .recordings_calendar import load_coach_calendar
@@ -405,21 +416,45 @@ def execute_job(row):
                     artifact['sourceCheckedAt'] = timezone.now().isoformat()
             except Exception:
                 artifact['sourceAvailable'] = False
-        age = timezone.now() - _instant(context['end'])
-        delay = 300 if age < timedelta(days=2) else 3600 if age < timedelta(days=7) else 86400
+        delay = _history_delay(context)
         from .recordings_bunny import enqueue_evidence
+        recovered_base = bool(base) and not row.result.get('base')
         row.result = {**row.result, 'base': base, 'organizer': organizer}
         artifacts = enqueue_evidence(row, artifacts)
         changed = complete(row, {**row.result, 'event': event, 'base': base, 'organizer': organizer, 'artifacts': artifacts}, seconds=delay)
         from .recordings_bunny import eligible
-        if changed and eligible(context):
+        automatic = eligible(context)
+        if changed and automatic:
             # The worker must save attendance even when nobody opens the drawer.
             # Existing requests/leases coalesce and Microsoft I/O remains separate.
             ensure_jobs([('attendance', context)], background=True)
+        # Recovery can make attendance available even without a recording.
+        # Wake an existing waiter only. Never disturb a lease or manual retry.
+        late_part = automatic and any(item['graph_artifact_id'] not in previous for item in artifacts)
+        if changed and (recovered_base or late_part):
+            now = timezone.now()
+            waiting = CoachingRecordingJob.objects.filter(
+                pk=job_key('attendance', context), owner_email=row.owner_email,
+                kind='attendance', state='idle', lease_until__isnull=True,
+                claim__isnull=True, next_run_at__gt=now,
+            )
+            if not late_part:
+                waiting = waiting.filter(result={})
+            waiting.update(next_run_at=now, updated_at=now)
         return
     if row.kind == 'attendance':
         source = CoachingRecordingJob.objects.filter(pk=job_key('evidence', context)).first()
         if not source or not source.result.get('base'):
+            if source and source.state == 'failed' and not source.retryable:
+                # A failed lookup cannot yield attendance until evidence recovers.
+                # Serialise with the evidence commit so its wake cannot be lost.
+                database = router.db_for_write(CoachingRecordingJob) or 'default'
+                with transaction.atomic(using=database):
+                    current = CoachingRecordingJob.objects.using(database).select_for_update().filter(
+                        pk=source.pk, owner_email=row.owner_email, kind='evidence').first()
+                    if current and current.state == 'failed' and not current.retryable and not current.result.get('base'):
+                        complete(row, {}, seconds=86400 if current.result.get('noTeams') else 4 * 3600)
+                        return
             ensure_jobs([('evidence', context)])
             complete(row, {}, seconds=86400 if source and source.result.get('noTeams') else 30)
             return
@@ -432,7 +467,8 @@ def execute_job(row):
         stored = persist_coach_meeting_snapshots(record, artifacts=artifacts, attendance_reports=reports, attendance_tracker={'tracker': tracker})
         if not stored.get('stored'):
             raise RuntimeError('Evidence metadata could not be saved.')
-        complete(row, {'reportCount': len(reports)}, seconds=300 if not reports else 3600)
+        complete(row, {'reportCount': len(reports)},
+                 seconds=_history_delay(context, attendance=True, has_reports=bool(reports)))
         return
     raise ValueError('Unknown recording job kind.')
 

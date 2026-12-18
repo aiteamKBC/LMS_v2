@@ -436,7 +436,23 @@ export type LectureReviewQueue = {
   teachers: { id: number; name: string }[];
 };
 
+export type SatisfactionRow = {
+  id: number; caseId: number; completedAt: string; viaCall: boolean; rating: number; percentage: number;
+  classification: 'negative' | 'neutral' | 'positive'; status: 'open' | 'reviewed' | 'none';
+};
+export type SatisfactionDetail = SatisfactionRow & {
+  answers: Record<string, number | string>; reviewedAt: string | null; version: number;
+};
+export type SatisfactionList = {
+  total: number; open: number; negative: number; neutral: number; positive: number; pageSize: number;
+  importedAt: string | null; items: SatisfactionRow[];
+};
+
 export const feedbackApi = {
+  satisfaction: (query: string) => request<SatisfactionList>('/satisfaction/?' + query),
+  satisfactionDetail: (id: number) => request<SatisfactionDetail>('/satisfaction/' + id + '/'),
+  reviewSatisfaction: (id: number, status: 'open' | 'reviewed', version: number) =>
+    request<SatisfactionDetail>('/satisfaction/' + id + '/', { method: 'POST', body: JSON.stringify({ status, version }) }),
   lectureReviews: () => reportingRead<LectureReviewQueue>('/lecture-reviews/'),
   confirmLecturer: (deliveryId: number, revision: number, choice: number | { speakerKey: string }) =>
     request<{ confirmed: number; teacher: string }>('/lecture-reviews/', {

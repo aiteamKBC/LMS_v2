@@ -29,6 +29,7 @@ from .teams_imported_participants import join_context_oid
 from .teams_weekly_calendar import stored_calendar_series
 
 CHECK_SECONDS = 300
+BACKGROUND_SECONDS = 4 * 3600
 log = logging.getLogger(__name__)
 
 REASONS = {
@@ -272,10 +273,29 @@ def saved_people(live_id):
             'syncInfo': sync_info(live_id)}
 
 
+def _roster_due(info, now, *, urgent, updated):
+    checked = info.get('attemptEpoch', 0)
+    if now - checked < CHECK_SECONDS:
+        return False
+    if urgent or info.get('status') != 'synced' or (updated and updated > checked):
+        return True
+    return now - checked >= BACKGROUND_SECONDS
+
+
 def sync_due_people(*, limit=10, series_ids=()):
     """Bounded role phase of the existing worker; no new thread/job/queue."""
     with connection.cursor() as cursor:
-        cursor.execute('''SELECT s.id FROM curriculum.live_sessions s
+        cursor.execute('''SELECT s.id, extract(epoch FROM s.updated_at)::double precision,
+                (s.start_datetime < timezone('UTC',now()) + interval '4 hours'
+                 AND s.start_datetime + coalesce(s.duration_minutes, 60) * interval '1 minute'
+                     >= timezone('UTC',now()) - interval '2 hours')
+                OR EXISTS (SELECT 1 FROM curriculum.live_session_occurrences o
+                    WHERE o.live_session_id=s.id AND o.status NOT IN ('cancelled','deleted','superseded')
+                      AND (o.scheduled_start < timezone('UTC',now()) + interval '4 hours'
+                           OR o.actual_start <= timezone('UTC',now()))
+                      AND (greatest(o.scheduled_end, o.actual_end) >= timezone('UTC',now()) - interval '2 hours'
+                           OR (o.actual_start IS NOT NULL AND o.actual_end IS NULL)))
+            FROM curriculum.live_sessions s
             JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
             WHERE (s.status='active' OR (s.status='week-meeting' AND s.meeting_type='week-additional'
               AND EXISTS (SELECT 1 FROM curriculum.components c
@@ -285,17 +305,20 @@ def sync_due_people(*, limit=10, series_ids=()):
               AND m.deleted_at IS NULL AND NOT coalesce(m.is_programme_deleted,false)
               AND coalesce(s.online_meeting_id,'')<>'' AND coalesce(s.join_url,'')<>''
               AND (%s OR s.id=ANY(%s)) ORDER BY s.id''', [not bool(series_ids), list(series_ids)])
-        ids = [row[0] for row in cursor.fetchall()]
-    # Oldest checks first so a bounded worker pass cannot starve later series.
-    statuses = cache.get_many([f'teams-people-sync:{identity}' for identity in ids])
+        rows = cursor.fetchall()
+    # Keep near-live sessions, targeted work, local edits and failed checks on
+    # the existing short cadence. Sort by age so older series still get a turn.
+    statuses = cache.get_many([f'teams-people-sync:{identity}' for identity, _, _ in rows])
+    now = time.time()
+    ids = [identity for identity, updated, near in rows
+           if _roster_due(statuses.get(f'teams-people-sync:{identity}', {}), now,
+                          urgent=bool(series_ids) or near, updated=updated)]
     ids.sort(key=lambda identity: statuses.get(f'teams-people-sync:{identity}', {}).get('attemptEpoch', 0))
     checked = failed = 0
     deadline = time.monotonic() + 30
     for identity in ids:
         if checked + failed >= max(1, min(limit, 100)) or time.monotonic() >= deadline:
             break
-        if time.time() - statuses.get(f'teams-people-sync:{identity}', {}).get('attemptEpoch', 0) < CHECK_SECONDS:
-            continue
         try:
             result = refresh_people(identity, automatic=True)
             checked += not result.get('skipped', False)
