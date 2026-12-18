@@ -2,6 +2,7 @@
 import hashlib
 import logging
 import re
+from contextlib import nullcontext
 from datetime import date, datetime, time, timedelta, timezone
 from types import SimpleNamespace
 from urllib.parse import quote, urlsplit
@@ -9,7 +10,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from django.core import signing
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, OperationalError, ProgrammingError, connection, connections, transaction
 from django.db.models import Max, Q
 from django.db.models.functions import Lower, Trim
 from django.http import JsonResponse
@@ -423,6 +424,33 @@ def bookings_for_occurrence(owner, context, event, keys, booking_slot):
     return CoachCalendarEvent.objects.filter(matches).exclude(sync_state='cancelled')
 
 
+def _calendar_evidence_keys(keys):
+    if not keys:
+        return set()
+    links = ReviewMeetingEvidenceLink.objects.filter(occurrence_key__in=keys)
+    db = connections[links.db]
+    try:
+        # Keep subsequent calendar queries usable if this read fails inside a transaction.
+        scope = transaction.atomic(using=db.alias) if db.in_atomic_block else nullcontext()
+        with scope:
+            return set(links.values_list('occurrence_key', flat=True))
+    except (ProgrammingError, OperationalError) as exc:
+        cause = exc.__cause__
+        if db.vendor == 'postgresql':
+            missing_table = getattr(cause, 'sqlstate', None) == '42P01' and (
+                getattr(getattr(cause, 'diag', None), 'message_primary', None)
+                == 'relation "Coach.review_meeting_evidence" does not exist'
+            )
+        else:
+            missing_table = db.vendor == 'sqlite' and str(exc) == (
+                f'no such table: {ReviewMeetingEvidenceLink._meta.db_table}'
+            )
+        if not missing_table:
+            raise
+        log.warning('Outlook calendar evidence links unavailable: review_meeting_evidence table is missing.')
+        return None
+
+
 @coach_access_required
 @require_GET
 def calendar_feed(request):
@@ -443,8 +471,7 @@ def calendar_feed(request):
         catchups = learner_catchup_ids(owner, events)
         ids = [event.get('id') for event in events]
         keys = [key for event in events for key in occurrence_keys(event)]
-        evidence_keys = set(ReviewMeetingEvidenceLink.objects.filter(
-            occurrence_key__in=keys).values_list('occurrence_key', flat=True))
+        evidence_keys = _calendar_evidence_keys(keys)
         rows = CoachCalendarEvent.objects.filter(owner_email__iexact=owner).filter(
             Q(graph_event_id__in=ids) | Q(idempotency_key__in=keys)
             | Q(scheduled_date__range=(first-timedelta(days=1), last))
@@ -480,7 +507,7 @@ def calendar_feed(request):
                 booking_slot = None
             hidden = event.get('sensitivity', 'normal') != 'normal'
             keypair = occurrence_keys(event)
-            evidence_linked = not hidden and bool(keypair and keypair[0] in evidence_keys)
+            evidence_linked = not hidden and evidence_keys is not None and bool(keypair and keypair[0] in evidence_keys)
             row = by_id.get(event['id']) or next((by_key[k] for k in keypair if k in by_key), None)
             matches = by_slot.get((teams_url(event), *booking_slot), []) if booking_slot else []
             if not row and len(matches) == 1:
@@ -504,13 +531,14 @@ def calendar_feed(request):
                 'organizerManaged': bool(row and (row['idempotency_key'] or '').startswith(PREFIX + 'guest:')),
                 'meetingLink': '' if hidden else teams_url(event),
                 'evidenceLinked': evidence_linked,
-                'bookingLinkAllowed': booking_slot is not None,
-                'reference': calendar_reference(context) if not evidence_linked and not row and not matches
+                'bookingLinkAllowed': evidence_keys is not None and booking_slot is not None,
+            'reference': calendar_reference(context) if evidence_keys is not None and not evidence_linked and not row and not matches
                 and kind != 'LECTURE' and linkable(event) else None,
             })
         if jobs:
             ensure_jobs(jobs, include_result=False, background=True)
-        response = JsonResponse({'events': result, 'reviewBookingRevision': review_booking_revision(owner)})
+        response = JsonResponse({'events': result, 'reviewBookingRevision': review_booking_revision(owner),
+                                 'evidenceLinksAvailable': evidence_keys is not None})
         response['Cache-Control'] = 'private, no-store'
         return response
     except (RuntimeError, TimeoutError, ValueError, KeyError):

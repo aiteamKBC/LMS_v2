@@ -390,10 +390,14 @@ it('returns from the final step to each missing target detail before submitting'
 
   fireEvent.change(screen.getByRole('textbox', { name: /Expected evidence \*/ }), { target: { value: 'Portfolio item two' } });
   fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
-  expect(screen.getByLabelText(/Target month and year/)).toHaveFocus();
+  expect(screen.getByRole('combobox', { name: 'Month' })).toHaveFocus();
   expect(submitMigratedReview).not.toHaveBeenCalled();
 
-  fireEvent.change(screen.getByLabelText(/Target month and year/), { target: { value: '2026-07' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Month' }), { target: { value: '03' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
+  expect(screen.getByRole('combobox', { name: 'Year' })).toHaveFocus();
+  expect(submitMigratedReview).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Year' }), { target: { value: '2027' } });
   expect(screen.queryByRole('button', { name: /Agreed targets incomplete/ })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
   await waitFor(() => expect(submitMigratedReview).toHaveBeenCalledOnce());
@@ -437,7 +441,8 @@ it('saves a target month and prior outcomes on the native MCM', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Add target' }));
   fireEvent.change(screen.getByRole('textbox', { name: /Target \/ action \*/ }), { target: { value: 'Finish module two' } });
   fireEvent.change(screen.getByRole('textbox', { name: /Expected evidence \*/ }), { target: { value: 'Portfolio item two' } });
-  fireEvent.change(screen.getByLabelText(/Target month and year/), { target: { value: '2026-07' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Month' }), { target: { value: '07' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Year' }), { target: { value: '2026' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
 
   await waitFor(() => expect(saveReviewInstanceAnswers).toHaveBeenCalledOnce());
@@ -482,7 +487,8 @@ it('saves imported PR targets separately from template answers and follows up th
   fireEvent.click(screen.getByRole('button', { name: 'Add target' }));
   fireEvent.change(screen.getByRole('textbox', { name: /Target \/ action \*/ }), { target: { value: 'Finish module two' } });
   fireEvent.change(screen.getByRole('textbox', { name: /Expected evidence \*/ }), { target: { value: 'Portfolio item two' } });
-  fireEvent.change(screen.getByLabelText(/Target month and year/), { target: { value: '2026-07' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Month' }), { target: { value: '07' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Year' }), { target: { value: '2026' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
 
   await waitFor(() => expect(saveReviewInstanceAnswers).toHaveBeenCalledOnce());
@@ -517,7 +523,8 @@ it('saves imported Aptem MCM targets as months too', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Add target' }));
   fireEvent.change(screen.getByRole('textbox', { name: /Target \/ action \*/ }), { target: { value: 'Finish module two' } });
   fireEvent.change(screen.getByRole('textbox', { name: /Expected evidence \*/ }), { target: { value: 'Portfolio item two' } });
-  fireEvent.change(screen.getByLabelText(/Target month and year/), { target: { value: '2026-12' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Month' }), { target: { value: '12' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Year' }), { target: { value: '2026' } });
   expect(screen.queryByLabelText(/Deadline date and time/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
 

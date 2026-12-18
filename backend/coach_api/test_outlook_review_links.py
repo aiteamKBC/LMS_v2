@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import DEFAULT, patch
 
-from django.db import connections
+from django.db import connections, transaction
 from django.db.backends.sqlite3.base import DatabaseWrapper
 from django.test import RequestFactory
 
@@ -664,6 +664,23 @@ class OutlookReviewLinkTests(TestCase):
         public, hidden = json.loads(response.content)['events']
         self.assertTrue(public['reference'])
         self.assertEqual((hidden['title'], hidden['reference'], hidden['meetingLink']), ('Busy', None, ''))
+
+    def test_feed_keeps_appointments_visible_without_the_evidence_table(self):
+        with connections['default'].schema_editor() as editor:
+            editor.delete_model(ReviewMeetingEvidenceLink)
+        request = RequestFactory().get('/outlook', {'start': '2099-04-08', 'end': '2099-04-08'})
+        request.coach_email = self.owner
+        request.coach_view_as = True
+        with patch.object(links, 'load_coach_calendar', return_value=[self.event]), transaction.atomic():
+            with self.assertLogs(links.log, level='WARNING'):
+                response = unwrap(links.calendar_feed)(request)
+        self.assertEqual(response.status_code, 200)
+        result = json.loads(response.content)
+        self.assertFalse(result['evidenceLinksAvailable'])
+        appointment, = result['events']
+        self.assertEqual(appointment['id'], self.event['id'])
+        self.assertIsNone(appointment['reference'])
+        self.assertFalse(appointment['bookingLinkAllowed'])
 
     def test_feed_classifies_catchups_without_linking_a_learner_or_matching_staff_meetings(self):
         from learner_api.models import LearnerProfile
