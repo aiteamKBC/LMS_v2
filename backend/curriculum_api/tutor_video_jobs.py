@@ -39,6 +39,11 @@ def approved_review_recovery(job, config):
     An unrelated deployment, secret rotation or policy pause is not approval.
     """
     approval = config.get('review_recovery') or {}
+    if 'imports' in approval:
+        selected = approval['imports']
+        if (not isinstance(selected, dict) or job.target_id not in selected
+                or not job.scope.get('binding') or selected[job.target_id] != job.scope['binding']):
+            return False
     return (job.scope.get('state') == 'review_required'
             and job.scope.get('reason') in POST_ENCODE_REVIEWS
             and job.scope['reason'] in approval.get('reasons', [])
@@ -193,8 +198,12 @@ def resume_repaired_jobs(limit=20, *, series_ids=()):
     eligible = Q(scope__state='failed') | Q(scope__state='review_required', scope__reason__in=REVISION_RECOVERABLE)
     approval = config.get('review_recovery') or {}
     if approval.get('to_task_definition') == config.get('task_definition'):
-        eligible |= Q(scope__state='review_required', scope__task_definition=approval.get('from_task_definition'),
-                      scope__reason__in=POST_ENCODE_REVIEWS.intersection(approval.get('reasons', [])))
+        reviewed = Q(scope__state='review_required', scope__task_definition=approval.get('from_task_definition'),
+                     scope__reason__in=POST_ENCODE_REVIEWS.intersection(approval.get('reasons', [])))
+        if 'imports' in approval:
+            selected = approval['imports']
+            reviewed &= Q(target_id__in=list(selected) if isinstance(selected, dict) else [])
+        eligible |= reviewed
     parents = CurriculumVideoImport.objects.filter(target_kind='live_session',
         status__in=['queued','processing','uploading','failed'])
     if series_ids:

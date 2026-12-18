@@ -150,6 +150,61 @@ class TutorVideoVisionTests(unittest.TestCase):
         self.assertEqual(tracker.stats['unshared_frames'], 1)
         tracker.locate.assert_not_called()
 
+    def dark_deck(self):
+        tracker = self.tracker()
+        tracker.width, tracker.height = 1920, 1080
+        tracker.layout = geometry(1920, 1080)
+        tracker.background = np.full((1080, 1920, 3), (39, 24, 16), np.uint8)
+        tracker.detector = Mock()
+        tracker.detector.detect.return_value = (None, None)
+        frame = np.zeros_like(tracker.background)
+        pane = crop(frame, tracker.layout['screen'])
+        pane[:] = (28, 17, 8)
+        for y in range(48, 850, 55):
+            cv2.putText(pane, 'Course material', (72, y), cv2.FONT_HERSHEY_SIMPLEX,
+                        1.25, (235, 235, 235), 3)
+        frame[125:298, 1594:] = (40, 129, 219)
+        return tracker, frame
+
+    def test_dark_slide_needs_explicit_review_and_never_copies_participant_rail(self):
+        tracker, frame = self.dark_deck()
+        self.assertFalse(shared_layout(frame, tracker.layout))
+        tracker.compose(frame, None, '', 0, camera_enabled=False)
+        self.assertEqual(tracker.stats['screen_frames'], 0)
+        tracker.layout['approved_dark_slides'] = True
+        out = tracker.compose(frame, 'speaker', 'Known Teacher', 1, camera_enabled=True)
+        self.assertTrue(np.array_equal(out[90:986, :1592], frame[90:986, :1592]))
+        self.assertTrue(np.array_equal(out[:, 1592:], tracker.background[:, 1592:]))
+        self.assertEqual(tracker.stats['dark_slide_frames'], 1)
+        tracker.locate.assert_called_once()
+
+    def test_reviewed_dark_face_and_changed_frames_are_checked_even_for_audio_only(self):
+        tracker, frame = self.dark_deck()
+        tracker.layout['approved_dark_slides'] = True
+        tracker.compose(frame, None, '', 0, camera_enabled=False)
+        tracker.compose(frame, None, '', 1, camera_enabled=False)
+        self.assertEqual(tracker.detector.detect.call_count, 1)
+        frame[350:450, 400:500] = 198
+        tracker.detector.detect.return_value = (None, [[1, 2, 3, 4]])
+        tracker.compose(frame, None, '', 2, camera_enabled=False)
+        self.assertEqual(tracker.detector.detect.call_count, 2)
+        self.assertEqual(tracker.stats['screen_frames'], 2)
+        self.assertEqual(tracker.stats['unshared_frames'], 1)
+
+    def test_reviewed_dark_profile_rejects_unknown_geometry_and_empty_slates(self):
+        from .tutor_video_vision import reviewed_dark_slide
+        tracker, frame = self.dark_deck()
+        self.assertTrue(reviewed_dark_slide(frame))
+        self.assertFalse(reviewed_dark_slide(frame[::2, ::2]))
+        for area in ((0, 86, 0, 1592), (988, 1080, 0, 1592), (326, 376, 1592, 1920),
+                     (90, 986, 0, 40), (90, 986, 1550, 1592)):
+            y, bottom, x, right = area
+            changed = frame.copy()
+            changed[y:bottom, x:right] = 240
+            self.assertFalse(reviewed_dark_slide(changed), area)
+        crop(frame, tracker.layout['screen'])[:] = (28, 17, 8)
+        self.assertFalse(reviewed_dark_slide(frame))
+
     def test_screen_only_excludes_every_right_strip_pixel(self):
         tracker, frame = self.tracker(), self.frame()
         self.assertTrue(shared_layout(frame, tracker.layout))
