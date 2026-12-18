@@ -40,7 +40,13 @@ def due(asset, now=None):
         next_at = parse_datetime(state.get('next_at') or '')
     except (TypeError, ValueError, AttributeError):
         next_at = None
-    return not next_at or timezone.is_naive(next_at) or next_at <= (now or clock())
+    if next_at and timezone.is_aware(next_at) and next_at > (now or clock()):
+        return False
+    # Archive discovery can call process() without passing through run_pending.
+    # Recheck the same journal under the parent lock before claiming a lease.
+    if asset.target_kind == 'live_session' and asset.scope.get('tutor_video_binding'):
+        return without_held_transfers(CurriculumVideoImport.objects.filter(pk=asset.pk)).exists()
+    return True
 
 
 def failure_details(failure, stage):
