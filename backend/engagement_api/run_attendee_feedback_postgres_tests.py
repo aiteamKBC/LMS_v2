@@ -213,6 +213,7 @@ def run(target, name):
         suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(PostgreSQLAttendeeTests))
         suite.addTests(unittest.defaultTestLoader.loadTestsFromName('engagement_api.test_lecture_attribution'))
         suite.addTests(unittest.defaultTestLoader.loadTestsFromName('engagement_api.test_lecture_mail'))
+        suite.addTests(unittest.defaultTestLoader.loadTestsFromName('engagement_api.test_lecture_events'))
         return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
 
 

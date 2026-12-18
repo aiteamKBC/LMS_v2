@@ -55,7 +55,8 @@ import { WebWeekPointsEditor } from './WebWeekPointsEditor';
 import { WeekPointsNavigation } from './WeekPointsNavigation';
 import { componentSessionTitle } from '../shared/sessionDisplayTitle';
 import { ModuleLearnerCount } from './ModuleLearnerCount';
-import { catalogueModuleActive, useCatalogueActivity } from './useCatalogueActivity';
+import { catalogueModuleActive } from './useCatalogueActivity';
+import { useModuleCatalogueStatus } from './useModuleCatalogueStatus';
 import type { ModuleCatalogueActivity } from '@/api/moduleCatalogueActivity';
 import { ModuleFixedHoursCard } from '../shared/components/ModuleHours';
 import { Context as LearnerDirectoryContext, useRefreshAssignedLearners } from '../shared/entities/assignedLearnerDirectory';
@@ -91,7 +92,6 @@ import {
   fetchCurriculumModules,
   fetchCurriculumScopeLearnerKsbImpact,
   fetchCurriculumStandards,
-  fetchCurriculumTeamsMeetingSummaries,
   fetchCurriculumTutors,
   type CurriculumCohort,
   type CurriculumGroup,
@@ -727,7 +727,6 @@ function ModuleBuilderContent() {
   const [tutorProfiles, setTutorProfiles] = useState<CurriculumStaffProfile[]>([]);
   const [tutorReadError, setTutorReadError] = useState<string | null>(null);
   const [tutorReadVersion, setTutorReadVersion] = useState(0);
-  const [teamsMeetings, setTeamsMeetings] = useState<CurriculumTeamsMeetingSummary[]>([]);
   // A tutor is assigned where the rest of a delivery is edited: the module form
   // behind "Edit module", and the delivery workspace each delivery row opens.
   // Both run the same clash check and the same assignment notification, so the
@@ -972,7 +971,8 @@ function ModuleBuilderContent() {
   const { modules, loading, error, reload } = useCurriculumModules({ compact: true, revalidate: true });
   const catalogueActivityKey = modules.map(module => [module.moduleCatalogueId || module.id, module.lastUpdated, module.startDate, module.endDate, module.sourceType].join(':')).join('|');
   const catalogueAccountScope = JSON.stringify([auth?.account?.id, auth?.account?.role, auth?.account?.access, auth?.tenant?.id]);
-  const catalogueActivity = useCatalogueActivity(catalogueActivityKey, catalogueAccountScope);
+  const { activity: catalogueActivity, teamsMeetings, meetingsError, reloadMeetings } =
+    useModuleCatalogueStatus(catalogueActivityKey, catalogueAccountScope, Boolean(workingModule));
   const { programmes: curriculumProgrammes } = useCurriculumProgrammes({ revalidate: true, visibility: 'all' });
   const programmeDesignUrl = useMemo(() => {
     const requested = (searchParams.get('programme') || searchParams.get('programmeId') || '').trim();
@@ -1393,14 +1393,6 @@ function ModuleBuilderContent() {
       });
     return () => controller.abort();
   }, [tutorReadVersion]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetchCurriculumTeamsMeetingSummaries(controller.signal)
-      .then(summaries => setTeamsMeetings(summaries))
-      .catch(() => {});
-    return () => controller.abort();
-  }, []);
 
   const deliveryUsages = useMemo(
     () => catalogueModules.flatMap(module => module.deliveryUsages || []),
@@ -4347,6 +4339,10 @@ function ModuleBuilderContent() {
           {catalogueActivity.error && !freeCoursesOnly && <div role="status" className="flex flex-wrap items-center gap-2 px-4 py-2 text-[12px] text-amber-800">
             <span>{catalogueActivity.error}</span>
             <button type="button" onClick={catalogueActivity.reload} className="font-semibold underline">Retry activity check</button>
+          </div>}
+          {meetingsError && !freeCoursesOnly && <div role="status" className="flex flex-wrap items-center gap-2 px-4 py-2 text-[12px] text-amber-800">
+            <span>{meetingsError}</span>
+            <button type="button" onClick={reloadMeetings} className="font-semibold underline">Retry session counts</button>
           </div>}
           <div className={`module-catalogue-scroll ${catalogueStyles.list}`}>
             {/* The skeleton stands in for a catalogue that has never been read.

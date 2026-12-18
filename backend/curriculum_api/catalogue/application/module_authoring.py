@@ -611,6 +611,11 @@ def save_module_authoring_structure(
             authoring_bulk_upsert(AUTHORING_WEEKS_TABLE, ['id'], week_payloads)
             authoring_bulk_upsert(AUTHORING_COMPONENTS_TABLE, ['id'], component_payloads)
             authoring_bulk_upsert(AUTHORING_KSB_MAPPINGS_TABLE, ['id'], mapping_payloads)
+        if (has_explicit_weeks and not is_free_course and not is_programme_deleted
+                and not teams_shared_source_module_id and not stored_teams_share):
+            # A removed live session leaves teaching; its invitation is never cancelled.
+            from curriculum_api.catalogue.infrastructure.withdrawn_sessions import supersede_withdrawn_sessions
+            supersede_withdrawn_sessions(module_catalogue_id, stored_components_by_id.values(), component_payloads)
         # Learner progress carries a snapshot of each component's KSBs. A light
         # save re-syncs only the components whose mappings it changed: the rest
         # already match, and each one costs a read of learner progress.

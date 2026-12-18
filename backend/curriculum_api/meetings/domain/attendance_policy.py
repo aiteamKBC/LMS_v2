@@ -86,7 +86,30 @@ def launch_linked_live_occurrence(occurrences, timestamp, launches, report_id=''
 
 
 def attendance_identity(record):
-    identity = record.get('identity') if isinstance(record.get('identity'), dict) else {}
+    """Read the flat Graph identity first, then the older nested shapes.
+
+    Graph reports both a signed-in user and an anonymous joiner with a flat
+    ``identity {id, displayName}``; only older rows nest user/guest/phone.
+    Reading the nested shape alone stored an empty display name for every
+    anonymous joiner, so their real attendance could never be matched to a
+    learner and was published as an absence. Same rule as
+    ``session_results_policy.attendance_identity``, kept here so the domain
+    layer stays free of root-module imports.
+    """
+    if not isinstance(record, dict):
+        return '', ''
+    raw = record.get('raw_data')
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError):
+            raw = {}
+    source = raw if isinstance(raw, dict) else record
+    identity = source.get('identity') if isinstance(source.get('identity'), dict) else {}
+    display_name = clean_str(identity.get('displayName') or identity.get('name'))
+    identity_id = clean_str(identity.get('id'))
+    if display_name or identity_id:
+        return display_name, identity_id
     for key in ('user', 'guest', 'phone', 'encrypted'):
         value = identity.get(key)
         if isinstance(value, dict):
