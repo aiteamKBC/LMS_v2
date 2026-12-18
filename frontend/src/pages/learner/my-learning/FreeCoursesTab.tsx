@@ -4,6 +4,8 @@ import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, FileText, Headphones, HelpCircle, Layers3, Loader2, PenLine, Presentation, Sparkles, Video } from 'lucide-react';
 import { fetchLearnerFreeCourses, markFreeCourseActivityComplete, peekLearnerFreeCourses, type FreeCourse, type FreeCourseActivity } from '@/api/freeCourses';
 import type { LearnerKind } from '@/api/learnerDetail';
+import type { MyLearningCard, MyLearningCatalogue } from '@/api/myLearning';
+import type { LiveLearnerReadResult } from '@/hooks/useLiveLearnerRead';
 import { fetchLearnerCertificateTemplate, type CertificateTemplateSummary } from '@/api/learnerCertificates';
 import { computeLocks, hasContent, isQuiz } from './freeCourseAccess';
 import { Panel } from '@/components/ui/Panel';
@@ -88,13 +90,17 @@ function FreeCourseCertificate({ course, isDone, certificate, kind, learnerId }:
     template={certificate.template} csrfToken={certificate.csrfToken} kind={kind} learnerId={learnerId} />;
 }
 
+type FreeCourseListItem = FreeCourse & { history?: MyLearningCard };
+
 function FreeCourseCard({ course, tone, isDone, onOpen, certificate, kind, learnerId }: {
-  course: FreeCourse; tone: string; isDone: (activity: FreeCourseActivity) => boolean; onOpen: () => void;
+  course: FreeCourseListItem; tone: string; isDone: (activity: FreeCourseActivity) => boolean; onOpen: () => void;
   certificate: CertificateConfig; kind?: LearnerKind; learnerId?: string;
 }) {
-  const activities = course.moduleId ? course.activityCount ?? 0 : activityCount(course);
+  const activities = course.history?.activityCount ?? (course.moduleId ? course.activityCount ?? 0 : activityCount(course));
   const weeks = course.moduleId ? course.weekCount ?? 0 : course.weeks.length;
-  const progress = courseProgress(course, isDone);
+  const progress = course.history
+    ? { done: course.history.completedActivityCount, completable: activities }
+    : courseProgress(course, isDone);
   // Status mirrors SubjectCard, scoped to what a learner can actually finish
   // (empty placeholders / unlinked quizzes are not counted as completable).
   const isComplete = progress.completable > 0 && progress.done === progress.completable;
@@ -119,7 +125,7 @@ function FreeCourseCard({ course, tone, isDone, onOpen, certificate, kind, learn
         </div>
         <div className={styles.cardBody}>
           <div className={styles.cardMetaRow}>
-            <p className={styles.cardEyebrow}><Layers3 size={13} aria-hidden="true" />{weeks} {weeks === 1 ? 'week' : 'weeks'} · {activities} {activities === 1 ? 'activity' : 'activities'}</p>
+            <p className={styles.cardEyebrow}><Layers3 size={13} aria-hidden="true" />{!course.history && `${weeks} ${weeks === 1 ? 'week' : 'weeks'} · `}{activities} {activities === 1 ? 'activity' : 'activities'}</p>
             <span className={styles.freeBadge}><Sparkles size={12} aria-hidden="true" />Free</span>
           </div>
           <h3 className={styles.cardTitle}>{course.courseName || 'Free course'}</h3>
@@ -138,7 +144,7 @@ function FreeCourseCard({ course, tone, isDone, onOpen, certificate, kind, learn
           <span className={styles.cardAction}>Open course<ArrowRight size={16} aria-hidden="true" /></span>
         </div>
       </button>
-      <FreeCourseCertificate course={course} isDone={isDone} certificate={certificate} kind={kind} learnerId={learnerId} />
+      {!course.history && <FreeCourseCertificate course={course} isDone={isDone} certificate={certificate} kind={kind} learnerId={learnerId} />}
     </article>
   );
 }
@@ -335,19 +341,23 @@ function FreeCoursesSkeleton() {
   );
 }
 
-export function FreeCoursesTab({ kind, id }: { kind?: LearnerKind; id?: string }) {
+export function FreeCoursesTab({ kind, id, catalogue }: {
+  kind?: LearnerKind; id?: string; catalogue: LiveLearnerReadResult<MyLearningCatalogue>;
+}) {
   const location = useLocation();
   const navigate = useNavigate();
   const params = new URLSearchParams(location.search);
   const selected = params.get('course');
   const activeActivity = params.get('activity');
-  const moduleLocation = (moduleId: string) => {
+  const subjectLocation = (subjectId: string) => {
     const next = new URLSearchParams(location.search);
     for (const key of ['mode', 'course', 'module', 'activity', 'week']) next.delete(key);
     next.set('tab', 'modules');
-    next.set('subject', `current:${moduleId}`);
+    next.set('subject', subjectId);
     return { pathname: location.pathname, search: next.toString() };
   };
+  const linkedSubject = (course: FreeCourseListItem) =>
+    course.history?.id ?? (course.moduleId ? `current:${course.moduleId}` : null);
   const select = (courseId?: string, componentId?: string) => {
     const next = new URLSearchParams(location.search);
     if (courseId) next.set('course', courseId); else next.delete('course');
@@ -381,9 +391,27 @@ export function FreeCoursesTab({ kind, id }: { kind?: LearnerKind; id?: string }
     return () => { cancelled = true; };
   }, [kind, id, identity, retry]);
 
-  const courses = state.identity === identity ? state.courses : null;
-  const error = state.identity === identity ? state.error : '';
-  const loading = courses === null && !error;
+  const assignments = state.identity === identity ? state.courses : null;
+  const assignmentError = state.identity === identity ? state.error : '';
+  const courses = useMemo(() => {
+    const items = new Map<string, FreeCourseListItem>(assignments?.map(course => [course.freeCourseId, course]));
+    for (const history of catalogue.data?.modules ?? []) {
+      if (!history.freeCourseId) continue;
+      const assigned = items.get(history.freeCourseId);
+      if (assigned?.moduleId || assigned?.weeks.length) continue;
+      items.set(history.freeCourseId, {
+        freeCourseId: history.freeCourseId, courseName: history.title, description: '',
+        coverImageUrl: history.cover ?? '', weeks: [], history,
+      });
+    }
+    return [...items.values()];
+  }, [assignments, catalogue.data?.modules]);
+  const error = assignmentError || catalogue.error;
+  const loading = (assignments === null && !assignmentError) || catalogue.loading;
+  const retryLoad = () => {
+    if (assignmentError) setRetry(value => value + 1);
+    if (catalogue.error) catalogue.refresh();
+  };
 
   // Completion overlay: seeded from the server flags, so a just-marked activity
   // shows its tick without waiting for a refetch. Reset when the learner changes.
@@ -415,22 +443,23 @@ export function FreeCoursesTab({ kind, id }: { kind?: LearnerKind; id?: string }
 
   // Stable per-course colour, independent of display order.
   const tones = useMemo(() => new Map(
-    [...(courses ?? [])].sort((a, b) => a.freeCourseId.localeCompare(b.freeCourseId))
+    [...courses].sort((a, b) => a.freeCourseId.localeCompare(b.freeCourseId))
       .map((course, index) => [course.freeCourseId, CARD_TONES[index % CARD_TONES.length]] as const),
   ), [courses]);
 
-  const active = selected ? courses?.find((course) => course.freeCourseId === selected) : undefined;
+  const active = selected ? courses.find((course) => course.freeCourseId === selected) : undefined;
 
-  if (loading) return <FreeCoursesSkeleton />;
-  if (error) return <Panel><EmptyState size="sm" variant="error" title={error} action={<EmptyStateAction label="Retry" onClick={() => setRetry((value) => value + 1)} />} /></Panel>;
-  if (!courses?.length) return <Panel><EmptyState size="sm" title="No free courses yet" description="Free courses assigned to you will appear here." /></Panel>;
+  if (loading && (!courses.length || (selected && !active))) return <FreeCoursesSkeleton />;
+  const errorPanel = error ? <Panel><EmptyState size="sm" variant="error" title={error} action={<EmptyStateAction label="Retry" onClick={retryLoad} />} /></Panel> : null;
+  if (!courses.length) return errorPanel ?? <Panel><EmptyState size="sm" title="No free courses yet" description="Free courses assigned to you will appear here." /></Panel>;
 
   if (selected && !active) {
-    return <Panel><EmptyState size="sm" title="Course not available" description="This free course is no longer assigned to you." action={<EmptyStateAction label="Show your free courses" onClick={() => select()} />} /></Panel>;
+    return errorPanel ?? <Panel><EmptyState size="sm" title="Course not available" description="This free course is no longer assigned to you." action={<EmptyStateAction label="Show your free courses" onClick={() => select()} />} /></Panel>;
   }
 
   if (active) {
-    if (active.moduleId) return <Navigate to={moduleLocation(active.moduleId)} replace />;
+    const subject = linkedSubject(active);
+    if (subject) return <Navigate to={subjectLocation(subject)} replace />;
     return (
       <FreeCourseDetail
         course={active}
@@ -451,16 +480,20 @@ export function FreeCoursesTab({ kind, id }: { kind?: LearnerKind; id?: string }
   }
 
   return (
-    <section className={`${styles.workspace} space-y-5`} aria-label="Your free courses">
+    <section className={`${styles.workspace} space-y-5`} aria-label="Your free courses" aria-busy={loading}>
       <header>
         <p className="text-xs font-semibold uppercase tracking-widest text-primary-600">My learning</p>
         <h2 className="mt-1 text-2xl font-bold text-foreground-900">Free courses</h2>
         <p className="mt-1 text-sm text-foreground-500">Standalone courses assigned to you. Open a course to continue your learning.</p>
       </header>
+      {errorPanel}
       <div className={styles.freeGrid}>
-        {courses.map((course) => (
-          <FreeCourseCard key={course.freeCourseId} course={course} tone={tones.get(course.freeCourseId) ?? 'purple'} isDone={isDone} onOpen={() => course.moduleId ? navigate(moduleLocation(course.moduleId)) : select(course.freeCourseId)} certificate={certificate} kind={kind} learnerId={id} />
-        ))}
+        {courses.map(course => {
+          const subject = linkedSubject(course);
+          return <FreeCourseCard key={course.freeCourseId} course={course} tone={tones.get(course.freeCourseId) ?? 'purple'} isDone={isDone}
+            onOpen={() => subject ? navigate(subjectLocation(subject)) : select(course.freeCourseId)}
+            certificate={certificate} kind={kind} learnerId={id} />;
+        })}
       </div>
     </section>
   );
