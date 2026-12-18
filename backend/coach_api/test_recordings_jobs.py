@@ -720,6 +720,54 @@ class RecordingJobsTests(unittest.TestCase):
         self.assertIsNone(rows[0].last_success_at)
         self.assertFalse(CoachingRecordingJob.objects.exclude(owner_email=OWNER).exists())
 
+    def test_history_reconciliation_respects_end_time_and_preserves_daily_archive(self):
+        now = clock.now()
+        with patch.object(jobs.timezone, 'now', return_value=now):
+            for hours, evidence, missing, found in (
+                    (-1, 300, 300, 3600), (47, 300, 300, 3600),
+                    (48, 14400, 14400, 14400), (167, 14400, 14400, 14400),
+                    (168, 86400, 14400, 14400)):
+                context = {**CONTEXT, 'end': (now - timedelta(hours=hours)).isoformat()}
+                self.assertEqual(jobs._history_delay(context), evidence)
+                self.assertEqual(jobs._history_delay(context, attendance=True), missing)
+                self.assertEqual(jobs._history_delay(context, attendance=True, has_reports=True), found)
+
+    def test_historical_attendance_saves_before_deferring_and_manual_retry_still_works(self):
+        now = clock.now()
+        context = {**CONTEXT, 'start': (now - timedelta(hours=51)).isoformat(),
+                   'end': (now - timedelta(hours=50)).isoformat()}
+        self.make(context=context, result={'base': 'users/coach/onlineMeetings/meeting', 'artifacts': []})
+        job = self.make('attendance', context, next_run_at=now)
+        with patch.object(sync, 'fetch_attendance', return_value=[]), \
+                patch.object(views, 'persist_coach_meeting_snapshots', return_value={'stored': True}) as save, \
+                patch.object(jobs.timezone, 'now', return_value=now):
+            jobs.execute_job(jobs.claim_job(('attendance',)))
+            job.refresh_from_db()
+            save.assert_called_once()
+            self.assertEqual(job.next_run_at, now + timedelta(hours=4))
+            self.assertIsNone(jobs.claim_job(('attendance',)))
+            jobs.ensure_jobs([('attendance', context)], refresh=True)
+            self.assertEqual(jobs.claim_job(('attendance',)).pk, job.pk)
+
+    def test_late_recording_wakes_only_matching_idle_attendance_once(self):
+        context = {**CONTEXT, 'start': '2026-12-01T09:00:00+00:00', 'end': '2026-12-01T10:00:00+00:00'}
+        self.make(context=context)
+        future = clock.now() + timedelta(hours=4)
+        match = self.make('attendance', context, state='idle', next_run_at=future)
+        other = self.make('attendance', {**context, 'event': 'other'}, state='idle', next_run_at=future)
+        with patch.object(sync, 'fetch_recordings') as fetch, patch.object(transport, 'recording_accessible', return_value=True):
+            for part, state, wake in [('one', 'idle', True), ('one', 'idle', False),
+                                      ('two', 'failed', False), ('three', 'running', False)]:
+                CoachingRecordingJob.objects.filter(pk=match.pk).update(state=state, next_run_at=future)
+                CoachingRecordingJob.objects.filter(kind='evidence').update(next_run_at=clock.now())
+                fetch.return_value = ('users/coach/onlineMeetings/meeting', OWNER, [{'graph_artifact_id': part}])
+                jobs.execute_job(jobs.claim_job(('evidence',)))
+                match.refresh_from_db()
+                other.refresh_from_db()
+                self.assertEqual(match.next_run_at <= clock.now(), wake)
+                self.assertEqual(match.state, state)
+                self.assertEqual(other.next_run_at, future)
+
     def test_automatic_attendance_cannot_take_foreground_recording_discovery_priority(self):
         jobs.ensure_jobs([('attendance', CONTEXT)], background=True)
         evidence = self.make(context={**CONTEXT, 'event': 'new-recording'})
