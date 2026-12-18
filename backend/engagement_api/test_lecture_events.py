@@ -100,6 +100,57 @@ class EventTests(unittest.TestCase):
             self.assertEqual(self.callback(tenantId=''), 403)
         events.drain('')
 
+    def test_calendar_pilot_scopes_callbacks_to_existing_immutable_review_jobs(self):
+        from hashlib import sha256
+        from pathlib import Path
+        from django.db import transaction
+
+        sid = str(uuid4())
+        owner = 'pilot@example.invalid'
+        with transaction.atomic():
+            self.enterContext(patch.dict(os.environ, {'FRONTEND_URL': 'https://example.invalid'}))
+            self.sql("""UPDATE "Coach".review_automation SET graph_on=true,origin='https://example.invalid'""")
+            self.sql((Path(__file__).resolve().parents[1] / 'sql/2026-12-18_coach_calendar_pilot.sql').read_text())
+            self.sql("""CREATE TABLE "Coach".coaching_recording_job(
+                key text PRIMARY KEY, kind text, owner_email text, context jsonb, state text,
+                next_run_at timestamptz, updated_at timestamptz, claim uuid, lease_until timestamptz);
+                CREATE TABLE "Coach".coach_calendar_event(
+                id int PRIMARY KEY, operation_id uuid, owner_email text, graph_organizer_email text,
+                graph_immutable_event_id text, status text, event_type text)""")
+            self.sql("""INSERT INTO "Coach".calendar_notice_pilot(subscription_id,state_hash,owner_hash,expires_at)
+                VALUES(%s,%s,%s,now()+interval '1 hour')""",
+                [sid, hooks.fingerprint('synthetic'), sha256(owner.encode()).hexdigest()])
+            for idx, address in enumerate([owner, 'other@example.invalid'], 1):
+                op = str(uuid4())
+                self.sql("""INSERT INTO "Coach".coach_calendar_event
+                    VALUES(%s,%s,%s,%s,'booked','scheduled','mcr')""", [idx, op, address, address])
+                ctx = dict(existing='booked', record=idx, operation=op, mailbox=address, owner=address)
+                self.sql("""INSERT INTO "Coach".coaching_recording_job(key,kind,owner_email,context,state,next_run_at)
+                    VALUES(%s,'review-link',%s,%s,'idle',now()+interval '5 minutes')""",
+                    [str(idx), address, json.dumps(ctx)])
+            def notify(event, **options):
+                return self.callback(subscriptionId=sid, changeType='updated',
+                                    resourceData={'id': event}, **options)
+            totals = 'SELECT matched_count,wake_count FROM "Coach".calendar_notice_pilot'
+            with patch.dict(os.environ, {'FRONTEND_URL': 'https://other.invalid'}):
+                self.assertEqual(notify('booked'), 403)
+            self.assertEqual(notify('booked', tenantId='wrong'), 403)
+            self.assertEqual(notify('booked', clientState='wrong'), 403)
+            self.assertEqual(notify('unrelated'), 202)
+            self.assertEqual(self.sql(totals), (0, 0))
+            self.assertEqual(notify('booked'), 202)
+            self.assertEqual(notify('booked'), 202)
+            self.assertEqual(self.sql(totals), (2, 1))
+            self.assertEqual(self.sql("""SELECT key FROM "Coach".coaching_recording_job
+                WHERE next_run_at<=now()"""), ('1',))
+            self.sql("""UPDATE "Coach".coaching_recording_job SET state='running',
+                next_run_at=now()+interval '5 minutes' WHERE key='1'""")
+            self.assertEqual(notify('booked'), 202)
+            self.assertEqual(self.sql(totals), (3, 1))
+            self.assertEqual(notify('booked', lifecycleEvent='subscriptionRemoved'), 202)
+            self.assertEqual(notify('booked'), 403)
+            transaction.set_rollback(True)
+
     def test_graph_forgery_and_replay(self):
         for changed in [dict(clientState='no'), dict(subscriptionId=str(uuid4())), dict(tenantId='foreign')]:
             self.assertEqual(self.callback(**changed), 403)
