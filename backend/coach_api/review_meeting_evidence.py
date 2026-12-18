@@ -8,9 +8,10 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET
 
 from .auth import authenticated_coach_email, coach_access_required
+from .migrated_session_scope import booking_window
 from .models import CoachCalendarEvent, CoachingRecordingJob, ReviewMeetingEvidenceLink
 from .outlook_review_links import (
-    assigned_profile, bookings_for_occurrence, invites_another_learner, lock_review_occurrence,
+    PREFIX, assigned_profile, bookings_for_occurrence, invites_another_learner, lock_review_occurrence,
     occurrence_keys, slot, verify_linkable_occurrence,
 )
 from .recordings_calendar import _instant
@@ -85,8 +86,14 @@ def review_evidence(request):
         return JsonResponse({'detail': 'Choose a review.'}, status=400)
     owner = authenticated_coach_email(request).strip().casefold()
     links = ReviewMeetingEvidenceLink.objects.filter(owner_email=owner)
+    bookings = CoachCalendarEvent.objects.filter(
+        owner_email__iexact=owner, idempotency_key__startswith=PREFIX, sync_state='synced',
+        event_type__in=('mcr', 'progress-review'),
+    ).exclude(status='cancelled').exclude(graph_event_id='').exclude(meeting_link='')
     if review_key or instance_id.startswith('imported-review:'):
-        link = links.filter(review_key=review_key or instance_id).first()
+        key = review_key or instance_id
+        link = links.filter(review_key=key).first()
+        bookings = bookings.filter(event_key=key)
     else:
         instance, failure = _authorized_review_instance(request, instance_id)
         if failure is not None:
@@ -98,16 +105,26 @@ def review_evidence(request):
         else:
             key = review_instances.review_calendar_event_key(learner_id, template_id, instance.get('occurrence_number'))
         link = links.filter(Q(review_instance_id=instance_id) | Q(review_key=key), learner_id=learner_id).first()
+        bookings = bookings.filter(Q(review_instance_id=instance_id) | Q(event_key=key), learner_id=learner_id)
 
-    if link:
+    candidates = list(bookings[:2])
+    booking = candidates[0] if len(candidates) == 1 else None
+    for item in (link, booking):
+        if not item:
+            continue
         try:
-            assigned_profile(owner, link.learner_id, lock=False)
+            assigned_profile(owner, item.learner_id, lock=False)
         except ValueError:
             return JsonResponse({'detail': 'Review not found.'}, status=404)
-    response = JsonResponse({'link': {
+    result = {'link': {
         'eventKey': link.calendar_key, 'reference': calendar_reference(link.context),
         'startsAt': link.context['start'],
-    } if link else None})
+    } if link else None}
+    if booking:
+        start, _ = booking_window(booking)
+        if start:
+            result['booking'] = {'eventKey': booking.event_key, 'startsAt': start.isoformat()}
+    response = JsonResponse(result)
     response['Cache-Control'] = 'private, no-store'
     return response
 

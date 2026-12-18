@@ -88,6 +88,7 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
   const [bookingNotice, setBookingNotice] = useState<string | null>(null);
   const [revealSelection, setRevealSelection] = useState(0);
   const [openingForm, setOpeningForm] = useState(false);
+  const [useAsBooking, setUseAsBooking] = useState(false);
   const [linkPurpose, setLinkPurpose] = useState<OutlookReviewLinkPurpose | null>(null);
   const linking = linkPurpose !== null;
   const linkPending = useRef(false);
@@ -281,18 +282,18 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
         <div className={styles.toolbar}>
           <div className={styles.categories} role="group" aria-label="Review type">
             {categories.filter(item => !outlookMeeting || item.id !== 'review' || timelines.review.length > 0).map(item =>
-              <button key={item.id} type="button" disabled={linking} aria-pressed={category === item.id} onClick={() => { setCategory(item.id); setSelectedId(''); setBookingNotice(null); setNavigationError(null); setRevealSelection(value => value + 1); }}>
+              <button key={item.id} type="button" disabled={linking} aria-pressed={category === item.id} onClick={() => { setCategory(item.id); setSelectedId(''); setUseAsBooking(false); setBookingNotice(null); setNavigationError(null); setRevealSelection(value => value + 1); }}>
                 {item.label} <span>{loading ? '…' : timelines[item.id].length}</span>
               </button>)}
           </div>
-          <button type="button" className={styles.refresh} onClick={() => setReload(value => value + 1)} disabled={loading || linking}>Refresh</button>
+          <button type="button" className={styles.refresh} onClick={() => { setUseAsBooking(false); setReload(value => value + 1); }} disabled={loading || linking}>Refresh</button>
         </div>
         {loading ? <p role="status" className={styles.message}>Loading current reviews…</p>
           : error ? <p role="alert" className={styles.error}>Could not load the latest reviews: {error}</p>
             : items.length ? <>
               {issues.length > 0 && <p role="status" className={styles.message}>Some planned reviews could not be loaded for this learner. Available meetings are shown.</p>}
               <ProgrammeReviewTimeline label={currentCategory.timelineLabel} items={items} activeId={selected?.id || null}
-                showStatus onSelect={id => { if (linkPending.current) return; setSelectedId(id); setBookingNotice(null); setNavigationError(null); setRevealSelection(value => value + 1); }} scrollToActive eyebrow="LEARNER PROGRAMME JOURNEY" />
+                showStatus onSelect={id => { if (linkPending.current) return; setSelectedId(id); setUseAsBooking(false); setBookingNotice(null); setNavigationError(null); setRevealSelection(value => value + 1); }} scrollToActive eyebrow="LEARNER PROGRAMME JOURNEY" />
               {outlookMeeting && !selected && <p className={styles.nextStep}>Select a review to link the Outlook meeting.</p>}
               {selected && <section ref={detailsRef} className={styles.details} aria-label="Selected review details" aria-live="polite">
                 <div className={styles.detailsHeading}>
@@ -328,14 +329,18 @@ export function LearnerReviewTimelineDialog({ learnerId, learnerName, initialCat
                   <ReviewLinkedMeetingEvidence key={selectedEvent.eventKey} reviewKey={selectedEvent.eventKey} />
                 )}
                 {selectedEvent && outlookMeeting && <div className={styles.actions}>
-                  {canAttachEvidence && <button type="button" className={styles.book} disabled={linking} onClick={() => void linkMeeting('evidence')}>
-                    {linkPurpose === 'evidence' ? 'Attaching evidence…' : 'Attach Teams evidence'}
-                  </button>}
-                  {outlookMeeting.bookingLinkAllowed !== false && (category !== 'review' || isImportedPersonalSupportPlan(selectedEvent)) && (
-                    <button type="button" className={styles.formButton} disabled={!canLink || linking} onClick={() => void linkMeeting('booking')}>
-                      {linkPurpose === 'booking' ? 'Linking meeting…' : 'Link meeting to this review'}
-                    </button>
+                  {canLink && (
+                    <label className="inline-flex items-center gap-2 px-2 text-sm">
+                      <input type="checkbox" checked={useAsBooking} disabled={linking}
+                        onChange={event => setUseAsBooking(event.target.checked)} />
+                      Use as the official review appointment
+                    </label>
                   )}
+                  <button type="button" className={styles.book}
+                    disabled={linking || !(useAsBooking ? canLink : canAttachEvidence)}
+                    onClick={() => void linkMeeting(useAsBooking ? 'booking' : 'evidence')}>
+                    {linking ? 'Linking meeting…' : 'Link meeting to this review'}
+                  </button>
                 </div>}
                 {selectedEvent && !outlookMeeting && <div className={styles.actions}>
                   <button type="button" className={styles.detailsButton} onClick={openDetails}>View details</button>
