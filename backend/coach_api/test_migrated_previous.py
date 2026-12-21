@@ -9,6 +9,7 @@ from django.test import RequestFactory, TestCase
 
 from learner_api.review_history import _serialize_review
 from . import migrated_previous as previous, views
+from coach_api.reviews.infrastructure import previous_review_sources as previous_sources
 from .views import stored_coach_meeting_transcript_for_summary as scoped_transcript_reader
 from .models import ImportedReviewInstance
 from .test_migrated_summary_binding import DEFINITION
@@ -337,9 +338,9 @@ class MigratedPreviousTests(TestCase):
         cursor.fetchall.return_value = [tuple(self.current[0].values())]
         connection = MagicMock()
         connection.cursor.return_value.__enter__.return_value = cursor
-        with patch.object(previous, "connections", {"isolated": connection}), \
+        with patch.object(previous_sources, "connections", {"isolated": connection}), \
              patch.object(views, "get_learner_db_alias", return_value="isolated"), \
-             patch.object(previous, "_sections_by_review", return_value={}):
+             patch.object(previous_sources, "_sections_by_review", return_value={}):
             result = SOURCE_READER(42, "PR")
         self.assertEqual(cursor.execute.call_args.args[1], [42, ["progress review"]])
         self.assertEqual(result[0][1]["id"], "3")

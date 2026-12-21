@@ -230,7 +230,7 @@ def teams_meeting_attendee_comparison(request, live_session_id):
     management endpoint on this page, so the URL cannot be typed by somebody who
     could not open the drawer it belongs to.
     """
-    from coach_api.views import has_graph_credentials
+    from coach_api.shared.infrastructure.graph_client import has_graph_credentials
 
     if not has_graph_credentials():
         return JsonResponse({'error': 'Microsoft Graph credentials are not configured.',

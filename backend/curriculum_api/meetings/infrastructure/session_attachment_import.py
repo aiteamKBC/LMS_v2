@@ -85,11 +85,11 @@ def sync_series_attachments(series_id):
         return []
     if settings_payload()['storageProvider'] == 'unavailable':
         return ['Session attachment storage needs configuration.']
-    from ...meetings.api.session_attachments import save_file
+    from ...meetings.infrastructure.session_attachment_files import save_file
     from django.utils import timezone
-    from coach_api.views import get_graph_settings, microsoft_graph_request, microsoft_graph_token
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_request, microsoft_graph_token
     from ...session_results import read
-    from ...views import live_session_meeting_groups
+    from curriculum_api.meetings.infrastructure.session_runtime import live_session_meeting_groups
     series = read('SELECT * FROM curriculum.live_sessions WHERE id=%s', [series_id])
     if not series:
         return []

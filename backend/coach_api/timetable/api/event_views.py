@@ -61,7 +61,7 @@ from coach_api.timetable.infrastructure.calendar_records import save_calendar_sy
 from coach_api.validation import ObjectValidator
 from coach_api.validation import ValidationError
 from coach_api.validation import validation_error_response
-from curriculum_api.views import parse_int
+from curriculum_api.catalogue.domain.values import parse_int
 from datetime import date
 from datetime import datetime
 from django.db import DatabaseError

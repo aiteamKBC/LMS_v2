@@ -967,12 +967,12 @@ def _load_scoped_submission(request, submission_id):
 
     from learner_api.models import LearnerProfile
 
-    from coach_api.views import (
+    from coach_api.marking.infrastructure.queue_sql import (
         MARKING_QUEUE_CANONICAL_OWNER_SQL,
         MARKING_QUEUE_COLUMNS,
-        normalize_email,
-        serialize_marking_submission,
     )
+    from coach_api.shared.domain.values import normalize_email
+    from coach_api.marking.application.serializers import serialize_marking_submission
 
     owner_email = authenticated_coach_email(request)
     allowed_learner_ids = [
@@ -1028,7 +1028,7 @@ def _is_assignment(submission):
     the client stops the two from disagreeing about which prompt a submission is
     marked with.
     """
-    from coach_api.views import ASSIGNMENT_ACTIVITY_TYPES
+    from coach_api.marking.domain.activity_types import ASSIGNMENT_ACTIVITY_TYPES
 
     return _s(submission.get("activityType")).lower() in ASSIGNMENT_ACTIVITY_TYPES
 
@@ -1131,11 +1131,9 @@ def coach_marking_ai_feedback(request, submission_id):
 
     from learner_api.models import LearnerProfile
 
-    from coach_api.views import (
-        MARKING_QUEUE_COLUMNS,
-        normalize_email,
-        serialize_marking_submission,
-    )
+    from coach_api.marking.infrastructure.queue_sql import MARKING_QUEUE_COLUMNS
+    from coach_api.shared.domain.values import normalize_email
+    from coach_api.marking.application.serializers import serialize_marking_submission
 
     if not settings.OPENAI_API_KEY:
         return _error(

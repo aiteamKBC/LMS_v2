@@ -394,6 +394,7 @@ class EmployerLearningParityTests(SimpleTestCase):
                       side_effect=lambda source, owner: setattr(source, '_canonical_training_plan', [])), \
                 patch.object(employer_learning, 'connections', {'enrolment': catalogue_connection()}), \
                 patch('curriculum_api.views.cohort_selected_holidays_by_cohort', return_value={}), \
+                patch('curriculum_api.catalogue.infrastructure.cohort_calendar_composition.cohort_selected_holidays_by_cohort', return_value={}), \
                 patch.object(schedule, 'read_dashboard', side_effect=read):
             result = employer_learning.read_schedule(source, 'overview')
         lookup.assert_called_once_with(source, 265, heal=False)

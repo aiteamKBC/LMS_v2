@@ -47,6 +47,7 @@ class ScheduledContinuationTests(SimpleTestCase):
         self._patch("coach_api.views.lock_learner_calendar", side_effect=lambda *a: self.order.append("learner"))
         self.booking = self._patch("coach_api.review_sources.booking_for_overlay", side_effect=self._booking)
         self._patch("coach_api.migrated_completion_views.booking_for_overlay", side_effect=self._booking)
+        self._patch("coach_api.completion.infrastructure.calendar_mirror.booking_for_overlay", side_effect=self._booking)
         self.calendar_updates = self._patch("coach_api.migrated_completion_views.CoachCalendarEvent.objects.filter")
         self.calendar_updates.return_value.__getitem__.return_value = []
         self._new_overlay("MCM")

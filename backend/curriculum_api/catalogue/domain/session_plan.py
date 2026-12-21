@@ -179,7 +179,7 @@ def build_module_session_plan(
     if week_limit is None and len(sessions) < session_count:
         warnings.append('Could not generate the full session plan from the supplied delivery pattern.')
 
-    from curriculum_api.live_holiday_policy import with_closed_weeks
+    from curriculum_api.catalogue.domain.closed_weeks import with_closed_weeks
     return with_closed_weeks({
         'sessions': sessions,
         'slots': curriculum_slots,

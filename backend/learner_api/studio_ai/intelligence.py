@@ -161,7 +161,7 @@ class Reader:
         lines = [f"Your programme activity progress is {value(programme.get('completed'))} of {value(programme.get('total'))} ({value(programme.get('percent'), '%')}).",
             f"Recorded actual {noun} hours (accepted): {value(hours.get('completed_actual', hours.get('actual')))}. Planned programme hours: {value(hours.get('planned'))}."]
         if re.search(r'\b(target|variance|kpi|behind|ahead|on track)\b', self.text, re.I):
-            from coach_api.views import apply_otjh_to_date_metrics
+            from coach_api.caseload.application.metrics import apply_otjh_to_date_metrics
             from learner_api.training_plan_dashboard import UK
             kpi = apply_otjh_to_date_metrics(dict(otjhCompleted=hours.get('actual'), otjhPlanned=hours.get('planned'),
                 otjhProgrammeStartDate=self.owner.get('learner_start_date'), plannedEndDate=self.owner.get('learner_end_date')),

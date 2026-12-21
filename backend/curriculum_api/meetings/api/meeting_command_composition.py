@@ -88,7 +88,7 @@ from curriculum_api.meetings.infrastructure.invitation_runtime import teams_modu
 def curriculum_teams_meeting(request):
     """Compose the existing runtime capabilities for the meeting boundary."""
     from curriculum_api.meetings.api.creation import curriculum_teams_meeting as implementation
-    from coach_api.views import get_graph_settings, has_graph_credentials, microsoft_graph_request
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, has_graph_credentials, microsoft_graph_request
     from curriculum_api.teams_calendar_integrity import without_missing
     from curriculum_api.teams_calendar_integrity import record_reconcile
     from curriculum_api.teams_dial_in import remember_teams_dial_in
@@ -184,7 +184,7 @@ def with_schedule_change_notice(response, live_session_id, before, request=None,
 def curriculum_teams_meeting_schedule(request, live_session_id):
     """Compose the existing runtime capabilities for the meeting boundary."""
     from curriculum_api.meetings.api.scheduling import curriculum_teams_meeting_schedule as implementation
-    from coach_api.views import get_graph_settings, has_graph_credentials, microsoft_graph_request
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, has_graph_credentials, microsoft_graph_request
     from curriculum_api.teams_original_calendar import calendar_authorized, original_calendar_request
     from curriculum_api.teams_schedule_notice import same_schedule
     from curriculum_api.teams_update_guard import claim_announcement, finish_announcement, graph_failure_outcome, logical_change_id, targets_snapshot

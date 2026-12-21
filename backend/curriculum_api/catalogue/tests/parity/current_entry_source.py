@@ -33,6 +33,12 @@ MANIFEST = {key: {**SNAPSHOT['manifest'][key], **RUNTIME_SNAPSHOT['manifest'][ke
 del MANIFEST['functions']['programme_applied_ksb_profile']
 # Programme list reads no longer enrich their rows from the legacy module JSON.
 del MANIFEST['functions']['programme_list_needs_module_enrichment']
+# Meeting option composition moved below the api layer (coach infrastructure
+# uses it); the api module now only re-exports. Read today's definitions there.
+for _key in ('functions', 'constants'):
+    for _name, _owner in MANIFEST[_key].items():
+        if _owner == 'meetings.api.meeting_option_composition':
+            MANIFEST[_key][_name] = 'meetings.application.meeting_option_composition'
 
 
 class FixtureImports(ast.NodeTransformer):

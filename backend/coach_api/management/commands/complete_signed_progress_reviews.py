@@ -7,7 +7,8 @@ from coach_api.migrated_completion_views import _mirror_status
 from coach_api.models import ImportedReviewInstance
 from coach_api.progress_review_completion import saved_state, summary_field, summary_saved
 from coach_api.review_sources import ReviewIdentityConflict
-from coach_api.views import _imported_review_definition, _owned_migrated_overlay
+from coach_api.reviews.application.definitions import _imported_review_definition
+from coach_api.calendar_booking.application.reservations import _owned_migrated_overlay
 
 
 def awaiting_legacy_summary(overlay):

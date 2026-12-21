@@ -24,17 +24,12 @@ from datetime import datetime
 
 from django.core.management.base import BaseCommand
 
-from coach_api.views import (
-    REVIEW_ANCHOR_INVALID_START,
-    REVIEW_ANCHOR_MISSING_ROW,
-    REVIEW_ANCHOR_MISSING_START,
-    clean_text,
-    fetch_source_schedule_rows,
-    normalize_email,
-    parse_date_value,
-    resolve_curriculum_programme_id,
-    resolve_review_anchor_date,
-)
+from coach_api.views import REVIEW_ANCHOR_INVALID_START, REVIEW_ANCHOR_MISSING_ROW, REVIEW_ANCHOR_MISSING_START
+from coach_api.shared.domain.values import clean_text, normalize_email
+from coach_api.caseload.infrastructure.profiles import fetch_source_schedule_rows
+from coach_api.shared.domain.dates import parse_date_value
+from coach_api.reviews.infrastructure.templates import resolve_curriculum_programme_id
+from coach_api.timetable.application.review_events import resolve_review_anchor_date
 from learner_api.models import LearnerProfile
 
 COLUMNS = [

@@ -21,7 +21,7 @@ from django.views.decorators.csrf import csrf_protect
 
 from login.permissions import audit_admin_learner_action, login_required
 from old_otjh import repository as old_repo, service as old, storage
-from old_otjh.views import public_detail, public_state
+from old_otjh.public_payloads import public_detail, public_state
 from . import monthly_log_sources as sources
 from . import monthly_log_attendance
 from . import monthly_log_history as history

@@ -154,7 +154,7 @@ class CalendarChecksTests(unittest.TestCase):
         original = types.ModuleType('curriculum_api.teams_original_calendar')
         original.calendar_authorized = lambda _id: False
         original.original_calendar_request = lambda view: view
-        self.modules = patch.dict(sys.modules, {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': transport,
+        self.modules = patch.dict(sys.modules, {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport,
                                                 'curriculum_api': package, 'curriculum_api.views': self.v,
                                                 'curriculum_api.teams_original_calendar': original})
         self.modules.start()

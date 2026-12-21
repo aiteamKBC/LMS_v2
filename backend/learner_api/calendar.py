@@ -341,14 +341,15 @@ def _generated_cycle_events(learner, mirror, stored_by_key, *, month=None):
     coach_api.views.collect_generated_timetable, which this mirrors).
     """
     from coach_api.models import CoachCalendarEvent
-    from coach_api.views import (
+    from coach_api.reviews.domain.types import review_event_type_for_type_code, review_type_event_fields
+    from coach_api.reviews.infrastructure.templates import (
         resolve_curriculum_programme_id,
         resolve_curriculum_review_occurrences,
+    )
+    from coach_api.timetable.application.review_events import (
         resolve_review_anchor_date,
         log_review_anchor_skip,
         resolve_schedule_window,
-        review_event_type_for_type_code,
-        review_type_event_fields,
     )
     from curriculum_api.review_management.domain.occurrence_identity import review_calendar_event_key
 
@@ -455,7 +456,7 @@ def _serialize_event(record, *, review_types_by_template=None, templates_by_id=N
     scheduledTime, durationMinutes, ...) so the two calendars stay in sync.
     """
     event_type = _s(record.event_type) or "mcr"
-    from coach_api.views import review_event_type_for_type_code, review_type_event_fields
+    from coach_api.reviews.domain.types import review_event_type_for_type_code, review_type_event_fields
     import curriculum_api.review_management.infrastructure.template_rows as review_infrastructure_template_rows
     template_id = _s(getattr(record, 'review_template_id', ''))
     if review_types_by_template is None:
@@ -482,7 +483,7 @@ def _serialize_event(record, *, review_types_by_template=None, templates_by_id=N
                   'durationMinutes': record.duration_minutes or 60,
                   **({'meetingLink': _s(record.meeting_link) or _s(record.graph_web_link)} if include_meeting_link else {})}
     meeting_link = _s(record.meeting_link) or _s(record.graph_web_link)
-    from coach_api.views import public_graph_sync_warning
+    from coach_api.meetings.domain.sync_status import public_graph_sync_warning
     sync_warning = public_graph_sync_warning(_s(record.last_graph_sync_error))
     booking_parts = _s(getattr(record, "idempotency_key", "")).split(":")
     imported_booking = (
@@ -553,7 +554,7 @@ def _booking_response_event(record, imported_event=None):
     if not imported_event:
         return _serialize_event(record)
     from coach_api.review_sources import load_imported_links
-    from coach_api.views import overlay_calendar_record
+    from coach_api.timetable.application.events import overlay_calendar_record
     _bookings, overlays = load_imported_links([imported_event], records=[record])
     return overlay_calendar_record(imported_event, record, overlays.get(imported_event['eventKey']))
 
@@ -912,7 +913,8 @@ def _resolve_assignment_month_mcm_occurrence(learner, mirror):
     (None, (message, status)) otherwise. The caller must turn that into an
     error response rather than falling back to an unlinked booking.
     """
-    from coach_api.views import resolve_curriculum_programme_id, resolve_review_anchor_date
+    from coach_api.reviews.infrastructure.templates import resolve_curriculum_programme_id
+    from coach_api.timetable.application.review_events import resolve_review_anchor_date
     import curriculum_api.review_management.domain.classification as review_domain_classification
     import curriculum_api.review_management.infrastructure.type_rows as review_infrastructure_type_rows
     from curriculum_api.review_management.application.learner_occurrences import list_enabled_review_templates
@@ -974,7 +976,8 @@ def _resolve_assignment_month_progress_review_occurrence(learner, mirror):
     (None, (message, status)) otherwise. The caller must turn that into an
     error response rather than falling back to an unlinked booking.
     """
-    from coach_api.views import resolve_curriculum_programme_id, resolve_review_anchor_date
+    from coach_api.reviews.infrastructure.templates import resolve_curriculum_programme_id
+    from coach_api.timetable.application.review_events import resolve_review_anchor_date
     import curriculum_api.review_management.domain.classification as review_domain_classification
     import curriculum_api.review_management.infrastructure.type_rows as review_infrastructure_type_rows
     from curriculum_api.review_management.application.learner_occurrences import list_enabled_review_templates
@@ -1398,10 +1401,9 @@ def learner_calendar_event_artifacts(request, kind, pk, event_key):
         return stored_resources(record)
     if is_imported_meeting(record):
         return stored_resources(record, include_attendance=True)
-    from coach_api.views import (
-        apply_teams_attendance_status_transition,
-        fetch_coach_meeting_graph_snapshot, persist_coach_meeting_snapshots,
-    )
+    from coach_api.meetings.application.attendance import apply_teams_attendance_status_transition
+    from coach_api.meetings.infrastructure.graph_snapshot import fetch_coach_meeting_graph_snapshot
+    from coach_api.meetings.infrastructure.stored_snapshots import persist_coach_meeting_snapshots
     snapshot, error_payload, status_code = fetch_coach_meeting_graph_snapshot(record)
     if error_payload:
         return JsonResponse(error_payload, status=status_code)
@@ -1447,7 +1449,7 @@ def learner_calendar_event_artifact_content(request, kind, pk, event_key, artifa
     from .imported_meeting_resources import is_imported_meeting, stored_recording
     if is_imported_meeting(record):
         return stored_recording(request, record, artifact_id)
-    from coach_api.views import coach_meeting_artifact_content_response
+    from coach_api.meetings.api.views import coach_meeting_artifact_content_response
     return coach_meeting_artifact_content_response(request, record, event_key, artifact_type, artifact_id)
 
 
@@ -1583,7 +1585,7 @@ def _link_booked_catchup(record, learner, mirror, learner_id, report_id, *, enfo
         message = str(exc) if isinstance(exc, RecoveryPlanError) else "The catch-up could not be linked to your absence."
         logger.warning("learner_calendar_book: linking %s to report %s failed: %s", record.event_key, report_id, exc)
     try:
-        from coach_api.views import cancel_reserved_calendar_event
+        from coach_api.calendar_booking.application.reserved_events import cancel_reserved_calendar_event
         cancel_reserved_calendar_event(record)
     except Exception:
         logger.exception("learner_calendar_book: could not cancel unlinked catch-up %s", record.event_key)
@@ -1725,7 +1727,7 @@ def learner_calendar(request, kind, pk):
         # placement scope only for legacy learners with no module assignment.
         module_ids = assigned_curriculum_module_ids(learner)
         if module_ids:
-            from coach_api.views import collect_live_session_events
+            from coach_api.timetable.application.live_sessions import collect_live_session_events
 
             live_events = collect_live_session_events(
                 "",
@@ -1738,7 +1740,7 @@ def learner_calendar(request, kind, pk):
                 events.append(_serialize_live_session_event(event))
         elif (mirror is not None and (_s(getattr(mirror, "group_id", "")) or _s(mirror.group_name))
               and not _has_retired_plan_assignments(learner)):
-            from coach_api.views import collect_live_session_events
+            from coach_api.timetable.application.live_sessions import collect_live_session_events
 
             live_events = collect_live_session_events(
                 "",
@@ -1845,20 +1847,18 @@ def book_calendar_session(request, kind, pk, *, payload=None):
     """
     # Imported here (not module level) to keep the heavyweight coach views
     # module out of learner_api's import path until a booking actually happens.
-    from coach_api.views import (
-        build_booked_calendar_event,
+    from coach_api.calendar_booking.application.reservations import (
         booking_request_matches_record,
-        calendar_idempotency_key,
         CalendarSyncInProgress,
-        find_generated_timetable_event,
         LearnerCalendarConflict,
-        normalize_duration_minutes,
-        parse_date_value,
-        parse_time_value,
         persist_calendar_sync_reservation,
         reserve_coach_calendar_booking,
-        synchronize_reserved_calendar_event,
     )
+    from coach_api.calendar_booking.application.reserved_events import synchronize_reserved_calendar_event
+    from coach_api.calendar_booking.domain.policy import calendar_idempotency_key, normalize_duration_minutes
+    from coach_api.shared.domain.dates import parse_date_value, parse_time_value
+    from coach_api.timetable.application.events import build_booked_calendar_event
+    from coach_api.timetable.application.generated import find_generated_timetable_event
     from datetime import datetime
 
     if request.method != "POST":
@@ -2205,7 +2205,7 @@ def book_calendar_session(request, kind, pk, *, payload=None):
         if not target_date:
             return _error("Target date is missing for this event.", 400)
 
-        from coach_api.views import (
+        from coach_api.reviews.application.instances import (
             require_review_template_for_first_linkage,
             ReviewTemplateUnavailableError,
         )
@@ -2328,7 +2328,9 @@ def book_calendar_session(request, kind, pk, *, payload=None):
                 # A confirmed identical retry still validates the locked Review
                 # link/lifecycle, but must not reset sync_state and PATCH Teams
                 # again. Changed inputs and failed sync retain the retry engine.
-                from coach_api.views import sync_scheduled_review_instance
+                from coach_api.calendar_booking.application.reservations import (
+                    sync_scheduled_review_instance,
+                )
                 confirmed = sync_scheduled_review_instance(existing_booking)
                 if ((confirmed.scheduled_date, confirmed.scheduled_time, confirmed.duration_minutes,
                      confirmed.notes, confirmed.sync_state)
@@ -2597,17 +2599,16 @@ def book_calendar_session(request, kind, pk, *, payload=None):
 @learner_self_or_staff(kwarg="pk")
 def learner_calendar_reschedule(request, kind, pk):
     """Move one of this learner's booked sessions and update its Graph event."""
-    from coach_api.views import (
-        build_booked_calendar_event,
+    from coach_api.calendar_booking.application.reservations import (
         CalendarSyncInProgress,
         LearnerCalendarConflict,
-        normalize_duration_minutes,
-        parse_date_value,
-        parse_time_value,
         persist_calendar_sync_reservation,
         sync_scheduled_review_instance,
-        synchronize_reserved_calendar_event,
     )
+    from coach_api.calendar_booking.application.reserved_events import synchronize_reserved_calendar_event
+    from coach_api.calendar_booking.domain.policy import normalize_duration_minutes
+    from coach_api.shared.domain.dates import parse_date_value, parse_time_value
+    from coach_api.timetable.application.events import build_booked_calendar_event
 
     if request.method not in {"POST", "PATCH"}:
         return _error("Method not allowed.", 405)
@@ -2789,7 +2790,7 @@ def learner_calendar_reschedule(request, kind, pk):
 
 def cancel_booking(record):
     """Delete the booking's Outlook/Teams event (Graph emails the cancellation) and keep the row as cancelled."""
-    from coach_api.views import delete_calendar_event_from_graph
+    from coach_api.calendar_booking.infrastructure.graph_events import delete_calendar_event_from_graph
     warning = delete_calendar_event_from_graph(record)
     record.status = CoachCalendarEvent.STATUS_CANCELLED
     record.scheduled_date = None
@@ -2820,10 +2821,8 @@ def learner_calendar_cancel(request, kind, pk):
     The row is kept and marked cancelled rather than deleted, so the booking
     history survives and learner_onboarding_reviews frees the slot for rebooking.
     """
-    from coach_api.views import (
-        cancel_reserved_calendar_event,
-        LearnerCalendarConflict,
-    )
+    from coach_api.calendar_booking.application.reservations import LearnerCalendarConflict
+    from coach_api.calendar_booking.application.reserved_events import cancel_reserved_calendar_event
 
     if request.method != "POST":
         return _error("Method not allowed.", 405)

@@ -57,7 +57,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        from coach_api.views import coach_meeting_graph_target
+        from coach_api.meetings.infrastructure.graph_snapshot import coach_meeting_graph_target
         from coach_api.actual_session_resolution import review_meeting_target
         from coach_api.background_meeting_sync import imported_context
         from coach_api.imported_recording_archive import prepare_archive, published_reference
@@ -216,7 +216,7 @@ class Command(BaseCommand):
         Their artifacts live in their own table keyed by occurrence, but the
         exposure is identical: without this they exist only inside Graph.
         """
-        from curriculum_api.views import live_session_recording_graph_base
+        from curriculum_api.meetings.infrastructure.session_runtime import live_session_recording_graph_base
 
         if not live_session_blob_columns_ready(database):
             return
@@ -260,7 +260,7 @@ class Command(BaseCommand):
 
     def _archive_live_session_transcripts(self, database):
         """Same split as coach transcripts: VTT to blob, readable text to the row."""
-        from curriculum_api.views import live_session_recording_graph_base
+        from curriculum_api.meetings.infrastructure.session_runtime import live_session_recording_graph_base
 
         if not live_session_blob_columns_ready(database):
             return

@@ -459,7 +459,7 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
             and calendar.graph_event_id and calendar_record_has_launch_url(calendar)
             and calendar.status in {CoachCalendarEvent.STATUS_SCHEDULED, CoachCalendarEvent.STATUS_IN_PROGRESS}
         )
-        from coach_api.migrated_rescheduling import can_reschedule
+        from coach_api.reviews.application.reschedule_eligibility import can_reschedule
         from learner_api.booking_calendar import booking_calendar_payload
         definition["bookingCalendar"] = booking_calendar_payload()
         from coach_api.booking_reservations import review_occupies_slot
@@ -504,7 +504,8 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
             "meetingLink": calendar.meeting_link if booked else None,
             "syncState": calendar.sync_state if association_valid else None,
         }
-    from coach_api.personal_support_booking import is_personal_support_plan, booking_state
+    from coach_api.support.domain.personal_support_plan import is_personal_support_plan
+    from coach_api.support.application.support_booking import booking_state
     if is_personal_support_plan(review.get("type")):
         from learner_api.booking_calendar import booking_calendar_payload
         definition["bookingCalendar"] = booking_calendar_payload()

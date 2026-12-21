@@ -8,7 +8,7 @@ from django.core.cache import cache
 from django.utils import timezone
 
 from ...bunny_stream import BunnyStream, playback_url
-from ...meetings.api.recording_views import FULL_WATCH_SLACK_RATIO, FULL_WATCH_SLACK_SECONDS, _recording_identity
+from .recording_reads import FULL_WATCH_SLACK_RATIO, FULL_WATCH_SLACK_SECONDS, _recording_identity
 from .session_bunny_policy import bunny_recording
 from ...session_results import read
 

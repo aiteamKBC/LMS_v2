@@ -53,7 +53,8 @@ from django.views.decorators.http import require_GET, require_POST
 
 from curriculum_api import quality
 from curriculum_api import versioning
-from curriculum_api import views as curriculum_views
+from curriculum_api.catalogue.domain import values as curriculum_values
+from curriculum_api.catalogue.infrastructure import database_reads
 
 from . import pages
 from . import writes
@@ -222,7 +223,7 @@ def purge_expired_activity():
 # ------------------------------------------------------------------ helpers
 
 def clean(value, limit=MAX_TEXT):
-    return curriculum_views.clean_str(value)[:limit]
+    return curriculum_values.clean_str(value)[:limit]
 
 
 def resolve_page(path):
@@ -329,7 +330,7 @@ def requested_workspace(request):
     that matched nothing: an empty page is a claim that nobody did anything, and
     a typo must not be able to make that claim.
     """
-    value = curriculum_views.clean_str(request.GET.get('workspace')).lower()
+    value = curriculum_values.clean_str(request.GET.get('workspace')).lower()
     if not value or value == 'all':
         return ''
     return value
@@ -390,10 +391,10 @@ def workspace_roots(workspace):
 
 def derived_workspace(row):
     """The workspace for a stored row: its own column when there is one, else its path."""
-    stored = curriculum_views.clean_str(row.get('workspace')) if 'workspace' in row else ''
+    stored = curriculum_values.clean_str(row.get('workspace')) if 'workspace' in row else ''
     if stored:
         return stored
-    return pages.workspace_for(curriculum_views.clean_str(row.get('path')))
+    return pages.workspace_for(curriculum_values.clean_str(row.get('path')))
 
 
 # --------------------------------------------------------------- recording
@@ -577,11 +578,11 @@ def activity_people(request):
     days = quality.parse_bounded_int(
         request.GET.get('days'), DEFAULT_WINDOW_DAYS, 1, quality.window_limit(requested_workspace(request)),
     )
-    search = curriculum_views.clean_str(request.GET.get('search')).lower()
+    search = curriculum_values.clean_str(request.GET.get('search')).lower()
     # Answered here rather than on the client, because the client only holds one
     # page: a role filter applied there would narrow the fifty rows on screen and
     # report that as the whole answer.
-    role_filter = curriculum_views.clean_str(request.GET.get('role')).lower()
+    role_filter = curriculum_values.clean_str(request.GET.get('role')).lower()
     page = quality.parse_bounded_int(request.GET.get('page'), 1, 1, 10_000)
     page_size = quality.parse_bounded_int(
         request.GET.get('pageSize'), DEFAULT_PEOPLE_PAGE_SIZE, 1, MAX_PEOPLE_PAGE_SIZE,
@@ -634,7 +635,7 @@ def activity_people(request):
     visits_recorded = activity_available()
     if visits_recorded:
         try:
-            for row in curriculum_views.fetch_all(
+            for row in database_reads.fetch_all(
                 'select actor_email, max(actor_name) as actor_name, max(actor_role) as actor_role, '
                 'sum(case when kind = %s then 1 else 0 end) as page_views, '
                 'sum(case when kind <> %s then 1 else 0 end) as read_actions, '
@@ -645,9 +646,9 @@ def activity_people(request):
                 ['page_view', 'page_view', since, ''] + scope_params,
             ):
                 entry = person(
-                    curriculum_views.clean_str(row.get('actor_email')),
-                    curriculum_views.clean_str(row.get('actor_name')),
-                    curriculum_views.clean_str(row.get('actor_role')),
+                    curriculum_values.clean_str(row.get('actor_email')),
+                    curriculum_values.clean_str(row.get('actor_name')),
+                    curriculum_values.clean_str(row.get('actor_role')),
                 )
                 entry['pageViews'] = int(row.get('page_views') or 0)
                 entry['readActions'] = int(row.get('read_actions') or 0)
@@ -670,7 +671,7 @@ def activity_people(request):
         outer_and = f' and {outer_sql}' if outer_sql else ''
         inner_and = f' and {inner_sql}' if inner_sql else ''
         try:
-            for row in curriculum_views.fetch_all(
+            for row in database_reads.fetch_all(
                 'select a.actor_email, a.page_key, a.page_label, a.path '
                 f'from {table()} a where a.kind = %s and a.occurred_at >= %s and a.actor_email <> %s'
                 f'{outer_and} '
@@ -679,11 +680,11 @@ def activity_people(request):
                 f'{inner_and})',
                 ['page_view', since, ''] + outer_params + ['page_view', since] + inner_params,
             ):
-                entry = people.get(curriculum_views.clean_str(row.get('actor_email')).lower())
+                entry = people.get(curriculum_values.clean_str(row.get('actor_email')).lower())
                 if entry:
-                    entry['lastPageKey'] = curriculum_views.clean_str(row.get('page_key'))
-                    entry['lastPageLabel'] = curriculum_views.clean_str(row.get('page_label'))
-                    entry['lastWorkspace'] = pages.workspace_for(curriculum_views.clean_str(row.get('path')))
+                    entry['lastPageKey'] = curriculum_values.clean_str(row.get('page_key'))
+                    entry['lastPageLabel'] = curriculum_values.clean_str(row.get('page_label'))
+                    entry['lastWorkspace'] = pages.workspace_for(curriculum_values.clean_str(row.get('path')))
         except Exception:
             logger.warning('Could not read the last page opened per person.', exc_info=True)
 
@@ -795,7 +796,7 @@ def _attach_workspaces(people, since, workspace):
     scope_and = f' and {scope_sql}' if scope_sql else ''
     column = 'workspace' if workspace_column_available() else 'path'
     try:
-        rows = curriculum_views.fetch_all(
+        rows = database_reads.fetch_all(
             f'select actor_email, {column} as bucket, count(*) as hits, max(occurred_at) as last_at '
             f'from {table()} where occurred_at >= %s and actor_email <> %s{scope_and} '
             f'group by actor_email, {column}',
@@ -806,10 +807,10 @@ def _attach_workspaces(people, since, workspace):
         return
     tally = {}
     for row in rows:
-        email = curriculum_views.clean_str(row.get('actor_email')).lower()
+        email = curriculum_values.clean_str(row.get('actor_email')).lower()
         if email not in people:
             continue
-        bucket = curriculum_views.clean_str(row.get('bucket'))
+        bucket = curriculum_values.clean_str(row.get('bucket'))
         key = bucket if column == 'workspace' else pages.workspace_for(bucket)
         if not key:
             continue
@@ -846,14 +847,14 @@ def read_sign_ins(since, email=''):
             return True, [
                 {
                     'at': quality.iso(row.created_at),
-                    'ip': curriculum_views.clean_str(row.ip_address),
-                    'userAgent': curriculum_views.clean_str(row.user_agent)[:MAX_USER_AGENT],
+                    'ip': curriculum_values.clean_str(row.ip_address),
+                    'userAgent': curriculum_values.clean_str(row.user_agent)[:MAX_USER_AGENT],
                 }
                 for row in query.filter(email__iexact=email).order_by('-created_at')[:200]
             ]
         grouped = {}
         for row in query.only('email', 'created_at').order_by('-created_at')[:5000]:
-            key = curriculum_views.clean_str(row.email).lower()
+            key = curriculum_values.clean_str(row.email).lower()
             if not key:
                 continue
             entry = grouped.setdefault(key, {'email': key, 'count': 0, 'firstAt': '', 'lastAt': ''})
@@ -883,7 +884,7 @@ def activity_person(request, email):
     change that cannot be placed on a page is still listed separately: dropping
     it would hide a real edit because the navigation around it was not recorded.
     """
-    email = curriculum_views.clean_str(email).lower()[:160]
+    email = curriculum_values.clean_str(email).lower()[:160]
     if not email:
         return JsonResponse({'error': 'An email is required'}, status=400)
     workspace = requested_workspace(request)
@@ -901,7 +902,7 @@ def activity_person(request, email):
     events = []
     if visits_recorded:
         try:
-            events = curriculum_views.fetch_all(
+            events = database_reads.fetch_all(
                 'select id, occurred_at, actor_name, actor_role, visit_id, kind, path, page_key, '
                 'page_label, target_type, target_id, target_label, detail, duration_ms, '
                 'ip_address, user_agent '
@@ -915,8 +916,8 @@ def activity_person(request, email):
             events = []
 
     for row in events:
-        person['name'] = curriculum_views.clean_str(row.get('actor_name')) or person['name']
-        person['role'] = curriculum_views.clean_str(row.get('actor_role')) or person['role']
+        person['name'] = curriculum_values.clean_str(row.get('actor_name')) or person['name']
+        person['role'] = curriculum_values.clean_str(row.get('actor_role')) or person['role']
 
     changes_recorded = versioning.history_available()
     changes = read_person_changes(email, since, workspace) if changes_recorded else []
@@ -948,8 +949,8 @@ def activity_person(request, email):
         'person': person,
         'counts': {
             'visits': len(visits),
-            'pageViews': sum(1 for row in events if curriculum_views.clean_str(row.get('kind')) == 'page_view'),
-            'readActions': sum(1 for row in events if curriculum_views.clean_str(row.get('kind')) != 'page_view'),
+            'pageViews': sum(1 for row in events if curriculum_values.clean_str(row.get('kind')) == 'page_view'),
+            'readActions': sum(1 for row in events if curriculum_values.clean_str(row.get('kind')) != 'page_view'),
             'changes': len(changes),
             'changesOnAPage': sum(1 for change in changes if change.get('placed')),
             'signIns': len(sign_ins),
@@ -1012,7 +1013,7 @@ def read_person_changes(email, since, workspace=''):
     where.append(clause)
     params.extend(scope_params)
     try:
-        rows = curriculum_views.fetch_all(
+        rows = database_reads.fetch_all(
             f'select {columns} from {revisions} '
             f'where {" and ".join(where)} '
             f'order by created_at desc, id desc limit {MAX_PERSON_CHANGES}',
@@ -1041,15 +1042,15 @@ def build_visits(events, changes):
     by_visit = []
     index = {}
     for row in events:
-        visit_id = curriculum_views.clean_str(row.get('visit_id')) or 'unknown'
+        visit_id = curriculum_values.clean_str(row.get('visit_id')) or 'unknown'
         visit = index.get(visit_id)
         if not visit:
             visit = {
                 'id': visit_id,
                 'startedAt': '',
                 'endedAt': '',
-                'ip': curriculum_views.clean_str(row.get('ip_address')),
-                'userAgent': curriculum_views.clean_str(row.get('user_agent'))[:MAX_USER_AGENT],
+                'ip': curriculum_values.clean_str(row.get('ip_address')),
+                'userAgent': curriculum_values.clean_str(row.get('user_agent'))[:MAX_USER_AGENT],
                 'pages': [],
                 'pageCount': 0,
                 'actionCount': 0,
@@ -1062,9 +1063,9 @@ def build_visits(events, changes):
         if not visit['startedAt']:
             visit['startedAt'] = stamp
         visit['endedAt'] = stamp
-        path = curriculum_views.clean_str(row.get('path'))
+        path = curriculum_values.clean_str(row.get('path'))
         workspace = pages.workspace_for(path)
-        kind = curriculum_views.clean_str(row.get('kind'))
+        kind = curriculum_values.clean_str(row.get('kind'))
         if kind == 'page_view':
             visit['pages'].append({
                 'id': f'ev:{row.get("id")}',
@@ -1073,11 +1074,11 @@ def build_visits(events, changes):
                 'path': path,
                 'workspace': workspace,
                 'workspaceLabel': pages.WORKSPACES.get(workspace, workspace.title()),
-                'pageKey': curriculum_views.clean_str(row.get('page_key')),
-                'pageLabel': curriculum_views.clean_str(row.get('page_label')),
-                'targetType': curriculum_views.clean_str(row.get('target_type')),
-                'targetId': curriculum_views.clean_str(row.get('target_id')),
-                'targetLabel': curriculum_views.clean_str(row.get('target_label')),
+                'pageKey': curriculum_values.clean_str(row.get('page_key')),
+                'pageLabel': curriculum_values.clean_str(row.get('page_label')),
+                'targetType': curriculum_values.clean_str(row.get('target_type')),
+                'targetId': curriculum_values.clean_str(row.get('target_id')),
+                'targetLabel': curriculum_values.clean_str(row.get('target_label')),
                 'durationMs': int(row['duration_ms']) if row.get('duration_ms') is not None else None,
                 'actions': [],
                 'changes': [],
@@ -1095,8 +1096,8 @@ def build_visits(events, changes):
                 'path': path,
                 'workspace': workspace,
                 'workspaceLabel': pages.WORKSPACES.get(workspace, workspace.title()),
-                'pageKey': curriculum_views.clean_str(row.get('page_key')),
-                'pageLabel': curriculum_views.clean_str(row.get('page_label')) or 'Page not recorded',
+                'pageKey': curriculum_values.clean_str(row.get('page_key')),
+                'pageLabel': curriculum_values.clean_str(row.get('page_label')) or 'Page not recorded',
                 'targetType': '',
                 'targetId': '',
                 'targetLabel': '',
@@ -1114,9 +1115,9 @@ def build_visits(events, changes):
             'at': stamp,
             'kind': kind,
             'label': EVENT_KINDS.get(kind, kind.replace('_', ' ').title()),
-            'targetType': curriculum_views.clean_str(row.get('target_type')),
-            'targetId': curriculum_views.clean_str(row.get('target_id')),
-            'targetLabel': curriculum_views.clean_str(row.get('target_label')),
+            'targetType': curriculum_values.clean_str(row.get('target_type')),
+            'targetId': curriculum_values.clean_str(row.get('target_id')),
+            'targetLabel': curriculum_values.clean_str(row.get('target_label')),
             'detail': versioning.as_dict(row.get('detail')),
         })
         visit['actionCount'] += 1

@@ -248,7 +248,9 @@ class HolidayTableCase(CoachTransactionTestCase):
                 return payload
 
         with patch.object(england_holidays.requests, 'get', return_value=Response()):
-            return england_holidays.run_sync(source='manual')
+            return england_holidays.run_sync(
+                source='manual', invalidate_curriculum_cache=views.invalidate_curriculum_cache,
+            )
 
 
 class TheSyncBringsTheMirrorIntoLine(HolidayTableCase):
@@ -323,7 +325,9 @@ class TheSyncBringsTheMirrorIntoLine(HolidayTableCase):
                 return feed(event('2027-01-01', 'New Year’s Day'), event('2027-06-07', 'Extra day'))
 
         with patch.object(england_holidays.requests, 'get', return_value=Response()):
-            summary = england_holidays.run_sync(source='command', apply=False)
+            summary = england_holidays.run_sync(
+                source='command', apply=False, invalidate_curriculum_cache=views.invalidate_curriculum_cache,
+            )
 
         self.assertEqual([item['date'] for item in summary['added']], ['2027-06-07'])
         self.assertFalse(summary['applied'])
@@ -336,7 +340,9 @@ class TheSyncBringsTheMirrorIntoLine(HolidayTableCase):
             england_holidays.requests, 'get',
             side_effect=england_holidays.requests.RequestException('gov.uk timed out'),
         ):
-            summary = england_holidays.run_sync(source='auto')
+            summary = england_holidays.run_sync(
+                source='auto', invalidate_curriculum_cache=views.invalidate_curriculum_cache,
+            )
 
         self.assertEqual(summary['status'], 'error')
         self.assertIn('gov.uk timed out', summary['message'])
@@ -365,7 +371,9 @@ class TheLedgerSaysWhatChanged(HolidayTableCase):
             england_holidays.requests, 'get',
             side_effect=england_holidays.requests.RequestException('gov.uk is down'),
         ):
-            england_holidays.run_sync(source='auto')
+            england_holidays.run_sync(
+                source='auto', invalidate_curriculum_cache=views.invalidate_curriculum_cache,
+            )
 
         check = england_holidays.recent_syncs()[0]
         self.assertEqual(check['status'], 'error')
@@ -425,7 +433,9 @@ class TheBackgroundRefreshRunsOnlyWhenItIsDue(HolidayTableCase):
         self.seed_bank_holiday('2027-01-01', 'New Year’s Day', fetched_at=datetime.utcnow())
 
         with patch.object(england_holidays, 'AUTO_SYNC_ENABLED', True):
-            self.assertFalse(england_holidays.auto_sync_if_due())
+            self.assertFalse(england_holidays.auto_sync_if_due(
+                invalidate_curriculum_cache=views.invalidate_curriculum_cache,
+            ))
 
     def test_a_mirror_older_than_the_interval_is_checked(self):
         self.seed_bank_holiday(
@@ -438,7 +448,9 @@ class TheBackgroundRefreshRunsOnlyWhenItIsDue(HolidayTableCase):
             patch.object(england_holidays.threading, 'Thread') as thread,
         ):
             thread.side_effect = lambda **kwargs: started.append(kwargs) or FakeThread()
-            self.assertTrue(england_holidays.auto_sync_if_due())
+            self.assertTrue(england_holidays.auto_sync_if_due(
+                invalidate_curriculum_cache=views.invalidate_curriculum_cache,
+            ))
 
         self.assertEqual(len(started), 1)
 
@@ -448,7 +460,9 @@ class TheBackgroundRefreshRunsOnlyWhenItIsDue(HolidayTableCase):
         )
 
         with patch.object(england_holidays, 'AUTO_SYNC_ENABLED', False):
-            self.assertFalse(england_holidays.auto_sync_if_due())
+            self.assertFalse(england_holidays.auto_sync_if_due(
+                invalidate_curriculum_cache=views.invalidate_curriculum_cache,
+            ))
 
 
 class FakeThread:

@@ -137,7 +137,8 @@ class ReviewRescheduleTests(TestCase):
     def test_explicit_coach_link_to_guest_blocks(self):
         attendance = self.snapshot['attendance']
         link = link_for(self.record, attendance)
-        with patch('coach_api.review_attendance_links.saved_links', return_value=[link]):
+        with patch('coach_api.review_attendance_links.saved_links', return_value=[link]), \
+                patch('coach_api.reviews.infrastructure.attendance_link_reads.saved_links', return_value=[link]):
             self.assertTrue(policy.learner_attended(self.record))
 
     def test_imported_link_uses_selected_reports_for_reschedule_eligibility(self):
@@ -151,7 +152,8 @@ class ReviewRescheduleTests(TestCase):
         selected = scope_snapshot(self.record, self.snapshot)['attendance']
         link = link_for(self.record, selected)
         overlay = SimpleNamespace(status='in-progress', meeting_intelligence={})
-        with patch('coach_api.review_attendance_links.saved_links', return_value=[link]):
+        with patch('coach_api.review_attendance_links.saved_links', return_value=[link]), \
+                patch('coach_api.reviews.infrastructure.attendance_link_reads.saved_links', return_value=[link]):
             self.assertFalse(can_reschedule(overlay, self.record, family='MCM'))
             with self.assertRaises(views.LearnerCalendarConflict):
                 policy.require_started_reschedule(self.record, overlay.status, overlay=overlay)
@@ -169,14 +171,16 @@ class ReviewRescheduleTests(TestCase):
             id='direct', email='student@example.invalid', attended=True,
             totalAttendanceSeconds=300, intervals=[dict(
                 joinDateTime='2026-10-27T10:00:00Z', leaveDateTime='2026-10-27T10:05:00Z')]))
-        with patch('coach_api.review_attendance_links.saved_links', return_value=[link_for(self.record, attendance)]):
+        with patch('coach_api.review_attendance_links.saved_links', return_value=[link_for(self.record, attendance)]), \
+                patch('coach_api.reviews.infrastructure.attendance_link_reads.saved_links', return_value=[link_for(self.record, attendance)]):
             with self.assertRaises(views.LearnerCalendarConflict):
                 self.persist()
         self.assertEqual(ReviewBookingReschedule.objects.count(), 0)
 
     def test_another_learner_link_does_not_count(self):
         link = link_for(self.record, self.snapshot['attendance'], learner_id=22)
-        with patch('coach_api.review_attendance_links.saved_links', return_value=[link]):
+        with patch('coach_api.review_attendance_links.saved_links', return_value=[link]), \
+                patch('coach_api.reviews.infrastructure.attendance_link_reads.saved_links', return_value=[link]):
             self.assertFalse(policy.learner_attended(self.record))
 
     def test_evidence_read_failure_blocks_without_booking_write(self):

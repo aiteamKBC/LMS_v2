@@ -191,7 +191,7 @@ def reserved_for_module_calendar(settings, v):
 def curriculum_week_teams_meeting(request, module_catalogue_id):
     """Create one additional Teams meeting on a chosen week of a module."""
     from . import views as v
-    from coach_api.views import get_graph_settings, has_graph_credentials, microsoft_graph_request
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, has_graph_credentials, microsoft_graph_request
 
     if request.method != 'POST':
         return v.json_error('Method not allowed.', status=405)
@@ -615,7 +615,7 @@ def curriculum_week_teams_meeting_detail(request, module_catalogue_id, live_sess
       teams_update_guard), and its change email reuses one ledger key.
     """
     from . import views as v
-    from coach_api.views import get_graph_settings, has_graph_credentials, microsoft_graph_request
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, has_graph_credentials, microsoft_graph_request
 
     if request.method not in ('PATCH', 'DELETE'):
         return v.json_error('Method not allowed.', status=405)

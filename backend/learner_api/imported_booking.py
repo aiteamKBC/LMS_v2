@@ -37,7 +37,8 @@ def schedule_overlay_for_booking(record_id, event):
     learner -> calendar -> overlay lock order. Booking state only: an overlay
     that is started, submitted, signed or completed is left untouched.
     """
-    from coach_api import views, imported_booking_state
+    from coach_api import imported_booking_state
+    from coach_api.calendar_booking.application import reservations
     from coach_api.migrated_reviews import booking_event_type, review_family
     from coach_api.review_sources import linked_booking, linked_overlay, ReviewIdentityConflict
 
@@ -45,7 +46,7 @@ def schedule_overlay_for_booking(record_id, event):
     if not event_type:
         return False
     with transaction.atomic():
-        views.lock_learner_calendar(event["learnerId"])
+        reservations.lock_learner_calendar(event["learnerId"])
         record = CoachCalendarEvent.objects.select_for_update().get(pk=record_id)
         overlays = list(ImportedReviewInstance.objects.select_for_update().filter(
             learner_profile_id=event["learnerId"],
@@ -74,14 +75,14 @@ def reserve_imported_booking(candidate, event, expected_slot, *, notes=None, exp
     find. A row a concurrent request created first is adopted and revalidated
     rather than duplicated.
     """
-    from coach_api import views
+    from coach_api.calendar_booking.application import reservations
     from coach_api.migrated_reviews import initial_local_status, review_family, booking_event_type
     from coach_api.review_reconciliation import read_source, ReconciliationConflict
     from coach_api.review_sources import linked_booking, linked_overlay, ReviewIdentityConflict
     from coach_api import imported_meeting_ownership as meeting_ownership
 
     desired = booking_slot(candidate)
-    conflict = views.LearnerCalendarConflict
+    conflict = reservations.LearnerCalendarConflict
     ownership_active = meeting_ownership.enabled_for(event)
     if ownership_active:
         try:
@@ -89,7 +90,7 @@ def reserve_imported_booking(candidate, event, expected_slot, *, notes=None, exp
         except meeting_ownership.MeetingOwnershipError:
             raise conflict("This imported meeting needs ownership reconciliation.") from None
     with transaction.atomic():
-        views.lock_learner_calendar(candidate.learner_id)
+        reservations.lock_learner_calendar(candidate.learner_id)
         if candidate.pk is None:
             record, _created = CoachCalendarEvent.objects.get_or_create(
                 event_key=candidate.event_key,
@@ -140,4 +141,4 @@ def reserve_imported_booking(candidate, event, expected_slot, *, notes=None, exp
         record.status = CoachCalendarEvent.STATUS_SCHEDULED
         if notes is not None:
             record.notes = notes
-        return views.persist_calendar_sync_reservation(record, review_event=event), True
+        return reservations.persist_calendar_sync_reservation(record, review_event=event), True

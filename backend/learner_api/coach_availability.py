@@ -72,7 +72,7 @@ def free_slots(owner_email, day, offset, *, exclude_event_key='', exclude_record
                duration=60, uk_working_hours=False, review_hours=False,
                review_self_record=None, minimum_start=None,
                enforce_learner_date_restriction=True):
-    from coach_api.views import microsoft_graph_request
+    from coach_api.shared.infrastructure.graph_client import microsoft_graph_request
     from coach_api.models import CoachCalendarEvent
     from .outlook_working_hours import working_time_converter
     from django.db.models import Q
@@ -267,7 +267,7 @@ def coach_available_slots(request, kind, pk):
             from coach_api.booking_hours import validate_review_duration
             duration = validate_review_duration(duration_value)
         elif coach_session:
-            from coach_api.views import normalize_duration_minutes
+            from coach_api.calendar_booking.domain.policy import normalize_duration_minutes
             duration = normalize_duration_minutes(duration_value)
         else:
             duration = int(duration_value)

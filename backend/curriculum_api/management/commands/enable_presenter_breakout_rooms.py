@@ -45,7 +45,7 @@ class Command(BaseCommand):
         return self.run_plan(**options)
 
     def run_plan(self, **options):
-        from coach_api.views import has_graph_credentials, microsoft_graph_request
+        from coach_api.shared.infrastructure.graph_client import has_graph_credentials, microsoft_graph_request
         from curriculum_api import views as v
 
         applying = options['apply']

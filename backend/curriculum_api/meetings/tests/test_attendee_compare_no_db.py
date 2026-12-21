@@ -83,7 +83,7 @@ def install_stubs():
     coach = types.ModuleType('coach_api')
     coach_views = types.ModuleType('coach_api.views')
     coach_views.has_graph_credentials = lambda: True
-    sys.modules.update({'coach_api': coach, 'coach_api.views': coach_views})
+    sys.modules.update({'coach_api': coach, 'coach_api.views': coach_views, 'coach_api.shared.infrastructure.graph_client': coach_views})
     return httpx.HTTPError
 
 

@@ -28,6 +28,9 @@ class AttendanceContextTests(SimpleTestCase):
         self.addCleanup(context.clear_context_cache)
         self.request = RequestFactory().get('/', {'programmeId': 'p', 'groupId': 'g'})
         self.owner = patch('coach_api.views.authenticated_coach_email', return_value='coach@example.test').start()
+        # attendance_context and attendance_loading import the identity helper themselves.
+        patch('coach_api.attendance_context.authenticated_coach_email', new=self.owner).start()
+        patch('coach_api.attendance_loading.authenticated_coach_email', new=self.owner).start()
         self.addCleanup(patch.stopall)
 
     def test_combined_compact_shape_resolves_context_and_modules_once_and_stays_lazy(self):

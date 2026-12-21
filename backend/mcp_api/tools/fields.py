@@ -49,7 +49,7 @@ YOUTUBE_LINK_HOSTS = frozenset(("youtu.be", "youtube.com", "www.youtube.com", "m
 
 def editable_settings(component_type):
     """``{key: LMS default}`` of the settings the assistant may write for a component type."""
-    from curriculum_api.views import component_settings_defaults
+    from curriculum_api.catalogue.domain.component_settings import component_settings_defaults
 
     return {key: default for key, default in component_settings_defaults(component_type).items()
             if key not in LOCKED_SETTINGS and not key.startswith(LOCKED_PREFIX)}

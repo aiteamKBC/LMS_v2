@@ -21,7 +21,7 @@ def save_review(request, submission_id, allowed_learner_ids, payload):
     if not allowed_learner_ids:
         return JsonResponse({'detail': 'Submission not found.'}, status=404)
     try:
-        from coach_api.views import MARKING_QUEUE_CANONICAL_OWNER_SQL
+        from coach_api.marking.infrastructure.queue_sql import MARKING_QUEUE_CANONICAL_OWNER_SQL
         with transaction.atomic(using='enrolment'), connections['enrolment'].cursor() as cursor:
             cursor.execute(f'''SELECT learner_kind,learner_id,status,ksb_codes,ksb_weights,ksb_explanations,
                 confidence_before,confidence_after,full_submission

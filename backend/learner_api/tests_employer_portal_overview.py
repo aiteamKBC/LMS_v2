@@ -43,6 +43,7 @@ class EmployerPortalOverviewTests(SimpleTestCase):
             mock.patch("learner_api.learning_plan.install_canonical_training_plan_module_ids", return_value=[]),
             mock.patch("learner_api.employer_learning.connections", {"enrolment": SimpleNamespace(cursor=lambda: _Cursor([], []))}),
             mock.patch("curriculum_api.views.cohort_selected_holidays_by_cohort", return_value={}),
+            mock.patch("curriculum_api.catalogue.infrastructure.cohort_calendar_composition.cohort_selected_holidays_by_cohort", return_value={}),
             mock.patch.dict("os.environ", {"LEARNER_API_REQUIRE_AUTH": "1"}),
         ]
         for patch in patches:

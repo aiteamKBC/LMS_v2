@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from coach_api.attendance.infrastructure.bulk_register import recent_attendance, saved_modules_by_source as assigned_modules_by_source
 from coach_api.attendance.infrastructure.attendance_timing import AttendanceTiming
+from coach_api.shared.api.auth import authenticated_coach_email
 
 TTL = 60
 _lock = Lock()
@@ -18,7 +19,6 @@ _generation = 0
 
 
 def context_key(request):
-    from coach_api.views import authenticated_coach_email
     from coach_api.bulk_attendance import BulkError
     programme, group = request.GET.get('programmeId', ''), request.GET.get('groupId', '')
     if not programme or not group:

@@ -9,6 +9,7 @@ from django.test import SimpleTestCase, RequestFactory, TestCase
 from django.db import DatabaseError, connections, transaction
 from datetime import date, datetime, timedelta, timezone
 from . import bulk_attendance as bulk
+from coach_api.attendance.infrastructure import delivery_occurrences as delivery
 
 
 class BulkWriteTests(SimpleTestCase):
@@ -115,7 +116,7 @@ class BulkEndpointTests(SimpleTestCase):
         return unwrap(bulk.coach_bulk_attendance)(request)
 
     def setUp(self):
-        for target, value in [('coach_api.views.authenticated_coach_email', 'coach@example.test'), ('coach_api.views.is_coach_view_as', False), ('coach_api.bulk_attendance.context_profiles', {'42': SimpleNamespace(id=42)}), ('coach_api.bulk_attendance.delivery_occurrences', [(SimpleNamespace(id='occ'), None)])]:
+        for target, value in [('coach_api.views.authenticated_coach_email', 'coach@example.test'), ('coach_api.views.is_coach_view_as', False), ('coach_api.bulk_attendance.authenticated_coach_email', 'coach@example.test'), ('coach_api.bulk_attendance.is_coach_view_as', False), ('coach_api.bulk_attendance.context_profiles', {'42': SimpleNamespace(id=42)}), ('coach_api.bulk_attendance.delivery_occurrences', [(SimpleNamespace(id='occ'), None)])]:
             mock = patch(target, return_value=value).start()
             if target.endswith('delivery_occurrences'):
                 self.occurrences = mock
@@ -135,7 +136,8 @@ class BulkEndpointTests(SimpleTestCase):
         self.occurrences.assert_called_once_with('p', 'g', 'occ', lock=True, profiles=list(self.profiles.values()))
 
     def test_view_as_cannot_write(self):
-        with patch('coach_api.views.is_coach_view_as', return_value=True):
+        with patch('coach_api.views.is_coach_view_as', return_value=True), \
+                patch.object(bulk, 'is_coach_view_as', return_value=True):
             self.assertEqual(self.call(self.request()).status_code, 403)
         self.writer.assert_not_called()
 
@@ -205,7 +207,9 @@ class BulkPersistenceTests(TestCase):
                 patch.object(bulk, 'delivery_occurrences', return_value=[(SimpleNamespace(id='morning'), None)]), \
                 patch.object(bulk, 'attendance_read_contract', side_effect=contract), \
                 patch('coach_api.views.authenticated_coach_email', return_value='coach@example.test'), \
-                patch('coach_api.views.is_coach_view_as', return_value=False):
+                patch.object(bulk, 'authenticated_coach_email', return_value='coach@example.test'), \
+                patch('coach_api.views.is_coach_view_as', return_value=False), \
+                patch.object(bulk, 'is_coach_view_as', return_value=False):
             # No delivery writes: the endpoint's enrolment transaction is isolated
             # by a mock while the correction uses this TestCase's real SQLite DB.
             atomic = transaction.atomic
@@ -284,7 +288,7 @@ class BulkPersistedOccurrenceReadTests(TestCase):
             cursor.execute('DETACH DATABASE curriculum')
 
     def setUp(self):
-        self.assigned_modules = patch.object(bulk, 'assigned_module_ids', return_value=[]).start()
+        self.assigned_modules = patch.object(delivery, 'assigned_module_ids', return_value=[]).start()
         start = datetime(2026, 9, 1, 10, tzinfo=timezone.utc)
         for group in ('group-a', 'group-b'):
             module = bulk.ModuleAuthoringModule.objects.using('enrolment').create(
@@ -297,6 +301,7 @@ class BulkPersistedOccurrenceReadTests(TestCase):
         self.profiles = {str(i): SimpleNamespace(id=i, _caseload_source=SimpleNamespace(id=i + 900)) for i in (42, 43)}
         patch.object(bulk, 'context_profiles', return_value=self.profiles).start()
         patch('coach_api.views.authenticated_coach_email', return_value='coach@example.test').start()
+        patch.object(bulk, 'authenticated_coach_email', return_value='coach@example.test').start()
         patch.object(bulk, 'lecture_register', return_value=[{
             'source': 'microsoft-teams', 'session_id': 'occurrence-group-a', 'attendance_status': 'pending',
         }]).start()
@@ -358,6 +363,7 @@ class BulkPersistedOccurrenceReadTests(TestCase):
     def test_mapped_occurrence_uses_existing_post_gate_and_rejects_other_group(self):
         self.assigned_modules.return_value = ['module-group-a']
         with patch('coach_api.views.is_coach_view_as', return_value=False), \
+                patch.object(bulk, 'is_coach_view_as', return_value=False), \
                 patch.object(bulk, 'write_records', return_value=[]) as writer:
             for occurrence, status in [('occurrence-group-a', 200), ('occurrence-group-b', 409)]:
                 request = RequestFactory().post('/coach_api/coach/attendance/bulk', json.dumps({
@@ -422,7 +428,8 @@ class BulkPersistedOccurrenceReadTests(TestCase):
             'records': [{'learnerId': '42', 'status': 'present', 'version': version},
                         {'learnerId': '43', 'status': 'absent', 'version': 'unused'}],
         }), content_type='application/json')
-        with patch('coach_api.views.is_coach_view_as', return_value=False):
+        with patch('coach_api.views.is_coach_view_as', return_value=False), \
+                patch.object(bulk, 'is_coach_view_as', return_value=False):
             response = unwrap(bulk.coach_bulk_attendance)(request)
         self.assertEqual(response.status_code, 409)
         self.assertEqual(bulk.CoachAttendanceSourceAdjustment.objects.count(), 0)

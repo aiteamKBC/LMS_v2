@@ -63,7 +63,7 @@ class LegacyFreeCourseAdoptionTests(CurriculumPersistenceTransactionHarness):
         payload = snapshot['payloads'][0]
         with composition_fixture(views, 'link_live_session_series_to_module') as link, \
                 composition_fixture(views, 'attach_teams_meeting_to_module_weeks') as attach:
-            self.assertTrue(adopt_course(payload))
+            self.assertTrue(adopt_course(payload, save_module_authoring_structure=views.save_module_authoring_structure))
         link.assert_not_called()
         attach.assert_not_called()
         self.assertEqual(adopted_courses()[self.course_id], payload['catalogueId'])
@@ -80,10 +80,10 @@ class LegacyFreeCourseAdoptionTests(CurriculumPersistenceTransactionHarness):
 
     def test_edit_and_retry_preserve_course_identity_but_new_live_content_is_refused(self):
         payload = self.snapshot()['payloads'][0]
-        adopt_course(payload)
+        adopt_course(payload, save_module_authoring_structure=views.save_module_authoring_structure)
         edited = views.save_module_authoring_structure(payload['catalogueId'], {'title': 'Edited in Module Builder'}, repair_links=False)
         self.assertEqual(edited['title'], 'Edited in Module Builder')
-        self.assertFalse(adopt_course(payload))
+        self.assertFalse(adopt_course(payload, save_module_authoring_structure=views.save_module_authoring_structure))
         self.assertEqual(views.authoring_module_exists(payload['catalogueId'])['title'], 'Edited in Module Builder')
         edited['weekStructure'][0]['components'].append({'id': 'COMP-NEW-LIVE', 'type': 'live-session', 'title': 'New live'})
         with self.assertRaises(views.ModuleAuthoringValidationError):
@@ -108,8 +108,8 @@ class LegacyFreeCourseAdoptionTests(CurriculumPersistenceTransactionHarness):
             learner_type='commercial', training_plan=[], free_courses=[])
         snapshot = self.snapshot()
         for payload in snapshot['payloads']:
-            adopt_course(payload)
-        result = adopt_learners(snapshot)
+            adopt_course(payload, save_module_authoring_structure=views.save_module_authoring_structure)
+        result = adopt_learners(snapshot, invalidate_curriculum_cache=views.invalidate_curriculum_cache)
         self.assertEqual(result, {'learnersUpdated': 2, 'completionsImported': 2})
         for learner, profile in learners:
             learner.refresh_from_db()
@@ -128,4 +128,5 @@ class LegacyFreeCourseAdoptionTests(CurriculumPersistenceTransactionHarness):
         untouched.refresh_from_db()
         self.assertEqual(untouched.training_plan, [])
         self.assertEqual(models.LearnerFreeCourseProgress.objects.count(), 2)
-        self.assertEqual(adopt_learners(self.snapshot()), {'learnersUpdated': 0, 'completionsImported': 0})
+        self.assertEqual(adopt_learners(self.snapshot(), invalidate_curriculum_cache=views.invalidate_curriculum_cache),
+                         {'learnersUpdated': 0, 'completionsImported': 0})

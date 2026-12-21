@@ -19,7 +19,7 @@ from coach_api.shared.domain.dates import format_date
 from coach_api.shared.domain.values import clean_text
 from coach_api.shared.infrastructure.databases import _same_database
 from coach_api.shared.infrastructure.log import logger
-from coach_api.validation import validate_month
+from coach_api.shared.domain.month_validation import validate_month
 from collections import defaultdict
 from datetime import date
 from django.db import DatabaseError

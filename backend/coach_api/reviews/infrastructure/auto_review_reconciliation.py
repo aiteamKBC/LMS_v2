@@ -202,7 +202,7 @@ calendar-id filter cannot conceal another Native row claiming the same source.
             # absent ledger is safely readable via the canonical optional path.
             # One actual authorized caseload read per owner per evaluation.
             # Never retain this context across runs or transaction boundaries.
-            from coach_api.views import fetch_caseload_dashboard_profiles
+            from coach_api.caseload.infrastructure.profiles import fetch_caseload_dashboard_profiles
             if record.owner_email not in caseloads:
                 caseloads[record.owner_email] = fetch_caseload_dashboard_profiles(record.owner_email)
             if not any(learner.id == record.learner_id for learner in caseloads[record.owner_email]):

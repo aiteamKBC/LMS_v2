@@ -32,7 +32,7 @@ from curriculum_api import views
 from curriculum_api.management.commands.import_mba_curriculum import (
     DEFAULT_PROGRAMME, course_label, legacy_rows, parse_duration_hours,
 )
-from quiz_api.views import AI_GENERATION_QUESTION_TYPES, _normalise_question_type
+from quiz_api.question_types import AI_GENERATION_QUESTION_TYPES, normalise_question_type as _normalise_question_type
 from quiz_api.answer_keys import quiz_publication_error
 from quiz_api.history import is_question_reference_violation, referenced_question_ids
 from quiz_api.models import QuizPackage, QuizQuestion

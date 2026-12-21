@@ -10,7 +10,7 @@ from curriculum_api.catalogue.domain.holiday_identity import (
 
 def curriculum_holidays(
     request, *, cached_curriculum_value, curriculum_results_response, curriculum_visibility,
-    get_holiday_rows, load_england_holidays, serialize_holiday_row,
+    get_holiday_rows, invalidate_curriculum_cache, load_england_holidays, serialize_holiday_row,
 ):
     """The curriculum's holiday calendar, both halves of it.
 
@@ -40,7 +40,7 @@ def curriculum_holidays(
     # Keeping loading deferred preserves its timing without importing views or
     # provider modules when this API adapter is imported.
     england_holidays = load_england_holidays()
-    england_holidays.auto_sync_if_due()
+    england_holidays.auto_sync_if_due(invalidate_curriculum_cache=invalidate_curriculum_cache)
     return curriculum_results_response(holidays)
 
 
@@ -210,8 +210,8 @@ def curriculum_holiday_detail(
 
 def curriculum_england_holidays(
     request, *, CURRICULUM_SCHEMA, ENGLAND_HOLIDAYS_TABLE, JsonResponse, calendar_holidays,
-    fetch_all, format_date, load_england_holidays, serialize_england_holiday_row, table_exists,
-    table_name,
+    fetch_all, format_date, invalidate_curriculum_cache, load_england_holidays,
+    serialize_england_holiday_row, table_exists, table_name,
 ):
     """England's bank holidays as GOV.UK publishes them.
 
@@ -228,7 +228,7 @@ def curriculum_england_holidays(
     # Reading the page is the most likely moment for the mirror to be checked,
     # and the least costly: the check runs behind the response.
     england_holidays = load_england_holidays()
-    england_holidays.auto_sync_if_due()
+    england_holidays.auto_sync_if_due(invalidate_curriculum_cache=invalidate_curriculum_cache)
     rows = []
     if table_exists(ENGLAND_HOLIDAYS_TABLE):
         rows = fetch_all(f'''
@@ -269,7 +269,9 @@ def curriculum_england_holiday_syncs(request, *, CURRICULUM_SCHEMA, JsonResponse
     })
 
 
-def curriculum_england_holidays_refresh(request, *, JsonResponse, json_body, json_error, load_england_holidays, truthy):
+def curriculum_england_holidays_refresh(
+    request, *, JsonResponse, invalidate_curriculum_cache, json_body, json_error, load_england_holidays, truthy,
+):
     """Check GOV.UK now, and report what moved.
 
     The button behind this exists because "it will refresh itself within a day"
@@ -285,7 +287,9 @@ def curriculum_england_holidays_refresh(request, *, JsonResponse, json_body, jso
     if not isinstance(payload, dict):
         return json_error('Invalid JSON body.')
     dry_run = truthy(request.GET.get('dryRun')) or truthy(payload.get('dryRun'))
-    summary = england_holidays.run_sync(source='manual', apply=not dry_run)
+    summary = england_holidays.run_sync(
+        source='manual', apply=not dry_run, invalidate_curriculum_cache=invalidate_curriculum_cache,
+    )
     # The next automatic check is a full interval from this one, and the latch
     # holding that answer in memory was set before this check happened.
     england_holidays.reset_auto_sync_state()

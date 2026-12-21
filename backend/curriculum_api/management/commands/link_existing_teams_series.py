@@ -79,7 +79,7 @@ class Command(BaseCommand):
         parser.add_argument('--apply', action='store_true', help='Save the verified link and queue its recording sync.')
 
     def handle(self, *args, **options):
-        from coach_api.views import get_graph_settings, microsoft_graph_request
+        from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_request
         from curriculum_api import views as v
         from curriculum_api.meetings.domain.session_graph import collection
 

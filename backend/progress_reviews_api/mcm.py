@@ -49,7 +49,7 @@ def _interval(programme_id: Optional[str]) -> timedelta:
     to cover "the month since the last meeting"."""
     if programme_id:
         try:
-            from coach_api.views import REVIEW_TYPE_CODE_MCM
+            from coach_api.reviews.domain.types import REVIEW_TYPE_CODE_MCM
             from curriculum_api.review_management.application.learner_occurrences import get_review_type_template
             from curriculum_api.review_management.domain.instance_rules import template_recurrence_config
 

@@ -47,6 +47,7 @@ def curriculum_holidays(request):
         request, cached_curriculum_value=cached_curriculum_value,
         curriculum_results_response=curriculum_results_response,
         curriculum_visibility=curriculum_visibility, get_holiday_rows=get_holiday_rows,
+        invalidate_curriculum_cache=invalidate_curriculum_cache,
         load_england_holidays=load_england_holidays, serialize_holiday_row=serialize_holiday_row,
     )
 
@@ -98,7 +99,8 @@ def curriculum_england_holidays(request):
     return implementation(
         request, CURRICULUM_SCHEMA=CURRICULUM_SCHEMA, ENGLAND_HOLIDAYS_TABLE=ENGLAND_HOLIDAYS_TABLE,
         JsonResponse=JsonResponse, calendar_holidays=calendar_holidays, fetch_all=fetch_all,
-        format_date=format_date, load_england_holidays=load_england_holidays,
+        format_date=format_date, invalidate_curriculum_cache=invalidate_curriculum_cache,
+        load_england_holidays=load_england_holidays,
         serialize_england_holiday_row=serialize_england_holiday_row, table_exists=table_exists,
         table_name=table_name,
     )
@@ -123,6 +125,7 @@ def curriculum_england_holidays_refresh(request):
         from curriculum_api.catalogue.application import england_holidays as operation
         return operation
     return implementation(
-        request, JsonResponse=JsonResponse, json_body=json_body, json_error=json_error,
-        load_england_holidays=load_england_holidays, truthy=truthy,
+        request, JsonResponse=JsonResponse, invalidate_curriculum_cache=invalidate_curriculum_cache,
+        json_body=json_body, json_error=json_error, load_england_holidays=load_england_holidays,
+        truthy=truthy,
     )

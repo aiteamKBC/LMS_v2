@@ -360,7 +360,7 @@ def retry_options(v, graph_request, live_session_id, *, record_failure=None, now
 @require_POST
 def teams_meeting_options_retry(request, live_session_id):
     """Staff only: re-send this meeting's pending settings/roles. No email, no dates, no cancellation."""
-    from coach_api.views import has_graph_credentials, microsoft_graph_request
+    from coach_api.shared.infrastructure.graph_client import has_graph_credentials, microsoft_graph_request
     from . import views as v
 
     if not has_graph_credentials():

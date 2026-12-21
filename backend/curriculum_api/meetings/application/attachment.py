@@ -298,7 +298,7 @@ def attach_teams_meeting_to_module_weeks(
 
     session_index = 0
     sessions_per_week = delivery_days_per_week(module_row)
-    from curriculum_api.component_schedule import component_schedule_slot
+    from curriculum_api.catalogue.domain.component_schedule import component_schedule_slot
     sessions_by_week = defaultdict(list)
     for session in session_plan:
         if parse_int(session.get('weekNumber'), 0) > 0:

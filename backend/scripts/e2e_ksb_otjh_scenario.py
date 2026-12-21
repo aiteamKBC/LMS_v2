@@ -39,7 +39,9 @@ from django.test import RequestFactory  # noqa: E402
 setattr(connections._connections, 'enrolment', connections['default'])
 assert connections['enrolment'] is connections['default']
 
-from curriculum_api import views  # noqa: E402
+from curriculum_api.catalogue.api import module_command_composition, placement_command_composition  # noqa: E402
+from curriculum_api.catalogue.api import programme_command_composition, structure_composition  # noqa: E402
+from curriculum_api.reporting.api import achievement_composition  # noqa: E402
 from learner_api import components as learner_components  # noqa: E402
 from learner_api import time_tracking as learner_time_tracking  # noqa: E402
 from learner_api import videos as learner_videos  # noqa: E402
@@ -168,7 +170,7 @@ def component(kind, title, otjh, points, mappings):
 
 
 def impact(scope, identifier):
-    payload, error = views.scope_learner_ksb_impact_payload(
+    payload, error = achievement_composition.scope_learner_ksb_impact_payload(
         rf.get('/x', {'learnerStatus': 'all'}), scope, identifier,
     )
     if error is not None:
@@ -336,7 +338,7 @@ try:
         # ─────────────────────────────────────────────────────────────────
         print('STEP 1  Curriculum authors the programme')
         programme = post(
-            views.curriculum_programme_collection, '/curriculum/programmes/',
+            programme_command_composition.curriculum_programme_collection, '/curriculum/programmes/',
             {
                 'name': f'{TAG} Programme',
                 'level': '6',
@@ -351,7 +353,7 @@ try:
         # ─────────────────────────────────────────────────────────────────
         print('STEP 2  ... a cohort under it')
         cohort = post(
-            views.curriculum_cohort_collection, '/curriculum/cohorts/',
+            placement_command_composition.curriculum_cohort_collection, '/curriculum/cohorts/',
             {
                 'name': f'{TAG} Cohort',
                 'programme': f'{TAG} Programme',
@@ -366,11 +368,11 @@ try:
         # ─────────────────────────────────────────────────────────────────
         print('STEP 3  ... two delivery groups, so the per-group denominator is testable')
         group_a = post(
-            views.curriculum_cohort_group_collection, '/curriculum/cohorts/x/groups/',
+            placement_command_composition.curriculum_cohort_group_collection, '/curriculum/cohorts/x/groups/',
             {'name': f'{TAG} Group A'}, cohort_id=cohort_id,
         )
         group_b = post(
-            views.curriculum_cohort_group_collection, '/curriculum/cohorts/x/groups/',
+            placement_command_composition.curriculum_cohort_group_collection, '/curriculum/cohorts/x/groups/',
             {'name': f'{TAG} Group B'}, cohort_id=cohort_id,
         )
         group_a_id = (group_a.get('group') or group_a).get('sourceId') or (group_a.get('group') or group_a).get('id')
@@ -380,7 +382,7 @@ try:
         # ─────────────────────────────────────────────────────────────────
         print('STEP 4  ... a module for each group: weeks, components, OTJH and KSB weights')
         module_a = post(
-            views.curriculum_module_collection, '/curriculum/modules/',
+            module_command_composition.curriculum_module_collection, '/curriculum/modules/',
             {
                 'moduleType': 'authoring',
                 'title': f'{TAG} Module A',
@@ -413,7 +415,7 @@ try:
         )
         module_a_id = module_a['moduleCatalogueId']
         post(
-            views.curriculum_module_collection, '/curriculum/modules/',
+            module_command_composition.curriculum_module_collection, '/curriculum/modules/',
             {
                 'moduleType': 'authoring',
                 'title': f'{TAG} Module B',
@@ -436,7 +438,7 @@ try:
             },
         )
 
-        structure = views.get_authoring_structure_payload(module_a_id)
+        structure = structure_composition.get_authoring_structure_payload(module_a_id)
         weeks = structure['weekStructure']
         by_title = {
             comp['title']: comp

@@ -173,6 +173,7 @@ class DeliveryParity(unittest.TestCase):
         for module, attrs in dependencies.items():
             modules[module] = types.ModuleType(module)
             vars(modules[module]).update(attrs)
+        modules['coach_api.shared.infrastructure.graph_client'] = modules['coach_api.views']
         with patch.dict(sys.modules, modules):
             # Both sides use the actual selected source; current code imports its
             # real owner through the public wrapper, including each deferred loader.

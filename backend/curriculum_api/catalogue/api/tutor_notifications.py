@@ -34,13 +34,6 @@ NOTIFICATION_TABLE = 'tutor_module_notifications'
 MAX_SEND_ATTEMPTS = 3
 
 
-def _views():
-    """Imported lazily -- ``views`` imports this module at load time."""
-    from ... import views
-
-    return views
-
-
 def workspace_url():
     """Where the mail points. Same env var the invitation mails already use."""
     base = (os.environ.get('FRONTEND_URL') or 'http://localhost:3000').rstrip('/')
@@ -71,53 +64,60 @@ def ensure_notification_table():
 
 def provision_notification_table():
     """Create and seed the final schema in an explicitly authorized bootstrap."""
-    views = _views()
-    already_present = views.table_exists(NOTIFICATION_TABLE)
+    from curriculum_api.catalogue.infrastructure import database_reads
+    already_present = database_reads.table_exists(NOTIFICATION_TABLE)
     with transaction.atomic(), connection.cursor() as cursor:
         tutor_notification_schema.create_table(cursor, connection.vendor)
         tutor_notification_schema.verify(cursor, connection.vendor)
         if not already_present:
             seed_existing_assignments()
-    views._TABLE_COLUMNS_CACHE.pop(f'{views.CURRICULUM_SCHEMA}.{NOTIFICATION_TABLE}', None)
+    database_reads._TABLE_COLUMNS_CACHE.pop(f'{database_reads.CURRICULUM_SCHEMA}.{NOTIFICATION_TABLE}', None)
 
 
 def seed_existing_assignments():
     """Seed canonical pairs without claiming delivery or altering existing history."""
-    views = _views()
+    from curriculum_api.catalogue.infrastructure import database_reads
     with connection.cursor() as cursor:
-        cursor.execute(f'''INSERT INTO {views.table_name(NOTIFICATION_TABLE)}
+        cursor.execute(f'''INSERT INTO {database_reads.table_name(NOTIFICATION_TABLE)}
             (tutor_id,module_catalogue_id,status,attempts,detail)
             SELECT t.id,m.module_catalogue_id,'seeded',0,
                    'Recorded when the notification ledger was created.'
-            FROM {views.table_name('modules')} m
-            JOIN {views.table_name('tutors')} t ON t.id=m.tutor_id
+            FROM {database_reads.table_name('modules')} m
+            JOIN {database_reads.table_name('tutors')} t ON t.id=m.tutor_id
             WHERE 1=1
             ON CONFLICT (tutor_id,module_catalogue_id) DO NOTHING''')
 
 
 def _tutor_profile(tutor_id):
-    views = _views()
-    rows = views.fetch_all(
-        f'SELECT id,name,email FROM {views.table_name("tutors")} WHERE id=%s',
+    from curriculum_api.catalogue.domain import values as catalogue_values
+    from curriculum_api.catalogue.infrastructure import database_reads
+    rows = database_reads.fetch_all(
+        f'SELECT id,name,email FROM {database_reads.table_name("tutors")} WHERE id=%s',
         [tutor_id])
     if not rows:
         return None
-    return {key: views.clean_str(rows[0].get(key)) for key in ('id','name','email')}
+    return {key: catalogue_values.clean_str(rows[0].get(key)) for key in ('id','name','email')}
 
 
 def _assigned_tutor_id(module_id):
-    views = _views()
-    rows = views.fetch_all(
-        f'SELECT tutor_id FROM {views.table_name("modules")} WHERE module_catalogue_id=%s',
+    from curriculum_api.catalogue.domain import values as catalogue_values
+    from curriculum_api.catalogue.infrastructure import database_reads
+    rows = database_reads.fetch_all(
+        f'SELECT tutor_id FROM {database_reads.table_name("modules")} WHERE module_catalogue_id=%s',
         [module_id])
-    return views.clean_str(rows[0].get('tutor_id')) if rows else ''
+    return catalogue_values.clean_str(rows[0].get('tutor_id')) if rows else ''
 
 
 def current_assignments():
     """Current canonical pairs, grouped by tutors.id for explicit grouped dispatch."""
-    views = _views()
-    tutor_rows = views.fetch_all(f'SELECT id,name,email FROM {views.table_name("tutors")}')
-    module_rows = views.safe_authoring_module_rows()
+    from curriculum_api.catalogue.domain import archive_policy
+    from curriculum_api.catalogue.infrastructure import authoring_runtime
+    from curriculum_api.catalogue.infrastructure import authoring_schema_runtime
+    from curriculum_api.catalogue.domain import values as catalogue_values
+    from curriculum_api.catalogue.infrastructure import database_reads
+    from curriculum_api.catalogue.infrastructure import row_queries
+    tutor_rows = database_reads.fetch_all(f'SELECT id,name,email FROM {database_reads.table_name("tutors")}')
+    module_rows = row_queries.safe_authoring_module_rows()
     _annotate_module_otjh(module_rows)
     if not tutor_rows or not module_rows:
         return {}
@@ -126,39 +126,39 @@ def current_assignments():
     cohorts_by_id = {}
     try:
         groups_by_id = {
-            views.clean_str(row.get('group_id')): row
-            for row in views.authoring_fetch_all(views.GROUPS_TABLE)
-            if views.clean_str(row.get('group_id'))
+            catalogue_values.clean_str(row.get('group_id')): row
+            for row in authoring_runtime.authoring_fetch_all(authoring_schema_runtime.GROUPS_TABLE)
+            if catalogue_values.clean_str(row.get('group_id'))
         }
         cohorts_by_id = {
-            views.clean_str(row.get('cohort_id')): row
-            for row in views.authoring_fetch_all(views.COHORT_AUTHORING_DETAILS_TABLE)
-            if views.clean_str(row.get('cohort_id'))
+            catalogue_values.clean_str(row.get('cohort_id')): row
+            for row in authoring_runtime.authoring_fetch_all(authoring_schema_runtime.COHORT_AUTHORING_DETAILS_TABLE)
+            if catalogue_values.clean_str(row.get('cohort_id'))
         }
     except Exception:
         # Coach name and cohort dates are enrichment. Losing them costs two rows
         # of the mail; losing the mail costs the tutor the assignment.
         logger.debug('Could not read groups/cohorts for assignment mail.', exc_info=True)
 
-    assigned_ids = {row['module_catalogue_id']: row['tutor_id'] for row in views.fetch_all(
-        f'SELECT module_catalogue_id,tutor_id FROM {views.table_name("modules")}')}
+    assigned_ids = {row['module_catalogue_id']: row['tutor_id'] for row in database_reads.fetch_all(
+        f'SELECT module_catalogue_id,tutor_id FROM {database_reads.table_name("modules")}')}
     live_modules = []
     for module_row in module_rows:
-        module_id = views.clean_str(module_row.get('module_catalogue_id'))
-        deleted = views.row_has_deleted_at(module_row)
+        module_id = catalogue_values.clean_str(module_row.get('module_catalogue_id'))
+        deleted = archive_policy.row_has_deleted_at(module_row)
         if not module_id or deleted:
             continue
         live_modules.append((
             module_id,
-            views.clean_str(assigned_ids.get(module_id)),
+            catalogue_values.clean_str(assigned_ids.get(module_id)),
             module_row,
         ))
 
     assignments = {}
     for tutor in tutor_rows:
-        name = views.clean_str(tutor.get('name'))
-        email = views.clean_str(tutor.get('email'))
-        resolved_tutor_id = views.clean_str(tutor.get('id'))
+        name = catalogue_values.clean_str(tutor.get('name'))
+        email = catalogue_values.clean_str(tutor.get('email'))
+        resolved_tutor_id = catalogue_values.clean_str(tutor.get('id'))
         if not resolved_tutor_id or not email:
             continue
         modules = {}
@@ -167,13 +167,13 @@ def current_assignments():
                 continue
             modules[module_id] = describe_module(
                 module_row,
-                groups_by_id.get(views.clean_str(module_row.get('group_id'))),
-                cohorts_by_id.get(views.clean_str(module_row.get('cohort_id'))),
+                groups_by_id.get(catalogue_values.clean_str(module_row.get('group_id'))),
+                cohorts_by_id.get(catalogue_values.clean_str(module_row.get('cohort_id'))),
             )
         if modules:
             assignments[resolved_tutor_id] = {
                 'tutor': {
-                    'id': views.clean_str(tutor.get('id')),
+                    'id': catalogue_values.clean_str(tutor.get('id')),
                     'name': name,
                     'email': email,
                 },
@@ -220,53 +220,54 @@ def format_hours(value):
 
 def describe_module(module_row, group_row=None, cohort_row=None):
     """Flatten a module row into the labelled facts the mail prints."""
-    views = _views()
+    from curriculum_api.catalogue.domain import values as catalogue_values
+    from curriculum_api.catalogue.application import delivery_schedules
     group_row = group_row or {}
     cohort_row = cohort_row or {}
 
-    schedule = views.build_group_schedule(
+    schedule = delivery_schedules.build_group_schedule(
         module_row.get('session_week_day') or group_row.get('session_week_day'),
         module_row.get('session_start_time') or group_row.get('session_start_time'),
         module_row.get('session_end_time') or group_row.get('session_end_time'),
     )
-    start = views.format_date(module_row.get('start_date'))
-    end = views.format_date(module_row.get('end_date'))
+    start = catalogue_values.format_date(module_row.get('start_date'))
+    end = catalogue_values.format_date(module_row.get('end_date'))
     if start and end:
         dates = f'{start} to {end}'
     else:
         dates = start or end or ''
         if not dates:
-            cohort_start = views.format_date(cohort_row.get('start_date'))
-            cohort_end = views.format_date(cohort_row.get('end_date'))
+            cohort_start = catalogue_values.format_date(cohort_row.get('start_date'))
+            cohort_end = catalogue_values.format_date(cohort_row.get('end_date'))
             # Labelled explicitly: a tutor reading "2026-09-01 to 2027-06-30"
             # must not take the cohort's span for their own module's dates.
             if cohort_start and cohort_end:
                 dates = f'cohort runs {cohort_start} to {cohort_end}'
 
-    sessions = views.clean_str(module_row.get('sessions_number'))
+    sessions = catalogue_values.clean_str(module_row.get('sessions_number'))
     if 'computed_total_otjh' not in (module_row or {}):
         raise AssertionError(
             'Call _annotate_module_otjh(module_rows) before describe_module(); '
             'computed_total_otjh key is missing from module_row'
         )
-    otjh = views.clean_str(module_row.get('computed_total_otjh'))
+    otjh = catalogue_values.clean_str(module_row.get('computed_total_otjh'))
     return {
-        'name': views.clean_str(module_row.get('title')),
-        'code': views.clean_str(module_row.get('module_catalogue_id')),
-        'programme': views.clean_str(module_row.get('programme_name')),
+        'name': catalogue_values.clean_str(module_row.get('title')),
+        'code': catalogue_values.clean_str(module_row.get('module_catalogue_id')),
+        'programme': catalogue_values.clean_str(module_row.get('programme_name')),
         'cohort': (
-            views.clean_str(module_row.get('cohort_name'))
-            or views.clean_str(cohort_row.get('cohort_name'))
+            catalogue_values.clean_str(module_row.get('cohort_name'))
+            or catalogue_values.clean_str(cohort_row.get('cohort_name'))
         ),
         'group': (
-            views.clean_str(module_row.get('group_name'))
-            or views.clean_str(group_row.get('group_name'))
+            catalogue_values.clean_str(module_row.get('group_name'))
+            or catalogue_values.clean_str(group_row.get('group_name'))
         ),
         'schedule': schedule,
         'dates': dates,
         'sessions': sessions if float_or_zero(sessions) else '',
         'otjh': format_hours(otjh),
-        'coach': views.clean_str(group_row.get('coach_name')),
+        'coach': catalogue_values.clean_str(group_row.get('coach_name')),
     }
 
 
@@ -275,8 +276,8 @@ def describe_module(module_row, group_row=None, cohort_row=None):
 # ---------------------------------------------------------------------------
 
 def ledger_rows():
-    views = _views()
-    return views.fetch_all(f'select * from {views.table_name(NOTIFICATION_TABLE)}')
+    from curriculum_api.catalogue.infrastructure import database_reads
+    return database_reads.fetch_all(f'select * from {database_reads.table_name(NOTIFICATION_TABLE)}')
 
 
 def schedule_assignment_notifications():
@@ -319,8 +320,8 @@ def _upsert_ledger_row(tutor_id, module_id, *, manual=False):
     same pair. Reconcile contenders recheck eligibility after waiting; explicit
     manual requests each count as an intentional resend.
     """
-    views = _views()
-    table = views.table_name(NOTIFICATION_TABLE)
+    from curriculum_api.catalogue.infrastructure import database_reads
+    table = database_reads.table_name(NOTIFICATION_TABLE)
     condition = '' if manual else "WHERE ledger.status='failed' AND ledger.attempts < %s"
     now = "(clock_timestamp() AT TIME ZONE 'UTC')" if connection.vendor == 'postgresql' else 'CURRENT_TIMESTAMP'
     params = [tutor_id, module_id] + ([] if manual else [MAX_SEND_ATTEMPTS])
@@ -339,14 +340,14 @@ def _upsert_ledger_row(tutor_id, module_id, *, manual=False):
 
 def _notify(entry, pending, *, manual=False):
     """One grouped message, with sorted pair locks and atomic attempt accounting."""
-    views = _views()
+    from curriculum_api.catalogue.infrastructure import database_reads
     tutor_id = entry['tutor']['id']
     with transaction.atomic():
         # Re-read canonical recipient just before the send, including after a
         # concurrent sender held the tutor lock. Lock order is stable per batch.
         if connection.vendor == 'postgresql':
             with connection.cursor() as cursor:
-                cursor.execute(f'SELECT id FROM {views.table_name("tutors")} WHERE id=%s FOR NO KEY UPDATE', [tutor_id])
+                cursor.execute(f'SELECT id FROM {database_reads.table_name("tutors")} WHERE id=%s FOR NO KEY UPDATE', [tutor_id])
                 if cursor.fetchone() is None:
                     raise ValueError('Tutor no longer exists.')
         tutor = _tutor_profile(tutor_id)
@@ -356,7 +357,7 @@ def _notify(entry, pending, *, manual=False):
         for module_id, detail in sorted(pending):
             if connection.vendor == 'postgresql':
                 with connection.cursor() as cursor:
-                    cursor.execute(f'SELECT tutor_id FROM {views.table_name("modules")} WHERE module_catalogue_id=%s FOR SHARE', [module_id])
+                    cursor.execute(f'SELECT tutor_id FROM {database_reads.table_name("modules")} WHERE module_catalogue_id=%s FOR SHARE', [module_id])
                     row = cursor.fetchone()
                     if not row or row[0] != tutor_id:
                         raise ValueError('Module assignment changed; refresh before sending.')
@@ -376,7 +377,7 @@ def _notify(entry, pending, *, manual=False):
         now = "(clock_timestamp() AT TIME ZONE 'UTC')" if connection.vendor == 'postgresql' else 'CURRENT_TIMESTAMP'
         with connection.cursor() as cursor:
             for module_id, _ in claimed:
-                cursor.execute(f'''UPDATE {views.table_name(NOTIFICATION_TABLE)}
+                cursor.execute(f'''UPDATE {database_reads.table_name(NOTIFICATION_TABLE)}
                     SET status=%s,detail=%s,updated_at={now}
                     WHERE tutor_id=%s AND module_catalogue_id=%s''',
                     ['sent' if sent else 'failed', '' if sent else (failure or '')[:500],
@@ -386,12 +387,14 @@ def _notify(entry, pending, *, manual=False):
 
 def _module_tutor(module_id):
     """``(module_row, tutor or None, resolved_tutor_id)`` for a live module, or ``(None, None, '')``."""
-    views = _views()
-    module_id = views.clean_str(module_id)
+    from curriculum_api.catalogue.domain import archive_policy
+    from curriculum_api.catalogue.domain import values as catalogue_values
+    from curriculum_api.catalogue.infrastructure import row_queries
+    module_id = catalogue_values.clean_str(module_id)
     module_row = next((
-        row for row in views.safe_authoring_module_rows() or []
-        if views.clean_str(row.get('module_catalogue_id')) == module_id
-        and not views.row_has_deleted_at(row)
+        row for row in row_queries.safe_authoring_module_rows() or []
+        if catalogue_values.clean_str(row.get('module_catalogue_id')) == module_id
+        and not archive_policy.row_has_deleted_at(row)
     ), None)
     if module_row is None:
         return None, None, ''
@@ -400,18 +403,19 @@ def _module_tutor(module_id):
 
 
 def _last_send(resolved_tutor_id, module_id):
-    views = _views()
+    from curriculum_api.catalogue.domain import values as catalogue_values
+    from curriculum_api.catalogue.infrastructure import database_reads
     ensure_notification_table()
-    rows = views.fetch_all(
-        f'SELECT status,updated_at FROM {views.table_name(NOTIFICATION_TABLE)} '
+    rows = database_reads.fetch_all(
+        f'SELECT status,updated_at FROM {database_reads.table_name(NOTIFICATION_TABLE)} '
         'WHERE tutor_id=%s AND module_catalogue_id=%s', [resolved_tutor_id,module_id])
     row = rows[0] if rows else None
     if row is None:
         return None
     updated = row.get('updated_at')
     return {
-        'status': views.clean_str(row.get('status')).lower() or None,
-        'at': updated.isoformat() if hasattr(updated, 'isoformat') else (views.clean_str(updated) or None),
+        'status': catalogue_values.clean_str(row.get('status')).lower() or None,
+        'at': updated.isoformat() if hasattr(updated, 'isoformat') else (catalogue_values.clean_str(updated) or None),
     }
 
 
@@ -428,14 +432,14 @@ def module_tutor_status(module_id):
 
 def tutor_email_status(module_ids, tutor_id=''):
     """Preview an explicit canonical tutor ID, or each module's saved assignment."""
-    views = _views()
+    from curriculum_api.catalogue.domain import values as catalogue_values
     ordered = []
     for value in module_ids or []:
-        module_id = views.clean_str(value)
+        module_id = catalogue_values.clean_str(value)
         if module_id and module_id not in ordered:
             ordered.append(module_id)
 
-    override_key = views.clean_str(tutor_id)
+    override_key = catalogue_values.clean_str(tutor_id)
     tutor = _tutor_profile(override_key) if override_key else None
     if override_key and tutor is None:
         raise ValueError('Tutor not found.')
@@ -488,10 +492,12 @@ def send_tutor_email(module_ids):
     only sends what a person ticked -- and each module gets its own ledger row,
     so the workspace can still say when that module last went out.
     """
-    views = _views()
+    from curriculum_api.catalogue.infrastructure import authoring_runtime
+    from curriculum_api.catalogue.infrastructure import authoring_schema_runtime
+    from curriculum_api.catalogue.domain import values as catalogue_values
     ordered = []
     for value in module_ids or []:
-        module_id = views.clean_str(value)
+        module_id = catalogue_values.clean_str(value)
         if module_id and module_id not in ordered:
             ordered.append(module_id)
     if not ordered:
@@ -513,14 +519,14 @@ def send_tutor_email(module_ids):
         return {'error': 'These modules do not all have the same tutor.'}, 409
     tutor = resolved[0][2]
 
-    groups = {views.clean_str(r.get('group_id')): r for r in views.authoring_fetch_all(views.GROUPS_TABLE)}
-    cohorts = {views.clean_str(r.get('cohort_id')): r for r in views.authoring_fetch_all(views.COHORT_AUTHORING_DETAILS_TABLE)}
+    groups = {catalogue_values.clean_str(r.get('group_id')): r for r in authoring_runtime.authoring_fetch_all(authoring_schema_runtime.GROUPS_TABLE)}
+    cohorts = {catalogue_values.clean_str(r.get('cohort_id')): r for r in authoring_runtime.authoring_fetch_all(authoring_schema_runtime.COHORT_AUTHORING_DETAILS_TABLE)}
     _annotate_module_otjh([row for _,row,_,_ in resolved])
     details = [
         describe_module(
             module_row,
-            groups.get(views.clean_str(module_row.get('group_id'))),
-            cohorts.get(views.clean_str(module_row.get('cohort_id'))),
+            groups.get(catalogue_values.clean_str(module_row.get('group_id'))),
+            cohorts.get(catalogue_values.clean_str(module_row.get('cohort_id'))),
         )
         for _id, module_row, _tutor, _key in resolved
     ]
@@ -547,9 +553,9 @@ def send_module_tutor_email(module_id):
 
 def notification_options(module_ids):
     """Canonical choices and saved IDs for the notification preview selector."""
-    views = _views()
+    from curriculum_api.catalogue.infrastructure import database_reads
     return {
-        'tutors': views.fetch_all(f'SELECT id,name,email FROM {views.table_name("tutors")} ORDER BY name,id'),
+        'tutors': database_reads.fetch_all(f'SELECT id,name,email FROM {database_reads.table_name("tutors")} ORDER BY name,id'),
         'assignments': [{'moduleId': mid, 'tutorId': _assigned_tutor_id(mid)} for mid in module_ids],
     }
 

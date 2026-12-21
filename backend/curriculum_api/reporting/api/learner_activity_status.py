@@ -24,6 +24,7 @@ from ... import curriculum_names, schema_gate
 from learner_api.active_users import _manual_claimed_seconds, _selected_timer_seconds
 from learner_api.retake_timing import native_choices
 from ...attendance.infrastructure import learner_activity_attendance as attendance
+from ..infrastructure import open_month
 from ...module_progress_metrics import completion_records, apply_ksb_metrics
 
 TABLES = ('learner_activity_display_overrides', 'learner_activity_display_audit')
@@ -409,8 +410,9 @@ def enrich(payload, account):
 
 
 def resolve(account, module_id, learner_id, component_id, *, lock_parents=False):
-    from ... import views
-    learners = views.assigned_learners_for_scope('module', module_id, '')
+    from curriculum_api.catalogue.infrastructure import lifecycle_runtime
+    from curriculum_api.directory.api import roster_composition
+    learners = roster_composition.assigned_learners_for_scope('module', module_id, '')
     if not any(str(row['id']) == str(learner_id) for row in learners):
         raise ServiceError('Learner is not assigned to this module.', 'not_found', 404)
     owners = query(f'SELECT * FROM {table("learners")} WHERE id=%s', [learner_id])
@@ -418,7 +420,7 @@ def resolve(account, module_id, learner_id, component_id, *, lock_parents=False)
     modules = curriculum_names.attach('modules', query(f'SELECT * FROM {table("modules", "curriculum")} WHERE module_catalogue_id=%s', [module_id]))
     components = query(f'SELECT * FROM {table("components", "curriculum")} WHERE id=%s AND module_catalogue_id=%s'
                        + (lock() if lock_parents else ''), [component_id, module_id])
-    if not owners or not modules or not components or any(views.curriculum_row_effectively_deleted(row) for row in [modules[0], components[0]]):
+    if not owners or not modules or not components or any(lifecycle_runtime.curriculum_row_effectively_deleted(row) for row in [modules[0], components[0]]):
         raise ServiceError('Activity not found.', 'not_found', 404)
     owner = owners[0]
     # The route and both display tables identify the canonical learner. Never
@@ -479,13 +481,8 @@ def validate_date(activity_date, owner):
 
 
 def require_open_month(owner, month):
-    # Reuse the canonical policy; only adapt this module's connection/table names.
-    from learner_api.manual_time_corrections import require_open_month as protect
-    def read(sql, params):
-        import re
-        sql = re.sub(r'"Learner"\.(\w+)', lambda match: table(match.group(1)), sql)
-        return query(sql, params)
-    return protect(owner, month, query=read)
+    # Reuse the canonical policy through this module's connection/table names.
+    return open_month.require_open_month(owner, month, read=query, name=table)
 
 
 def save(account, module_id, learner_id, component_id, payload):
@@ -654,8 +651,8 @@ def save(account, module_id, learner_id, component_id, payload):
             [learner_id, owner['enrolment_id'], module_id, component_id, revision, account.id, reason,
              encode(before), encode(after)])
         result = facts(after_records, after_override)
-        from ... import views
-        views.invalidate_curriculum_cache()
+        from curriculum_api.catalogue.api import cache_lifecycle
+        cache_lifecycle.invalidate_curriculum_cache()
     return result
 
 

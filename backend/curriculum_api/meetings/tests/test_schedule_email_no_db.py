@@ -403,7 +403,7 @@ class EmailTests(unittest.TestCase):
 
     def test_saved_dates_are_verified_before_rendered_message_is_used(self):
         rows, series, view, transport, verify = self.verified_context()
-        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport}), patch.dict(service, {'verify_calendar': verify}):
+        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport}), patch.dict(service, {'verify_calendar': verify}):
             recipients, organisers, message, organiser_copy = service['verified_message']('LIVE-ONE')
         # The presenting tutor is on the attendee list too: they get the organiser copy, not the learner one.
         self.assertEqual(recipients, ['one@example.invalid'])
@@ -424,18 +424,18 @@ class EmailTests(unittest.TestCase):
         rows, series, view, transport, verify = self.verified_context()
         rows[:] = [session(start='2026-10-29T06:00:00Z')]
         series['timezone'] = 'Egypt Standard Time'
-        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport}), patch.dict(service, {'verify_calendar': verify}):
+        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport}), patch.dict(service, {'verify_calendar': verify}):
             _recipients, _organisers, message, _organiser_copy = service['verified_message']('LIVE-ONE')
         self.assertIn('09:00 AM', message[1])
         self.assertNotIn('06:00 AM', message[1])
         series.pop('timezone')
-        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport}), patch.dict(service, {'verify_calendar': verify}):
+        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport}), patch.dict(service, {'verify_calendar': verify}):
             _recipients, _organisers, message, _organiser_copy = service['verified_message']('LIVE-ONE')
         self.assertIn('06:00 AM', message[1])
 
     def test_unverified_calendar_or_unconfirmed_roster_blocks_summary(self):
         rows, series, view, transport, verify = self.verified_context()
-        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport}), patch.dict(service, {'verify_calendar': verify}):
+        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport}), patch.dict(service, {'verify_calendar': verify}):
             series['warnings'] = ['Calendar mismatch']
             with self.assertRaises(ValueError):
                 service['verified_message']('LIVE-ONE')
@@ -449,7 +449,7 @@ class EmailTests(unittest.TestCase):
         rows, series, view, transport, verify = self.verified_context()
         verify.side_effect = RuntimeError('Date mismatch')
         mail = types.SimpleNamespace(is_configured=lambda: True)
-        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport, 'login': types.SimpleNamespace(email_azure=mail)}), patch.dict(service, {
+        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport, 'login': types.SimpleNamespace(email_azure=mail)}), patch.dict(service, {
             'verify_calendar': verify, 'connection': object(), 'DeliveryLedger': lambda _: self.ledger, '_send_message': self.sender,
         }):
             request = types.SimpleNamespace(account=types.SimpleNamespace(role='admin'), method='POST')
@@ -461,7 +461,7 @@ class EmailTests(unittest.TestCase):
     def test_staff_and_admin_can_submit_verified_saved_schedule(self):
         rows, series, view, transport, verify = self.verified_context()
         mail = types.SimpleNamespace(is_configured=lambda: True)
-        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport, 'login': types.SimpleNamespace(email_azure=mail)}), patch.dict(service, {
+        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport, 'login': types.SimpleNamespace(email_azure=mail)}), patch.dict(service, {
             'verify_calendar': verify, 'connection': object(), 'DeliveryLedger': lambda _: self.ledger, '_send_message': self.sender,
         }):
             for role in ('staff', 'admin'):
@@ -486,7 +486,7 @@ class EmailTests(unittest.TestCase):
         series, view, transport, default_verify = self.create_context()
         view.json_body = lambda _: {'retryFailed': retry}
         mail = types.SimpleNamespace(is_configured=lambda: True)
-        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport, 'login': types.SimpleNamespace(email_azure=mail)}), patch.dict(service, {
+        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport, 'login': types.SimpleNamespace(email_azure=mail)}), patch.dict(service, {
             'verify_calendar': verify or default_verify, 'connection': object(), 'DeliveryLedger': lambda _: ledger, '_send_message': sender,
         }):
             request = types.SimpleNamespace(account=types.SimpleNamespace(role='staff'), method='POST')
@@ -579,7 +579,7 @@ class EmailTests(unittest.TestCase):
         series['attendees'] = [f'learner{i}@example.invalid' for i in range(9)]
         (verify or default_verify).return_value = {'attendees': [{'emailAddress': {'address': a}} for a in series['attendees']]}
         mail = types.SimpleNamespace(is_configured=lambda: configured)
-        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport, 'login': types.SimpleNamespace(email_azure=mail)}), patch.dict(service, {
+        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport, 'login': types.SimpleNamespace(email_azure=mail)}), patch.dict(service, {
             'verify_calendar': verify or default_verify,
         }):
             return service['send_creation_emails']('LIVE-ONE', ledger=self.ledger, send=sender)
@@ -751,7 +751,7 @@ class ChangeNoticeTests(unittest.TestCase):
 
     def send_change(self, token, stored_rows, ledger, sender, status='active'):
         view, transport, verify = self.change_context(stored_rows, status)
-        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport}), \
+        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport}), \
                 patch.dict(service, {'verify_calendar': verify}):
             # Batches repeat until nothing is queued, as `send_change_emails` and the browser do.
             while True:
@@ -889,7 +889,7 @@ class CancelledSessionVerificationTests(unittest.TestCase):
         definitions(ROOT / 'teams_schedule_delivery.py', self.ns, ['verify_saved_calendar'])
         graph = types.ModuleType('coach_api.views')
         graph.microsoft_graph_request = Mock()
-        modules = patch.dict(sys.modules, {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': graph})
+        modules = patch.dict(sys.modules, {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': graph, 'coach_api.shared.infrastructure.graph_client': graph})
         modules.start()
         self.addCleanup(modules.stop)
 
@@ -958,7 +958,7 @@ class ServerSentUpdateEmailTests(unittest.TestCase):
     def test_people_added_by_an_update_are_the_only_ones_emailed(self):
         context = EmailTests('test_create_sends_every_schedule_email_in_one_call')
         series, view, transport, verify = context.create_context()
-        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport, 'login': types.SimpleNamespace(email_azure=self.mail)}), \
+        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport, 'login': types.SimpleNamespace(email_azure=self.mail)}), \
                 patch.dict(service, {'verify_calendar': verify}):
             status = service['send_creation_emails']('LIVE-ONE', ledger=self.ledger, send=self.sender,
                                                      added=['TWO@example.invalid', 'tutor@example.invalid'])
@@ -975,7 +975,7 @@ class ServerSentUpdateEmailTests(unittest.TestCase):
         series, view, transport, verify = context.create_context()
         series['co_organizers'] = ['co@example.invalid', 'organizer@example.invalid', 'newco@example.invalid']
         verify.return_value = {'attendees': [{'emailAddress': {'address': 'one@example.invalid'}}]}
-        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport, 'login': types.SimpleNamespace(email_azure=self.mail)}), \
+        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport, 'login': types.SimpleNamespace(email_azure=self.mail)}), \
                 patch.dict(service, {'verify_calendar': verify}):
             return service['send_creation_emails']('LIVE-ONE', ledger=self.ledger, send=self.sender, added=added)
 
@@ -1016,7 +1016,7 @@ class ServerSentUpdateEmailTests(unittest.TestCase):
 
     def send_week_change(self, before, after, exclude=()):
         transport = types.SimpleNamespace(get_graph_settings=lambda: {})
-        with patch.dict(sys.modules, {'curriculum_api.views': self.week_view(), 'coach_api.views': transport,
+        with patch.dict(sys.modules, {'curriculum_api.views': self.week_view(), 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport,
                                       'login': types.SimpleNamespace(email_azure=self.mail)}):
             return service['send_week_meeting_change_emails'](before, after, exclude=exclude, ledger=self.ledger, send=self.sender)
 
@@ -1046,7 +1046,7 @@ class ServerSentUpdateEmailTests(unittest.TestCase):
         view.authoring_fetch_all = Mock(return_value=[self.week_series()])
         view.LIVE_SESSIONS_TABLE = 'series'
         transport = types.SimpleNamespace(get_graph_settings=lambda: {})
-        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport,
+        with patch.dict(sys.modules, {'curriculum_api.views': view, 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport,
                                       'login': types.SimpleNamespace(email_azure=self.mail)}):
             service['send_week_meeting_emails']('WEEK-1', ledger=self.ledger, send=self.sender, added=['new@example.invalid'])
         self.assertEqual([call.args[0] for call in self.sender.call_args_list], ['new@example.invalid'])

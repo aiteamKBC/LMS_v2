@@ -45,7 +45,7 @@ def read_evidence(keys):
                 meeting_start_datetime, meeting_end_datetime, metadata
             FROM "Coach".coach_meeting_attendance_reports WHERE event_key = ANY(%s)''', [list(records)])
         rows = cursor.fetchall()
-    from coach_api.views import parse_jsonish
+    from coach_api.shared.domain.values import parse_jsonish
     for key, graph_id, report_id, start, end, metadata in rows:
         if graph_id != records[key].graph_event_id:
             continue
@@ -66,8 +66,8 @@ def outcome(record, reports, links, *, native=False):
         booking_fingerprint, current_reports, has_verified_meeting_evidence,
         report_window, scope_snapshot,
     )
-    from coach_api.review_attendance_links import project_attendance
-    from coach_api.views import build_coach_meeting_attendance_tracker
+    from coach_api.reviews.domain.attendance_projection import project_attendance
+    from coach_api.meetings.infrastructure.graph_snapshot import build_coach_meeting_attendance_tracker
     if not record.learner_email:
         return 'unavailable'
     if any(report.get('invalid') or not all(report_window(report))

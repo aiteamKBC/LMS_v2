@@ -92,6 +92,7 @@ class MigratedMcmSignedMonthTests(unittest.TestCase):
         review = SimpleNamespace(template_snapshot={'templateSource': {'family': 'PR'}},
                                  migrated_template=SimpleNamespace(review_family='PR'))
         with patch.dict(sys.modules, {'curriculum_api.learner_activity_status': standard,
+                                      'curriculum_api.reporting.infrastructure.open_month': standard,
                                       'old_otjh.service': service}), \
                 patch.object(curriculum_api, 'learner_activity_status', standard, create=True), \
                 patch.object(old_otjh, 'service', service, create=True):

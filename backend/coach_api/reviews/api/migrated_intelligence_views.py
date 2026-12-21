@@ -6,8 +6,6 @@ it never changes answers, signatures, or the Aptem source.
 """
 import hashlib
 import json
-from uuid import UUID
-from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db import transaction
@@ -23,17 +21,23 @@ from coach_api.migrated_summary_binding import answer_version, binding_state, po
 from coach_api.migrated_summary_generation import apply_suggestion, generation_status, summary_binding_response
 from coach_api.migrated_summary_errors import summary_generation_error
 from coach_api.migrated_template_sync import active_answers, snapshot_fingerprint
-from coach_api.reviews.infrastructure.migrated_session_scope import (booking_window, current_reports, has_verified_meeting_evidence,
-                                     instant, meeting_reports,
+from coach_api.reviews.infrastructure.migrated_session_scope import (booking_window, has_verified_meeting_evidence,
+                                     instant,
                                      report_window, scope_snapshot, session_provenance,
                                      stored_transcript_selection, summary_matches_session)
 from coach_api.reviews.infrastructure.migrated_summary_attempts import claim, owns, release, SummaryInProgress
 from coach_api.attendance.infrastructure.bound_actual_session import BoundSessionConflict, bound_session
 from coach_api.meetings.api.meeting_summary_context import build_review_context, context_fingerprint, request_answers
+from coach_api.reviews.application.review_resources import (  # noqa: F401 - old public path
+    _resource_state, _saved_generation_context, _snapshot_for_booking, stamp_review_resources,
+)
+from coach_api.reviews.infrastructure.review_graph_resources import (  # noqa: F401 - old public path
+    _graph_target_failure, _transcript_collection, fetch_verified_review_resources,
+)
 
 
 def _association(request, review_id, *, lock=False):
-    from coach_api.views import _owned_migrated_overlay
+    from coach_api.calendar_booking.application.reservations import _owned_migrated_overlay
     from coach_api.review_sources import booking_for_overlay, ReviewIdentityConflict
 
     owner, definition = _coach_review(request, review_id)
@@ -62,81 +66,6 @@ def _meeting_end(record):
     return booking_window(record)[1]
 
 
-def _graph_target_failure(exc):
-    """Imported adapter diagnostics; never expose provider bodies or target IDs."""
-    cause = exc.__cause__ or exc
-    upstream = getattr(cause, 'code', None)
-    status, code, detail = {
-        401: (502, 'GRAPH_AUTHENTICATION_FAILED', 'Microsoft could not authenticate the meeting service.'),
-        403: (403, 'GRAPH_PERMISSION_ERROR', 'Microsoft denied access to this meeting. Ask support to check organizer access.'),
-        404: (404, 'GRAPH_MEETING_NOT_FOUND', 'Microsoft could not find the linked meeting for this organizer.'),
-        429: (429, 'GRAPH_THROTTLED', 'Microsoft temporarily limited meeting requests. Wait before checking again.'),
-    }.get(upstream, (502, 'GRAPH_FETCH_FAILED', 'Microsoft could not resolve the linked meeting. Retry the session check.'))
-    if isinstance(cause, TimeoutError) or isinstance(getattr(cause, 'reason', None), TimeoutError):
-        status, code, detail = 504, 'GRAPH_TIMEOUT', 'Microsoft did not respond in time. Retry the session check.'
-    payload = {'code': code, 'detail': detail, 'stage': 'meeting-target'}
-    if isinstance(upstream, int):
-        payload['graphStatus'] = upstream
-    headers = getattr(cause, 'headers', None) or {}
-    try:
-        payload['request_id'] = str(UUID(str(headers.get('request-id', ''))))
-    except (ValueError, TypeError, AttributeError):
-        pass
-    retry = str(headers.get('Retry-After', ''))
-    if upstream == 429 and retry.isascii() and retry.isdigit() and len(retry) <= 8:
-        payload['retryAfterSeconds'] = int(retry)
-        payload['detail'] = f'Microsoft temporarily limited meeting requests. Wait {int(retry)} seconds before checking again.'
-    return None, payload, status
-
-
-def _transcript_collection(path):
-    """Complete imported transcript metadata before any content is downloaded.
-
-    Bound work and follow only the same Graph collection. Native/generic callers
-    retain their existing fetch policy. An unfinished list is a failed resource,
-    never evidence that the first page is a complete transcript.
-    """
-    from coach_api.views import get_graph_settings, microsoft_graph_request
-
-    root = get_graph_settings()['base_url'].rstrip('/')
-    collection = urlsplit(f'{root}/{path.lstrip("/")}')
-    seen, rows = set(), {}
-    for _ in range(5):
-        if path in seen:
-            raise RuntimeError('Teams transcript pagination repeated a page.')
-        seen.add(path)
-        page = microsoft_graph_request('GET', path)
-        if not isinstance(page, dict) or not isinstance(page.get('value'), list):
-            raise RuntimeError('Teams transcript metadata was incomplete.')
-        for row in page['value']:
-            if not isinstance(row, dict) or not isinstance(row.get('id'), str) or not row['id'].strip():
-                raise RuntimeError('Teams transcript metadata was incomplete.')
-            if row['id'] in rows and rows[row['id']] != row:
-                raise RuntimeError('Teams transcript metadata changed between pages.')
-            rows[row['id']] = row
-            if len(rows) > 100:
-                raise RuntimeError('Teams transcript metadata exceeded the session check limit.')
-        next_link = page.get('@odata.nextLink')
-        if not next_link:
-            return {'value': list(rows.values())}
-        if not isinstance(next_link, str):
-            raise RuntimeError('Teams transcript continuation was invalid.')
-        try:
-            next_page = urlsplit(next_link)
-        except ValueError:
-            raise RuntimeError('Teams transcript continuation was invalid.') from None
-        if (next_page.scheme, next_page.netloc, next_page.path) != (collection.scheme, collection.netloc, collection.path) or next_page.fragment:
-            raise RuntimeError('Teams transcript continuation did not match this meeting.')
-        # The shared transport prefixes base_url. Retain the opaque query exactly.
-        path = next_link[len(root) + 1:]
-    raise RuntimeError('Teams transcript metadata exceeded the session check page limit.')
-
-
-def _has_ended_session(record, snapshot, now, *, session=None, meeting_scoped=False):
-    """An ended report proves meeting-level completion, without mapping a media call."""
-    reports = meeting_reports(snapshot)[0] if meeting_scoped else current_reports(record, snapshot, session=session)
-    return any(report_window(report)[1] <= now for report in reports)
-
 
 def _summary(state):
     if not isinstance(state.get("summary"), dict):
@@ -155,7 +84,8 @@ def _summary(state):
 def _response(overlay, record, snapshot=None, *, errors=None, status=200):
     from coach_api.recording_archive import archived_recording_url
     from coach_api.imported_recording_playback import graph_playback_candidate
-    from coach_api.views import public_coach_meeting_artifact, stored_coach_meeting_snapshot, stored_coach_meeting_transcript_for_summary
+    from coach_api.meetings.domain.artifacts import public_coach_meeting_artifact
+    from coach_api.meetings.infrastructure.stored_snapshots import stored_coach_meeting_snapshot, stored_coach_meeting_transcript_for_summary
 
     saved = snapshot if snapshot is not None else stored_coach_meeting_snapshot(record)
     meeting_scoped = has_verified_meeting_evidence(saved)
@@ -287,58 +217,6 @@ def _check_writable(overlay, record, definition, *, allow_submitted_evidence=Fal
     return None
 
 
-def _snapshot_for_booking(record, snapshot):
-    """Keep only evidence stamped for this exact local booking revision."""
-    from coach_api.migrated_session_scope import booking_fingerprint
-
-    fingerprint = booking_fingerprint(record)
-    artifacts = [row for row in snapshot.get('artifacts', [])
-                 if isinstance(row, dict)
-                 and isinstance(row.get('metadata'), dict)
-                 and (row.get('metadata') or {}).get('_lms_graph_event_id') == record.graph_event_id
-                 and (row.get('metadata') or {}).get('_lms_booking_fingerprint') == fingerprint]
-    reports = [row for row in snapshot.get('attendanceReports', [])
-               if isinstance(row, dict)
-               and row.get('_lms_graph_event_id') == record.graph_event_id
-               and row.get('_lms_booking_fingerprint') == fingerprint]
-    return {**snapshot, 'artifacts': artifacts, 'attendanceReports': reports}
-
-
-def _saved_generation_context(record, snapshot, transcript_reader):
-    """Resolve saved text only when its trusted markers match this booking."""
-    from coach_api.migrated_session_scope import scope_snapshot
-
-    if not (snapshot.get('storage') or {}).get('stored'):
-        return None
-    bound = _snapshot_for_booking(record, snapshot)
-    meeting_ids = {
-        (row.get('metadata') or {}).get('_lms_verified_online_meeting_id')
-        for row in bound['artifacts']
-        if (row.get('metadata') or {}).get('_lms_verified_online_meeting_id')
-    }
-    meeting_ids.update(row.get('_lms_verified_online_meeting_id')
-                       for row in bound['attendanceReports']
-                       if row.get('_lms_verified_online_meeting_id'))
-    if len(meeting_ids) != 1:
-        return None
-    meeting_id = next(iter(meeting_ids))
-    selected = scope_snapshot(record, bound, meeting_scoped=True, meeting_id=meeting_id)
-    if selected.get('selectionError'):
-        return None
-    transcript_ids = sorted({row.get('graph_artifact_id') for row in selected['artifacts']
-                             if row.get('artifact_type') == 'transcript'
-                             and row.get('graph_artifact_id')})
-    if not transcript_ids:
-        return None
-    transcript = transcript_reader(record, artifact_ids=transcript_ids)
-    returned_ids = transcript.get('artifactId') if isinstance(transcript, dict) else None
-    if (not transcript or not str(transcript.get('text') or '').strip()
-            or not isinstance(returned_ids, str) or not returned_ids
-            or not set(returned_ids.split(',')) <= set(transcript_ids)):
-        return None
-    return {'snapshot': bound, 'selected': selected, 'meeting_id': meeting_id,
-            'transcript_ids': transcript_ids, 'transcript': transcript}
-
 
 def _checked_lock(request, review_id, basis, *, allow_submitted_evidence=False):
     overlay, record, definition = _association(request, review_id, lock=True)
@@ -353,57 +231,6 @@ def _checked_lock(request, review_id, basis, *, allow_submitted_evidence=False):
             error = JsonResponse({'detail': 'Review ownership or meeting association changed during Check Session.', 'code': 'BOOKING_CONFLICT'}, status=409)
     return overlay, record, error
 
-
-def _outside_window_count(snapshot, selected):
-    """Only timed, excluded candidates; no provider identifiers/content in diagnostics.
-
-    Use the selector's result, including its report window and later same-call
-    segments. Undated/ambiguous evidence is not labelled a booking-time mismatch.
-    """
-    accepted = {(row.get('artifact_type'), row.get('graph_artifact_id')) for row in selected['artifacts']}
-    excluded = set()
-    for row in snapshot['artifacts']:
-        key = row.get('artifact_type'), row.get('graph_artifact_id')
-        metadata = row.get('metadata') or {}
-        first = instant(row.get('created_datetime') or metadata.get('createdDateTime'))
-        last = instant(row.get('end_datetime') or metadata.get('endDateTime'))
-        first, last = first or last, last or first
-        if key not in accepted and first and last >= first:
-            excluded.add(key)
-    return len(excluded)
-
-
-def _resource_state(record, snapshot, selected, reports, transcript, errors, incomplete, now, *, session=None,
-                    meeting_scoped=False):
-    failures = snapshot.get('resourceErrors') or {}
-    attendance_failed = any('attendance' in message.lower() for message in errors)
-    fetch_failed = any('transcript' in message.lower() for message in errors)
-    gone = not transcript and any(' 410 ' in f" {row.get('transcript_fetch_error', '')} " for row in selected['artifacts'])
-    ended = _has_ended_session(record, {'attendanceReports': reports}, now, session=session,
-                               meeting_scoped=meeting_scoped)
-    # A booked end is only a plan. It cannot establish that the selected call
-    # has ended, including when a Review reused its meeting on another day.
-    end_status = 'attendance-confirmed' if ended else 'pending'
-    outside = _outside_window_count(snapshot, selected)
-    codes = ['ATTENDANCE_NOT_AVAILABLE'] if attendance_failed else []
-    if incomplete:
-        codes.append('TRANSCRIPT_INCOMPLETE')
-    if not transcript:
-        codes.append('TRANSCRIPT_UNAVAILABLE' if gone else 'TRANSCRIPT_FETCH_FAILED' if fetch_failed else 'TRANSCRIPT_PENDING')
-    elif fetch_failed:
-        codes.append('TRANSCRIPT_FETCH_FAILED')
-    if failures.get('recordings'):
-        codes.append('RECORDING_INCOMPLETE' if failures['recordings'] == 'incomplete' else 'RECORDING_FETCH_FAILED')
-    if outside:
-        codes.append('EVIDENCE_OUTSIDE_BOOKED_WINDOW')
-    return dict(lastCheckedAt=now.isoformat(), meetingEndStatus=end_status,
-        meetingEndCode='MEETING_END_PENDING' if end_status == 'pending' else None,
-        evidenceOutsideBookedWindow=outside, resourceErrors=failures, errorCodes=codes,
-        attendanceStatus='available' if reports else 'fetch-failed' if attendance_failed else 'pending',
-        recordingStatus='available' if any(row.get('artifact_type') == 'recording' for row in selected['artifacts']) else
-            'incomplete' if failures.get('recordings') == 'incomplete' else 'fetch-failed' if failures.get('recordings') else 'pending',
-        transcriptStatus='unavailable' if gone and not transcript else 'incomplete' if incomplete else
-            'available' if transcript else 'fetch-failed' if fetch_failed else 'pending')
 
 
 def _transcript_basis(artifacts):
@@ -446,49 +273,13 @@ def _single_call_ended(transcripts, reports, now):
     return True
 
 
-def fetch_verified_review_resources(record, *, native=False):
-    """Read the same verified Teams resources for a coach check or a background job."""
-    from coach_api.actual_session_resolution import review_meeting_target
-    from coach_api.graph_read_budget import graph_read_budget
-    from coach_api.migrated_session_scope import meeting_artifacts, validate_attendance_response
-    from coach_api.views import fetch_coach_meeting_graph_snapshot
-
-    identity = {}
-
-    def resolve(current):
-        return review_meeting_target(current, identity_out=identity, **({'native': True} if native else {}))
-
-    def transcript_ids(current, _reports, metadata):
-        target = identity.get('target')
-        if target is None:
-            return []
-        rows, _ = meeting_artifacts(current, {'artifacts': metadata}, target.online_meeting_id, trusted_fetch=True)
-        return [row['graph_artifact_id'] for row in rows if row.get('artifact_type') == 'transcript']
-
-    with graph_read_budget(40):
-        snapshot, error, status = fetch_coach_meeting_graph_snapshot(
-            record, target_error_handler=_graph_target_failure, transcript_collection_fetcher=_transcript_collection,
-            attendance_response_validator=validate_attendance_response, independent_resources=True,
-            target_resolver=resolve, transcript_content_selector=transcript_ids)
-    return snapshot, error, status, identity.get('target')
-
-
-def stamp_review_resources(record, snapshot, meeting_id, artifacts, reports):
-    from coach_api.migrated_session_scope import booking_fingerprint
-
-    markers = {'_lms_graph_event_id': record.graph_event_id, '_lms_verified_online_meeting_id': meeting_id,
-               '_lms_booking_fingerprint': booking_fingerprint(record)}
-    snapshot['artifacts'] = [{**row, 'metadata': {**(row.get('metadata') or {}), **markers}} for row in artifacts]
-    snapshot['attendanceReports'] = [{**row, **markers} for row in reports]
-
 
 @coach_access_required
 @require_POST
 def migrated_review_check_session(request, review_id):
-    from coach_api.views import (
-        openai_meeting_summary, meeting_summary_transcript_excerpt,
-        persist_coach_meeting_snapshots, stored_coach_meeting_snapshot, stored_coach_meeting_transcript_for_summary,
-    )
+    from coach_api.meetings.application.summaries import openai_meeting_summary
+    from coach_api.meetings.application.summary_payload import meeting_summary_transcript_excerpt
+    from coach_api.meetings.infrastructure.stored_snapshots import persist_coach_meeting_snapshots, stored_coach_meeting_snapshot, stored_coach_meeting_transcript_for_summary
 
     overlay, record, definition = _association(request, review_id)
     if not overlay:
@@ -885,7 +676,7 @@ def migrated_review_check_session(request, review_id):
 def migrated_review_summary(request, review_id):
     if request.method != "PATCH":
         return JsonResponse({"detail": "Method not allowed."}, status=405)
-    from coach_api.views import normalize_meeting_summary_payload
+    from coach_api.meetings.application.summary_payload import normalize_meeting_summary_payload
 
     overlay, record, _definition = _association(request, review_id)
     if not overlay:

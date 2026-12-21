@@ -99,7 +99,7 @@ def module_targets(module_id, week_ids):
 
 def discover(values, targets):
     """Resolve one exact join URL and a complete, unique original recurrence."""
-    from coach_api.views import microsoft_graph_request as graph, get_graph_settings
+    from coach_api.shared.infrastructure.graph_client import microsoft_graph_request as graph, get_graph_settings
     from .teams_weekly_calendar import graph_event_utc
     from . import views as v
     link = values['link']

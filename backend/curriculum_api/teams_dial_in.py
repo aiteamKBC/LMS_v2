@@ -45,7 +45,7 @@ def read_teams_dial_in(organizer, meeting_id, join_url):
     RuntimeError when Graph refuses.
     """
     from . import views as v
-    from coach_api.views import microsoft_graph_request
+    from coach_api.shared.infrastructure.graph_client import microsoft_graph_request
 
     organizer, meeting_id, join_url = _clean(organizer), _clean(meeting_id), _clean(join_url)
     if not organizer or not join_url:
@@ -129,7 +129,7 @@ def teams_meeting_dial_in(request, live_session_id):
     routes, so this module imports nothing from ``login``.
     """
     from . import views as v
-    from coach_api.views import has_graph_credentials
+    from coach_api.shared.infrastructure.graph_client import has_graph_credentials
 
     rows = v.authoring_fetch_all(v.LIVE_SESSIONS_TABLE, 'id = %s', [live_session_id])
     if not rows:

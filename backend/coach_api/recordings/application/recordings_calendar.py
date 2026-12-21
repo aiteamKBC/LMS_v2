@@ -75,7 +75,7 @@ def load_coach_calendar(coach_email, start, end):
     owner = _email(coach_email)
     if not owner or '@' not in owner:
         raise ValueError('An authorised coach mailbox is required.')
-    from coach_api.views import get_graph_settings, microsoft_graph_request
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_request
     from curriculum_api.recording_identities import microsoft_user
     mailbox = microsoft_user(owner)
     deadline = monotonic() + 30

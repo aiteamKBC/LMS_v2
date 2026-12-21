@@ -69,14 +69,20 @@ class EndpointTests(unittest.TestCase):
         self.graph.microsoft_graph_token = lambda: 'synthetic-token'
         normalize = types.ModuleType('curriculum_api.teams_weekly_calendar')
         normalize.graph_event_utc = lambda item: item
-        views = types.ModuleType('curriculum_api.views')
-        views.teams_online_meeting_from_join_url = Mock(return_value={'id': 'MEETING'})
-        views.teams_online_meeting_owner_id = Mock(return_value='OWNER')
+        # resolve_recordings reads these two from their owner modules.
+        views = types.SimpleNamespace(teams_online_meeting_from_join_url=Mock(return_value={'id': 'MEETING'}),
+                                      teams_online_meeting_owner_id=Mock(return_value='OWNER'))
+        meeting_options = types.ModuleType('curriculum_api.meetings.api.meeting_option_composition')
+        meeting_options.teams_online_meeting_from_join_url = views.teams_online_meeting_from_join_url
+        calendar_runtime = types.ModuleType('curriculum_api.meetings.infrastructure.calendar_runtime')
+        calendar_runtime.teams_online_meeting_owner_id = views.teams_online_meeting_owner_id
         collection = types.ModuleType('curriculum_api.meetings.domain.session_graph')
         collection.collection = Mock(return_value=[recording()])
         self.collection, self.views = collection, views
-        self.modules = {'coach_api.views': self.graph, 'curriculum_api.teams_weekly_calendar': normalize,
-                        'curriculum_api.views': views, 'curriculum_api.meetings.domain.session_graph': collection}
+        self.modules = {'coach_api.views': self.graph, 'coach_api.shared.infrastructure.graph_client': self.graph, 'curriculum_api.teams_weekly_calendar': normalize,
+                        'curriculum_api.meetings.api.meeting_option_composition': meeting_options,
+                        'curriculum_api.meetings.infrastructure.calendar_runtime': calendar_runtime,
+                        'curriculum_api.meetings.domain.session_graph': collection}
 
     def request(self, role='staff', email='own@example.invalid', **params):
         return types.SimpleNamespace(GET={'reference': 'signed-reference', **params}, login_account=types.SimpleNamespace(role=role, email=email))

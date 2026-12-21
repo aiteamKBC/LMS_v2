@@ -24,7 +24,7 @@ from coach_api.shared.infrastructure.graph_client import microsoft_graph_request
 from coach_api.shared.infrastructure.log import logger
 from coach_api.timetable.domain.events import LEARNER_BOOKED_EVENT_TYPES
 from coach_api.timetable.domain.events import TIMETABLE_DEFAULT_DURATION_MINUTES
-from curriculum_api.views import apply_teams_meeting_options
+from curriculum_api.meetings.application.meeting_option_composition import apply_teams_meeting_options
 from datetime import datetime
 from datetime import timedelta
 from html import escape
@@ -337,7 +337,7 @@ def moved_outlook_event_id(record: CoachCalendarEvent, organizer_mailbox: str) -
 
 @performance_stage('graph_teams')
 def sync_calendar_event_to_graph(record: CoachCalendarEvent, base_event: dict) -> str:
-    from coach_api.outlook_review_links import ORGANIZER_NOTICE, guest_booking
+    from coach_api.reviews.domain.outlook_occurrence import ORGANIZER_NOTICE, guest_booking
     if guest_booking(record):
         return ORGANIZER_NOTICE
     if not has_graph_credentials():
@@ -494,7 +494,7 @@ def delete_calendar_event_from_graph_detailed(record: CoachCalendarEvent) -> tup
     """
     if not clean_text(record.graph_event_id):
         return GRAPH_DELETE_NOT_REQUIRED, ""
-    from coach_api.outlook_review_links import ORGANIZER_NOTICE, guest_booking
+    from coach_api.reviews.domain.outlook_occurrence import ORGANIZER_NOTICE, guest_booking
     if guest_booking(record):
         return GRAPH_DELETE_FAILED, ORGANIZER_NOTICE
     if not has_graph_credentials():

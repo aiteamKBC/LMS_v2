@@ -73,7 +73,7 @@ def rewrite_media_url(profile_id, component_id, stored_url):
 def _dispatch(request, source):
     kind, identity = source
     if kind == "upload":
-        from curriculum_api.views import curriculum_uploaded_file
+        from curriculum_api.catalogue.api.adapters import curriculum_uploaded_file
         return curriculum_uploaded_file(request, path=identity)
     from . import media_proxy
     if kind == "drive":

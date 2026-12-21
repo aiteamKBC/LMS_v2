@@ -9,6 +9,7 @@ from django.db import connections, transaction
 from django.test import RequestFactory
 
 from curriculum_api.session_archive import archive_series, provision_container
+from curriculum_api.catalogue.api.cache_lifecycle import invalidate_curriculum_cache
 from curriculum_api.meetings.infrastructure.session_component_identity import reconcile_component_links
 from curriculum_api.meetings.infrastructure.session_worker_preflight import archive_runtime_preflight
 
@@ -85,7 +86,7 @@ class Command(BaseCommand):
         scope_params = [requested_ids] if requested_ids else []
         event_mode = False
         if options['scheduled']:
-            from curriculum_api import lecture_events
+            from curriculum_api.meetings.infrastructure import lecture_events
             if not requested_ids:
                 try:
                     event_mode = lecture_events.service()
@@ -222,7 +223,7 @@ class Command(BaseCommand):
                 pending_recordings = len(getattr(archive, 'pending_recordings', ()))
                 try:
                     phase = 'component_links'
-                    reconcile_component_links(series_id)
+                    reconcile_component_links(series_id, invalidate_curriculum_cache=invalidate_curriculum_cache)
                 except Exception as link_failure:
                     logging.getLogger(__name__).warning('Session component link repair failed: %s', type(link_failure).__name__)
                     errors.append('Curriculum recording link repair failed.')

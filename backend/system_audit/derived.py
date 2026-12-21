@@ -477,8 +477,8 @@ class _Resolved:
 
     def _key_default(self, registered):
         if self.source.entity == 'programme':
-            from curriculum_api import views as curriculum_views
-            return (curriculum_views.programme_config_key_column(),)
+            from curriculum_api.catalogue.infrastructure import row_queries
+            return (row_queries.programme_config_key_column(),)
         return registered['key']
 
     def col(self, name):
@@ -725,9 +725,9 @@ def read(*, since, workspace='', entity='', action='', search='', actor='', limi
 
     union, params = build_union(resolved, since)
     where, filter_params = outer_filters(action, search, actor)
-    from curriculum_api import views as curriculum_views
+    from curriculum_api.catalogue.infrastructure import database_reads
 
-    grouped = curriculum_views.fetch_all(
+    grouped = database_reads.fetch_all(
         f'select action, entity, count(*) as total from ({union}) e{where} group by action, entity',
         params + filter_params,
     )
@@ -741,12 +741,12 @@ def read(*, since, workspace='', entity='', action='', search='', actor='', limi
     pages = max(1, -(-total // limit))
     page = min(max(1, page), pages)
     offset = (page - 1) * limit
-    rows = curriculum_views.fetch_all(
+    rows = database_reads.fetch_all(
         f'select * from ({union}) e{where} '
         f'order by at desc, entity, origin, entity_id, action limit {int(limit)} offset {int(offset)}',
         params + filter_params,
     )
-    actors = curriculum_views.fetch_all(
+    actors = database_reads.fetch_all(
         f'select lower(actor) as email, max(actor) as name, count(*) as changes from ({union}) e '
         "where actor like '%%@%%' group by lower(actor) order by count(*) desc limit 100",
         params,
@@ -792,7 +792,7 @@ def read_hybrid(*, since, revision_table, revision_where, revision_params, revis
     Ordering is ``at`` newest first, revisions before recovered events at the
     same instant, then fixed keys -- so a page never reshuffles between reads.
     """
-    from curriculum_api import views as curriculum_views
+    from curriculum_api.catalogue.infrastructure import database_reads
 
     resolved, unreadable = resolve(workspace, entity) if recover else ([], [])
     boundaries = revision_boundaries({item.source.entity for item in resolved}) if resolved else {}
@@ -818,7 +818,7 @@ def read_hybrid(*, since, revision_table, revision_where, revision_params, revis
         params += recovered_all_params
     combined = ' union all '.join(parts)
 
-    grouped = curriculum_views.fetch_all(
+    grouped = database_reads.fetch_all(
         f'select provenance, action, entity, count(*) as total from ({combined}) e '
         'group by provenance, action, entity',
         params,
@@ -850,7 +850,7 @@ def read_hybrid(*, since, revision_table, revision_where, revision_params, revis
         page_params += recovered_all_params
     paged = ' union all '.join(halves)
     full = ', '.join(f'r.{quote_ident(column)} as {quote_ident("rev_" + column)}' for column in revision_columns)
-    rows = curriculum_views.fetch_all(
+    rows = database_reads.fetch_all(
         f'select p.*, {full} from ('
         f'select * from ({paged}) e order by {order} limit {int(limit)} offset {int(offset)}'
         f') p left join {revision_table} r on p.provenance = {_literal(PROVENANCE_REVISION)} '
@@ -861,7 +861,7 @@ def read_hybrid(*, since, revision_table, revision_where, revision_params, revis
     # Only the tables that record a person at all can add one to the list.
     named = [item for item in resolved if item.names_a_person]
     actor_union, actor_params = build_union(named, since, boundaries) if named else ('', [])
-    actors = curriculum_views.fetch_all(
+    actors = database_reads.fetch_all(
         f'select lower(actor) as email, max(actor) as name, count(*) as changes from ({actor_union}) e '
         "where actor like '%%@%%' group by lower(actor) order by count(*) desc limit 100",
         actor_params,

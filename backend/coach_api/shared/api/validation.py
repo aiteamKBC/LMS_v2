@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time
 
 from django.http import JsonResponse
 
+from coach_api.shared.domain.month_validation import ValidationError, validate_month
 
-class ValidationError(ValueError):
-    def __init__(self, fields: dict[str, list[str]]):
-        super().__init__("Coach request validation failed")
-        self.fields = fields
+__all__ = [
+    "ValidationError",
+    "validate_month",
+    "validation_error_response",
+    "parse_json_object",
+    "ObjectValidator",
+]
 
 
 def validation_error_response(error: ValidationError) -> JsonResponse:
@@ -153,17 +157,3 @@ class ObjectValidator:
     def check(self):
         if self.fields:
             raise ValidationError(self.fields)
-
-
-def validate_month(value: str | None) -> tuple[date, date, str, str]:
-    if not value or not isinstance(value, str):
-        raise ValidationError({"month": ["Month is required in YYYY-MM format."]})
-    if not re.fullmatch(r"\d{4}-\d{2}", value):
-        raise ValidationError({"month": ["Must be a valid month in YYYY-MM format."]})
-    try:
-        start = datetime.strptime(value, "%Y-%m").date().replace(day=1)
-    except ValueError as exc:
-        raise ValidationError({"month": ["Must be a valid month in YYYY-MM format."]}) from exc
-    next_month = date(start.year + (1 if start.month == 12 else 0), 1 if start.month == 12 else start.month + 1, 1)
-    end = next_month - timedelta(days=1)
-    return start, end, start.strftime("%B %Y"), start.strftime("%Y-%m")

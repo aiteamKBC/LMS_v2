@@ -61,7 +61,10 @@ from datetime import datetime, timedelta, timezone
 import requests
 from django.db import connection, connections, transaction
 
-from ... import views
+from curriculum_api.catalogue.domain import values as catalogue_values
+from curriculum_api.catalogue.infrastructure import database_reads
+from curriculum_api import calendar_holidays
+from curriculum_api.catalogue.domain import hierarchy_dates
 
 logger = logging.getLogger(__name__)
 
@@ -129,15 +132,15 @@ def read_feed(url=BANK_HOLIDAYS_URL, timeout=FEED_TIMEOUT_SECONDS):
 
     incoming = {}
     for event in events:
-        holiday_date = views.format_date(event.get('date'))
-        title = views.clean_str(event.get('title'))
+        holiday_date = catalogue_values.format_date(event.get('date'))
+        title = catalogue_values.clean_str(event.get('title'))
         if not holiday_date or not title:
             continue
         incoming[holiday_date] = {
             'id': f'{DIVISION}:{holiday_date}',
             'title': title,
             'date': holiday_date,
-            'notes': views.clean_str(event.get('notes')),
+            'notes': catalogue_values.clean_str(event.get('notes')),
             'bunting': bool(event.get('bunting')),
         }
 
@@ -151,13 +154,13 @@ def read_feed(url=BANK_HOLIDAYS_URL, timeout=FEED_TIMEOUT_SECONDS):
 
 def stored_holidays():
     """What the mirror currently holds, keyed by date like the feed."""
-    if views.calendar_holidays.in_use():
-        return views.calendar_holidays.stored_official()
-    rows = views.fetch_all(
-        f'select * from {views.table_name(HOLIDAYS_TABLE)} where division = %s',
+    if calendar_holidays.in_use():
+        return calendar_holidays.stored_official()
+    rows = database_reads.fetch_all(
+        f'select * from {database_reads.table_name(HOLIDAYS_TABLE)} where division = %s',
         [DIVISION],
     )
-    return {views.format_date(row.get('holiday_date')): row for row in rows}
+    return {catalogue_values.format_date(row.get('holiday_date')): row for row in rows}
 
 
 # ---------------------------------------------------------------------------
@@ -178,8 +181,8 @@ def plan_changes(incoming, stored):
             added.append(item)
             continue
         was = {
-            'title': views.clean_str(row.get('title')),
-            'notes': views.clean_str(row.get('notes')),
+            'title': catalogue_values.clean_str(row.get('title')),
+            'notes': catalogue_values.clean_str(row.get('notes')),
             'bunting': bool(row.get('bunting')),
         }
         if (was['title'], was['notes'], was['bunting']) != (item['title'], item['notes'], item['bunting']):
@@ -196,10 +199,10 @@ def plan_changes(incoming, stored):
         if not holiday_date or holiday_date in incoming:
             continue
         item = {
-            'id': views.clean_str(row.get('id')),
-            'title': views.clean_str(row.get('title')),
+            'id': catalogue_values.clean_str(row.get('id')),
+            'title': catalogue_values.clean_str(row.get('title')),
             'date': holiday_date,
-            'notes': views.clean_str(row.get('notes')),
+            'notes': catalogue_values.clean_str(row.get('notes')),
             'bunting': bool(row.get('bunting')),
         }
         (aged_out if holiday_date < feed_start else withdrawn).append(item)
@@ -252,12 +255,12 @@ def apply_changes(incoming, added, changed, removed, now=None):
     key. Leaving the old one behind would close a delivery day twice over.
     """
     now = now or datetime.utcnow()
-    if views.calendar_holidays.in_use():
+    if calendar_holidays.in_use():
         # The current curriculum database: the mirror is calendar_holidays'
         # england_official rows (see calendar_holidays.apply_official).
-        views.calendar_holidays.apply_official(incoming, added, changed, removed, DIVISION, now=now)
+        calendar_holidays.apply_official(incoming, added, changed, removed, DIVISION, now=now)
         return
-    table = views.table_name(HOLIDAYS_TABLE)
+    table = database_reads.table_name(HOLIDAYS_TABLE)
     with transaction.atomic():
         with connection.cursor() as cursor:
             for item in added:
@@ -306,7 +309,7 @@ def apply_changes(incoming, added, changed, removed, now=None):
 # The sync itself
 # ---------------------------------------------------------------------------
 
-def run_sync(source='auto', apply=True, url=BANK_HOLIDAYS_URL):
+def run_sync(source='auto', apply=True, url=BANK_HOLIDAYS_URL, *, invalidate_curriculum_cache):
     """Check GOV.UK, optionally write what moved, and record the check.
 
     Returns the summary the API and the command both report from. It never
@@ -317,7 +320,7 @@ def run_sync(source='auto', apply=True, url=BANK_HOLIDAYS_URL):
     checked_at = datetime.utcnow()
     summary = {
         'status': 'ok',
-        'source': views.clean_str(source) or 'auto',
+        'source': catalogue_values.clean_str(source) or 'auto',
         'checkedAt': checked_at.isoformat(),
         'applied': False,
         'feedCount': 0,
@@ -330,7 +333,7 @@ def run_sync(source='auto', apply=True, url=BANK_HOLIDAYS_URL):
         'message': '',
     }
 
-    if not views.table_exists(HOLIDAYS_TABLE) and not views.calendar_holidays.in_use():
+    if not database_reads.table_exists(HOLIDAYS_TABLE) and not calendar_holidays.in_use():
         summary['status'] = 'error'
         summary['message'] = (
             f'The {HOLIDAYS_TABLE} table does not exist. Apply '
@@ -388,7 +391,7 @@ def run_sync(source='auto', apply=True, url=BANK_HOLIDAYS_URL):
         # These are the dates every cohort and module schedule is built from, and
         # the curriculum payload holding them is cached. Without this a feed that
         # moved a holiday does not reach a single screen until the TTL expires.
-        views.invalidate_curriculum_cache()
+        invalidate_curriculum_cache()
 
     record_sync(summary)
     return summary
@@ -410,7 +413,7 @@ def record_sync(summary):
     sql/2026-09-14_curriculum_england_holiday_syncs.sql. An environment that has
     not applied it yet still syncs -- it just cannot yet say what changed.
     """
-    if not views.table_exists(SYNCS_TABLE):
+    if not database_reads.table_exists(SYNCS_TABLE):
         return False
     changes = {
         'added': summary.get('added') or [],
@@ -422,7 +425,7 @@ def record_sync(summary):
     try:
         with connection.cursor() as cursor:
             cursor.execute(
-                f'''insert into {views.table_name(SYNCS_TABLE)}
+                f'''insert into {database_reads.table_name(SYNCS_TABLE)}
                         (id, checked_at, source, status, feed_count,
                          added_count, changed_count, added, changed, message)
                     values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)''',
@@ -444,7 +447,7 @@ def record_sync(summary):
                         'withdrawn': changes['withdrawn'],
                         'agedOut': changes['agedOut'],
                     }),
-                    views.clean_str(summary.get('message')),
+                    catalogue_values.clean_str(summary.get('message')),
                 ],
             )
         return True
@@ -455,32 +458,32 @@ def record_sync(summary):
 
 def serialize_sync_row(row):
     """One recorded check, in the shape the England Holidays page reads."""
-    detail = views.parse_json_value(row.get('changed'), {}) or {}
+    detail = catalogue_values.parse_json_value(row.get('changed'), {}) or {}
     if isinstance(detail, list):
         # Rows written before the detail column carried the four buckets.
         detail = {'changed': detail}
     return {
-        'id': views.clean_str(row.get('id')),
-        'checkedAt': views.format_created_at(row.get('checked_at')),
-        'source': views.clean_str(row.get('source')),
-        'status': views.clean_str(row.get('status')) or 'ok',
-        'feedCount': views.parse_int(row.get('feed_count')),
-        'added': views.parse_json_value(row.get('added'), []) or [],
+        'id': catalogue_values.clean_str(row.get('id')),
+        'checkedAt': hierarchy_dates.format_created_at(row.get('checked_at')),
+        'source': catalogue_values.clean_str(row.get('source')),
+        'status': catalogue_values.clean_str(row.get('status')) or 'ok',
+        'feedCount': catalogue_values.parse_int(row.get('feed_count')),
+        'added': catalogue_values.parse_json_value(row.get('added'), []) or [],
         'changed': detail.get('changed') or [],
         'moved': detail.get('moved') or [],
         'withdrawn': detail.get('withdrawn') or [],
         'agedOut': detail.get('agedOut') or [],
-        'message': views.clean_str(row.get('message')),
+        'message': catalogue_values.clean_str(row.get('message')),
     }
 
 
 def recent_syncs(limit=20):
     """The most recent checks, newest first."""
-    if not views.table_exists(SYNCS_TABLE):
+    if not database_reads.table_exists(SYNCS_TABLE):
         return []
     try:
-        rows = views.fetch_all(
-            f'''select * from {views.table_name(SYNCS_TABLE)}
+        rows = database_reads.fetch_all(
+            f'''select * from {database_reads.table_name(SYNCS_TABLE)}
                  order by checked_at desc
                  limit %s''',
             [max(1, int(limit))],
@@ -498,32 +501,32 @@ def last_successful_check():
     environment that has the mirror but not the ledger yet -- or one seeded
     straight from the SQL file -- is not treated as never checked.
     """
-    if views.table_exists(SYNCS_TABLE):
-        rows = views.fetch_all(
+    if database_reads.table_exists(SYNCS_TABLE):
+        rows = database_reads.fetch_all(
             f'''select max(checked_at) as checked_at
-                  from {views.table_name(SYNCS_TABLE)}
+                  from {database_reads.table_name(SYNCS_TABLE)}
                  where status = %s''',
             ['ok'],
         )
         stamp = as_datetime(rows[0].get('checked_at') if rows else None)
         if stamp:
             return stamp
-    if views.calendar_holidays.in_use():
-        return as_datetime(views.calendar_holidays.last_fetched())
-    if not views.table_exists(HOLIDAYS_TABLE):
+    if calendar_holidays.in_use():
+        return as_datetime(calendar_holidays.last_fetched())
+    if not database_reads.table_exists(HOLIDAYS_TABLE):
         return None
-    rows = views.fetch_all(
-        f'select max(fetched_at) as fetched_at from {views.table_name(HOLIDAYS_TABLE)}'
+    rows = database_reads.fetch_all(
+        f'select max(fetched_at) as fetched_at from {database_reads.table_name(HOLIDAYS_TABLE)}'
     )
     return as_datetime(rows[0].get('fetched_at') if rows else None)
 
 
 def last_check():
     """When GOV.UK was last *attempted*, successfully or not."""
-    if not views.table_exists(SYNCS_TABLE):
+    if not database_reads.table_exists(SYNCS_TABLE):
         return last_successful_check()
-    rows = views.fetch_all(
-        f'select max(checked_at) as checked_at from {views.table_name(SYNCS_TABLE)}'
+    rows = database_reads.fetch_all(
+        f'select max(checked_at) as checked_at from {database_reads.table_name(SYNCS_TABLE)}'
     )
     return as_datetime(rows[0].get('checked_at') if rows else None) or last_successful_check()
 
@@ -542,7 +545,7 @@ def as_datetime(value):
         # UTC, not the server's local zone (tz=None): the interval arithmetic
         # compares this with datetime.utcnow().
         return value.astimezone(timezone.utc).replace(tzinfo=None)
-    text = views.clean_str(value).replace('Z', '').replace('T', ' ')
+    text = catalogue_values.clean_str(value).replace('Z', '').replace('T', ' ')
     for pattern in ('%Y-%m-%d %H:%M:%S.%f', '%Y-%m-%d %H:%M:%S', '%Y-%m-%d'):
         try:
             return datetime.strptime(text[:26], pattern)
@@ -570,7 +573,7 @@ def sync_status():
     }
 
 
-def auto_sync_if_due():
+def auto_sync_if_due(*, invalidate_curriculum_cache):
     """Run the check on a background thread if one is due. Never blocks a read.
 
     Called from the holiday read paths, which is what makes the mirror keep
@@ -613,15 +616,18 @@ def auto_sync_if_due():
             return False
         _AUTO_SYNC_RUNNING = True
 
-    thread = threading.Thread(target=_auto_sync_worker, name='england-holiday-sync', daemon=True)
+    thread = threading.Thread(
+        target=_auto_sync_worker, kwargs={'invalidate_curriculum_cache': invalidate_curriculum_cache},
+        name='england-holiday-sync', daemon=True,
+    )
     thread.start()
     return True
 
 
-def _auto_sync_worker():
+def _auto_sync_worker(*, invalidate_curriculum_cache):
     global _AUTO_SYNC_RUNNING, _AUTO_SYNC_NEXT_PROBE
     try:
-        summary = run_sync(source='auto')
+        summary = run_sync(source='auto', invalidate_curriculum_cache=invalidate_curriculum_cache)
         if summary.get('status') == 'ok':
             logger.info(
                 'Bank holidays checked against GOV.UK: %s added, %s changed, %s moved, %s withdrawn.',
@@ -667,9 +673,9 @@ def provision_sync_table():
     """
     with connection.cursor() as cursor:
         if connection.vendor == 'postgresql':
-            cursor.execute(f'create schema if not exists {views.quote_ident(views.CURRICULUM_SCHEMA)}')
+            cursor.execute(f'create schema if not exists {database_reads.quote_ident(database_reads.CURRICULUM_SCHEMA)}')
         cursor.execute(f'''
-            create table if not exists {views.table_name(SYNCS_TABLE)} (
+            create table if not exists {database_reads.table_name(SYNCS_TABLE)} (
                 id varchar(64) primary key,
                 checked_at timestamp not null default current_timestamp,
                 source varchar(32) not null default 'auto',

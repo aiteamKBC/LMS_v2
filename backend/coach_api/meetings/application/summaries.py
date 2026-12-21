@@ -31,7 +31,7 @@ def openai_meeting_summary(
     record: CoachCalendarEvent | MeetingSummaryContext, transcript_text: str,
     *, review_context: dict | None = None,
 ) -> tuple[dict, str]:
-    from coach_api.meeting_summary_context import context_for_calendar_record
+    from coach_api.meetings.application.meeting_summary_context import context_for_calendar_record
 
     if not clean_text(transcript_text):
         raise ValueError('A transcript is required to generate a Meeting Summary.')
@@ -190,7 +190,7 @@ def ensure_coach_meeting_summary(
     retry_failed: bool = False,
     review_context: dict | None = None,
 ) -> dict | None:
-    from coach_api.meeting_summary_context import context_fingerprint
+    from coach_api.meetings.application.meeting_summary_context import context_fingerprint
     if clean_text(record.event_type).lower() not in COACH_MEETING_SUMMARY_TYPES:
         return None
     database = router.db_for_write(CoachCalendarEvent) or "default"

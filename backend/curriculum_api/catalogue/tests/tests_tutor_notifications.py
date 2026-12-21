@@ -15,6 +15,7 @@ from unittest.mock import patch
 from django.db import connection, connections, IntegrityError, transaction
 from django.test import TestCase, RequestFactory
 from curriculum_api import views
+from curriculum_api.catalogue.tests.parity.composition_test_support import composition_fixture
 from curriculum_api.catalogue.api import tutor_notifications
 
 
@@ -40,9 +41,9 @@ class TutorAssignmentNotificationTests(TestCase):
                 raise RuntimeError('Use scripts/test_tutor_notifications_postgres.py; synthetic fixture database required.')
         self.patches = ExitStack()
         self.addCleanup(self.patches.close)
-        self.patches.enter_context(patch.object(views, 'safe_authoring_module_rows',
+        self.patches.enter_context(composition_fixture(views, 'safe_authoring_module_rows',
             side_effect=lambda: views.fetch_all('SELECT * FROM curriculum.modules')))
-        self.patches.enter_context(patch.object(views, 'authoring_fetch_all',
+        self.patches.enter_context(composition_fixture(views, 'authoring_fetch_all',
             side_effect=lambda table: views.fetch_all(f'SELECT * FROM {views.table_name(table)}')))
         # No independent staff directory may be consulted for notifications.
         self.patches.enter_context(patch.object(views, 'get_staff_profile_rows',
@@ -173,7 +174,7 @@ class TutorAssignmentNotificationTests(TestCase):
         plan = {'candidates':['PROG-1'],'childIds':{'moduleIds':['MOD-ALPHA']}}
         # Only the retained notification/module relationship is in this fixture.
         # Exercise the real orchestration and FK, not unrelated content cleanup.
-        with patch.object(views,'table_exists',side_effect=lambda table: table in {'modules','tutor_module_notifications'}), \
+        with composition_fixture(views,'table_exists',side_effect=lambda table: table in {'modules','tutor_module_notifications'}), \
                 patch.object(views,'delete_rows',side_effect=delete), \
                 patch.object(views,'refuse_if_programme_owns_content'), \
                 patch.object(views,'unhook_programme_reusables'), \

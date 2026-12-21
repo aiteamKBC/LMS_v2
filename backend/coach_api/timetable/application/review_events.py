@@ -25,7 +25,7 @@ from coach_api.shared.infrastructure.log import logger
 from coach_api.timetable.application.events import build_generated_calendar_event
 from coach_api.timetable.application.events import generated_event_priority
 from coach_api.timetable.application.events import learner_employer_attendee
-from curriculum_api.views import parse_int
+from curriculum_api.catalogue.domain.values import parse_int
 from datetime import date
 from datetime import datetime
 from django.db import DatabaseError

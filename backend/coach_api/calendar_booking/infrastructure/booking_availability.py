@@ -8,6 +8,7 @@ from django.db import connections
 from django.db.models import Q
 
 from coach_api.models import CoachCalendarEvent
+from coach_api.calendar_booking.infrastructure import curriculum_calendar
 from coach_api.calendar_booking.domain.booking_reservations import OCCUPANCY_FIELDS, coach_calendar_record_occupies_slot, occupied_calendar_slots
 
 BUSY_MESSAGE = "The coach is busy at that time. Please choose another time."
@@ -35,7 +36,7 @@ def lock_coach_calendar(owner_email):
 
 
 def ensure_coach_calendar_available(owner_email, day, start, duration, *, exclude_record_id=None):
-    from coach_api.views import LearnerCalendarConflict
+    from coach_api.calendar_booking.application.reservations import LearnerCalendarConflict
     begin = datetime.combine(day, start)
     end = begin + timedelta(minutes=duration)
     records = CoachCalendarEvent.objects.filter(
@@ -64,7 +65,7 @@ def ensure_coach_review_slot_available(owner_email, day, start, duration, *, rec
     This runs before reservation transactions. The reservation lock and overlap
     check still run inside the transaction to close the local concurrency race.
     """
-    from coach_api.views import LearnerCalendarConflict
+    from coach_api.calendar_booking.application.reservations import LearnerCalendarConflict
     from learner_api.coach_availability import free_slots, uk_offset_minutes
 
     event_key = (getattr(record, "event_key", "") or "").strip()
@@ -91,14 +92,14 @@ def ensure_coach_review_slot_available(owner_email, day, start, duration, *, rec
 
 def ensure_coach_support_slot_available(owner_email, day, start, duration, *, record=None):
     """Verify Support hours and report the specific reason a slot is refused."""
-    from coach_api.views import LearnerCalendarConflict, england_non_delivery_reason
+    from coach_api.calendar_booking.application.reservations import LearnerCalendarConflict
     from learner_api.coach_availability import AvailabilityUnavailable, coach_session_slot_is_free
 
     if start.minute % 15 or start.second or start.microsecond:
         raise LearnerCalendarConflict("Choose a Support start time on a 15-minute interval, such as 09:00 or 09:15 UK time.")
     if datetime.combine(day, start, ZoneInfo("Europe/London")) <= datetime.now(ZoneInfo("Europe/London")):
         raise LearnerCalendarConflict("Choose a future time for this Support session.")
-    non_delivery_reason = england_non_delivery_reason(day)
+    non_delivery_reason = curriculum_calendar.england_non_delivery_reason(day)
     if non_delivery_reason:
         raise LearnerCalendarConflict(non_delivery_reason)
 
@@ -140,7 +141,8 @@ def coach_outlook_busy_intervals(owner_email, day, start, duration, *, record=No
     a free/busy grid cannot distinguish this appointment from another meeting.
     No Graph writes occur here. Unknown availability fails closed.
     """
-    from coach_api.views import LearnerCalendarConflict, microsoft_graph_request, get_graph_settings
+    from coach_api.calendar_booking.application.reservations import LearnerCalendarConflict
+    from coach_api.shared.infrastructure.graph_client import microsoft_graph_request, get_graph_settings
     owner = owner_email.strip().casefold()
     begin = datetime.combine(day, start, ZoneInfo("Europe/London")).astimezone(timezone.utc)
     end = begin + timedelta(minutes=duration)
@@ -189,7 +191,7 @@ def coach_outlook_busy_intervals(owner_email, day, start, duration, *, record=No
 
 
 def ensure_coach_outlook_available(owner_email, day, start, duration, *, record=None, immutable_event_id=None):
-    from coach_api.views import LearnerCalendarConflict
+    from coach_api.calendar_booking.application.reservations import LearnerCalendarConflict
     begin = datetime.combine(day, start, ZoneInfo("Europe/London")).astimezone(timezone.utc)
     end = begin + timedelta(minutes=duration)
     options = {"immutable_event_id": immutable_event_id} if immutable_event_id else {}

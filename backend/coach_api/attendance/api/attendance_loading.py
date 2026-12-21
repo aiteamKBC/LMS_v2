@@ -4,7 +4,8 @@ import logging
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 
-from coach_api.shared.api.auth import coach_access_required
+from coach_api.shared.api.auth import authenticated_coach_email, coach_access_required
+from coach_api.attendance.infrastructure import curriculum_groups
 from coach_api.attendance.infrastructure.bulk_register import selected_rows, group_contracts
 from coach_api.attendance.infrastructure.attendance_timing import AttendanceTiming
 from coach_api.attendance.infrastructure.attendance_group import compact_recent
@@ -28,10 +29,10 @@ def coach_attendance_context(request):
 
 
 def attendance_placements(owner):
-    from coach_api.views import (fetch_attendance_caseload_rows, fetch_source_schedule_rows, resolve_caseload_source_row,
-                        apply_curriculum_attendance_placements, clean_text,
-                        get_lms_row_program_status, normalize_program_status,
-                        should_include_in_attendance_page, authoring_fetch_all, GROUPS_TABLE)
+    from coach_api.caseload.infrastructure.profiles import fetch_attendance_caseload_rows, fetch_source_schedule_rows, resolve_caseload_source_row
+    from coach_api.attendance.application.learners import apply_curriculum_attendance_placements, should_include_in_attendance_page
+    from coach_api.shared.domain.values import clean_text
+    from coach_api.caseload.domain.status import get_lms_row_program_status, normalize_program_status
     profiles = fetch_attendance_caseload_rows(owner, include_plan=False)
     # Do not hydrate saved plans and unrelated profile JSON for the whole
     # caseload. Canonical assignments are resolved separately in one SQL read.
@@ -52,17 +53,17 @@ def attendance_placements(owner):
         }
         if should_include_in_attendance_page(learner):
             learners.append(learner)
-    groups = authoring_fetch_all(GROUPS_TABLE, ensure_tables=False)
+    groups = curriculum_groups.authoring_fetch_all(curriculum_groups.GROUPS_TABLE, ensure_tables=False)
     apply_curriculum_attendance_placements(learners, profiles, groups=groups)
     return {str(row.id): row for row in profiles}, current_placements(learners, groups=groups)
 
 
 def current_placements(learners, *, groups=None):
-    from coach_api.views import clean_text, authoring_fetch_all, GROUPS_TABLE
+    from coach_api.shared.domain.values import clean_text
     # Current curriculum membership wins over stale profile placements. Only
     # existing coach learners are enriched; global groups are never appended.
     groups = {clean_text(row.get('group_id')): row
-              for row in (authoring_fetch_all(GROUPS_TABLE, ensure_tables=False) if groups is None else groups)}
+              for row in (curriculum_groups.authoring_fetch_all(curriculum_groups.GROUPS_TABLE, ensure_tables=False) if groups is None else groups)}
     current = []
     for learner in learners:
         group = groups.get(learner.get('groupId'))
@@ -97,7 +98,6 @@ def placement_options(learners):
 
 
 def selected_context(request):
-    from coach_api.views import authenticated_coach_email
     programme_id, group_id = request.GET.get('programmeId', ''), request.GET.get('groupId', '')
     if not programme_id or not group_id:
         raise BulkError('Select a programme and group.')
@@ -119,7 +119,6 @@ def session_option(occurrence, module):
 @coach_access_required
 @require_GET
 def coach_attendance_options(request):
-    from coach_api.views import authenticated_coach_email
     try:
         profiles, learners = attendance_placements(authenticated_coach_email(request))
         payload = placement_options(learners)

@@ -16,7 +16,7 @@ from psycopg.rows import dict_row
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, connections, transaction
 
-from coach_api.views import get_aptem_connection_string
+from coach_api.shared.infrastructure.connections import get_aptem_connection_string
 from curriculum_api.versioning import audit_context
 from learner_api.aptem_schedule import normalise_source_row, plan_mirror_update
 from learner_api.models import EnrolmentUser, LearnerProfile

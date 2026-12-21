@@ -865,7 +865,7 @@ def response_cache_scope(request):
     every few seconds (``SHARED_EPOCH_POLL_SECONDS``). So a save retires the
     cached plan responses within seconds instead of after their lifetime.
     """
-    from curriculum_api.views import shared_curriculum_epoch
+    from curriculum_api.catalogue.infrastructure.cache_composition import shared_curriculum_epoch
     return f'curriculum-epoch:{shared_curriculum_epoch()}'
 
 

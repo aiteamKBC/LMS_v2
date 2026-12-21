@@ -230,6 +230,7 @@ class PersonalSupportBookingStateTests(SimpleTestCase):
             return record, "Microsoft did not confirm the update.", True
 
         with patch.object(views, "authenticated_coach_email", return_value=self.owner), \
+                patch("coach_api.personal_support_booking.authenticated_coach_email", return_value=self.owner), \
                 patch.object(views, "fetch_caseload_dashboard_profiles", return_value=[self.learner]), \
                 patch.object(views, "_imported_review_definition", return_value=definition), \
                 patch.object(views, "coach_learner_personal_calendar_conflicts", return_value=False), \
@@ -285,6 +286,7 @@ class PersonalSupportBookingStateTests(SimpleTestCase):
             return record, "", True
 
         with patch.object(views, "authenticated_coach_email", return_value=self.owner), \
+                patch("coach_api.personal_support_booking.authenticated_coach_email", return_value=self.owner), \
                 patch.object(views, "fetch_caseload_dashboard_profiles", return_value=[self.learner]), \
                 patch.object(views, "_imported_review_definition", return_value=definition), \
                 patch.object(views, "coach_learner_personal_calendar_conflicts", return_value=False), \

@@ -2,7 +2,7 @@
 import logging
 import re
 
-from coach_api.errors import request_id_for
+from coach_api.shared.infrastructure.request_ids import request_id_for
 
 
 logger = logging.getLogger("coach_api.migrated_summary_errors")

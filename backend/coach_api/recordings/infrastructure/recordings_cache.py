@@ -54,6 +54,6 @@ def recent_read(kind, identity, load, *, refresh=False, cache_if=lambda value: T
 
 
 def recent_calendar(owner, start, end, load, *, refresh=False):
-    from coach_api.views import get_graph_settings
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings
     return recent_read('calendar', [get_graph_settings(), owner, start, end],
                        lambda: load(owner, start, end), refresh=refresh)

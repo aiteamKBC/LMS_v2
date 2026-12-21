@@ -19,7 +19,7 @@ from coach_api.shared.domain.values import clean_email
 from coach_api.shared.domain.values import clean_text
 from coach_api.shared.domain.values import parse_jsonish
 from coach_api.shared.infrastructure.log import logger
-from curriculum_api.views import parse_int
+from curriculum_api.catalogue.domain.values import parse_int
 from django.db import connections
 from django.db import router
 from django.db import transaction

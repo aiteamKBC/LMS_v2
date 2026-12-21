@@ -205,7 +205,8 @@ class CoachMcmMonthlyLogTests(unittest.TestCase):
         }
         functions('coach_api/completion/api/migrated_completion_views.py', scope, {'migrated_review_coach_sign'})
         request = SimpleNamespace(login_account=SimpleNamespace(role='staff', email='coach@example.test', pk=4))
-        with patch.dict(sys.modules, {'coach_api.mcm_monthly_log': mcm, 'coach_api.views': views}), \
+        with patch.dict(sys.modules, {'coach_api.mcm_monthly_log': mcm, 'coach_api.views': views,
+                                      'coach_api.reviews.application.definitions': views}), \
                 patch.object(coach_api, 'mcm_monthly_log', mcm, create=True), \
                 patch.object(coach_api, 'views', views, create=True):
             response = scope['migrated_review_coach_sign'](request, 'imported-review:1')

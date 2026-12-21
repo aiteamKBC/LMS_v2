@@ -184,14 +184,12 @@ def book_first_session(learner, *, scheduled_date, scheduled_time,
             ),
         }
 
-    # Imported here rather than at module scope: coach_api.views imports from
+    # Imported here rather than at module scope: coach_api imports from
     # learner_api, and a top-level import would close that circle at startup.
     from coach_api.models import CoachCalendarEvent
-    from coach_api.views import (
-        build_booked_calendar_event,
-        reserve_coach_calendar_booking,
-        synchronize_reserved_calendar_event,
-    )
+    from coach_api.calendar_booking.application.reservations import reserve_coach_calendar_booking
+    from coach_api.calendar_booking.application.reserved_events import synchronize_reserved_calendar_event
+    from coach_api.timetable.application.events import build_booked_calendar_event
 
     learner_name = _text(getattr(learner, "username", ""))
     learner_email = _text(getattr(learner, "email", ""))

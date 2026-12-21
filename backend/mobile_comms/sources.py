@@ -57,7 +57,7 @@ def events_for(principal):
     from coach_api.models import CoachAbsenceReport, CoachCalendarEvent
     from coach_api.meeting_outcomes import learner_attended_event_keys
     from coach_api.live_session_outcomes import _present_occurrences
-    from coach_api.views import stored_coach_meeting_summary
+    from coach_api.meetings.infrastructure.stored_snapshots import stored_coach_meeting_summary
     from learner_api.learner_detail import build_learner_detail
     from learner_api.builder_activity_dates import read_builder_activity_dates
 

@@ -192,7 +192,7 @@ def authoring_session_links_by_catalogue(
         **({"strict": True} if strict else {}),
     )
 
-    from curriculum_api.component_schedule import component_schedule_slot
+    from curriculum_api.catalogue.domain.component_schedule import component_schedule_slot
     links_by_catalogue = defaultdict(list)
     settings_by_catalogue = defaultdict(list)
     for catalogue_id, module_week_rows in weeks_by_catalogue.items():

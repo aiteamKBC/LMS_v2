@@ -11,6 +11,7 @@ from django.db import transaction
 from django.test import RequestFactory, SimpleTestCase, TestCase
 
 from . import migrated_completion_views as endpoints, views
+from coach_api.completion.infrastructure import calendar_mirror
 from .migrated_completion import complete_personal_support_if_ready, required_roles, requirements_for_family, sign, signature_states, submit
 from .migrated_signature_rules import requirements_for_definition
 from .migrated_template_sync import synchronize_locked
@@ -266,7 +267,8 @@ class PersonalSupportCompletionTests(TestCase):
         self.assertEqual(self.review.answers["goal"], "Goal")
 
     def test_calendar_failure_rolls_back_answers_and_completion_together(self):
-        with self.identities(), patch.object(endpoints, "_mirror_status", side_effect=ValueError("calendar conflict")):
+        with self.identities(), patch.object(endpoints, "_mirror_status", side_effect=ValueError("calendar conflict")), \
+                patch.object(calendar_mirror, "mirror_status", side_effect=ValueError("calendar conflict")):
             self.assertEqual(post(self.review, {"goal": "Goal", "support": "no"}).status_code, 400)
         self.review.refresh_from_db()
         self.assertEqual(self.review.answers, {})

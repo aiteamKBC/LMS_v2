@@ -205,7 +205,9 @@ def read_verified_extract(data, metadata):
 def read_contract(azure_path, expected_total, version, verified_extract=None):
     # version (the selected contract's version/date) invalidates cached extracts.
     # The storage client is already configured for the audited contract viewer.
-    from audit_api.views import _azure_service_client, _parse_contract_azure_path
+    from audit_api.contract_storage import (
+        azure_service_client as _azure_service_client, parse_contract_azure_path as _parse_contract_azure_path,
+    )
     from azure.core.exceptions import ResourceNotFoundError
 
     container, blob = _parse_contract_azure_path(azure_path)

@@ -45,9 +45,11 @@ class CompletedSourceReopeningTests(TestCase):
         self.patch("coach_api.review_sources.enrolment_for_review_profile", return_value=self.learner)
         self.patch("coach_api.review_sources.booking_for_overlay", return_value=None)
         self.patch("coach_api.migrated_completion_views.booking_for_overlay", return_value=None)
+        self.patch("coach_api.completion.infrastructure.calendar_mirror.booking_for_overlay", return_value=None)
         self.patch("coach_api.migrated_reopening_views.booking_for_overlay", return_value=None)
         self.patch("learner_api.booking_calendar.booking_calendar_payload", return_value={})
         self.patch("coach_api.personal_support_booking.booking_state", return_value=(None, {}))
+        self.patch("coach_api.support.application.support_booking.booking_state", return_value=(None, {}))
         cursor = self.enterContext(patch.object(connections["enrolment"], "cursor"))
         self.cursor = cursor.return_value.__enter__.return_value
         self.cursor.description = [(name,) for name in ("id", "learner_id", "aptem_review_id", "review_name",

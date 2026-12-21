@@ -144,7 +144,7 @@ def current_attendance(profiles, *, cached=False, inputs=None):
 
 def performance_learner_metrics(owner_emails, *, today, metric='all'):
     """One scoped batch for the directory; no query or dashboard per coach."""
-    from coach_api.views import normalize_program_status
+    from coach_api.caseload.domain.status import normalize_program_status
 
     rows = load_profiles(owner_emails, plans=False)
     rows = [row for row in rows if normalize_program_status(row.programme_status) == 'active']
@@ -156,7 +156,7 @@ def performance_learner_metrics(owner_emails, *, today, metric='all'):
             from .chart_cache import otjh_totals
             refresh_otjh_rows({'learners': metrics}, rows, today=today, totals=otjh_totals(rows))
         elif metric == 'attendance':
-            from coach_api.views import apply_attendance_summary
+            from coach_api.caseload.domain.learner_rows import apply_attendance_summary
             attendance = current_attendance(rows, cached=True)
             for row, learner in zip(rows, metrics):
                 apply_attendance_summary(learner, attendance.get(str(row.id)))

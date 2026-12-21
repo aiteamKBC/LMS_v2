@@ -125,7 +125,7 @@ class OccurrenceDeletionTests(unittest.TestCase):
         graph = FakeGraph(instances)
         transport = types.ModuleType('coach_api.views')
         transport.microsoft_graph_request = graph
-        with patch.dict('sys.modules', {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': transport}):
+        with patch.dict('sys.modules', {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport}):
             warnings, _recreated, deletions = self.v.apply_teams_occurrence_shifts(
                 'organizer%40example.invalid', 'series-1', 'Synthetic module',
                 targets, ['learner@example.invalid'], None, stored,
@@ -140,7 +140,7 @@ class OccurrenceDeletionTests(unittest.TestCase):
         graph = FakeGraph([])
         transport = types.ModuleType('coach_api.views')
         transport.microsoft_graph_request = graph
-        with patch.dict('sys.modules', {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': transport}):
+        with patch.dict('sys.modules', {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport}):
             flagged = self.v.flag_teams_occurrence_leftovers(
                 deletions, live_session_id='LIVE-1', module_catalogue_id='MOD-1', source='update_reconcile',
             )

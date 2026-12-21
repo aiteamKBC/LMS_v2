@@ -173,7 +173,7 @@ class ImportedCalendarEndpointTests(unittest.TestCase):
         transport.microsoft_graph_request = self.graph
         transport.has_graph_credentials = lambda: True
         transport.get_graph_settings = lambda: {}
-        modules = patch.dict(sys.modules, {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': transport})
+        modules = patch.dict(sys.modules, {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport})
         modules.start()
         self.addCleanup(modules.stop)
         # The requested standard editor now verifies the original calendar

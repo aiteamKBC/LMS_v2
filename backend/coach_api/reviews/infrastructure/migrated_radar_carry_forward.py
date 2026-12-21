@@ -17,12 +17,15 @@ FAMILY = 'PR_SKILLS_RADAR'
 
 def previous_radar(overlay, definition):
     """Reuse imported-review identity and chronological ordering rules."""
-    from coach_api import views
-    from coach_api.migrated_previous import _sources, _source_identity, _programme, _normal
+    from coach_api.caseload.infrastructure.aptem_ids import resolve_effective_aptem_ids
+    from coach_api.caseload.infrastructure.profiles import fetch_caseload_dashboard_profiles
+    from coach_api.reviews.application.definitions import _imported_review_definition
+    from coach_api.reviews.domain.migrated_reviews import programme_key as migrated_programme_key
+    from coach_api.reviews.infrastructure.previous_review_sources import _sources, _source_identity, _programme, _normal
 
     owner = overlay.owner_email.strip().casefold()
-    profiles = views.fetch_caseload_dashboard_profiles(owner)
-    identities, conflicts = views.resolve_effective_aptem_ids(profiles)
+    profiles = fetch_caseload_dashboard_profiles(owner)
+    identities, conflicts = resolve_effective_aptem_ids(profiles)
     learner = overlay.learner_id
     if learner in conflicts or learner not in identities:
         return None, 'The learner identity could not be verified.'
@@ -61,12 +64,12 @@ def previous_radar(overlay, definition):
         return None, 'The previous review has no saved LMS Skills Radar assessments.'
     if previous.learner_profile_id != learner or previous.owner_email.strip().casefold() != owner:
         return None, 'The previous review is not available to the assigned coach.'
-    prior_definition = views._imported_review_definition(owner, previous.event_key, pdf_only=True, learners=profiles)
+    prior_definition = _imported_review_definition(owner, previous.event_key, pdf_only=True, learners=profiles)
     if (not prior_definition or prior_definition['instance']['learnerId'] != learner
             or str(prior_definition['historicalReview']['id']) != str(row['id'])):
         return None, 'The previous review association could not be verified.'
     source = (previous.template_snapshot or {}).get('templateSource') or {}
-    expected_key = views.migrated_programme_key(definition.get('programmeId'), definition.get('programme'))
+    expected_key = migrated_programme_key(definition.get('programmeId'), definition.get('programme'))
     if source.get('family') != FAMILY or (source.get('programmeKey') and source['programmeKey'] != expected_key):
         return None, 'The previous review belongs to a different programme or review type.'
     return (previous, latest), None

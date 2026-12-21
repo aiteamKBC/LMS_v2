@@ -99,6 +99,7 @@ def suite(config):
     from django.db import connection, connections, transaction, IntegrityError, DatabaseError
     from django.test import RequestFactory, SimpleTestCase
     from curriculum_api import learner_activity_status as display, versioning, cache_scope, views, quality
+    from curriculum_api.catalogue.tests.parity.composition_test_support import composition_fixture
     from old_otjh.service import ServiceError
     from system_audit import activity
 
@@ -110,10 +111,10 @@ def suite(config):
                     'curriculum.activity_events, curriculum.cache_scope_epoch, "Learner".learner_progress_entries')
                 cursor.execute('UPDATE curriculum.cache_epoch SET epoch=0 WHERE id=1')
             self.actor = SimpleNamespace(id=7,pk=7,email='synthetic@example.com',display_name='Synthetic')
-            for item in (patch.object(views,'assigned_learners_for_scope',return_value=[{'id':1},{'id':2}]),
+            for item in (composition_fixture(views,'assigned_learners_for_scope',return_value=[{'id':1},{'id':2}]),
                          patch.object(display.curriculum_names,'attach',side_effect=lambda kind,rows:rows),
                          patch.object(display,'_accesses_of',return_value={'curriculum'}),
-                         patch.object(views,'invalidate_curriculum_cache'),
+                         composition_fixture(views,'invalidate_curriculum_cache'),
                          patch.object(activity,'activity_available',return_value=True),
                          patch.object(activity,'workspace_column_available',return_value=True),
                          patch.object(activity,'actor_role',return_value='staff')):

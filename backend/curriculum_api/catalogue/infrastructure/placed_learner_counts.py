@@ -16,7 +16,10 @@ from collections import Counter
 
 from django.db import connection
 
-from ... import views
+from curriculum_api.catalogue.infrastructure import catalogue_sources
+from curriculum_api.catalogue.domain import values as catalogue_values
+from curriculum_api.catalogue.infrastructure import database_reads
+from curriculum_api.catalogue.infrastructure import structure_runtime
 
 logger = logging.getLogger(__name__)
 
@@ -24,10 +27,10 @@ logger = logging.getLogger(__name__)
 def placed_learner_counts():
     """``(cohort_counts, group_counts)``: every learner row placed by id."""
     if connection.vendor != 'postgresql':
-        return views.active_learner_delivery_counts()
+        return catalogue_sources.active_learner_delivery_counts()
     try:
-        if not views.learner_relation_exists('learners') or not views.learners_link_placement_by_id():
-            return views.active_learner_delivery_counts()
+        if not database_reads.learner_relation_exists('learners') or not structure_runtime.learners_link_placement_by_id():
+            return catalogue_sources.active_learner_delivery_counts()
         with connection.cursor() as cursor:
             cursor.execute(
                 "select coalesce(cohort_id::text, ''), coalesce(group_id::text, ''), count(*) "
@@ -36,10 +39,10 @@ def placed_learner_counts():
             rows = cursor.fetchall()
     except Exception as exc:  # The guard falls back; it never reports a false zero by failing open.
         logger.warning('Could not count placed learners for the archive: %s', exc)
-        return views.active_learner_delivery_counts()
+        return catalogue_sources.active_learner_delivery_counts()
     cohorts, groups = Counter(), Counter()
     for cohort_id, group_id, count in rows:
-        cohort_id, group_id = views.clean_str(cohort_id), views.clean_str(group_id)
+        cohort_id, group_id = catalogue_values.clean_str(cohort_id), catalogue_values.clean_str(group_id)
         if cohort_id:
             cohorts[cohort_id] += int(count or 0)
         if group_id:

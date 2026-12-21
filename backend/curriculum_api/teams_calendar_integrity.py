@@ -1187,7 +1187,7 @@ def build_preview(action, session, row, series, evidence):
 # ----------------------------------------------- Microsoft reads for resolutions
 
 def graph():
-    from coach_api.views import microsoft_graph_request
+    from coach_api.shared.infrastructure.graph_client import microsoft_graph_request
     return microsoft_graph_request
 
 
@@ -1526,7 +1526,7 @@ def calendar_health_resolution(request, live_session_id):
             return _json({'error': 'Session not found.'}, 404)
         if not body.get('confirm'):
             return _json({'preview': build_preview(action, session, row, series, evidence_for(occurrence_id))})
-        from coach_api.views import has_graph_credentials
+        from coach_api.shared.infrastructure.graph_client import has_graph_credentials
         if action in (ACTION_INTENTIONAL, ACTION_REASSOCIATE, ACTION_REPLACE) and not has_graph_credentials():
             return _json({'error': 'Microsoft Graph credentials are not configured.'}, 503)
         result = execute_resolution(live_session_id, occurrence_id, action, clean(body.get('previewToken')))

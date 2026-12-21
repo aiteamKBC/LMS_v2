@@ -44,19 +44,10 @@ from django.db.models import Value
 from django.db.models.functions import Coalesce, Trim
 
 from coach_api.models import CoachCalendarEvent
-from coach_api.views import (
-    COACH_MEETING_ARTIFACTS_RELATION,
-    COACH_MEETING_ATTENDANCE_RELATION,
-    COACH_MEETING_ATTENDANCE_REPORTS_RELATION,
-    COACH_MEETING_SUMMARIES_RELATION,
-    GRAPH_DELETE_ALREADY_GONE,
-    GRAPH_DELETE_FAILED,
-    GRAPH_DELETE_NOT_REQUIRED,
-    GRAPH_DELETE_SUCCESS,
-    clean_text,
-    delete_calendar_event_from_graph_detailed,
-    has_graph_credentials,
-)
+from coach_api.views import COACH_MEETING_ARTIFACTS_RELATION, COACH_MEETING_ATTENDANCE_RELATION, COACH_MEETING_ATTENDANCE_REPORTS_RELATION, COACH_MEETING_SUMMARIES_RELATION, GRAPH_DELETE_ALREADY_GONE, GRAPH_DELETE_FAILED, GRAPH_DELETE_NOT_REQUIRED, GRAPH_DELETE_SUCCESS
+from coach_api.shared.domain.values import clean_text
+from coach_api.calendar_booking.infrastructure.graph_events import delete_calendar_event_from_graph_detailed
+from coach_api.shared.infrastructure.graph_client import has_graph_credentials
 
 LEGACY_EVENT_TYPES = ("mcr", "progress-review")
 BACKUP_RELATION = '"Coach".legacy_review_calendar_backup_20260913'
@@ -166,13 +157,13 @@ class Command(BaseCommand):
                 + ", ".join(str(r.id) for r in bad)
             )
 
-        from curriculum_api import views as curriculum_views
+        from curriculum_api.catalogue.infrastructure import database_reads
 
         ids = [r.id for r in records]
         try:
-            rows = curriculum_views.fetch_all(
+            rows = database_reads.fetch_all(
                 "select id, calendar_event_id from "
-                + curriculum_views.table_name("review_instances")
+                + database_reads.table_name("review_instances")
                 + " where calendar_event_id = any(%s)",
                 [ids],
             )
@@ -333,11 +324,11 @@ class Command(BaseCommand):
             for relation, count in orphans.items():
                 self.stdout.write(f"       {relation}: {count}")
 
-        from curriculum_api import views as curriculum_views
+        from curriculum_api.catalogue.infrastructure import database_reads
 
         for table in ("review_types", "review_templates", "review_instances"):
-            rows = curriculum_views.fetch_all(
-                f"select count(*) as n from {curriculum_views.table_name(table)}"
+            rows = database_reads.fetch_all(
+                f"select count(*) as n from {database_reads.table_name(table)}"
             )
             self.stdout.write(f"  D. curriculum.{table}: {rows[0]['n']} rows (untouched)")
 

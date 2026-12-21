@@ -47,7 +47,7 @@ def directory_people(data, *, include_guests=False):
 @require_role('admin', 'staff')
 @require_GET
 def search_teams_directory(request):
-    from coach_api.views import microsoft_graph_request
+    from coach_api.shared.infrastructure.graph_client import microsoft_graph_request
 
     try:
         include_guests = request.GET.get('includeGuests') == '1'

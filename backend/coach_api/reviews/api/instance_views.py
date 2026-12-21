@@ -44,8 +44,8 @@ from coach_api.timetable.infrastructure.calendar_records import calendar_record_
 from coach_api.validation import ObjectValidator
 from coach_api.validation import ValidationError
 from coach_api.validation import validation_error_response
-from curriculum_api.views import england_non_delivery_reason
-from curriculum_api.views import parse_graph_datetime
+from coach_api.calendar_booking.infrastructure.curriculum_calendar import england_non_delivery_reason
+from curriculum_api.meetings.domain.instants import parse_graph_datetime
 from datetime import date
 from django.conf import settings
 from django.db import DatabaseError

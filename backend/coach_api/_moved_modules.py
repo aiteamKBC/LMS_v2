@@ -40,6 +40,7 @@ MOVED = {
     "attendance_timing":               "coach_api.attendance.infrastructure.attendance_timing",
     "auth":                            "coach_api.shared.api.auth",
     "auto_review_reconciliation":      "coach_api.reviews.infrastructure.auto_review_reconciliation",
+    "automatic_review_sessions":       "coach_api.reviews.application.automatic_review_sessions",
     "background_meeting_sync":         "coach_api.meetings.infrastructure.background_meeting_sync",
     "booking_availability":            "coach_api.calendar_booking.infrastructure.booking_availability",
     "booking_hours":                   "coach_api.calendar_booking.domain.booking_hours",
@@ -49,6 +50,7 @@ MOVED = {
     "bulk_register":                   "coach_api.attendance.infrastructure.bulk_register",
     "calendar_booking_only":           "coach_api.calendar_booking.application.calendar_booking_only",
     "calendar_identity":               "coach_api.calendar_booking.infrastructure.calendar_identity",
+    "calendar_review_window":          "coach_api.reviews.infrastructure.calendar_review_window",
     "case_file":                       "coach_api.caseload.api.case_file",
     "case_file_payload_benchmark":     "coach_api.caseload.application.case_file_payload_benchmark",
     "case_file_reviews":               "coach_api.caseload.infrastructure.case_file_reviews",
@@ -68,17 +70,23 @@ MOVED = {
     "dashboard_snapshot_scheduler":    "coach_api.dashboard.domain.dashboard_snapshot_scheduler",
     "dashboard_view":                  "coach_api.dashboard.api.dashboard_view",
     "directory_calendar":              "coach_api.calendar_booking.infrastructure.directory_calendar",
+    "directory_projection":            "coach_api.directory.infrastructure.directory_projection",
+    "directory_roster":                "coach_api.directory.application.directory_roster",
+    "domain_identity":                 "coach_api.shared.infrastructure.domain_identity",
     "enrolment_documents":             "coach_api.caseload.api.enrolment_documents",
     "errors":                          "coach_api.shared.api.errors",
     "extra_activities":                "coach_api.caseload.api.extra_activities",
+    "extra_activity_ai":               "coach_api.caseload.api.extra_activity_ai",
     "feedback_format":                 "coach_api.marking.domain.feedback_format",
     "graph_read_budget":               "coach_api.meetings.domain.graph_read_budget",
     "graph_transport":                 "coach_api.meetings.infrastructure.graph_transport",
+    "identities":                      "coach_api.directory.infrastructure.identities",
     "imported_booking_state":          "coach_api.calendar_booking.application.imported_booking_state",
     "imported_meeting_inventory":      "coach_api.meetings.domain.imported_meeting_inventory",
     "imported_meeting_ownership":      "coach_api.meetings.infrastructure.imported_meeting_ownership",
     "imported_recording_archive":      "coach_api.recordings.infrastructure.imported_recording_archive",
     "imported_recording_playback":     "coach_api.recordings.api.imported_recording_playback",
+    "imported_review_cancellation":    "coach_api.reviews.application.imported_review_cancellation",
     "imported_review_start":           "coach_api.reviews.infrastructure.imported_review_start",
     "ksb_review":                      "coach_api.reviews.api.ksb_review",
     "learner_review_prepare":          "coach_api.reviews.api.learner_review_prepare",
@@ -98,10 +106,11 @@ MOVED = {
     "migrated_monthly_log":            "coach_api.monthly_activity.infrastructure.migrated_monthly_log",
     "migrated_next_review_booking":    "coach_api.reviews.domain.migrated_next_review_booking",
     "migrated_otjh":                   "coach_api.reviews.infrastructure.migrated_otjh",
-    "migrated_previous":               "coach_api.reviews.api.migrated_previous",
+    "migrated_previous":               "coach_api.reviews.application.migrated_previous",
     "migrated_progress":               "coach_api.reviews.infrastructure.migrated_progress",
     "migrated_progress_pdf":           "coach_api.reviews.infrastructure.migrated_progress_pdf",
     "migrated_progress_views":         "coach_api.reviews.api.migrated_progress_views",
+    "migrated_quality_summary":        "coach_api.reviews.api.migrated_quality_summary",
     "migrated_radar_carry_forward":    "coach_api.reviews.infrastructure.migrated_radar_carry_forward",
     "migrated_reopening":              "coach_api.reviews.infrastructure.migrated_reopening",
     "migrated_reopening_views":        "coach_api.reviews.api.migrated_reopening_views",
@@ -130,6 +139,8 @@ MOVED = {
     "monthly_logs":                    "coach_api.monthly_activity.api.monthly_logs",
     "native_mcm_otjh":                 "coach_api.monthly_activity.infrastructure.native_mcm_otjh",
     "otjh_ksb":                        "coach_api.caseload.infrastructure.otjh_ksb",
+    "outlook_review_links":            "coach_api.reviews.api.outlook_review_links",
+    "outlook_review_reconciliation":   "coach_api.reviews.infrastructure.outlook_review_reconciliation",
     "overview_modules":                "coach_api.dashboard.infrastructure.overview_modules",
     "personal_learning":               "coach_api.caseload.api.personal_learning",
     "personal_support_access":         "coach_api.support.api.personal_support_access",
@@ -137,6 +148,7 @@ MOVED = {
     "personal_support_form":           "coach_api.support.infrastructure.personal_support_form",
     "presentations":                   "coach_api.marking.api.presentations",
     "previous_review_transcript_pdf":  "coach_api.reviews.api.previous_review_transcript_pdf",
+    "progress_review_completion":      "coach_api.completion.application.progress_review_completion",
     "quality_feedback_catalog":        "coach_api.quality.domain.quality_feedback_catalog",
     "quality_form_api":                "coach_api.quality.api.quality_form_api",
     "quality_form_definition":         "coach_api.quality.domain.quality_form_definition",
@@ -175,9 +187,13 @@ MOVED = {
     "review_attendance_display":       "coach_api.reviews.infrastructure.review_attendance_display",
     "review_attendance_links":         "coach_api.reviews.api.review_attendance_links",
     "review_attendance_policy":        "coach_api.reviews.domain.review_attendance_policy",
+    "review_captions":                 "coach_api.reviews.application.review_captions",
     "review_categories":               "coach_api.reviews.application.review_categories",
+    "review_events":                   "coach_api.reviews.infrastructure.review_events",
+    "review_followup":                 "coach_api.reviews.application.review_followup",
     "review_handover":                 "coach_api.reviews.infrastructure.review_handover",
     "review_pdf":                      "coach_api.reviews.api.review_pdf",
+    "review_quality_transcripts":      "coach_api.reviews.infrastructure.review_quality_transcripts",
     "review_reconciliation":           "coach_api.reviews.infrastructure.review_reconciliation",
     "review_reschedule_evidence":      "coach_api.reviews.application.review_reschedule_evidence",
     "review_rescheduling":             "coach_api.reviews.infrastructure.review_rescheduling",
@@ -191,7 +207,33 @@ MOVED = {
     "weekly_contract":                 "coach_api.caseload.domain.weekly_contract",
     "weekly_learning":                 "coach_api.caseload.infrastructure.weekly_learning",
     "weekly_live_attendance":          "coach_api.attendance.application.weekly_live_attendance",
+    "withdrawn_visibility":            "coach_api.caseload.domain.withdrawn_visibility",
 }
+
+# Layer modules carved out of a moved module above, not out of views.py. Like the
+# module they came from, they keep their own bindings: views neither re-exports
+# their names nor forwards patches to them.
+MOVED_SPLITS = frozenset({
+    "coach_api.reviews.application.outlook_review_linking",   # from reviews.api.outlook_review_links
+    "coach_api.reviews.domain.outlook_occurrence",            # from reviews.api.outlook_review_links
+    "coach_api.reviews.infrastructure.outlook_occurrences",   # from reviews.api.outlook_review_links
+    "coach_api.support.domain.personal_support_plan",         # from support.api.personal_support_booking
+    "coach_api.attendance.application.attendance_version",    # from attendance.api.bulk_attendance
+    "coach_api.meetings.application.meeting_summary_context", # from meetings.api.meeting_summary_context
+    "coach_api.reviews.infrastructure.migrated_review_render", # from reviews.api.migrated_review_pdf
+    "coach_api.quality.application.effectiveness",            # from quality.api.quality_review_api
+    "coach_api.dashboard.application.activity_plan_counts",   # from dashboard.api.dashboard_activity_plan
+    "coach_api.reviews.application.reschedule_eligibility",   # from reviews.api.migrated_rescheduling
+    "coach_api.reviews.domain.attendance_projection",         # from reviews.api.review_attendance_links
+    "coach_api.attendance.infrastructure.delivery_occurrences", # from attendance.api.bulk_attendance
+    "coach_api.recordings.infrastructure.coach_directory",    # from recordings.api.recordings_api
+    "coach_api.completion.infrastructure.calendar_mirror",    # from completion.api.migrated_completion_views
+    "coach_api.support.application.support_booking",          # from support.api.personal_support_booking
+    "coach_api.reviews.infrastructure.previous_review_sources", # from reviews.application.migrated_previous
+    "coach_api.reviews.infrastructure.attendance_link_reads",  # from reviews.api.review_attendance_links
+    "coach_api.reviews.application.review_resources",          # from reviews.api.migrated_intelligence_views
+    "coach_api.reviews.infrastructure.review_graph_resources", # from reviews.api.migrated_intelligence_views
+})
 
 
 class _AliasLoader(importlib.abc.Loader):

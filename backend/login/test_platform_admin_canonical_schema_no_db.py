@@ -1,5 +1,6 @@
 """LA-04 removed Learner relation boundaries without database access."""
 import inspect
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -28,8 +29,13 @@ class CanonicalAdminSchemaTests(SimpleTestCase):
             "lower(btrim(coalesce(programme_status, '')))",
             normalized,
         )
+        sources = [inspect.getsource(platform_admin)] + [
+            inspect.getsource(module) for name, module in list(sys.modules.items())
+            if name.startswith("login.admin_console.") and module is not None
+        ]
         for removed in ("Active_users", "Unactive_users"):
-            self.assertNotIn(removed, inspect.getsource(platform_admin))
+            for source in sources:
+                self.assertNotIn(removed, source)
 
     def test_removed_orm_models_have_no_runtime_declarations(self):
         for name in ("ActiveUser", "UnactiveUser", "LearnerAbsence"):

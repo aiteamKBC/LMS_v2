@@ -30,7 +30,24 @@ from collections import defaultdict
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 
-from ... import views
+from curriculum_api.catalogue.domain import archive_values
+from curriculum_api.catalogue.infrastructure import authoring_runtime
+from curriculum_api.catalogue.infrastructure import authoring_schema_runtime
+from curriculum_api.catalogue.infrastructure import cache_runtime
+from curriculum_api.catalogue.infrastructure import catalogue_enrichment
+from curriculum_api.catalogue.infrastructure import catalogue_sources
+from curriculum_api.catalogue.domain import values as catalogue_values
+from curriculum_api.catalogue.infrastructure import cohort_calendar_composition
+from curriculum_api.catalogue.infrastructure import database_reads
+from curriculum_api.catalogue.infrastructure import hierarchy_composition
+from curriculum_api.catalogue.domain import hierarchy_dates
+from curriculum_api.catalogue.infrastructure import lifecycle_persistence
+from curriculum_api.catalogue.infrastructure import lifecycle_runtime
+from curriculum_api.catalogue.infrastructure import programme_builder_runtime
+from curriculum_api.catalogue.domain import programme_identity
+from curriculum_api.catalogue.domain import programme_values
+from curriculum_api.catalogue.domain import read_contracts
+from curriculum_api import archive_state
 from ...catalogue.application.read_errors import CatalogueReadUnavailable
 from ...catalogue.infrastructure.placed_learner_counts import placed_learner_counts
 
@@ -53,79 +70,79 @@ def archived_programme_payloads(module_rows, group_rows, cohort_rows):
     keeps the per-programme KSB/learner-progress read out -- the details panel
     asks /ksb-stats/ for the one programme it opens.
     """
-    configs = views.get_program_config_rows()
-    archived_configs = [config for config in configs if views.is_archived_program_config(config)]
+    configs = catalogue_sources.get_program_config_rows()
+    archived_configs = [config for config in configs if programme_values.is_archived_program_config(config)]
     if not archived_configs:
         return []
-    weeks = views.authoring_fetch_all(views.AUTHORING_WEEKS_TABLE, columns=views.WEEK_INDEX_COLUMNS)
-    counts = views.authoring_programme_structure_counts(source={
+    weeks = authoring_runtime.authoring_fetch_all(database_reads.AUTHORING_WEEKS_TABLE, columns=read_contracts.WEEK_INDEX_COLUMNS)
+    counts = hierarchy_composition.authoring_programme_structure_counts(source={
         'modules': module_rows, 'groups': group_rows, 'cohorts': cohort_rows, 'weeks': weeks,
     })
-    programmes = views.build_programmes(
+    programmes = programme_builder_runtime.build_programmes(
         configs, include_config_only=True,
         only_stats_for_ids=frozenset(), structure_counts=counts,
-        learner_counts=views.active_learner_programme_counts(),
+        learner_counts=catalogue_sources.active_learner_programme_counts(),
     )
-    stamps = {views.programme_config_identity(config): config for config in archived_configs}
+    stamps = {programme_identity.programme_config_identity(config): config for config in archived_configs}
     results = []
     for programme in programmes:
         # The same test the page applied to the full list before.
         if programme.get('isArchived') is not True:
             continue
-        config = stamps.get(views.clean_str(programme.get('sourceId'))) or {}
-        results.append({**programme, **views.archive_stamp_fields(config)})
+        config = stamps.get(catalogue_values.clean_str(programme.get('sourceId'))) or {}
+        results.append({**programme, **archive_values.archive_stamp_fields(config)})
     return results
 
 
 def archive_records():
     """Every archived record, as ``{kind, key, record}``, from one set of reads."""
-    with views.curriculum_read_scope():
-        views.ensure_program_config_archive_columns()
-        cohort_rows = views.authoring_fetch_all(views.COHORT_AUTHORING_DETAILS_TABLE)
-        group_rows = views.authoring_fetch_all(views.GROUPS_TABLE)
+    with cache_runtime.curriculum_read_scope():
+        lifecycle_persistence.ensure_program_config_archive_columns()
+        cohort_rows = authoring_runtime.authoring_fetch_all(authoring_schema_runtime.COHORT_AUTHORING_DETAILS_TABLE)
+        group_rows = authoring_runtime.authoring_fetch_all(authoring_schema_runtime.GROUPS_TABLE)
         # Every column but ksb_remap_report: nothing the archive returns reads
         # it, and it is most of the table's size (~450 KB of ~565 KB on the new
         # database). Same failure contract as safe_authoring_module_rows().
         try:
-            module_rows = views.authoring_fetch_all(
-                views.AUTHORING_MODULES_TABLE, exclude_columns=['ksb_remap_report'],
+            module_rows = authoring_runtime.authoring_fetch_all(
+                database_reads.AUTHORING_MODULES_TABLE, exclude_columns=['ksb_remap_report'],
             )
         except Exception as exc:
             raise CatalogueReadUnavailable('Module catalogue is unavailable. Please retry.') from exc
 
-        is_archived = views.curriculum_row_is_archived
+        is_archived = lifecycle_runtime.curriculum_row_is_archived
         # When, why and with which parent each was archived: history's record
         # (normalised schema), read on copies once for the three lists.
-        annotate = views.archive_state.annotate
+        annotate = archive_state.annotate
         cohort_rows = annotate('cohorts', [dict(row) for row in cohort_rows if is_archived(row)], key_column='cohort_id')
         group_rows = annotate('groups', [dict(row) for row in group_rows if is_archived(row)], key_column='group_id')
         module_rows = annotate('modules', [
-            dict(row) for row in module_rows if views.curriculum_row_effectively_deleted(row)
+            dict(row) for row in module_rows if lifecycle_runtime.curriculum_row_effectively_deleted(row)
         ], key_column='module_catalogue_id')
         archived_cohorts = sorted(
-            (row for row in cohort_rows if is_archived(row) and views.clean_str(row.get('cohort_id'))),
-            key=lambda row: views.format_created_at(row.get('deleted_at')), reverse=True,
+            (row for row in cohort_rows if is_archived(row) and catalogue_values.clean_str(row.get('cohort_id'))),
+            key=lambda row: hierarchy_dates.format_created_at(row.get('deleted_at')), reverse=True,
         )
         archived_groups = sorted(
             (row for row in group_rows if is_archived(row)),
-            key=lambda row: views.format_created_at(row.get('deleted_at')), reverse=True,
+            key=lambda row: hierarchy_dates.format_created_at(row.get('deleted_at')), reverse=True,
         )
         archived_modules = sorted(
             (
                 row for row in module_rows
-                if views.curriculum_row_effectively_deleted(row) and views.clean_str(row.get('module_catalogue_id'))
+                if lifecycle_runtime.curriculum_row_effectively_deleted(row) and catalogue_values.clean_str(row.get('module_catalogue_id'))
             ),
-            key=lambda row: views.format_created_at(row.get('deleted_at')), reverse=True,
+            key=lambda row: hierarchy_dates.format_created_at(row.get('deleted_at')), reverse=True,
         )
 
         # Every placed learner, not only 'active': the database refuses the delete for any of them.
         cohort_learners, group_learners = placed_learner_counts()
-        holiday_rows = views.get_holiday_rows_safe()
+        holiday_rows = catalogue_sources.get_holiday_rows_safe()
         cohort_rows_by_id = {
-            views.clean_str(row.get('cohort_id')): row
-            for row in cohort_rows if views.clean_str(row.get('cohort_id'))
+            catalogue_values.clean_str(row.get('cohort_id')): row
+            for row in cohort_rows if catalogue_values.clean_str(row.get('cohort_id'))
         }
-        component_counts = views.archived_module_component_counts(
+        component_counts = lifecycle_runtime.archived_module_component_counts(
             [row.get('module_catalogue_id') for row in archived_modules],
         )
 
@@ -134,20 +151,20 @@ def archive_records():
             for programme in archived_programme_payloads(module_rows, group_rows, cohort_rows)
         ]
         records += [
-            {'kind': 'cohort', 'record': views.archived_cohort_payload(row, archived_groups, cohort_learners, holiday_rows)}
+            {'kind': 'cohort', 'record': cohort_calendar_composition.archived_cohort_payload(row, archived_groups, cohort_learners, holiday_rows)}
             for row in archived_cohorts
         ]
         records += [
-            {'kind': 'group', 'record': views.archived_group_payload(row, cohort_rows_by_id, group_learners)}
-            for row in archived_groups if views.clean_str(row.get('group_id'))
+            {'kind': 'group', 'record': hierarchy_composition.archived_group_payload(row, cohort_rows_by_id, group_learners)}
+            for row in archived_groups if catalogue_values.clean_str(row.get('group_id'))
         ]
         records += [
-            {'kind': 'module', 'record': views.archived_module_payload(row, component_counts)}
+            {'kind': 'module', 'record': catalogue_enrichment.archived_module_payload(row, component_counts)}
             for row in archived_modules
         ]
     for item in records:
         record = item['record']
-        item['key'] = f"{item['kind']}:{views.clean_str(record.get('sourceId') or record.get('id'))}"
+        item['key'] = f"{item['kind']}:{catalogue_values.clean_str(record.get('sourceId') or record.get('id'))}"
     return records
 
 
@@ -161,7 +178,7 @@ def parent_key(item, keys):
     its cohort's delete names the cohort, one archived by a programme's names the
     programme.
     """
-    via = views.clean_str(item['record'].get('archivedViaParent'))
+    via = catalogue_values.clean_str(item['record'].get('archivedViaParent'))
     if not via:
         return None
     above = KINDS[:KINDS.index(item['kind'])]
@@ -200,7 +217,7 @@ def nest_under_parents(records):
 
 def search_text(item):
     record = item['record']
-    return ' '.join(views.clean_str(record.get(field)) for field in (
+    return ' '.join(catalogue_values.clean_str(record.get(field)) for field in (
         'name', 'title', 'id', 'catalogueId', 'standard', 'level', 'programme', 'cohort', 'group',
         'coach', 'tutor', 'schedule',
     )).lower() + ' ' + KIND_LABEL[item['kind']].lower()
@@ -208,7 +225,7 @@ def search_text(item):
 
 def matches_search(query, item):
     """Every word of the query appears somewhere -- the list's own matchesSearch."""
-    terms = [term for term in views.clean_str(query).lower().split() if term]
+    terms = [term for term in catalogue_values.clean_str(query).lower().split() if term]
     if not terms:
         return True
     haystack = search_text(item)
@@ -218,14 +235,14 @@ def matches_search(query, item):
 def programme_of(item):
     record = item['record']
     if item['kind'] == 'programme':
-        return views.clean_str(record.get('sourceId') or record.get('id'))
-    return views.clean_str(record.get('programmeId'))
+        return catalogue_values.clean_str(record.get('sourceId') or record.get('id'))
+    return catalogue_values.clean_str(record.get('programmeId'))
 
 
 def sort_key(item):
     """Newest archive first; undated after dated; then type, then name."""
-    stamp = views.clean_str(item['record'].get('archivedAt'))
-    name = views.clean_str(item['record'].get('name') or item['record'].get('title')).lower()
+    stamp = catalogue_values.clean_str(item['record'].get('archivedAt'))
+    name = catalogue_values.clean_str(item['record'].get('name') or item['record'].get('title')).lower()
     return (0 if stamp else 1, _descending(stamp), KINDS.index(item['kind']), name)
 
 
@@ -240,7 +257,7 @@ def programme_options(records):
         if not identifier or identifier in labels:
             continue
         record = item['record']
-        labels[identifier] = views.clean_str(
+        labels[identifier] = catalogue_values.clean_str(
             record.get('name') if item['kind'] == 'programme' else record.get('programme'),
         ) or identifier
     return sorted(
@@ -250,7 +267,7 @@ def programme_options(records):
 
 
 def bounded_int(value, default, low, high):
-    number = views.parse_int(value, default)
+    number = catalogue_values.parse_int(value, default)
     return max(low, min(high, number))
 
 
@@ -265,18 +282,18 @@ def curriculum_archive_index(request):
     one record.
     """
     records = archive_records()
-    schema = views.CURRICULUM_SCHEMA
+    schema = database_reads.CURRICULUM_SCHEMA
 
-    key = views.clean_str(request.GET.get('key'))
+    key = catalogue_values.clean_str(request.GET.get('key'))
     if key:
         found = next((item for item in records if item['key'] == key), None)
         return JsonResponse({'schema': schema, 'result': found})
 
-    kind = views.clean_str(request.GET.get('type')).lower()
+    kind = catalogue_values.clean_str(request.GET.get('type')).lower()
     if kind not in KINDS:
         kind = ''
-    programme = views.clean_str(request.GET.get('programme'))
-    query = views.clean_str(request.GET.get('q'))
+    programme = catalogue_values.clean_str(request.GET.get('programme'))
+    query = catalogue_values.clean_str(request.GET.get('q'))
     page_size = bounded_int(request.GET.get('pageSize'), PAGE_SIZE_DEFAULT, 1, PAGE_SIZE_MAX)
 
     in_scope = [

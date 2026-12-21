@@ -2,7 +2,7 @@
 
 from coach_api.shared.domain.values import clean_text
 from coach_api.shared.domain.values import normalize_email
-from curriculum_api.views import group_authoring_detail_rows
+from curriculum_api.catalogue.infrastructure.placement_runtime import group_authoring_detail_rows
 from django.db import DatabaseError
 from django.db.models.functions import Lower
 from django.db.models.functions import Trim

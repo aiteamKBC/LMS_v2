@@ -10,6 +10,7 @@ from django.urls import resolve
 
 from learner_api import journal_sources
 from coach_api import dashboard_activity_plan as endpoint
+from coach_api.dashboard.application import activity_plan_counts as plan_counts
 
 
 class DashboardActivityPlanTests(SimpleTestCase):
@@ -30,13 +31,13 @@ class DashboardActivityPlanTests(SimpleTestCase):
             return {'modules': [{'completed': 2, 'total': 8}, {'completed': 1, 'total': 4}],
                     'mainActivities': {'completedNativeComponents': 1, 'nativeComponents': []}}
         previous = journal_sources.enabled()
-        with patch.object(endpoint, 'dashboard_activity_facts', side_effect=facts):
+        with patch.object(plan_counts, 'dashboard_activity_facts', side_effect=facts):
             self.assertEqual(endpoint.plan_activity_counts(self.source, self.profile, as_of=self.now), self.plan)
         self.assertEqual(journal_sources.enabled(), previous)
 
     def test_zero_and_empty_plans_are_not_calculation_failures(self):
         for total, percent in ((12, 0.0), (0, None)):
-            with patch.object(endpoint, 'dashboard_activity_facts', return_value={'modules': [{'completed': 0, 'total': total}]}):
+            with patch.object(plan_counts, 'dashboard_activity_facts', return_value={'modules': [{'completed': 0, 'total': total}]}):
                 self.assertEqual(endpoint.plan_activity_counts(self.source, self.profile, as_of=self.now),
                                  {'completed': 0, 'total': total, 'percent': percent})
 
@@ -44,10 +45,10 @@ class DashboardActivityPlanTests(SimpleTestCase):
         previous = journal_sources.enabled()
         for module in ({'completed': 13, 'total': 12}, {'completed': -1, 'total': 12},
                        {'completed': 1.5, 'total': 12}, {'completed': None, 'total': 12}):
-            with patch.object(endpoint, 'dashboard_activity_facts', return_value={'modules': [module]}):
+            with patch.object(plan_counts, 'dashboard_activity_facts', return_value={'modules': [module]}):
                 with self.assertRaises(ValueError):
                     endpoint.plan_activity_counts(self.source, self.profile, as_of=self.now)
-        with patch.object(endpoint, 'dashboard_activity_facts', side_effect=RuntimeError('Synthetic failure')):
+        with patch.object(plan_counts, 'dashboard_activity_facts', side_effect=RuntimeError('Synthetic failure')):
             with self.assertRaises(RuntimeError):
                 endpoint.plan_activity_counts(self.source, self.profile, as_of=self.now)
         self.assertEqual(journal_sources.enabled(), previous)
@@ -178,7 +179,7 @@ class DashboardActivityPlanTests(SimpleTestCase):
         previous = journal_sources.enabled()
         with patch.object(endpoint, 'close_old_connections') as opened, \
              patch.object(endpoint.connections, 'close_all') as closed, \
-             patch.object(endpoint, 'dashboard_activity_facts', side_effect=RuntimeError('synthetic')):
+             patch.object(plan_counts, 'dashboard_activity_facts', side_effect=RuntimeError('synthetic')):
             with self.assertRaises(RuntimeError):
                 endpoint._read_plan(self.profile, self.now)
         opened.assert_called_once()

@@ -84,7 +84,7 @@ class ShiftHarness(unittest.TestCase):
     def shift(self, graph, targets, stored):
         transport = types.ModuleType('coach_api.views')
         transport.microsoft_graph_request = graph
-        with patch.dict('sys.modules', {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': transport}):
+        with patch.dict('sys.modules', {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport}):
             _warnings, _recreated, proved = self.v.apply_teams_occurrence_shifts(
                 'organizer%40example.invalid', 'series-1', 'Synthetic module',
                 targets, ['learner@example.invalid'], None, stored,
@@ -234,7 +234,7 @@ class AdditionalUpdateLeavesMainTests(unittest.TestCase):
         pkg.__path__ = [str(ROOT)]
         pkg.views = v
         self.modules = patch.dict(sys.modules, {'curriculum_api': pkg, 'curriculum_api.views': v,
-                                                'coach_api': types.ModuleType('coach_api'), 'coach_api.views': transport})
+                                                'coach_api': types.ModuleType('coach_api'), 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport})
         self.modules.start()
         self.addCleanup(self.modules.stop)
         sys.modules.pop('curriculum_api.teams_week_meeting', None)

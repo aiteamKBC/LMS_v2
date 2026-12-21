@@ -8,7 +8,7 @@ from coach_api.shared.domain.dates import format_iso_date_value
 from coach_api.shared.domain.values import build_initials
 from coach_api.shared.domain.values import normalize_email
 from coach_api.shared.domain.values import to_int
-from curriculum_api.views import parse_json_value
+from curriculum_api.catalogue.domain.values import parse_json_value
 from django.http import JsonResponse
 from django.utils import timezone
 

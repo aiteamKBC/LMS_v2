@@ -38,7 +38,8 @@ def is_imported_meeting(record):
 def stored_resources(record, *, include_attendance=False):
     from coach_api.recording_archive import archived_recording_url
     from coach_api.imported_recording_playback import graph_playback_candidate
-    from coach_api.views import public_coach_meeting_artifact, stored_coach_meeting_snapshot
+    from coach_api.meetings.domain.artifacts import public_coach_meeting_artifact
+    from coach_api.meetings.infrastructure.stored_snapshots import stored_coach_meeting_snapshot
 
     try:
         snapshot = _bound_resources(record, stored_coach_meeting_snapshot(record))
@@ -77,7 +78,7 @@ def stored_resources(record, *, include_attendance=False):
 def stored_recording(request, record, artifact_id):
     from coach_api.recording_archive import archived_recording_url
     from coach_api.imported_recording_playback import graph_playback_candidate, stream_imported_recording
-    from coach_api.views import stored_coach_meeting_snapshot
+    from coach_api.meetings.infrastructure.stored_snapshots import stored_coach_meeting_snapshot
 
     try:
         snapshot = _bound_resources(record, stored_coach_meeting_snapshot(record))

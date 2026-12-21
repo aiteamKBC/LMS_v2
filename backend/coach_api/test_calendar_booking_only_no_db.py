@@ -32,7 +32,7 @@ def event(record):
 
 class BookingOnlyCandidateTests(SimpleTestCase):
     @patch('coach_api.reconciliation_links.active_links')
-    @patch('curriculum_api.views.fetch_all')
+    @patch('curriculum_api.catalogue.infrastructure.database_reads.fetch_all')
     def test_legacy_key_with_profile_id_requires_exact_native_proof(self, fetch, links):
         for kind in ('commercial', 'apprenticeship'):
             with self.subTest(kind=kind):
@@ -53,7 +53,7 @@ class BookingOnlyCandidateTests(SimpleTestCase):
                             native_instances=[{**proof, **mismatch}]), [])
 
     @patch('coach_api.reconciliation_links.active_links')
-    @patch('curriculum_api.views.fetch_all')
+    @patch('curriculum_api.catalogue.infrastructure.database_reads.fetch_all')
     def test_old_email_requires_exact_saved_instance_and_calendar_identity(self, fetch, links):
         row = booking(learner_email='old@example.invalid')
         proof = dict(id='instance', learner_id=7, learner_kind='', calendar_event_id=31,

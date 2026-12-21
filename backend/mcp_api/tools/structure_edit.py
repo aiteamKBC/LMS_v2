@@ -201,7 +201,7 @@ class UpdateCohort(_EditTool):
     }, "required": ["cohort_id"], "additionalProperties": False}
 
     def validate(self, request, arguments):
-        from curriculum_api.views import cohort_practical_end_date
+        from curriculum_api.catalogue.domain.hierarchy_dates import cohort_practical_end_date
 
         _enabled()
         record_id = _s(arguments["cohort_id"])

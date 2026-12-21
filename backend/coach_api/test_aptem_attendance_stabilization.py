@@ -12,6 +12,7 @@ from urllib.error import HTTPError
 from unittest.mock import patch
 
 from django.test import RequestFactory, SimpleTestCase
+from curriculum_api.catalogue.tests.parity.composition_test_support import composition_patch
 
 from . import tests_migrated_intelligence as fixtures
 from . import views
@@ -139,9 +140,9 @@ class AptemAttendanceRefreshTests(SimpleTestCase):
             mock('coach_api.views.microsoft_graph_request', side_effect=self.graph)
             mock('coach_api.views.fetch_coach_meeting_transcript_content',
                  return_value={'transcript_text': 'Synthetic decisions', 'transcript_vtt': 'WEBVTT'})
-            mock('curriculum_api.views.teams_online_meeting_owner_id',
-                 return_value='coach@example.invalid')
-            mock('curriculum_api.views.teams_meeting_base_path', return_value=self.base)
+            stack.enter_context(composition_patch('curriculum_api.views.teams_online_meeting_owner_id',
+                                                  return_value='coach@example.invalid'))
+            stack.enter_context(composition_patch('curriculum_api.views.teams_meeting_base_path', return_value=self.base))
             duplicate_query = mock('coach_api.models.CoachCalendarEvent.objects.filter')
             duplicate_query.return_value.exclude.return_value.exists.return_value = False
             mock('coach_api.views.coach_meeting_expected_attendees', return_value=EXPECTED)

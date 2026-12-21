@@ -58,9 +58,11 @@ class PostgresHoursTests(TransactionTestCase):
         super().tearDownClass()
 
     def setUp(self):
-        booking = patch("coach_api.migrated_completion_views.booking_for_overlay", return_value=None)
-        booking.start()
-        self.addCleanup(booking.stop)
+        for target in ("coach_api.migrated_completion_views.booking_for_overlay",
+                       "coach_api.completion.infrastructure.calendar_mirror.booking_for_overlay"):
+            booking = patch(target, return_value=None)
+            booking.start()
+            self.addCleanup(booking.stop)
         hours.query('DELETE FROM "Audit".monthly_audit_signoffs')
         for name in ("manual_month_finalization_events", "learner_monthly_signatures",
                      "learner_monthly_targets", "learner_progress_entries", "reviews", "learners"):

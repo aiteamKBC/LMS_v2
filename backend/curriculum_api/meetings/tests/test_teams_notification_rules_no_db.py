@@ -501,7 +501,7 @@ class WeekMeetingEditTests(unittest.TestCase):
                                               send_week_meeting_change_emails=Mock(return_value={'status': 'complete'}))
         modules = patch.dict(sys.modules, {'curriculum_api': package, 'curriculum_api.views': v,
                                            'curriculum_api.teams_schedule_delivery': self.delivery,
-                                           'coach_api': types.ModuleType('coach_api'), 'coach_api.views': transport})
+                                           'coach_api': types.ModuleType('coach_api'), 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport})
         modules.start()
         self.addCleanup(modules.stop)
         sys.modules.pop('curriculum_api.teams_week_meeting', None)

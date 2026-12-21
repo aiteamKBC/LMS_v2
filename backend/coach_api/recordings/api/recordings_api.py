@@ -21,6 +21,7 @@ from login.identity import accesses_for_staff
 from login.permissions import require_access
 
 from coach_api.models import CoachCalendarEvent
+from coach_api.recordings.infrastructure.coach_directory import coaches as _coaches
 from coach_api.recordings_calendar import FAMILIES, cancelled_bookings, compare_coach_calendar, load_coach_calendar, is_lms_cancelled, _instant, _event_instant
 from coach_api.recordings.infrastructure.recordings_media import in_session_window, session_window
 from coach_api.recordings.infrastructure.recordings_cache import recent_calendar
@@ -51,25 +52,6 @@ def _response(data, status=200):
 def _staff(account):
     from login.workspace_grants import staff_actor
     return staff_actor(account)
-
-
-def _coaches(*, active_only=False):
-    from coach_api.identities import coach_identities
-    from curriculum_api.recording_identities import policy
-
-    excluded = set(policy().get('excluded_staff_ids', []))
-    rows = [row for row in coach_identities() if row.id not in excluded]
-    disabled = set()
-    if active_only and rows:
-        from login.models import LoginAccount
-        disabled = set(LoginAccount.objects.filter(
-            subject_type='staff', is_active=False, subject_id__in=[row.id for row in rows],
-        ).values_list('subject_id', flat=True))
-    return sorted([
-        {'email': row.email, 'name': row.username or row.email}
-        for row in rows
-        if not active_only or (row.id not in disabled and _email(row.status) in ('', 'active', 'fulluser'))
-    ], key=lambda row: (row['name'].casefold(), row['email']))
 
 
 def _learners(owner=None):
@@ -540,7 +522,8 @@ def coaching_recording_session(request):
                               'partial': attendance['state'] == 'unavailable' or media['state'] == 'unavailable' or media.get('check', {}).get('state') == 'failed'})
         except Exception:
             return _response({'error': 'Saved calendar meeting evidence could not be loaded.', 'code': 'session_unavailable'}, 503)
-    from coach_api.views import stored_coach_meeting_snapshot, build_coach_meeting_attendance_tracker
+    from coach_api.meetings.infrastructure.stored_snapshots import stored_coach_meeting_snapshot
+    from coach_api.meetings.infrastructure.graph_snapshot import build_coach_meeting_attendance_tracker
     snapshot = stored_coach_meeting_snapshot(record)
     attendance = snapshot.get('attendance') or {}
     job = None
@@ -691,7 +674,7 @@ def coaching_recording_content(request):
             response = _response(manifest or {'kind': 'microsoft'})
             response['Cache-Control'] = 'private, no-store'
             return response
-        from coach_api.views import get_graph_settings, microsoft_graph_request
+        from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_request
         from coach_api.recordings_cache import recent_read
         from coach_api.recordings_transport import valid_range, recording_response
         from urllib.parse import quote

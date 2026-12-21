@@ -21,7 +21,7 @@ def calendar_reader():
     if original:
         yield original.read
         return
-    from coach_api.views import get_graph_settings, microsoft_graph_token
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_token
 
     settings = get_graph_settings()
     base = settings['base_url'].rstrip('/')

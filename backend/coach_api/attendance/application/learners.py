@@ -8,8 +8,8 @@ from coach_api.shared.domain.values import build_initials
 from coach_api.shared.domain.values import clean_text
 from coach_api.shared.domain.values import percentage
 from coach_api.shared.domain.values import to_number
-from curriculum_api.views import GROUPS_TABLE
-from curriculum_api.views import authoring_fetch_all
+from curriculum_api.catalogue.infrastructure.authoring_schema_runtime import GROUPS_TABLE
+from curriculum_api.catalogue.infrastructure.authoring_runtime import authoring_fetch_all
 from learner_api.active_users import components_target_to_date
 from learner_api.active_users import current_week_label
 from coach_api.caseload.application.plan_pacing import plan_pacing_source

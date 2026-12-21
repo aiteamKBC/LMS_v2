@@ -52,7 +52,7 @@ def _artifact_row(event_key, artifact_id, database):
 def prepare_archive(record, candidate, database):
     """None is verified generic/Native; an uncertain imported scope raises."""
     from coach_api.background_meeting_sync import imported_context
-    from coach_api.views import stored_coach_meeting_snapshot
+    from coach_api.meetings.infrastructure.stored_snapshots import stored_coach_meeting_snapshot
     context = imported_context(record)
     if context is None:
         return None

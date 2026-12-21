@@ -37,7 +37,7 @@ def selected_rows(profiles, occurrence_id, timing):
     its state. Target schedules are retained to distinguish an assigned lecture
     from a recovery guest, exactly as the full register does.
     """
-    from coach_api.bulk_attendance import attendance_version
+    from coach_api.attendance.application.attendance_version import attendance_version
 
     available = [profile for profile in profiles if getattr(profile, '_caseload_source', None) is not None]
     if not available:

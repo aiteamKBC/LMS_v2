@@ -28,7 +28,7 @@ from coach_api.timetable.domain.events import LMS_INTRODUCTION_EVENT_TYPE
 from coach_api.timetable.domain.events import build_catchup_template_event_key
 from coach_api.timetable.infrastructure.calendar_records import fetch_calendar_event_records
 from coach_api.timetable.infrastructure.calendar_records import fetch_standalone_event_records
-from curriculum_api.views import curriculum_read_scope
+from curriculum_api.catalogue.infrastructure.cache_runtime import curriculum_read_scope
 from config.performance import stage as performance_stage
 from datetime import date
 import curriculum_api.review_management.domain.occurrence_identity as review_domain_occurrence_identity

@@ -24,7 +24,7 @@ def verified_meeting(record, *, owner_email, event_type):
     before it advances an overlay, kept in one place so the Coach booking, the
     learner booking and the initializer cannot drift apart.
     """
-    from coach_api.views import calendar_record_has_launch_url
+    from coach_api.timetable.infrastructure.calendar_records import calendar_record_has_launch_url
 
     return bool(
         record

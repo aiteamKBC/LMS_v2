@@ -27,7 +27,7 @@ def _open_graph(request):
 
 def graph_playback_candidate(record, snapshot, artifact):
     """A saved recording can be *attempted* at Graph; this does not prove bytes exist."""
-    from coach_api.views import has_graph_credentials
+    from coach_api.shared.infrastructure.graph_client import has_graph_credentials
 
     metadata = artifact.get('metadata') or {}
     meeting_id = metadata.get('_lms_verified_online_meeting_id') if isinstance(metadata, dict) else None
@@ -48,7 +48,7 @@ def graph_playback_candidate(record, snapshot, artifact):
 def stream_imported_recording(request, record, snapshot, artifact):
     """Recheck the provider meeting before requesting bytes for one saved ID."""
     from coach_api.actual_session_resolution import review_meeting_target
-    from coach_api.views import get_graph_settings, microsoft_graph_token
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_token
 
     if not graph_playback_candidate(record, snapshot, artifact):
         return _unavailable()

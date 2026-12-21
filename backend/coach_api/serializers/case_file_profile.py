@@ -3,7 +3,9 @@ from types import SimpleNamespace
 
 
 def serialize_case_file_profile(profile, source):
-    from coach_api.views import caseload_profile_start_date, clean_text, student_activity_available
+    from coach_api.caseload.domain.learner_rows import caseload_profile_start_date
+    from coach_api.shared.domain.values import clean_text
+    from learner_api.student_activity_access import student_activity_available
 
     def text(profile_field, source_field):
         return clean_text(getattr(profile, profile_field, None) or getattr(source, source_field, None)) or None

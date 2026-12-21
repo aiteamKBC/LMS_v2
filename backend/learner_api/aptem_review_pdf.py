@@ -28,7 +28,7 @@ def imported_review_for_source(source, aptem_review_id, *, kind):
     """
     if source is None or not str(aptem_review_id or '').strip():
         return None
-    from coach_api.views import get_learner_db_alias
+    from coach_api.shared.infrastructure.databases import get_learner_db_alias
 
     connection = connections[get_learner_db_alias()]
     with connection.cursor() as cursor:

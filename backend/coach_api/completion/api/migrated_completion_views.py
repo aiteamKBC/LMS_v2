@@ -19,7 +19,28 @@ from coach_api.migrated_reopening import check_revision
 from coach_api.migrated_template_sync import TemplateSyncConflict, active_answers, synchronize_definition_locked
 from learner_api.models import EnrolmentUser, LearnerProfile
 from coach_api.reviews.infrastructure.review_sources import booking_for_overlay
+from coach_api.completion.infrastructure.calendar_mirror import mirror_status
 from login.permissions import authenticate_request
+
+__all__ = [
+    'CoachCalendarEvent',
+    'migrated_review_submit',
+    'migrated_review_coach_sign',
+    'migrated_review_party_csrf',
+    'migrated_review_party_detail',
+    'migrated_review_party_answers',
+    'migrated_review_party_pdf',
+    'migrated_review_party_sign',
+    'migrated_review_complete',
+    'progress_review_summary_save',
+    'migrated_review_generate_pdf',
+    'migrated_review_pdf_response',
+]
+
+
+def _mirror_status(overlay):
+    """Mirror the review status onto its own booking, found through this module."""
+    return mirror_status(overlay, find=booking_for_overlay)
 
 
 def _payload(request):
@@ -31,7 +52,7 @@ def _payload(request):
 
 
 def _coach_review(request, review_id, *, pdf_only=False):
-    from coach_api.views import _imported_review_definition
+    from coach_api.reviews.application.definitions import _imported_review_definition
     if not review_id.startswith("imported-review:"):
         return None, None
     owner = authenticated_coach_email(request).strip().casefold()
@@ -40,28 +61,13 @@ def _coach_review(request, review_id, *, pdf_only=False):
 
 
 def _locked_overlay(owner, definition, *, lock_calendar=False):
-    from coach_api.views import _owned_migrated_overlay
+    from coach_api.calendar_booking.application.reservations import _owned_migrated_overlay
     return _owned_migrated_overlay(owner, definition, lock=True, lock_calendar=lock_calendar)
 
 
 def _response(owner, review_id):
-    from coach_api.views import _imported_review_definition
+    from coach_api.reviews.application.definitions import _imported_review_definition
     return JsonResponse(_imported_review_definition(owner, review_id))
-
-
-def _mirror_status(overlay):
-    """Mirror LMS local status on only this review's existing calendar row."""
-    update = {"status": overlay.status}
-    if overlay.status == ImportedReviewInstance.STATUS_COMPLETED:
-        update["review_completed_at"] = overlay.completed_at
-    calendar = booking_for_overlay(overlay, lock=True)
-    from coach_api.review_followup import follows_booking
-    if follows_booking(overlay, calendar):
-        from coach_api.review_followup import refresh_followup
-        refresh_followup(overlay)
-        return  # Review completion must not rewrite the original appointment.
-    if calendar:
-        CoachCalendarEvent.objects.filter(pk=calendar.pk).update(**update)
 
 
 @transaction.atomic
@@ -97,7 +103,7 @@ def migrated_review_submit(request, review_id):
                 return JsonResponse({"detail": "The review template changed. Reopen the review and check its latest questions before submitting. Your saved answers are unchanged.", "code": "template_sync_changed"}, status=409)
             answers = (payload["answers"] if "answers" in payload
                        else active_answers(overlay.template_snapshot, overlay.answers))
-            from coach_api.views import _validated_imported_review_planning
+            from coach_api.reviews.application.imported import _validated_imported_review_planning
             planning = _validated_imported_review_planning(overlay, payload, owner, completing=True)
             record_answer_edit(overlay, answers, actor=owner,
                                edited_fields=payload.get("editedFields") if isinstance(payload.get("editedFields"), list) else ())
@@ -152,7 +158,7 @@ def migrated_review_coach_sign(request, review_id):
         synced = mcm_monthly_log.sync(overlay.learner_id,
                                     definition.get('instance', {}).get('targetDate'),
                                     saved.signature, saved.signer_name)
-        from coach_api.views import _imported_review_definition
+        from coach_api.reviews.application.definitions import _imported_review_definition
         updated = _imported_review_definition(owner, review_id)
         updated['coachMonthlyLog'] = synced
         return JsonResponse(updated)
@@ -169,7 +175,7 @@ def _party_overlay(review_id, account, *, lock=False, lock_calendar=False, allow
         if owned is None:
             return None
         # Match submission, rescheduling and reconciliation lock order.
-        from coach_api.views import lock_learner_calendar
+        from coach_api.calendar_booking.application.reservations import lock_learner_calendar
         lock_learner_calendar(owned.learner_id)
         booking_for_overlay(owned, lock=True)
         # Revalidate the participant's ownership after acquiring parent locks.
@@ -194,7 +200,7 @@ def _party_overlay(review_id, account, *, lock=False, lock_calendar=False, allow
         return None
     if account.role == "employer" and account.subject_id != learner.employer_id:
         return None
-    from coach_api.views import get_learner_db_alias
+    from coach_api.shared.infrastructure.databases import get_learner_db_alias
     with connections[get_learner_db_alias()].cursor() as cursor:
         cursor.execute('SELECT status, completed_date FROM "Learner".reviews WHERE id = %s AND learner_id = %s', [overlay.source_review_id, overlay.learner_profile_id])
         source = cursor.fetchone()
@@ -233,7 +239,7 @@ def migrated_review_party_detail(request, review_id):
 
 
 def _party_definition(overlay, account):
-    from coach_api.views import _imported_review_definition
+    from coach_api.reviews.application.definitions import _imported_review_definition
     # _party_overlay already established learner/employer/source authority.
     # Historical ownership is not membership of the former Coach's caseload.
     profile = LearnerProfile.objects.filter(pk=overlay.learner_id).first()
@@ -284,7 +290,7 @@ def migrated_review_party_answers(request, review_id):
             check_answer_version(overlay, payload)
             # Read-only party GETs never change the template. A write checks the
             # current managed rules under the same locks as coach saves.
-            from coach_api.views import _imported_review_definition
+            from coach_api.reviews.application.definitions import _imported_review_definition
             definition = _imported_review_definition(overlay.owner_email, overlay.event_key)
             if not definition or not definition.get("migratedForm") or definition.get("readOnly"):
                 return JsonResponse({"detail": "This review is read-only."}, status=409)
@@ -348,7 +354,7 @@ def migrated_review_party_sign(request, review_id):
                 check_revision(overlay, payload)
                 month = None
                 if copy_log and not migrated_monthly_log.saved_state(overlay):
-                    from coach_api.views import _imported_review_definition
+                    from coach_api.reviews.application.definitions import _imported_review_definition
                     definition = _imported_review_definition(overlay.owner_email, overlay.event_key)
                     option = migrated_monthly_log.signing_option(overlay, account, definition or {})
                     if not option:
@@ -429,7 +435,8 @@ def _pdf_context(overlay, definition=None):
         # mutation permission nor membership of the original coach's caseload.
         # Only persisted identity/date display context is read, never live form,
         # template, learner progress or meeting intelligence services.
-        from coach_api.views import _review_learner_identity, get_learner_db_alias
+        from coach_api.reviews.application.instances import _review_learner_identity
+        from coach_api.shared.infrastructure.databases import get_learner_db_alias
         profile = LearnerProfile.objects.filter(pk=overlay.learner_id).first()
         with connections[get_learner_db_alias()].cursor() as cursor:
             cursor.execute(

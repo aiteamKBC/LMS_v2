@@ -11,7 +11,8 @@ from curriculum_api.review_management.domain.pdf_policy import pdf_availability
 @require_GET
 def coach_mcm_pdf(request, instance_id):
     from django.http import JsonResponse
-    from coach_api.views import _authorized_review_instance, _imported_review_definition
+    from coach_api.reviews.api.access import _authorized_review_instance
+    from coach_api.reviews.application.definitions import _imported_review_definition
     from coach_api.auth import authenticated_coach_email
     from coach_api.models import CoachCalendarEvent
     from learner_api.models import LearnerProfile, EnrolmentUser

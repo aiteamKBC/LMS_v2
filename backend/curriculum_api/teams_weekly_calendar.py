@@ -75,7 +75,7 @@ def save_weekday_calendar(payload, graph_settings, series=None):
     The manifest is saved after each Graph write. A partial failure can be retried
     through the existing update endpoint without creating the successful days again.
     """
-    from coach_api.views import microsoft_graph_request
+    from coach_api.shared.infrastructure.graph_client import microsoft_graph_request
     from . import views as v
     from .teams_presenter_roles import roles_changed
     series = series or {}

@@ -472,7 +472,7 @@ def build_overview(context):
     rows = compact_module_progress(parts['progress'])
     # Reuse the established source/profile precedence and business-date pacing.
     from coach_api.selectors.otjh import learner_programme_window
-    from coach_api.views import apply_otjh_to_date_metrics
+    from coach_api.caseload.application.metrics import apply_otjh_to_date_metrics
     start, end = learner_programme_window(context.profile, context.source)
     hours = metrics['otjh']
     paced = apply_otjh_to_date_metrics({'otjhCompleted': hours['actual'],
@@ -514,7 +514,7 @@ def project_month_focus(response, month):
 
 def programme_window(context):
     from coach_api.selectors.otjh import learner_programme_window
-    from coach_api.views import format_date
+    from coach_api.shared.domain.dates import format_date
     start, end = learner_programme_window(context.profile, context.source)
     return {'startDate': format_date(start) if start else None,
             'plannedEndDate': format_date(end) if end else None}
@@ -541,7 +541,7 @@ def build_header_summary(context, learner_id):
             return None, f'Unable to load {name}.'
 
     def next_session():
-        from coach_api.views import _case_file_next_session
+        from coach_api.caseload.api.views import _case_file_next_session
         event = _case_file_next_session(context.coach, context.profile)
         if event is None:
             return None
@@ -551,7 +551,7 @@ def build_header_summary(context, learner_id):
         return {key: value for key, value in event.items() if key in fields}
 
     def reviews():
-        from coach_api.views import _case_file_review_events
+        from coach_api.caseload.api.views import _case_file_review_events
         events, _issues = _case_file_review_events(context.coach, context.profile)
         fields = {'learnerId', 'enrolmentId', 'status', 'scheduledDate', 'scheduledTime', 'date',
                   'targetDate', 'source', 'reviewTypeName', 'reviewTypeCode'}

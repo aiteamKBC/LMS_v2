@@ -105,7 +105,7 @@ def _queue_remote_fetch(asset, client, source, token, artifact):
         download = resolve_recording_download(source, token)
         if not download:
             from .meetings.infrastructure.session_cloud_archive import matched_recording_download
-            from coach_api.views import get_graph_settings, microsoft_graph_request
+            from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_request
             try:
                 matched = matched_recording_download(artifact, artifact.get('organizer_email'), source, token,
                     graph_get=microsoft_graph_request, graph_base=get_graph_settings()['base_url'])
@@ -211,7 +211,7 @@ def enqueue_recording(series, occurrence, artifact, module):
 
 def transfer_recording(asset, *, lease_id=None):
     """Called after the existing video worker has claimed its normal lease."""
-    from coach_api.views import microsoft_graph_token
+    from coach_api.shared.infrastructure.graph_client import microsoft_graph_token
     from .session_results import read
     rows = read('''SELECT a.*,o.scheduled_start,o.join_url AS occurrence_join_url,
         o.online_meeting_id AS occurrence_meeting_id,s.* FROM curriculum.live_session_artifacts a

@@ -316,7 +316,7 @@ def leftover_preview(live_id, payload, actor, series, rows, saved):
 
 def graph_action(series, command, comment, notify_attendees=True, *, before_send=None):
     """Exactly one attempted mutation. Transport errors are never auto-retried."""
-    from coach_api.views import get_graph_settings, microsoft_graph_token
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_token
     try:
         settings = get_graph_settings()
         from .teams_original_calendar import current_calendar

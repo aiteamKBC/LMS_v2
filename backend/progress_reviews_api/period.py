@@ -2,12 +2,12 @@
 
 Progress Review PPTX generation reuses the review cadence already implemented
 for the coach calendar
-(coach_api.views.TIMETABLE_PROGRESS_REVIEW_INTERVAL / iterate_generated_schedule_dates)
+(coach_api.reviews.infrastructure.templates.TIMETABLE_PROGRESS_REVIEW_INTERVAL /
+coach_api.timetable.application.events.iterate_generated_schedule_dates)
 rather than inventing a second notion of "when the reviews fall" for the same
 learner — the generated calendar and the PPTX pack must always agree on review
 numbering and dates. Imported lazily inside functions (not at module import
-time) because coach_api.views is a very large module and learner_api.calendar
-already imports from it the same way for the same reason.
+time), so loading this app does not load coach code.
 
 Vocabulary used throughout this app:
   review date            the date the review meeting itself falls/fell on.
@@ -35,7 +35,8 @@ def _interval(programme_id: Optional[str] = None) -> timedelta:
     so every existing caller of generated_review_dates (none of which pass a
     programme_id today) keeps its exact current behaviour unchanged.
     """
-    from coach_api.views import TIMETABLE_PROGRESS_REVIEW_INTERVAL, REVIEW_TYPE_CODE_PROGRESS_REVIEW
+    from coach_api.reviews.infrastructure.templates import TIMETABLE_PROGRESS_REVIEW_INTERVAL
+    from coach_api.reviews.domain.types import REVIEW_TYPE_CODE_PROGRESS_REVIEW
     if programme_id:
         from curriculum_api.review_management.application.learner_occurrences import get_review_type_template
         from curriculum_api.review_management.domain.instance_rules import template_recurrence_config
@@ -84,7 +85,7 @@ def generated_review_dates(
     `start_date` (12 weeks, unless `programme_id`'s Progress Review template
     says otherwise -- see `_interval`).
     """
-    from coach_api.views import iterate_generated_schedule_dates
+    from coach_api.timetable.application.events import iterate_generated_schedule_dates
     yield from iterate_generated_schedule_dates(
         start_date, end_date, _interval(programme_id), range_start=range_start, range_end=range_end,
     )

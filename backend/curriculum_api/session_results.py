@@ -146,7 +146,7 @@ def college_tenant_id():
     """The college's Entra tenant, read from configuration (no Graph call)."""
 
     try:
-        from coach_api.views import get_graph_settings
+        from coach_api.shared.infrastructure.graph_client import get_graph_settings
         return get_graph_settings().get('tenant_id') or ''
     except Exception:
         log.warning('Could not read the Microsoft tenant setting for the account check.')

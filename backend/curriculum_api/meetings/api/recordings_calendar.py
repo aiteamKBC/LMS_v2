@@ -49,7 +49,7 @@ def calendar_matches(request):
             WHERE s.status NOT IN ('deleted','superseded','failed') AND o.scheduled_start>=%s AND o.scheduled_start<%s''',
             [start.replace(tzinfo=None), end.replace(tzinfo=None)])
         series = read("SELECT join_url FROM curriculum.live_sessions WHERE status NOT IN ('deleted','superseded','failed')")
-        from coach_api.views import microsoft_graph_request, get_graph_settings
+        from coach_api.shared.infrastructure.graph_client import microsoft_graph_request, get_graph_settings
         from ...meetings.domain.session_graph import collection
         from ...teams_weekly_calendar import graph_event_utc
         query = urlencode({'startDateTime': start.isoformat(), 'endDateTime': end.isoformat(), '$top': 100,

@@ -11,13 +11,9 @@ from coach_api.migrated_session_scope import (meeting_artifacts, meeting_reports
                                               snapshot_version, validate_attendance_response)
 from coach_api.migrated_intelligence_views import _graph_target_failure, stamp_review_resources
 from coach_api.bound_actual_session import BoundSessionConflict, bound_session
-from coach_api.views import (
-    apply_teams_attendance_status_transition,
-    coach_meeting_snapshot_tables_ready,
-    fetch_coach_meeting_graph_snapshot,
-    persist_coach_meeting_snapshots,
-    stored_coach_meeting_snapshot,
-)
+from coach_api.meetings.application.attendance import apply_teams_attendance_status_transition
+from coach_api.meetings.infrastructure.stored_snapshots import coach_meeting_snapshot_tables_ready, persist_coach_meeting_snapshots, stored_coach_meeting_snapshot
+from coach_api.meetings.infrastructure.graph_snapshot import fetch_coach_meeting_graph_snapshot
 
 
 class Command(BaseCommand):

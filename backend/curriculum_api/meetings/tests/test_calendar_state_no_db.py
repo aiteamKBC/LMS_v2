@@ -385,7 +385,7 @@ class BoundaryTests(unittest.TestCase):
         namespace = {'contextmanager': contextmanager, 'time': time, 'CalendarStateError': CalendarStateError,
                      'httpx': types.SimpleNamespace(Client=lambda **kwargs: nullcontext(client))}
         functions(ROOT / 'teams_calendar_state.py', {'calendar_reader'}, namespace)
-        with patch.dict(sys.modules, {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': graph}):
+        with patch.dict(sys.modules, {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': graph, 'coach_api.shared.infrastructure.graph_client': graph}):
             with namespace['calendar_reader']() as read:
                 self.assertIsNone(read('users/owner/events/master?$select=id'))
                 for path in ['users/missing', 'users/owner/events/master/instances', 'users/owner/calendars']:
@@ -408,7 +408,7 @@ class BoundaryTests(unittest.TestCase):
                      'httpx': types.SimpleNamespace(HTTPError=transport_error,
                          Client=lambda **kwargs: nullcontext(client))}
         functions(ROOT / 'teams_calendar_state.py', {'calendar_reader'}, namespace)
-        with patch.dict(sys.modules, {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': graph}):
+        with patch.dict(sys.modules, {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': graph, 'coach_api.shared.infrastructure.graph_client': graph}):
             with namespace['calendar_reader']() as read:
                 self.assertEqual(read('users/owner/events/master?$select=id'), {'id': 'master'})
         self.assertEqual(client.get.call_count, 2)

@@ -17,6 +17,8 @@ from curriculum_api.meetings.infrastructure import session_attachment_policy as 
 from curriculum_api.meetings.infrastructure import session_attachment_storage as storage
 from curriculum_api.meetings.infrastructure import session_attachment_import as importer
 from curriculum_api.meetings.api import session_attachments as attachments
+from curriculum_api.meetings.infrastructure import session_attachment_files as attachment_files
+from curriculum_api.catalogue.tests.parity.composition_test_support import composition_patch
 
 OCCURRENCE = {'id': 'O1', 'live_session_id': 'S1', 'scheduled_start': '2026-11-26T09:00:00Z',
               'scheduled_end': '2026-11-26T10:00:00Z', 'status': 'scheduled'}
@@ -129,9 +131,9 @@ class TransferTests(unittest.TestCase):
              patch('django.utils.timezone.now', return_value=datetime(2026, 11, 26, 12, tzinfo=timezone.utc)), \
              patch('coach_api.views.microsoft_graph_token', return_value='header.' + claims + '.signature'), \
              patch('coach_api.views.microsoft_graph_request', side_effect=graph), \
-             patch('curriculum_api.views.live_session_meeting_groups', return_value=[('users/U/onlineMeetings/M', [OCCURRENCE])]), \
+             composition_patch('curriculum_api.views.live_session_meeting_groups', return_value=[('users/U/onlineMeetings/M', [OCCURRENCE])]), \
              patch.object(importer, 'download_file', return_value=io.BytesIO(b'%PDF-test')), \
-             patch.object(attachments, 'save_file') as save:
+             patch.object(attachment_files, 'save_file') as save:
             self.assertEqual(importer.sync_series_attachments('S1'), [])
         self.assertEqual(save.call_args.args[0]['id'], 'O1')
         self.assertEqual(len(save.call_args.kwargs['source_reference']), 64)
@@ -143,7 +145,7 @@ class TransferTests(unittest.TestCase):
         self.assertEqual(size, 15)
         for data in (b'', b'<html>not PDF</html>'):
             with self.assertRaises(policy.AttachmentError): attachments.prepare_file(io.BytesIO(data), 'Slides.pdf')
-        with patch.object(attachments, 'MAX_FILE_BYTES', 4), self.assertRaises(policy.AttachmentError):
+        with patch.object(attachment_files, 'MAX_FILE_BYTES', 4), self.assertRaises(policy.AttachmentError):
             attachments.prepare_file(io.BytesIO(b'12345'), 'notes.txt')
 
     def test_storage_configuration_never_uses_stream_keys(self):
@@ -178,8 +180,8 @@ class TransferTests(unittest.TestCase):
         cursor = Mock(); cursor.__enter__ = Mock(return_value=cursor); cursor.__exit__ = Mock()
         cursor.fetchone.side_effect = [('O1',), ({'lmsSessionAttachment': {'fileName': 'First.pdf', 'contentType': 'application/pdf', 'sizeBytes': 9, 'sourceReferences': []}},)]
         connection = Mock(); connection.cursor.return_value = cursor
-        with patch.object(attachments, 'connections', {'default': connection}), \
-             patch.object(attachments.transaction, 'atomic', return_value=nullcontext()), \
+        with patch.object(attachment_files, 'connections', {'default': connection}), \
+             patch.object(attachment_files.transaction, 'atomic', return_value=nullcontext()), \
              patch('curriculum_api.session_results.read', return_value=[{'status': 'ready', 'blob_name': 'saved'}]), \
              patch.object(storage, 'store') as upload:
             a = attachments.save_file(OCCURRENCE, io.BytesIO(b'%PDF-same'), 'Again.pdf', source_reference='reference')

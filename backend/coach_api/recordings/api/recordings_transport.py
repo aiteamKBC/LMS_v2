@@ -26,7 +26,7 @@ def valid_range(value):
 
 
 def open_source(base, recording_id, byte_range=None, if_range=None):
-    from coach_api.views import get_graph_settings, microsoft_graph_token
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_token
     graph = get_graph_settings()['base_url'].rstrip('/')
     if urlsplit(graph).scheme != 'https' or urlsplit(graph).hostname != 'graph.microsoft.com':
         raise ValueError('Microsoft recording transport is unavailable.')

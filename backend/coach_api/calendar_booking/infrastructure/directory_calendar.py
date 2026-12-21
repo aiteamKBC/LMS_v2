@@ -79,7 +79,11 @@ def read_missing_bookings(coach_emails, rows, start_date, end_date):
     load them once, hydrate their canonical learner rows once, and reuse the
     normal event serializer in bulk.
     """
-    from coach_api import views
+    from coach_api.reviews.infrastructure.templates import (
+        review_titles_by_template,
+        review_type_fields_by_template,
+    )
+    from coach_api.timetable.application.events import build_catchup_calendar_event
     from learner_api.models import LearnerProfile
     from coach_api.meeting_outcomes import annotate_meeting_outcomes
 
@@ -134,12 +138,12 @@ def read_missing_bookings(coach_emails, rows, start_date, end_date):
         )
     }
     template_ids = {record.review_template_id for record in missing if record.review_template_id}
-    review_types = views.review_type_fields_by_template(template_ids)
-    review_titles = views.review_titles_by_template(template_ids)
+    review_types = review_type_fields_by_template(template_ids)
+    review_titles = review_titles_by_template(template_ids)
     result = defaultdict(list)
     all_events = []
     for record in missing:
-        event = views.build_catchup_calendar_event(
+        event = build_catchup_calendar_event(
             record,
             owner_name=record.owner_name,
             learner=profiles.get(record.learner_profile_id),

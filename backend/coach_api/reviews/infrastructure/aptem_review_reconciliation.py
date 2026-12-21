@@ -587,17 +587,23 @@ def classify_aptem_review_preview(
 
 def build_aptem_review_reconciliation_preview(learner, owner_email, *, today=None):
     """Read current sources for one already-authorized Aptem learner."""
-    from coach_api import views
+    from coach_api.caseload.infrastructure.profiles import fetch_source_schedule_rows
+    from coach_api.reviews.infrastructure.templates import resolve_curriculum_programme_id
+    from coach_api.shared.infrastructure.databases import get_learner_db_alias
+    from coach_api.timetable.application.review_events import (
+        resolve_review_anchor_date,
+        resolve_schedule_window,
+    )
 
     if schema_gate.runtime_bootstrap_allowed():
         raise RuntimeError("Read-only preview requires provisioned Curriculum schema.")
     today = today or datetime.now(ZoneInfo(settings.TIME_ZONE)).date()
-    programme_id = views.resolve_curriculum_programme_id(
+    programme_id = resolve_curriculum_programme_id(
         getattr(learner, "programme_id", None) or getattr(learner, "programme", None)
     )
-    commercial, enrolment = views.fetch_source_schedule_rows([learner])
-    anchor, reason = views.resolve_review_anchor_date(learner.id, commercial, enrolment)
-    window_start, window_end = views.resolve_schedule_window(learner.id, commercial, enrolment, learner)
+    commercial, enrolment = fetch_source_schedule_rows([learner])
+    anchor, reason = resolve_review_anchor_date(learner.id, commercial, enrolment)
+    window_start, window_end = resolve_schedule_window(learner.id, commercial, enrolment, learner)
     missing_reason = reason
     if not programme_id:
         missing_reason = missing_reason or "missing_curriculum_programme"
@@ -635,7 +641,7 @@ def build_aptem_review_reconciliation_preview(learner, owner_email, *, today=Non
                 template_cache={programme_id: all_templates}, learner_scope=scope,
             )
 
-    with connections[views.get_learner_db_alias()].cursor() as cursor:
+    with connections[get_learner_db_alias()].cursor() as cursor:
         cursor.execute('''
             SELECT id, learner_id, aptem_review_id, review_name, review_type,
                    reviewer_name, learner_name, planned_scheduled_date,

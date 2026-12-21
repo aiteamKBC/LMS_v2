@@ -86,7 +86,7 @@ def require_credit_month(overlay, owner, month):
     family = (overlay.template_snapshot.get('templateSource') or {}).get('family') or overlay.migrated_template.review_family
     if family == 'MCM':
         return require_mcm_credit_month(owner, month)
-    from curriculum_api.learner_activity_status import require_open_month
+    from curriculum_api.reporting.infrastructure.open_month import require_open_month
     from old_otjh.service import ServiceError
     try:
         require_open_month(owner, month)

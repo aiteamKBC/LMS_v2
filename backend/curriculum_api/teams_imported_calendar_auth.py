@@ -163,7 +163,7 @@ def _frontend_origin(request):
 
 
 def _configuration(request, series, *, browser_origin=None):
-    from coach_api.views import get_graph_settings
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings
     from login.microsoft_sso import config, missing_settings
     value = config()
     if missing_settings():

@@ -159,7 +159,7 @@ def _target(request, arguments):
 
 def component_body(target, type_, title, description, defaults, *, hours=None, points=None, settings=None):
     """The single-component create body; ``defaults`` is ``(hours, points, reflection, tutor)``."""
-    from curriculum_api.views import normalise_component_settings_payload
+    from curriculum_api.catalogue.domain.component_settings import normalise_component_settings_payload
 
     default_hours, default_points, reflection, tutor = defaults
     settings = normalise_component_settings_payload(type_, settings or {})
@@ -219,7 +219,7 @@ def _locked_parents(target):
     course owns its rows in native free-course storage, not the module/week tables.
     """
     from curriculum_api import learning_storage
-    from curriculum_api.views import AUTHORING_MODULES_TABLE, AUTHORING_WEEKS_TABLE, authoring_table_name
+    from curriculum_api.catalogue.infrastructure.database_reads import AUTHORING_MODULES_TABLE, AUTHORING_WEEKS_TABLE, authoring_table_name
 
     if not connection.features.has_select_for_update:
         raise ToolError("Component creation requires a database supporting parent row locks.")
@@ -268,7 +268,7 @@ class CreateComponent(LiveModuleWarning, WriteTool):
     }, "required": ["module_id", "week_id", "type", "title"], "additionalProperties": False}
 
     def validate(self, request, arguments):
-        from curriculum_api.views import validate_component_authoring_payload
+        from curriculum_api.catalogue.infrastructure.content_validation_runtime import validate_component_authoring_payload
 
         if arguments.get("type") not in DEFAULTS:
             raise ToolError("Choose a supported non-Teams content type.")

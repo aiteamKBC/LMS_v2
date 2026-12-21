@@ -31,14 +31,15 @@ def strict_imported_meeting_target(record, *, identity_out=None, native=False):
     The shared resolver intentionally retains its older first-result contract.
     Imported Check Session calls this stricter resolver.
     """
-    from coach_api.views import clean_text, microsoft_graph_request
-    from curriculum_api.views import teams_meeting_base_path, teams_online_meeting_owner_id
+    from coach_api.shared.domain.values import clean_text
+    from coach_api.shared.infrastructure.graph_client import microsoft_graph_request
+    from curriculum_api.meetings.infrastructure.calendar_runtime import teams_meeting_base_path, teams_online_meeting_owner_id
 
     organizer = clean_text(record.graph_organizer_email) or clean_text(record.owner_email)
     event_id = clean_text(record.graph_event_id)
     if not organizer or not event_id:
         return '', _target_error('MEETING_TARGET_UNVERIFIED')
-    from coach_api.outlook_review_links import event_mailbox
+    from coach_api.reviews.infrastructure.outlook_occurrences import event_mailbox
     event = microsoft_graph_request('GET',
         f"users/{urlparse.quote(event_mailbox(record, organizer), safe='')}/events/{urlparse.quote(event_id, safe='')}")
     if not isinstance(event, dict) or clean_text(event.get('id')) != event_id:

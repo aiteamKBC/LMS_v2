@@ -663,7 +663,7 @@ def event_note_lines(base_event: dict, record: CoachCalendarEvent | None) -> lis
 
 
 def overlay_calendar_record(base_event: dict, record: CoachCalendarEvent | None, imported_overlay=None, *, compact=False) -> dict:
-    from coach_api.outlook_review_links import guest_booking
+    from coach_api.reviews.domain.outlook_occurrence import guest_booking
     event = dict(base_event)
     if guest_booking(record):
         event["organizerManaged"] = True

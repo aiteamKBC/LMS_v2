@@ -11,6 +11,7 @@ from django.http import JsonResponse
 from django.test import RequestFactory, SimpleTestCase
 
 from . import views, migrated_previous
+from coach_api.reviews.infrastructure import previous_review_sources as previous_sources
 from .migrated_review_planning import planning_response
 
 TARGET = {'id': 'goal-1', 'focus': 'Action', 'evidence': 'Evidence', 'dueAt': '2026-12-10T09:00:00Z'}
@@ -144,9 +145,9 @@ class PreviousPlanningReadTests(SimpleTestCase):
         caseload.assert_not_called()
 
     def test_radar_carry_forward_keeps_exact_family_while_planning_can_combine_prs(self):
-        with patch.object(migrated_previous, 'connections') as connections, \
+        with patch.object(previous_sources, 'connections') as connections, \
              patch.object(views, 'get_learner_db_alias', return_value='enrolment'), \
-             patch.object(migrated_previous, '_sections_by_review', return_value={}):
+             patch.object(previous_sources, '_sections_by_review', return_value={}):
             cursor = connections.__getitem__.return_value.cursor.return_value.__enter__.return_value
             cursor.description = []
             cursor.fetchall.return_value = []

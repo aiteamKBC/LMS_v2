@@ -52,7 +52,7 @@ class Command(BaseCommand):
                     or normal(staff.status) not in ('', 'active', 'fulluser')
                     or LoginAccount.objects.using('enrolment').filter(subject_type='staff', subject_id=staff.id, is_active=False).exists()):
                 raise CommandError('The staff identity must have active Tutor/Coach access.')
-            from coach_api.views import get_graph_settings, microsoft_graph_request
+            from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_request
             tenant_id = get_graph_settings().get('tenant_id')
             try:
                 tenant_id = str(uuid.UUID(tenant_id))

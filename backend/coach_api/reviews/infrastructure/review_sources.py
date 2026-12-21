@@ -356,7 +356,7 @@ def booking_for_imported_review(profile, review, overlay=None, *, lock=False):
     """Resolve the same durable appointment from a form or its occurrence."""
     from coach_api.models import CoachCalendarEvent
     from coach_api.migrated_reviews import booking_event_type, review_family
-    from coach_api.personal_support_booking import is_personal_support_plan
+    from coach_api.support.domain.personal_support_plan import is_personal_support_plan
 
     event = {**imported_identity(review, profile.id),
              "eventKey": f"imported-review:{review['aptemReviewId']}",
@@ -424,7 +424,7 @@ def booking_for_overlay(overlay, *, lock=False):
 
 
 def enrich_imported_events(events, *, bounded=False):
-    from coach_api.views import overlay_calendar_record
+    from coach_api.timetable.application.events import overlay_calendar_record
 
     # Calendar state needs proof of a form/history, not its answers, signatures
     # or template body. The loader annotates both verdicts in bounded reads.
@@ -511,13 +511,13 @@ def apply_imported_state(event, record=None, overlay=None, *, compact=False):
     from learner_api.review_history import _normalise_status
     from coach_api.booking_reservations import booking_version, review_occupies_slot
     from coach_api.migrated_reviews import has_completed_lms_form, review_family
-    from coach_api.personal_support_booking import is_personal_support_plan
+    from coach_api.support.domain.personal_support_plan import is_personal_support_plan
 
     event["bookingReserved"] = review_occupies_slot(record)
     event["bookingVersion"] = booking_version(record) if review_family(event.get("importedReviewType")) in {
         "MCM", "PR", "PR_SKILLS_RADAR", "PSP"
     } else ""
-    from coach_api.outlook_review_links import guest_booking
+    from coach_api.reviews.domain.outlook_occurrence import guest_booking
     if guest_booking(record):
         event["organizerManaged"] = True
     source_status = _normalise_status(event.get("sourceStatus") or event.get("status"))

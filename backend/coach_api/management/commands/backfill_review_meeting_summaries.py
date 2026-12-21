@@ -29,6 +29,6 @@ class Command(BaseCommand):
             cursor.execute("SET LOCAL statement_timeout = '30s'")
             result = repair(cursor, apply=options['apply'])
         if options['apply']:
-            from curriculum_api.views import invalidate_curriculum_cache
+            from curriculum_api.catalogue.api.cache_lifecycle import invalidate_curriculum_cache
             invalidate_curriculum_cache()
         self.stdout.write(json.dumps({'database': database, 'applied': options['apply'], 'counts': result}, sort_keys=True))

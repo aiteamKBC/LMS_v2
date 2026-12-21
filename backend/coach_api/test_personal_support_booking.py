@@ -53,6 +53,7 @@ class PersonalSupportDefinitionTests(SimpleTestCase):
         row[3] = row[4] = "Personal Support Plan"
         self.cursor.fetchall.return_value = [tuple(row)]
         self._patch("coach_api.personal_support_booking.booking_for_imported_review", return_value=None)
+        self._patch("coach_api.support.application.support_booking.booking_for_imported_review", return_value=None)
 
     def test_summary_can_be_booked_without_initializing_or_unlocking_a_form(self):
         self.templates.return_value = None
@@ -120,10 +121,12 @@ class PersonalSupportBookingTests(SimpleTestCase):
                      "importedReviewType": "Personal Support Plan", "learnerId": "21",
                      "learner": "Synthetic learner", "email": "learner@example.invalid", "sequence": 4}
         self._patch("coach_api.views.authenticated_coach_email", return_value=OWNER)
+        self._patch("coach_api.personal_support_booking.authenticated_coach_email", return_value=OWNER)
         self._patch("coach_api.views.fetch_caseload_dashboard_profiles", return_value=[self.profile])
         self._patch("coach_api.views._imported_review_definition", side_effect=lambda *a: self.definition())
         self._patch("coach_api.views.find_generated_timetable_event", side_effect=lambda *a: (self.base, "Coach"))
         self._patch("coach_api.personal_support_booking.booking_for_imported_review", side_effect=lambda *a, **kw: self.record)
+        self._patch("coach_api.support.application.support_booking.booking_for_imported_review", side_effect=lambda *a, **kw: self.record)
         self._patch("coach_api.personal_support_booking.transaction.atomic", side_effect=lambda: nullcontext())
         self._patch("coach_api.views.lock_learner_calendar")
         self.overlays = self._patch("coach_api.personal_support_booking.ImportedReviewInstance.objects.select_for_update")

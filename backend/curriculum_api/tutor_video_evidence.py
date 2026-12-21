@@ -227,7 +227,7 @@ def evidence(asset, recording):
     from .session_results import read
     artifacts = read('SELECT * FROM curriculum.live_session_artifacts WHERE occurrence_id=%s', [asset.scope['occurrence_id']])
     cues = saved_cues(recording, artifacts)
-    from coach_api.views import get_graph_settings, microsoft_graph_request
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_request
     try:
         roster, reason = participants(asset.source_at_start, recording,
             graph_get=microsoft_graph_request, graph_base=get_graph_settings()['base_url'])

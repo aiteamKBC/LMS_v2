@@ -72,7 +72,7 @@ EXISTING_KEYS = ("uploadedFileUrl", "resourceUrl", "presentationUrl", "podcastUr
 
 
 def _allowed_extensions(component_type):
-    from curriculum_api.views import COMPONENT_UPLOAD_EXTENSIONS
+    from curriculum_api.catalogue.domain.read_contracts import COMPONENT_UPLOAD_EXTENSIONS
 
     return COMPONENT_UPLOAD_EXTENSIONS.get(component_type, set())
 

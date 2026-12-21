@@ -84,13 +84,17 @@ def learner_attended(record, *, overlay=None):
     No reports is pending, not absence; either permits this specific Coach action.
     A failed evidence read is not the same as an absent report and fails closed.
     """
-    from coach_api import views as v
-    from coach_api.review_attendance_links import LinkConflict, saved_links, project_attendance, scoped_snapshot
+    from coach_api.calendar_booking.application.reservations import LearnerCalendarConflict
+    from coach_api.meetings.domain.attendance import coach_attendance_record_confirms_expected
+    from coach_api.meetings.infrastructure.graph_snapshot import coach_meeting_expected_attendees
+    from coach_api.meetings.infrastructure.stored_snapshots import stored_coach_meeting_snapshot
+    from coach_api.reviews.domain.attendance_projection import LinkConflict, project_attendance
+    from coach_api.reviews.infrastructure.attendance_link_reads import saved_links, scoped_snapshot
     from coach_api.bound_actual_session import BoundSessionConflict
     from coach_api.review_attendance_policy import attended_seconds, qualifies
-    snapshot = v.stored_coach_meeting_snapshot(record)
+    snapshot = stored_coach_meeting_snapshot(record)
     if snapshot.get('partial') or not (snapshot.get('storage') or {}).get('stored'):
-        raise v.LearnerCalendarConflict('Attendance could not be checked. Retry before rescheduling.')
+        raise LearnerCalendarConflict('Attendance could not be checked. Retry before rescheduling.')
     attendance = snapshot.get('attendance') or {}
     # Retain the saved roster too: an email edit must not erase known attendance.
     links = saved_links(record)
@@ -101,24 +105,24 @@ def learner_attended(record, *, overlay=None):
         try:
             selected = scoped_snapshot(record, overlay)
         except (LinkConflict, BoundSessionConflict):
-            raise v.LearnerCalendarConflict('Attendance could not be checked. Retry before rescheduling.') from None
+            raise LearnerCalendarConflict('Attendance could not be checked. Retry before rescheduling.') from None
         candidates.append(project_attendance(record, selected['attendance'], links))
     for value in candidates:
         if any(row.get('expected') and row.get('role') == 'learner'
                and qualifies(row.get('totalAttendanceSeconds') or 0)
                for row in value.get('tracker') or []):
             return True
-    expected = [row for row in v.coach_meeting_expected_attendees(record)
+    expected = [row for row in coach_meeting_expected_attendees(record)
                 if row.get('role') == 'learner']
     records = [row for report in snapshot.get('attendanceReports') or []
                for row in report.get('records') or []]
     return any(qualifies(attended_seconds([
-        row for row in records if v.coach_attendance_record_confirms_expected(row, person)
+        row for row in records if coach_attendance_record_confirms_expected(row, person)
     ])) for person in expected)
 
 
 def require_started_reschedule(record, status, *, overlay=None):
-    from coach_api.views import LearnerCalendarConflict
+    from coach_api.calendar_booking.application.reservations import LearnerCalendarConflict
     if not started_booking(record, status):
         raise LearnerCalendarConflict('Only an existing editable Review meeting can be rescheduled.')
     if learner_attended(record, overlay=overlay):
@@ -127,7 +131,7 @@ def require_started_reschedule(record, status, *, overlay=None):
 
 def require_imported_in_progress_reschedule(record, *, overlay):
     """Protect a started import even when its newly booked meeting is still Scheduled."""
-    from coach_api.views import LearnerCalendarConflict
+    from coach_api.calendar_booking.application.reservations import LearnerCalendarConflict
 
     if record.status == 'in-progress':
         require_started_reschedule(record, overlay.status, overlay=overlay)
@@ -151,13 +155,14 @@ def archive_booking(record, candidate, *, overlay=None, retain_provider=False):
         try:
             bound = bound_session(record, overlay=overlay, lock=True)
         except BoundSessionConflict:
-            from coach_api.views import LearnerCalendarConflict
+            from coach_api.calendar_booking.application.reservations import LearnerCalendarConflict
             raise LearnerCalendarConflict('The saved session association changed. Reload the Review before rescheduling.') from None
         claim = bound.claim if bound else {}
     manifest = {}
     if overlay is not None:
         from coach_api.review_reschedule_evidence import capture, EvidenceConflict
-        from coach_api.views import stored_coach_meeting_snapshot, LearnerCalendarConflict
+        from coach_api.meetings.infrastructure.stored_snapshots import stored_coach_meeting_snapshot
+        from coach_api.calendar_booking.application.reservations import LearnerCalendarConflict
         try:
             manifest = capture(record, stored_coach_meeting_snapshot(record),
                                evidence_manifests(record, previous_bookings(record)))
@@ -182,7 +187,7 @@ def archive_booking(record, candidate, *, overlay=None, retain_provider=False):
                               evidence_manifest=manifest),
             )
     except (ProgrammingError, OperationalError):
-        from coach_api.views import LearnerCalendarConflict
+        from coach_api.calendar_booking.application.reservations import LearnerCalendarConflict
         raise LearnerCalendarConflict('Rescheduling history is unavailable. Ask support to check the installation.') from None
     record._reschedule_history_cache = None
 

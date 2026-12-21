@@ -48,6 +48,8 @@ OWNERS += (
     'curriculum_api.catalogue.infrastructure.free_course_structure_reads',
     'curriculum_api.catalogue.api.free_course_authoring',
 )
+# Meeting option composition moved below the api layer; the api module re-exports it.
+OWNERS += ('curriculum_api.meetings.application.meeting_option_composition',)
 _MISSING = object()
 
 

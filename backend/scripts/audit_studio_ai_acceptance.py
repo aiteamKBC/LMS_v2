@@ -173,11 +173,11 @@ def observe_canonical():
     """
     from learner_api import canonical_learning, monthly_logs, dashboard_training, certificates, training_plan_dashboard
     from learner_api.studio_ai import context
-    from coach_api import views as coach_views
+    from coach_api.caseload.application import metrics as coach_metrics
     targets = [('metrics', canonical_learning, 'metrics'), ('monthly', monthly_logs, 'summary_data'),
         ('week', context, 'read_dashboard_weekly'), ('module', dashboard_training, 'read_module_request'),
         ('certificate', certificates, '_module_eligibility'), ('template', certificates, '_template_dict'),
-        ('meetings', training_plan_dashboard, 'plan_reviews'), ('kpi', coach_views, 'apply_otjh_to_date_metrics'),
+        ('meetings', training_plan_dashboard, 'plan_reviews'), ('kpi', coach_metrics, 'apply_otjh_to_date_metrics'),
         ('display_modules', dashboard_training, 'display_modules')]
     observed, originals = {}, []
     try:

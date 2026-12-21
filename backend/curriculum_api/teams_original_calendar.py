@@ -42,7 +42,7 @@ def read_original_online(series, access, client):
     from .teams_imported_meeting_edit import online_path, read_online
     from .teams_imported_participants import join_context_oid
     from .teams_imported_calendar_update import GraphRefusal
-    from coach_api.views import microsoft_graph_request
+    from coach_api.shared.infrastructure.graph_client import microsoft_graph_request
 
     path = online_path(series, access)
     if path:

@@ -37,7 +37,10 @@ class Command(BaseCommand):
         apply_changes = options['apply']
 
         views.reset_schema_ready_flags()
-        summary = england_holidays.run_sync(source='command', apply=apply_changes)
+        summary = england_holidays.run_sync(
+            source='command', apply=apply_changes,
+            invalidate_curriculum_cache=views.invalidate_curriculum_cache,
+        )
 
         if summary['status'] != 'ok':
             self.stderr.write(self.style.ERROR(summary['message']))

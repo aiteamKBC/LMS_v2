@@ -8,7 +8,7 @@ import logging
 from django.conf import settings
 from django.core.cache import cache
 
-from coach_api.shared.api.auth import normalize_email
+from login.security import normalize_email
 from django.utils import timezone
 
 

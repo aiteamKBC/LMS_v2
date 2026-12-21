@@ -160,8 +160,9 @@ def finalize_owned_booking(record, warning, event, target):
 
 
 def _finalize_owned_booking(record, warning, event, target):
-    from coach_api.views import (CALENDAR_GRAPH_SYNC_FIELDS, lock_learner_calendar,
-                        public_graph_sync_warning)
+    from coach_api.calendar_booking.domain.policy import CALENDAR_GRAPH_SYNC_FIELDS
+    from coach_api.calendar_booking.application.reservations import lock_learner_calendar
+    from coach_api.meetings.domain.sync_status import public_graph_sync_warning
     from coach_api.review_reconciliation import read_profile, read_source
     if not isinstance(target, VerifiedMeetingTarget):
         raise MeetingOwnershipError('MEETING_OWNERSHIP_PROVIDER_UNVERIFIED')

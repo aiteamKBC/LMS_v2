@@ -103,7 +103,7 @@ def _curriculum_programme_id(source):
     lookup problem costs the pack its Curriculum cadence, never the pack.
     """
     try:
-        from coach_api.views import resolve_curriculum_programme_id
+        from coach_api.reviews.infrastructure.templates import resolve_curriculum_programme_id
 
         return resolve_curriculum_programme_id(getattr(source, "programme", None))
     except Exception:

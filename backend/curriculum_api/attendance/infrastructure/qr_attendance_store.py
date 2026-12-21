@@ -193,7 +193,7 @@ def register_row(cursor, enrolment_id, module_id, occurrence_id):
 def confirm(email, module_id, occurrence_id):
     # Re-resolve every submitted identity inside the transaction. No client
     # programme/group/cohort field is used.
-    from ...attendance.api.qr_attendance import context, lecture_options, AttendanceError
+    from ...attendance.application.qr_lectures import context, lecture_options, AttendanceError
     from ...live_session_register import upsert_qr_attendance_register
     with transaction.atomic():
         student, programme_id, placement, catalog, eligible = context(email)

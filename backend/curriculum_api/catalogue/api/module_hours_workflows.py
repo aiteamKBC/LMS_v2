@@ -112,15 +112,16 @@ def read_default(module):
 
 
 def module_state(identifier):
-    from ... import views
+    from curriculum_api.catalogue.domain import archive_policy
+    from curriculum_api.catalogue.api import query_adapters
     resolved = hours.stored_module(identifier)
     if not resolved:
         return None, 'module_missing'
     key, row = resolved
-    archived = views.archived_programme_module_edit_error(row, title=row.get('title'),
+    archived = query_adapters.archived_programme_module_edit_error(row, title=row.get('title'),
         programme_id=row.get('programme_id'), programme_name=row.get('programme_name', ''))
     inactive = (str(row.get('status', '')).lower() in {'inactive', 'deleted', 'archived'}
-                or bool(row.get('deleted_at')) or views.programme_deleted_row(row))
+                or bool(row.get('deleted_at')) or archive_policy.programme_deleted_row(row))
     return {'moduleId': key, 'moduleRevision': digest(row),
             'target': hours.read_target(key), 'default': read_default(key)}, (
                 'module_inactive' if archived is not None or inactive else None)
@@ -224,10 +225,10 @@ def confirm(request):
     if digest(state) != data['fingerprint']:
         raise Conflict()
     intent_hash = digest({'operation': state['operation'], 'items': state['items'], 'nonce': state['nonce']})
-    from ... import views
+    from curriculum_api.catalogue.infrastructure import revision_runtime
     with transaction.atomic():
         for item in sorted(state['items'], key=lambda item: item['moduleId']):
-            views.lock_module_structure_row(item['moduleId'])
+            revision_runtime.lock_module_structure_row(item['moduleId'])
         lock_identity(actor)
         access = grant(actor, lock=True)
         old = replay(actor, key, state['nonce'], intent_hash)

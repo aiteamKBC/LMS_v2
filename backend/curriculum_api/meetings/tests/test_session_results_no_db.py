@@ -1997,7 +1997,7 @@ class ArchiveWorkerTests(unittest.TestCase):
         self.http_error = type('HttpResponseError', (Exception,), {})
         self.views = types.ModuleType('curriculum_api.views')
         self.views.teams_online_meeting_owner_id = lambda *args: 'owner'
-        modules = patch.dict(sys.modules, {'coach_api.views': self.transport,
+        modules = patch.dict(sys.modules, {'coach_api.views': self.transport, 'coach_api.shared.infrastructure.graph_client': self.transport,
             'learner_api.evidence_storage': self.storage, 'curriculum_api.views': self.views})
         modules.start(); self.addCleanup(modules.stop)
 
@@ -2382,7 +2382,7 @@ class ArchiveWorkerTests(unittest.TestCase):
             'archive_runtime_preflight': Mock(return_value='synthetic:instance:1:s3'),
             'connections': {'default': types.SimpleNamespace(cursor=lambda: cursor)},
             'transaction': types.SimpleNamespace(atomic=nullcontext), 'archive_series': Mock(return_value=[]),
-            'reconcile_component_links': Mock(return_value=0),
+            'reconcile_component_links': Mock(return_value=0), 'invalidate_curriculum_cache': Mock(),
             'sync_post_lecture_feedback': Mock(),
             'sync_unmatched_attendance': Mock(),
             'RequestFactory': lambda: types.SimpleNamespace(post=lambda path: types.SimpleNamespace())}
@@ -2425,7 +2425,8 @@ class ArchiveWorkerTests(unittest.TestCase):
         self.assertEqual(finish.args[1][0], 'complete')
         self.assertTrue(self.views.curriculum_teams_meeting_artifacts.call_args.args[0].session_result_force)
         ns['archive_series'].assert_called_once_with('S', lease_id=queries[1].args[1][0])
-        ns['reconcile_component_links'].assert_called_once_with('S')
+        ns['reconcile_component_links'].assert_called_once_with(
+            'S', invalidate_curriculum_cache=ns['invalidate_curriculum_cache'])
         ns['sync_unmatched_attendance'].assert_called_once_with('S')
 
     def test_targeted_worker_limits_both_queued_and_expired_jobs_to_requested_series(self):

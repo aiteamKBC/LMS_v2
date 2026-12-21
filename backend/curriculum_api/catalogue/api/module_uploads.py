@@ -37,7 +37,7 @@ def _display_name(stored_name: str) -> str:
 
 
 def _entry(module_id, component_id, stored_name, size, modified):
-    from curriculum_api.views import AI_MATERIAL_UPLOAD_SLOT
+    from curriculum_api.catalogue.api.content_command_composition import AI_MATERIAL_UPLOAD_SLOT
     if component_id in _RESERVED_SLOTS or component_id == AI_MATERIAL_UPLOAD_SLOT:
         return None
     return {
@@ -61,7 +61,7 @@ def _stored_entries(module_id):
 
 def _local_entries(module_id):
     from datetime import datetime, timezone
-    from curriculum_api.views import COMPONENT_UPLOAD_ROOT
+    from curriculum_api.catalogue.infrastructure.upload_paths import COMPONENT_UPLOAD_ROOT
     root = upload_storage.local_path(f'{COMPONENT_UPLOAD_ROOT}/{module_id}')
     if root is None or not root.is_dir():
         return
@@ -75,7 +75,7 @@ def _local_entries(module_id):
 def module_uploaded_files(request, module_catalogue_id):
     if request.method != 'GET':
         return JsonResponse({'error': 'Method not allowed.'}, status=405)
-    from curriculum_api.views import safe_upload_segment
+    from curriculum_api.catalogue.infrastructure.media_runtime import safe_upload_segment
     raw = str(module_catalogue_id or '').strip()
     try:
         module_id = safe_upload_segment(raw, '')

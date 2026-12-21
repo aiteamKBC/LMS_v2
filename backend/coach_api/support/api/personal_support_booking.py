@@ -3,94 +3,28 @@
 The calendar owns the appointment; source reviews and form answers are never
 written here. Keep the existing imported event key and Graph update/retry path.
 """
-from datetime import datetime
+from datetime import date
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
 from django.db import IntegrityError, transaction
-from django.utils import timezone
+from django.http import JsonResponse
 
 from coach_api.models import CoachCalendarEvent, ImportedReviewInstance
-from coach_api.migrated_reviews import initial_local_status
 from coach_api.review_sources import booking_for_imported_review, ReviewIdentityConflict
 from learner_api.aptem_review_visibility import ABSENT
-
-
-def is_personal_support_plan(review_type):
-    return str(review_type or "").strip().casefold() == "personal support plan"
-
-
-def _active_support_status(status):
-    return bool(initial_local_status(status) or
-                str(status or "").strip().casefold().replace(" ", "-") == "in-progress")
-
-
-def _future_unstarted_meeting(record):
-    if not record or record.status != CoachCalendarEvent.STATUS_SCHEDULED:
-        return False
-    if (not record.scheduled_date or not record.scheduled_time
-            or record.review_completed_at or record.manager_signed_at):
-        return False
-    start = datetime.combine(record.scheduled_date, record.scheduled_time,
-                             ZoneInfo("Europe/London"))
-    return start > timezone.now()
-
-
-def _released_placeholder(record):
-    return bool(record and record.status == CoachCalendarEvent.STATUS_NOT_SCHEDULED
-                and record.sync_state == CoachCalendarEvent.SYNC_CANCELLED
-                and not record.scheduled_date and not record.scheduled_time)
+from coach_api.shared.api.auth import authenticated_coach_email
+from coach_api.shared.api.errors import coach_error
+from coach_api.shared.api.validation import ObjectValidator, ValidationError, validation_error_response
+from coach_api.shared.infrastructure.log import logger
+from coach_api.support.domain.personal_support_plan import is_personal_support_plan  # noqa: F401  (also re-exported)
+from coach_api.support.application import support_booking
+from coach_api.support.application.support_booking import _released_placeholder
 
 
 def booking_state(owner, learner, review, overlay=None, *, preview_only=False, lock=False):
-    from coach_api import views as v
-
-    conflict = False
-    try:
-        record = booking_for_imported_review(learner, review, overlay, lock=lock)
-    except ReviewIdentityConflict:
-        record, conflict = None, True
-    valid = bool(record and record.owner_email.casefold() == owner.casefold()
-                 and record.learner_id == learner.id and record.event_type == "progress-review"
-                 and not record.review_instance_id and not record.review_template_id)
-    conflict = conflict or bool(record and not valid)
-    active = bool(review.get("modernVisibility") != ABSENT
-                  and is_personal_support_plan(review.get("type"))
-                  and _active_support_status(review.get("status")) and not review.get("completedDate")
-                  and (not overlay or (_active_support_status(overlay.status) and not overlay.completed_at)))
-    verified = bool(valid and record.graph_event_id and v.calendar_record_has_launch_url(record)
-                    and record.sync_state == CoachCalendarEvent.SYNC_SYNCED)
-    existing_meeting = bool(valid and record.graph_event_id
-                            and record.sync_state != CoachCalendarEvent.SYNC_CANCELLED)
-    # The Aptem plan can be in progress while its future appointment has not
-    # started. Plan status must not lock that appointment's Schedule/Reschedule.
-    mutable = bool(active and not preview_only and not conflict
-                   and (not record or _released_placeholder(record)
-                        or (record.status == CoachCalendarEvent.STATUS_SCHEDULED
-                        and record.sync_state in {CoachCalendarEvent.SYNC_PENDING,
-                                                  CoachCalendarEvent.SYNC_SYNCED,
-                                                  CoachCalendarEvent.SYNC_FAILED}
-                        and (not existing_meeting or _future_unstarted_meeting(record)))))
-    status = (overlay.status if overlay else review.get("status")) or "not-scheduled"
-    if verified and active and str(status).strip().casefold().replace(" ", "-") != "in-progress":
-        status = record.status
-    from coach_api.booking_reservations import review_occupies_slot
-    return record, {
-        "reserved": bool(valid and review_occupies_slot(record)),
-        "formRequired": False,
-        "status": status,
-        "booked": bool(verified and record.status in {"scheduled", "in-progress"}),
-        "conflict": conflict,
-        "canBook": bool(mutable and not existing_meeting),
-        "canReschedule": bool(mutable and existing_meeting),
-        "canAttach": False,
-        "eventKey": record.event_key if valid else None,
-        "scheduledDate": record.scheduled_date.isoformat() if valid and record.scheduled_date else None,
-        "scheduledTime": v.format_time_value(record.scheduled_time) if valid and record.scheduled_time else None,
-        "durationMinutes": record.duration_minutes if valid else None,
-        "meetingLink": (record.meeting_link or record.graph_web_link) if verified else None,
-        "syncState": record.sync_state if valid else None,
-    }
+    # This module's booking_for_imported_review: the calendar row this booking owns.
+    return support_booking.booking_state(owner, learner, review, overlay, preview_only=preview_only,
+                                         lock=lock, find=booking_for_imported_review)
 
 
 def can_refresh_meeting(owner, record):
@@ -99,14 +33,15 @@ def can_refresh_meeting(owner, record):
     PSP appointments do not require an initialized form and have no MCM/PR
     Check Session adapter. A calendar key alone cannot grant this exception.
     """
-    from coach_api import views as v
+    from coach_api.reviews.domain import migrated_reviews
+    from coach_api.reviews.application import definitions as review_definitions
 
     if (record.owner_email.casefold() != owner.casefold()
             or record.event_type != "progress-review"
             or record.review_instance_id or record.review_template_id
             or not record.graph_event_id or record.sync_state != CoachCalendarEvent.SYNC_SYNCED):
         return False
-    definition = v._imported_review_definition(owner, record.event_key)
+    definition = review_definitions._imported_review_definition(owner, record.event_key)
     if not definition or definition.get("previewOnly"):
         return False
     instance = definition.get("instance") or {}
@@ -115,9 +50,9 @@ def can_refresh_meeting(owner, record):
     return bool(
         (definition.get("template") or {}).get("reviewTypeCode") == "aptem_psp"
         and is_personal_support_plan(source.get("type"))
-        and source.get("status") in v.MIGRATED_EDITABLE_STATUSES
-        and not v.migrated_source_is_completed(source)
-        and (definition.get("localStatus") or instance.get("status")) in v.MIGRATED_EDITABLE_STATUSES
+        and source.get("status") in migrated_reviews.EDITABLE_STATUSES
+        and not migrated_reviews.source_is_completed(source)
+        and (definition.get("localStatus") or instance.get("status")) in migrated_reviews.EDITABLE_STATUSES
         and not instance.get("completedAt")
         and instance.get("id") == record.event_key
         and instance.get("learnerId") == record.learner_id
@@ -130,14 +65,22 @@ def can_refresh_meeting(owner, record):
 
 
 def book(request, instance_id, definition):
-    from coach_api import views as v
+    from coach_api.timetable.infrastructure import calendar_records
+    from coach_api.caseload.infrastructure import profiles as caseload_profiles
+    from coach_api.timetable.application import generated as generated_timetable
+    from coach_api.shared.api import requests as request_parsing
+    from coach_api.calendar_booking.application import reservations
+    from coach_api.calendar_booking.application import reserved_events
+    from coach_api.reviews.application import definitions as review_definitions
+    from coach_api.shared.domain import dates as shared_dates
+    from coach_api.shared.domain import values as shared_values
 
     def fail(message, code="BOOKING_CONFLICT", status=409):
-        return v.coach_error(request, code=code, message=message, status=status)
+        return coach_error(request, code=code, message=message, status=status)
 
-    owner = v.authenticated_coach_email(request).strip().casefold()
+    owner = authenticated_coach_email(request).strip().casefold()
     learner_id = definition["instance"]["learnerId"]
-    learner = next((item for item in v.fetch_caseload_dashboard_profiles(owner)
+    learner = next((item for item in caseload_profiles.fetch_caseload_dashboard_profiles(owner)
                     if item.id == learner_id), None)
     if learner is None:
         return fail("The learner is no longer assigned to this coach.", status=404)
@@ -147,13 +90,13 @@ def book(request, instance_id, definition):
     if not booking.get(permission) and not (not rescheduling and booking.get("canReschedule") and booking.get("booked")):
         return fail("Reload this Personal Support Plan to check its current booking.")
     try:
-        payload = v.parse_json_body(request)
-        validator = v.ObjectValidator(payload)
+        payload = request_parsing.parse_json_body(request)
+        validator = ObjectValidator(payload)
         scheduled_date = validator.iso_date("scheduledDate", required=True)
         scheduled_time = validator.clock_time("scheduledTime", required=True)
         duration = validator.integer("durationMinutes", required=True, minimum=15, maximum=480)
         offset = validator.integer("timezoneOffsetMinutes", default=0, minimum=-840, maximum=840)
-        if scheduled_date and scheduled_date < v.date.today():
+        if scheduled_date and scheduled_date < date.today():
             validator.error("scheduledDate", "Choose today or a future date.")
         if rescheduling and not isinstance(payload.get("expectedBooking"), dict):
             validator.error("expectedBooking", "Reload the existing booking before rescheduling.")
@@ -165,13 +108,13 @@ def book(request, instance_id, definition):
         validator.check()
         previous = None
         if rescheduling:
-            expected = v.ObjectValidator(payload["expectedBooking"])
+            expected = ObjectValidator(payload["expectedBooking"])
             previous = (expected.iso_date("scheduledDate", required=True),
                         expected.clock_time("scheduledTime", required=True),
                         expected.integer("durationMinutes", required=True, minimum=15, maximum=480))
             expected.check()
-    except v.ValidationError as exc:
-        return v.validation_error_response(exc)
+    except ValidationError as exc:
+        return validation_error_response(exc)
 
     desired = (scheduled_date, scheduled_time, duration)
     review = definition["historicalReview"]
@@ -185,7 +128,7 @@ def book(request, instance_id, definition):
                 validate_review_interval(scheduled_date, scheduled_time, duration)
             except ValueError as exc:
                 return fail(str(exc), code="INVALID_REVIEW_TIME", status=400)
-        if not same_persisted_slot and v.coach_learner_personal_calendar_conflicts(
+        if not same_persisted_slot and reservations.coach_learner_personal_calendar_conflicts(
             learner, scheduled_date, scheduled_time, duration, offset,
             exclude_record=record, business_time_zone="Europe/London",
         ):
@@ -194,13 +137,13 @@ def book(request, instance_id, definition):
             from coach_api.booking_availability import ensure_coach_review_slot_available
             ensure_coach_review_slot_available(owner, scheduled_date, scheduled_time, duration, record=record)
         with transaction.atomic():
-            v.lock_learner_calendar(learner_id)
+            reservations.lock_learner_calendar(learner_id)
             # Calendar then overlay: the same lock order as other Review writers.
             record = booking_for_imported_review(learner, review, lock=True)
             overlay = ImportedReviewInstance.objects.select_for_update().filter(
                 learner_profile_id=learner_id, event_key=instance_id,
             ).first()
-            current = v._imported_review_definition(owner, instance_id)
+            current = review_definitions._imported_review_definition(owner, instance_id)
             if (not current or current["instance"]["learnerId"] != learner_id
                     or current["historicalReview"]["id"] != review["id"]
                     or current["historicalReview"].get("modernVisibility") == ABSENT
@@ -212,7 +155,7 @@ def book(request, instance_id, definition):
             # offered: it must return the existing meeting, never create another.
             if not state[permission]:
                 if not rescheduling and state["canReschedule"] and state["booked"] and slot == desired:
-                    return v.JsonResponse(current)
+                    return JsonResponse(current)
                 return fail("This Personal Support Plan meeting cannot be booked or rescheduled in its current state.")
             pending_previous = getattr(record, "pending_previous_date", None) if record else None
             if rescheduling and pending_previous and slot != desired:
@@ -227,22 +170,22 @@ def book(request, instance_id, definition):
                     record.pending_previous_duration_minutes = None
                     record.save(update_fields=["pending_previous_date", "pending_previous_time",
                                                "pending_previous_duration_minutes", "updated_at"])
-                return v.JsonResponse(current)
-            base_event, owner_name = v.find_generated_timetable_event(owner, instance_id)
+                return JsonResponse(current)
+            base_event, owner_name = generated_timetable.find_generated_timetable_event(owner, instance_id)
             if (not base_event or base_event.get("reviewSource") != "aptem"
                     or int(base_event.get("learnerId") or 0) != learner_id
                     or base_event.get("source") != "progress-review"
                     or not is_personal_support_plan(base_event.get("importedReviewType"))):
                 return fail("The imported calendar event could not be verified.")
             if not record:
-                target_date = v.parse_schedule_date(current["instance"]["targetDate"])
+                target_date = shared_dates.parse_schedule_date(current["instance"]["targetDate"])
                 if not target_date:
                     return fail("This review has no valid target date.")
                 record = CoachCalendarEvent.objects.create(
                     event_key=instance_id, idempotency_key=instance_id,
                     owner_email=owner, owner_name=owner_name,
-                    learner_profile_id=learner_id, learner_name=v.clean_text(base_event.get("learner")),
-                    learner_email=v.clean_text(base_event.get("email")), event_type="progress-review",
+                    learner_profile_id=learner_id, learner_name=shared_values.clean_text(base_event.get("learner")),
+                    learner_email=shared_values.clean_text(base_event.get("email")), event_type="progress-review",
                     sequence=int(base_event.get("sequence") or 1), target_date=target_date,
                     scheduled_date=scheduled_date, scheduled_time=scheduled_time,
                     duration_minutes=duration, status=CoachCalendarEvent.STATUS_SCHEDULED,
@@ -266,10 +209,10 @@ def book(request, instance_id, definition):
                 record.pending_previous_time = record.scheduled_time
                 record.pending_previous_duration_minutes = record.duration_minutes
             record.scheduled_date, record.scheduled_time, record.duration_minutes = desired
-            record = v.persist_calendar_sync_reservation(record, review_event=base_event)
+            record = reservations.persist_calendar_sync_reservation(record, review_event=base_event)
     except IntegrityError:
         return fail("A concurrent booking won. Reload this review.")
-    except (v.LearnerCalendarConflict, ReviewIdentityConflict, v.CalendarSyncInProgress) as exc:
+    except (reservations.LearnerCalendarConflict, ReviewIdentityConflict, reservations.CalendarSyncInProgress) as exc:
         return fail(str(exc))
     except Exception as exc:
         from coach_api.booking_availability import CoachAvailabilityUnavailable
@@ -278,12 +221,12 @@ def book(request, instance_id, definition):
         raise
 
     try:
-        record, warning, _attempted = v.synchronize_reserved_calendar_event(record.pk, base_event)
+        record, warning, _attempted = reserved_events.synchronize_reserved_calendar_event(record.pk, base_event)
     except Exception:
-        v.logger.exception("personal_support_plan_graph_sync_failed")
+        logger.exception("personal_support_plan_graph_sync_failed")
         return fail("Teams could not confirm the booking. Reload and retry with the same details.",
                     code="GRAPH_UPDATE_FAILED" if rescheduling else "GRAPH_CREATE_FAILED", status=502)
-    if warning or record.sync_state != CoachCalendarEvent.SYNC_SYNCED or not record.graph_event_id or not v.calendar_record_has_launch_url(record):
+    if warning or record.sync_state != CoachCalendarEvent.SYNC_SYNCED or not record.graph_event_id or not calendar_records.calendar_record_has_launch_url(record):
         return fail("Teams could not confirm the booking. Reload and retry with the same details.",
                     code="GRAPH_UPDATE_FAILED" if rescheduling else "GRAPH_CREATE_FAILED", status=502)
     if rescheduling:
@@ -298,4 +241,4 @@ def book(request, instance_id, definition):
                  pending_previous_duration_minutes=None)
         if not released:
             return fail("The meeting moved in Microsoft, but LMS could not confirm the released time. Reload before booking again.")
-    return v.JsonResponse(v._imported_review_definition(owner, instance_id))
+    return JsonResponse(review_definitions._imported_review_definition(owner, instance_id))

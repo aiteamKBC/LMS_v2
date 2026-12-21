@@ -34,6 +34,28 @@ def load_functions(path, names, namespace):
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), namespace)
 
 
+# calendar.py imports these names from their owning coach_api modules; the stub stands in for each.
+COACH_STUB_MODULES = (
+    'coach_api.calendar_booking.application.reservations',
+    'coach_api.calendar_booking.application.reserved_events',
+    'coach_api.calendar_booking.domain.policy',
+    'coach_api.calendar_booking.infrastructure.graph_events',
+    'coach_api.meetings.api.views',
+    'coach_api.meetings.application.attendance',
+    'coach_api.meetings.domain.sync_status',
+    'coach_api.meetings.infrastructure.graph_snapshot',
+    'coach_api.meetings.infrastructure.stored_snapshots',
+    'coach_api.reviews.application.instances',
+    'coach_api.reviews.domain.types',
+    'coach_api.reviews.infrastructure.templates',
+    'coach_api.shared.domain.dates',
+    'coach_api.timetable.application.events',
+    'coach_api.timetable.application.generated',
+    'coach_api.timetable.application.live_sessions',
+    'coach_api.timetable.application.review_events',
+)
+
+
 class Response(dict):
     def __init__(self, data, status=200):
         super().__init__(data)
@@ -119,6 +141,7 @@ class AssignmentBookingTests(unittest.TestCase):
         booking_hours.REVIEW_DURATION_ERROR = 'Choose a supported Review duration.'
         modules = patch.dict(sys.modules, {
             'coach_api': types.ModuleType('coach_api'), 'coach_api.views': self.coach,
+            **{name: self.coach for name in COACH_STUB_MODULES},
             'coach_api.booking_availability': availability, 'coach_api.booking_hours': booking_hours,
             'coach_api.review_sources': review_sources,
             'learner_api': types.ModuleType('learner_api'), 'learner_api.monthly_assignment': monthly,
@@ -407,7 +430,7 @@ class LearnerReviewCancellationWiringTests(unittest.TestCase):
         imported = {
             alias.name
             for node in ast.walk(cancel_view)
-            if isinstance(node, ast.ImportFrom) and node.module == 'coach_api.views'
+            if isinstance(node, ast.ImportFrom) and (node.module or '').startswith('coach_api.')
             for alias in node.names
         }
         self.assertIn('LearnerCalendarConflict', imported)

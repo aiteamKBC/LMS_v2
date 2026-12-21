@@ -56,8 +56,8 @@ def complete_personal_support_if_ready(overlay):
                       else ImportedReviewInstance.STATUS_COMPLETED)
     overlay.completed_at = None if needs_signatures else timezone.now()
     overlay.save(update_fields=["signature_requirements", "status", "completed_at", "updated_at"])
-    from coach_api.migrated_completion_views import _mirror_status
-    _mirror_status(overlay)
+    from coach_api.completion.infrastructure.calendar_mirror import mirror_status
+    mirror_status(overlay)
     return True
 
 
@@ -184,7 +184,7 @@ def _complete_with_hours(overlay):
 def build_pdf(overlay, *, learner_name, learner_email, programme, scheduled_date,
               coach_name, source_family=None):
     """Validate migrated completion, then render saved state using Native styles."""
-    from coach_api.migrated_review_pdf import pdf_family, render_migrated_pdf
+    from coach_api.reviews.infrastructure.migrated_review_render import pdf_family, render_migrated_pdf
 
     if overlay.status != ImportedReviewInstance.STATUS_COMPLETED or not overlay.completed_at:
         raise ValueError("The migrated review must be completed before PDF generation.")

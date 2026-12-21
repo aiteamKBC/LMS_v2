@@ -130,7 +130,7 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
     from .tutor_video_evidence import current_recording, evidence
     from .meetings.infrastructure.tutor_video_rebuild import verify_visual_source
     from .meetings.infrastructure.live_recording_transfer import original_stream
-    from coach_api.views import microsoft_graph_token
+    from coach_api.shared.infrastructure.graph_client import microsoft_graph_token
     import cv2
     import imageio_ffmpeg
 

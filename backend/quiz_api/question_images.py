@@ -55,7 +55,7 @@ def validate_question_image(value):
 def store_image_bytes(content, mime):
     """Store one image's bytes once and return its served URL. Raises ValueError."""
     from curriculum_api import upload_storage
-    from curriculum_api.views import COMPONENT_UPLOAD_ROOT
+    from curriculum_api.catalogue.infrastructure.upload_paths import COMPONENT_UPLOAD_ROOT
 
     relative_path = f"{COMPONENT_UPLOAD_ROOT}/{STORAGE_FOLDER}/{hashlib.sha256(content).hexdigest()[:32]}{EXTENSIONS[mime]}"
     try:

@@ -307,7 +307,8 @@ def download_recording_from_graph(base: str, artifact_id: str) -> tuple[bytes, s
     import urllib.parse as urllib_parse
     import urllib.request as urllib_request
 
-    from coach_api.views import clean_text, get_graph_settings, microsoft_graph_token
+    from coach_api.shared.domain.values import clean_text
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_token
 
     graph_settings = get_graph_settings()
     path = f"{base}/recordings/{urllib_parse.quote(clean_text(artifact_id), safe='')}/content"
@@ -396,7 +397,7 @@ def _imported_recording_retry_allowed(row, database):
     """Reuse APTEM identity/session guards; never initialize or start a Review."""
     from coach_api.background_meeting_sync import imported_context
     from coach_api.migrated_session_scope import select_artifacts
-    from coach_api.views import stored_coach_meeting_snapshot
+    from coach_api.meetings.infrastructure.stored_snapshots import stored_coach_meeting_snapshot
 
     try:
         record = CoachCalendarEvent.objects.using(database).filter(event_key=row['event_key']).first()
@@ -739,7 +740,8 @@ def download_transcript_from_graph(base: str, artifact_id: str) -> tuple[str, st
     import urllib.parse as urllib_parse
     import urllib.request as urllib_request
 
-    from coach_api.views import clean_text, get_graph_settings, microsoft_graph_token
+    from coach_api.shared.domain.values import clean_text
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_token
 
     graph_settings = get_graph_settings()
     path = f"{base}/transcripts/{urllib_parse.quote(clean_text(artifact_id), safe='')}/content"
@@ -771,7 +773,7 @@ def archive_live_session_transcript(occurrence_id: str, graph_artifact_id: str, 
     """
     from django.utils import timezone
 
-    from coach_api.views import coach_meeting_transcript_text
+    from coach_api.meetings.domain.transcripts import coach_meeting_transcript_text
 
     database = database or router.db_for_write(CoachCalendarEvent) or "default"
     if not archive_configured():

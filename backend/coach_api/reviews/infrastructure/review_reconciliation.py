@@ -110,10 +110,10 @@ def dependency_counts(record):
 def _empty_native(record, instance):
     import curriculum_api.review_management.infrastructure.instance_relations as review_infrastructure_instance_relations
     import curriculum_api.review_management.infrastructure.instance_rows as review_infrastructure_instance_rows
-    from curriculum_api import views as curriculum
+    from curriculum_api.catalogue.infrastructure import database_reads
     def has_history(table):
-        return bool(curriculum.fetch_all(
-            f'SELECT id FROM {curriculum.table_name(table)} WHERE review_instance_id=%s LIMIT 1', [instance["id"]]))
+        return bool(database_reads.fetch_all(
+            f'SELECT id FROM {database_reads.table_name(table)} WHERE review_instance_id=%s LIMIT 1', [instance["id"]]))
     empty = (None, "", {}, [], "{}", "[]", "null")
     if (instance.get("status") not in {"scheduled", "not-scheduled"}
             or any(instance.get(key) not in empty for key in ("completed_at", "started_at", "progress_snapshot"))
@@ -147,7 +147,7 @@ def _inspect(calendar_event_id, source_review_id, *, lock=False, learners=None):
     import curriculum_api.review_management.infrastructure.type_rows as review_infrastructure_type_rows
     from coach_api.migrated_reviews import review_family, initial_local_status
     from coach_api.review_sources import linked_booking
-    from coach_api.views import _imported_review_definition
+    from coach_api.reviews.application.definitions import _imported_review_definition
     require_same_database()
     query = CoachCalendarEvent.objects.select_for_update() if lock else CoachCalendarEvent.objects
     record = query.filter(pk=calendar_event_id).first()
@@ -238,7 +238,7 @@ def apply(*, calendar_event_id, source_review_id, actor_id, reason, validate_loc
     try:
         with transaction.atomic():
             require_reconciliation_schema()
-            from coach_api.views import lock_learner_calendar
+            from coach_api.calendar_booking.application.reservations import lock_learner_calendar
             owner_record = CoachCalendarEvent.objects.filter(pk=calendar_event_id).first()
             if owner_record:
                 lock_learner_calendar(owner_record.learner_profile_id)
@@ -292,7 +292,7 @@ def reverse(*, reconciliation_id, actor_id, reason):
     with transaction.atomic():
         require_reconciliation_schema()
         prior = ReviewSourceReconciliation.objects.get(pk=reconciliation_id)
-        from coach_api.views import lock_learner_calendar
+        from coach_api.calendar_booking.application.reservations import lock_learner_calendar
         lock_learner_calendar(prior.learner_profile_id)
         record = CoachCalendarEvent.objects.select_for_update().get(pk=prior.calendar_event_id)
         link = ReviewSourceReconciliation.objects.select_for_update().get(pk=prior.pk)

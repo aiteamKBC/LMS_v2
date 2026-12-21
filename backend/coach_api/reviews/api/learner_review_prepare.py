@@ -64,7 +64,7 @@ def preview_learner_review(request, review_id, kind, pk):
     denied = _preview_caseload_error(account, profile)
     if denied is not None:
         return denied
-    from coach_api.views import _imported_review_definition
+    from coach_api.reviews.application.definitions import _imported_review_definition
     overlays = list(ImportedReviewInstance.objects.filter(
         event_key=review_id, learner_profile_id=profile.pk, source_review_id__isnull=False,
     )[:2])
@@ -107,7 +107,8 @@ def prepare_learner_review(request, review_id):
     if profile is None or source_for_learner(learner, profile).kind != "aptem":
         return JsonResponse({"detail": "Review not found."}, status=404)
     owner = (profile.coach_email or "").strip().casefold()
-    from coach_api.views import _imported_review_definition, lock_learner_calendar
+    from coach_api.reviews.application.definitions import _imported_review_definition
+    from coach_api.calendar_booking.application.reservations import lock_learner_calendar
     try:
         # Reject an unrelated or unsupported source before taking the learner
         # lock: acquiring that lock may create a sequence row on first use.

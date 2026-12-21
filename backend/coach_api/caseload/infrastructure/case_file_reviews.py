@@ -6,7 +6,12 @@ from datetime import date, datetime
 from django.db.models import Q
 
 from coach_api.models import CoachCalendarEvent
-from coach_api import views
+from coach_api.reviews.infrastructure import templates as review_templates
+from coach_api.reviews.domain import types as review_types
+from coach_api.timetable.application import events as timetable_events
+from coach_api.timetable.application import review_events as timetable_review_events
+from django.utils import timezone
+from coach_api.caseload.infrastructure import case_file_owner
 from coach_api.review_sources import standalone_review_records, load_imported_links
 
 # Construct detached records with defaults for unused fields rather than defer():
@@ -21,8 +26,8 @@ CALENDAR_FIELDS = (
 
 def review_events(context):
     profile, owner = context.profile, context.coach
-    owner_name = views._case_file_owner_name(owner, profile)
-    resolved = views.resolve_coach_review_events(owner, owner_name, [profile])
+    owner_name = case_file_owner._case_file_owner_name(owner, profile)
+    resolved = timetable_review_events.resolve_coach_review_events(owner, owner_name, [profile])
     events = resolved['events']
     curriculum = [event for event in events if event.get('reviewSource') == 'curriculum']
     imported = [event for event in events if event.get('reviewSource') == 'aptem']
@@ -45,21 +50,21 @@ def review_events(context):
                                           linked_keys={event['eventKey'] for event in events})
     native_records = review_domain_occurrence_identity.reconcile_review_event_keys(
         curriculum, [record for record in records if record.learner_id == profile.id and record.owner_email.casefold() == owner.casefold()])
-    shaped = [views.overlay_calendar_record(event, native_records.get(event['eventKey']), compact=True)
+    shaped = [timetable_events.overlay_calendar_record(event, native_records.get(event['eventKey']), compact=True)
               for event in curriculum]
     bookings, overlays = load_imported_links(imported, records=records, compact=True)
     for event in imported:
         overlay = overlays.get(event['eventKey'])
-        row = views.overlay_calendar_record(event, bookings.get(event['eventKey']), overlay, compact=True)
+        row = timetable_events.overlay_calendar_record(event, bookings.get(event['eventKey']), overlay, compact=True)
         shaped.append(row)
-    types = views.review_type_fields_by_template(record.review_template_id for record in standalone)
+    types = review_templates.review_type_fields_by_template(record.review_template_id for record in standalone)
     for record in standalone:
-        native = record.event_type in views.CURRICULUM_REVIEW_EVENT_TYPES and bool(record.review_template_id)
-        metadata = types.get(record.review_template_id) or views.review_type_event_fields(None) if native else views.review_type_event_fields(None)
-        source = views.review_event_type_for_type_code(metadata.get('reviewTypeCode')) if native else record.event_type
+        native = record.event_type in review_types.CURRICULUM_REVIEW_EVENT_TYPES and bool(record.review_template_id)
+        metadata = types.get(record.review_template_id) or review_types.review_type_event_fields(None) if native else review_types.review_type_event_fields(None)
+        source = review_types.review_event_type_for_type_code(metadata.get('reviewTypeCode')) if native else record.event_type
         if source not in {'mcr', 'progress-review', 'review'}:
             continue
-        target = record.target_date or record.scheduled_date or views.timezone.localdate()
+        target = record.target_date or record.scheduled_date or timezone.localdate()
         scheduled = record.scheduled_date
         shaped.append({
             'id': record.event_key, 'eventKey': record.event_key, 'source': source, **metadata,
@@ -117,7 +122,7 @@ def compact_row(event):
 def project_reviews(events, issues=()):
     # Same grouping/occurrence order as the former Case File frontend.
     groups = {}
-    today = views.timezone.localdate().isoformat()
+    today = timezone.localdate().isoformat()
     display_date = lambda event: event.get('scheduledDate') or event.get('date') or event.get('targetDate') or ''
     ordered = sorted(events, key=lambda event: (display_date(event), bool(event.get('isTimeEstimated')), event.get('startHour') or 0))
     ordered = [event for event in ordered if display_date(event) >= today] + list(reversed([

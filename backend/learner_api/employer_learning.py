@@ -122,7 +122,7 @@ def read_holiday_calendar(source, modules):
     cohorts from that learner's placement and already-authorized assignments;
     never publish the unrestricted organisation calendar or draft holiday notes.
     """
-    from curriculum_api.views import cohort_selected_holidays_by_cohort
+    from curriculum_api.catalogue.infrastructure.cohort_calendar_composition import cohort_selected_holidays_by_cohort
     from curriculum_api.country_calendars import CalendarUnavailable
 
     profile = getattr(source, '_case_file_profile', None)

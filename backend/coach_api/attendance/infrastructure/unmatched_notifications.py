@@ -15,7 +15,7 @@ from learner_api.constants import ACCESS_COACH
 from learner_api.models import StaffUser
 from login.identity import accesses_for_staff
 from coach_api.models import UnmatchedAttendanceNotice as Notice, UnmatchedAttendanceSettings as Settings
-from coach_api.attendance.api.unmatched_attendance import coach_modules, saved_session, review_payload
+from coach_api.attendance.application.unmatched_sessions import coach_modules, saved_session, review_payload
 from coach_api.attendance.application.unmatched_sessions import review_targets
 
 log = logging.getLogger("coach_api.unmatched_notifications")

@@ -14,7 +14,12 @@ log = logging.getLogger("coach_api.previous_review_transcript_pdf")
 
 
 def _previous_record_and_text(request, previous_id, review_type):
-    from coach_api import views
+    from coach_api.meetings.infrastructure.stored_snapshots import (
+        stored_coach_meeting_snapshot,
+        stored_coach_meeting_transcript_for_summary,
+    )
+    from coach_api.reviews.api.access import _authorized_review_instance
+    from coach_api.reviews.application.instances import _review_instance_calendar_record
 
     if previous_id.startswith('imported-review:'):
         from coach_api.migrated_session_scope import stored_transcript_selection
@@ -35,21 +40,21 @@ def _previous_record_and_text(request, previous_id, review_type):
         expected_type = {'aptem_mcm': 'mcr', 'aptem_progress_review': 'progress-review'}.get(review_type)
         if not expected_type or record.event_type != expected_type:
             return None, None
-        selection = stored_transcript_selection(record, views.stored_coach_meeting_snapshot(record), meeting_scoped=True)
+        selection = stored_transcript_selection(record, stored_coach_meeting_snapshot(record), meeting_scoped=True)
         if selection['code'] is not None or not selection['artifactIds']:
             return None, None
-        stored = views.stored_coach_meeting_transcript_for_summary(record, artifact_ids=selection['artifactIds'])
+        stored = stored_coach_meeting_transcript_for_summary(record, artifact_ids=selection['artifactIds'])
     else:
-        previous, error = views._authorized_review_instance(request, previous_id)
+        previous, error = _authorized_review_instance(request, previous_id)
         if error:
             return None, None
-        record = views._review_instance_calendar_record(previous)
-        stored = views.stored_coach_meeting_transcript_for_summary(record) if record else None
+        record = _review_instance_calendar_record(previous)
+        stored = stored_coach_meeting_transcript_for_summary(record) if record else None
     return record, stored
 
 
 def _saved_turns(record, stored):
-    from coach_api.views import stored_coach_meeting_transcript
+    from coach_api.meetings.infrastructure.stored_snapshots import stored_coach_meeting_transcript
 
     ids = [value for value in (stored.get('artifactId') or '').split(',') if value]
     if ids:
@@ -84,7 +89,7 @@ def _saved_turns(record, stored):
 @coach_access_required
 @require_GET
 def previous_review_transcript_pdf(request, instance_id):
-    from coach_api.views import coach_review_instance_previous
+    from coach_api.reviews.api.views import coach_review_instance_previous
 
     # The existing context endpoint proves the current Review's ownership and
     # selects its preceding occurrence, including Aptem identity/order checks.
