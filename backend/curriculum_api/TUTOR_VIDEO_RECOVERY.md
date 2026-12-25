@@ -159,12 +159,22 @@ also require a matching presenter and face-free content. Only the confirmed
 reference is retained in memory. The renderer still acquires each camera by
 name and face. Without corroboration the existing sequential checks apply.
 
+Visual revision `shared-and-verified-speaker-9` recognises a single named
+camera above an otherwise empty wide rail. The same presenter and main-pane
+face checks apply. When a previously published recording mixes standard and
+wide shares, review the original bytes before adding `--confirm-wide-share`
+to `rebuild_tutor_recording`. This records a new source review on the fresh
+replacement in the same transaction. It requires the verified current player,
+expected video ID, source hash and active task definition. An existing layout
+review, a revoked approval or an in-flight unreviewed replacement cannot be
+overridden. The original recording and its approval status stay unchanged.
+
 An explicit `rebuild_tutor_recording` operation may carry an already reviewed
 wide-source approval to its visual replacement in the same transaction. It
 requires the completed source receipt, exact original hash, verified ownership
 chain and original review. The new journal binds the replacement and current
 processor in the same ECS family. Missing or changed reviews stop the queue;
-unknown sources still need their original held-layout review. The current ready
+held sources still need their original held-layout review. The current ready
 player remains in place until the worker verifies the replacement's publication
 and protected playback. A renderer release alone never rebuilds ready files.
 

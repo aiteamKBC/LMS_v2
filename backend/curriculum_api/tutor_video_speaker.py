@@ -7,11 +7,12 @@ from .tutor_video_vision import (
     CameraTracker, WideShareTracker, _standard_shared_rect, _wide_layout, centered_camera, crop,
 )
 
-VISUAL_REVISION = 'shared-and-verified-speaker-8'
+VISUAL_REVISION = 'shared-and-verified-speaker-9'
 SUPPORTED_VISUAL_REVISIONS = frozenset({'shared-and-verified-speaker-1', 'shared-and-verified-speaker-2',
                                       'shared-and-verified-speaker-3', 'shared-and-verified-speaker-4',
                                       'shared-and-verified-speaker-5', 'shared-and-verified-speaker-6',
-                                      'shared-and-verified-speaker-7', VISUAL_REVISION})
+                                      'shared-and-verified-speaker-7', 'shared-and-verified-speaker-8',
+                                      VISUAL_REVISION})
 FORWARD_VISUAL_REVISIONS = frozenset({
     ('shared-and-verified-speaker-1', 'shared-and-verified-speaker-4'),
     ('shared-and-verified-speaker-2', 'shared-and-verified-speaker-4'),
@@ -26,6 +27,7 @@ FORWARD_VISUAL_REVISIONS = frozenset({
     ('shared-and-verified-speaker-4', 'shared-and-verified-speaker-6'),
     ('shared-and-verified-speaker-5', 'shared-and-verified-speaker-6'),
     *((f'shared-and-verified-speaker-{n}', 'shared-and-verified-speaker-7') for n in range(1, 7)),
+    *((f'shared-and-verified-speaker-{n}', 'shared-and-verified-speaker-8') for n in range(1, 8)),
     ('shared-and-verified-speaker-1', VISUAL_REVISION),
     ('shared-and-verified-speaker-2', VISUAL_REVISION),
     ('shared-and-verified-speaker-3', VISUAL_REVISION),
@@ -33,6 +35,7 @@ FORWARD_VISUAL_REVISIONS = frozenset({
     ('shared-and-verified-speaker-5', VISUAL_REVISION),
     ('shared-and-verified-speaker-6', VISUAL_REVISION),
     ('shared-and-verified-speaker-7', VISUAL_REVISION),
+    ('shared-and-verified-speaker-8', VISUAL_REVISION),
 })
 
 

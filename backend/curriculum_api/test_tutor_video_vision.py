@@ -397,6 +397,18 @@ class TutorVideoVisionTests(unittest.TestCase):
             frame[1030:1040, 400:500] = 230
             self.assertFalse(shared_layout(frame, layout))
 
+    def test_single_wide_rail_uses_its_own_label_and_never_seven_slots(self):
+        from .tutor_video_vision import _wide_layout
+        frame = self.full_column(3)
+        frame[324:, 1676:] = 0
+        self.assertFalse(shared_layout(frame, geometry(1920, 1080)))
+        layout = _wide_layout(frame)
+        self.assertEqual(layout['labels'], [(1676, 296, 242, 26)])
+        self.assertEqual(layout['cameras'], [(1676, 98, 242, 132)])
+        self.assertTrue(np.all(crop(frame, layout['cameras'][0]) == (10, 120, 240)))
+        frame[296:322, 1676:] = 0
+        self.assertIsNone(_wide_layout(frame))
+
     def test_four_cells_with_new_spacing_require_fresh_verification(self):
         from .tutor_video_vision import WideShareTracker
         tracker = self.tracker()
@@ -407,7 +419,11 @@ class TutorVideoVisionTests(unittest.TestCase):
         with patch.object(WideShareTracker, 'presenter_matches', return_value=True), \
                 patch.object(WideShareTracker, 'content_without_faces', return_value=True), \
                 patch.object(WideShareTracker, 'locate', autospec=True) as locate:
-            for frame, count, start, label in ((self.short_column(4), 4, 50, 203),
+            single = self.full_column(3)
+            single[324:, 1676:] = 0
+            single[94:232, 1676:] = (50, 100, 150)
+            for frame, count, start, label in ((single, 1, 98, 296),
+                                               (self.short_column(4), 4, 50, 203),
                                                (self.full_column(4), 4, 70, 240),
                                                (self.full_column(3), 3, 98, 296)):
                 locate.return_value = count - 1

@@ -214,6 +214,16 @@ def _wide_layout(frame):
             or names > max(3, round(width*height*8/(1920*1080)))
             or dark(crop(frame, layout['screen'])) > .50):
         return None
+    # Before other cameras join, one 326px cell may be the entire rail.
+    # Empty space below it would also satisfy the seven-camera gap test.
+    if (width, height) == (1920, 1080):
+        rail = frame[:, 1676:1918]
+        if (dark(rail[:92]) >= .99 and dark(rail[94:232]) < .85
+                and dark(rail[236:296]) >= .99 and dark(rail[324:]) >= .999):
+            label = (1676, 296, 242, 26)
+            if cv2.countNonZero(cv2.inRange(crop(frame, label), (161, 161, 161), (255, 255, 255))) <= 15:
+                return None
+            return {'screen': layout['screen'], 'labels': [label], 'cameras': [(1676, 98, 242, 132)]}
     matches = list(_wide_camera_columns(frame, layout['screen'], dark))
     # A missing name can make a letterbox look like a seven-cell gap.
     # Reject the transition before it can fall back to a different camera crop.
