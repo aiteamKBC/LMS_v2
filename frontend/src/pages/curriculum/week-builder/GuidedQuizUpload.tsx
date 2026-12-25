@@ -1,4 +1,6 @@
-import { xmlResult, validateXml, type XmlShape, type ValidationLevel, type ValidationResult } from './GuidedQuizUpload.helpers';
+import { validateXml, type XmlShape, type ValidationResult } from './GuidedQuizUpload.helpers';
+import { checkQuizSpreadsheet, downloadQuizTemplate, downloadTemplateFile, MAX_TEXT_PARSE_BYTES } from '../shared/quizSpreadsheet';
+import { QuizSpreadsheetNotice } from '../shared/QuizSpreadsheetNotice';
 import {
   createContext,
   useContext,
@@ -9,7 +11,6 @@ import {
   type DragEvent,
   type ReactNode,
 } from 'react';
-import * as XLSX from 'xlsx';
 import { ThemedSelect } from '@/components/feature/ThemedSelect';
 import { useToast } from "@/hooks/useToast";
 
@@ -126,12 +127,12 @@ interface Pin {
 }
 
 const CSV_PINS: Pin[] = [
-  { n: 1, title: 'question_type', detail: 'One of the 8 types. Leave blank for single choice.' },
-  { n: 2, title: 'question', detail: 'The question text learners read.' },
+  { n: 1, title: 'question_type', detail: 'Use single_choice for one correct option or multiple_choice for several. Blank means single_choice.' },
+  { n: 2, title: 'question', detail: 'Include any case study in this cell before the question.' },
   { n: 3, title: 'option_a … option_e', detail: 'Up to five choices. Leave the extra ones empty.' },
   { n: 4, title: 'correct_answer', detail: 'Letter A–E, number 1–5, or exact text. Multiple → A,B.' },
   { n: 5, title: 'quiz_title / programme / module', detail: 'Optional — the week already sets programme and module.' },
-  { n: 6, title: 'feedback', detail: 'Optional explanation shown after answering.' },
+  { n: 6, title: 'feedback', detail: 'One optional explanation per question. Combine any option explanations here.' },
 ];
 
 const XML_RECORD_PINS: Pin[] = [
@@ -209,11 +210,6 @@ const ANSWER_CHIPS = ['A', 'B', '1', '2', 'A,B', 'A;C', 'A / C', 'exact text'];
 /* ------------------------------------------------------------------ *
  * Downloadable templates
  * ------------------------------------------------------------------ */
-
-const CSV_TEMPLATE = `question_type,question,option_a,option_b,option_c,option_d,option_e,correct_answer,feedback,quiz_title,programme,module
-single_choice,"What is paid social?","Organic post","Sponsored content","Employee post","Newsletter","","B","Paid social uses ad spend.","Social Media Quiz","Marketing Exec L4","Organic vs Paid"
-multiple_choice,"Which are paid channels?","Meta Ads","Google Ads","Blog post","Organic reel","","A,B","Paid channels use ad spend.","Social Media Quiz","Marketing Exec L4","Organic vs Paid"
-`;
 
 const XML_RECORD_TEMPLATE = `<records>
   <record>
@@ -301,193 +297,13 @@ export const XML_QUESTION_TEMPLATE = `<?xml version="1.0" encoding="UTF-8"?>
 </quiz>
 `;
 
-function downloadText(filename: string, content: string, mime = 'text/plain;charset=utf-8') {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
-}
-
-// Same columns as the CSV template, written as a genuine .xlsx workbook.
-const EXCEL_TEMPLATE_ROWS = [
-  ['question_type', 'question', 'option_a', 'option_b', 'option_c', 'option_d', 'option_e', 'correct_answer', 'feedback', 'quiz_title', 'programme', 'module'],
-  ['single_choice', 'What is paid social?', 'Organic post', 'Sponsored content', 'Employee post', 'Newsletter', '', 'B', 'Paid social uses ad spend.', 'Social Media Quiz', 'Marketing Exec L4', 'Organic vs Paid'],
-  ['multiple_choice', 'Which are paid channels?', 'Meta Ads', 'Google Ads', 'Blog post', 'Organic reel', '', 'A,B', 'Paid channels use ad spend.', 'Social Media Quiz', 'Marketing Exec L4', 'Organic vs Paid'],
-];
-
-function downloadExcelTemplate() {
-  const worksheet = XLSX.utils.aoa_to_sheet(EXCEL_TEMPLATE_ROWS);
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, 'Quiz');
-  XLSX.writeFile(workbook, 'quiz-template.xlsx', { compression: true });
-}
-
 /* ------------------------------------------------------------------ *
  * Client-side validation
  * ------------------------------------------------------------------ */
 
-const MAX_TEXT_PARSE_BYTES = 6 * 1024 * 1024;
-
 function extensionOf(name: string) {
   const dot = name.lastIndexOf('.');
   return dot === -1 ? '' : name.slice(dot).toLowerCase();
-}
-
-function splitCsvLine(line: string) {
-  const cells: string[] = [];
-  let current = '';
-  let quoted = false;
-  for (const char of line) {
-    if (char === '"') quoted = !quoted;
-    else if (char === ',' && !quoted) {
-      cells.push(current);
-      current = '';
-    } else current += char;
-  }
-  cells.push(current);
-  return cells.map(cell => cell.replace(/^"|"$/g, '').trim());
-}
-
-// CSV and Excel share the same columns, so classification + result shaping is shared.
-function classifyQuestionHeaders(headers: string[]) {
-  const has = (...names: string[]) => names.some(name => headers.includes(name));
-  return {
-    grouped: ['question_id', 'question_text', 'option_text', 'is_correct'].every(header => headers.includes(header)),
-    rowPerQuestion: has('question', 'question title', 'question_title', 'question text', 'question_text', 'stem'),
-    hasOptions: has('option_1', 'option 1', 'option_a', 'option a', 'a'),
-  };
-}
-
-function headersError(headers: string[]): ValidationResult {
-  const found = headers.slice(0, 8).join(', ') + (headers.length > 8 ? '…' : '');
-  return {
-    level: 'error',
-    title: "These columns don't match the template",
-    detail: `Couldn't find a question column. Found: ${found || '(no headers)'}. Add a "question" column, or use the grouped layout (question_id, question_text, option_text, is_correct).`,
-  };
-}
-
-function colIndex(headers: string[], ...names: string[]) {
-  for (const name of names) {
-    const index = headers.indexOf(name);
-    if (index !== -1) return index;
-  }
-  return -1;
-}
-
-function cellAt(row: unknown[], index: number) {
-  return index < 0 ? '' : String(row[index] ?? '').trim();
-}
-
-function isTruthy(value: unknown) {
-  return ['yes', 'true', '1', 'y', 'correct'].includes(String(value ?? '').trim().toLowerCase());
-}
-
-function optionIndices(headers: string[]) {
-  return headers.reduce<number[]>((acc, header, index) => {
-    if (/^(?:option[ _]?(?:[a-e]|[1-5])|[a-e])$/.test(header)) acc.push(index);
-    return acc;
-  }, []);
-}
-
-function tabularResult(label: string, count: number, statLabel: string, problems: string[]): ValidationResult {
-  if (problems.length) {
-    return {
-      level: 'warn',
-      title: `${label} — ${problems.length} issue${problems.length === 1 ? '' : 's'} to check`,
-      detail: `${problems.join('; ')}. You can still upload, but affected questions may not grade correctly.`,
-      stats: [{ label: statLabel, value: String(count) }, { label: 'Issues', value: String(problems.length) }],
-    };
-  }
-  return {
-    level: 'ok',
-    title: `${label} — ${count} question${count === 1 ? '' : 's'}`,
-    detail: 'Columns and answers look complete.',
-    stats: [{ label: statLabel, value: String(count) }],
-  };
-}
-
-// Deep content check shared by CSV and Excel — flags questions with no
-// options or no correct answer, not just a missing header row.
-function analyzeTabular(kind: string, headers: string[], rows: unknown[][]): ValidationResult {
-  const cls = classifyQuestionHeaders(headers);
-  if (!cls.grouped && !cls.rowPerQuestion) return headersError(headers);
-
-  const dataRows = rows.filter(row => row.some(cell => String(cell ?? '').trim().length));
-  if (!dataRows.length) return { level: 'warn', title: 'Headers look right, but there are no question rows', detail: 'Add at least one row beneath the header.' };
-
-  if (cls.grouped) {
-    const idIndex = colIndex(headers, 'question_id', 'id');
-    const optionIndex = colIndex(headers, 'option_text', 'answer_text');
-    const correctIndex = colIndex(headers, 'is_correct');
-    const groups = new Map<string, { correct: number }>();
-    for (const row of dataRows) {
-      const id = cellAt(row, idIndex);
-      if (!id || !cellAt(row, optionIndex)) continue;
-      const group = groups.get(id) || { correct: 0 };
-      if (isTruthy(cellAt(row, correctIndex))) group.correct += 1;
-      groups.set(id, group);
-    }
-    if (!groups.size) return { level: 'warn', title: 'No complete questions found', detail: 'Every row is missing a question_id or option_text.' };
-    const noCorrect = Array.from(groups.values()).filter(group => !group.correct).length;
-    const problems = noCorrect ? [`${noCorrect} question${noCorrect === 1 ? '' : 's'} with no correct answer marked (is_correct)`] : [];
-    return tabularResult(`Grouped ${kind}`, groups.size, 'Questions', problems);
-  }
-
-  const questionIndex = colIndex(headers, 'question', 'question title', 'question_title', 'question text', 'question_text', 'stem');
-  const correctIndex = colIndex(headers, 'correct_answer', 'correct answer', 'answer', 'correct');
-  const typeIndex = colIndex(headers, 'question_type', 'question type');
-  const optionCols = optionIndices(headers);
-  // Only choice-style types are expected to carry option columns / a plain
-  // correct answer here — matching / ordering / keywords derive theirs elsewhere.
-  const optionTypes = new Set(['', 'single_choice', 'single', 'multiple_choice', 'multiple', 'true_false']);
-  const answerTypes = new Set(['', 'single_choice', 'single', 'multiple_choice', 'multiple', 'true_false', 'fill_gap', 'fill_blank']);
-  let counted = 0;
-  let noAnswer = 0;
-  let noOptions = 0;
-  for (const row of dataRows) {
-    if (!cellAt(row, questionIndex)) continue;
-    counted += 1;
-    const type = cellAt(row, typeIndex).toLowerCase().replace(/[\s-]+/g, '_');
-    if (optionTypes.has(type) && !optionCols.some(index => cellAt(row, index))) noOptions += 1;
-    if (answerTypes.has(type) && !cellAt(row, correctIndex)) noAnswer += 1;
-  }
-  if (!counted) return { level: 'warn', title: 'No questions found', detail: 'Rows are present, but none have text in the question column.' };
-
-  const problems: string[] = [];
-  if (noAnswer) problems.push(`${noAnswer} row${noAnswer === 1 ? '' : 's'} with no correct_answer`);
-  if (noOptions) problems.push(`${noOptions} row${noOptions === 1 ? '' : 's'} with no answer options`);
-  return tabularResult(`Row-per-question ${kind}`, counted, 'Rows', problems);
-}
-
-function validateCsv(text: string): ValidationResult {
-  const lines = text.split(/\r?\n/).filter(line => line.trim().length);
-  if (!lines.length) return { level: 'error', title: 'This CSV is empty', detail: 'Add a header row and at least one question.' };
-  const headers = splitCsvLine(lines[0]).map(header => header.toLowerCase());
-  const rows = lines.slice(1).map(line => splitCsvLine(line));
-  return analyzeTabular('CSV', headers, rows);
-}
-
-async function validateExcel(file: File): Promise<ValidationResult> {
-  const buffer = await file.arrayBuffer();
-  let workbook: XLSX.WorkBook;
-  try {
-    workbook = XLSX.read(buffer, { type: 'array' });
-  } catch {
-    return { level: 'error', title: "This doesn't open as a workbook", detail: 'The file could not be read as Excel. Re-save it as .xlsx and try again.' };
-  }
-  const sheetName = workbook.SheetNames[0];
-  if (!sheetName) return { level: 'error', title: 'This workbook has no sheets', detail: 'Put your questions on the first sheet.' };
-
-  const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, blankrows: false, defval: '' }) as unknown[][];
-  if (!rows.length) return { level: 'error', title: 'This sheet is empty', detail: 'Add a header row and at least one question.' };
-  const headers = (rows[0] || []).map(cell => String(cell ?? '').trim().toLowerCase());
-  return analyzeTabular('Excel', headers, rows.slice(1));
 }
 
 async function readSignature(file: File) {
@@ -511,15 +327,15 @@ async function runValidation(format: FormatKey, file: File): Promise<ValidationR
     return { level: 'error', title: 'This file is empty', detail: 'There is nothing to read. Export the file again and re-upload.' };
   }
 
-  if (format === 'csv' || format === 'xml') {
+  if (format === 'csv' || format === 'excel') return checkQuizSpreadsheet(file, format);
+  if (format === 'xml') {
     if (file.size > MAX_TEXT_PARSE_BYTES) {
       return { level: 'warn', title: 'File is large', detail: 'Skipped the on-device structure check. It will be validated when you upload.' };
     }
-    const text = await file.text();
-    return format === 'csv' ? validateCsv(text) : validateXml(text);
+    return validateXml(await file.text());
   }
 
-  // Excel + SCORM are zip containers — confirm the zip signature first.
+  // SCORM packages are zip containers — confirm the zip signature first.
   const signature = await readSignature(file);
   const isZip = signature[0] === 0x50 && signature[1] === 0x4b;
   if (!isZip) {
@@ -528,17 +344,6 @@ async function runValidation(format: FormatKey, file: File): Promise<ValidationR
       title: `This doesn't look like a ${meta.label} file`,
       detail: `${meta.label} files are ${meta.extLabel} — a zip container. This file's contents don't match its extension.`,
     };
-  }
-
-  if (format === 'excel') {
-    if (file.size > MAX_TEXT_PARSE_BYTES) {
-      return { level: 'warn', title: 'File is large', detail: 'Skipped the on-device structure check. It will be validated when you upload.' };
-    }
-    try {
-      return await validateExcel(file);
-    } catch {
-      return { level: 'warn', title: 'Workbook looks intact', detail: "Couldn't read the columns on-device — they'll be checked when you upload." };
-    }
   }
 
   // SCORM — we can't open the package in the browser, so verify on upload.
@@ -965,6 +770,8 @@ export function GuidedQuizUpload({ open, onClose, onUploaded, scope }: GuidedQui
   const [file, setFile] = useState<File | null>(null);
   const [validation, setValidation] = useState<ValidationResult | null>(null);
   const [validating, setValidating] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const validationId = useRef(0);
   const [dragActive, setDragActive] = useState(false);
 
   const [title, setTitle] = useState('');
@@ -1000,20 +807,24 @@ export function GuidedQuizUpload({ open, onClose, onUploaded, scope }: GuidedQui
 
   const selectFile = async (candidate: File) => {
     if (!format) return;
+    const id = ++validationId.current;
+    setUploadError('');
     setFile(candidate);
     setValidating(true);
     setValidation(null);
     try {
       const result = await runValidation(format, candidate);
+      if (id !== validationId.current) return;
       setValidation(result);
       if (result.shape) setXmlShape(result.shape);
       if (!title.trim()) {
         setTitle(candidate.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim());
       }
     } catch {
+      if (id !== validationId.current) return;
       setValidation({ level: 'error', title: "Couldn't read that file", detail: 'Try exporting it again, or choose a different file.' });
     } finally {
-      setValidating(false);
+      if (id === validationId.current) setValidating(false);
     }
   };
 
@@ -1025,24 +836,28 @@ export function GuidedQuizUpload({ open, onClose, onUploaded, scope }: GuidedQui
   };
 
   const clearFile = () => {
+    validationId.current++;
+    setUploadError('');
+    setValidating(false);
     setFile(null);
     setValidation(null);
     if (dropInputRef.current) dropInputRef.current.value = '';
   };
 
   const downloadTemplate = () => {
-    if (format === 'csv') {
-      downloadText('quiz-template.csv', CSV_TEMPLATE, 'text/csv;charset=utf-8');
-    } else if (format === 'excel') {
-      downloadExcelTemplate();
+    if (format === 'csv' || format === 'excel') {
+      downloadQuizTemplate(format);
     } else if (format === 'xml') {
       const isRecord = xmlShape === 'record';
-      downloadText(isRecord ? 'quiz-template-record.xml' : 'quiz-template-question.xml', isRecord ? XML_RECORD_TEMPLATE : XML_QUESTION_TEMPLATE, 'application/xml;charset=utf-8');
+      downloadTemplateFile(isRecord ? 'quiz-template-record.xml' : 'quiz-template-question.xml', isRecord ? XML_RECORD_TEMPLATE : XML_QUESTION_TEMPLATE, 'application/xml;charset=utf-8');
     }
   };
 
+  const canLeaveStep2 = validation != null && validation.level !== 'error' && !validating;
+
   const save = async () => {
-    if (!file || !format || saving) return;
+    if (!file || !format || saving || !canLeaveStep2) return;
+    setUploadError('');
     setSaving(true);
     try {
       const body = new FormData();
@@ -1060,6 +875,10 @@ export function GuidedQuizUpload({ open, onClose, onUploaded, scope }: GuidedQui
 
       const response = await fetch('/quiz_api/quizzes/', { method: 'POST', body });
       const data = await response.json().catch(() => null);
+      if (response.status === 400 && (format === 'csv' || format === 'excel')) {
+        setUploadError(data?.error || 'Check the file and try again.');
+        return;
+      }
       if (!response.ok) throw new Error(data?.error || 'Upload failed. Check the file and try again.');
 
       onUploaded(data);
@@ -1076,7 +895,6 @@ export function GuidedQuizUpload({ open, onClose, onUploaded, scope }: GuidedQui
     }
   };
 
-  const canLeaveStep2 = validation != null && validation.level !== 'error' && !validating;
   const selectedMeta = format ? FORMAT_BY_KEY[format] : null;
 
   const steps = [
@@ -1159,7 +977,15 @@ export function GuidedQuizUpload({ open, onClose, onUploaded, scope }: GuidedQui
               <p className="mb-3 text-sm text-foreground-600">Which file are you uploading? Each format comes with its own structure guide.</p>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {FORMATS.map(meta => (
-                  <FormatCard key={meta.key} meta={meta} selected={format === meta.key} onSelect={() => setFormat(meta.key)} />
+                  <FormatCard
+                    key={meta.key}
+                    meta={meta}
+                    selected={format === meta.key}
+                    onSelect={() => {
+                      if (format !== meta.key) clearFile();
+                      setFormat(meta.key);
+                    }}
+                  />
                 ))}
               </div>
             </div>
@@ -1285,6 +1111,7 @@ export function GuidedQuizUpload({ open, onClose, onUploaded, scope }: GuidedQui
                       file={file}
                       validating={validating}
                       validation={validation}
+                      format={format}
                       accent={accent}
                       onReplace={clearFile}
                     />
@@ -1312,6 +1139,10 @@ export function GuidedQuizUpload({ open, onClose, onUploaded, scope }: GuidedQui
                     Change
                   </button>
                 </div>
+              )}
+
+              {uploadError && (format === 'csv' || format === 'excel') && (
+                <QuizSpreadsheetNotice format={format} result={validation} uploadError={uploadError} />
               )}
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1394,7 +1225,7 @@ export function GuidedQuizUpload({ open, onClose, onUploaded, scope }: GuidedQui
             <button
               type="button"
               onClick={() => void save()}
-              disabled={saving || !file}
+              disabled={saving || !file || !canLeaveStep2}
               className="inline-flex min-w-28 items-center justify-center gap-2 rounded-lg bg-primary-500 px-5 py-2 text-sm font-semibold text-white hover:bg-primary-600 disabled:cursor-wait disabled:opacity-70"
             >
               {saving && <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden="true" />}
@@ -1412,18 +1243,34 @@ export function GuidedQuizUpload({ open, onClose, onUploaded, scope }: GuidedQui
  * ------------------------------------------------------------------ */
 
 function ValidationPanel({
+  format,
   file,
   validating,
   validation,
   accent,
   onReplace,
 }: {
+  format: FormatKey | null;
   file: File;
   validating: boolean;
   validation: ValidationResult | null;
   accent: string;
   onReplace: () => void;
 }) {
+  if (!validating && validation && validation.level !== 'ok' && (format === 'csv' || format === 'excel')) {
+    return (
+      <>
+        <div className="flex items-center justify-between gap-3">
+          <span className="truncate text-sm font-semibold text-foreground-900" title={file.name}>{file.name}</span>
+          <button type="button" onClick={onReplace} className="shrink-0 rounded-lg px-3 py-2 text-xs font-semibold text-primary-700 ring-1 ring-primary-200 hover:bg-primary-50">
+            Replace
+          </button>
+        </div>
+        <QuizSpreadsheetNotice format={format} result={validation} />
+      </>
+    );
+  }
+
   const tone =
     validation?.level === 'error'
       ? { bg: 'bg-red-50', ring: 'ring-red-200', text: 'text-red-700', icon: 'ri-close-circle-fill' }
