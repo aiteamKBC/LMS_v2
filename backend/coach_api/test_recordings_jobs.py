@@ -607,6 +607,79 @@ class RecordingJobsTests(unittest.TestCase):
         self.assertGreater(row.next_run_at,clock.now()+timedelta(hours=23))
         read.assert_not_called()
 
+    def test_repeated_old_lookup_keeps_saved_artifacts_and_allows_manual_retry(self):
+        from coach_api.recordings_errors import TeamsMeetingUnavailable
+        context = {**CONTEXT, 'end': (clock.now() - timedelta(days=60)).isoformat()}
+        saved = {'event': EVENT, 'artifacts': [{'graph_artifact_id': 'saved'}], 'reports': [{'id': 'report'}]}
+        row = self.make(context=context, result=saved, attempts=2, state='failed',
+                        error_code='evidence_meeting_unresolved', retryable=False)
+        with patch.object(jobs.delivery, 'enabled', return_value=False), \
+                patch.object(jobs, 'execute_job', side_effect=TeamsMeetingUnavailable()) as read:
+            self.assertEqual(jobs.run_one(('evidence',)), 'failed')
+            row.refresh_from_db()
+            self.assertGreater(row.next_run_at, clock.now() + timedelta(days=6, hours=23))
+            self.assertEqual(row.result, saved)
+            self.assertIsNone(jobs.run_one(('evidence',)))
+            read.assert_called_once()
+            jobs.ensure_jobs([('evidence', context)], refresh=True)
+            row.refresh_from_db()
+            self.assertLessEqual(row.next_run_at, clock.now())
+            self.assertEqual(row.result, saved)
+
+    def test_recent_or_changed_failure_does_not_inherit_a_week_of_delay(self):
+        from coach_api.recordings_errors import TeamsMeetingUnavailable
+        for age, previous in ((1, 'evidence_meeting_unresolved'), (60, 'evidence_throttled')):
+            with self.subTest(age=age):
+                context = {**CONTEXT, 'end': (clock.now() - timedelta(days=age)).isoformat()}
+                row = self.make(context=context, attempts=4, state='failed', error_code=previous)
+                with patch.object(jobs.delivery, 'enabled', return_value=True), \
+                        patch.object(jobs, 'execute_job', side_effect=TeamsMeetingUnavailable()):
+                    self.assertEqual(jobs.run_one(('evidence',)), 'failed')
+                row.refresh_from_db()
+                self.assertLessEqual(row.next_run_at, clock.now() + timedelta(days=1))
+
+    def test_weekly_retry_requires_a_verified_old_end_and_respects_longer_provider_wait(self):
+        from coach_api.graph_transport import GraphRequestError
+        now = clock.now()
+        error = GraphRequestError('private', status=404, retry_after=8*jobs.delivery.DAY)
+        for code in jobs.HISTORICAL_FAILURES:
+            failure = {'code': code, 'retryable': False}
+            with self.subTest(code=code):
+                row = SimpleNamespace(kind='evidence', error_code=code, attempts=3, context={})
+                self.assertEqual(jobs._failure_delay(row, failure, ValueError(), now), jobs.delivery.DAY)
+                row.context['end'] = (now - timedelta(days=7)).isoformat()
+                self.assertEqual(jobs._failure_delay(row, failure, ValueError(), now), 7*jobs.delivery.DAY)
+                self.assertEqual(jobs._failure_delay(row, failure, error, now), 8*jobs.delivery.DAY)
+
+    def test_only_already_revoked_windows_share_an_inactive_coach_check(self):
+        first = self.make('calendar', {**CONTEXT, 'event': 'first'}, next_run_at=clock.now()-timedelta(hours=4),
+                          state='failed', retryable=False, error_code='access_revoked')
+        other = self.make('calendar', {**CONTEXT, 'event': 'other'}, next_run_at=clock.now()+timedelta(hours=1),
+                          state='failed', retryable=False, error_code='access_revoked')
+        due = clock.now()+timedelta(minutes=1)
+        untouched = self.make('calendar', {**CONTEXT, 'event': 'manual'}, state='queued', next_run_at=due)
+        different = self.make('calendar', {**CONTEXT, 'event': 'different'}, owner_email='another@example.invalid',
+                              state='failed', retryable=False, error_code='access_revoked', next_run_at=due)
+        with patch.object(api, '_coaches', return_value=[]):
+            self.assertEqual(jobs.run_one(('calendar',), owner=OWNER), 'failed')
+        for row in (first, other, untouched, different):
+            row.refresh_from_db()
+        self.assertEqual(first.error_code, 'access_revoked')
+        self.assertGreater(other.next_run_at, clock.now()+timedelta(hours=23))
+        self.assertEqual(other.attempts, 0)
+        self.assertEqual(untouched.state, 'queued')
+        self.assertEqual(different.next_run_at, due)
+        jobs.ensure_jobs([('calendar', first.context)], refresh=True)
+        recovered = jobs.claim_job(('calendar',), owner=OWNER)
+        self.assertEqual(recovered.key, first.key)
+        with patch('coach_api.recordings_index.publish_calendar_index'):
+            jobs.complete(recovered, {'events': []})
+        other.refresh_from_db()
+        different.refresh_from_db()
+        self.assertEqual(other.state, 'queued')
+        self.assertLessEqual(other.next_run_at, clock.now())
+        self.assertEqual(different.state, 'failed')
+
     def test_foreign_meeting_keeps_its_access_boundary_in_the_saved_error(self):
         from coach_api.recordings_errors import ExternalMeetingTenant
         row=self.make()

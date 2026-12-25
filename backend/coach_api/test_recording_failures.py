@@ -8,12 +8,22 @@ from urllib.parse import urlencode
 
 from django.test import SimpleTestCase
 
+from .graph_transport import GraphRequestError
 from .recordings_errors import (CalendarOccurrenceChanged, ExternalMeetingTenant,
                                 TeamsMeetingUnavailable, evidence_failure)
 from .recordings_calendar_sync import graph_target
 
 
 class RecordingFailureTests(SimpleTestCase):
+    def test_transport_status_survives_without_a_nested_http_error(self):
+        for status, code, retryable in ((403, 'evidence_access_denied', False),
+                                        (404, 'evidence_meeting_unresolved', False),
+                                        (429, 'evidence_throttled', True),
+                                        (503, 'evidence_unavailable', True)):
+            with self.subTest(status=status):
+                failure = GraphRequestError('private diagnostic', status=status)
+                self.assertEqual(evidence_failure(failure), {'code': code, 'retryable': retryable})
+
     def test_permanent_boundaries_are_distinct_from_temporary_failures(self):
         for error, code in ((CalendarOccurrenceChanged(), 'evidence_occurrence_changed'),
                             (ExternalMeetingTenant(), 'evidence_external_tenant'),

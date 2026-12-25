@@ -85,6 +85,10 @@ def _claim_wait(kinds):
 
 
 ACCOUNT_FAILURES = ('calendar_not_found', 'calendar_mailbox_unavailable', 'calendar_access_denied')
+HISTORICAL_FAILURES = frozenset({
+    'evidence_occurrence_changed', 'evidence_external_tenant', 'evidence_meeting_unresolved',
+    'evidence_request_rejected',
+})
 METADATA_JOB_CAPS = {'calendar': 1, 'evidence': 2, 'attendance': 1, 'review-link': 1, 'review-session': 1, 'review-evidence': 1}
 
 
@@ -408,7 +412,7 @@ def complete(row, result, *, seconds=None):
             # A recovered mailbox releases older paused windows. Their saved
             # data remains usable while its own date window is refreshed.
             CoachingRecordingJob.objects.using(database).filter(kind='calendar', owner_email=row.owner_email,
-                state='failed', retryable=False, error_code__in=ACCOUNT_FAILURES).filter(
+                state='failed', retryable=False, error_code__in=(*ACCOUNT_FAILURES, 'access_revoked')).filter(
                     Q(last_success_at__isnull=True) | Q(last_success_at__lte=now)).update(
                         state='queued', error_code='', retryable=True, next_run_at=now, updated_at=now)
     return changed
@@ -564,6 +568,28 @@ def execute_job(row):
     raise ValueError('Unknown recording job kind.')
 
 
+def _failure_delay(row, failure, error, now):
+    if failure['retryable']:
+        minimum = 300 if row.kind in ('review-session', 'review-evidence') else 30
+        return retry_delay(row.attempts + 1, identity=row.key, minimum=minimum, failure=error)
+
+    code = failure['code']
+    delay = delivery.DAY
+    if row.kind in ('evidence', 'attendance') and code in ('evidence_access_denied', 'calendar_access_denied'):
+        # Recheck a recovered grant without changing any authorization rule.
+        delay = min(3600, 300 * 2 ** min(max(row.attempts - 1, 0), 4))
+        if delivery.enabled() and row.attempts >= 3:
+            delay = max(delay, delivery.SWEEP)
+    elif (row.kind == 'evidence' and row.attempts >= 3 and row.error_code == code
+          and code in HISTORICAL_FAILURES):
+        # A new error, a manually refreshed job and a recent occurrence still
+        # get the normal check, independently of notification rollout.
+        end = _instant(row.context.get('end'))
+        if end and end <= now - timedelta(days=7):
+            delay = 7 * delivery.DAY
+    return max(delay, provider_delay(error))
+
+
 def run_one(kinds=('calendar', 'evidence', 'attendance', 'review-link', 'review-evidence'), *, owner=None, prefer_overdue=False, not_before=None):
     options = {'owner': owner}
     if prefer_overdue:
@@ -583,28 +609,23 @@ def run_one(kinds=('calendar', 'evidence', 'attendance', 'review-link', 'review-
                    else {'code': 'access_revoked', 'retryable': False} if isinstance(error, PermissionError)
                    else calendar_failure(error))
         code = failure['code'] if row.kind in ('calendar', 'evidence') else 'access_revoked' if isinstance(error, PermissionError) else f'{row.kind}_unavailable'
-        minimum = 300 if row.kind in ('review-session', 'review-evidence') else 30
-        delay = retry_delay(row.attempts + 1, identity=row.key, minimum=minimum, failure=error) if failure['retryable'] else 86400
-        if row.kind in ('evidence', 'attendance') and failure['code'] in ('evidence_access_denied', 'calendar_access_denied'):
-            # A rejected read remains an honest access error. Probe recovery on
-            # the bounded metadata queue instead of stranding a recovered grant
-            # for a full day; no permission or authorization gate is relaxed.
-            delay = min(3600, 300 * 2 ** min(max(row.attempts - 1, 0), 4))
-        if delivery.enabled() and not failure['retryable'] and row.attempts >= 3:
-            delay = max(delay, delivery.SWEEP)
-            if code in ('evidence_occurrence_changed', 'evidence_external_tenant', 'evidence_meeting_unresolved'):
-                delay = max(delay, 7 * delivery.DAY)
-        if delivery.enabled():
-            delay = max(delay, provider_delay(error))
+        now = timezone.now()
+        delay = _failure_delay(row, failure, error, now)
         with delivery.job_scope(row.kind, row.key, row.attempts):
             delivery.record_retry(delay, failure['retryable'])
-        now = timezone.now()
         deadline = now + timedelta(seconds=delay)
         database = router.db_for_write(CoachingRecordingJob) or 'default'
         with transaction.atomic(using=database):
             changed = CoachingRecordingJob.objects.filter(pk=row.pk, claim=row.claim).update(
                 state='failed', claim=None, lease_until=None, next_run_at=deadline,
                 error_code=code, retryable=failure['retryable'], updated_at=now)
+            if changed and row.kind == 'calendar' and code == 'access_revoked':
+                # One check covers only previously revoked windows. New jobs,
+                # explicit retries, other owners and live leases stay untouched.
+                CoachingRecordingJob.objects.using(database).filter(
+                    kind='calendar', owner_email=row.owner_email, state='failed',
+                    error_code=code, retryable=False, next_run_at__lt=deadline,
+                ).update(next_run_at=deadline)
             if changed and row.kind == 'calendar' and code in ACCOUNT_FAILURES and not failure['retryable']:
                 # Pause already queued windows too, without changing another
                 # worker's lease or replacing any source/evidence history.
