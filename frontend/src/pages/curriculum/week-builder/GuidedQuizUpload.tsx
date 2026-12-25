@@ -184,7 +184,7 @@ const RULES: Record<string, string[]> = {
   ],
   excel: [
     'Row 1 must be the headers — identical columns to CSV.',
-    'One question per row on the first sheet.',
+    'Use one question per row. Select the quiz sheet before saving the workbook.',
     'Save as .xlsx or .xlsm (not .xls).',
   ],
   'xml-record': [

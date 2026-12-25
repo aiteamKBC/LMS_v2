@@ -59,6 +59,37 @@ describe('Quiz spreadsheet checks', () => {
     expect(result.stats).toEqual([{ label: 'Rows', value: '5' }]);
   });
 
+  it('uses nonempty question and answer aliases per row regardless of column order', async () => {
+    const csv = [
+      'stem,question,option_a,option_b,answer,correct_answer',
+      ',Pick blue,Red,Blue,,B',
+      'Pick red,,Red,Blue,A,',
+    ].join('\n');
+    expect(await checkQuizSpreadsheet(csvFile(csv), 'csv')).toMatchObject({
+      level: 'ok', stats: [{ label: 'Rows', value: '2' }],
+    });
+  });
+
+  it('counts aliases of the same option once and checks fallback question types', async () => {
+    const columns = 'question,option_a,option 1,option_b,correct_answer,question_type,question type\n';
+    const duplicate = await checkQuizSpreadsheet(csvFile(columns + 'Pick,Red,Red,,A,,'), 'csv');
+    expect(duplicate.detail).toContain('at least two options');
+    const unsupported = await checkQuizSpreadsheet(csvFile(columns + 'Pick,Red,,Blue,A,,MCQ'), 'csv');
+    expect(unsupported.detail).toContain('MCQ');
+  });
+
+  it.each([true, false])('validates the active second Excel sheet when it is valid: %s', async activeValid => {
+    const workbook = XLSX.utils.book_new();
+    const questions = XLSX.utils.aoa_to_sheet(valid.split('\n').map(line => line.split(',')));
+    const instructions = XLSX.utils.aoa_to_sheet([['Instructions']]);
+    XLSX.utils.book_append_sheet(workbook, activeValid ? instructions : questions, 'First');
+    XLSX.utils.book_append_sheet(workbook, activeValid ? questions : instructions, 'Second');
+    // SheetJS writes the second tab as active when the first is hidden.
+    workbook.Workbook = { Sheets: [{ Hidden: 1 }, { Hidden: 0 }] };
+    const file = new File([XLSX.write(workbook, { type: 'array', bookType: 'xlsx' })], 'active.xlsx');
+    expect((await checkQuizSpreadsheet(file, 'excel')).level).toBe(activeValid ? 'ok' : 'error');
+  });
+
   it('checks question types in grouped layouts without counting options as questions', async () => {
     const grouped = 'question_id,question_text,option_text,is_correct,question_type\n1,Pick red,Red,1,single\n1,Pick red,Blue,0,single';
     expect((await checkQuizSpreadsheet(csvFile(grouped), 'csv')).stats).toEqual([{ label: 'Questions', value: '1' }]);

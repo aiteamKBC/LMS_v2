@@ -60,19 +60,21 @@ function invalid(detail: string): ValidationResult {
 function checkRows(rows: unknown[][], label: string): ValidationResult {
   const headers = (rows[0] || []).map(value => String(value ?? '').trim().toLowerCase());
   const grouped = ['question_id', 'question_text', 'option_text', 'is_correct'].every(key => headers.includes(key));
-  const columns = headers.map(key => key.replace(/ /g, '_'));
-  const question = grouped ? headers.indexOf('question_text')
-    : columns.findIndex(key => ['question_title', 'question', 'question_text', 'stem'].includes(key));
-  if (question < 0) return invalid('Add a question column or use the grouped layout with question_id, question_text, option_text and is_correct.');
+  // Match _extract_csv_questions: resolve aliases in importer order for each row.
+  const positions = new Map(headers.map((name, index) => [name, index]));
+  const columns = (...names: string[]) => names.map(name => positions.get(name)).filter(i => i !== undefined);
+  const question = grouped ? columns('question_text', 'question')
+    : columns('question title', 'question_title', 'question', 'question_text', 'question text', 'stem');
+  if (!question.length) return invalid('Add a question column or use the grouped layout with question_id, question_text, option_text and is_correct.');
 
-  const typeColumn = (grouped ? headers : columns).indexOf('question_type');
-  const id = headers.indexOf('question_id');
-  const option = headers.indexOf('option_text');
-  const correct = grouped ? headers.indexOf('is_correct')
-    : columns.findIndex(key => ['correct_answer', 'answer', 'correct'].includes(key));
-  const options = columns.flatMap((key, i) => /^(option_[a-e1-5]|[a-d])$/.test(key) ? [i] : []);
-  const scenario = columns.indexOf('case_study');
-  const explanations = columns.flatMap((key, i) => /^explanation_[a-e]$/.test(key) ? [i] : []);
+  const typeColumn = grouped ? columns('question_type') : columns('question_type', 'question type');
+  const id = columns('question_id', 'id');
+  const option = columns('option_text', 'answer_text');
+  const correct = grouped ? columns('is_correct') : columns('correct_answer', 'correct answer', 'answer', 'correct');
+  const options = ['a', 'b', 'c', 'd', 'e'].map((letter, i) =>
+    columns('option ' + (i + 1), 'option_' + (i + 1), 'option_' + letter, 'option ' + letter, ...(i < 4 ? [letter] : [])));
+  const scenario = columns('case_study', 'case study');
+  const explanations = headers.flatMap((key, i) => /^explanation[ _][a-e]$/.test(key) ? [i] : []);
   const groups = new Map<string, { row: number; marked: boolean }>();
   const unknownTypes = new Map<string, number[]>();
   const problems: string[] = [];
@@ -81,13 +83,19 @@ function checkRows(rows: unknown[][], label: string): ValidationResult {
   let count = 0;
   for (let index = 1; index < rows.length; index++) {
     const row = rows[index];
-    const cell = (i: number) => String(row[i] ?? '').trim();
-    if (!row.some((_, i) => cell(i))) continue;
+    if (!row.some(value => String(value ?? '').trim())) continue;
+    const cell = (indices: number[]) => {
+      for (const i of indices) {
+        const value = String(row[i] ?? '').trim();
+        if (value) return value;
+      }
+      return '';
+    };
     const number = index + 1;
     hasScenario ||= !!cell(scenario);
-    hasExplanations ||= explanations.some(i => cell(i));
+    hasExplanations ||= !!cell(explanations);
     if (!cell(question)) {
-      if (grouped || cell(correct) || options.some(i => cell(i))) problems.push('Row ' + number + ' needs question text.');
+      if (grouped || cell(correct) || options.some(cell)) problems.push('Row ' + number + ' needs question text.');
       continue;
     }
     count++;
@@ -110,7 +118,7 @@ function checkRows(rows: unknown[][], label: string): ValidationResult {
       group.marked ||= ['yes', 'true', '1', 'y', 'correct'].includes(cell(correct).toLowerCase());
       groups.set(cell(id), group);
     } else if (['single_choice', 'multiple_choice', 'true_false'].includes(type)) {
-      if (options.filter(i => cell(i)).length < 2) problems.push('Row ' + number + ' needs at least two options.');
+      if (options.filter(cell).length < 2) problems.push('Row ' + number + ' needs at least two options.');
       if (!cell(correct)) problems.push('Row ' + number + ' needs a correct_answer.');
     } else if (type === 'fill_gap' && !cell(correct)) {
       problems.push('Row ' + number + ' needs a correct_answer.');
@@ -164,8 +172,11 @@ export async function checkQuizSpreadsheet(file: File, format: SpreadsheetFormat
     const book = csv
       ? XLSX.read(await file.text(), { type: 'string', raw: true, FS: ',' })
       : XLSX.read(await file.arrayBuffer(), { type: 'array' });
-    const sheet = book.Sheets[book.SheetNames[0]];
-    if (!sheet) return invalid('Put the questions on the first sheet.');
+    // SheetJS exposes OOXML workbookView in WBView at runtime. The importer reads workbook.active.
+    const metadata = book.Workbook as { WBView?: { activeTab?: number }[] } | undefined;
+    const active = csv ? 0 : metadata?.WBView?.[0]?.activeTab ?? 0;
+    const sheet = book.Sheets[book.SheetNames[active]];
+    if (!sheet) return invalid(csv ? 'Add a header row and your questions.' : 'Select the quiz sheet and save the workbook before uploading.');
     const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, blankrows: true, defval: '', range: 0 });
     return checkRows(rows, csv ? 'CSV' : 'Excel');
   } catch {
