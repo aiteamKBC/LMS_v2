@@ -48,7 +48,7 @@ export function emptyMonthlyAssignment(codes: string[], month: string): MonthlyA
   };
 }
 
-export interface AssignmentQualityCheck { key: string; label: string; passed: boolean }
+export interface AssignmentQualityCheck { key: string; label: string; passed: boolean; exempt?: boolean }
 
 export async function checkMonthlyAssignment(payload: unknown): Promise<AssignmentQualityCheck[]> {
   const res = await learningFetch('/learner_api/reflection/assignment/check/', {

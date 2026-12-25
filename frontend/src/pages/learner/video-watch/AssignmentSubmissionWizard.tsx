@@ -140,7 +140,6 @@ export function AssignmentSubmissionForm({
   const questionAttachments = useMemo(() => readingFiles(questionFileUrl, questionFileName, questionHtml || '', questionFiles),
     [questionFileUrl, questionFileName, questionHtml, questionFiles]);
   const personalStudy = parsePersonalLearning(learnerId)?.mode === 'study';
-  const steps = MONTHLY_STEPS.map((label, index) => personalStudy && index === 6 ? 'Presentation' : label);
   // Imported cards retain their original storage order; display them in wizard order.
   const orderedHistoricalContent = historicalContent ? { ...historicalContent, cards: [
     ...historicalContent.cards.slice(0, 6), ...historicalContent.cards.slice(6, 8).reverse(),
@@ -310,6 +309,9 @@ export function AssignmentSubmissionForm({
   qualitySnapshotRef.current = qualitySnapshot;
   useEffect(() => { setChecks([]); }, [qualitySnapshot]);
   const stepCheck = useAssignmentStepCheck(JSON.stringify({ ...payload('draft'), assignmentElapsedSeconds: undefined }), step, !locked && !loading && !loadFailed);
+  const meetingCheck = checks.find(check => check.key === 'meeting');
+  const bookingExempt = meetingCheck ? meetingCheck.exempt === true : stepCheck.bookingExempt;
+  const steps = MONTHLY_STEPS.map((label, index) => (personalStudy || bookingExempt) && index === 6 ? 'Presentation' : label);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -660,6 +662,7 @@ export function AssignmentSubmissionForm({
                   } : {}),
                 }))} />}
               payload={() => payload('draft')} checks={checks} checking={checking} onCheck={runChecks} onSave={saveDraft}
+              bookingExempt={bookingExempt} checkingBooking={!locked && !loadFailed && kind === 'commercial' && bookingExempt === undefined && stepCheck.pending}
               revisingRejected={status === 'rejected' || (status === 'draft' && submissionAttempts.at(-1)?.status === 'rejected')}
               onNavigateToCheck={(nextStep, target) => { setQualityTarget(target); setStep(nextStep); }}
               learningGeneration={{ enabled: learningGeneration.canGenerate, busy: learningGeneration.generating,
@@ -788,7 +791,7 @@ export function AssignmentSubmissionForm({
                 <section className="rounded-xl border border-background-200 p-4 text-sm">
                   <h3 className="font-bold">Submission details</h3>
                   <p>Month: {monthly.month} · Time: {savedTimeSeconds ? `${(savedTimeSeconds / 3600).toFixed(2)} hours` : imported ? 'See original source record' : '0 hours'}</p>
-                  <p>Coaching reference: {monthly.meetingKey || 'Not linked'}</p>
+                  <p>Coaching reference: {monthly.meetingKey || (bookingExempt ? 'Not required' : 'Not linked')}</p>
                   {monthly.timeEntries?.map((entry, index) => <p key={index} className="mt-2"><strong>{entry.topic}</strong>: {entry.hours} hours · {entry.date}</p>)}
                   {monthly.claims.map(c => <p key={c.code} className="mt-2 whitespace-pre-wrap"><strong>{c.code}</strong>: {c.explanation}</p>)}
                 </section>
