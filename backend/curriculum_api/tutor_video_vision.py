@@ -175,19 +175,24 @@ def wide_geometry(width, height):
             'labels': [rect((1676, 124 + 155*i, 242, 26)) for i in range(7)]}
 
 
-def _short_rails(frame, screen, dark):
-    """Recognise only complete 1080p four/five-cell columns above the bottom strip."""
-    import cv2
-    if frame.shape != (1080, 1920, 3) or dark(frame[939:972, 1676:1918]) < .95:
+def _wide_camera_columns(frame, screen, dark):
+    """Locate complete 1080p picture columns before checking their name strips."""
+    if frame.shape != (1080, 1920, 3):
         return
-    # First picture row, cell pitch, count, name offset and safe picture height.
-    for first, pitch, count, offset, height in ((46, 232, 4, 157, 132), (24, 186, 5, 135, 124)):
+    rail = frame[:, 1676:1918]
+    # The short columns end above a separate bottom strip. In full-height
+    # columns the picture is letterboxed with a black gap before each name.
+    # First picture row, pitch, count, name offset, safe crop height, label height.
+    profiles = [(94, 326, 3, 202, 132, 26), (66, 270, 4, 174, 132, 26)]
+    if dark(rail[939:972]) >= .95:
+        profiles.extend(((46, 232, 4, 157, 132, 22), (24, 186, 5, 135, 124, 22)))
+    for first, pitch, count, offset, height, label_height in profiles:
         rows = range(first, first + count * pitch, pitch)
-        labels = [(1676, y + offset, 242, 22) for y in rows]
-        if all(dark(frame[y-15:y-3, 1676:1918]) >= .95
-               and dark(frame[y:y+120, 1676:1918]) < .85
-               and cv2.countNonZero(cv2.inRange(crop(frame, label), (161, 161, 161), (255, 255, 255))) > 15
-               for y, label in zip(rows, labels)):
+        labels = [(1676, y + offset, 242, label_height) for y in rows]
+        if all(dark(rail[y-15:y-3]) >= .95
+               and dark(rail[y:y+120]) < .85
+               and (pitch < 270 or dark(rail[y+142:y+165]) >= .95)
+               for y in rows):
             yield {'screen': screen, 'labels': labels,
                    'cameras': [(1676, y + 4, 242, height) for y in rows]}
 
@@ -209,7 +214,12 @@ def _wide_layout(frame):
             or names > max(3, round(width*height*8/(1920*1080)))
             or dark(crop(frame, layout['screen'])) > .50):
         return None
-    matches = list(_short_rails(frame, layout['screen'], dark))
+    matches = list(_wide_camera_columns(frame, layout['screen'], dark))
+    # A missing name can make a letterbox look like a seven-cell gap.
+    # Reject the transition before it can fall back to a different camera crop.
+    if any(cv2.countNonZero(cv2.inRange(crop(frame, label), (161, 161, 161), (255, 255, 255))) <= 15
+           for candidate in matches for label in candidate['labels']):
+        return None
     gaps = [frame[round((150+155*i)*height/1080):round((155+155*i)*height/1080), w:]
             for i in range(6)]
     if sum(dark(gap) >= .90 for gap in gaps) >= 3:
