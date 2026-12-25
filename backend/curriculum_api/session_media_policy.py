@@ -52,7 +52,7 @@ def recordings_for_transcript(transcript, recordings):
 def hidden_artifact_ids(artifacts):
     recordings = [row for row in artifacts if row['artifact_type'] == 'recording']
     hidden = {row['id'] for row in recordings if artifact_metadata(row).get('lmsHiddenFromLearners') is True}
-    excluded = {row['id'] for row in recordings if prelecture_artifact(row)}
+    excluded = {row['id'] for row in recordings if teaching_exclusion(row)}
     if not hidden:
         return excluded
     for row in artifacts:
@@ -71,16 +71,21 @@ def prelecture_artifact(row):
     This does not hide a shared transcript, alter its association or mistake
     every short/failed recording for an excluded lecture part.
     """
+    return teaching_exclusion(row) == 'before_verified_teaching'
+
+
+def teaching_exclusion(row):
+    """Expose only recognised worker projections, without trusting a failed status."""
     value = artifact_metadata(row).get('lmsBunnyRecording')
     if (not isinstance(value, dict) or value.get('state') != 'excluded' or value.get('videoId')
-            or value.get('teachingExclusion') != 'before_verified_teaching'
+            or value.get('teachingExclusion') not in ('before_verified_teaching', 'cancellation_notice')
             or not re.fullmatch('[a-f0-9]{64}', str(value.get('sourceSha256', '')))):
-        return False
+        return None
     try:
         uuid.UUID(str(value.get('importId', '')))
     except (ValueError, TypeError, AttributeError):
-        return False
-    return True
+        return None
+    return value['teachingExclusion']
 
 
 def transcript_timing_ready(artifact):
