@@ -72,7 +72,8 @@ class Command(BaseCommand):
             while not stop.is_set():
                 if inbox.is_set() or monotonic() >= next_event_check:
                     inbox.clear()
-                    delay = 60 if graph_delivery.enabled() else 0
+                    # Thread liveness is local. Only a signal or deadline reads the inbox.
+                    delay = 60
                     try:
                         from coach_api.review_events import tick
                         deadline = tick()
@@ -84,7 +85,7 @@ class Command(BaseCommand):
                 if monotonic() >= next_session_scan:
                     try:
                         interval = scan_due('reviews', register_due_reviews,
-                                            graph_delivery.SWEEP if graph_delivery.enabled() else SCAN_SECONDS)
+                                            graph_delivery.GRAPH_RECOVERY if graph_delivery.enabled() else SCAN_SECONDS)
                     except Exception as error:
                         log.warning('Could not register automatic review session checks (%s)', type(error).__name__)
                         next_session_scan = monotonic() + 60
@@ -93,15 +94,14 @@ class Command(BaseCommand):
                 if monotonic() >= next_review_scan:
                     try:
                         interval = scan_due('bookings', register_lms_review_bookings,
-                                            graph_delivery.SWEEP if graph_delivery.enabled() else 3600)
+                                            graph_delivery.GRAPH_RECOVERY if graph_delivery.enabled() else 3600)
                     except Exception:
                         log.exception('Could not register scheduled Outlook review bookings')
                         next_review_scan = monotonic() + 60
                     else:
                         next_review_scan = monotonic() + interval
                 timeout = options['check_seconds']
-                if listener.connected.is_set():
-                    timeout = min(timeout, max(1, next_event_check-monotonic()))
+                timeout = min(timeout, max(1, min(next_event_check, next_session_scan, next_review_scan)-monotonic()))
                 if (graph_wakeup.enabled() and not stop.is_set() and coach.park(
                         'coach', min(next_event_check, next_session_scan, next_review_scan)-monotonic(),
                         inbox, listener.connected, lanes=5)):

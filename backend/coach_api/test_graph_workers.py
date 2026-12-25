@@ -149,6 +149,21 @@ class WorkerTests(TestCase):
             json.dumps({'event':'graph_calendar_comparison','row_count':12})])
         self.assertEqual(result, {'invalid_lines':1, 'calls':2, 'http_403':1, 'unknown':1, 'unchanged_versions':12})
 
+    def test_replayed_notifications_do_not_inflate_accepted_delivery(self):
+        lines = [json.dumps({'event': 'graph_notification', 'outcome': value})
+                 for value in ('verified', 'duplicate', 'duplicate', 'rejected', 'untrusted', None, {})]
+        self.assertEqual(counters(lines), {
+            'verified': 1, 'duplicates': 2, 'rejections': 1, 'unknown_notifications': 3,
+        })
+
+    def test_call_dimensions_discard_identifiers_and_untrusted_operations(self):
+        with delivery.job_scope('review-link', 'private'):
+            self.assertEqual(delivery.call_dimensions('users/a/events/b?$select=id'),
+                             {'operation_id': 'review-link', 'stage': 'events'})
+        with delivery.job_scope('private', 'private'):
+            self.assertEqual(delivery.call_dimensions('private?next=/events/'),
+                             {'operation_id': 'other', 'stage': 'other'})
+
 
 class CalendarMoveTests(TestCase):
     now = datetime(2026, 12, 1, 8, tzinfo=timezone.utc)

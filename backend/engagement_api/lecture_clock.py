@@ -54,4 +54,4 @@ def finish(owner, result):
                  WHERE kind='delivery' AND state='retry' AND reason LIKE 'lecture:%%'),
              (SELECT min(updated_at)+interval '15 minutes' FROM "Feedback".assignment_notices
                  WHERE kind='delivery' AND state='sending' AND reason='lecture:claim')
-           ) WHERE singleton AND mail_on AND mail_owner=%s""", [graph_delivery.SWEEP if graph_delivery.enabled() else 14400, retry_soon, owner])
+           ) WHERE singleton AND mail_on AND mail_owner=%s""", [graph_delivery.GRAPH_RECOVERY, retry_soon, owner])

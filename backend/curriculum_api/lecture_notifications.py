@@ -41,16 +41,18 @@ def _save(cursor, key, series, kind, asset=None):
             VALUES (%s,%s) ON CONFLICT DO NOTHING""", [key, series])
         if cursor.rowcount:
             graph_wakeup.notify('coach')
+        created = bool(cursor.rowcount)
         if kind == 'lifecycle':
             if series.startswith('coach:'):
                 cursor.execute("""UPDATE "Feedback".coach_occurrence SET refresh_at=now() WHERE binding=%s""", [series])
             cursor.execute("""UPDATE "Coach".review_watch SET next_check=now() WHERE binding=%s""", [series])
             cursor.execute("""UPDATE "Coach".review_automation SET next_scan=now() WHERE singleton""")
-        return
+        return created
     cursor.execute("""INSERT INTO "Feedback".lecture_events(event_key,series_id,kind,asset_id)
         VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING""", [key, series, kind, asset])
     if cursor.rowcount:
         graph_wakeup.notify('session')
+    return bool(cursor.rowcount)
 
 
 def _reject(reason):
@@ -129,9 +131,12 @@ def _receive_graph(cursor, item, tenant, authenticated=False):
         if not event:
             return _reject('call_payload')
         if event[0] == 'callEnded':
-            _save(cursor, fingerprint(series, *event), series, 'graph')
-            metric_event('graph_notification', outcome='verified', reason='call_ended',
-                         stage='review' if series.startswith(('review:', 'coach:')) else 'lecture')
+            key = fingerprint(series, *event)
+            created = _save(cursor, key, series, 'graph')
+            stage = 'review' if series.startswith('review:') else 'coach' if series.startswith('coach:') else 'lecture'
+            transaction.on_commit(lambda: metric_event(
+                'graph_notification', outcome='verified' if created else 'duplicate',
+                reason='call_ended', stage=stage, matched_id=key[:16]))
         return True
     resource = item.get('resource')
     if item.get('changeType') != 'created' or not isinstance(resource, str) or not resource:

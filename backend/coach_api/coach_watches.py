@@ -62,7 +62,7 @@ def _subscribe(cursor, owner, event, url, now):
     from .recordings_calendar_sync import graph_target
     from .views import microsoft_graph_request
     if not _owned(owner, event):
-        return '', graph_delivery.SWEEP
+        return '', graph_delivery.GRAPH_RECOVERY
     context = event_context(owner, event)
     base, _ = graph_target(context, event)
     meeting = unquote(base.rsplit('/', 1)[-1])
@@ -73,8 +73,8 @@ def _subscribe(cursor, owner, event, url, now):
         SELECT FROM curriculum.live_sessions WHERE online_meeting_id=%s AND status='active')""",
         [key, binding, meeting])
     if cursor.fetchone()[0]:
-        return '', graph_delivery.SWEEP
-    delay = graph_delivery.SWEEP
+        return '', graph_delivery.GRAPH_RECOVERY
+    delay = graph_delivery.GRAPH_RECOVERY
     for kind in ('calls', 'recordings', 'transcripts'):
         try:
             if kind == 'calls':
@@ -94,14 +94,14 @@ def maintain_occurrences(cursor, url, now):
     cursor.execute("""SELECT m.key,i.owner_email,m.event::text,m.starts_at,m.ends_at""" + _SOURCE + """
         AND m.starts_at<=%s AND m.ends_at>=%s AND (w.refresh_at IS NULL OR w.refresh_at<=now())
         ORDER BY m.starts_at,m.key LIMIT %s""",
-        [now+timedelta(seconds=graph_delivery.SWEEP, minutes=30), now-timedelta(hours=2), PAGE+1])
+        [now+timedelta(seconds=graph_delivery.GRAPH_RECOVERY, minutes=30), now-timedelta(hours=2), PAGE+1])
     rows = cursor.fetchall()
     if not rows:
         return
     active = {c['email'] for c in _coaches(active_only=True)}
     for identity, owner, raw, start, end in rows[:PAGE]:
         event = json.loads(raw)
-        binding, seconds = '', graph_delivery.SWEEP
+        binding, seconds = '', graph_delivery.GRAPH_RECOVERY
         if owner in active:
             try:
                 with graph_delivery.job_scope('watch', identity):

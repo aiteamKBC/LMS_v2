@@ -1107,6 +1107,7 @@ def microsoft_graph_request(
         graph_delivery.provider_response(0)
         metric_event(
             "graph_call",
+            **graph_delivery.call_dimensions(path),
             method=method.upper(),
             graph_status="token_error",
             latency_ms=round((perf_counter() - started) * 1000, 1),
@@ -1139,6 +1140,7 @@ def microsoft_graph_request(
         graph_delivery.provider_response(exc.code, retry_after_seconds(exc.headers))
         metric_event(
             "graph_call",
+            **graph_delivery.call_dimensions(path),
             method=method.upper(),
             graph_status=f"http_{exc.code}",
             latency_ms=round((perf_counter() - started) * 1000, 1),
@@ -1189,6 +1191,7 @@ def microsoft_graph_request(
         graph_delivery.provider_response(0)
         metric_event(
             "graph_call",
+            **graph_delivery.call_dimensions(path),
             method=method.upper(),
             graph_status="network_error",
             latency_ms=round((perf_counter() - started) * 1000, 1),
@@ -1199,6 +1202,7 @@ def microsoft_graph_request(
     graph_delivery.provider_response(200)
     metric_event(
         "graph_call",
+        **graph_delivery.call_dimensions(path),
         method=method.upper(),
         graph_status="success",
         latency_ms=round((perf_counter() - started) * 1000, 1),

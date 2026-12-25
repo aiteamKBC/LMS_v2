@@ -135,7 +135,7 @@ class AutomaticReviewSessionTests(unittest.TestCase):
         self.assertEqual(session.next_run_at, NOW)
         self.assertEqual(CoachingRecordingJob.objects.get(pk=jobs.job_key('evidence', ctx)).next_run_at, NOW)
         self.assertGreater(CoachingRecordingJob.objects.get(pk=jobs.job_key('evidence', other)).next_run_at, NOW)
-        self.assertEqual(sessions.retry_seconds(NOW - timedelta(hours=1), NOW), 21600)
+        self.assertEqual(sessions.retry_seconds(NOW - timedelta(hours=1), NOW), 14400)
         self.assertIsNone(sessions.retry_seconds(NOW - timedelta(days=1), NOW))
 
     def test_late_transcript_generates_one_draft_and_keeps_signed_and_written_values(self):

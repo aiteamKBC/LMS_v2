@@ -18,16 +18,16 @@ class ScheduleTests(TestCase):
     def test_no_repeated_lookups_before_end_or_after_settling(self):
         end = self.now + timedelta(minutes=38)
         self.assertGreaterEqual(delivery.next_check(end, self.now), 38 * 60)
-        self.assertEqual(delivery.next_check(self.now, self.now, settled=True), 21600)
+        self.assertEqual(delivery.next_check(self.now, self.now, settled=True), 14400)
         self.assertIsNone(delivery.next_check(self.now - timedelta(days=3), self.now, settled=True))
 
     def test_short_retries_end_and_do_not_drift(self):
-        for age, expected in [(0, 120), (119, 1), (120, 480), (600, 1200), (1800, 21600)]:
+        for age, expected in [(0, 120), (119, 1), (120, 480), (600, 1200), (1800, 14400)]:
             with self.subTest(age=age):
                 self.assertEqual(delivery.next_check(self.now - timedelta(seconds=age), self.now), expected)
 
     def test_only_verified_future_changes_can_wake_early(self):
-        self.assertEqual(delivery.link_delay(self.now + timedelta(days=4), self.now), 21600)
+        self.assertEqual(delivery.link_delay(self.now + timedelta(days=4), self.now), 14400)
         self.assertEqual(delivery.link_delay(self.now + timedelta(minutes=9), self.now), 540)
 
     def test_graph_metrics_do_not_expose_private_path_or_untrusted_error(self):

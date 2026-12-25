@@ -565,7 +565,7 @@ class RecordingJobsTests(unittest.TestCase):
                        return_value=[EVENT, future, {**EVENT, 'id': 'cancelled', 'isCancelled': True}]):
                 jobs.execute_job(row)
             row.refresh_from_db()
-            self.assertEqual(row.next_run_at, now + timedelta(hours=6))
+            self.assertEqual(row.next_run_at, now + timedelta(hours=4))
             self.assertIsNone(jobs.claim_job(('evidence',)))
             pending = CoachingRecordingJob.objects.get(context__event='later')
             self.assertEqual(pending.result, {})
@@ -625,6 +625,23 @@ class RecordingJobsTests(unittest.TestCase):
             row.refresh_from_db()
             self.assertLessEqual(row.next_run_at, clock.now())
             self.assertEqual(row.result, saved)
+
+    @patch.dict('os.environ', {'LMS_GRAPH_RECONCILE': 'true'})
+    def test_persistent_historical_failure_parks_without_erasing_evidence_or_blocking_manual_refresh(self):
+        from coach_api.recordings_errors import TeamsMeetingUnavailable
+        context = {**CONTEXT, 'end': (clock.now() - timedelta(days=31)).isoformat()}
+        saved = {'artifacts': [{'graph_artifact_id': 'existing'}]}
+        row = self.make(context=context, attempts=3, state='failed', retryable=False,
+                        error_code='evidence_meeting_unresolved', result=saved)
+        with patch.object(jobs, 'execute_job', side_effect=TeamsMeetingUnavailable()):
+            self.assertEqual(jobs.run_one(('evidence',)), 'failed')
+        row.refresh_from_db()
+        self.assertEqual((row.state, row.error_code, row.result), ('failed', 'evidence_meeting_unresolved', saved))
+        self.assertIsNone(row.next_run_at)
+        self.assertIsNone(jobs.claim_job(('evidence',)))
+        jobs.ensure_jobs([('evidence', context)], refresh=True)
+        retried = jobs.claim_job(('evidence',))
+        self.assertEqual((retried.key, retried.result), (row.key, saved))
 
     def test_recent_or_changed_failure_does_not_inherit_a_week_of_delay(self):
         from coach_api.recordings_errors import TeamsMeetingUnavailable

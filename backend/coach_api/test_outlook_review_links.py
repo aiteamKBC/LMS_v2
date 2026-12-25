@@ -664,11 +664,11 @@ class OutlookReviewLinkTests(TestCase):
         self.event['changeKey'] = 'outlook-stamp'
         context = {**CoachingRecordingJob.objects.get().context, 'existing': 'immutable'}
         checked = {}
-        self.assertEqual(links.refresh_booking(context, checked=checked), 21600)
+        self.assertEqual(links.refresh_booking(context, checked=checked), 14400)
         self.assertEqual(checked, {'version': fingerprint('outlook-stamp', row.updated_at.isoformat())})
         self.event['onlineMeeting'] = {'joinUrl': 'https://example.invalid/different'}
         checked.clear()
-        self.assertEqual(links.refresh_booking(context, checked=checked), 21600)
+        self.assertEqual(links.refresh_booking(context, checked=checked), 14400)
         self.assertEqual(checked, {})
 
     def test_outlook_conflict_preserves_existing_time_and_submitted_answers(self):

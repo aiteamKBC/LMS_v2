@@ -206,7 +206,7 @@ def tick(origin):
                 cursor.execute("""UPDATE "Coach".review_automation SET discovery_before=%s,
                     next_discovery=now()+CASE WHEN %s::bigint IS NULL THEN interval '1 minute' * %s
                         ELSE interval '0' END WHERE singleton AND last_mail=%s""",
-                    [before, before, graph_delivery.SWEEP // 60 if incremental else 5, claimed[3]])
+                    [before, before, graph_delivery.GRAPH_RECOVERY // 60 if incremental else 5, claimed[3]])
     FeedbackAssignmentNotice.objects.filter(kind='review', state='sending', reason=TAG+'claim',
         updated_at__lt=timezone.now()-timedelta(minutes=15)).update(
             state='uncertain', reason=TAG+'transport_outcome_unknown', updated_at=timezone.now())

@@ -34,12 +34,15 @@ def counters(lines):
                 status = 'unknown'
             counts[status] += 1
         elif event == 'graph_notification':
-            counts['rejections' if item.get('outcome') == 'rejected' else 'verified'] += 1
+            outcome = item.get('outcome')
+            category = {'verified': 'verified', 'duplicate': 'duplicates', 'rejected': 'rejections'}
+            counts[category.get(outcome, 'unknown_notifications') if isinstance(outcome, str)
+                   else 'unknown_notifications'] += 1
         elif event == 'graph_calendar_comparison':
             rows = item.get('row_count')
             if type(rows) is int and rows > 0:
                 counts['unchanged_versions'] += rows
-        elif event in ('graph_job_retry', 'graph_watch_alarm', 'graph_provider_pause'):
+        elif event in ('graph_job_retry', 'graph_job_parked', 'graph_watch_alarm', 'graph_provider_pause'):
             counts[event] += 1
     if active:
         counts['db_minutes_seen'] = len(active)
@@ -89,10 +92,11 @@ def snapshot():
         series = dict(zip(('tracked','due','failed','expired_leases'), cursor.fetchone()))
         cursor.execute("""SELECT kind,count(*) FILTER (WHERE next_run_at<=now() AND state<>'running'),
             count(*) FILTER (WHERE state='running' AND lease_until<=now()),
-            count(*) FILTER (WHERE state='failed'),count(*) FILTER (WHERE state='idle' AND next_run_at IS NULL)
+            count(*) FILTER (WHERE state='failed'),count(*) FILTER (WHERE state='idle' AND next_run_at IS NULL),
+            count(*) FILTER (WHERE state='failed' AND next_run_at IS NULL)
             FROM "Coach".coaching_recording_job GROUP BY kind""")
-        jobs = {kind: dict(due=due, expired_leases=expired, failed=failed, retired=retired)
-                for kind, due, expired, failed, retired in cursor.fetchall()}
+        jobs = {kind: dict(due=due, expired_leases=expired, failed=failed, retired=retired, parked=parked)
+                for kind, due, expired, failed, retired, parked in cursor.fetchall()}
         # Several review assignments can share one outbound email. Count notices only.
         cursor.execute("""SELECT kind,state,count(*) FROM "Feedback".assignment_notices
             WHERE updated_at>=now()-interval '24 hours' AND (

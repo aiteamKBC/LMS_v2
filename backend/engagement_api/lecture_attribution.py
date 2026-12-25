@@ -370,7 +370,7 @@ def resolve(delivery_id, directory):
             retry_at = None
         if (value.state == 'review' and not delivery.tutor_name
                 and timezone.now() - row[0] < timedelta(hours=24)):
-            retry_at = timezone.now() + timedelta(seconds=graph_delivery.SWEEP if graph_delivery.enabled() else 14400)
+            retry_at = timezone.now() + timedelta(seconds=graph_delivery.GRAPH_RECOVERY)
         if value.state == 'verified':
             FeedbackDelivery.objects.filter(pk=delivery_id).update(tutor_name=value.name, updated_at=timezone.now())
         cursor.execute(f'''UPDATE {TABLE} SET state=%s,reason=%s,resolved_name=%s,next_check_at=%s,
@@ -402,6 +402,6 @@ def process_pending(limit=25):
                         THEN now()+%s * interval '1 second' END,
                     revision=revision+1,updated_at=now()
                     WHERE delivery_id=%s AND state IN ('pending','review') AND next_check_at<=now()""",
-                    [graph_delivery.SWEEP if graph_delivery.enabled() else 14400, pk])
+                    [graph_delivery.GRAPH_RECOVERY, pk])
             result['failed'] += 1
     return dict(result)

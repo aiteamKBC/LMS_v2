@@ -469,7 +469,7 @@ def execute_job(row):
             occurrence = event_context(row.owner_email, event)
             if _instant(occurrence['start']) <= now:
                 items.append(('evidence', occurrence, {'event': event}))
-            elif scheduled and _instant(occurrence['start']) <= now + timedelta(seconds=delivery.SWEEP, minutes=30):
+            elif scheduled and _instant(occurrence['start']) <= now + timedelta(seconds=delivery.GRAPH_RECOVERY, minutes=30):
                 # A future slot may move. Require a new occurrence check when it comes due.
                 items.append(('evidence', occurrence))
         # Enqueue before publishing idle: a reader must never see a completed
@@ -480,7 +480,7 @@ def execute_job(row):
                         due=lambda ctx: max(now, _instant(ctx['end']) + timedelta(minutes=1)))
         else:
             ensure_jobs(items)
-        interval = delivery.SWEEP if scheduled else 300
+        interval = delivery.GRAPH_RECOVERY if scheduled else 300
         complete(row, {'events': events}, seconds=interval if end >= now - timedelta(days=2) else 86400)
         return
     if row.kind == 'evidence':
@@ -547,7 +547,12 @@ def execute_job(row):
                     current = CoachingRecordingJob.objects.using(database).select_for_update().filter(
                         pk=source.pk, owner_email=row.owner_email, kind='evidence').first()
                     if current and current.state == 'failed' and not current.retryable and not current.result.get('base'):
-                        complete(row, {}, seconds=86400 if current.result.get('noTeams') else (delivery.SWEEP if delivery.enabled() else 4 * 3600))
+                        # The evidence commit wakes an empty waiter when a source becomes available.
+                        # A parked source cannot produce attendance by polling it every four hours.
+                        wait = delivery.DAY if current.result.get('noTeams') else delivery.GRAPH_RECOVERY
+                        if delivery.enabled() and current.next_run_at is None:
+                            wait = None
+                        complete(row, {}, seconds=wait)
                         return
             ensure_jobs([('evidence', context)])
             wait = _history_delay(context) if delivery.enabled() else 30
@@ -585,6 +590,11 @@ def _failure_delay(row, failure, error, now):
         # A new error, a manually refreshed job and a recent occurrence still
         # get the normal check, independently of notification rollout.
         end = _instant(row.context.get('end'))
+        if (delivery.enabled() and row.attempts >= 4 and end and end <= now - timedelta(days=30)
+                and not provider_delay(error)):
+            # Leave the failure and saved evidence visible for a scoped retry.
+            # An actual reschedule produces a distinct occurrence key.
+            return None
         if end and end <= now - timedelta(days=7):
             delay = 7 * delivery.DAY
     return max(delay, provider_delay(error))
@@ -613,7 +623,7 @@ def run_one(kinds=('calendar', 'evidence', 'attendance', 'review-link', 'review-
         delay = _failure_delay(row, failure, error, now)
         with delivery.job_scope(row.kind, row.key, row.attempts):
             delivery.record_retry(delay, failure['retryable'])
-        deadline = now + timedelta(seconds=delay)
+        deadline = now + timedelta(seconds=delay) if delay is not None else None
         database = router.db_for_write(CoachingRecordingJob) or 'default'
         with transaction.atomic(using=database):
             changed = CoachingRecordingJob.objects.filter(pk=row.pk, claim=row.claim).update(

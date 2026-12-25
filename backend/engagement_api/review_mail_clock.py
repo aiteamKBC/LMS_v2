@@ -35,4 +35,4 @@ def finish(stamp):
              WHERE kind='review' AND state='retry' AND reason LIKE 'learner_review:%%'),
             (SELECT min(updated_at)+interval '15 minutes' FROM "Feedback".assignment_notices
              WHERE kind='review' AND state='sending' AND reason='learner_review:claim'))
-            WHERE singleton AND last_mail=%s AND next_mail=last_mail+interval '2 minutes'""", [graph_delivery.SWEEP, stamp])
+            WHERE singleton AND last_mail=%s AND next_mail=last_mail+interval '2 minutes'""", [graph_delivery.GRAPH_RECOVERY, stamp])

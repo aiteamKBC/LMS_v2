@@ -49,7 +49,7 @@ def compare_versions(cursor, owner, mailbox, now):
     from .views import get_graph_settings, microsoft_graph_request
     cursor.execute("""UPDATE "Feedback".graph_watches SET compare_at=now()+%s
         WHERE kind='calendar' AND binding=%s AND compare_at<=now() AND expires_at>now()
-        RETURNING watch_key""", [timedelta(seconds=graph_delivery.SWEEP), owner_key(owner)])
+        RETURNING watch_key""", [timedelta(seconds=graph_delivery.GRAPH_RECOVERY), owner_key(owner)])
     if not cursor.fetchone():
         return
     cursor.execute("""SELECT j.key,j.result->>'version',j.updated_at,e.updated_at,
@@ -84,7 +84,7 @@ def compare_versions(cursor, owner, mailbox, now):
         unchanged = identity in versions and version == fingerprint(versions[identity], modified.isoformat())
         reused += int(unchanged)
         # Allow the next grouped comparison to run before the per-row outage fallback.
-        due = min(start, now + timedelta(seconds=graph_delivery.SWEEP, minutes=30)) if unchanged else now
+        due = min(start, now + timedelta(seconds=graph_delivery.GRAPH_RECOVERY, minutes=30)) if unchanged else now
         updates.append((key, due, stamp, modified))
     if updates:
         # One round trip per mailbox. Never postpone a change queued during pagination.
