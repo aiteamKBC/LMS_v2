@@ -11,6 +11,7 @@ from curriculum_api.lecture_notifications import fingerprint
 from curriculum_api.lecture_subscriptions import _sync
 from curriculum_api.recording_identities import microsoft_user, policy
 from curriculum_api.recordings_external_policy import event_join_url
+from curriculum_api.watch_health import WatchDeferred, WatchSchedule
 from . import graph_delivery, graph_wakeup
 from .models import CoachingRecordingJob
 from .recordings_calendar_media import event_context
@@ -74,7 +75,7 @@ def _subscribe(cursor, owner, event, url, now):
         [key, binding, meeting])
     if cursor.fetchone()[0]:
         return '', graph_delivery.GRAPH_RECOVERY
-    delay = graph_delivery.GRAPH_RECOVERY
+    schedule = WatchSchedule(now)
     for kind in ('calls', 'recordings', 'transcripts'):
         try:
             if kind == 'calls':
@@ -83,9 +84,10 @@ def _subscribe(cursor, owner, event, url, now):
             else:
                 _sync(cursor, microsoft_graph_request, binding, meeting, kind, url, now)
         except Exception as exc:
-            log.warning('Coach %s watch deferred (%s).', kind, type(exc).__name__)
-            delay = 900
-    return binding, delay
+            schedule.observe(exc)
+            if not isinstance(exc, WatchDeferred):
+                log.warning('Coach %s watch deferred (%s).', kind, type(exc).__name__)
+    return binding, schedule.seconds
 
 
 def maintain_occurrences(cursor, url, now):
@@ -108,8 +110,9 @@ def maintain_occurrences(cursor, url, now):
                     binding, seconds = _subscribe(cursor, owner, event, url, now)
             except Exception as exc:
                 log.warning('Coach occurrence unavailable (%s).', type(exc).__name__)
-                if getattr(exc, 'status_code', None) not in (400, 401, 403, 404):
-                    seconds = 900
+                schedule = WatchSchedule(now)
+                schedule.observe(exc)
+                seconds = schedule.seconds
         cursor.execute("""INSERT INTO "Feedback".coach_occurrence
             (binding,owner_hash,event_hash,link_hash,starts_at,ends_at,refresh_at)
             VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(owner_hash,event_hash) DO UPDATE

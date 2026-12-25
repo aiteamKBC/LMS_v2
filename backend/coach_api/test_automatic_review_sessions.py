@@ -205,6 +205,32 @@ class AutomaticReviewSessionTests(unittest.TestCase):
             self.assertEqual(artifacts.call_count, 2)
             self.assertEqual(calls.call_args.args[2:4], (review_events.binding(self.record), target.join_url))
 
+    @patch.dict('os.environ', LMS_GRAPH_CALL_EVENTS='true', LMS_GRAPH_RECONCILE='true')
+    def test_watch_schedule_preserves_shorter_artifact_retry_when_calls_are_blocked(self):
+        from curriculum_api.watch_health import WatchDeferred, WatchSchedule
+        from . import review_events
+        from .graph_transport import GraphRequestError
+        target = SimpleNamespace(booking_fingerprint=review_events.booking_fingerprint(self.record),
+                                 online_meeting_id=MEETING, tenant_id='tenant',
+                                 join_url='https://teams.microsoft.com/meet/synthetic')
+
+        def resolve(record, identity_out, **kwargs):
+            identity_out['target'] = target
+            return 'verified', None
+
+        with patch('coach_api.actual_session_resolution.review_meeting_target', side_effect=resolve), \
+                patch.object(views, 'get_graph_settings', return_value={'tenant_id': 'tenant'}), \
+                patch.object(review_events, '_rebind'), patch.object(review_events, '_sync') as artifacts, \
+                patch('curriculum_api.graph_watches.watch_call', side_effect=GraphRequestError('denied', status=403)):
+            for error, seconds in ((None, 14400), (TimeoutError(), 900),
+                                   (GraphRequestError('slow', status=429, retry_after=7300), 7300),
+                                   (WatchDeferred(NOW+timedelta(seconds=601)), 601)):
+                with self.subTest(seconds=seconds):
+                    schedule = WatchSchedule(NOW)
+                    artifacts.side_effect = [None, error]
+                    status = review_events._subscribe(None, self.record, 'callback', NOW, schedule=schedule)
+                    self.assertEqual((status, schedule.seconds), ('retry', seconds))
+
     def test_wake_handles_replaced_booking_and_busy_claim_without_erasing_result(self):
         from . import review_events
         key = review_events.binding(self.record)

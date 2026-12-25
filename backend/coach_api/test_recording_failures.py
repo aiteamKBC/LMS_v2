@@ -49,6 +49,24 @@ class RecordingFailureTests(SimpleTestCase):
                 graph_target({'owner':'coach@example.invalid'}, event)
         get.assert_not_called()
 
+    def test_missing_organizer_rechecks_only_the_original_occurrence_and_never_guesses_ownership(self):
+        context = {'owner': 'coach@example.invalid', 'event': 'one',
+                   'start': '2026-11-26T12:00:00+00:00', 'end': '2026-11-26T13:00:00+00:00'}
+        event = {'id': 'one', 'onlineMeeting': {'joinUrl': 'https://teams.microsoft.com/meet/session'},
+                 'start': {'dateTime': context['start']}, 'end': {'dateTime': context['end']}}
+        with patch('coach_api.views.get_graph_settings', return_value={'tenant_id': 'tenant'}), \
+                patch('coach_api.views.microsoft_graph_request', return_value=event) as request:
+            with self.assertRaises(TeamsMeetingUnavailable) as caught:
+                graph_target(context, event)
+            self.assertFalse(evidence_failure(caught.exception)['retryable'])
+            request.assert_called_once()
+            self.assertIn('/events/one?', request.call_args.args[1])
+            request.return_value = {**event, 'onlineMeeting': {'joinUrl': 'https://teams.microsoft.com/meet/replaced'},
+                                    'organizer': {'emailAddress': {'address': context['owner']}}}
+            with self.assertRaises(CalendarOccurrenceChanged):
+                graph_target(context, event)
+            self.assertEqual(request.call_count, 2)
+
     def test_rescheduled_entry_cannot_attach_the_new_occurrence_recording(self):
         context={'owner':'coach@example.invalid','event':'one','start':'2026-11-26T12:00:00+00:00','end':'2026-11-26T13:00:00+00:00'}
         current={'id':'one','start':{'dateTime':'2026-11-27T12:00:00Z'},'end':{'dateTime':'2026-11-27T13:00:00Z'}}

@@ -528,6 +528,95 @@ class OutlookReviewLinkTests(TestCase):
         links.register_lms_review_bookings()
         self.assertEqual(CoachingRecordingJob.objects.filter(context__existing='immutable').count(), 1)
 
+    def _legacy_booking(self):
+        self.link()
+        row = CoachCalendarEvent.objects.get()
+        row.idempotency_key, row.graph_organizer_email = 'legacy-booking', self.owner
+        row.graph_immutable_event_id = ''
+        row.save()
+        CoachingRecordingJob.objects.all().delete()
+        links.register_lms_review_bookings()
+        self.graph.reset_mock()
+        return row, CoachingRecordingJob.objects.get()
+
+    @patch.dict('os.environ', {'LMS_GRAPH_RECONCILE': 'true'})
+    def test_repeated_missing_legacy_id_defers_only_the_failed_link_and_can_recover(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from . import recordings_jobs as jobs
+        from .graph_transport import GraphRequestError
+        from .outlook_review_reconciliation import REVIEW_REQUIRED
+
+        booking, job = self._legacy_booking()
+        original = (booking.graph_event_id, booking.meeting_link, booking.scheduled_date, booking.scheduled_time)
+        self.enterContext(patch('coach_api.recordings_api._coaches', return_value=[{'email': self.owner}]))
+        for attempt, status in enumerate((404, 410, 404), start=1):
+            missing = {'sourceId': booking.graph_event_id, 'errorDetails': {'code': 'ErrorItemNotFound'}}
+            self.graph.side_effect = [GraphRequestError('gone', status=status), {'value': [missing] if attempt == 3 else []}]
+            CoachingRecordingJob.objects.filter(pk=job.pk).update(next_run_at=timezone.now())
+            before = timezone.now()
+            self.assertEqual(jobs.run_one(('review-link',)), 'failed')
+            job.refresh_from_db()
+            booking.refresh_from_db()
+            self.assertEqual(job.error_code, 'review-link_unavailable')
+            self.assertEqual(job.attempts, attempt)
+            self.assertEqual((booking.status, booking.sync_state, booking.last_graph_sync_error),
+                             ('scheduled', 'reconciliation', REVIEW_REQUIRED))
+            self.assertEqual((booking.graph_event_id, booking.meeting_link, booking.scheduled_date,
+                              booking.scheduled_time), original)
+            if attempt < 3:
+                self.assertLess(job.next_run_at, before + timedelta(minutes=5))
+            else:
+                self.assertGreaterEqual(job.next_run_at, before + timedelta(hours=4))
+                self.assertLessEqual(job.next_run_at, timezone.now() + timedelta(hours=4))
+                self.assertIsNone(jobs.run_one(('review-link',)))
+        self.assertEqual([c.args[0] for c in self.graph.call_args_list], ['GET', 'POST'] * 3)
+        self.assertTrue(all('/translateExchangeIds' in c.args[1]
+                            for c in self.graph.call_args_list if c.args[0] == 'POST'))
+        jobs.ensure_jobs([('review-link', job.context)], refresh=True)
+        self.event['organizer']['emailAddress']['address'] = self.owner
+        self.graph.side_effect = [GraphRequestError('moved', status=404),
+                                  {'value': [{'sourceId': booking.graph_event_id, 'targetId': self.event['id']}]},
+                                  self.event]
+        self.assertEqual(jobs.run_one(('review-link',)), 'complete')
+        booking.refresh_from_db()
+        self.assertEqual(booking.graph_immutable_event_id, self.event['id'])
+        self.assertEqual((booking.status, booking.scheduled_time), ('scheduled', original[3]))
+
+    @patch.dict('os.environ', {'LMS_GRAPH_RECONCILE': 'true'})
+    def test_missing_legacy_lookup_respects_provider_pause_and_propagates_outages(self):
+        from .graph_transport import GraphRequestError
+
+        _, job = self._legacy_booking()
+        paused = GraphRequestError('retry later', status=404, retry_after=72000)
+        self.graph.side_effect = [paused]
+        with self.assertRaises(GraphRequestError) as caught:
+            links.refresh_booking(job.context)
+        self.assertIs(caught.exception, paused)
+        self.graph.assert_called_once()
+        outage = GraphRequestError('unavailable', status=503)
+        self.graph.side_effect = [GraphRequestError('gone', status=410), outage]
+        with self.assertRaises(GraphRequestError) as caught:
+            links.refresh_booking(job.context)
+        self.assertIs(caught.exception, outage)
+
+    def test_matched_exchange_not_found_is_unresolved_even_on_http_success(self):
+        from .graph_transport import UnresolvedOutlookIdentity
+        self.graph.return_value = {'value': [{'sourceId': 'legacy', 'errorDetails': {'code': 'NotFound'}}]}
+        with self.assertRaises(UnresolvedOutlookIdentity):
+            views.translate_outlook_event_id(self.owner, 'legacy', 'restId', 'restImmutableEntryId')
+
+    def test_unrelated_or_temporary_translation_errors_do_not_classify_a_missing_booking(self):
+        from .graph_transport import UnresolvedOutlookIdentity
+        for value in (None, [{'sourceId': 'other', 'errorDetails': {'code': 'ErrorItemNotFound'}}],
+                      [{'sourceId': 'source', 'errorDetails': {'code': 'ErrorServerBusy'}}],
+                      [{'sourceId': 'source', 'targetId': target} for target in ('one', 'two')]):
+            with self.subTest(value=value):
+                self.graph.return_value = {'value': value}
+                with self.assertRaises(RuntimeError) as caught:
+                    views.translate_outlook_event_id(self.owner, 'source', 'restId', 'restImmutableEntryId')
+                self.assertNotIsInstance(caught.exception, UnresolvedOutlookIdentity)
+
     def test_verified_external_cancellation_releases_only_the_booking(self):
         self.link()
         self.assert_availability_read()

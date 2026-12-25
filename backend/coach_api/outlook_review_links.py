@@ -204,7 +204,7 @@ def refresh_booking(context, *, checked=None):
     from . import imported_meeting_ownership as ownership
     from .migrated_session_scope import booking_fingerprint
     from .review_rescheduling import archive_booking
-    from .graph_transport import GraphRequestError
+    from .graph_transport import GraphRequestError, UnresolvedOutlookIdentity
     from .outlook_review_reconciliation import _release_removed_review, _mark_conflict, REVIEW_REQUIRED
     query = CoachCalendarEvent.objects.filter(pk=context['record'], operation_id=context['operation'],
         owner_email__iexact=context['owner'], event_type__in=('mcr', 'progress-review'), status='scheduled')
@@ -244,20 +244,28 @@ def refresh_booking(context, *, checked=None):
     mailbox = context['mailbox']
     if legacy_id:
         # Establish the immutable identity before a missing event can ever release a slot.
+        missing = False
         try:
             try:
                 event = read_occurrence(mailbox, legacy_id)
             except GraphRequestError as exc:
-                if exc.status_code not in (404, 410):
+                if exc.status_code not in (404, 410) or exc.retry_after:
                     raise
+                missing = True
                 event = None
             if event is None or event['id'] == legacy_id:
                 stable_id = v.translate_outlook_event_id(mailbox, legacy_id, 'restId', 'restImmutableEntryId')
                 event = read_occurrence(mailbox, stable_id)
                 if event['id'] != stable_id:
                     raise ValueError('The immutable event identity could not be confirmed.')
-        except (RuntimeError, ValueError, TimeoutError):
-            _mark_conflict(snapshot)
+        except (RuntimeError, ValueError, TimeoutError) as error:
+            unchanged = _mark_conflict(snapshot)
+            if (unchanged and missing and isinstance(error, UnresolvedOutlookIdentity) and graph_delivery.enabled()
+                    and snapshot.sync_state == 'reconciliation' and snapshot.last_graph_sync_error == REVIEW_REQUIRED
+                    and snapshot.scheduled_date and snapshot.scheduled_time):
+                from .recordings_errors import MissingReviewOccurrence
+                start = datetime.combine(snapshot.scheduled_date, snapshot.scheduled_time, UK)
+                raise MissingReviewOccurrence(start) from error
             raise
         if (not linkable(event) or organizer(event) != mailbox or teams_url(event) != snapshot.meeting_link):
             _mark_conflict(snapshot)

@@ -313,6 +313,38 @@ class EventTests(unittest.TestCase):
             self.assertEqual(review.review_due_page(2)[0]['checked'], 0)
         self.assertEqual(seen, [['a', 'b'], ['b'], ['c']])
 
+    def test_coach_call_failure_preserves_artifacts_and_observes_the_saved_deadline(self):
+        from coach_api import coach_watches
+        from coach_api.graph_transport import GraphRequestError
+        self.recovery()
+        self.sql('ALTER TABLE curriculum.live_sessions ADD COLUMN online_meeting_id text')
+        now = timezone.now()
+        owner = 'weekend@example.invalid'
+        event = dict(id='event', watchEligible=True, isCancelled=False,
+                     organizer={'emailAddress': {'address': owner}},
+                     onlineMeeting={'joinUrl': 'https://teams.microsoft.com/meet/synthetic'},
+                     start={'dateTime': now.isoformat(), 'timeZone': 'UTC'},
+                     end={'dateTime': (now + timedelta(hours=3)).isoformat(), 'timeZone': 'UTC'})
+        binding = 'coach:' + hooks.fingerprint('meeting')
+        results = [GraphRequestError('rejected', status=400)] + [
+            dict(id=str(uuid4()), expirationDateTime=(now+timedelta(hours=60)).isoformat()) for _ in range(3)]
+        with patch.object(coach_watches, 'microsoft_user', return_value=owner), \
+                patch('coach_api.recordings_calendar_sync.graph_target', return_value=('onlineMeetings/meeting', owner)), \
+                patch('curriculum_api.graph_rich.subscription_certificate', return_value={}), \
+                patch('coach_api.views.microsoft_graph_request', side_effect=results) as request, \
+                connection.cursor() as cursor:
+            args = cursor, owner, event, subs.callback_url()
+            self.assertEqual(coach_watches._subscribe(*args, now), (binding, 14400))
+            self.assertEqual(request.call_count, 3)
+            self.assertEqual(self.sql("""SELECT array_agg(kind ORDER BY kind)
+                FROM "Feedback".lecture_subscriptions WHERE series_id=%s""", [binding]),
+                (['recordings', 'transcripts'],))
+            self.assertEqual(coach_watches._subscribe(*args, now+timedelta(hours=4)), (binding, 7200))
+            self.assertEqual(request.call_count, 3)
+            self.assertEqual(coach_watches._subscribe(*args, now+timedelta(hours=6)), (binding, 14400))
+            self.assertEqual(request.call_count, 4)
+            self.assertEqual(self.sql('SELECT count(*) FROM "Feedback".graph_watch_health'), (0,))
+
     def test_ordinary_coach_callback_is_scoped_and_does_not_queue_review_mail(self):
         from coach_api import coach_watches, review_events
         from coach_api.models import CoachingRecordingJob
@@ -509,6 +541,26 @@ class EventTests(unittest.TestCase):
             with connection.cursor() as cursor, self.assertRaises(ValueError):
                 subs._sync(cursor, request, 'other', self.series, 'recordings', url, now)
 
+    def test_call_watch_alarm_accepts_only_a_request_uuid_and_no_provider_payload(self):
+        from coach_api.graph_transport import GraphRequestError
+        from curriculum_api import watch_health
+        self.recovery()
+        reference = str(uuid4())
+        with connection.cursor() as cursor:
+            for value in (reference, 'private@example.invalid', reference + '\nnot-an-id'):
+                failure = GraphRequestError('sensitive-body', status=400, request_id=value)
+                with self.assertLogs(watch_health.log, level='WARNING') as captured, \
+                        self.assertRaises(GraphRequestError), \
+                        watch_health.renewal(cursor, str(uuid4()), 'calls', timezone.now(), None):
+                    raise failure
+                message = ' '.join(captured.output)
+                self.assertNotIn('sensitive-body', message)
+                if value == reference:
+                    self.assertIn(reference, message)
+                else:
+                    self.assertIn('graph_request_id=unavailable', message)
+                    self.assertNotIn(value, message)
+
     def test_permission_failure_retries_only_its_watch_and_no_earlier_than_six_hours(self):
         from curriculum_api import graph_watches, watch_health
         from coach_api.graph_transport import GraphRequestError
@@ -581,7 +633,13 @@ class EventTests(unittest.TestCase):
         from coach_api.management.commands.graph_worker_report import snapshot
         self.recovery()
         self.sql("""CREATE TABLE "Coach".coaching_recording_job(kind text,next_run_at timestamptz,state text,
-            lease_until timestamptz)""")
+            lease_until timestamptz,error_code text)""")
+        self.sql("""INSERT INTO "Coach".coaching_recording_job VALUES
+            ('calendar',now(),'idle',NULL,'calendar_incomplete'),
+            ('evidence',NULL,'failed',NULL,'evidence_meeting_unresolved'),
+            ('calendar',now(),'failed',NULL,'access_revoked')""")
+        self.sql("""INSERT INTO "Feedback".graph_watch_health(watch_key,kind,retry_at,last_status)
+            VALUES ('sensitive-watch-key','calls',now()+interval '6 hours',400)""")
         self.assertEqual(self.callback(), 202)
         private_ticket = uuid4()
         self.sql('INSERT INTO "Feedback".quality_hints(event_id,ticket_id) VALUES (%s,%s)', [uuid4(), private_ticket])
@@ -593,6 +651,12 @@ class EventTests(unittest.TestCase):
         self.assertEqual(set(result['feedback_notices_updated_24h']), {'lecture', 'review'})
         self.assertEqual(set(result['clocks']), {'quality', 'closures', 'integrity', 'activity', 'portal'})
         self.assertEqual(result['coach_occurrences']['active_call_watch'], 0)
+        self.assertEqual(result['watch_errors']['calls']['http_400'], 1)
+        self.assertEqual(result['coach_jobs']['calendar']['partial_calendars'], 1)
+        self.assertEqual(result['coach_jobs']['calendar']['access_revoked'], 1)
+        self.assertEqual(result['coach_jobs']['evidence']['unresolved_meetings'], 1)
+        self.assertEqual(result['coach_jobs']['evidence']['parked'], 1)
+        self.assertNotIn('sensitive-watch-key', json.dumps(result))
         self.assertNotIn(self.series, json.dumps(result))
 
     def test_busy_calendar_retries_only_the_claimed_work(self):

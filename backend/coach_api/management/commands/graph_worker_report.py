@@ -83,9 +83,13 @@ def snapshot():
                   SELECT kind,expires_at FROM "Feedback".lecture_subscriptions) watches GROUP BY kind""")
         watches = {kind: dict(active=active, expiring=soon, expired=expired)
                    for kind, active, soon, expired in cursor.fetchall()}
-        cursor.execute("""SELECT kind,count(*),count(*) FILTER (WHERE retry_at>now())
+        cursor.execute("""SELECT kind,count(*),count(*) FILTER (WHERE retry_at>now()),
+            count(*) FILTER (WHERE last_status=400), count(*) FILTER (WHERE last_status=403),
+            count(*) FILTER (WHERE last_status=404)
             FROM "Feedback".graph_watch_health GROUP BY kind""")
-        failures = {kind: dict(unresolved=total, deferred=paused) for kind, total, paused in cursor.fetchall()}
+        failures = {kind: dict(unresolved=total, deferred=paused, http_400=bad_request,
+                               http_403=forbidden, http_404=missing)
+                    for kind, total, paused, bad_request, forbidden, missing in cursor.fetchall()}
         cursor.execute("""SELECT count(*),count(*) FILTER (WHERE due_at<=now()),
             count(*) FILTER (WHERE attempts>0),count(*) FILTER (WHERE lease_until<=now())
             FROM "Feedback".series_refresh""")
@@ -93,10 +97,14 @@ def snapshot():
         cursor.execute("""SELECT kind,count(*) FILTER (WHERE next_run_at<=now() AND state<>'running'),
             count(*) FILTER (WHERE state='running' AND lease_until<=now()),
             count(*) FILTER (WHERE state='failed'),count(*) FILTER (WHERE state='idle' AND next_run_at IS NULL),
-            count(*) FILTER (WHERE state='failed' AND next_run_at IS NULL)
+            count(*) FILTER (WHERE state='failed' AND next_run_at IS NULL),
+            count(*) FILTER (WHERE kind='calendar' AND error_code='calendar_incomplete'),
+            count(*) FILTER (WHERE state='failed' AND error_code='access_revoked'),
+            count(*) FILTER (WHERE state='failed' AND error_code='evidence_meeting_unresolved')
             FROM "Coach".coaching_recording_job GROUP BY kind""")
-        jobs = {kind: dict(due=due, expired_leases=expired, failed=failed, retired=retired, parked=parked)
-                for kind, due, expired, failed, retired, parked in cursor.fetchall()}
+        jobs = {kind: dict(due=due, expired_leases=expired, failed=failed, retired=retired, parked=parked,
+                          partial_calendars=partial, access_revoked=revoked, unresolved_meetings=unresolved)
+                for kind, due, expired, failed, retired, parked, partial, revoked, unresolved in cursor.fetchall()}
         # Several review assignments can share one outbound email. Count notices only.
         cursor.execute("""SELECT kind,state,count(*) FROM "Feedback".assignment_notices
             WHERE updated_at>=now()-interval '24 hours' AND (

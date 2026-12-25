@@ -18,9 +18,9 @@ from django.utils import timezone
 
 from . import graph_delivery as delivery, graph_wakeup
 from .models import CoachingRecordingJob
-from .recordings_calendar import _instant
+from .recordings_calendar import _event_instant, _instant
 from .recordings_calendar_media import calendar_key, calendar_record, event_context, attendance_rows
-from .recordings_errors import calendar_failure, evidence_failure
+from .recordings_errors import IncompleteCalendar, MissingReviewOccurrence, calendar_failure, evidence_failure
 from curriculum_api.recording_backoff import provider_delay, retry_delay
 
 log = logging.getLogger(__name__)
@@ -147,8 +147,11 @@ def ensure_jobs(items, *, refresh=False, include_result=True, background=False, 
     CoachingRecordingJob.objects.bulk_create(rows, ignore_conflicts=True)
     keys = [row.key for row in rows]
     if refresh:
+        # The last partial snapshot stays partial until a complete read replaces it.
+        warning = Case(When(kind='calendar', error_code='calendar_incomplete', then=F('error_code')),
+                       default=Value(''))
         CoachingRecordingJob.objects.filter(key__in=keys).exclude(state='running').update(
-            state='queued', next_run_at=now, error_code='', retryable=True, updated_at=now)
+            state='queued', next_run_at=now, error_code=warning, retryable=True, updated_at=now)
     wake_claims()
     start_workers()
     found = CoachingRecordingJob.objects.filter(key__in=keys)
@@ -398,10 +401,11 @@ def complete(row, result, *, seconds=None):
                 files.append(artifact)
             if 'artifacts' in result:
                 result = {**result, 'artifacts': files}
+        partial = row.kind == 'calendar' and result.get('invalidEvents')
         changed = CoachingRecordingJob.objects.using(database).filter(pk=row.pk, claim=row.claim).update(
             result=result, state='idle', claim=None, lease_until=None, last_success_at=now,
             next_run_at=now + timedelta(seconds=seconds) if seconds else None,
-            attempts=0, error_code='', retryable=True, updated_at=now)
+            attempts=0, error_code='calendar_incomplete' if partial else '', retryable=True, updated_at=now)
         if changed and row.kind == 'calendar':
             from .recordings_index import publish_calendar_index
             publish_calendar_index(row.key, row.context, result['events'], now, using=database)
@@ -459,11 +463,18 @@ def execute_job(row):
         return
     if row.kind == 'calendar':
         start, end = _instant(context['start']), _instant(context['end'])
-        events = load_coach_calendar(row.owner_email, start, end)
+        received = load_coach_calendar(row.owner_email, start, end)
+        events = []
         now = timezone.now()
         scheduled = delivery.enabled()
         items = []
-        for event in events:
+        for event in received:
+            # Outlook permits point appointments. They cannot identify a recording
+            # window. Keep the other occurrences and flag the incomplete calendar.
+            begin = _event_instant(event.get('start'))
+            if begin and begin == _event_instant(event.get('end')) and event.get('id'):
+                continue
+            events.append(event)
             if event.get('isCancelled'):
                 continue
             occurrence = event_context(row.owner_email, event)
@@ -472,6 +483,9 @@ def execute_job(row):
             elif scheduled and _instant(occurrence['start']) <= now + timedelta(seconds=delivery.GRAPH_RECOVERY, minutes=30):
                 # A future slot may move. Require a new occurrence check when it comes due.
                 items.append(('evidence', occurrence))
+        if received and not events:
+            # An unreadable page is not proof the mailbox has no meetings.
+            raise IncompleteCalendar('Calendar contains only zero-duration entries.')
         # Enqueue before publishing idle: a reader must never see a completed
         # calendar with no evidence jobs yet and stop polling prematurely.
         items.sort(key=lambda item: item[1]['end'])
@@ -481,7 +495,11 @@ def execute_job(row):
         else:
             ensure_jobs(items)
         interval = delivery.GRAPH_RECOVERY if scheduled else 300
-        complete(row, {'events': events}, seconds=interval if end >= now - timedelta(days=2) else 86400)
+        result = {'events': events}
+        if len(received) != len(events):
+            result['invalidEvents'] = len(received) - len(events)
+            log.warning('Skipped %d zero-duration calendar entries.', result['invalidEvents'])
+        complete(row, result, seconds=interval if end >= now - timedelta(days=2) else 86400)
         return
     if row.kind == 'evidence':
         event = row.result.get('event') or {}
@@ -574,12 +592,24 @@ def execute_job(row):
 
 
 def _failure_delay(row, failure, error, now):
+    # A missing legacy ID cannot release a slot. Explicit retries clear error_code.
+    if (row.kind == 'review-link' and isinstance(error, MissingReviewOccurrence)
+            and row.error_code == 'review-link_unavailable' and row.attempts >= 3 and delivery.enabled()):
+        return max(delivery.link_delay(error.start, now), provider_delay(error))
     if failure['retryable']:
+        # Only repeated generic errors on old windows get the recovery cadence.
+        # Keep fresh requests, changed errors and provider-specific retries independent.
+        if (row.kind in ('calendar', 'evidence') and row.attempts >= 4
+                and row.error_code == failure['code'] and delivery.enabled()
+                and row.error_code in ('calendar_read_failed', 'evidence_unavailable')):
+            end = _instant(row.context.get('end'))
+            if end and end <= now - timedelta(days=30):
+                return max(delivery.GRAPH_RECOVERY, provider_delay(error))
         minimum = 300 if row.kind in ('review-session', 'review-evidence') else 30
         return retry_delay(row.attempts + 1, identity=row.key, minimum=minimum, failure=error)
 
     code = failure['code']
-    delay = delivery.DAY
+    delay = delivery.GRAPH_RECOVERY if code == 'calendar_incomplete' else delivery.DAY
     if row.kind in ('evidence', 'attendance') and code in ('evidence_access_denied', 'calendar_access_denied'):
         # Recheck a recovered grant without changing any authorization rule.
         delay = min(3600, 300 * 2 ** min(max(row.attempts - 1, 0), 4))

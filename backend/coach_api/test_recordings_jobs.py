@@ -668,6 +668,23 @@ class RecordingJobsTests(unittest.TestCase):
                 self.assertEqual(jobs._failure_delay(row, failure, ValueError(), now), 7*jobs.delivery.DAY)
                 self.assertEqual(jobs._failure_delay(row, failure, error, now), 8*jobs.delivery.DAY)
 
+    def test_missing_legacy_recovery_observes_booking_boundary_and_fresh_retries(self):
+        from coach_api.recordings_errors import MissingReviewOccurrence
+        now = clock.now()
+        failure = {'retryable': True, 'code': 'calendar_read_failed'}
+        row = SimpleNamespace(kind='review-link', key='synthetic', attempts=400, error_code='review-link_unavailable')
+        error = MissingReviewOccurrence(now + timedelta(minutes=7))
+        with patch.object(jobs.delivery, 'enabled', return_value=True):
+            self.assertEqual(jobs._failure_delay(row, failure, error, now), 420)
+            error.start = now - timedelta(minutes=1)
+            self.assertEqual(jobs._failure_delay(row, failure, error, now), 14400)
+            self.assertLess(jobs._failure_delay(row, failure, TimeoutError(), now), 14400)
+            row.error_code = ''
+            self.assertLess(jobs._failure_delay(row, failure, error, now), 14400)
+        with patch.object(jobs.delivery, 'enabled', return_value=False):
+            row.error_code = 'review-link_unavailable'
+            self.assertLess(jobs._failure_delay(row, failure, error, now), 14400)
+
     def test_only_already_revoked_windows_share_an_inactive_coach_check(self):
         first = self.make('calendar', {**CONTEXT, 'event': 'first'}, next_run_at=clock.now()-timedelta(hours=4),
                           state='failed', retryable=False, error_code='access_revoked')
@@ -769,6 +786,66 @@ class RecordingJobsTests(unittest.TestCase):
         evidence = CoachingRecordingJob.objects.get(kind='evidence')
         self.assertEqual(evidence.result['event'], EVENT)
         self.assertEqual(evidence.context, CONTEXT)
+
+    def test_point_appointment_does_not_block_real_occurrences_or_claim_full_coverage(self):
+        context = {'owner': OWNER, 'start': '2026-10-01T00:00:00+00:00', 'end': '2026-11-01T00:00:00+00:00'}
+        row = self.make('calendar', context, attempts=1850, state='failed', error_code='calendar_read_failed')
+        point = {**EVENT, 'id': 'point', 'end': {'dateTime': '2026-10-20T10:00:00+01:00'}}
+        with patch('coach_api.recordings_calendar.load_coach_calendar', side_effect=[[point, EVENT], [EVENT]]):
+            self.assertEqual(jobs.run_one(('calendar',)), 'complete')
+            row.refresh_from_db()
+            self.assertEqual(row.result, {'events': [EVENT], 'invalidEvents': 1})
+            self.assertEqual((row.state, row.attempts, row.error_code), ('idle', 0, 'calendar_incomplete'))
+            self.assertEqual(CoachingCalendarMeeting.objects.get().event['id'], EVENT['id'])
+            self.assertEqual(CoachingRecordingJob.objects.get(kind='evidence').context, CONTEXT)
+            jobs.ensure_jobs([('calendar', context)], refresh=True)
+            row.refresh_from_db()
+            self.assertEqual(row.error_code, 'calendar_incomplete')
+            self.assertEqual(jobs.run_one(('calendar',)), 'complete')
+            row.refresh_from_db()
+            self.assertEqual(row.error_code, '')
+            self.assertEqual(row.result, {'events': [EVENT]})
+
+    def test_only_point_appointments_keep_previous_snapshot_and_index(self):
+        row = self.saved_calendar()
+        jobs.ensure_jobs([('calendar', row.context)], refresh=True)
+        point = {**EVENT, 'id': 'point', 'end': EVENT['start']}
+        with patch('coach_api.recordings_calendar.load_coach_calendar', return_value=[point]):
+            before = clock.now()
+            self.assertEqual(jobs.run_one(('calendar',)), 'failed')
+        row.refresh_from_db()
+        self.assertEqual(row.result, {'events': [EVENT]})
+        self.assertEqual(row.error_code, 'calendar_incomplete')
+        self.assertGreaterEqual(row.next_run_at, before + timedelta(hours=4))
+        self.assertEqual(CoachingCalendarMeeting.objects.get().event['id'], EVENT['id'])
+        self.assertFalse(CoachingRecordingJob.objects.filter(kind='evidence').exists())
+
+    def test_old_generic_failures_back_off_only_if_repeated_and_observe_provider_hints(self):
+        from .graph_transport import GraphRequestError
+        now = clock.now()
+        with patch.object(jobs.delivery, 'enabled', return_value=True):
+            for kind, code in [('calendar', 'calendar_read_failed'), ('evidence', 'evidence_unavailable')]:
+                failure = dict(code=code, retryable=True)
+                row = SimpleNamespace(kind=kind, key='synthetic', attempts=1800, error_code=code,
+                                      context={'end': (now-timedelta(days=31)).isoformat()})
+                self.assertEqual(jobs._failure_delay(row, failure, RuntimeError(), now), 14400)
+                paused = GraphRequestError('slow', status=503, retry_after=20000)
+                self.assertEqual(jobs._failure_delay(row, failure, paused, now), 20000)
+                row.error_code = ''
+                self.assertLess(jobs._failure_delay(row, failure, RuntimeError(), now), 14400)
+                row.error_code = code
+                row.context['end'] = now.isoformat()
+                self.assertLess(jobs._failure_delay(row, failure, RuntimeError(), now), 14400)
+
+    def test_reversed_interval_still_rejects_a_bad_snapshot_and_keeps_the_last_good_one(self):
+        row = self.saved_calendar()
+        jobs.ensure_jobs([('calendar', row.context)], refresh=True)
+        reversed_event = {**EVENT, 'id': 'bad', 'start': EVENT['end'], 'end': EVENT['start']}
+        with patch('coach_api.recordings_calendar.load_coach_calendar', return_value=[reversed_event]):
+            self.assertEqual(jobs.run_one(('calendar',)), 'failed')
+        row.refresh_from_db()
+        self.assertEqual(row.result, {'events': [EVENT]})
+        self.assertEqual(CoachingCalendarMeeting.objects.get().event['id'], EVENT['id'])
 
     def test_started_calendar_occurrence_is_discovered_before_its_scheduled_end(self):
         now = datetime(2026, 10, 20, 9, 30, tzinfo=timezone.utc)

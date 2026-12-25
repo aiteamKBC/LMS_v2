@@ -19,33 +19,46 @@ class CalendarMeetingWithoutTeams(ValueError):
     """A calendar appointment without a Teams recording/attendance source."""
 
 
-def graph_target(context, event):
-    from .views import get_graph_settings, microsoft_graph_request
-    from curriculum_api.views import teams_online_meeting_owner_id
-    from curriculum_api.recording_identities import microsoft_user
-    if not event_join_url(event):
-        event = microsoft_graph_request('GET', f'users/{quote(microsoft_user(context["owner"]), safe="")}/events/{quote(context["event"], safe="")}'
-            '?$select=id,start,end,organizer,onlineMeeting,onlineMeetingUrl,body,isCancelled',
-            extra_headers={'Prefer': 'outlook.timezone="UTC"'})
-        if event_context(context['owner'], event) != context or event.get('isCancelled'):
-            raise CalendarOccurrenceChanged('Calendar occurrence changed during discovery.')
-    link = event_join_url(event)
-    organizer = str(((event.get('organizer') or {}).get('emailAddress') or {}).get('address') or '').strip().casefold()
-    if not link:
-        raise CalendarMeetingWithoutTeams('This calendar appointment has no Teams evidence source.')
-    if not organizer:
-        raise ValueError('This calendar entry has no accessible Teams identity.')
-    # A foreign organizer cannot be made accessible by retrying our tenant's
-    # app credentials. Keep its calendar/history and report the access boundary.
+def _organizer(event):
+    return str(((event.get('organizer') or {}).get('emailAddress') or {}).get('address') or '').strip().casefold()
+
+
+def _check_tenant(link, settings):
     try:
         query_context = parse_qs(urlsplit(link).query).get('context', ['{}'])[0]
         tenant_context = json.loads(unquote(query_context))
     except (ValueError, TypeError):
         tenant_context = {}
     tenant = str(tenant_context.get('Tid') or tenant_context.get('tid') or '').casefold() if isinstance(tenant_context, dict) else ''
-    configured = str(get_graph_settings().get('tenant_id') or '').casefold()
+    configured = str(settings.get('tenant_id') or '').casefold()
     if tenant and configured and tenant != configured:
         raise ExternalMeetingTenant('The Teams organizer belongs to another Microsoft tenant.')
+
+
+def graph_target(context, event):
+    from .views import get_graph_settings, microsoft_graph_request
+    from curriculum_api.views import teams_online_meeting_owner_id
+    from curriculum_api.recording_identities import microsoft_user
+    original_link = event_join_url(event)
+    if original_link:
+        _check_tenant(original_link, get_graph_settings())
+    if not original_link or not _organizer(event):
+        event = microsoft_graph_request('GET', f'users/{quote(microsoft_user(context["owner"]), safe="")}/events/{quote(context["event"], safe="")}'
+            '?$select=id,start,end,organizer,onlineMeeting,onlineMeetingUrl,body,isCancelled',
+            extra_headers={'Prefer': 'outlook.timezone="UTC"'})
+        if event_context(context['owner'], event) != context or event.get('isCancelled'):
+            raise CalendarOccurrenceChanged('Calendar occurrence changed during discovery.')
+        if original_link and original_link != event_join_url(event):
+            raise CalendarOccurrenceChanged('Calendar meeting link changed during discovery.')
+    link = event_join_url(event)
+    organizer = _organizer(event)
+    if not link:
+        raise CalendarMeetingWithoutTeams('This calendar appointment has no Teams evidence source.')
+    if not organizer:
+        raise TeamsMeetingUnavailable('This calendar entry has no accessible Teams identity.')
+    if not original_link:
+        _check_tenant(link, get_graph_settings())
+
     def resolve():
         owner = recent_read('organizer', [get_graph_settings(), organizer, meeting_key(link)],
             lambda: teams_online_meeting_owner_id(organizer, link), timeout=600)

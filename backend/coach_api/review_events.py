@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from curriculum_api.lecture_notifications import fingerprint
 from curriculum_api.lecture_subscriptions import _sync, callback_url
+from curriculum_api.watch_health import WatchDeferred, WatchSchedule
 from . import automatic_review_sessions as reviews, graph_delivery
 from .migrated_session_scope import booking_fingerprint, booking_window
 from .models import CoachingRecordingJob
@@ -131,8 +132,7 @@ def _rebind(cursor, meeting, value):
                 WHERE meeting_key=%s AND series_id=%s""", [value, key, owner])
 
 
-def _subscribe(cursor, record, url, now):
-    from curriculum_api.watch_health import WatchDeferred
+def _subscribe(cursor, record, url, now, *, schedule=None):
     from .actual_session_resolution import review_meeting_target
     from .views import microsoft_graph_request, get_graph_settings
     source = reviews.review_source(record)
@@ -158,9 +158,12 @@ def _subscribe(cursor, record, url, now):
                     watch_call(cursor, microsoft_graph_request, binding(record), target.join_url, url, now)
             else:
                 _sync(cursor, microsoft_graph_request, binding(record), target.online_meeting_id, kind, url, now)
-        except WatchDeferred:
-            deferred = True
         except Exception as exc:
+            if schedule is not None:
+                schedule.observe(exc)
+            if isinstance(exc, WatchDeferred):
+                deferred = True
+                continue
             failed = True
             log.warning('Review %s subscription needs retry (%s, status %s).',
                         kind, type(exc).__name__, getattr(exc, 'status_code', None))
@@ -206,15 +209,17 @@ def maintain(now):
         targets.sort(key=lambda r: booking_window(r)[0] < now)
         for record in targets[:3]:
             key = binding(record)
+            schedule = WatchSchedule(now)
             try:
                 with graph_delivery.job_scope('watch', key):
-                    status = _subscribe(cursor, record, url, timezone.now())
+                    status = _subscribe(cursor, record, url, timezone.now(), schedule=schedule)
             except Exception as exc:
                 log.warning('Review subscription needs retry (%s)', type(exc).__name__)
+                schedule.observe(exc)
                 status = 'retry'
             delay = timedelta(hours=11 if graph_delivery.calls_enabled() else 12)
             if status != 'watching':
-                delay = timedelta(minutes=15 if not graph_delivery.enabled() or status == 'retry' else graph_delivery.GRAPH_RECOVERY // 60)
+                delay = timedelta(seconds=schedule.seconds if graph_delivery.enabled() else 900)
             cursor.execute("""INSERT INTO "Coach".review_watch(binding,next_check,last_status)
                 VALUES (%s,%s,%s) ON CONFLICT(binding) DO UPDATE SET
                 next_check=excluded.next_check,last_status=excluded.last_status""", [key, now+delay, status])

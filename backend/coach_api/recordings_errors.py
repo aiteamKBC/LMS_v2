@@ -9,12 +9,24 @@ class CalendarOccurrenceChanged(ValueError):
     """The fetched calendar entry no longer identifies the saved occurrence."""
 
 
+class IncompleteCalendar(ValueError):
+    """None of the returned entries can provide a usable calendar window."""
+
+
 class ExternalMeetingTenant(PermissionError):
     """The meeting owner belongs to another Microsoft tenant."""
 
 
 class TeamsMeetingUnavailable(ValueError):
     """Microsoft did not return one verified Teams meeting identity."""
+
+
+class MissingReviewOccurrence(RuntimeError):
+    """A previously flagged booking still has no resolvable Outlook occurrence."""
+
+    def __init__(self, start):
+        super().__init__('Outlook review occurrence still needs verification.')
+        self.start = start
 
 
 def evidence_failure(error):
@@ -37,6 +49,8 @@ def evidence_failure(error):
 
 
 def calendar_failure(error):
+    if isinstance(error, IncompleteCalendar):
+        return {'code': 'calendar_incomplete', 'retryable': False}
     cause = error
     seen = set()
     while cause.__cause__ is not None and id(cause) not in seen:
