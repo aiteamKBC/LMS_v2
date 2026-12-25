@@ -115,6 +115,10 @@ def shared_rect(frame, layout):
         rect = wide_shared_rect(frame)
         if rect is not None:
             return rect
+    return _standard_shared_rect(frame, layout)
+
+
+def _standard_shared_rect(frame, layout):
     x, y, w, h = layout['screen']
     for rect in ((x, y, w, h), (x, y + round(20 * frame.shape[0] / 1080), w, h)):
         if _shared_layout_at(frame, rect):
@@ -171,7 +175,24 @@ def wide_geometry(width, height):
             'labels': [rect((1676, 124 + 155*i, 242, 26)) for i in range(7)]}
 
 
-def wide_shared_rect(frame):
+def _short_rails(frame, screen, dark):
+    """Recognise only complete 1080p four/five-cell columns above the bottom strip."""
+    import cv2
+    if frame.shape != (1080, 1920, 3) or dark(frame[939:972, 1676:1918]) < .95:
+        return
+    # First picture row, cell pitch, count, name offset and safe picture height.
+    for first, pitch, count, offset, height in ((46, 232, 4, 157, 132), (24, 186, 5, 135, 124)):
+        rows = range(first, first + count * pitch, pitch)
+        labels = [(1676, y + offset, 242, 22) for y in rows]
+        if all(dark(frame[y-15:y-3, 1676:1918]) >= .95
+               and dark(frame[y:y+120, 1676:1918]) < .85
+               and cv2.countNonZero(cv2.inRange(crop(frame, label), (161, 161, 161), (255, 255, 255))) > 15
+               for y, label in zip(rows, labels)):
+            yield {'screen': screen, 'labels': labels,
+                   'cameras': [(1676, y + 4, 242, height) for y in rows]}
+
+
+def _wide_layout(frame):
     """Called only for a reviewed, hash-bound share; never a global fallback."""
     import cv2
     height, width = frame.shape[:2]
@@ -184,14 +205,21 @@ def wide_shared_rect(frame):
     footer = frame[min(height-1, y+h+2):, :w]
     remainder = footer[:, round(330*width/1920):]
     names = cv2.countNonZero(cv2.inRange(remainder, (161, 161, 161), (255, 255, 255)))
+    if (dark(frame[:max(1, y-2), :w]) < .97 or dark(footer) < .95
+            or names > max(3, round(width*height*8/(1920*1080)))
+            or dark(crop(frame, layout['screen'])) > .50):
+        return None
+    matches = list(_short_rails(frame, layout['screen'], dark))
     gaps = [frame[round((150+155*i)*height/1080):round((155+155*i)*height/1080), w:]
             for i in range(6)]
-    if (dark(frame[:max(1, y-2), :w]) >= .97 and dark(footer) >= .95
-            and names <= max(3, round(width*height*8/(1920*1080)))
-            and sum(dark(gap) >= .90 for gap in gaps) >= 3
-            and dark(crop(frame, layout['screen'])) <= .50):
-        return layout['screen']
-    return None
+    if sum(dark(gap) >= .90 for gap in gaps) >= 3:
+        matches.append(layout)
+    return matches[0] if len(matches) == 1 else None
+
+
+def wide_shared_rect(frame):
+    layout = _wide_layout(frame)
+    return layout['screen'] if layout else None
 
 
 class CameraTracker:
@@ -377,15 +405,19 @@ class CameraTracker:
 
     def compose(self, frame, speaker_id, speaker_name, second, *, camera_enabled):
         cv, np = self.cv, self.np
-        screen = shared_rect(frame, self.layout)
+        wide = _wide_layout(frame) if self.layout.get('approved_wide_share') is True else None
+        screen = wide['screen'] if wide else _standard_shared_rect(frame, self.layout)
         camera_tracker = self
         if (screen is None and self.layout.get('approved_dark_slides') is True
                 and reviewed_dark_slide(frame) and self.content_without_faces(frame)):
             screen = self.layout['screen']
             self.stats['dark_slide_frames'] = self.stats.get('dark_slide_frames', 0) + 1
-        if self.layout.get('approved_wide_share') is True and screen == wide_geometry(self.width, self.height)['screen']:
+        # A slot and its name cache only belong to one uninterrupted rail.
+        if getattr(self, 'wide_view', None) is not None and self.wide_view.layout != wide:
+            self.wide_view = None
+        if wide:
             if getattr(self, 'wide_view', None) is None:
-                self.wide_view = WideShareTracker(self)
+                self.wide_view = WideShareTracker(self, wide)
             camera_tracker = self.wide_view
             # This pane can also hold a full speaker. Its current name must
             # match the trusted teaching speaker before any main pixels pass.
@@ -461,10 +493,10 @@ class CameraTracker:
 
 
 class WideShareTracker(CameraTracker):
-    def __init__(self, parent):
+    def __init__(self, parent, layout=None):
         self.__dict__ = parent.__dict__.copy()
         self.parent = parent
-        self.layout = wide_geometry(parent.width, parent.height)
+        self.layout = layout or wide_geometry(parent.width, parent.height)
         self.active = self.last_slot = self.last_signature = None
         self.last_verified = -100
         self.next_names = self.next_reacquire = 0

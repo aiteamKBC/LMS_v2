@@ -323,6 +323,56 @@ class TutorVideoVisionTests(unittest.TestCase):
         output = tracker.compose(frame, None, '', 0, camera_enabled=False)
         self.assertFalse(np.any(np.all(output == 220, axis=2)))
 
+    def short_column(self, count):
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        frame[68:1014, :1674] = 220
+        first, pitch, name = (46, 232, 208) if count == 4 else (24, 186, 163)
+        for index in range(count):
+            y, label = first + index*pitch, name + index*pitch
+            frame[y:y+138, 1676:] = (10, 120, 240) if index != count-1 else (50, 100, 150)
+            frame[label:label+12, 1680:1820] = (195, 205, 215)
+        return frame
+
+    def test_short_columns_require_approval_complete_rail_and_unambiguous_bounds(self):
+        for count in (4, 5):
+            layout = geometry(1920, 1080)
+            frame = self.short_column(count)
+            self.assertFalse(shared_layout(frame, layout))
+            layout['approved_wide_share'] = True
+            self.assertTrue(shared_layout(frame, layout))
+            for band, value in ((slice(203, 225) if count == 4 else slice(159, 181), 0),
+                                (slice(263, 275) if count == 4 else slice(195, 207), 180),
+                                (slice(939, 972), 180)):
+                changed = frame.copy()
+                changed[band, 1676:] = value
+                self.assertFalse(shared_layout(changed, layout))
+            frame[1030:1040, 400:500] = 250
+            self.assertFalse(shared_layout(frame, layout))
+
+    def test_changing_columns_forget_camera_slot_and_never_copy_names_or_neighbours(self):
+        from .tutor_video_vision import WideShareTracker
+        tracker = self.tracker()
+        tracker.width, tracker.height = 1920, 1080
+        tracker.layout = dict(geometry(1920, 1080), approved_wide_share=True)
+        tracker.background = np.zeros((1080, 1920, 3), np.uint8)
+        del tracker.locate  # Exercise the new view, not the standard view stub.
+        with patch.object(WideShareTracker, 'presenter_matches', return_value=True), \
+                patch.object(WideShareTracker, 'content_without_faces', return_value=True), \
+                patch.object(WideShareTracker, 'locate', autospec=True) as locate:
+            for count in (4, 5, 4):
+                frame = self.short_column(count)
+                locate.return_value = count-1
+                output = tracker.compose(frame, 'teacher', 'Known Teacher', 0, camera_enabled=True)
+                view = tracker.wide_view
+                self.assertEqual(len(view.layout['cameras']), count)
+                self.assertIsNone(view.last_slot)
+                self.assertEqual(view.names, {})
+                self.assertTrue(np.all(output[68:1014, :1674] == 220))
+                self.assertTrue(np.all(crop(output, view.layout['cameras'][0]) == (50, 100, 150)))
+                self.assertFalse(np.any(np.all(output[:, 1676:] == (10, 120, 240), axis=2)))
+                self.assertFalse(np.any(np.all(output[:, 1676:] == (195, 205, 215), axis=2)))
+                view.last_slot, view.names = count-1, {count-1: 'knownteacher'}
+
     def test_source_approved_wide_share_copies_only_content_and_verified_teacher_cell(self):
         tracker = self.tracker()
         tracker.layout['approved_wide_share'] = True
