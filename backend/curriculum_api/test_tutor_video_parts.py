@@ -92,6 +92,20 @@ class PrelecturePartTests(TestCase):
         self.assertIsNone(prelecture_exclusion(self.part))
         self.assertEqual(self.part.status,'failed')
 
+    def test_long_opening_requires_exact_duration_and_a_verified_following_lesson(self):
+        self.part_row['end_datetime'] = self.begin + timedelta(milliseconds=654780)
+        self.lesson_row['created_datetime'] = self.part_row['end_datetime'] + timedelta(seconds=4)
+        for duration in (None, 654779, 654781):
+            with self.assertRaises(CommandError):
+                self.approve(approved_opening_ms=duration)
+        self.lesson_data['cues'] = []
+        with self.assertRaises(CommandError):
+            self.approve(approved_opening_ms=654780)
+        self.assertIsNone(prelecture_exclusion(self.part))
+        self.lesson_data['cues'] = [{'speaker':'Example Tutor','start':0,'end':1000}]
+        self.approve(approved_opening_ms=654780)
+        self.assertEqual(prelecture_exclusion(self.part)['approved_opening_ms'], 654780)
+
     def test_reenqueued_held_opening_can_be_reviewed_but_running_parent_cannot(self):
         self.part.status='processing';self.part.save(update_fields=['status'])
         with self.assertRaises(CommandError):self.approve()
