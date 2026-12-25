@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 import unittest
 from io import StringIO
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.conf import settings
 from django.core.cache import cache
@@ -485,6 +485,94 @@ class RecordingJobsTests(unittest.TestCase):
         self.assertEqual(run.call_count,6)
         self.assertEqual([call.kwargs.get('prefer_overdue',False) for call in run.call_args_list],
                          [False,False,False,False,True,False])
+
+    @patch.dict('os.environ', {'LMS_GRAPH_RECONCILE': 'true'})
+    def test_idle_backoff_resets_on_local_signal(self):
+        with patch.object(jobs._stop, 'is_set', side_effect=[False]*6+[True]), \
+                patch.object(jobs, 'run_one', return_value=None), \
+                patch.object(jobs._wake, 'wait', side_effect=[False, False, False, False, True, False]) as wait:
+            jobs._loop(('evidence',))
+        self.assertEqual([call.args[0] for call in wait.call_args_list], [5, 10, 20, 30, 30, 5])
+
+    def test_connected_idle_worker_uses_one_deadline_read_per_window(self):
+        signal = Mock()
+        with patch.object(jobs._listening, 'is_set', return_value=True), \
+                patch.object(jobs._stop, 'is_set', side_effect=[False, False, True]), \
+                patch.object(jobs, 'run_one') as claim, CaptureQueriesContext(connections[self.alias]) as queries:
+            jobs._loop(('evidence',), signal)
+        self.assertEqual(len(queries), 2)
+        claim.assert_not_called()
+        self.assertEqual([call.args[0] for call in signal.wait.call_args_list], [900, 900])
+
+    @patch.dict('os.environ', LMS_IDLE_COALESCE='true')
+    def test_four_workers_share_one_window_and_new_signal_invalidates_it(self):
+        now = clock.now()
+        self.make('calendar', next_run_at=now + timedelta(seconds=60))
+        self.make('attendance', state='running', next_run_at=now, lease_until=now+timedelta(seconds=80))
+        self.make('review-session', next_run_at=None)
+        with patch.object(jobs, '_deadlines', jobs._JobDeadlines()), patch.object(
+                clock, 'now', return_value=now), patch.object(jobs, '_wake'), patch.object(jobs, '_signals', []):
+            with CaptureQueriesContext(connections[self.alias]) as queries:
+                waits = [jobs._claim_wait(kinds) for kinds in (
+                    ('calendar', 'review-link'), ('evidence',), ('evidence',), ('attendance', 'review-session'))]
+            self.assertEqual(waits, [60, 900, 900, 80])
+            self.assertEqual(len(queries), 1)
+            self.make(next_run_at=now)
+            jobs.wake_claims()
+            self.assertEqual(jobs._claim_wait(('evidence',)), 0)
+            CoachingRecordingJob.objects.filter(kind='evidence').update(next_run_at=None)
+            with patch.object(jobs, 'monotonic', return_value=jobs._deadlines.expires + 1):
+                self.assertEqual(jobs._claim_wait(('evidence',)), 900)
+
+    def test_signal_during_deadline_select_is_not_hidden_by_shared_result(self):
+        deadlines = jobs._JobDeadlines()
+        def signal_on_read(execute, sql, params, many, context):
+            result = execute(sql, params, many, context)
+            deadlines.invalidate()
+            return result
+        with connections[self.alias].execute_wrapper(signal_on_read):
+            self.assertGreater(deadlines.wait(('evidence',)), 890)
+        self.make('evidence')
+        self.assertEqual(deadlines.wait(('evidence',)), 0)
+
+    def test_earliest_saved_deadline_interrupts_idle_wait(self):
+        now = clock.now()
+        self.make(next_run_at=now+timedelta(seconds=22))
+        self.make('calendar', next_run_at=now)
+        with patch.object(clock, 'now', return_value=now):
+            self.assertEqual(jobs._claim_wait(('evidence',)), 22)
+            self.assertEqual(jobs._claim_wait(('calendar',)), 0)
+
+    @patch.dict('os.environ', {'LMS_GRAPH_RECONCILE': 'true'})
+    def test_unchanged_background_requests_do_not_republish_work(self):
+        with patch.object(jobs.graph_wakeup, 'enabled', return_value=True), \
+                patch.object(jobs.graph_wakeup, '_publish') as publish:
+            for _ in range(5):
+                jobs.ensure_jobs([('evidence', CONTEXT)], background=True)
+            publish.assert_called_once_with(['jobs'])
+        self.assertEqual(CoachingRecordingJob.objects.count(), 1)
+
+    @patch.dict('os.environ', {'LMS_GRAPH_RECONCILE': 'true'})
+    def test_event_schedule_keeps_manual_retry_and_future_owner_checks(self):
+        now = datetime(2026, 10, 20, 9, 30, tzinfo=timezone.utc)
+        future = {**EVENT, 'id': 'later', 'start': {'dateTime': '2026-10-20T11:00:00Z'},
+                  'end': {'dateTime': '2026-10-20T12:00:00Z'}}
+        with patch.object(clock, 'now', return_value=now):
+            self.make('calendar', {'owner': OWNER, 'start': '2026-10-20T00:00:00+00:00',
+                                   'end': '2026-10-21T00:00:00+00:00'})
+            row = jobs.claim_job(('calendar',))
+            with patch('coach_api.recordings_calendar.load_coach_calendar',
+                       return_value=[EVENT, future, {**EVENT, 'id': 'cancelled', 'isCancelled': True}]):
+                jobs.execute_job(row)
+            row.refresh_from_db()
+            self.assertEqual(row.next_run_at, now + timedelta(hours=6))
+            self.assertIsNone(jobs.claim_job(('evidence',)))
+            pending = CoachingRecordingJob.objects.get(context__event='later')
+            self.assertEqual(pending.result, {})
+            self.assertEqual(pending.next_run_at, now.replace(hour=12, minute=1))
+            self.assertEqual(CoachingRecordingJob.objects.filter(kind='evidence').count(), 2)
+            jobs.ensure_jobs([('evidence', CONTEXT)], refresh=True)
+            self.assertEqual(jobs.claim_job(('evidence',)).context, CONTEXT)
 
     def test_manual_processor_reserves_aging_claims_without_losing_owner_scope(self):
         with patch.object(process,'run_one',return_value='complete') as run:

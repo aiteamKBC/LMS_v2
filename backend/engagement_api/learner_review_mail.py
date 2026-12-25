@@ -148,7 +148,7 @@ def _send(learner, origin, config):
     return state
 
 
-def _discover(start, before):
+def _discover(start, before, *, changed=None):
     # Supplement the post-commit overlay signal when an Aptem completion arrives
     # while the learner is offline. Never consume another worker's outbox.
     from .review_feedback import sync_review_feedback
@@ -157,6 +157,7 @@ def _discover(start, before):
           FROM "Learner".reviews r JOIN "Learner".learners p ON p.id=r.learner_id
           LEFT JOIN "Feedback".feedback_review_deliveries d ON d.source_review_id=r.id
           WHERE d.id IS NULL AND p.enrolment_id IS NOT NULL
+          AND (%s::bigint[] IS NULL OR r.id=ANY(%s::bigint[]))
           AND (%s::bigint IS NULL OR r.id<%s)
           AND lower(trim(r.review_type)) IN ('mcm','monthly coaching','monthly coaching meeting',
             'progress review','progress review (+ skills radar)')
@@ -164,7 +165,7 @@ def _discover(start, before):
           AND ((r.status='Completed' AND r.completed_date BETWEEN %s AND now()) OR EXISTS (
             SELECT FROM "Coach".coach_imported_review_instance o WHERE o.source_review_id=r.id
             AND o.learner_id=r.learner_id AND o.status='completed' AND o.completed_at BETWEEN %s AND now()))
-          ORDER BY r.id DESC LIMIT 20""", [before, before, start, start])
+          ORDER BY r.id DESC LIMIT 20""", [changed, changed, before, before, start, start])
         rows = cursor.fetchall()
     for learner, source in rows:
         try:
@@ -176,6 +177,8 @@ def _discover(start, before):
 
 
 def tick(origin):
+    from coach_api import graph_delivery
+    from . import review_mail_clock
     if (connection.vendor != 'postgresql' or not settings.LEARNER_FEEDBACK_ENABLED
             or not settings.LEARNER_NON_LECTURE_FEEDBACK_ENABLED):
         return
@@ -184,22 +187,33 @@ def tick(origin):
         cursor.execute("""SELECT to_regclass('"Coach".review_automation') IS NOT NULL""")
         if not cursor.fetchone()[0]:
             return
-        cursor.execute("""UPDATE "Coach".review_automation SET next_mail=now()+interval '2 minutes',
-            last_mail=now() WHERE singleton AND origin=%s AND mail_from<=now() AND activated_at<=now()
-            AND next_mail<=now() RETURNING activated_at,next_discovery<=now(),discovery_before""", [origin])
-        claimed = cursor.fetchone()
+        incremental = graph_delivery.enabled()
+        if incremental:
+            claimed = review_mail_clock.claim(cursor, origin)
+        else:
+            cursor.execute("""UPDATE "Coach".review_automation SET next_mail=now()+interval '2 minutes',
+                last_mail=now() WHERE singleton AND origin=%s AND mail_from<=now() AND activated_at<=now()
+                AND next_mail<=now() RETURNING activated_at,next_discovery<=now(),discovery_before,last_mail""", [origin])
+            claimed = cursor.fetchone()
         if not claimed:
             return
         if claimed[1]:
-            before = _discover(claimed[0], claimed[2])
-            cursor.execute("""UPDATE "Coach".review_automation SET discovery_before=%s,
-                next_discovery=now()+CASE WHEN %s::bigint IS NULL THEN interval '5 minutes'
-                    ELSE interval '0' END WHERE singleton""", [before, before])
+            changes = claimed[4] if incremental else None
+            if changes is not None:
+                _discover(claimed[0], None, changed=changes)
+            else:
+                before = _discover(claimed[0], claimed[2])
+                cursor.execute("""UPDATE "Coach".review_automation SET discovery_before=%s,
+                    next_discovery=now()+CASE WHEN %s::bigint IS NULL THEN interval '1 minute' * %s
+                        ELSE interval '0' END WHERE singleton AND last_mail=%s""",
+                    [before, before, graph_delivery.SWEEP // 60 if incremental else 5, claimed[3]])
     FeedbackAssignmentNotice.objects.filter(kind='review', state='sending', reason=TAG+'claim',
         updated_at__lt=timezone.now()-timedelta(minutes=15)).update(
             state='uncertain', reason=TAG+'transport_outcome_unknown', updated_at=timezone.now())
     ids = candidates(origin)
     if not ids:
+        if incremental:
+            review_mail_clock.finish(claimed[3])
         return
     config = quality_mail_config()
     if not config or not email_azure.is_configured(config) or not email_azure.brand_logo_attachment():
@@ -212,3 +226,5 @@ def tick(origin):
     if len(ids) == 4:
         with connection.cursor() as cursor:
             cursor.execute("""UPDATE "Coach".review_automation SET next_mail=now() WHERE singleton""")
+    elif incremental:
+        review_mail_clock.finish(claimed[3])

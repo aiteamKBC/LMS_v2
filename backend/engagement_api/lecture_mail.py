@@ -181,13 +181,16 @@ def deployed():
 
 def _loop():
     from . import lecture_clock
+    from coach_api import graph_wakeup
+    wake = threading.Event()
+    listener = graph_wakeup.Listener(mail=wake.set).start()
     owner = uuid4()
     while deployed():
         delay = 30
         try:
             mode = lecture_clock.claim(owner)
             if mode == 'standby':
-                delay = 150
+                delay = 900 if listener.connected.is_set() else 150
                 continue
             try:
                 from .learner_review_mail import tick
@@ -195,6 +198,8 @@ def _loop():
             except Exception as exc:
                 logger.warning('Learner review mail will retry (%s).', type(exc).__name__)
             if mode == 'idle':
+                if listener.connected.is_set():
+                    delay = lecture_clock.idle_delay()
                 continue
             try:
                 process_pending(limit=5)
@@ -203,6 +208,8 @@ def _loop():
             result = dispatch(origin=os.environ['FRONTEND_URL'], send=True)
             if mode == 'active':
                 lecture_clock.finish(owner, result)
+                if listener.connected.is_set():
+                    delay = lecture_clock.idle_delay()
             if any(result.get(k) for k in ('failed', 'uncertain', 'mail_not_configured')):
                 logger.warning('Lecture feedback email outcomes %s', result)
             elif result.get('sent') or result.get('retry'):
@@ -211,7 +218,9 @@ def _loop():
             logger.warning('Lecture dispatch will retry (%s).', type(exc).__name__)
         finally:
             connections.close_all()
-            time.sleep(delay)
+            wake.wait(graph_wakeup.idle_wait(delay) if listener.connected.is_set() else delay)
+            wake.clear()
+    listener.close()
 
 
 def start_worker():

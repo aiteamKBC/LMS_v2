@@ -72,6 +72,7 @@ class Command(BaseCommand):
         return max(1, min(int(requested), cls.MAX_BATCH))
 
     def handle(self, *args, **options):
+        from coach_api import graph_delivery
         options['limit'] = self.batch_limit(options.get('limit'))
         origin = archive_runtime_preflight()
         run_id = uuid.uuid4().hex
@@ -84,12 +85,14 @@ class Command(BaseCommand):
         requested_ids = list(dict.fromkeys(value.strip() for value in options.get('live_session_ids', []) if value.strip()))
         scope_params = [requested_ids] if requested_ids else []
         event_mode = False
+        service_failed = False
         if options['scheduled']:
             from curriculum_api import lecture_events
             if not requested_ids:
                 try:
                     event_mode = lecture_events.service()
                 except Exception as exc:
+                    service_failed = graph_delivery.enabled()
                     logger.warning('Lecture event service will retry (%s).', type(exc).__name__)
             try:
                 from curriculum_api.tutor_video_jobs import reconcile_jobs, resume_repaired_jobs, resume_uploaded_publications
@@ -130,10 +133,12 @@ class Command(BaseCommand):
                     logging.getLogger(__name__).warning('Live recording migrations need retry (%s).',
                                                         type(migration_failure).__name__)
             scheduled_scope = ' AND o.live_session_id=ANY(%s)' if requested_ids else ''
+            if event_mode and not requested_ids and graph_delivery.enabled():
+                scheduled_scope = lecture_events.RECOVERY_SCOPE
             with connections['default'].cursor() as cursor, lecture_events.discovery(cursor, event_mode) as sweep:
                 # A series can exhaust its attempts before its next lecture. Reopen
                 # it sooner when a known recording or transcript lacks an archive.
-                if sweep:
+                if sweep and not service_failed:
                     cursor.execute('''INSERT INTO curriculum.session_result_jobs(live_session_id)
                     SELECT DISTINCT o.live_session_id FROM curriculum.live_session_occurrences o
                     JOIN curriculum.live_sessions s ON s.id=o.live_session_id
@@ -208,7 +213,8 @@ class Command(BaseCommand):
                 # The lease names this run in the Teams integrity log, so a status
                 # this job changes is traceable to the job that changed it.
                 request.session_result_job_id = f'session-results:{lease}'
-                response = curriculum_teams_meeting_artifacts(request, series_id)
+                with graph_delivery.job_scope('lecture', series_id):
+                    response = curriculum_teams_meeting_artifacts(request, series_id)
                 result = json.loads(response.content)
                 errors = self._sync_error_summary(result)
                 if response.status_code >= 300:
@@ -254,7 +260,7 @@ class Command(BaseCommand):
                         ELSE now()+least(interval '6 hours',interval '5 minutes'*power(2,least(attempts,6))) END
                     WHERE live_session_id=%s AND lease_id=%s''',
                     [outcome, error[:1500], waiting_only, waiting_only,
-                     240 if event_mode and not row[1] else 1, series_id, lease])
+                     (graph_delivery.SWEEP // 60 if graph_delivery.enabled() else 240) if event_mode and not row[1] else 1, series_id, lease])
             processed += 1
             failed += bool(error)
             waiting += waiting_only

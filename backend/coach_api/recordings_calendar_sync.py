@@ -10,6 +10,7 @@ from .recordings_calendar import _instant
 from .recordings_calendar_media import attendance_rows, calendar_record, event_context
 from .recordings_media import in_session_window
 from .recordings_cache import recent_read
+from . import graph_delivery
 from .recordings_parts import occurrence_parts
 from .recordings_errors import CalendarOccurrenceChanged, ExternalMeetingTenant, TeamsMeetingUnavailable
 
@@ -64,7 +65,8 @@ def fetch_recordings(context, event):
     graph_base = get_graph_settings()['base_url']
     window = (_instant(context['start']), _instant(context['end']))
     files = recent_read('meeting-recordings', [get_graph_settings(), base],
-        lambda: collection(microsoft_graph_request, f'{base}/recordings', graph_base), timeout=300)
+        lambda: collection(microsoft_graph_request, f'{base}/recordings', graph_base),
+        timeout=30 if graph_delivery.enabled() else 300)
     return base, organizer, [serialize_coach_meeting_artifact('recording', row) for row in occurrence_parts(files, window)]
 
 
@@ -74,7 +76,8 @@ def fetch_attendance(context, base):
     window = (_instant(context['start']), _instant(context['end']))
     reports = []
     sources = recent_read('meeting-reports', [get_graph_settings(), base],
-        lambda: collection(microsoft_graph_request, f'{base}/attendanceReports', graph_base), timeout=300)
+        lambda: collection(microsoft_graph_request, f'{base}/attendanceReports', graph_base),
+        timeout=30 if graph_delivery.enabled() else 300)
     for source in sources:
         belongs = in_session_window(source.get('meetingStartDateTime'), source.get('meetingEndDateTime'), window)
         if belongs is False:

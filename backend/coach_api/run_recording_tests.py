@@ -47,6 +47,11 @@ def main():
                 'curriculum_api.test_recording_direct_fetch',
                 'curriculum_api.test_recording_channel_source',
                 'coach_api.test_teaching_session_quality',
+                'coach_api.test_graph_delivery', 'coach_api.test_graph_workers',
+                'coach_api.test_worker_capacity', 'coach_api.test_worker_deadlines',
+                'coach_api.test_monthly_election', 'coach_api.test_coach_jobs_no_db',
+                'curriculum_api.test_session_worker_preflight',
+                'config.test_db_activity', 'config.test_pooler_cursors_no_db',
             ])
             result = unittest.TextTestRunner(verbosity=1).run(suite)
         finally:

@@ -10,7 +10,7 @@ calls a day spread over the web tasks, using CPU that requests then waited for
 This command starts the same workers once, in this process, and keeps running
 until ECS stops the task (SIGTERM). The web services set
 COACH_RECORDINGS_AUTOMATIC=false and COACH_ACTIVITY_PLAN_WORKER_ENABLED=false
-so they only queue jobs; this process picks them up within about 5 seconds.
+so they only queue jobs. With worker signals, an idle queue sleeps until its next deadline.
 
 If a worker thread dies, the command exits with an error so ECS starts a new
 task. Jobs in progress keep their database lease and are retried after it.
@@ -38,7 +38,8 @@ class Command(BaseCommand):
                             help='How often to check that the worker threads are alive.')
 
     def handle(self, *args, **options):
-        from coach_api import activity_plan_snapshots, recordings_jobs
+        from coach_api import activity_plan_snapshots, graph_delivery, graph_wakeup, recordings_jobs
+        from coach_api.worker_capacity import coach, scan_due
         from coach_api.automatic_review_sessions import register_due_reviews, SCAN_SECONDS
         from coach_api.outlook_review_links import register_lms_review_bookings
 
@@ -48,41 +49,66 @@ class Command(BaseCommand):
             raise CommandError('COACH_ACTIVITY_PLAN_WORKER_ENABLED is off in this process; the coach-jobs worker needs it on.')
 
         stop = threading.Event()
-        for sig in (signal.SIGTERM, signal.SIGINT):
-            signal.signal(sig, lambda *_: stop.set())
+        inbox = threading.Event()
+        def shutdown(*_):
+            stop.set()
+            inbox.set()
 
-        if not recordings_jobs.start_workers():
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, shutdown)
+
+        listener = graph_wakeup.Listener(coach=inbox.set, jobs=recordings_jobs.wake_claims)
+        if not recordings_jobs.start_workers(listener=listener):
             raise CommandError('The coaching-recording workers did not start.')
         activity_plan_snapshots.start_worker()
+        listener.start()
         log.info('coach_jobs_started recording_threads=%d', len(recordings_jobs._threads))
         self.stdout.write('Coach jobs running: coaching recordings and Activities snapshots.')
 
         next_review_scan = 0
         next_session_scan = 0
+        next_event_check = 0
         try:
             while not stop.is_set():
-                try:
-                    from coach_api.review_events import tick
-                    tick()
-                except Exception as error:
-                    log.warning('Coach review event check will retry (%s)', type(error).__name__)
+                if inbox.is_set() or monotonic() >= next_event_check:
+                    inbox.clear()
+                    delay = 60 if graph_delivery.enabled() else 0
+                    try:
+                        from coach_api.review_events import tick
+                        deadline = tick()
+                        if listener.connected.is_set() and deadline is not None:
+                            delay = graph_wakeup.idle_wait(min(graph_wakeup.RECOVERY_SECONDS, max(1, deadline)))
+                    except Exception as error:
+                        log.warning('Coach review event check will retry (%s)', type(error).__name__)
+                    next_event_check = monotonic() + delay
                 if monotonic() >= next_session_scan:
                     try:
-                        register_due_reviews()
+                        interval = scan_due('reviews', register_due_reviews,
+                                            graph_delivery.SWEEP if graph_delivery.enabled() else SCAN_SECONDS)
                     except Exception as error:
                         log.warning('Could not register automatic review session checks (%s)', type(error).__name__)
                         next_session_scan = monotonic() + 60
                     else:
-                        next_session_scan = monotonic() + SCAN_SECONDS
+                        next_session_scan = monotonic() + interval
                 if monotonic() >= next_review_scan:
                     try:
-                        register_lms_review_bookings()
+                        interval = scan_due('bookings', register_lms_review_bookings,
+                                            graph_delivery.SWEEP if graph_delivery.enabled() else 3600)
                     except Exception:
                         log.exception('Could not register scheduled Outlook review bookings')
                         next_review_scan = monotonic() + 60
                     else:
-                        next_review_scan = monotonic() + 3600
-                if stop.wait(options['check_seconds']):
+                        next_review_scan = monotonic() + interval
+                timeout = options['check_seconds']
+                if listener.connected.is_set():
+                    timeout = min(timeout, max(1, next_event_check-monotonic()))
+                if (graph_wakeup.enabled() and not stop.is_set() and coach.park(
+                        'coach', min(next_event_check, next_session_scan, next_review_scan)-monotonic(),
+                        inbox, listener.connected, lanes=5)):
+                    stop.wait(65)
+                    break
+                inbox.wait(timeout)
+                if stop.is_set():
                     break
                 dead = [t.name for t in recordings_jobs._threads if not t.is_alive()]
                 snapshot = activity_plan_snapshots._thread
@@ -92,7 +118,8 @@ class Command(BaseCommand):
                     log.error('coach_jobs_thread_stopped threads=%s', ','.join(dead))
                     raise CommandError(f'Worker thread(s) stopped: {", ".join(dead)}. Exiting so ECS restarts the task.')
         finally:
+            listener.close()
             recordings_jobs._stop.set()
-            recordings_jobs._wake.set()
+            recordings_jobs.wake_claims()
         log.info('coach_jobs_stopped')
         self.stdout.write('Coach jobs stopped.')

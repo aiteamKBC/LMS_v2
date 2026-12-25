@@ -4,18 +4,24 @@ import os
 from hashlib import sha256
 
 
-def receive(cursor, subscription_id, state_hash, item):
+def receive(cursor, subscription_id, state_hash, item, *, reject):
     """The caller verifies the tenant and parses the ID. Never request a callback resource."""
     cursor.execute("""SELECT to_regclass('"Coach".calendar_notice_pilot') IS NOT NULL""")
     if not cursor.fetchone()[0]:
-        return False
-    cursor.execute("""SELECT state_hash,owner_hash FROM "Coach".calendar_notice_pilot
-        WHERE singleton AND enabled AND subscription_id=%s AND expires_at>now()
-        AND EXISTS (SELECT 1 FROM "Coach".review_automation WHERE singleton AND graph_on AND origin=%s AND origin<>'')
-        """, [subscription_id, os.environ.get('FRONTEND_URL', '').rstrip('/')])
+        return reject('unknown_subscription')
+    cursor.execute("""SELECT state_hash,owner_hash,expires_at>now(),enabled,
+        EXISTS (SELECT 1 FROM "Coach".review_automation WHERE singleton AND graph_on AND origin=%s AND origin<>'')
+        FROM "Coach".calendar_notice_pilot WHERE singleton AND subscription_id=%s""",
+        [os.environ.get('FRONTEND_URL', '').rstrip('/'), subscription_id])
     pilot = cursor.fetchone()
-    if not pilot or not hmac.compare_digest(pilot[0], state_hash):
-        return False
+    if not pilot:
+        return reject('unknown_subscription')
+    if not hmac.compare_digest(pilot[0], state_hash):
+        return reject('state_mismatch')
+    if not pilot[2]:
+        return reject('expired_pilot')
+    if not pilot[3] or not pilot[4]:
+        return reject('pilot_disabled')
     if item.get('lifecycleEvent'):
         if item['lifecycleEvent'] in ('subscriptionRemoved', 'reauthorizationRequired'):
             cursor.execute("""UPDATE "Coach".calendar_notice_pilot SET enabled=false
