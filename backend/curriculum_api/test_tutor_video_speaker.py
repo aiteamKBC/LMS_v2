@@ -1,24 +1,127 @@
 """Full-speaker pixel boundaries and guarded identity, without real people/models."""
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 from . import test_tutor_video_vision as vision_tests
-from .tutor_video_speaker import SpeakerTracker, speaker_geometry, speaker_layout, satisfies_visual_receipt
+from .tutor_video_speaker import (
+    SpeakerTracker, prime_camera_reference, speaker_geometry, speaker_layout, satisfies_visual_receipt,
+)
 from .tutor_video_vision import CameraTracker, crop
 
 
 class TutorVideoSpeakerTests(unittest.TestCase):
-    def test_contrast_revision_preserves_six_rollout_edges_and_requires_a_new_render(self):
+    def test_reference_revision_preserves_previous_rollouts_and_requires_a_new_render(self):
         from .tutor_video_speaker import VISUAL_REVISION, supports_visual_request
-        self.assertEqual(VISUAL_REVISION, 'shared-and-verified-speaker-7')
+        self.assertEqual(VISUAL_REVISION, 'shared-and-verified-speaker-8')
+        seven = 'shared-and-verified-speaker-7'
+        for revision in range(1, 7):
+            self.assertTrue(supports_visual_request(f'shared-and-verified-speaker-{revision}', seven))
+        self.assertTrue(supports_visual_request(seven, VISUAL_REVISION))
+        self.assertFalse(satisfies_visual_receipt(VISUAL_REVISION, {'visual_revision': seven}))
+        self.assertTrue(satisfies_visual_receipt(seven, {'visual_revision': VISUAL_REVISION,
+                                                       'requested_visual_revision': seven}))
         for revision in range(1, 6):
             self.assertTrue(supports_visual_request(f'shared-and-verified-speaker-{revision}',
                                                  'shared-and-verified-speaker-6'))
         self.assertTrue(supports_visual_request('shared-and-verified-speaker-6', VISUAL_REVISION))
         self.assertFalse(satisfies_visual_receipt(VISUAL_REVISION,
             {'visual_revision':'shared-and-verified-speaker-6'}))
+
+    def probe(self):
+        tracker = vision_tests.TutorVideoVisionTests().tracker()
+        tracker.references = {}
+        tracker.names = {}
+        tracker.read_names = Mock(return_value={0: 'knownteacher'})
+        tracker.faces = Mock(return_value=(None, [object()]))
+        tracker.recognizer = Mock()
+        tracker.recognizer.feature.return_value = np.ones((1, 8))
+        tracker.recognizer.match.return_value = .75
+        cap = Mock()
+        cap.read.return_value = (True, vision_tests.TutorVideoVisionTests().frame())
+        cap.get.side_effect = lambda _: cap.set.call_args.args[1] / 16 * 1000
+        segments = [dict(start=0, end=1331, speaker_id='teacher')]
+        def run():
+            with patch.object(cv2, 'VideoCapture', return_value=cap):
+                prime_camera_reference(tracker, 'test.mp4', 16, segments, {'teacher': 'Known Teacher'}, Mock())
+        return tracker, cap, segments, run
+
+    def test_side_camera_precedes_repeated_unrelated_portraits_in_the_main_pane(self):
+        tracker, cap, _, run = self.probe()
+        run()
+        self.assertEqual([c.args[1] / 16 for c in cap.set.call_args_list], [100, 105, 130])
+        cap.release.assert_called_once()
+        self.assertEqual(tracker.recognizer.match.call_count, 3)
+        self.assertEqual(tracker.names, {})
+        self.assertEqual(tracker.stats['camera_frames'], 0)
+        self.assertEqual(tracker.references['teacher'][0][0], 105)
+        del tracker.locate
+        tracker.active = None
+        tracker.recognizer.match.return_value = .1
+        for second in [0, 5, 10]:
+            self.assertIsNone(tracker.locate(self.frame(), 'teacher', 'Known Teacher', second))
+        tracker.recognizer.match.return_value = .75
+        self.assertEqual(tracker.locate(cap.read.return_value[1], 'teacher', 'Known Teacher', 100), 0)
+        self.assertEqual(len(tracker.references['teacher']), 1)
+
+    def test_camera_probes_reject_ambiguous_or_missing_evidence_and_stop_after_twelve_windows(self):
+        for reason in ('missing', 'duplicate', 'faces', 'mismatch', 'ocr', 'portrait', 'timing', 'seek'):
+            with self.subTest(reason=reason):
+                tracker, cap, _, run = self.probe()
+                if reason == 'missing':
+                    tracker.read_names.return_value = {0: 'someoneelse'}
+                elif reason == 'duplicate':
+                    tracker.read_names.return_value = {0: 'knownteacher', 2: 'knownteacher'}
+                elif reason == 'faces':
+                    tracker.faces.return_value = (None, [object(), object()])
+                elif reason == 'mismatch':
+                    tracker.recognizer.match.side_effect = [.75, .75, .49] * 12
+                elif reason == 'ocr':
+                    tracker.read_names.side_effect = RuntimeError()
+                elif reason == 'portrait':
+                    cap.read.return_value = (True, self.frame())
+                elif reason == 'timing':
+                    cap.get.side_effect = None
+                    cap.get.return_value = 0
+                else:
+                    cap.set.return_value = False
+                run()
+                cap.release.assert_called_once()
+                self.assertLessEqual(cap.set.call_count, 36)
+                self.assertEqual(tracker.references, {})
+
+    def test_probe_skips_unassigned_changing_short_or_already_seeded_segments(self):
+        for reason in ('unassigned', 'changes', 'short', 'seeded'):
+            with self.subTest(reason=reason):
+                tracker, cap, segments, run = self.probe()
+                if reason == 'unassigned':
+                    segments[0]['speaker_id'] = None
+                elif reason == 'changes':
+                    segments.append(dict(start=1331, end=2400, speaker_id='second'))
+                elif reason == 'short':
+                    segments[0]['end'] = 60
+                else:
+                    tracker.references['teacher'] = [(1, object())]
+                run()
+                cap.set.assert_not_called()
+
+    def test_wide_probe_requires_approval_presenter_and_face_free_content(self):
+        tracker, cap, _, run = self.probe()
+        cap.read.return_value = (True, self.frame())
+        with patch('curriculum_api.tutor_video_speaker._wide_layout', return_value=tracker.layout) as wide, \
+                patch('curriculum_api.tutor_video_speaker.WideShareTracker') as view:
+            run()
+            wide.assert_not_called()
+            tracker.layout['approved_wide_share'] = True
+            view.return_value.presenter_matches.return_value = False
+            run()
+            view.return_value.content_without_faces.assert_not_called()
+            view.return_value.presenter_matches.return_value = True
+            view.return_value.content_without_faces.return_value = False
+            run()
+            view.return_value.read_names.assert_not_called()
+            self.assertEqual(tracker.references, {})
 
     def test_confirmed_bootstrap_revision_requires_acknowledgement_and_never_reuses_an_older_render(self):
         from .tutor_video_speaker import VISUAL_REVISION
