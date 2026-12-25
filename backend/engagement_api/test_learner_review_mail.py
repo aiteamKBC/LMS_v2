@@ -124,6 +124,41 @@ class ReviewMailTests(unittest.TestCase):
         self.assertEqual(worker._send(self.lid, ORIGIN, {}), 'uncertain')
         self.assertFalse(worker.candidates(ORIGIN, learner=self.lid))
 
+    def test_owner_provisioned_watermarks_need_no_further_index_ddl(self):
+        from importlib import import_module
+        from django.db import transaction
+        indexes = import_module('engagement_api.migrations.0028_review_change_indexes')
+        with transaction.atomic():
+            self.sql("""CREATE TABLE IF NOT EXISTS "Feedback".review_feedback_outbox (
+                source_review_id bigint PRIMARY KEY, requested_at timestamptz DEFAULT now())""")
+            self.sql("""CREATE INDEX review_feedback_requested_at
+                ON "Feedback".review_feedback_outbox (requested_at)""")
+            with connection.schema_editor() as editor, patch.object(editor, 'execute', wraps=editor.execute) as execute:
+                indexes.install(None, editor)
+                indexes.install(None, editor)
+                ddl = [call.args[0] for call in execute.call_args_list if 'CREATE INDEX' in call.args[0]]
+                self.assertEqual(len(ddl), 1)
+                self.assertIn('review_delivery_assigned_at', ddl[0])
+            transaction.set_rollback(True)
+
+    def test_partial_or_misdirected_watermark_index_is_not_accepted(self):
+        from importlib import import_module
+        from django.db import transaction
+        indexes = import_module('engagement_api.migrations.0028_review_change_indexes')
+        for definition in (
+            'review_feedback_outbox (requested_at) WHERE requested_at IS NOT NULL',
+            'review_feedback_outbox (source_review_id)',
+            'feedback_review_deliveries (assigned_at)',
+        ):
+            with self.subTest(definition=definition), transaction.atomic():
+                self.sql("""CREATE TABLE IF NOT EXISTS "Feedback".review_feedback_outbox (
+                    source_review_id bigint PRIMARY KEY, requested_at timestamptz DEFAULT now())""")
+                self.sql(f'CREATE INDEX review_feedback_requested_at ON "Feedback".{definition}')
+                with self.assertRaisesRegex(RuntimeError, 'Incompatible Feedback index'):
+                    with connection.schema_editor() as editor:
+                        indexes.install(None, editor)
+                transaction.set_rollback(True)
+
     @patch.dict('os.environ', {'LMS_GRAPH_RECONCILE': 'true'})
     def test_changes_wake_the_eligible_mail_path_without_consuming_the_shared_outbox(self):
         from importlib import import_module
