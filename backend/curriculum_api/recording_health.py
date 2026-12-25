@@ -344,8 +344,11 @@ def _publish_if_due():
         now=timezone.now()
         if not control or control.scope.get('enabled') is not True or (control.lease_until and control.lease_until>now):
             return False
-        control.lease_until=now+timedelta(minutes=5)
-        control.save(update_fields=['lease_until','updated_at'])
+        from coach_api import graph_delivery
+        control.lease_until=now+timedelta(minutes=2 if graph_delivery.enabled() else 5)
+        if graph_delivery.enabled():
+            control.scope = {**control.scope, 'publishing': True, 'incident_pending': False}
+        control.save(update_fields=['scope','lease_until','updated_at'])
     from config.blob_storage import s3_bucket,s3_client,s3_enabled
     if not s3_enabled() or not s3_bucket():raise ValueError('S3 health reporting is unavailable')
     # Activate only after the matching backwards-compatible monitor is deployed.
@@ -362,9 +365,15 @@ def _publish_if_due():
         Bucket=s3_bucket(),Key=KEY,Body=body,ContentType='application/json',ContentEncoding='gzip',ServerSideEncryption='AES256')
     with transaction.atomic():
         saved=CurriculumVideoImport.objects.select_for_update().filter(pk=CONTROL_ID,target_kind=CONTROL_KIND).first()
-        if saved:
+        # An expired publisher cannot move a new owner's deadline or undo a disable.
+        if saved and saved.lease_until == control.lease_until and saved.scope.get('enabled') is True:
             saved.scope={**saved.scope,'last_success_at':timezone.now().isoformat()}
-            saved.save(update_fields=['scope','updated_at'])
+            saved.scope.pop('publishing', None)
+            pending = saved.scope.pop('incident_pending', False)
+            if graph_delivery.enabled():
+                from .session_deadlines import HEARTBEAT
+                saved.lease_until=timezone.now()+timedelta(seconds=60 if pending else HEARTBEAT)
+            saved.save(update_fields=['scope','lease_until','updated_at'])
     return True
 
 

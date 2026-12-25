@@ -116,6 +116,28 @@ class AutomaticReviewSessionTests(unittest.TestCase):
                          [sessions.job_context(self.record)])
         self.graph.assert_not_called()
 
+    @patch.dict('os.environ', {'LMS_GRAPH_RECONCILE': 'true'})
+    def test_defer_until_end_and_wake_only_exact_occurrence_on_early_call_end(self):
+        from . import review_events
+        from .recordings_calendar_media import calendar_context
+        record = self.make_booking(event_key='early', scheduled_time=time(10), graph_event_id='early-event')
+        sessions.register_due_reviews()
+        session = CoachingRecordingJob.objects.get(context__calendarId=record.pk)
+        start, end = sessions.booking_window(record)
+        self.assertEqual(session.next_run_at, end + timedelta(minutes=1))
+        self.graph.assert_not_called()
+        ctx = calendar_context(OWNER, record.graph_event_id, start, end)
+        other = {**ctx, 'event': 'other'}
+        jobs.ensure_jobs([('evidence', ctx), ('evidence', other)], background=True,
+                         due=lambda _: end + timedelta(minutes=1))
+        self.assertEqual(review_events._wake(review_events.binding(record), NOW), 'queued')
+        session.refresh_from_db()
+        self.assertEqual(session.next_run_at, NOW)
+        self.assertEqual(CoachingRecordingJob.objects.get(pk=jobs.job_key('evidence', ctx)).next_run_at, NOW)
+        self.assertGreater(CoachingRecordingJob.objects.get(pk=jobs.job_key('evidence', other)).next_run_at, NOW)
+        self.assertEqual(sessions.retry_seconds(NOW - timedelta(hours=1), NOW), 21600)
+        self.assertIsNone(sessions.retry_seconds(NOW - timedelta(days=1), NOW))
+
     def test_late_transcript_generates_one_draft_and_keeps_signed_and_written_values(self):
         self.provide(RECORDING, reports=[REPORT])
         sessions.register_due_reviews()
@@ -162,6 +184,26 @@ class AutomaticReviewSessionTests(unittest.TestCase):
             self.assertEqual(review_events._subscribe(None, self.record, 'callback', NOW), 'unverified')
             self.assertEqual(sync.call_count, 2)
             rebind.assert_called_once_with(None, MEETING, review_events.binding(self.record))
+
+    @patch.dict('os.environ', {'LMS_GRAPH_CALL_EVENTS': 'true'})
+    def test_verified_call_subscription_continues_when_an_artifact_subscription_fails(self):
+        from . import review_events
+        target = SimpleNamespace(booking_fingerprint=review_events.booking_fingerprint(self.record),
+                                 online_meeting_id=MEETING, tenant_id='tenant',
+                                 join_url='https://teams.microsoft.com/meet/synthetic')
+
+        def resolve(record, identity_out, **kwargs):
+            identity_out['target'] = target
+            return 'verified', None
+
+        with patch('coach_api.actual_session_resolution.review_meeting_target', side_effect=resolve), \
+                patch.object(views, 'get_graph_settings', return_value={'tenant_id': 'tenant'}), \
+                patch.object(review_events, '_rebind'), \
+                patch.object(review_events, '_sync', side_effect=[TimeoutError, None]) as artifacts, \
+                patch('curriculum_api.graph_watches.watch_call') as calls:
+            self.assertEqual(review_events._subscribe(None, self.record, 'callback', NOW), 'retry')
+            self.assertEqual(artifacts.call_count, 2)
+            self.assertEqual(calls.call_args.args[2:4], (review_events.binding(self.record), target.join_url))
 
     def test_wake_handles_replaced_booking_and_busy_claim_without_erasing_result(self):
         from . import review_events

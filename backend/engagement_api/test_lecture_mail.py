@@ -132,6 +132,25 @@ class LectureMailTests(unittest.TestCase):
     def send(self):
         return lecture_mail.dispatch(origin=ORIGIN, send=True)
 
+    def test_new_evidence_wakes_only_pending_scoped_lectures(self):
+        from django.db import transaction
+        self.enterContext(transaction.atomic())
+        self.addCleanup(transaction.set_rollback, True)
+        with patch.dict(os.environ, LMS_GRAPH_RECONCILE='true'), \
+                patch.object(lecture_attribution, '_wake_matcher') as wake:
+            for state in ('verified', 'review', 'pending'):
+                self.sql("""UPDATE "Feedback".lecture_attribution SET state=%s, resolved_name=%s,
+                    next_check_at=now()+interval '6 hours' WHERE delivery_id=%s""",
+                    state, 'Cover Tutor' if state == 'verified' else '', self.delivery.pk)
+                lecture_attribution.evidence_refreshed([-1])
+                wake.assert_not_called()
+                lecture_attribution.evidence_refreshed([self.delivery.pk])
+                if state == 'pending':
+                    lecture_attribution.evidence_refreshed([self.delivery.pk])
+                    wake.assert_called_once_with()
+                else:
+                    wake.assert_not_called()
+
     def visiting_session(self):
         records, parts, _ = evidence()
         self.delivery.group_id = str(uuid4())

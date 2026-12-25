@@ -653,6 +653,24 @@ class OutlookReviewLinkTests(TestCase):
         row.refresh_from_db()
         self.assertEqual((row.scheduled_time, row.idempotency_key), (time(16), 'existing-booking-request'))
 
+    @patch.dict('os.environ', {'LMS_GRAPH_RECONCILE': 'true'})
+    def test_stable_outlook_version_can_skip_unchanged_detailed_reads(self):
+        from curriculum_api.lecture_notifications import fingerprint
+        self.link()
+        row = CoachCalendarEvent.objects.get()
+        row.idempotency_key, row.graph_organizer_email = 'existing-booking-request', self.owner
+        row.save()
+        self.event['organizer']['emailAddress']['address'] = self.owner
+        self.event['changeKey'] = 'outlook-stamp'
+        context = {**CoachingRecordingJob.objects.get().context, 'existing': 'immutable'}
+        checked = {}
+        self.assertEqual(links.refresh_booking(context, checked=checked), 21600)
+        self.assertEqual(checked, {'version': fingerprint('outlook-stamp', row.updated_at.isoformat())})
+        self.event['onlineMeeting'] = {'joinUrl': 'https://example.invalid/different'}
+        checked.clear()
+        self.assertEqual(links.refresh_booking(context, checked=checked), 21600)
+        self.assertEqual(checked, {})
+
     def test_outlook_conflict_preserves_existing_time_and_submitted_answers(self):
         self.link()
         CoachCalendarEvent.objects.update(review_responses={'saved': 'answer'})

@@ -25,6 +25,9 @@ def thin_event(owner, event):
     }
     link = event_join_url(event)
     if link:
+        # Old projections lack privacy metadata. Only a fresh, unrestricted event is eligible.
+        if not event.get('isAllDay') and str(event.get('sensitivity', '')).casefold() == 'normal':
+            result['watchEligible'] = True
         result['onlineMeeting'] = {'joinUrl': link}
     return context, result
 

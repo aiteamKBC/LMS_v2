@@ -1,5 +1,5 @@
 """Turn authenticated, meeting-scoped Graph hints into the existing Review checks."""
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 import os
 import re
@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from curriculum_api.lecture_notifications import fingerprint
 from curriculum_api.lecture_subscriptions import _sync, callback_url
-from . import automatic_review_sessions as reviews
+from . import automatic_review_sessions as reviews, graph_delivery
 from .migrated_session_scope import booking_fingerprint, booking_window
 from .models import CoachingRecordingJob
 from .recordings_jobs import ensure_jobs, job_key
@@ -28,6 +28,9 @@ def installed(cursor):
 
 
 def _wake(value, now):
+    if graph_delivery.enabled() and value.startswith('coach:'):
+        from .coach_watches import wake
+        return wake(value, now)
     match = BINDING.fullmatch(value)
     if not match:
         return 'invalid'
@@ -38,7 +41,7 @@ def _wake(value, now):
     if not start or now > end + reviews.LOOKBACK:
         return 'expired'
     if now < start:
-        return None
+        return start if graph_delivery.enabled() else None
     context = reviews.job_context(record)
     key = job_key(reviews.KIND, context)
     ensure_jobs([(reviews.KIND, context)], background=True, include_result=False)
@@ -46,30 +49,66 @@ def _wake(value, now):
     # already have fetched the previous version of the Teams transcript.
     job = CoachingRecordingJob.objects.select_for_update().get(pk=key)
     if job.state == 'running' or (job.state == 'failed' and job.next_run_at and job.next_run_at > now):
+        if graph_delivery.enabled() and job.state == 'failed':
+            return job.next_run_at
         return None
     if job.context != context or job.kind != reviews.KIND:
         return 'replaced'
+    if graph_delivery.enabled():
+        from .recordings_calendar_media import calendar_context
+        occurrence = calendar_context(context['owner'], record.graph_event_id, start, end)
+        related = CoachingRecordingJob.objects.select_for_update().filter(
+            pk__in=[job_key(kind, occurrence) for kind in ('attendance', 'evidence', 'review-evidence')],
+            context=occurrence, owner_email=context['owner']).order_by('pk')
+        # Keep the hint until a concurrent fetch finishes. Do not clear a backoff.
+        if any(row.state == 'running' for row in related.defer('result')):
+            return None
+        related.filter(state='idle', claim__isnull=True, lease_until__isnull=True).update(
+            state='queued', next_run_at=now, updated_at=now)
     CoachingRecordingJob.objects.filter(pk=key).update(state='queued', next_run_at=now, updated_at=now)
+    from .recordings_jobs import wake_claims
+    transaction.on_commit(wake_claims)
     return 'queued'
 
 
 def drain(now):
+    scheduled = graph_delivery.enabled()
+    due = 'AND due_at<=now()' if scheduled else ''
+    order = 'min(due_at),min(created_at),binding' if scheduled else 'binding'
     with connection.cursor() as cursor:
-        cursor.execute("""SELECT DISTINCT binding FROM "Coach".review_events
-            WHERE finished_at IS NULL ORDER BY binding LIMIT 40""")
+        cursor.execute(f"""SELECT binding FROM "Coach".review_events
+            WHERE finished_at IS NULL {due} GROUP BY binding ORDER BY {order} LIMIT 40""")
         bindings = cursor.fetchall()
     for (value,) in bindings:
+        keys = []
         try:
             with transaction.atomic(), connection.cursor() as cursor:
-                cursor.execute("""SELECT event_key FROM "Coach".review_events
-                    WHERE binding=%s AND finished_at IS NULL FOR UPDATE SKIP LOCKED""", [value])
+                cursor.execute(f"""SELECT event_key FROM "Coach".review_events
+                    WHERE binding=%s AND finished_at IS NULL {due} FOR UPDATE SKIP LOCKED""", [value])
                 keys = [row[0] for row in cursor.fetchall()]
                 result = _wake(value, now) if keys else None
-                if result:
+                if scheduled and isinstance(result, datetime):
+                    cursor.execute("""UPDATE "Coach".review_events SET due_at=%s
+                        WHERE event_key=ANY(%s)""", [result, keys])
+                elif result:
                     cursor.execute("""UPDATE "Coach".review_events SET finished_at=now(),outcome=%s
                         WHERE event_key=ANY(%s)""", [result, keys])
+                    if result == 'queued' and scheduled:
+                        from . import graph_wakeup
+                        cursor.execute("""UPDATE "Coach".review_automation SET next_mail=now()
+                            WHERE singleton AND mail_from<=now() AND activated_at<=now() AND next_mail>now()""")
+                        if cursor.rowcount:
+                            graph_wakeup.notify('mail')
+                elif keys and scheduled:
+                    cursor.execute("""UPDATE "Coach".review_events SET due_at=now()+interval '1 minute'
+                        WHERE event_key=ANY(%s)""", [keys])
         except Exception as exc:
             log.warning('Review notification retained for retry (%s)', type(exc).__name__)
+            if keys and scheduled:
+                with connection.cursor() as cursor:
+                    cursor.execute("""UPDATE "Coach".review_events SET attempts=attempts+1,
+                        due_at=now()+least(interval '4 hours',interval '2 minutes'*power(2,least(attempts,7)))
+                        WHERE event_key=ANY(%s) AND finished_at IS NULL AND due_at<=now()""", [keys])
 
 
 def _rebind(cursor, meeting, value):
@@ -93,6 +132,7 @@ def _rebind(cursor, meeting, value):
 
 
 def _subscribe(cursor, record, url, now):
+    from curriculum_api.watch_health import WatchDeferred
     from .actual_session_resolution import review_meeting_target
     from .views import microsoft_graph_request, get_graph_settings
     source = reviews.review_source(record)
@@ -109,20 +149,49 @@ def _subscribe(cursor, record, url, now):
     if not current or binding(current) != binding(record):
         return 'replaced'
     _rebind(cursor, target.online_meeting_id, binding(record))
-    for kind in ('transcripts', 'recordings'):
-        _sync(cursor, microsoft_graph_request, binding(record), target.online_meeting_id, kind, url, now)
+    failed = deferred = False
+    for kind in ('transcripts', 'recordings', 'calls'):
+        try:
+            if kind == 'calls':
+                if graph_delivery.calls_enabled():
+                    from curriculum_api.graph_watches import watch_call
+                    watch_call(cursor, microsoft_graph_request, binding(record), target.join_url, url, now)
+            else:
+                _sync(cursor, microsoft_graph_request, binding(record), target.online_meeting_id, kind, url, now)
+        except WatchDeferred:
+            deferred = True
+        except Exception as exc:
+            failed = True
+            log.warning('Review %s subscription needs retry (%s, status %s).',
+                        kind, type(exc).__name__, getattr(exc, 'status_code', None))
+    if failed:
+        return 'retry'
+    if deferred:
+        return 'deferred'
     return 'watching'
 
 
 def maintain(now):
     url = callback_url()
     with connection.cursor() as cursor:
-        cursor.execute("""UPDATE "Coach".review_automation SET next_scan=now()+interval '5 minutes'
-            WHERE singleton AND graph_on AND next_scan<=now() RETURNING singleton""")
+        cursor.execute("""UPDATE "Coach".review_automation SET next_scan=now()+%s * interval '1 minute'
+            WHERE singleton AND graph_on AND next_scan<=now() RETURNING singleton""",
+            [15 if graph_delivery.enabled() else 5])
         if not cursor.fetchone():
             return
         cursor.execute("""DELETE FROM "Coach".review_events WHERE finished_at<now()-interval '14 days'""")
         cursor.execute("""DELETE FROM "Coach".review_watch WHERE next_check<now()-interval '14 days'""")
+        if graph_delivery.calendars_enabled():
+            from .calendar_events import maintain_calendars
+            maintain_calendars(cursor, url, now)
+            if graph_delivery.enabled():
+                from .coach_watches import maintain_occurrences
+                try:
+                    maintain_occurrences(cursor, url, now)
+                except Exception as exc:
+                    log.warning('Ordinary coach watches need retry (%s).', type(exc).__name__)
+        if graph_delivery.calls_enabled() or graph_delivery.calendars_enabled():
+            cursor.execute("""DELETE FROM "Feedback".graph_watches WHERE expires_at<now()-interval '1 day'""")
         cursor.execute("""SELECT binding FROM "Coach".review_watch WHERE next_check>now()""")
         waiting = {row[0] for row in cursor.fetchall()}
         rows = reviews.eligible_bookings().filter(scheduled_date__range=(
@@ -138,11 +207,14 @@ def maintain(now):
         for record in targets[:3]:
             key = binding(record)
             try:
-                status = _subscribe(cursor, record, url, timezone.now())
+                with graph_delivery.job_scope('watch', key):
+                    status = _subscribe(cursor, record, url, timezone.now())
             except Exception as exc:
                 log.warning('Review subscription needs retry (%s)', type(exc).__name__)
                 status = 'retry'
-            delay = timedelta(hours=12) if status == 'watching' else timedelta(minutes=15)
+            delay = timedelta(hours=11 if graph_delivery.calls_enabled() else 12)
+            if status != 'watching':
+                delay = timedelta(minutes=15 if not graph_delivery.enabled() or status == 'retry' else graph_delivery.SWEEP // 60)
             cursor.execute("""INSERT INTO "Coach".review_watch(binding,next_check,last_status)
                 VALUES (%s,%s,%s) ON CONFLICT(binding) DO UPDATE SET
                 next_check=excluded.next_check,last_status=excluded.last_status""", [key, now+delay, status])
@@ -156,11 +228,36 @@ def tick():
     with connection.cursor() as cursor:
         if not installed(cursor):
             return
-        cursor.execute("""SELECT graph_on, next_scan<=now() FROM "Coach".review_automation
+        calendar_due = ('EXISTS (SELECT FROM "Feedback".calendar_hints WHERE due_at<=now())'
+                        if graph_delivery.calendars_enabled() else 'false')
+        due = 'AND due_at<=now()' if graph_delivery.enabled() else ''
+        cursor.execute(f"""SELECT graph_on,next_scan<=now(),
+            EXISTS (SELECT FROM "Coach".review_events WHERE finished_at IS NULL {due}),{calendar_due}
+            FROM "Coach".review_automation
             WHERE singleton AND origin=%s""", [os.environ.get('FRONTEND_URL', '').rstrip('/')])
         flags = cursor.fetchone()
     if flags and flags[0]:
         now = timezone.now()
-        drain(now)
+        if flags[2]:
+            drain(now)
+        if flags[3]:
+            from .calendar_events import drain_calendars
+            try:
+                drain_calendars()
+            except Exception as exc:
+                log.warning('Calendar inbox retained for retry (%s)', type(exc).__name__)
+                if flags[1]:
+                    maintain(now)
+                return 60
         if flags[1]:
             maintain(now)
+        if graph_delivery.enabled():
+            calendar = ('(SELECT min(due_at) FROM "Feedback".calendar_hints)'
+                        if graph_delivery.calendars_enabled() else 'NULL')
+            with connection.cursor() as cursor:
+                cursor.execute(f"""SELECT extract(epoch FROM least(next_scan,{calendar},
+                    (SELECT min(due_at) FROM "Coach".review_events WHERE finished_at IS NULL))-now())
+                    FROM "Coach".review_automation WHERE singleton""")
+                return max(1, float(cursor.fetchone()[0]))
+    elif graph_delivery.enabled():
+        return 900

@@ -7,25 +7,83 @@ import os
 import sys
 import threading
 import uuid
+from time import monotonic
 from types import SimpleNamespace
 
 from django.conf import settings
 from django.core.cache import cache
 from django.db import close_old_connections, transaction, router, connections
-from django.db.models import Q, F, Case, When, Value, IntegerField, DateTimeField, Count, Max
+from django.db.models import Q, F, Case, When, Value, IntegerField, DateTimeField, Count, Max, Min
 from django.utils import timezone
 
+from . import graph_delivery as delivery, graph_wakeup
 from .models import CoachingRecordingJob
 from .recordings_calendar import _instant
 from .recordings_calendar_media import calendar_key, calendar_record, event_context, attendance_rows
 from .recordings_errors import calendar_failure, evidence_failure
-from curriculum_api.recording_backoff import retry_delay
+from curriculum_api.recording_backoff import provider_delay, retry_delay
 
 log = logging.getLogger(__name__)
 _lock = threading.Lock()
 _threads = []
 _stop = threading.Event()
 _wake = threading.Event()
+_listening = threading.Event()
+_signals = []
+
+
+class _JobDeadlines:
+    """Share a single bounded due-window read across the four threads in this process."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.generation = object()
+        self.loaded = None
+        self.expires = 0
+
+    def invalidate(self):
+        # A signal during the SELECT must not be masked by its older result.
+        self.generation = object()
+
+    def wait(self, kinds):
+        with self.lock:
+            generation = self.generation
+            if generation is not self.loaded or monotonic() >= self.expires:
+                now = timezone.now()
+                end = now + timedelta(seconds=graph_wakeup.RECOVERY_SECONDS)
+                rows = CoachingRecordingJob.objects.filter(
+                    kind__in=tuple(METADATA_JOB_CAPS), next_run_at__lte=end)
+                # Use the durable deadline, respecting a running job's unexpired lease.
+                ready = Case(When(state='running', lease_until__gt=F('next_run_at'), then=F('lease_until')),
+                             default=F('next_run_at'), output_field=DateTimeField())
+                self.due = dict(rows.values('kind').annotate(first=Min(ready)).values_list('kind', 'first'))
+                self.horizon = end
+                self.expires = monotonic() + 2
+                self.loaded = generation
+            first = min([self.horizon] + [self.due[kind] for kind in kinds if kind in self.due])
+            return max(0, min(graph_wakeup.RECOVERY_SECONDS, (first - timezone.now()).total_seconds()))
+
+
+_deadlines = _JobDeadlines()
+
+
+def wake_claims():
+    _deadlines.invalidate()
+    _wake.set()
+    for signal in tuple(_signals):
+        signal.set()
+
+
+def _claim_wait(kinds):
+    """One deadline read while idle. Cross-process signals interrupt the wait."""
+    if os.environ.get('LMS_IDLE_COALESCE', '').lower() == 'true':
+        return _deadlines.wait(kinds)
+    due = CoachingRecordingJob.objects.filter(kind__in=kinds, next_run_at__isnull=False
+        ).order_by('next_run_at').values_list('next_run_at', flat=True).first()
+    if due is None:
+        return graph_wakeup.RECOVERY_SECONDS
+    return max(0, min(graph_wakeup.RECOVERY_SECONDS, (due-timezone.now()).total_seconds()))
+
+
 ACCOUNT_FAILURES = ('calendar_not_found', 'calendar_mailbox_unavailable', 'calendar_access_denied')
 METADATA_JOB_CAPS = {'calendar': 1, 'evidence': 2, 'attendance': 1, 'review-link': 1, 'review-session': 1, 'review-evidence': 1}
 
@@ -53,23 +111,27 @@ def account_failures(owners, now):
     return blocked
 
 
-def ensure_jobs(items, *, refresh=False, include_result=True, background=False):
+def ensure_jobs(items, *, refresh=False, include_result=True, background=False, due=None):
     now = timezone.now()
     rows = [CoachingRecordingJob(key=job_key(item[0], item[1]), kind=item[0], owner_email=item[1]['owner'],
-        context=item[1], result=item[2] if len(item) > 2 else {}, next_run_at=now,
+        context=item[1], result=item[2] if len(item) > 2 else {}, next_run_at=due(item[1]) if due else now,
         state='idle' if background else 'queued') for item in items]
     if not rows:
         return {}
-    if not refresh and not include_result:
+    existing = {}
+    if not refresh and (not include_result or graph_wakeup.enabled()):
         # Calendar polls need current state, but an existing job needs neither
         # another conflict INSERT nor the account-failure lookup for new jobs.
         # Keep this uncached so worker progress and errors remain visible.
-        existing = {row.key: row for row in CoachingRecordingJob.objects.filter(
-            key__in=[row.key for row in rows]).defer('result')}
+        found = CoachingRecordingJob.objects.filter(key__in=[row.key for row in rows])
+        existing = {row.key: row for row in (found if include_result else found.defer('result'))}
         if len(existing) == len({row.key for row in rows}):
-            _wake.set()
-            start_workers()
+            if not (delivery.enabled() and background):
+                _wake.set()
+                start_workers()
             return existing
+        if delivery.enabled():
+            rows = [row for row in rows if row.key not in existing]
     blocked = account_failures({row.owner_email for row in rows if row.kind == 'calendar'}, now) if not refresh else {}
     for row in rows:
         failure = blocked.get(row.owner_email) if row.kind == 'calendar' else None
@@ -83,12 +145,15 @@ def ensure_jobs(items, *, refresh=False, include_result=True, background=False):
     if refresh:
         CoachingRecordingJob.objects.filter(key__in=keys).exclude(state='running').update(
             state='queued', next_run_at=now, error_code='', retryable=True, updated_at=now)
-    _wake.set()
+    wake_claims()
     start_workers()
     found = CoachingRecordingJob.objects.filter(key__in=keys)
+    if graph_wakeup.enabled():
+        graph_wakeup.notify('jobs', using=router.db_for_write(CoachingRecordingJob) or 'default')
     if not include_result:
         found = found.defer('result')
-    return {row.key: row for row in found}
+    existing.update((row.key, row) for row in found)
+    return existing
 
 
 def cached_results(rows, field):
@@ -336,6 +401,10 @@ def complete(row, result, *, seconds=None):
         if changed and row.kind == 'calendar':
             from .recordings_index import publish_calendar_index
             publish_calendar_index(row.key, row.context, result['events'], now, using=database)
+            if (delivery.enabled() and delivery.calendars_enabled() and connections[database].vendor == 'postgresql'
+                    and _instant(row.context['end']) >= now and result['events']):
+                from .coach_watches import request_scan
+                transaction.on_commit(request_scan, using=database)
             # A recovered mailbox releases older paused windows. Their saved
             # data remains usable while its own date window is refreshed.
             CoachingRecordingJob.objects.using(database).filter(kind='calendar', owner_email=row.owner_email,
@@ -345,9 +414,11 @@ def complete(row, result, *, seconds=None):
     return changed
 
 
-def _history_delay(context, *, attendance=False, has_reports=False):
+def _history_delay(context, *, attendance=False, has_reports=False, ready=False):
     """Keep recent discovery responsive and reconcile older evidence at most every four hours."""
     end = _instant(context.get('end'))
+    if delivery.enabled():
+        return delivery.next_check(end, timezone.now(), settled=has_reports or ready)
     age = timezone.now() - end if end else timedelta(0)
     if age < timedelta(days=2):
         return 3600 if attendance and has_reports else 300
@@ -377,23 +448,36 @@ def execute_job(row):
         return
     if row.kind == 'review-link':
         from .outlook_review_links import refresh_booking
-        seconds = refresh_booking(context)
-        complete(row, {}, seconds=seconds)
+        checked = {}
+        options = {'checked': checked} if delivery.enabled() and delivery.calendars_enabled() else {}
+        seconds = refresh_booking(context, **options)
+        complete(row, checked, seconds=seconds)
         return
     if row.kind == 'calendar':
         start, end = _instant(context['start']), _instant(context['end'])
         events = load_coach_calendar(row.owner_email, start, end)
         now = timezone.now()
+        scheduled = delivery.enabled()
         items = []
         for event in events:
+            if event.get('isCancelled'):
+                continue
             occurrence = event_context(row.owner_email, event)
-            if not event.get('isCancelled') and _instant(occurrence['start']) <= now:
+            if _instant(occurrence['start']) <= now:
                 items.append(('evidence', occurrence, {'event': event}))
+            elif scheduled and _instant(occurrence['start']) <= now + timedelta(seconds=delivery.SWEEP, minutes=30):
+                # A future slot may move. Require a new occurrence check when it comes due.
+                items.append(('evidence', occurrence))
         # Enqueue before publishing idle: a reader must never see a completed
         # calendar with no evidence jobs yet and stop polling prematurely.
         items.sort(key=lambda item: item[1]['end'])
-        ensure_jobs(items)
-        complete(row, {'events': events}, seconds=300 if end >= now - timedelta(days=2) else 86400)
+        if scheduled:
+            ensure_jobs(items, background=True, include_result=False,
+                        due=lambda ctx: max(now, _instant(ctx['end']) + timedelta(minutes=1)))
+        else:
+            ensure_jobs(items)
+        interval = delivery.SWEEP if scheduled else 300
+        complete(row, {'events': events}, seconds=interval if end >= now - timedelta(days=2) else 86400)
         return
     if row.kind == 'evidence':
         event = row.result.get('event') or {}
@@ -416,7 +500,9 @@ def execute_job(row):
                     artifact['sourceCheckedAt'] = timezone.now().isoformat()
             except Exception:
                 artifact['sourceAvailable'] = False
-        delay = _history_delay(context)
+        ready = bool(artifacts) and all(item.get('sourceAvailable') or
+            (item.get('lmsBunnyRecording') or {}).get('state') == 'ready' for item in artifacts)
+        delay = _history_delay(context, ready=ready)
         from .recordings_bunny import enqueue_evidence
         recovered_base = bool(base) and not row.result.get('base')
         row.result = {**row.result, 'base': base, 'organizer': organizer}
@@ -433,14 +519,18 @@ def execute_job(row):
         late_part = automatic and any(item['graph_artifact_id'] not in previous for item in artifacts)
         if changed and (recovered_base or late_part):
             now = timezone.now()
+            due_later = Q(next_run_at__gt=now)
+            if delivery.enabled():
+                due_later |= Q(next_run_at__isnull=True)
             waiting = CoachingRecordingJob.objects.filter(
                 pk=job_key('attendance', context), owner_email=row.owner_email,
                 kind='attendance', state='idle', lease_until__isnull=True,
-                claim__isnull=True, next_run_at__gt=now,
-            )
+                claim__isnull=True,
+            ).filter(due_later)
             if not late_part:
                 waiting = waiting.filter(result={})
-            waiting.update(next_run_at=now, updated_at=now)
+            if waiting.update(next_run_at=now, updated_at=now):
+                graph_wakeup.notify('jobs')
         return
     if row.kind == 'attendance':
         source = CoachingRecordingJob.objects.filter(pk=job_key('evidence', context)).first()
@@ -453,10 +543,11 @@ def execute_job(row):
                     current = CoachingRecordingJob.objects.using(database).select_for_update().filter(
                         pk=source.pk, owner_email=row.owner_email, kind='evidence').first()
                     if current and current.state == 'failed' and not current.retryable and not current.result.get('base'):
-                        complete(row, {}, seconds=86400 if current.result.get('noTeams') else 4 * 3600)
+                        complete(row, {}, seconds=86400 if current.result.get('noTeams') else (delivery.SWEEP if delivery.enabled() else 4 * 3600))
                         return
             ensure_jobs([('evidence', context)])
-            complete(row, {}, seconds=86400 if source and source.result.get('noTeams') else 30)
+            wait = _history_delay(context) if delivery.enabled() else 30
+            complete(row, {}, seconds=86400 if source and source.result.get('noTeams') else wait)
             return
         organizer = source.result.get('organizer') or (((source.result.get('event') or {}).get('organizer') or {}).get('emailAddress') or {}).get('address') or row.owner_email
         artifacts = source.result.get('artifacts', [])
@@ -484,7 +575,8 @@ def run_one(kinds=('calendar', 'evidence', 'attendance', 'review-link', 'review-
         return None
     status = 'complete'
     try:
-        execute_job(row)
+        with delivery.job_scope(row.kind, row.key, row.attempts):
+            execute_job(row)
     except Exception as error:
         status = 'failed'
         failure = (evidence_failure(error) if row.kind == 'evidence'
@@ -498,6 +590,14 @@ def run_one(kinds=('calendar', 'evidence', 'attendance', 'review-link', 'review-
             # the bounded metadata queue instead of stranding a recovered grant
             # for a full day; no permission or authorization gate is relaxed.
             delay = min(3600, 300 * 2 ** min(max(row.attempts - 1, 0), 4))
+        if delivery.enabled() and not failure['retryable'] and row.attempts >= 3:
+            delay = max(delay, delivery.SWEEP)
+            if code in ('evidence_occurrence_changed', 'evidence_external_tenant', 'evidence_meeting_unresolved'):
+                delay = max(delay, 7 * delivery.DAY)
+        if delivery.enabled():
+            delay = max(delay, provider_delay(error))
+        with delivery.job_scope(row.kind, row.key, row.attempts):
+            delivery.record_retry(delay, failure['retryable'])
         now = timezone.now()
         deadline = now + timedelta(seconds=delay)
         database = router.db_for_write(CoachingRecordingJob) or 'default'
@@ -518,37 +618,73 @@ def run_one(kinds=('calendar', 'evidence', 'attendance', 'review-link', 'review-
     return status
 
 
-def _loop(kinds):
+def _loop(kinds, signal=None):
     processed = 0
+    idle = 5
+    check_deadline = True
     while not _stop.is_set():
+        listening = signal is not None and _listening.is_set()
         try:
+            if listening and check_deadline:
+                seconds = _claim_wait(kinds)
+                if seconds:
+                    close_old_connections()
+                    from .worker_capacity import coach
+                    if coach.wait(signal, graph_wakeup.idle_wait(seconds)):
+                        return
+                    signal.clear()
+                    continue
             worked = run_one(kinds, prefer_overdue=True) if processed % 5 == 4 else run_one(kinds)
             if worked:
                 processed += 1
+                idle = 5
+                check_deadline = False
         except Exception as error:
             log.warning('Coaching recording worker unavailable (%s).', type(error).__name__)
             worked = False
             close_old_connections()
+            if listening:
+                check_deadline = True
+                signal.wait(30)
+                signal.clear()
+                continue
         if not worked:
-            _wake.wait(5)
+            if listening:
+                # Due rows can be temporarily ineligible while another thread holds capacity.
+                close_old_connections()
+                if check_deadline:
+                    signal.wait(5)
+                    signal.clear()
+                check_deadline = True
+                continue
+            notified = _wake.wait(idle)
             _wake.clear()
+            idle = min(30, idle * 2) if delivery.enabled() and not notified else 5
 
 
-def start_workers():
+def start_workers(*, listener=None):
     """Start only for an explicit coaching request, never on import or in tests."""
+    global _listening
     if (getattr(settings, 'COACH_TEST_MODE', False) or any(arg in ('test', 'pytest') for arg in sys.argv)
             # Single-pass CLI workers drain the queue synchronously. Daemon
             # threads would be killed at command exit, leaving ten-minute
             # leases behind and repeatedly delaying otherwise healthy work.
-            or any(arg in ('process_session_results', 'process_coaching_recordings') for arg in sys.argv)
+            or any(arg in ('process_session_results', 'process_coaching_recordings', 'run_session_jobs') for arg in sys.argv)
             or 'PYTEST_CURRENT_TEST' in os.environ
             or os.environ.get('COACH_RECORDINGS_AUTOMATIC', 'true').lower() in ('false', '0', 'off')):
         return False
     with _lock:
         if any(thread.is_alive() for thread in _threads):
             return True
+        if graph_wakeup.enabled():
+            # Web-hosted queues need the same signals as the dedicated coordinator.
+            listener = listener or graph_wakeup.Listener(jobs=wake_claims)
+            _listening = listener.connected
+            listener.start()
         for index, kinds in enumerate([('calendar', 'review-link'), ('evidence',), ('evidence',), ('attendance', 'review-session', 'review-evidence')]):
-            thread = threading.Thread(target=_loop, args=(kinds,), daemon=True, name=f'coach-recordings-{index}')
+            signal = threading.Event()
+            _signals.append(signal)
+            thread = threading.Thread(target=_loop, args=(kinds, signal), daemon=True, name=f'coach-recordings-{index}')
             thread.start()
             _threads.append(thread)
     return True

@@ -49,26 +49,33 @@ def queue_missing_recording(artifact_id, series_id, container, blob_name, *, pro
     return True
 
 
-def review_ready_recordings(*, now=None, full=False):
+def review_ready_recordings(*, now=None, full=False, page=None, failures=None):
     """Check a bounded slice; transient provider errors leave ready rows intact."""
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         raise ValueError('Review time must include a timezone.')
     now = now.astimezone(timezone.utc)
     bucket = int(now.timestamp() // REVIEW_SECONDS) % REVIEW_BUCKETS
-    with connections['default'].cursor() as cursor:
-        cursor.execute('''SELECT a.id,o.live_session_id,r.container,r.blob_name,a.metadata,o.scheduled_start
-            FROM curriculum.session_result_archive r
-            JOIN curriculum.live_session_artifacts a ON a.id=r.artifact_id
-            JOIN curriculum.live_session_occurrences o ON o.id=a.occurrence_id
-            WHERE r.status='ready' AND a.artifact_type='recording'
-              AND (%s OR r.updated_at >= %s
-                   OR mod(hashtext(a.id)::bigint + 2147483648, %s)=%s)
-            ORDER BY a.id''', [full, now - timedelta(hours=6), REVIEW_BUCKETS, bucket])
-        rows = cursor.fetchall()
+    rows = page
+    if page is None:
+        with connections['default'].cursor() as cursor:
+            cursor.execute('''SELECT a.id,o.live_session_id,r.container,r.blob_name,a.metadata,o.scheduled_start
+                FROM curriculum.session_result_archive r
+                JOIN curriculum.live_session_artifacts a ON a.id=r.artifact_id
+                JOIN curriculum.live_session_occurrences o ON o.id=a.occurrence_id
+                WHERE r.status='ready' AND a.artifact_type='recording'
+                  AND (%s OR r.updated_at >= %s
+                       OR mod(hashtext(a.id)::bigint + 2147483648, %s)=%s)
+                ORDER BY a.id''', [full, now - timedelta(hours=6), REVIEW_BUCKETS, bucket])
+            rows = cursor.fetchall()
+    from time import monotonic
+    # Stop between provider requests. Manual audits still visit every selected row.
+    deadline = monotonic() + 30 if page is not None else None
     checked = repaired = errors = 0
     client = None
     for artifact_id, series_id, container, blob_name, *extra in rows:
+        if checked and deadline is not None and monotonic() >= deadline:
+            break
         checked += 1
         try:
             saved = extra[0] if extra else None
@@ -105,5 +112,44 @@ def review_ready_recordings(*, now=None, full=False):
                 repaired += 1
         except Exception as failure:
             errors += 1
+            if failures is not None:
+                failures.append(str(artifact_id))
             log.warning('Session recording review failed for %s (%s).', artifact_id, type(failure).__name__)
     return {'checked': checked, 'queued': repaired, 'errors': errors}
+
+
+def review_due_page(limit=25):
+    """One owner per page, including across restarts. Retry transient misses once."""
+    from coach_api.graph_delivery import SWEEP
+    from engagement_api import worker_clock
+    limit = max(1, min(25, int(limit)))
+    page = worker_clock.claim('integrity')
+    if not page:
+        return {'checked': 0, 'queued': 0, 'errors': 0}, worker_clock.delay('integrity')
+    after = page.checkpoint.get('after', '')
+    retry = page.checkpoint.get('retry')
+    with connections['default'].cursor() as cursor:
+        predicate = 'a.id=ANY(%s)' if retry else 'a.id>%s'
+        cursor.execute(f"""SELECT a.id,o.live_session_id,r.container,r.blob_name,a.metadata,o.scheduled_start
+            FROM curriculum.session_result_archive r
+            JOIN curriculum.live_session_artifacts a ON a.id=r.artifact_id
+            JOIN curriculum.live_session_occurrences o ON o.id=a.occurrence_id
+            WHERE r.status='ready' AND a.artifact_type='recording' AND {predicate}
+            ORDER BY a.id LIMIT %s""", [retry or after, 25 if retry else limit])
+        rows = cursor.fetchall()
+    failures = []
+    result = review_ready_recordings(page=rows, failures=failures)
+    count = result['checked']
+    if not retry:
+        after = rows[count-1][0] if count and (count < len(rows) or len(rows) == limit) else ''
+    remaining = [str(row[0]) for row in rows[count:]] if retry else failures
+    if remaining:
+        delay = 5 if retry else 120
+        saved = page.finish(delay, after=after, retry=remaining)
+    elif after:
+        delay = 5
+        saved = page.finish(delay, after=after)
+    else:
+        delay = SWEEP
+        saved = page.finish(delay)
+    return result, delay if saved else worker_clock.delay('integrity')

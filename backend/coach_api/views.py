@@ -1094,6 +1094,8 @@ def microsoft_graph_request(
         return original.request(method, path, payload=payload, headers=extra_headers)
     if original:
         original.check_application_request(method, path)
+    from . import graph_delivery
+    graph_delivery.check_provider()
     started = perf_counter()
     settings = get_graph_settings()
     from .graph_read_budget import remaining_graph_read_budget
@@ -1102,6 +1104,7 @@ def microsoft_graph_request(
     try:
         token = microsoft_graph_token()
     except Exception:
+        graph_delivery.provider_response(0)
         metric_event(
             "graph_call",
             method=method.upper(),
@@ -1133,6 +1136,7 @@ def microsoft_graph_request(
                                   **({'timeout': min(25, remaining), 'max_elapsed': remaining}
                                      if remaining is not None else {})).decode("utf-8")
     except urllib_error.HTTPError as exc:
+        graph_delivery.provider_response(exc.code, retry_after_seconds(exc.headers))
         metric_event(
             "graph_call",
             method=method.upper(),
@@ -1168,6 +1172,7 @@ def microsoft_graph_request(
                 or exc.headers.get("client-request-id")
                 or ""
             ).strip()
+        graph_delivery.record_failure(path, exc.code, graph_code)
         diagnostics = [f"HTTP {exc.code}"]
         if graph_code:
             diagnostics.append(f"code={graph_code}")
@@ -1181,6 +1186,7 @@ def microsoft_graph_request(
             uncertain=getattr(exc, 'graph_write_uncertain', method.upper() not in ('GET', 'HEAD') and exc.code >= 500),
         ) from exc
     except (urllib_error.URLError, TimeoutError) as exc:
+        graph_delivery.provider_response(0)
         metric_event(
             "graph_call",
             method=method.upper(),
@@ -1190,6 +1196,7 @@ def microsoft_graph_request(
         raise GraphRequestError(f"Microsoft Graph {method.upper()} {path} failed: Microsoft could not be reached.",
                                 uncertain=method.upper() not in ('GET', 'HEAD')) from exc
 
+    graph_delivery.provider_response(200)
     metric_event(
         "graph_call",
         method=method.upper(),
