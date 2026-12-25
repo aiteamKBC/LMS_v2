@@ -214,6 +214,42 @@ describe('monthly assignment drafts', () => {
     expect(saveLearningReflectionSubmission).not.toHaveBeenCalled();
   });
 
+  it('uses a server exemption on a resumed assignment without bypassing presentation or final checks', async () => {
+    const monthly = { ...emptyMonthlyAssignment([], '2026-09'), step: 6,
+      plannedReviewed: true, newKnowledge: true, newSkills: true, sharingConsent: true,
+      timeEntries: [{ topic: 'Research', hours: '2', date: '2026-09-15' }],
+      uploadedPresentation: { id: 'slides', name: 'Report.pptx' } };
+    vi.mocked(loadLearningReflectionSubmission).mockResolvedValueOnce({
+      status: 'draft', monthlyAssignment: monthly,
+    } as Awaited<ReturnType<typeof loadLearningReflectionSubmission>>);
+    const checks = ['answer', 'learning', 'evidence', 'ksbs', 'planned', 'declarations', 'hours',
+      'reflection', 'benefit', 'impact', 'action', 'meeting', 'presentation'].map(key => ({
+      key, label: `Check ${key}`, passed: key !== 'presentation', exempt: key === 'meeting',
+    }));
+    vi.mocked(checkMonthlyAssignment).mockResolvedValue(checks);
+    render(<AssignmentSubmissionWizard {...props} initialMonth="2026-09" />);
+    expect(await screen.findByText(/No coaching booking is required for this assignment/)).toBeVisible();
+    expect(screen.getByText('Step 7 of 8 — Presentation')).toBeVisible();
+    expect(screen.getByText('Report.pptx')).toBeVisible();
+    expect(screen.getByRole('button', { name: /^Next/ })).toBeDisabled();
+    expect(fetchLearnerCalendarEvents).not.toHaveBeenCalled();
+    vi.mocked(checkMonthlyAssignment).mockResolvedValue(checks.map(c => ({ ...c, passed: true })));
+    fireEvent.click(screen.getByRole('checkbox', { name: /I have reviewed the slides/ }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Next/ })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: /^Next/ }));
+    expect(await screen.findByText('Step 8 of 8 — Quality checks')).toBeVisible();
+    expect(screen.getByText(/No coaching booking is required for this assignment/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Submit assignment' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Run quality checks' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Submit assignment' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Submit assignment' }));
+    await waitFor(() => expect(props.onSubmitProgress).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(saveLearningReflectionSubmission).mock.calls.at(-1)?.[0].monthlyAssignment).toMatchObject({
+      meetingKey: '', presentationReviewed: true, uploadedPresentation: monthly.uploadedPresentation,
+    });
+    expect(fetchLearnerCalendarEvents).not.toHaveBeenCalled();
+  });
+
   it('shows the personal booking exemption while keeping presentation and validation', async () => {
     render(<AssignmentSubmissionWizard {...props} learnerId="pl.7.study.MOD-A" />);
     fireEvent.click(await screen.findByRole('button', { name: /Presentation/ }));
