@@ -149,6 +149,16 @@ still requires the exact trusted name and the existing OCR confidence; it does
 not accept approximate names. Its separate bounded cache uses exact input
 pixels. Main-pane face rejection and independent teacher-face checks remain.
 
+Visual revision `shared-and-verified-speaker-8` checks for a labelled side
+camera before a portrait in a presenter pane can seed the teacher reference.
+For a full recording of at least two minutes with one elected teaching segment,
+a separate decoder samples up to twelve windows. Three single-face observations
+at 0, 5 and 30 seconds in one window must each carry a unique exact teacher
+label and agree pairwise at the existing face threshold. Reviewed wide layouts
+also require a matching presenter and face-free content. Only the confirmed
+reference is retained in memory. The renderer still acquires each camera by
+name and face. Without corroboration the existing sequential checks apply.
+
 An explicit `rebuild_tutor_recording` operation may carry an already reviewed
 wide-source approval to its visual replacement in the same transaction. It
 requires the completed source receipt, exact original hash, verified ownership
