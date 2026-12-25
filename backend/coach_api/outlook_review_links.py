@@ -222,7 +222,7 @@ def refresh_booking(context, *, checked=None):
     snapshot = query.first()
     if not snapshot:
         return None
-    recheck = graph_delivery.SWEEP if graph_delivery.enabled() else 300
+    recheck = graph_delivery.GRAPH_RECOVERY if graph_delivery.enabled() else 300
     profile_id = snapshot.learner_id
     if not snapshot.review_instance_id and (snapshot.idempotency_key or '').startswith('learner-book:'):
         try:

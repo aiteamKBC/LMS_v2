@@ -271,7 +271,7 @@ class EventTests(unittest.TestCase):
         with connection.cursor() as cursor, events.discovery(cursor, True) as sweep:
             self.assertTrue(sweep)
         self.assertEqual(self.sql("""SELECT next_sweep-now() FROM "Feedback".lecture_runtime"""),
-                         (timedelta(hours=6),))
+                         (timedelta(hours=4),))
         self.assertEqual(next_batch(), 900)
         self.sql("""INSERT INTO curriculum_video_import(id,target_kind,status,scope)
             VALUES (%s,'coach_recording','failed','{"recording_retry":{"next_at":"broken"}}')""", [uuid4()])
@@ -421,7 +421,7 @@ class EventTests(unittest.TestCase):
             calendar._finish(first, [], RuntimeError())
             calendar._finish(second, ['updated'], None)
             self.assertIsNone(calendar._claim())
-            self.assertEqual(self.sql("""SELECT event_hashes,attempts,due_at=now()+interval '6 hours'
+            self.assertEqual(self.sql("""SELECT event_hashes,attempts,due_at=now()+interval '4 hours'
                 FROM "Feedback".series_refresh WHERE series_id='a'"""), (['updated'], 0, True))
             calendar.hint(cursor, 'owner', 'updated')
             job = calendar._claim()

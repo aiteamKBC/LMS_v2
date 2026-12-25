@@ -9,7 +9,9 @@ from time import monotonic
 
 from config.observability import metric_event
 
+# Non-Graph workers keep their existing maintenance cadence.
 SWEEP = 6 * 3600
+GRAPH_RECOVERY = 4 * 3600
 DAY = 86400
 _job = ContextVar('graph_job', default=('other', '', 0))
 _OPERATIONS = {'attendance', 'calendar', 'evidence', 'review-link', 'review-session',
@@ -94,7 +96,7 @@ def provider_response(status, delay=None):
 def next_check(end, now, *, settled=False):
     """Target late evidence relative to the end, never to a drifting poll."""
     if not end:
-        return SWEEP
+        return GRAPH_RECOVERY
     age = (now - end).total_seconds()
     if age < 0:
         return ceil(-age) + 60
@@ -104,14 +106,14 @@ def next_check(end, now, *, settled=False):
         for offset in (120, 600, 1800):
             if age < offset:
                 return ceil(offset - age)
-    return SWEEP if age < 7 * DAY else DAY
+    return GRAPH_RECOVERY if age < 7 * DAY else DAY
 
 
 def link_delay(start, now):
     """One pre-flight at the booking boundary, plus missed-change recovery."""
     if start and start > now:
-        return min(SWEEP, max(1, ceil((start - now).total_seconds())))
-    return SWEEP
+        return min(GRAPH_RECOVERY, max(1, ceil((start - now).total_seconds())))
+    return GRAPH_RECOVERY
 
 
 @contextmanager
@@ -124,16 +126,23 @@ def job_scope(kind, key, attempt=1):
         _job.reset(token)
 
 
-def record_failure(path, status, code):
+def call_dimensions(path):
+    """Return bounded labels only. Never log provider paths, IDs or queries."""
     parts = path.split('?', 1)[0].split('/')
     resource = next((name for name in _RESOURCES if name in parts), 'other')
-    operation, key, attempt = _job.get()
-    # Never include the path, query, exception text or provider payload.
-    metric_event('graph_failure', stage=resource, operation_id=operation, matched_id=key,
+    return {'stage': resource, 'operation_id': _job.get()[0]}
+
+
+def record_failure(path, status, code):
+    _, key, attempt = _job.get()
+    metric_event('graph_failure', **call_dimensions(path), matched_id=key,
                  attempt_count=attempt, status_code=status, reason=code if code in _CODES else 'unknown')
 
 
 def record_retry(delay, retryable):
     operation, key, attempt = _job.get()
+    if delay is None:
+        metric_event('graph_job_parked', operation_id=operation, matched_id=key, attempt_count=attempt)
+        return
     metric_event('graph_job_retry', operation_id=operation, matched_id=key, attempt_count=attempt,
                  outcome='retry' if retryable else 'deferred', retry_seconds=delay)

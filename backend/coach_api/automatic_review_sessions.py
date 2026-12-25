@@ -49,7 +49,7 @@ def register_due_reviews():
     now = timezone.now()
     # Include meetings crossing midnight in the business time zone.
     scheduled = delivery.enabled()
-    cutoff = now + timedelta(seconds=delivery.SWEEP) if scheduled else now
+    cutoff = now + timedelta(seconds=delivery.GRAPH_RECOVERY) if scheduled else now
     records = eligible_bookings().filter(scheduled_date__range=(
         timezone.localdate(now - LOOKBACK - timedelta(days=1)), timezone.localdate(cutoff),
     )).order_by('pk')

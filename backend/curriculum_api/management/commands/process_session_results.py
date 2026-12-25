@@ -260,7 +260,7 @@ class Command(BaseCommand):
                         ELSE now()+least(interval '6 hours',interval '5 minutes'*power(2,least(attempts,6))) END
                     WHERE live_session_id=%s AND lease_id=%s''',
                     [outcome, error[:1500], waiting_only, waiting_only,
-                     (graph_delivery.SWEEP // 60 if graph_delivery.enabled() else 240) if event_mode and not row[1] else 1, series_id, lease])
+                     graph_delivery.GRAPH_RECOVERY // 60 if event_mode and not row[1] else 1, series_id, lease])
             processed += 1
             failed += bool(error)
             waiting += waiting_only

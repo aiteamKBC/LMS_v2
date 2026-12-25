@@ -171,6 +171,6 @@ def discovery(cursor, event_mode):
         if row[1]:
             cursor.execute("""UPDATE "Feedback".lecture_runtime SET
                 last_sweep=now(),next_sweep=now()+%s * interval '1 second' WHERE singleton""",
-                [graph_delivery.SWEEP if graph_delivery.enabled() else 14400])
+                [graph_delivery.GRAPH_RECOVERY])
             cursor.execute("""DELETE FROM "Feedback".lecture_events WHERE completed_at<now()-interval '14 days'""")
             cursor.execute("""DELETE FROM "Feedback".lecture_subscriptions WHERE expires_at<now()-interval '1 day'""")

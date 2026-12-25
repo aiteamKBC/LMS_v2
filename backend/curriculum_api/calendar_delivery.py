@@ -155,7 +155,7 @@ def _finish(job, hashes, error):
             seconds = max(seconds, delivery.SWEEP)
         log.warning('Curriculum calendar check deferred (%s, attempt %d).', type(error).__name__, attempts+1)
     else:
-        seconds = delivery.SWEEP
+        seconds = delivery.GRAPH_RECOVERY
     with connection.cursor() as cursor:
         cursor.execute("""UPDATE "Feedback".series_refresh SET lease=NULL,lease_until=NULL,
             due_at=CASE WHEN generation<>%s AND NOT %s THEN now() ELSE now()+%s END,

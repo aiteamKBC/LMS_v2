@@ -489,13 +489,13 @@ def _discover_windows(start, now):
     if scheduled and connection.vendor == 'postgresql':
         with connection.cursor() as cursor:
             cursor.execute("""UPDATE "Feedback".graph_discovery SET next_scan=now()+%s
-                WHERE singleton AND next_scan<=now() RETURNING singleton""", [timedelta(seconds=graph_delivery.SWEEP)])
+                WHERE singleton AND next_scan<=now() RETURNING singleton""", [timedelta(seconds=graph_delivery.GRAPH_RECOVERY)])
             if not cursor.fetchone():
                 return
     # Monthly windows bound Graph scans and include all unobserved days since
     # cutover. Saved jobs continue refreshing, even if nobody opens Quality.
     windows = []
-    horizon = now + timedelta(seconds=graph_delivery.SWEEP) if scheduled else now
+    horizon = now + timedelta(seconds=graph_delivery.GRAPH_RECOVERY) if scheduled else now
     for coach in _coaches(active_only=True):
         row = queue_coach(coach)
         try:

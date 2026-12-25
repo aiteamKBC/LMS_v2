@@ -214,7 +214,7 @@ def maintain(now):
                 status = 'retry'
             delay = timedelta(hours=11 if graph_delivery.calls_enabled() else 12)
             if status != 'watching':
-                delay = timedelta(minutes=15 if not graph_delivery.enabled() or status == 'retry' else graph_delivery.SWEEP // 60)
+                delay = timedelta(minutes=15 if not graph_delivery.enabled() or status == 'retry' else graph_delivery.GRAPH_RECOVERY // 60)
             cursor.execute("""INSERT INTO "Coach".review_watch(binding,next_check,last_status)
                 VALUES (%s,%s,%s) ON CONFLICT(binding) DO UPDATE SET
                 next_check=excluded.next_check,last_status=excluded.last_status""", [key, now+delay, status])
