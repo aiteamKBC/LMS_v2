@@ -2,6 +2,8 @@
 import re
 from urllib.error import HTTPError, URLError
 
+from .graph_transport import GraphRequestError
+
 
 class CalendarOccurrenceChanged(ValueError):
     """The fetched calendar entry no longer identifies the saved occurrence."""
@@ -40,9 +42,11 @@ def calendar_failure(error):
     while cause.__cause__ is not None and id(cause) not in seen:
         seen.add(id(cause))
         cause = cause.__cause__
-    # The existing Graph transport wraps HTTPError and keeps its cause. Only
-    # recognise these allowlisted provider codes; the raw message stays private.
-    status = cause.code if isinstance(cause, HTTPError) else None
+    # A transport error can carry a status without a nested HTTPError.
+    # Only accept a status from a known transport and keep its message private.
+    status = error.status_code if isinstance(error, GraphRequestError) else None
+    if isinstance(cause, HTTPError):
+        status = cause.code
     diagnostics = str(error).split('; message=', 1)[0]
     unsupported = re.search(r'\bcode=(?:Error)?MailboxNotEnabledForRESTAPI\b', diagnostics)
     if status in (400, 404) and unsupported:
