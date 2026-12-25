@@ -1,10 +1,17 @@
 """One approved full-speaker layout, with the same verified lecturer identity."""
-from .tutor_video_vision import CameraTracker, centered_camera, crop
+import math
+from copy import copy
 
-VISUAL_REVISION = 'shared-and-verified-speaker-7'
+from .tutor_video_policy import name_key
+from .tutor_video_vision import (
+    CameraTracker, WideShareTracker, _standard_shared_rect, _wide_layout, centered_camera, crop,
+)
+
+VISUAL_REVISION = 'shared-and-verified-speaker-8'
 SUPPORTED_VISUAL_REVISIONS = frozenset({'shared-and-verified-speaker-1', 'shared-and-verified-speaker-2',
                                       'shared-and-verified-speaker-3', 'shared-and-verified-speaker-4',
-                                      'shared-and-verified-speaker-5', 'shared-and-verified-speaker-6', VISUAL_REVISION})
+                                      'shared-and-verified-speaker-5', 'shared-and-verified-speaker-6',
+                                      'shared-and-verified-speaker-7', VISUAL_REVISION})
 FORWARD_VISUAL_REVISIONS = frozenset({
     ('shared-and-verified-speaker-1', 'shared-and-verified-speaker-4'),
     ('shared-and-verified-speaker-2', 'shared-and-verified-speaker-4'),
@@ -18,12 +25,14 @@ FORWARD_VISUAL_REVISIONS = frozenset({
     ('shared-and-verified-speaker-3', 'shared-and-verified-speaker-6'),
     ('shared-and-verified-speaker-4', 'shared-and-verified-speaker-6'),
     ('shared-and-verified-speaker-5', 'shared-and-verified-speaker-6'),
+    *((f'shared-and-verified-speaker-{n}', 'shared-and-verified-speaker-7') for n in range(1, 7)),
     ('shared-and-verified-speaker-1', VISUAL_REVISION),
     ('shared-and-verified-speaker-2', VISUAL_REVISION),
     ('shared-and-verified-speaker-3', VISUAL_REVISION),
     ('shared-and-verified-speaker-4', VISUAL_REVISION),
     ('shared-and-verified-speaker-5', VISUAL_REVISION),
     ('shared-and-verified-speaker-6', VISUAL_REVISION),
+    ('shared-and-verified-speaker-7', VISUAL_REVISION),
 })
 
 
@@ -37,6 +46,79 @@ def satisfies_visual_receipt(requested, receipt):
     produced = receipt.get('visual_revision')
     return (supports_visual_request(requested, produced)
             and (produced == requested or receipt.get('requested_visual_revision') == requested))
+
+
+def _named_camera(tracker, frame, name):
+    # The main presenter pane can contain a succession of portraits with
+    # the same footer. Only an independently labelled camera can anchor it.
+    wide = _wide_layout(frame) if tracker.layout.get('approved_wide_share') is True else None
+    if wide:
+        view = WideShareTracker(tracker, wide)
+        if not view.presenter_matches(frame, name) or not view.content_without_faces(frame):
+            return None
+    elif _standard_shared_rect(frame, tracker.layout):
+        view = tracker
+    else:
+        return None
+    view.expected_name = name
+    try:
+        labels = view.read_names(frame)
+    except (ValueError, RuntimeError):
+        return None
+    hits = [slot for slot, label in labels.items() if label == name_key(name)]
+    if len(hits) != 1:
+        return None
+    patch, faces = view.faces(frame, hits[0])
+    if len(faces) != 1:
+        return None
+    return view.recognizer.feature(view.recognizer.alignCrop(patch, faces[0])).copy()
+
+
+def prime_camera_reference(tracker, source, fps, segments, names, heartbeat):
+    """Prefer a corroborated side camera before the first main tile can seed."""
+    if len(segments) != 1:
+        return
+    segment = segments[0]
+    speaker, duration = segment['speaker_id'], segment['end']
+    name = names.get(speaker, '')
+    if (not speaker or not name_key(name) or segment['start'] != 0 or duration < 120
+            or tracker.references.get(speaker)):
+        return
+    # Separate decoder and OCR state. No seek, slot or candidate from a
+    # future observation can leak into the sequential frame renderer.
+    cv = tracker.cv
+    probe = copy(tracker)
+    cap = cv.VideoCapture(str(source), cv.CAP_FFMPEG, [cv.CAP_PROP_N_THREADS, 2])
+    try:
+        if not cap.isOpened():
+            return
+        for index in range(1, 13):
+            anchor = (duration - 31) * index / 13
+            features = []
+            for delta in (0, 5, 30):
+                heartbeat()
+                position = round((anchor + delta) * fps)
+                if not cap.set(cv.CAP_PROP_POS_FRAMES, position):
+                    return
+                ok, frame = cap.read()
+                if not ok or frame.shape[:2] != (tracker.height, tracker.width):
+                    return
+                timestamp = cap.get(cv.CAP_PROP_POS_MSEC) / 1000
+                if not math.isfinite(timestamp) or abs(timestamp - position / fps) > .25:
+                    return
+                feature = _named_camera(probe, frame, name)
+                if feature is None or not all(
+                        tracker.recognizer.match(other, feature, cv.FaceRecognizerSF_FR_COSINE) >= .5
+                        for other in features):
+                    break
+                features.append(feature)
+            else:
+                # Keep one confirmed pose. locate() must still independently
+                # match name and face to acquire a slot in the actual render.
+                tracker.references[speaker] = [(round((anchor + 5) * fps) / fps, features[1])]
+                return
+    finally:
+        cap.release()
 
 
 def speaker_geometry(width, height):

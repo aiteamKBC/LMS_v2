@@ -8,7 +8,7 @@ import time
 
 from .bunny_stream import BunnyStream, VideoImportError, VideoUploadConflict
 from .tutor_video_policy import VERSION, ELECTION_REVISION, binding, lecturer_plan
-from .tutor_video_speaker import VISUAL_REVISION, supports_visual_request
+from .tutor_video_speaker import VISUAL_REVISION, prime_camera_reference, supports_visual_request
 from .tutor_video_vision import (
     CameraTracker, PrivacyReview, shared_layout, shared_content_faces_allowed,
     validate_shared_content_receipt,
@@ -229,6 +229,12 @@ def prepare_and_upload(asset, *, heartbeat, previous=None, remember=lambda recei
             tracker.layout = {**tracker.layout, 'approved_wide_share': True}
         elif profile == DARK_SLIDES:
             tracker.layout = {**tracker.layout, 'approved_dark_slides': True}
+        if camera_enabled and sample_duration is None:
+            try:
+                prime_camera_reference(tracker, source, fps, plan['segments'], names, heartbeat)
+            except Exception:
+                cap.release()
+                raise
         output = root / 'prepared.mp4'
         log = (root / 'encode.log').open('wb')
         command = encoder_command(ffmpeg, source, output, width, height, fps, frames, offset=offset)
