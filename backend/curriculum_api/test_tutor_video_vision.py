@@ -373,6 +373,53 @@ class TutorVideoVisionTests(unittest.TestCase):
                 self.assertFalse(np.any(np.all(output[:, 1676:] == (195, 205, 215), axis=2)))
                 view.last_slot, view.names = count-1, {count-1: 'knownteacher'}
 
+    def full_column(self, count):
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        frame[68:1014, :1674] = 220
+        first, pitch, name = (94, 326, 302) if count == 3 else (66, 270, 246)
+        for i in range(count):
+            y, label = first + pitch*i, name + pitch*i
+            frame[y:y+138, 1676:] = (50, 100, 150) if i == count-1 else (10, 120, 240)
+            frame[label:label+12, 1680:1820] = (195, 205, 215)
+        return frame
+
+    def test_full_height_columns_need_all_gaps_and_labels_even_when_approved(self):
+        for count, first, name in ((3, 94, 302), (4, 66, 246)):
+            frame = self.full_column(count)
+            layout = geometry(1920, 1080)
+            self.assertFalse(shared_layout(frame, layout))
+            layout['approved_wide_share'] = True
+            self.assertTrue(shared_layout(frame, layout))
+            for y, colour in ((first-15, 220), (first+142, 220), (name, 0)):
+                damaged = frame.copy()
+                damaged[y:y+12, 1676:] = colour
+                self.assertFalse(shared_layout(damaged, layout))
+            frame[1030:1040, 400:500] = 230
+            self.assertFalse(shared_layout(frame, layout))
+
+    def test_four_cells_with_new_spacing_require_fresh_verification(self):
+        from .tutor_video_vision import WideShareTracker
+        tracker = self.tracker()
+        tracker.width, tracker.height = 1920, 1080
+        tracker.layout = dict(geometry(1920, 1080), approved_wide_share=True)
+        tracker.background = np.zeros((1080, 1920, 3), np.uint8)
+        del tracker.locate
+        with patch.object(WideShareTracker, 'presenter_matches', return_value=True), \
+                patch.object(WideShareTracker, 'content_without_faces', return_value=True), \
+                patch.object(WideShareTracker, 'locate', autospec=True) as locate:
+            for frame, count, start, label in ((self.short_column(4), 4, 50, 203),
+                                               (self.full_column(4), 4, 70, 240),
+                                               (self.full_column(3), 3, 98, 296)):
+                locate.return_value = count - 1
+                output = tracker.compose(frame, 'teacher', 'Known Teacher', 1, camera_enabled=True)
+                view = tracker.wide_view
+                self.assertIsNone(view.last_slot)
+                self.assertEqual(view.names, {})
+                self.assertEqual(view.layout['labels'][0][1], label)
+                self.assertTrue(np.all(output[start:start+132, 1676:1918] == (50, 100, 150)))
+                self.assertEqual(np.count_nonzero(output[:, 1674:]), 132*242*3)
+                view.last_slot, view.names = 0, {0: 'knownteacher'}
+
     def test_source_approved_wide_share_copies_only_content_and_verified_teacher_cell(self):
         tracker = self.tracker()
         tracker.layout['approved_wide_share'] = True
