@@ -246,7 +246,7 @@ export interface LibraryRecording {
   state: 'pending' | 'ready' | 'failed'; status: LibraryRecordingStatus;
   /** More stored copies of this same Teams recording (Graph listed it under another id). */
   duplicateCount: number; hiddenFromLearners: boolean;
-  teachingExclusion?: 'before_verified_teaching';
+  teachingExclusion?: 'before_verified_teaching' | 'cancellation_notice';
   /** Saved file exists, but its Teams run did not confirm the assigned lecture date. */
   placementReview?: boolean;
 }

@@ -29,7 +29,7 @@ REVIEW_REASONS = frozenset({'prepared_video_frame_metadata_changed','shared_cont
     'processing_retries_exhausted','processor_image_missing','processor_memory_limit_or_forced_stop','processor_disk_space_exhausted',
     'processor_progress_or_time_limit','provider_access_requires_review','launch_confirmation_expired',
     'processor_code_requires_review','lecturer_identity_unverified','lecturer_camera_unconfirmed','prelecture_excluded',
-    'verified_render_replacement'})
+    'verified_render_replacement','cancellation_excluded'})
 ERROR_TYPES = frozenset({'MissingBunnyCredential','VideoImportError','GraphRequestError','TimeoutError',
     'ConnectionError','OperationalError','ProgrammingError','IntegrityError','KeyError','TypeError','ValueError',
     'AttributeError','AssertionError','RuntimeError','FileNotFoundError','PermissionError'})
@@ -103,6 +103,7 @@ def public_row(row, projection, now, *, visual_diagnostics=False):
         reason='privacy_review'  # Diagnosis may propose a PR; it cannot release held media.
     if excluded or replaced:
         reason='none'
+    exclusion_reason = 'cancellation_excluded' if projection.get('cancellation_notice') is True else 'prelecture_excluded'
     processor_failure=projection.get('processor_failure') or {}
     processor_code=(projection.get('job_state')=='review_required' and job_reason=='processor_code_requires_review'
         and isinstance(processor_failure,dict) and bool(projection.get('processor_source_hashes'))
@@ -133,7 +134,7 @@ def public_row(row, projection, now, *, visual_diagnostics=False):
     return {'id':opaque(row['pk']),'kind':'tutor' if row['target_kind']=='live_session' else 'coach',
         'status':status,'reason':reason,'error_type':error_type,'http_status':http,
         'stage':'processing' if visual_reason else 'publication' if source_text_missing else failure.get('stage') if failure.get('stage') in ('transfer','publication','processing') else 'unknown',
-        'locations':locations,'review_reason':'prelecture_excluded' if excluded else 'verified_render_replacement' if replaced else visual_reason or (job_reason if job_reason in REVIEW_REASONS else 'unknown'),
+        'locations':locations,'review_reason':exclusion_reason if excluded else 'verified_render_replacement' if replaced else visual_reason or (job_reason if job_reason in REVIEW_REASONS else 'unknown'),
         'current_worker_failure':bool(failure.get('runtime')=='ecs' and (processor_code or
             failure.get('dispatcher') is True and failure.get('instance')==hashlib.sha256(socket.gethostname().encode()).hexdigest()[:12])),
         'age_seconds':_seconds(now,row['created_at']),'idle_seconds':_seconds(now,row['updated_at']),
@@ -320,14 +321,17 @@ def snapshot(now=None, *, visual_diagnostics=False):
     projections={**_live_projections(values),**_coach_projections(values)}
     if visual_diagnostics:
         _verified_replacements(values,projections)
-        from .tutor_video_evidence import prelecture_exclusion
+        from .tutor_video_evidence import reviewed_part_exclusion
         for row in values:
             if row['target_kind']=='live_session' and row['status']=='superseded':
                 asset=CurriculumVideoImport.objects.get(pk=row['pk'])
                 marker=asset.scope.get('tutor_part_exclusion') or {}
                 from .tutor_video_policy import binding
-                if marker.get('published') is True and marker.get('binding')==binding(asset) and prelecture_exclusion(asset):
-                    projections.setdefault(str(row['pk']),{})['reviewed_exclusion']=True
+                review = reviewed_part_exclusion(asset)
+                if (review and marker.get('published') is True and marker.get('binding')==binding(asset)
+                        and marker.get('source_sha256') == review['source_sha256']):
+                    projections.setdefault(str(row['pk']),{}).update(
+                        reviewed_exclusion=True, cancellation_notice=review['reason']=='cancellation_notice')
     hashes=source_hashes()
     for projection in projections.values():projection['worker_source_hashes']=hashes
     public=[public_row(row,projections.get(str(row['pk']),{}),now,visual_diagnostics=visual_diagnostics) for row in values
