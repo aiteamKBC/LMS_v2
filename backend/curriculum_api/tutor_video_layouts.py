@@ -21,6 +21,32 @@ def approved_wide_share(asset, source_sha256):
     return approved_profile(asset, source_sha256) == WIDE_SHARE
 
 
+def confirm_replacement_share(previous, replacement, task_definition):
+    """Record a fresh operator review inside the locked visual rebuild transaction."""
+    import hashlib
+    import re
+    from django.utils import timezone
+    from .bunny_stream import VideoImportError
+    from .models import CurriculumVideoImport
+    receipt = previous.scope['tutor_video_receipt']
+    if (receipt.get('layout_profile') is not None
+            or previous.scope.get('live_playback_verified_video_id') != previous.video_id
+            or previous.scope.get('live_playback_verified_library_id') != previous.library_id
+            or not re.fullmatch(r'arn:aws:ecs:[a-z0-9-]+:\d{12}:task-definition/[\w-]+:[1-9]\d*', task_definition)
+            or CurriculumVideoImport.objects.filter(pk__in=[approval_id(previous), approval_id(replacement)]).exists()):
+        raise VideoImportError('The current recording cannot receive a new wide presentation review.')
+    digest = receipt['source_sha256']
+    CurriculumVideoImport.objects.create(pk=approval_id(replacement), target_kind=KIND,
+        target_id=str(replacement.pk), component_id=replacement.component_id, status='reserved',
+        fingerprint=hashlib.sha256(('lms:tutor-wide-share:v1:'+str(replacement.pk)).encode()).hexdigest(),
+        title='Reviewed replacement presentation', scope={'version': 1, 'profile': WIDE_SHARE,
+            'binding': binding(replacement), 'source_sha256': digest, 'task_definition': task_definition,
+            'reviewed_from_import_id': str(previous.pk), 'reviewed_video_id': previous.video_id,
+            'approved_at': timezone.now().isoformat()})
+    if not approved_wide_share(replacement, digest):
+        raise VideoImportError('The replacement presentation review could not be verified.')
+
+
 def approved_profile(asset, source_sha256):
     from .models import CurriculumVideoImport
     from .tutor_video_jobs import configuration

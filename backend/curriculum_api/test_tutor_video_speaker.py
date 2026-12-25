@@ -14,7 +14,14 @@ from .tutor_video_vision import CameraTracker, crop
 class TutorVideoSpeakerTests(unittest.TestCase):
     def test_reference_revision_preserves_previous_rollouts_and_requires_a_new_render(self):
         from .tutor_video_speaker import VISUAL_REVISION, supports_visual_request
-        self.assertEqual(VISUAL_REVISION, 'shared-and-verified-speaker-8')
+        self.assertEqual(VISUAL_REVISION, 'shared-and-verified-speaker-9')
+        eight = 'shared-and-verified-speaker-8'
+        for revision in range(1, 8):
+            self.assertTrue(supports_visual_request(f'shared-and-verified-speaker-{revision}', eight))
+        self.assertTrue(supports_visual_request(eight, VISUAL_REVISION))
+        self.assertFalse(satisfies_visual_receipt(VISUAL_REVISION, {'visual_revision': eight}))
+        self.assertTrue(satisfies_visual_receipt(eight, {'visual_revision': VISUAL_REVISION,
+                                                       'requested_visual_revision': eight}))
         seven = 'shared-and-verified-speaker-7'
         for revision in range(1, 7):
             self.assertTrue(supports_visual_request(f'shared-and-verified-speaker-{revision}', seven))
