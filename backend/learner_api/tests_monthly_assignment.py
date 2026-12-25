@@ -412,6 +412,20 @@ class MonthlyDraftPersistenceTests(SimpleTestCase):
             response = unwrap(_submit_reflection)(RequestFactory().post("/", data=json.dumps(payload), content_type="application/json"))
         return response, cursor
 
+    def test_draft_without_booking_keeps_presentation_and_defers_booking_decision(self):
+        monthly = {"version": 2, "month": "2026-09", "meetingKey": "", "timeEntries": [],
+                   "uploadedPresentation": {"id": "slides-1", "name": "Report.pptx"}, "presentationReviewed": True}
+        with patch("learner_api.monthly_assignment.assignment_checks") as checks:
+            response, cursor = self.post({"learnerKind": "commercial", "learnerId": "1", "activityId": "C1",
+                                          "activityType": "assignment", "submissionMode": "draft", "monthlyAssignment": monthly})
+        self.assertEqual(response.status_code, 201)
+        checks.assert_not_called()
+        from .test_reflection_writers_no_db import insert_values
+        _, values = insert_values(cursor)
+        stored = json.loads(values["full_submission"])
+        self.assertEqual(stored["monthlyAssignment"], monthly)
+        self.assertNotIn("qualityChecks", stored)
+
     def test_partial_drafts_are_saved_without_new_submission_checks(self):
         payload = {"learnerKind": "commercial", "learnerId": "1", "activityId": "C1", "activityType": "assignment",
                    "submissionMode": "draft", "monthlyAssignment": {"version": 2, "actionPlan": "Unfinished"}}

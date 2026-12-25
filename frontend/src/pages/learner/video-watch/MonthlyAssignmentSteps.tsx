@@ -136,14 +136,14 @@ export function MonthlyAnswerField({ label, value, onChange, disabled, title, ro
   </div>;
 }
 
-export function MonthlyAssignmentSteps({ step, data, onChange, answers, onAnswer, kind, learnerId, title, plannedOtjh, mappings, evidenceFiles, evidenceUploader, timeControl, disabled, payload, checks, checking, onCheck, onSave, historical = false, question = '', activityId = '', revisingRejected = false, onNavigateToCheck, learningGeneration }: {
+export function MonthlyAssignmentSteps({ step, data, onChange, answers, onAnswer, kind, learnerId, title, plannedOtjh, mappings, evidenceFiles, evidenceUploader, timeControl, disabled, payload, checks, checking, onCheck, onSave, historical = false, question = '', activityId = '', revisingRejected = false, bookingExempt, checkingBooking, onNavigateToCheck, learningGeneration }: {
   step: number; data: MonthlyAssignment; onChange: Dispatch<SetStateAction<MonthlyAssignment>>;
   answers: AssignmentAnswers; onAnswer: (key: keyof AssignmentAnswers, value: string) => void;
   kind: LearnerKind; learnerId: string; title: string; plannedOtjh: number | null;
   mappings: ComponentKsbMapping[]; evidenceFiles: EvidenceRecord[]; evidenceUploader: ReactNode; timeControl: ReactNode;
   disabled: boolean; payload: () => LearningReflectionSubmissionInput;
   checks: AssignmentQualityCheck[]; checking: boolean; onCheck: () => Promise<boolean>; onSave: () => Promise<boolean>;
-  historical?: boolean; question?: string; activityId?: string; revisingRejected?: boolean;
+  historical?: boolean; question?: string; activityId?: string; revisingRejected?: boolean; bookingExempt?: boolean; checkingBooking?: boolean;
   onNavigateToCheck?: (step: number, target: string) => void;
   learningGeneration?: { enabled: boolean; busy: boolean; phase: 'loading' | 'success' | 'error'; status: string; onGenerate: () => void };
 }) {
@@ -444,7 +444,14 @@ export function MonthlyAssignmentSteps({ step, data, onChange, answers, onAnswer
         </div>}
       </section>
       {field('actionPlan', 'Your action plan for next month (at least 20 words)', 0, 'action')}{field('epaPreparedness', 'How has this prepared you for EPA? (at least 20 words)')}</>}
-    {step === 7 && <><h3 className="text-lg font-semibold">Submission quality checks</h3><p className="text-sm text-slate-600">{personalStudy ? 'Coaching booking is not required for personal learning. Complete and review your presentation in Step 7 (Presentation), then run the quality checks. All other submission requirements still apply.' : personal ? 'Preview does not create coaching bookings. You can inspect the presentation and submission requirements here.' : revisingRejected ? 'Run quality checks again for this revised submission. You can select any check to return to that section and make corrections. A verified MCM booking from your rejected submission in the same month satisfies the booking requirement; you do not need to book again. Your presentation must still pass its check.' : 'All checks must be green before you can submit your assignment. Complete the coaching meeting booking and presentation in Step 7 (Coaching & presentation), then run the checks again.'}</p><button type="button" className={buttonClass} disabled={checking || disabled} data-studio-guide="assignment-check" onClick={() => void onCheck()}>{checking ? 'Checking…' : 'Run quality checks'}</button>{checks.map(c => {
+    {step === 7 && <><h3 className="text-lg font-semibold">Submission quality checks</h3><p className="text-sm text-slate-600">{
+        bookingExempt ? 'No coaching booking is required for this assignment. Complete and review your presentation, then run all quality checks.'
+          : personalStudy ? 'Coaching booking is not required for personal learning. Complete and review your presentation in Step 7 (Presentation), then run the quality checks. All other submission requirements still apply.'
+          : personal ? 'Preview does not create coaching bookings. You can inspect the presentation and submission requirements here.'
+          : revisingRejected ? 'Run quality checks again for this revised submission. You can select any check to return to that section and make corrections. A verified MCM booking from your rejected submission in the same month satisfies the booking requirement; you do not need to book again. Your presentation must still pass its check.'
+          : bookingExempt === undefined && !disabled ? 'Run quality checks to confirm your presentation and any booking requirements before submission.'
+          : 'All checks must be green before you can submit your assignment. Complete the coaching meeting booking and presentation in Step 7 (Coaching & presentation), then run the checks again.'
+      }</p><button type="button" className={buttonClass} disabled={checking || disabled} data-studio-guide="assignment-check" onClick={() => void onCheck()}>{checking ? 'Checking…' : 'Run quality checks'}</button>{checks.map(c => {
       const targetStep = QUALITY_CHECK_STEPS[c.key];
       const content = <>{c.passed ? <CheckCircle2 aria-hidden="true" className="h-4 w-4 shrink-0" /> : <Circle aria-hidden="true" className="h-4 w-4 shrink-0" />}<span className="flex-1">{c.label}</span></>;
       const classes = `flex w-full items-center gap-2 rounded-xl border p-3 text-left text-sm ${c.passed ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`;
@@ -453,14 +460,16 @@ export function MonthlyAssignmentSteps({ step, data, onChange, answers, onAnswer
         : <div key={c.key} className={classes}>{content}</div>;
     })}</>}
     {step === 6 && <>
-      {!personal && revisingRejected && <p className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">You do not need a new MCM booking when your rejected submission already has a verified booking for this submission month. The final quality checks verify this automatically.</p>}
-        <h3 data-quality-target="meeting" tabIndex={-1} className="text-lg font-semibold">{personalStudy ? 'Presentation' : 'Coaching & presentation'}</h3>
-      {personal ? <p role="note" className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">{personalStudy ? 'Coaching booking is not required for personal learning. Complete your presentation and all other submission requirements.' : 'Preview does not create coaching bookings. You can review the presentation and quality checks without booking a real meeting.'}</p> : <>
+      {!personal && !bookingExempt && !checkingBooking && revisingRejected && <p className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">You do not need a new MCM booking when your rejected submission already has a verified booking for this submission month. The final quality checks verify this automatically.</p>}
+      <h3 data-quality-target="meeting" tabIndex={-1} className="text-lg font-semibold">{personalStudy || bookingExempt ? 'Presentation' : 'Coaching & presentation'}</h3>
+      {bookingExempt ? <p role="note" className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">No coaching booking is required for this assignment. Prepare and review your presentation before submitting.</p>
+        : checkingBooking && !personal ? <p role="status">Checking coaching requirements…</p>
+        : personal ? <p role="note" className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">{personalStudy ? 'Coaching booking is not required for personal learning. Complete your presentation and all other submission requirements.' : 'Preview does not create coaching bookings. You can review the presentation and quality checks without booking a real meeting.'}</p> : <>
         <p className="text-sm text-slate-600">Book coaching throughout the month at an available time offered by your coach. You can finish both tasks here and keep the whole submission as a draft until ready.</p>
         <AssignmentCoachingBooking assignmentId={activityId} topicId={payload().assignmentTopicId} kind={kind} learnerId={learnerId} month={data.month} title={title} meetingKey={data.meetingKey} disabled={disabled || historical} onSave={onSave} onSelect={meetingKey => patch({ meetingKey })} />
       </>}
       <section data-quality-target="presentation" tabIndex={-1} className="space-y-5 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6">
-        <div className="flex items-start gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-100 text-sm font-bold text-primary-700">2</span><div><h4 className="text-base font-semibold text-slate-900">Prepare your presentation</h4><p className="mt-1 text-sm text-slate-600">Generate a concise 8-slide presentation in the approved MCM template. Review the highlights, confirm once that they represent your work, then export. Your complete answers and monthly activity details remain in the speaker notes. You can also upload your own MCM PowerPoint below.</p></div></div>
+        <div className="flex items-start gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-100 text-sm font-bold text-primary-700">{bookingExempt ? 1 : 2}</span><div><h4 className="text-base font-semibold text-slate-900">Prepare your presentation</h4><p className="mt-1 text-sm text-slate-600">Generate a concise 8-slide presentation in the approved MCM template. Review the highlights, confirm once that they represent your work, then export. Your complete answers and monthly activity details remain in the speaker notes. You can also upload your own MCM PowerPoint below.</p></div></div>
       <section className="space-y-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4">
         <div>
           <p className="text-sm font-semibold">PowerPoint design reference (optional)</p>
