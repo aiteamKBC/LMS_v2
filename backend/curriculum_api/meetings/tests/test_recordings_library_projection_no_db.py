@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from curriculum_api.meetings.domain.session_media_policy import artifact_metadata, prelecture_artifact, hidden_artifact_ids
+from curriculum_api.meetings.domain.session_media_policy import artifact_metadata, teaching_exclusion, hidden_artifact_ids
 from curriculum_api.session_results_policy import instant
 from curriculum_api.catalogue.infrastructure.week_visibility import visible_child_sql
 
@@ -43,7 +43,7 @@ def library_namespace():
     namespace = {
         'datetime': datetime, 'timedelta': timedelta, 'timezone': timezone,
         'ZoneInfo': ZoneInfo, 'ZoneInfoNotFoundError': ZoneInfoNotFoundError,
-        'json': json, 'artifact_metadata': artifact_metadata, 'instant': instant, 'prelecture_artifact':prelecture_artifact,
+        'json': json, 'artifact_metadata': artifact_metadata, 'instant': instant, 'teaching_exclusion':teaching_exclusion,
         'threading': threading, 'visible_child_sql': visible_child_sql,
         'TIMEZONE_ALIASES': {'GMT Standard Time': 'Europe/London'},
         'DatabaseError': DatabaseUnavailable, 'JsonResponse': Response,
@@ -494,6 +494,22 @@ class RecordingsLibraryProjectionTests(unittest.TestCase):
 
 
 class PrelectureProjectionTests(unittest.TestCase):
+    def test_reviewed_notice_is_hidden_and_does_not_claim_delivery(self):
+        import uuid
+        payload = {'state':'excluded', 'videoId':'', 'importId':str(uuid.uuid4()),
+                   'teachingExclusion':'cancellation_notice', 'sourceSha256':'a'*64}
+        row = recording(metadata={'lmsBunnyRecording':payload, 'lmsHiddenFromLearners':True})
+        result = library_namespace()['build_library']([row], [], [])
+        item = result['deliveries'][0]['weeks'][0]['recordings'][0]
+        self.assertEqual(item['teachingExclusion'], 'cancellation_notice')
+        self.assertTrue(item['hiddenFromLearners'])
+        self.assertNotEqual(item['state'], 'ready')
+        notice = {'id':'N', 'artifact_type':'recording', 'metadata':row['metadata'], 'call_id':'C'}
+        transcript = {'id':'T', 'artifact_type':'transcript', 'metadata':{}, 'call_id':'C'}
+        self.assertEqual(hidden_artifact_ids([notice, transcript]), {'N', 'T'})
+        payload['teachingExclusion'] = 'unknown'
+        self.assertIsNone(teaching_exclusion({'metadata':{'lmsBunnyRecording':payload}}))
+
     def test_reviewed_intro_has_an_explicit_exclusion_not_fake_readiness(self):
         import uuid
         payload={'state':'excluded','videoId':'','importId':str(uuid.uuid4()),

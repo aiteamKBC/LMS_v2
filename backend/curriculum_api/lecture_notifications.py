@@ -12,6 +12,8 @@ from django.db import connection, transaction, DatabaseError
 from django.http import HttpResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
+from coach_api import graph_delivery, graph_wakeup
+from config.observability import metric_event
 
 log = logging.getLogger(__name__)
 GRAPH_PATH = '/curriculum_api/lecture-events/graph/'
@@ -34,55 +36,112 @@ def _body(request):
 
 
 def _save(cursor, key, series, kind, asset=None):
-    if series.startswith('review:'):
+    if series.startswith(('review:', 'coach:')):
         cursor.execute("""INSERT INTO "Coach".review_events(event_key,binding)
             VALUES (%s,%s) ON CONFLICT DO NOTHING""", [key, series])
+        if cursor.rowcount:
+            graph_wakeup.notify('coach')
+        created = bool(cursor.rowcount)
         if kind == 'lifecycle':
+            if series.startswith('coach:'):
+                cursor.execute("""UPDATE "Feedback".coach_occurrence SET refresh_at=now() WHERE binding=%s""", [series])
             cursor.execute("""UPDATE "Coach".review_watch SET next_check=now() WHERE binding=%s""", [series])
             cursor.execute("""UPDATE "Coach".review_automation SET next_scan=now() WHERE singleton""")
-        return
+        return created
     cursor.execute("""INSERT INTO "Feedback".lecture_events(event_key,series_id,kind,asset_id)
         VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING""", [key, series, kind, asset])
+    if cursor.rowcount:
+        graph_wakeup.notify('session')
+    return bool(cursor.rowcount)
 
 
-def _receive_graph(cursor, item, tenant):
+def _reject(reason):
+    metric_event('graph_notification', outcome='rejected', reason=reason)
+    return False
+
+
+def _receive_graph(cursor, item, tenant, authenticated=False):
     if not isinstance(item, dict) or not tenant or item.get('tenantId') != tenant:
-        return False
+        return _reject('tenant')
     state = item.get('clientState')
     if not isinstance(state, str) or not 1 <= len(state) <= 128:
-        return False
+        return _reject('missing_state')
     try:
         sid = UUID(str(item.get('subscriptionId')))
     except ValueError:
-        return False
-    cursor.execute("""SELECT s.series_id,s.kind,s.state_hash,r.graph_on FROM "Feedback".lecture_subscriptions s
-        JOIN "Feedback".lecture_runtime r ON r.singleton
-        WHERE s.subscription_id=%s AND s.expires_at>now()-interval '4 hours'""", [sid])
+        return _reject('invalid_subscription')
+    cursor.execute("""SELECT s.series_id,s.kind,s.state_hash,r.graph_on,
+        s.expires_at>now()-interval '4 hours' FROM "Feedback".lecture_subscriptions s
+        JOIN "Feedback".lecture_runtime r ON r.singleton WHERE s.subscription_id=%s""", [sid])
     row = cursor.fetchone()
-    if not row or not hmac.compare_digest(row[2], fingerprint(state)):
-        return False
-    series, kind, _, lecture_on = row
-    if series.startswith('review:'):
-        cursor.execute('SELECT graph_on FROM "Coach".review_automation WHERE singleton')
-        if cursor.fetchone() != (True,):
-            return False
+    if not row and (graph_delivery.calls_enabled() or graph_delivery.calendars_enabled()):
+        cursor.execute("""SELECT s.binding,s.kind,s.state_hash,r.graph_on,s.expires_at>now()
+            FROM "Feedback".graph_watches s JOIN "Feedback".lecture_runtime r ON r.singleton
+            WHERE s.subscription_id=%s""", [sid])
+        row = cursor.fetchone()
+    if not row:
+        from coach_api.calendar_notification_pilot import receive
+        return receive(cursor, sid, fingerprint(state), item, reject=_reject)
+    series, kind, expected, lecture_on, current = row
+    if not hmac.compare_digest(expected, fingerprint(state)):
+        return _reject('state_mismatch')
+    if not current:
+        return _reject('expired_subscription')
+    if ((kind == 'calls' and not graph_delivery.calls_enabled())
+            or (kind == 'calendar' and not graph_delivery.calendars_enabled())):
+        return _reject('watch_disabled')
+    if series.startswith('coach:') and not (graph_delivery.enabled() and graph_delivery.calendars_enabled()):
+        return _reject('watch_disabled')
+    if kind == 'calendar' or series.startswith(('review:', 'coach:')):
+        cursor.execute('SELECT graph_on,origin FROM "Coach".review_automation WHERE singleton')
+        flags = cursor.fetchone()
+        if not flags or not flags[0]:
+            return _reject('review_disabled')
+        if (kind in ('calendar', 'calls') or series.startswith('coach:')) and (not flags[1] or flags[1] != os.environ.get('FRONTEND_URL', '').rstrip('/')):
+            return _reject('origin_mismatch')
     elif not lecture_on:
-        return False
+        return _reject('lecture_disabled')
     lifecycle = item.get('lifecycleEvent')
-    if lifecycle in ('subscriptionRemoved', 'reauthorizationRequired', 'missed'):
-        if lifecycle == 'subscriptionRemoved':
-            cursor.execute('DELETE FROM "Feedback".lecture_subscriptions WHERE subscription_id=%s', [sid])
+    if lifecycle:
+        if lifecycle not in ('subscriptionRemoved', 'reauthorizationRequired', 'missed'):
+            return _reject('unsupported_lifecycle')
+        metric_event('graph_watch_alarm', stage=kind, reason=lifecycle)
+        if kind in ('calls', 'calendar'):
+            from . import graph_watches
+            graph_watches.lifecycle(cursor, sid, series, kind, lifecycle)
+            if kind == 'calendar':
+                return graph_watches.calendar_hint(cursor, series, item)
         else:
-            cursor.execute('UPDATE "Feedback".lecture_subscriptions SET renew_at=now() WHERE subscription_id=%s', [sid])
-        if not series.startswith('review:'):
-            cursor.execute('UPDATE "Feedback".lecture_runtime SET next_renewal=now() WHERE singleton')
+            if lifecycle == 'subscriptionRemoved':
+                cursor.execute('DELETE FROM "Feedback".lecture_subscriptions WHERE subscription_id=%s', [sid])
+            else:
+                cursor.execute('UPDATE "Feedback".lecture_subscriptions SET renew_at=now() WHERE subscription_id=%s', [sid])
+            if not series.startswith(('review:', 'coach:')):
+                cursor.execute('UPDATE "Feedback".lecture_runtime SET next_renewal=now() WHERE singleton')
         _save(cursor, fingerprint(str(sid), lifecycle, item.get('subscriptionExpirationDateTime')), series, 'lifecycle')
+        return True
+    if kind == 'calendar':
+        from .graph_watches import calendar_hint
+        return calendar_hint(cursor, series, item) or _reject('calendar_payload')
+    if kind == 'calls':
+        from .graph_rich import call_event
+        if not authenticated or item.get('changeType') != 'updated':
+            return _reject('publisher')
+        event = call_event(item.get('encryptedContent'))
+        if not event:
+            return _reject('call_payload')
+        if event[0] == 'callEnded':
+            key = fingerprint(series, *event)
+            created = _save(cursor, key, series, 'graph')
+            stage = 'review' if series.startswith('review:') else 'coach' if series.startswith('coach:') else 'lecture'
+            transaction.on_commit(lambda: metric_event(
+                'graph_notification', outcome='verified' if created else 'duplicate',
+                reason='call_ended', stage=stage, matched_id=key[:16]))
         return True
     resource = item.get('resource')
     if item.get('changeType') != 'created' or not isinstance(resource, str) or not resource:
-        return False
-    # Subscription is scoped to one meeting. Fetch only from our stored series,
-    # even when a Graph resource uses the OData parenthesised representation.
+        return _reject('artifact_payload')
+    # Only the stored binding selects a job, never a callback URL.
     _save(cursor, fingerprint(series, kind, resource), series, 'graph')
     return True
 
@@ -97,17 +156,26 @@ def graph(request):
         return HttpResponse(token, content_type='text/plain; charset=utf-8',
                             headers={'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store'})
     try:
-        items = _body(request).get('value')
+        body = _body(request)
+        items = body.get('value')
         if not isinstance(items, list) or not 1 <= len(items) <= 100:
             return HttpResponse(status=400)
         from coach_api.views import get_graph_settings
-        tenant = get_graph_settings()['tenant_id']
-        with transaction.atomic(), connection.cursor() as cursor:
-            valid = sum(_receive_graph(cursor, item, tenant) for item in items)
+        settings = get_graph_settings()
+        tenant = settings['tenant_id']
+        authenticated = False
+        if graph_delivery.calls_enabled() and any(isinstance(i, dict) and 'encryptedContent' in i for i in items):
+            from .graph_rich import verified
+            authenticated = verified(body.get('validationTokens'), tenant, settings.get('client_id'))
+        # Exact copies within one delivery require only one binding check.
+        # Persistent keys still handle reordered objects and later replays.
+        unique = {fingerprint(item): item for item in items}
+        with transaction.atomic(), connection.cursor() as cursor, graph_wakeup.batch():
+            valid = sum(_receive_graph(cursor, item, tenant, authenticated) for item in unique.values())
         return HttpResponse(status=202 if valid else 403)
     except (ValueError, RequestDataTooBig, RecursionError):
         return HttpResponse(status=400)
-    except DatabaseError:
+    except (DatabaseError, graph_delivery.KeysUnavailable):
         log.warning('Lecture inbox temporarily unavailable for Graph.')
         return HttpResponse(status=503)
 

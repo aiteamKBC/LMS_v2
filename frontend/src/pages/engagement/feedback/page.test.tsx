@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -21,6 +21,7 @@ vi.mock('@/api/feedback', async importOriginal => {
     ...actual,
     feedbackApi: {
       ...actual.feedbackApi,
+      satisfaction: vi.fn(), satisfactionDetail: vi.fn(), reviewSatisfaction: vi.fn(),
       listForms: vi.fn(), responses: vi.fn(), response: vi.fn(), responseEmails: vi.fn(), sendResponseEmail: vi.fn(), analytics: vi.fn(), questionAnalytics: vi.fn(), insightsDashboard: vi.fn(), versions: vi.fn(), recipients: vi.fn(), recipientsByCoach: vi.fn(),
       createQualityTicket: vi.fn().mockResolvedValue({ ticket: { id: 'synthetic-quality-ticket', assignedTeam: 'Quality Team', status: 'Open' } }),
       qualityTicketStatus: vi.fn().mockResolvedValue({ ticket: { id: 'synthetic-quality-ticket', assignedTeam: 'Quality Team', status: 'Open' } }),
@@ -491,7 +492,7 @@ describe('feedback form version history', () => {
     }
     const tabs = screen.getByRole('button', { name: 'Overview' }).parentElement!;
     expect(within(tabs).getAllByRole('button').map(tab => tab.textContent)).toEqual([
-      'Overview', 'Forms', 'Responses', 'Analytics',
+      'Overview', 'Forms', 'Responses', 'Analytics', 'Satisfaction',
     ]);
     expect(screen.getByRole('button', { name: 'Overview', pressed: true })).toBeVisible();
     expect(screen.getByRole('heading', { name: 'Recently updated forms' })).toBeVisible();
@@ -526,4 +527,45 @@ describe('feedback form version history', () => {
     expect(feedbackApi.analytics).toHaveBeenCalledTimes(1);
     expect(feedbackApi.questionAnalytics).not.toHaveBeenCalled();
   });
+});
+
+
+beforeEach(() => vi.clearAllMocks());
+
+const rating = {
+  id: 7, caseId: 52, viaCall: false, rating: 3, percentage: 50,
+  completedAt: '2026-10-10T10:00:00Z', classification: 'neutral', status: 'open',
+} as const;
+const satisfaction = { ...rating, answers: { note: 'Synthetic comment' }, reviewedAt: null, version: 1 };
+const ratings = { total: 16, open: 1, positive: 15, neutral: 1, negative: 0, importedAt: null, pageSize: 15, items: [rating] };
+
+it('loads only assigned satisfaction summaries and restores the source and page on Back', async () => {
+  vi.mocked(feedbackApi.satisfaction).mockResolvedValue(ratings);
+  vi.mocked(feedbackApi.satisfactionDetail).mockResolvedValue(satisfaction);
+  render(<MemoryRouter initialEntries={['/?tab=satisfaction&satSource=without&satPage=2']}><FeedbackPage /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: /Without a call.*Case #52/ }));
+  expect(await screen.findByText('Synthetic comment')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /Back to satisfaction/ }));
+  expect(await screen.findByText('Page 2')).toBeTruthy();
+  expect((screen.getByRole('combobox', { name: /Source/ }) as HTMLSelectElement).value).toBe('without');
+  expect(feedbackApi.satisfaction).toHaveBeenCalledTimes(1);
+  expect(feedbackApi.satisfaction).toHaveBeenCalledWith('page=2&source=without&band=all&status=all');
+  expect(feedbackApi.listForms).not.toHaveBeenCalled();
+  expect(feedbackApi.responses).not.toHaveBeenCalled();
+  expect(feedbackApi.analytics).not.toHaveBeenCalled();
+});
+
+it('opens only the linked case, reviews it once and refreshes the returned list', async () => {
+  const reviewed = { ...satisfaction, status: 'reviewed' as const, version: 2 };
+  vi.mocked(feedbackApi.satisfactionDetail).mockResolvedValueOnce(satisfaction).mockResolvedValue(reviewed);
+  vi.mocked(feedbackApi.reviewSatisfaction).mockResolvedValue(reviewed);
+  vi.mocked(feedbackApi.satisfaction).mockResolvedValue({ ...ratings, items: [reviewed], open: 0 });
+  render(<MemoryRouter initialEntries={['/?tab=satisfaction&satisfactionId=7']}><FeedbackPage /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Mark as reviewed' }));
+  expect(await screen.findByRole('button', { name: 'Reopen follow-up' })).toBeTruthy();
+  expect(feedbackApi.satisfaction).not.toHaveBeenCalled();
+  expect(feedbackApi.reviewSatisfaction).toHaveBeenCalledWith(7, 'reviewed', 1);
+  fireEvent.click(screen.getByRole('button', { name: /Back to satisfaction/ }));
+  expect(await screen.findByText(/16 responses .* 0 to review/)).toBeTruthy();
+  expect(screen.queryByText('Synthetic comment')).toBeNull();
 });

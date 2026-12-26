@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 import curriculum_api
 import old_otjh
+from .migrated_reviews import review_family
 
 
 SOURCE = Path(__file__).parent / 'reviews' / 'infrastructure' / 'migrated_otjh.py'
@@ -86,7 +87,7 @@ class MigratedMcmSignedMonthTests(unittest.TestCase):
         load_functions(scope, {'require_credit_month'})
         mcm = SimpleNamespace(template_snapshot={'templateSource': {'family': 'MCM'}},
                               migrated_template=SimpleNamespace(review_family='MCM'))
-        scope['require_credit_month'](mcm, self.owner, '2026-10')
+        scope['require_credit_month'](mcm, self.owner, '2026-10', None)
         guard.assert_called_once_with(self.owner, '2026-10')
 
         review = SimpleNamespace(template_snapshot={'templateSource': {'family': 'PR'}},
@@ -96,8 +97,23 @@ class MigratedMcmSignedMonthTests(unittest.TestCase):
                 patch.object(curriculum_api, 'learner_activity_status', standard, create=True), \
                 patch.object(old_otjh, 'service', service, create=True):
             with self.assertRaisesRegex(ValueError, 'month is signed'):
-                scope['require_credit_month'](review, self.owner, '2026-10')
+                scope['require_credit_month'](review, self.owner, '2026-10', None)
         standard.require_open_month.assert_called_once_with(self.owner, '2026-10')
+
+    def test_legacy_review_uses_the_source_family_when_template_is_missing(self):
+        guard = Mock()
+        scope = {'require_mcm_credit_month': guard, 'review_family': review_family}
+        load_functions(scope, {'require_credit_month'})
+        overlay = SimpleNamespace(template_snapshot={}, migrated_template=None)
+        scope['require_credit_month'](overlay, self.owner, '2026-10', 'Monthly Coaching Meeting')
+        guard.assert_called_once_with(self.owner, '2026-10')
+
+    def test_unknown_legacy_review_type_explains_why_credit_cannot_be_saved(self):
+        scope = {'review_family': review_family}
+        load_functions(scope, {'require_credit_month'})
+        overlay = SimpleNamespace(template_snapshot={}, migrated_template=None)
+        with self.assertRaisesRegex(ValueError, 'original review type could not be verified'):
+            scope['require_credit_month'](overlay, self.owner, '2026-10', '')
 
 
 if __name__ == '__main__':

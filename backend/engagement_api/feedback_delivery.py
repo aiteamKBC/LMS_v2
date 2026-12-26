@@ -186,6 +186,7 @@ def sync_post_lecture_feedback(occurrence, attendees, *, attendance_finalized=Fa
     available_at = occurrence.ends_at or occurrence.starts_at or timezone.now()
     deliveries = []
     recipient_count = 0
+    wake_mail = False
     revoked_count = 0
     with transaction.atomic():
         for form in forms:
@@ -267,7 +268,12 @@ def sync_post_lecture_feedback(occurrence, attendees, *, attendance_finalized=Fa
                 )
                 if added and delivery.attendance_source != QR_SCHEDULE_SOURCE and not dedicated_mail:
                     queue_delivery_recipient(recipient, delivery, occurrence.ends_at or occurrence.starts_at)
+                if dedicated_mail and (added or provisional):
+                    wake_mail = True
                 recipient_count += 1
+    if wake_mail:
+        from coach_api.graph_wakeup import notify
+        notify('mail')
     if forms:
         audit('created' if created else 'reconciled', occurrence_key=occurrence_key, form=form,
               starts_at=occurrence.starts_at, delivery_id=delivery.id)
@@ -450,6 +456,11 @@ def sync_post_lecture_feedback_from_attendance(*, live_session_ids=None, occurre
             continue
         results.append(result)
 
+    delivery_ids = [delivery_id for item in results for delivery_id in item['deliveryIds']]
+    if live_session_ids or occurrence_ids:
+        from .lecture_attribution import evidence_refreshed
+        evidence_refreshed(delivery_ids)
+
     return {
         'rowsScanned': len(rows),
         'occurrencesProcessed': len(results) + rejected,
@@ -457,6 +468,6 @@ def sync_post_lecture_feedback_from_attendance(*, live_session_ids=None, occurre
         'recipientsMatched': sum(item['recipientsMatched'] for item in results),
         'recipientsRevoked': sum(item['recipientsRevoked'] for item in results),
         'unmatchedPresentAttendees': unmatched,
-        'deliveryIds': [delivery_id for item in results for delivery_id in item['deliveryIds']],
+        'deliveryIds': delivery_ids,
         'creationGuardRejected': rejected,
     }

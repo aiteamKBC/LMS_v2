@@ -3,10 +3,13 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { coachFetch } from '@/lib/coachFetch';
+import { noLinkedMeeting } from '@/test/reviewMeetingEvidence';
 import { fetchAutomaticReviewSession, fetchReviewInstanceForm, generateMigratedTeamsSummary, saveProgressReviewSummary,
   saveReviewInstanceAnswers, uploadMigratedSummaryTranscript, type AutomaticReviewSession, type ReviewInstanceFormDefinition } from '@/api/reviewInstances';
 import { ReviewInstanceModal } from './ReviewInstanceModal';
 
+vi.mock('@/lib/coachFetch', () => ({ coachFetch: vi.fn() }));
 vi.mock('@/api/reviewInstances', async original => ({
   ...await original<typeof import('@/api/reviewInstances')>(),
   fetchReviewInstanceForm: vi.fn(), generateMigratedTeamsSummary: vi.fn(), saveReviewInstanceAnswers: vi.fn(),
@@ -25,6 +28,7 @@ vi.mock('./calendarEvents', async original => ({
 }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 beforeEach(() => {
+  vi.mocked(coachFetch).mockReset().mockImplementation(noLinkedMeeting);
   vi.mocked(fetchAutomaticReviewSession).mockReset().mockResolvedValue({ session: null });
   vi.mocked(generateMigratedTeamsSummary).mockReset();
   vi.mocked(saveProgressReviewSummary).mockReset();
@@ -69,6 +73,24 @@ const approveName = 'Approve summary addition';
 const automaticDraft: AutomaticReviewSession = { state: 'checked', poll: false, draft: {
   text: 'The learner agreed to bring two examples.', generatedAt: '2026-12-16T10:30:00Z', truncated: false,
 } };
+
+it('keeps the draft and retries the same review when the linked evidence read fails', async () => {
+  const definition = fixture();
+  vi.mocked(coachFetch).mockImplementation(async () => new Response(null, { status: 503 }));
+  open(definition);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Linked Teams evidence could not be loaded.');
+  const draft = screen.getByRole('textbox', { name: /Meeting Summary/ });
+  fireEvent.change(draft, { target: { value: 'Keep my draft' } });
+  vi.mocked(coachFetch).mockImplementation(noLinkedMeeting);
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+  expect(coachFetch).toHaveBeenLastCalledWith(
+    `/coach_api/coach/review-meeting-evidence?instanceId=${encodeURIComponent(definition.instance.id)}`,
+    expect.objectContaining({ cache: 'no-store' }),
+  );
+  expect(draft).toHaveValue('Keep my draft');
+  expect(saveReviewInstanceAnswers).not.toHaveBeenCalled();
+});
 
 it.each(['scheduled', 'in-progress'] as const)('generates from the linked source in the %s form in one click', async status => {
   const definition = fixture(status);

@@ -181,7 +181,7 @@ def with_schedule_change_notice(response, live_session_id, before, request=None,
 
 
 @csrf_exempt
-def curriculum_teams_meeting_schedule(request, live_session_id):
+def curriculum_teams_meeting_schedule(request, live_session_id, *, tutor_change=None):
     """Compose the existing runtime capabilities for the meeting boundary."""
     from curriculum_api.meetings.api.scheduling import curriculum_teams_meeting_schedule as implementation
     from coach_api.views import get_graph_settings, has_graph_credentials, microsoft_graph_request
@@ -197,6 +197,7 @@ def curriculum_teams_meeting_schedule(request, live_session_id):
     return implementation(
         request,
         live_session_id,
+        tutor_change=tutor_change,
         ALL_OPTION_GROUPS=ALL_OPTION_GROUPS,
         AUTHORING_COMPONENTS_TABLE=AUTHORING_COMPONENTS_TABLE,
         CalendarMismatch=CalendarMismatch,

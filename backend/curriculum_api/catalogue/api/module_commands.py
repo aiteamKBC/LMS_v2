@@ -414,6 +414,9 @@ def curriculum_module_detail(
                     return calendar_decision_error(exc, json_error)
                 return JsonResponse({'updated': True, 'module': result,
                     'revision': saved_calendar_revision, 'teamsCalendarsToUpdate': []})
+        tutor_mode = payload.get('teamsTutorChange')
+        if tutor_mode is not None and (tutor_mode not in ('keep', 'replace') or not clean_str(payload.get('tutor'))):
+            return json_error('Choose a new tutor and a valid Teams cover option.', status=400)
         rename_only = curriculum_name_only_patch(payload, allow_title=True)
         try:
             module_week_starts_on(payload)
@@ -619,6 +622,7 @@ def curriculum_module_detail(
             lease_error = check_structure_save(request, module_catalogue_id, lease_before, lease_after, payload)
             if lease_error is not None:
                 return lease_error
+            tutor_before = authoring_module_exists(module_catalogue_id) if tutor_mode else None
             if rename_only:
                 # Do not re-save weeks/components or reconcile their dates for
                 # a display-name edit. The canonical id and all links stand.
@@ -645,7 +649,12 @@ def curriculum_module_detail(
                 except ValueError as exc:
                     transaction.set_rollback(True, using=connection_alias)
                     return calendar_decision_error(exc, json_error)
+            tutor_after = authoring_module_exists(module_catalogue_id) if tutor_mode else None
             announce_saved(module_catalogue_id)
+        tutor_result = {}
+        if tutor_mode:
+            from curriculum_api.teams_tutor_change import sync
+            tutor_result['teamsTutorSync'] = sync(request, module_catalogue_id, tutor_before, tutor_after, tutor_mode)
         # A tutor change made straight against one module has to mirror onto the
         # raise the assignment notification, exactly as the tree save and the
         # group-modules endpoint do. Without this the module row carried the new
@@ -665,6 +674,7 @@ def curriculum_module_detail(
         return JsonResponse({
             'updated': True,
             'module': result,
+            **tutor_result,
             # Calendar mutations return the token read under their owner lock.
             # Other mutations retain their existing revision contract.
             'revision': saved_calendar_revision if calendar_mutation else module_structure_revision(module_catalogue_id),

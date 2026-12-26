@@ -1041,6 +1041,10 @@ def _apply_statement_timeout(sender, connection, **kwargs):
         cursor.execute('SET statement_timeout = %s', [DB_STATEMENT_TIMEOUT_MS])
 
 
+if os.environ.get('LMS_DB_ACTIVITY_UNTIL'):
+    from config.db_activity import install as install_db_activity
+    install_db_activity(os.environ['LMS_DB_ACTIVITY_UNTIL'], connection_created)
+
 connection_created.connect(_apply_statement_timeout)
 
 # CORS/CSRF: the Vite dev server (port 3000) proxies /learner_api to this server, so

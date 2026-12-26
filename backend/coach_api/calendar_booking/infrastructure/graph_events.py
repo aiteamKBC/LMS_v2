@@ -291,6 +291,8 @@ def with_progress_review_employer(record: CoachCalendarEvent, base_event: dict) 
 
 def translate_outlook_event_id(organizer_mailbox, source_id, source_type, target_type):
     """Translate one Outlook ID, rejecting missing or ambiguous responses."""
+    from coach_api.graph_transport import UnresolvedOutlookIdentity
+
     owner_key = urllib_parse.quote(organizer_mailbox, safe="")
     result = microsoft_graph_request(
         "POST", f"users/{owner_key}/translateExchangeIds",
@@ -301,7 +303,15 @@ def translate_outlook_event_id(organizer_mailbox, source_id, source_type, target
     matches = [row for row in values or [] if isinstance(row, dict)
                and row.get("sourceId") == source_id and clean_text(row.get("targetId"))]
     if len(matches) != 1:
-        raise RuntimeError("The saved Outlook meeting identity could not be resolved.")
+        message = "The saved Outlook meeting identity could not be resolved."
+        # Graph can return HTTP 200 with an error for an individual source ID.
+        # Do not slow down retries for outages, other IDs or ambiguous responses.
+        entry = values[0] if isinstance(values, list) and len(values) == 1 else None
+        details = entry.get("errorDetails") if isinstance(entry, dict) else None
+        if values == [] or (isinstance(details, dict) and entry.get("sourceId") == source_id
+                            and details.get("code") in {"NotFound", "ErrorItemNotFound", "ErrorInvalidIdMalformed"}):
+            raise UnresolvedOutlookIdentity(message)
+        raise RuntimeError(message)
     return clean_text(matches[0]["targetId"])
 
 

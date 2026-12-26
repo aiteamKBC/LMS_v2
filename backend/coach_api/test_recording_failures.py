@@ -8,12 +8,22 @@ from urllib.parse import urlencode
 
 from django.test import SimpleTestCase
 
+from .graph_transport import GraphRequestError
 from .recordings_errors import (CalendarOccurrenceChanged, ExternalMeetingTenant,
                                 TeamsMeetingUnavailable, evidence_failure)
 from .recordings_calendar_sync import graph_target
 
 
 class RecordingFailureTests(SimpleTestCase):
+    def test_transport_status_survives_without_a_nested_http_error(self):
+        for status, code, retryable in ((403, 'evidence_access_denied', False),
+                                        (404, 'evidence_meeting_unresolved', False),
+                                        (429, 'evidence_throttled', True),
+                                        (503, 'evidence_unavailable', True)):
+            with self.subTest(status=status):
+                failure = GraphRequestError('private diagnostic', status=status)
+                self.assertEqual(evidence_failure(failure), {'code': code, 'retryable': retryable})
+
     def test_permanent_boundaries_are_distinct_from_temporary_failures(self):
         for error, code in ((CalendarOccurrenceChanged(), 'evidence_occurrence_changed'),
                             (ExternalMeetingTenant(), 'evidence_external_tenant'),
@@ -38,6 +48,24 @@ class RecordingFailureTests(SimpleTestCase):
             with self.assertRaises(ExternalMeetingTenant):
                 graph_target({'owner':'coach@example.invalid'}, event)
         get.assert_not_called()
+
+    def test_missing_organizer_rechecks_only_the_original_occurrence_and_never_guesses_ownership(self):
+        context = {'owner': 'coach@example.invalid', 'event': 'one',
+                   'start': '2026-11-26T12:00:00+00:00', 'end': '2026-11-26T13:00:00+00:00'}
+        event = {'id': 'one', 'onlineMeeting': {'joinUrl': 'https://teams.microsoft.com/meet/session'},
+                 'start': {'dateTime': context['start']}, 'end': {'dateTime': context['end']}}
+        with patch('coach_api.views.get_graph_settings', return_value={'tenant_id': 'tenant'}), \
+                patch('coach_api.views.microsoft_graph_request', return_value=event) as request:
+            with self.assertRaises(TeamsMeetingUnavailable) as caught:
+                graph_target(context, event)
+            self.assertFalse(evidence_failure(caught.exception)['retryable'])
+            request.assert_called_once()
+            self.assertIn('/events/one?', request.call_args.args[1])
+            request.return_value = {**event, 'onlineMeeting': {'joinUrl': 'https://teams.microsoft.com/meet/replaced'},
+                                    'organizer': {'emailAddress': {'address': context['owner']}}}
+            with self.assertRaises(CalendarOccurrenceChanged):
+                graph_target(context, event)
+            self.assertEqual(request.call_count, 2)
 
     def test_rescheduled_entry_cannot_attach_the_new_occurrence_recording(self):
         context={'owner':'coach@example.invalid','event':'one','start':'2026-11-26T12:00:00+00:00','end':'2026-11-26T13:00:00+00:00'}

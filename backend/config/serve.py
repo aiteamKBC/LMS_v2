@@ -197,8 +197,10 @@ def _watch_memory(server: uvicorn.Server, options: RecycleOptions) -> None:
         return
 
 
-def _serve_worker(options: RecycleOptions, config: uvicorn.Config, sockets=None) -> None:
+def _serve_worker(options: RecycleOptions, config: uvicorn.Config, sockets=None, *, metric_sender=None) -> None:
     """Runs in each worker process (Multiprocess target)."""
+    from config.load_metric import install_sender
+    install_sender(metric_sender)
     server = uvicorn.Server(config)
     if not options.limit_mb:
         server.run(sockets=sockets)
@@ -286,13 +288,15 @@ def main(app: str = APP) -> None:
     # Same as uvicorn.run() with workers > 1, but each worker also watches its
     # memory (if a limit is set), and new workers get time to start up
     sock = config.bind_socket()
-    PatientMultiprocess(
-        config,
-        target=functools.partial(_serve_worker, options, config),
-        sockets=[sock],
-        boot_grace_seconds=max(0.0, _env_number('WORKER_BOOT_GRACE_SECONDS', 180)),
-        ping_timeout_seconds=max(1.0, _env_number('WORKER_PING_TIMEOUT_SECONDS', 30)),
-    ).run()
+    from config.load_metric import task_collector
+    with task_collector() as sender:
+        PatientMultiprocess(
+            config,
+            target=functools.partial(_serve_worker, options, config, metric_sender=sender),
+            sockets=[sock],
+            boot_grace_seconds=max(0.0, _env_number('WORKER_BOOT_GRACE_SECONDS', 180)),
+            ping_timeout_seconds=max(1.0, _env_number('WORKER_PING_TIMEOUT_SECONDS', 30)),
+        ).run()
 
 
 if __name__ == '__main__':
