@@ -340,7 +340,7 @@ def build_dashboard_header(source, kind, pk, now=None, include_pending_delivery=
             'week': {'deadlines': deadlines}, 'lectureHref': href, 'weeklyCandidates': weekly_candidates}
 
 
-def selected_header_modules(candidates, today):
+def selected_header_modules(candidates, today, *, current_only=False):
     """Resolve the visible list before projecting away scheduling inputs."""
     ordered = sorted(candidates, key=lambda m: (m.get('start_date') or '9999',
                                                m['title'].casefold(), str(m['id'])))
@@ -348,6 +348,8 @@ def selected_header_modules(candidates, today):
               and m['start_date'] <= today <= m['end_date']]
     if active:
         return ('Current modules' if len(active) > 1 else 'Current module'), active
+    if current_only:
+        return 'Current module', []
     upcoming = next((m for m in ordered if (m.get('start_date') or '') > today), None)
     if upcoming:
         return 'Next module', [upcoming]
@@ -381,7 +383,7 @@ def build_minimal_header(source, kind, pk, now=None, include_pending_delivery=Fa
         if phone:
             payload['coach']['phone'] = phone
     today = now.astimezone(UK).date().isoformat()
-    label, visible = selected_header_modules(header_modules(modules, source, card_day=today), today)
+    label, visible = selected_header_modules(header_modules(modules, source, card_day=today), today, current_only=True)
     _, weekly = selected_header_modules(weekly_header_candidates(modules, source), today)
     payload.update(moduleLabel=label, modules=[{'id': str(m['id']), 'title': m['title']} for m in visible],
                    initialWeeklyModuleId=str(weekly[0]['id']) if weekly else None)

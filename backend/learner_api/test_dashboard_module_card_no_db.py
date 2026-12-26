@@ -62,7 +62,8 @@ class DashboardModuleCardTests(unittest.TestCase):
     def test_dated_placement_keeps_priority_for_upcoming_teaching(self):
         upcoming = module('Next', start_date=date(2027, 1, 1), end_date=date(2027, 2, 1))
         result = home_card([upcoming, self.live], ['Next', 'Teaching'])
-        self.assertEqual((result['moduleLabel'], result['modules'][0]['id']), ('Next module', 'Next'))
+        self.assertEqual((result['moduleLabel'], result['modules']), ('Current module', []))
+        self.assertEqual(result['initialWeeklyModuleId'], 'Next')
 
     def test_never_promotes_history_other_programmes_archived_or_unassigned_modules(self):
         for extra, assigned in [
@@ -73,7 +74,14 @@ class DashboardModuleCardTests(unittest.TestCase):
         ]:
             with self.subTest(extra=extra, assigned=assigned):
                 result = home_card([self.old, {**self.live, **extra}], assigned)
-                self.assertEqual((result['moduleLabel'], result['modules'][0]['id']), ('Module', 'Undated'))
+                self.assertEqual((result['moduleLabel'], result['modules']), ('Current module', []))
+
+    def test_past_module_remains_available_to_weekly_learning_but_not_the_current_card(self):
+        past = module('Previous', start_date=date(2026, 9, 18), end_date=date(2026, 12, 11))
+        result = home_card([past], ['Previous'])
+        self.assertEqual(result['modules'], [])
+        self.assertEqual(result['moduleLabel'], 'Current module')
+        self.assertEqual(result['initialWeeklyModuleId'], 'Previous')
 
     def test_same_day_overlap_respects_the_uk_date_and_uses_the_existing_order(self):
         active = {**self.live, 'start_date': date(2026, 7, 2), 'end_date': date(2026, 7, 2)}

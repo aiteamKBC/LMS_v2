@@ -150,6 +150,36 @@ class DashboardMonthlyHoursTests(SimpleTestCase):
 
 
 class DashboardTabEndpointTests(SimpleTestCase):
+    def test_overview_applies_free_course_separation_for_both_learner_types_and_staff(self):
+        from . import dashboard_course_visibility
+        for kind in ('commercial', 'apprenticeship'):
+            for role, subject in (('learner', 201), ('staff', 7)):
+                with self.subTest(kind=kind, role=role), patch.object(
+                        dashboard_course_visibility, 'without_free_course_charts',
+                        return_value={'modules': [], 'programme': []}) as filtered:
+                    response, _ = self.call(kind=kind, tab='overview',
+                        account=SimpleNamespace(role=role, subject_id=subject))
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(json.loads(response.content), {'modules': [], 'programme': []})
+                    filtered.assert_called_once()
+                    self.assertEqual(filtered.call_args.args[1].pk, 201)
+
+    def test_overview_classification_failure_returns_retryable_error(self):
+        from . import dashboard_course_visibility
+        with patch.object(dashboard_course_visibility, 'without_free_course_charts',
+                          side_effect=DatabaseError('classification unavailable')):
+            response, _ = self.call(tab='overview', account=SimpleNamespace(role='learner', subject_id=201))
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn('modules', json.loads(response.content))
+
+    def test_other_tabs_do_not_apply_overview_chart_filter(self):
+        from . import dashboard_course_visibility
+        with patch.object(dashboard_course_visibility, 'without_free_course_charts') as filtered:
+            for tab in ('monthly', 'training'):
+                response, _ = self.call(tab=tab, account=SimpleNamespace(role='learner', subject_id=201))
+                self.assertEqual(response.status_code, 200)
+            filtered.assert_not_called()
+
     def call(self, *, kind='commercial', tab='monthly', account=None, missing=False, error=None, method='get'):
         from django.core.cache import cache
         # Every call below installs a different synthetic source/projection.
