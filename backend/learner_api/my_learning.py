@@ -22,6 +22,7 @@ from old_otjh.repository import request_read_scope
 from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
 from curriculum_api.canonical_read_sql import module_expected_otjh_sql
 from curriculum_api.catalogue.infrastructure.course_storage_reads import read_sql
+from curriculum_api.catalogue.infrastructure.canonical_read_sql import current_status_sql
 
 from .response_cache import cached_learner_read
 from .weekly_read_cache import weekly_read_scope
@@ -39,6 +40,7 @@ from .activity_requirements import has_required_hours, required_counts
 from .legacy_planned_hours import is_imported_module, planned_hours
 from .planned_module_metadata import with_legacy_targets
 from .projection_performance import projection_stage, local_catalogue_trace
+from .module_placement_sql import current_module_sql
 
 # Created_users stores placement ids only. The programme/cohort/group names are
 # EnrolmentUser properties resolved from the pk (_learner_placement_names), so
@@ -1057,12 +1059,12 @@ def historical_free_course_ids(cards):
         SELECT lineage.source_course_ref, min(f.id) AS free_course_id
         FROM lineage JOIN curriculum.free_courses f
           ON f.id IN ('FREECOURSE-MM-' || lineage.module_id, 'FREECOURSE-MBA-' || lineage.module_id)
-        WHERE f.deleted_at IS NULL AND f.converted_at IS NULL
+        WHERE {current_status_sql('f')}
           AND NOT EXISTS (
               SELECT 1 FROM curriculum.modules m
               WHERE m.module_catalogue_id IN (lineage.curriculum_module_ref, lineage.module_id, f.id)
                 AND m.source_type IS DISTINCT FROM 'free_course'
-                AND (m.deleted_at IS NULL OR coalesce(m.deleted_via_parent,'')<>'')
+                AND {current_module_sql('m')}
           )
         GROUP BY lineage.source_course_ref
         HAVING count(DISTINCT f.id)=1
