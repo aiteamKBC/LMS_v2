@@ -26,6 +26,39 @@ const selected = (activities: CanonicalSelectedWeek['activities']): CanonicalSel
   summary: { otjhHours: 3, plannedOtjhHours: 4, ksbCount: 7, achievedKsbCount: 2, untimedActivities: 0 } });
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
+it.each([
+  'MOD-20260912133526796221', 'MOD-20260916132543446957B40D238B7516',
+  'MOD-20261001110237531696ACBE5C3BB08E', 'MOD-20261205191403789707342B16AD810F',
+].flatMap(moduleId => ['commercial', 'apprenticeship'].map(kind => ({ moduleId, kind }))))(
+  'hides weekly and Point guidance only in Risk ($moduleId, $kind)', async ({ moduleId, kind }) => {
+    mocks.identity.kind = kind;
+    const assigned = selected([guide('G1'), guide('G2'), activity('R')]);
+    const before = JSON.stringify(assigned);
+    mocks.guidance.mockResolvedValue({ resourceUrls: [], components: [
+      { componentId: 'G1', contentHtml: '<p>Weekly instructions</p>' },
+      { componentId: 'G2', contentHtml: '<p>Point instructions</p>' },
+    ] });
+    const content = (currentModuleId: string) => <StudioGuidanceProvider week={{ ...week, moduleId: currentModuleId }} selected={assigned}>
+      <StudioGuidance ids={['G1']} title="Week" /><StudioGuidance ids={['G2']} title="Point" />
+      <p>Assigned learning materials</p>
+    </StudioGuidanceProvider>;
+    const page = render(content(moduleId));
+    expect(screen.queryByRole('region', { name: /Learning guidance/ })).toBeNull();
+    expect(screen.queryByText('Learning guidance')).toBeNull();
+    expect(screen.getByText('Assigned learning materials')).toBeVisible();
+    expect(mocks.guidance).not.toHaveBeenCalled();
+    expect(mocks.detail).not.toHaveBeenCalled();
+    expect(JSON.stringify(assigned)).toBe(before);
+
+    page.rerender(content('MOD-KBC-PMP-M01-SMR'));
+    expect(await screen.findByText('Weekly instructions')).toBeVisible();
+    expect(screen.getByText('Point instructions')).toBeVisible();
+    page.rerender(content(moduleId));
+    expect(screen.queryByRole('region', { name: /Learning guidance/ })).toBeNull();
+    expect(mocks.guidance).toHaveBeenCalledTimes(2);
+  },
+);
+
 it('requires the explicit boolean, independent of title, type, optional or required flags', () => {
   for (const value of [undefined, false, 'true', 1, null]) expect(isStudioNavigationOnly(activity('Week overview', { studio: { navigationOnly: value }, optional: true, required: false }))).toBe(false);
   for (const type of ['reading', 'audio', 'video', 'quiz', 'reflection']) expect(isStudioNavigationOnly(guide('No title clues', { type }))).toBe(true);

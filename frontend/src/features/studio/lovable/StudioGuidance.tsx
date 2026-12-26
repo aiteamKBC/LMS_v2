@@ -4,14 +4,14 @@ import { Lightbulb } from 'lucide-react';
 import type { LearnerComponentEntry, LearnerKind } from '@/api/learnerDetail';
 import type { CanonicalSelectedWeek, CanonicalWeek } from '@/api/weeklyLearning';
 import { AuthoredContent } from '@/components/feature/AuthoredContent';
-import { isStudioNavigationOnly } from '../week/presentation';
+import { isRiskModule, isStudioNavigationOnly } from '../week/presentation';
 import { useReferenceStudio } from './context';
 import { guidanceResourceKey, navigationGuidanceHtml } from './navigationGuidance';
 import { readStudioGuidance } from './studioGuidanceRead';
 import { useVisibleResource } from './useVisibleResource';
 
 type Entry = { html?: string; error?: string };
-const GuidanceContext = createContext<{ entries: Record<string, Entry>; request: (ids: string[], retry?: boolean) => void }>({ entries: {}, request: () => {} });
+const GuidanceContext = createContext<{ enabled: boolean; entries: Record<string, Entry>; request: (ids: string[], retry?: boolean) => void }>({ enabled: true, entries: {}, request: () => {} });
 
 /** Only visible guidance requests content; ordinary activity details stay unopened. */
 export function StudioGuidanceProvider({ week, selected, children }: { week: CanonicalWeek; selected: CanonicalSelectedWeek; children: ReactNode }) {
@@ -60,11 +60,12 @@ function GuidanceStore({ kind, learnerId, week, guideIds, children }: {
     }
     return result;
   }, [raw, urls, allowed]);
-  return <GuidanceContext.Provider value={{ entries, request }}>{children}</GuidanceContext.Provider>;
+  return <GuidanceContext.Provider value={{ enabled: !isRiskModule(week.moduleId), entries, request }}>{children}</GuidanceContext.Provider>;
 }
 
 export function StudioGuidance({ ids, title }: { ids: string[]; title: string }) {
-  return ids.length ? <VisibleGuidance ids={ids} title={title} /> : null;
+  const { enabled } = useContext(GuidanceContext);
+  return enabled && ids.length ? <VisibleGuidance ids={ids} title={title} /> : null;
 }
 
 function VisibleGuidance({ ids, title }: { ids: string[]; title: string }) {

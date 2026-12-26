@@ -9,6 +9,44 @@ from .weekly_presentation import weekly_presentation
 
 
 class RiskStudioTests(SimpleTestCase):
+    def test_reuploaded_poster_keeps_its_weekly_cover_without_the_imported_filename(self):
+        module = 'MOD-20260916132543446957B40D238B7516'
+        component = 'ASSIGNED-POSTER'
+        data = dict(masterstudyCourseId=121603, masterstudySectionId=3386,
+                    masterstudyMaterialId=34954, teachingWeek=6)
+        url = f'/curriculum_api/curriculum/uploads/{module}/{component}/Risk-Week-06-Poster-20261217.pdf'
+        row = dict(id=component, type='reading', title='Weekly poster', module_catalogue_id=module,
+                   week_id='W6', presentation=data, poster_resources={
+                       'uploadSource': 'Device upload', 'uploadedFileUrl': url,
+                       'resourceUrl': 'https://example.test/obsolete.pdf'})
+        original = copy.deepcopy(row)
+        with patch('learner_api.weekly_presentation.canonical_learning.query',
+                   side_effect=lambda *_: [copy.deepcopy(row)]):
+            result = weekly_presentation(module, 'W6', [component], studio=True)
+            self.assertEqual(result[component]['studio'].get('poster'), {'url': url, 'version': None})
+            self.assertEqual(weekly_presentation(module, 'W6', [component]), {component: {}})
+            self.assertEqual(weekly_presentation(module, 'W6', ['OTHER'], studio=True), {})
+        self.assertEqual(row, original)
+
+    def test_reuploaded_poster_requires_verified_role_and_its_own_upload_scope(self):
+        module = 'MOD-20260916132543446957B40D238B7516'
+        data = dict(masterstudyCourseId=121603, masterstudySectionId=3386,
+                    masterstudyMaterialId=34954, teachingWeek=6)
+        metadata = {'studio': risk_studio_fields(module, data)}
+        prefix = f'/curriculum_api/curriculum/uploads/{module}/ASSIGNED'
+        for url in (f'{prefix}/../OTHER/poster.pdf', f'{prefix}/nested/poster.pdf',
+                    f'{prefix}/image.png', f'{prefix.replace("ASSIGNED", "OTHER")}/poster.pdf',
+                    f'{prefix.replace(module, "OTHER-MODULE")}/poster.pdf',
+                    f'https://example.test{prefix}/poster.pdf'):
+            with self.subTest(url=url):
+                self.assertEqual(poster_fields(module, 'W6', 'ASSIGNED', metadata, {'resourceUrl': url}), {})
+        url = f'{prefix}/replacement.pdf'
+        for changes in ({'masterstudyMaterialId': 34959}, {'masterstudySectionId': 3387},
+                        {'masterstudyCourseId': 1}, {'teachingWeek': 5}, {'pointNumber': 1}):
+            with self.subTest(changes=changes):
+                self.assertEqual(poster_fields(module, 'W6', 'ASSIGNED', {
+                    'studio': risk_studio_fields(module, {**data, **changes})}, {'resourceUrl': url}), {})
+
     def test_all_four_versions_and_fourteen_teaching_weeks(self):
         self.assertEqual(len(RISK_MODULES), 4)
         self.assertEqual(len(CATALOGUE['weekly']), 70)
