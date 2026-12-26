@@ -233,6 +233,44 @@ MOVED_SPLITS = frozenset({
     "coach_api.reviews.infrastructure.attendance_link_reads",  # from reviews.api.review_attendance_links
     "coach_api.reviews.application.review_resources",          # from reviews.api.migrated_intelligence_views
     "coach_api.reviews.infrastructure.review_graph_resources", # from reviews.api.migrated_intelligence_views
+    "coach_api.ai_feedback.domain.draft_values",               # from marking.api.ai_marking
+    "coach_api.ai_feedback.domain.evidence_text",              # from marking.api.ai_marking
+    "coach_api.ai_feedback.domain.prompt_text",                # from marking.api.ai_marking
+    "coach_api.ai_feedback.infrastructure.evidence_files",     # from marking.api.ai_marking
+    "coach_api.ai_feedback.infrastructure.ksb_sources",        # from marking.api.ai_marking
+    "coach_api.ai_feedback.infrastructure.policy_files",       # from marking.api.ai_marking
+    "coach_api.ai_feedback.infrastructure.learner_context",    # from marking.api.ai_marking
+    "coach_api.ai_feedback.infrastructure.openai_calls",       # from marking.api.ai_marking
+    "coach_api.ai_feedback.application.feedback_drafts",       # from marking.api.ai_marking
+    "coach_api.ai_feedback.api.submission_scope",              # from marking.api.ai_marking
+    "coach_api.ai_feedback.api.draft_views",                   # from marking.api.ai_marking
+    "coach_api.recording_storage.domain.blob_names",           # from recordings.infrastructure.recording_archive
+    "coach_api.recording_storage.infrastructure.archive_settings", # from recordings.infrastructure.recording_archive
+    "coach_api.recording_storage.infrastructure.coach_recordings", # from recordings.infrastructure.recording_archive
+    "coach_api.recording_storage.infrastructure.coach_transcripts", # from recordings.infrastructure.recording_archive
+    "coach_api.recording_storage.infrastructure.live_session_archive", # from recordings.infrastructure.recording_archive
+    "coach_api.case_file_sections.api.section_projections",   # from caseload.api.case_file
+    "coach_api.case_file_sections.api.case_file_context",     # from caseload.api.case_file
+    "coach_api.case_file_sections.application.plan_tabs",     # from caseload.api.case_file
+    "coach_api.case_file_sections.api.overview",              # from caseload.api.case_file
+    "coach_api.case_file_sections.api.header_summary",        # from caseload.api.case_file
+    "coach_api.recording_sessions.infrastructure.roster_reads", # from recordings.api.recordings_api
+    "coach_api.recording_sessions.api.transport",             # from recordings.api.recordings_api
+    "coach_api.recording_sessions.api.roster_views",          # from recordings.api.recordings_api
+    "coach_api.recording_sessions.api.calendar_views",        # from recordings.api.recordings_api
+    "coach_api.recording_sessions.api.session_access",        # from recordings.api.recordings_api
+    "coach_api.recording_sessions.api.session_views",         # from recordings.api.recordings_api
+    "coach_api.recording_sessions.api.evidence_views",        # from recordings.api.recordings_api
+    "coach_api.review_intelligence.api.review_association",   # from reviews.api.migrated_intelligence_views
+    "coach_api.review_intelligence.api.intelligence_payload", # from reviews.api.migrated_intelligence_views
+    "coach_api.review_intelligence.application.session_evidence", # from reviews.api.migrated_intelligence_views
+    "coach_api.review_intelligence.api.check_session_views",  # from reviews.api.migrated_intelligence_views
+    "coach_api.review_intelligence.api.intelligence_views",   # from reviews.api.migrated_intelligence_views
+    "coach_api.aptem_reconciliation.application.reconciliation_codes", # from reviews.infrastructure.aptem_review_reconciliation
+    "coach_api.aptem_reconciliation.application.history_links", # from reviews.infrastructure.aptem_review_reconciliation
+    "coach_api.aptem_reconciliation.application.booking_rows", # from reviews.infrastructure.aptem_review_reconciliation
+    "coach_api.aptem_reconciliation.application.review_classification", # from reviews.infrastructure.aptem_review_reconciliation
+    "coach_api.aptem_reconciliation.infrastructure.reconciliation_preview", # from reviews.infrastructure.aptem_review_reconciliation
 })
 
 

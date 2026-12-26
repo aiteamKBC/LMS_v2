@@ -29,6 +29,7 @@ EXPECTED_AI_TIMEOUT = Timeout(75, connect=5.0)
 # The clients REL-8 bounded. Each must keep the library's 5 s connect limit.
 REL8_CLIENTS = (
     'coach_api/marking/api/ai_marking.py',  # was coach_api/ai_marking.py
+    'coach_api/ai_feedback/infrastructure/openai_calls.py',  # was coach_api/marking/api/ai_marking.py
     'coach_api/meetings/application/summaries.py',  # was coach_api/views.py
     'engagement_api/ai.py',
     'quiz_api/views.py',

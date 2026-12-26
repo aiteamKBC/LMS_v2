@@ -356,6 +356,9 @@ class CustomPromptTests(SimpleTestCase):
         from . import ai_marking
 
         source = Path(ai_marking.__file__).read_text(encoding="utf-8")
+        # The code moved into coach_api/ai_feedback/; read those files too.
+        moved = Path(ai_marking.__file__).resolve().parents[2] / "ai_feedback"
+        source += "".join(path.read_text(encoding="utf-8") for path in sorted(moved.rglob("*.py")))
 
         self.assertNotIn("write_text", source)
 class MissingPromptFileTests(SimpleTestCase):

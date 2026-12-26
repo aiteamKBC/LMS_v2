@@ -2,9 +2,13 @@
 
 Provider identities come from the original meeting, never from the URL text or
 the position of a week. No meeting/invitation is created, moved or cancelled.
+
+The request checks, the review salt and digest and ``LinkError`` live in
+``curriculum_api/existing_series/domain/link_rules.py`` and are re-exported here, so
+callers keep importing them from this module. Everything else stays: it reads through
+``views``, and tests patch ``module_targets``, ``preview``, ``transaction`` and
+``connection`` here, which these callers read from this module's globals.
 """
-import hashlib
-import json
 import logging
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, unquote, urlencode, urlsplit
@@ -19,45 +23,16 @@ from django.views.decorators.http import require_POST
 from .teams_external_calendar import external_calendar_settings, instant
 from .teams_imported_participants import join_context_oid
 from .session_graph import collection
+from .existing_series.domain.link_rules import (  # noqa: F401 - compatibility exports
+    LinkError,
+    OFF,
+    SALT,
+    digest,
+    request_values,
+    text,
+)
 
-SALT = 'curriculum.existing-teams-series.v1'
-OFF = {'cancelled', 'canceled', 'deleted', 'failed', 'superseded'}
 logger = logging.getLogger(__name__)
-
-
-class LinkError(ValueError):
-    def __init__(self, message, status=409):
-        super().__init__(message)
-        self.status = status
-
-
-def text(value):
-    return str(value or '').strip()
-
-
-def digest(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
-
-
-def request_values(payload):
-    link = text(payload.get('link'))
-    try:
-        url = urlsplit(link)
-        if url.port not in (None, 443):
-            raise ValueError()
-    except ValueError as exc:
-        raise LinkError('Paste a valid original Teams meeting link.', 400) from exc
-    if (url.scheme != 'https' or url.hostname not in {'teams.microsoft.com', 'teams.cloud.microsoft'}
-            or url.username or url.password or len(link) > 8192):
-        raise LinkError('Paste the original https://teams.microsoft.com meeting link.', 400)
-    raw = payload.get('weekIds')
-    if not isinstance(raw, list) or not raw or len(raw) > 200 or any(not isinstance(x, str) for x in raw):
-        raise LinkError('Choose the saved live-session weeks to link.', 400)
-    weeks = sorted(set(text(x) for x in raw if text(x)))
-    mailbox = text(payload.get('calendarMailbox'))
-    if not weeks or len(mailbox) > 254 or any(x in mailbox for x in ('/', '\\', '?', '#')):
-        raise LinkError('Check the selected weeks and calendar mailbox.', 400)
-    return {'link': link, 'weekIds': weeks, 'calendarMailbox': mailbox}
 
 
 def module_targets(module_id, week_ids):

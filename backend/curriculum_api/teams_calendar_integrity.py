@@ -37,871 +37,170 @@ The event log lives in ``curriculum.teams_calendar_integrity_events``
 (``backend/sql/2026-10-08_teams_calendar_integrity_events.sql``). Until that
 table is applied every write here is skipped with a warning and health says
 attribution is unavailable; no save is ever failed for want of it.
+
+This module is now a compatibility facade. The vocabulary, the pure values, run
+judgement, session classification, the resolution preview, the event log, the
+request attribution, the status-check snapshot, the Graph transport and the
+reconcile and lifecycle notes live in ``curriculum_api/calendar_integrity/`` and are
+re-exported below. What still reads ``curriculum_api.views`` (loading a calendar,
+evidence, the resolutions and the three staff views) stays here, because context
+layers may not import their app's ``views``. Callers and tests keep using
+``curriculum_api.teams_calendar_integrity`` unchanged; ``forward_attribute_writes``
+passes a patch of a re-exported name on to the module that now defines it.
 """
 from __future__ import annotations
 
 import functools
-import hashlib
+import hashlib  # noqa: F401 - teams_calendar_integrity stays the patch point
 import json
 import logging
-import uuid
+import uuid  # noqa: F401 - teams_calendar_integrity stays the patch point
 from datetime import datetime, timedelta, timezone
 from urllib import parse as urllib_parse
 
 from django.db import DatabaseError, connection, transaction
 
+from curriculum_api.calendar_integrity.domain.integrity_vocabulary import (  # noqa: F401 - teams_calendar_integrity stays the patch point
+    ACTIONS,
+    ACTION_INTENTIONAL,
+    ACTION_KEEP,
+    ACTION_LABELS,
+    ACTION_REASSOCIATE,
+    ACTION_RECHECK,
+    ACTION_REOPEN,
+    ACTION_REPLACE,
+    DEFAULT_PAGE_SIZE,
+    EVENT_COMPLETED,
+    EVENT_INTENTIONAL,
+    EVENT_KEPT,
+    EVENT_MISSING,
+    EVENT_PREMATURE_RUN,
+    EVENT_REASSOCIATED,
+    EVENT_RECONCILED,
+    EVENT_REOPENED,
+    EVENT_REPLACEMENT,
+    EVENT_REPLACEMENT_FAILED,
+    EVENT_REPLACEMENT_UNCERTAIN,
+    EVENT_VERIFIED,
+    EVENT_VERIFY_FAILED,
+    FILTERS,
+    HEALTH_ATTENTION,
+    HEALTH_FAILED,
+    HEALTH_HEALTHY,
+    HEALTH_PENDING,
+    INTEGRITY_CONFLICT,
+    INTEGRITY_FAILED,
+    INTEGRITY_MISSING,
+    INTEGRITY_REQUIRED,
+    INTEGRITY_VERIFIED,
+    LIFECYCLE_TYPES,
+    MAX_PAGE_SIZE,
+    MEETING_ADDITIONAL,
+    MEETING_MAIN,
+    MEETING_STANDALONE,
+    MEMBERSHIP_CANCELLED,
+    MEMBERSHIP_IN_PLAN,
+    MEMBERSHIP_NOT_IN_PLAN,
+    ORIGIN_MANUAL,
+    ORIGIN_SCHEDULED,
+    ORIGIN_SYSTEM,
+    ORIGIN_UNKNOWN,
+    ORIGIN_USER_BACKGROUND,
+    PREMATURE_CONFIRMED_GAP,
+    RESOLUTION_EVENTS,
+    STALE_AFTER,
+)
+from curriculum_api.calendar_integrity.domain.meeting_values import (  # noqa: F401 - teams_calendar_integrity stays the patch point
+    as_utc,
+    clean,
+    iso,
+    join_ref,
+    meeting_reference,
+    minute_key,
+    parse_json,
+    row_meeting_reference,
+)
+from curriculum_api.calendar_integrity.domain.run_judgement import (  # noqa: F401 - teams_calendar_integrity stays the patch point
+    LATE_RUN_TOLERANCE,
+    RUN_AFTER_SESSION,
+    RUN_BEFORE_SESSION,
+    RUN_TEST_OPEN,
+    TEST_OPEN_SECONDS,
+    completion_to_reopen,
+    lifecycle_issues,
+    lifecycle_state,
+    off_schedule_runs,
+    run_not_delivery,
+    run_precedes_session,
+    run_replaces_stored,
+    stored_run_is_delivery,
+)
+from curriculum_api.calendar_integrity.domain.missing_occurrences import (  # noqa: F401 - teams_calendar_integrity stays the patch point
+    missing_numbers,
+    without_missing,
+)
+from curriculum_api.calendar_integrity.domain.session_classification import (  # noqa: F401 - teams_calendar_integrity stays the patch point
+    build_health,
+    category_warnings,
+    classify_session,
+    creation_event_for,
+    describe_attribution,
+    has_confirmed_issue,
+    latest_reconcile,
+    latest_verification,
+    legitimate_links,
+    matches_filter,
+    meeting_type,
+    membership,
+    needs_attention,
+    page_of,
+    resolution_for,
+    session_title,
+    summarize,
+    timeline_entry,
+)
+from curriculum_api.calendar_integrity.domain.resolution_preview import (  # noqa: F401 - teams_calendar_integrity stays the patch point
+    ResolutionRefused,
+    build_preview,
+    preview_token,
+    replacement_transaction_id,
+    resolution_options,
+)
+from curriculum_api.calendar_integrity.infrastructure.request_attribution import (  # noqa: F401 - teams_calendar_integrity stays the patch point
+    current_attribution,
+    new_correlation_id,
+)
+from curriculum_api.calendar_integrity.infrastructure.integrity_log import (  # noqa: F401 - teams_calendar_integrity stays the patch point
+    EVENTS_TABLE,
+    _AVAILABLE,
+    build_event,
+    events_available,
+    read_events,
+    record_event,
+    reset_availability,
+)
+from curriculum_api.calendar_integrity.infrastructure.sync_snapshot import (  # noqa: F401 - teams_calendar_integrity stays the patch point
+    load_snapshot,
+)
+from curriculum_api.calendar_integrity.infrastructure.graph_reads import (  # noqa: F401 - teams_calendar_integrity stays the patch point
+    graph,
+    graph_instant,
+)
+from curriculum_api.calendar_integrity.application.reconcile_log import (  # noqa: F401 - teams_calendar_integrity stays the patch point
+    known_missing_numbers,
+    record_reconcile,
+)
+from curriculum_api.calendar_integrity.application.lifecycle_notes import (  # noqa: F401 - teams_calendar_integrity stays the patch point
+    _NOTED_PREMATURE,
+    note_completion,
+    note_premature_run,
+    note_reopened_by_sync,
+)
+
 logger = logging.getLogger(__name__)
-
-EVENTS_TABLE = 'curriculum.teams_calendar_integrity_events'
-
-# ------------------------------------------------------------------ vocabulary
-
-MEETING_MAIN = 'main'
-MEETING_ADDITIONAL = 'additional'
-MEETING_STANDALONE = 'standalone'
-
-INTEGRITY_VERIFIED = 'verified'
-INTEGRITY_CONFLICT = 'link_conflict'
-INTEGRITY_MISSING = 'missing'
-INTEGRITY_REQUIRED = 'verification_required'
-INTEGRITY_FAILED = 'verification_failed'
-
-MEMBERSHIP_IN_PLAN = 'in_plan'
-MEMBERSHIP_NOT_IN_PLAN = 'not_in_plan'
-MEMBERSHIP_CANCELLED = 'manually_cancelled'
-
-HEALTH_HEALTHY = 'healthy'
-HEALTH_ATTENTION = 'attention_required'
-HEALTH_PENDING = 'verification_pending'
-HEALTH_FAILED = 'verification_failed'
-
-# Who started something. Kept apart from the executor: the LMS service account
-# executes every Microsoft write, and "System" alone says nothing about why.
-ORIGIN_MANUAL = 'manual_user'
-ORIGIN_USER_BACKGROUND = 'user_initiated_background'
-ORIGIN_SCHEDULED = 'scheduled_automation'
-ORIGIN_SYSTEM = 'backend_system'
-ORIGIN_UNKNOWN = 'unknown_historical'
-
-# Event types written to the log.
-EVENT_RECONCILED = 'calendar_reconciled'
-EVENT_MISSING = 'occurrence_missing_detected'
-EVENT_VERIFIED = 'verification_succeeded'
-EVENT_VERIFY_FAILED = 'verification_failed'
-EVENT_REPLACEMENT = 'replacement_created'
-EVENT_REPLACEMENT_UNCERTAIN = 'replacement_creation_uncertain'
-EVENT_REPLACEMENT_FAILED = 'replacement_creation_failed'
-EVENT_REASSOCIATED = 'session_reassociated'
-EVENT_INTENTIONAL = 'marked_intentional'
-EVENT_KEPT = 'kept_existing'
-EVENT_COMPLETED = 'lifecycle_completed'
-EVENT_PREMATURE_RUN = 'lifecycle_premature_run_ignored'
-EVENT_REOPENED = 'lifecycle_reopened'
-
-RESOLUTION_EVENTS = (EVENT_INTENTIONAL, EVENT_KEPT)
-
-#: A linked run that ended this long before the scheduled start is a confirmed lifecycle error.
-PREMATURE_CONFIRMED_GAP = timedelta(hours=12)
-
-#: A status check older than this is shown as stale, never as a fresh check.
-STALE_AFTER = timedelta(hours=24)
-
-DEFAULT_PAGE_SIZE = 25
-MAX_PAGE_SIZE = 100
-
-FILTERS = ('all', 'main', 'additional', 'standalone', 'link_conflict', 'missing', 'lifecycle', 'audit', 'not_in_plan')
-
-
-# --------------------------------------------------------------------- helpers
-
-def clean(value):
-    return '' if value is None else str(value).strip()
-
-
-def as_utc(value):
-    """Aware UTC from a stored (naive UTC) timestamp, an aware one or ISO text."""
-    if value is None or value == '':
-        return None
-    if isinstance(value, str):
-        try:
-            value = datetime.fromisoformat(value.replace('Z', '+00:00'))
-        except ValueError:
-            return None
-    if not isinstance(value, datetime):
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
-
-
-def minute_key(value):
-    instant = as_utc(value)
-    return instant.replace(second=0, microsecond=0).isoformat(timespec='minutes') if instant else ''
-
-
-def iso(value):
-    instant = as_utc(value)
-    return instant.isoformat() if instant else ''
-
-
-def join_ref(join_url):
-    """A short, stable reference to a join link that is not the link itself.
-
-    Join links are the capability to enter a meeting, so the log keeps a digest:
-    two references are equal exactly when the links are, and the log can never
-    leak a way in.
-    """
-    url = clean(join_url)
-    return hashlib.sha256(url.encode('utf-8')).hexdigest()[:16] if url else ''
-
-
-def parse_json(value, fallback):
-    if value is None or value == '':
-        return fallback
-    if isinstance(value, (dict, list)):
-        return value
-    try:
-        parsed = json.loads(value)
-    except (TypeError, ValueError):
-        return fallback
-    return parsed if isinstance(parsed, type(fallback)) else fallback
-
-
-def meeting_reference(event_id='', join_url='', online_meeting_id=''):
-    return {'eventId': clean(event_id), 'onlineMeetingId': clean(online_meeting_id), 'joinRef': join_ref(join_url)}
-
-
-def row_meeting_reference(row):
-    return meeting_reference(row.get('graph_event_id'), row.get('join_url'), row.get('online_meeting_id'))
-
-
-# ---------------------------------------------------------------- attribution
-
-def current_attribution(job_id='', trigger=''):
-    """Who started what is being recorded, read from the request -- never guessed.
-
-    * a signed-in person acting directly            -> manual_user
-    * the LMS working inside a person's request     -> user_initiated_background
-    * a job/worker with no person behind it         -> scheduled_automation
-    * anything else                                 -> backend_system
-    """
-    from . import versioning
-
-    context = versioning.current_context()
-    actor = versioning.current_actor()
-    triggered = context.get('triggered_by') or {}
-    kind = versioning.actor_type()
-    initiated_by = {'email': clean(actor.get('email')), 'name': clean(actor.get('name'))}
-    if kind == versioning.ACTOR_USER and initiated_by['email']:
-        origin = ORIGIN_MANUAL
-    elif clean(triggered.get('email')):
-        origin = ORIGIN_USER_BACKGROUND
-        initiated_by = {'email': clean(triggered.get('email')), 'name': clean(triggered.get('name'))}
-    elif job_id or kind == versioning.ACTOR_JOB:
-        origin = ORIGIN_SCHEDULED
-        initiated_by = {'email': '', 'name': ''}
-    else:
-        origin = ORIGIN_SYSTEM
-        initiated_by = {'email': '', 'name': ''}
-    metadata = context.get('metadata') or {}
-    return {
-        'origin': origin,
-        'initiatedBy': initiated_by,
-        'trigger': clean(trigger) or clean(metadata.get('page_label')) or clean(metadata.get('request_path')),
-        'jobId': clean(job_id),
-    }
-
-
-def new_correlation_id():
-    return uuid.uuid4().hex
-
-
-# --------------------------------------------------------------- the event log
-
-_AVAILABLE = {}
-
-
-def events_available():
-    """Whether the integrity log table exists. Probed once per process, never raises."""
-    if 'events' in _AVAILABLE:
-        return _AVAILABLE['events']
-    available = False
-    try:
-        if connection.vendor == 'postgresql':
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT to_regclass('curriculum.teams_calendar_integrity_events')")
-                available = bool(cursor.fetchone()[0])
-    except Exception:
-        # Any failure to probe means "not available": a save never fails for it.
-        available = False
-    if available:
-        _AVAILABLE['events'] = True
-    return available
-
-
-def reset_availability():
-    _AVAILABLE.clear()
-
-
-def build_event(live_session_id, event_type, *, session_number=None, module_catalogue_id='', outcome='success',
-                before=None, after=None, detail=None, correlation_id='', job_id='', trigger='', attribution=None):
-    """The row one integrity event is stored as. Pure; tested without a database."""
-    who = attribution or current_attribution(job_id=job_id, trigger=trigger)
-    return {
-        'id': f'TCI-{uuid.uuid4().hex.upper()}',
-        'live_session_id': clean(live_session_id),
-        'module_catalogue_id': clean(module_catalogue_id),
-        'session_number': int(session_number) if session_number not in (None, '') else None,
-        'event_type': clean(event_type)[:64],
-        'origin': who['origin'],
-        'initiated_by_email': clean(who['initiatedBy'].get('email'))[:320],
-        'initiated_by_name': clean(who['initiatedBy'].get('name'))[:500],
-        'executed_by': 'LMS service account',
-        'trigger': clean(who.get('trigger'))[:200],
-        'job_id': clean(who.get('jobId') or job_id)[:128],
-        'correlation_id': clean(correlation_id)[:64],
-        'meeting_before': before or {},
-        'meeting_after': after or {},
-        'outcome': clean(outcome)[:32] or 'success',
-        'detail': detail or {},
-        'created_at': datetime.now(timezone.utc),
-    }
-
-
-def record_event(live_session_id, event_type, **kwargs):
-    """Write one integrity event. Never raises and never fails the caller's save."""
-    try:
-        event = build_event(live_session_id, event_type, **kwargs)
-    except Exception:
-        logger.warning('Could not build a Teams integrity event.', exc_info=True)
-        return None
-    if not events_available():
-        logger.warning('Teams integrity log is not provisioned; %s for %s was not recorded. '
-                       'Apply backend/sql/2026-10-08_teams_calendar_integrity_events.sql.', event_type, live_session_id)
-        return None
-    try:
-        with transaction.atomic(), connection.cursor() as cursor:
-            cursor.execute(
-                f'''INSERT INTO {EVENTS_TABLE} (id, live_session_id, module_catalogue_id, session_number, event_type,
-                    origin, initiated_by_email, initiated_by_name, executed_by, trigger, job_id, correlation_id,
-                    meeting_before, meeting_after, outcome, detail, created_at)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s::jsonb, %s)''',
-                [event['id'], event['live_session_id'], event['module_catalogue_id'], event['session_number'],
-                 event['event_type'], event['origin'], event['initiated_by_email'], event['initiated_by_name'],
-                 event['executed_by'], event['trigger'], event['job_id'], event['correlation_id'],
-                 json.dumps(event['meeting_before'], default=str), json.dumps(event['meeting_after'], default=str),
-                 event['outcome'], json.dumps(event['detail'], default=str), event['created_at']],
-            )
-    except Exception:
-        logger.warning('Could not record Teams integrity event %s.', event_type, exc_info=True)
-        return None
-    return event
-
-
-def read_events(live_session_ids, limit=500):
-    """Events for these calendars, oldest first. Empty when the log is not provisioned."""
-    ids = [clean(value) for value in live_session_ids if clean(value)]
-    if not ids or not events_available():
-        return []
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                f'''SELECT id, live_session_id, module_catalogue_id, session_number, event_type, origin,
-                    initiated_by_email, initiated_by_name, executed_by, trigger, job_id, correlation_id,
-                    meeting_before, meeting_after, outcome, detail, created_at
-                    FROM {EVENTS_TABLE} WHERE live_session_id = ANY(%s)
-                    ORDER BY created_at DESC LIMIT %s''',
-                [ids, int(limit)],
-            )
-            columns = [column[0] for column in cursor.description]
-            rows = [dict(zip(columns, values)) for values in cursor.fetchall()]
-    except Exception:
-        logger.warning('Could not read the Teams integrity log.', exc_info=True)
-        return []
-    for row in rows:
-        for key in ('meeting_before', 'meeting_after', 'detail'):
-            row[key] = parse_json(row.get(key), {})
-    rows.reverse()
-    return rows
-
-
-# ------------------------------------------------- missing occurrences on save
-
-def missing_numbers(missing):
-    return {int(item.get('sessionNumber') or 0) for item in (missing or []) if int(item.get('sessionNumber') or 0) > 0}
-
-
-def without_missing(targets, missing):
-    """Targets minus the sessions reported missing; what can still be verified."""
-    numbers = missing_numbers(missing)
-    return [target for target in targets if int(target['session_number']) not in numbers]
-
-
-def known_missing_numbers(live_session_id):
-    """Sessions the last reconcile found missing, so a later save does not re-read them as drift."""
-    for event in reversed(read_events([live_session_id], limit=200)):
-        if event.get('event_type') == EVENT_RECONCILED:
-            return missing_numbers((event.get('detail') or {}).get('missing'))
-    return set()
-
-
-def record_reconcile(live_session_id, missing, *, module_catalogue_id='', source='', correlation_id=''):
-    """Note what a save found: one summary event, plus one per newly missing session."""
-    previous = set()
-    previous_starts = {}
-    for event in reversed(read_events([live_session_id], limit=200)):
-        if event.get('event_type') == EVENT_RECONCILED:
-            for item in (event.get('detail') or {}).get('missing') or []:
-                previous.add(int(item.get('sessionNumber') or 0))
-                previous_starts[int(item.get('sessionNumber') or 0)] = minute_key(item.get('startDateTimeUtc'))
-            break
-    record_event(live_session_id, EVENT_RECONCILED, module_catalogue_id=module_catalogue_id,
-                 correlation_id=correlation_id, trigger=source,
-                 detail={'missing': list(missing or []), 'source': source},
-                 outcome='attention' if missing else 'success')
-    for item in missing or []:
-        number = int(item.get('sessionNumber') or 0)
-        if number in previous and previous_starts.get(number) == minute_key(item.get('startDateTimeUtc')):
-            continue
-        record_event(live_session_id, EVENT_MISSING, session_number=number, module_catalogue_id=module_catalogue_id,
-                     correlation_id=correlation_id, trigger=source, outcome='attention', detail=item)
-
-
-# ---------------------------------------------------------------- lifecycle
-
-def run_precedes_session(occurrence, run_start, run_end=None):
-    """Whether a Teams run finished before this session was due to start.
-
-    Such a run -- somebody opening a freshly created link, a test call, a
-    rehearsal -- is not this session's delivery, so it must not complete it or
-    give it attendance. A run with no end yet is not judged here.
-    """
-    scheduled = as_utc((occurrence or {}).get('scheduled_start'))
-    finished = as_utc(run_end) or None
-    if scheduled is None or finished is None:
-        return False
-    started = as_utc(run_start)
-    return finished <= scheduled and (started is None or started < scheduled)
-
-
-# A run starting this long after the session's scheduled end is another day's
-# use of the same link, not this session's delivery.
-LATE_RUN_TOLERANCE = timedelta(hours=12)
-# Somebody alone in the room for a few minutes is checking the link, not teaching.
-TEST_OPEN_SECONDS = 5 * 60
-RUN_BEFORE_SESSION = 'before_session'
-RUN_AFTER_SESSION = 'after_session'
-RUN_TEST_OPEN = 'test_open'
-
-
-def run_not_delivery(occurrence, run_start, run_end, participants=None):
-    """Why a finished Teams run is not this session's delivery, or '' when it is.
-
-    Three shapes of the same link being opened for something else: the run
-    finished before the session started (a fresh link being tried), it started
-    long after the session ended (another day's use), or one person was in the
-    room for a few minutes (a test open). None of them may complete the
-    session, give it attendance or replace the run that delivered it.
-    """
-    if as_utc(run_end) is None:
-        return ''  # an ongoing run is not judged
-    if run_precedes_session(occurrence, run_start, run_end):
-        return RUN_BEFORE_SESSION
-    started, finished = as_utc(run_start), as_utc(run_end)
-    scheduled_start = as_utc((occurrence or {}).get('scheduled_start'))
-    scheduled_end = as_utc((occurrence or {}).get('scheduled_end')) or (
-        scheduled_start + timedelta(hours=2) if scheduled_start else None)
-    if started and scheduled_end and started >= scheduled_end + LATE_RUN_TOLERANCE:
-        return RUN_AFTER_SESSION
-    count = None if participants is None else int(participants or 0)
-    if count is not None and count <= 1 and started and (finished - started).total_seconds() < TEST_OPEN_SECONDS:
-        return RUN_TEST_OPEN
-    return ''
-
-
-def off_schedule_runs(row, events):
-    """Teams calls on this session's link that were not this session, for the screens to say so.
-
-    The attendance sync ignores a call that finished before the session, began
-    long after it, or was one person checking the room, and logs it
-    (``note_premature_run``). Teams still shows that call as the meeting having
-    happened on its own day, so a person reading the LMS needs to see it too:
-    when it was, against when the session is, and that it counts for nothing.
-
-    Judged again against the session's CURRENT time -- a session moved onto
-    the day of an earlier call would no longer have it ignored -- and one entry
-    per call, however many workers logged it. A short test open is kept as it
-    was judged, since the participant count is not in the log. Returns a list
-    of ``{runStartUtc, runEndUtc, scheduledStartUtc, reason}``, oldest first.
-    """
-    number = int((row or {}).get('session_number') or 0)
-    found, seen = [], set()
-    for event in events or ():
-        if event.get('event_type') != EVENT_PREMATURE_RUN or int(event.get('session_number') or 0) != number:
-            continue
-        if clean(event.get('live_session_id')) and clean(row.get('live_session_id')) and \
-                clean(event.get('live_session_id')) != clean(row.get('live_session_id')):
-            continue
-        detail = event.get('detail') or {}
-        start, end = as_utc(detail.get('runStart')), as_utc(detail.get('runEnd'))
-        if end is None:
-            continue
-        logged = clean(detail.get('reason')) or RUN_BEFORE_SESSION
-        reason = run_not_delivery(row, start, end) or (RUN_TEST_OPEN if logged == RUN_TEST_OPEN else '')
-        key = (iso(start), iso(end))
-        if not reason or key in seen:
-            continue
-        seen.add(key)
-        found.append({'runStartUtc': iso(start), 'runEndUtc': iso(end),
-                      'scheduledStartUtc': iso(row.get('scheduled_start')), 'reason': reason})
-    return sorted(found, key=lambda item: item['runStartUtc'])
-
-
-def stored_run_is_delivery(occurrence):
-    """Whether the run already saved on a completed session stands as its delivery."""
-    if clean((occurrence or {}).get('status')).lower() != 'completed':
-        return False
-    return not run_not_delivery(occurrence, occurrence.get('actual_start'), occurrence.get('actual_end'),
-                                occurrence.get('participant_count'))
-
-
-def run_replaces_stored(occurrence, report_id, run_start, run_end, participants):
-    """Whether a delivery run should become the session's saved run.
-
-    A session can have several qualifying runs (a reconnect, a second room).
-    The saved run is the one that best evidences delivery -- most people, then
-    longest -- so the order Microsoft lists reports in can never let a smaller
-    run overwrite the real lesson. The same report always refreshes itself.
-    """
-    if clean((occurrence or {}).get('attendance_report_id')) == clean(report_id):
-        return True
-    if not stored_run_is_delivery(occurrence):
-        return True
-    stored_start, stored_end = as_utc(occurrence.get('actual_start')), as_utc(occurrence.get('actual_end'))
-    stored_length = (stored_end - stored_start).total_seconds() if stored_start and stored_end else 0
-    length = (as_utc(run_end) - as_utc(run_start)).total_seconds() if as_utc(run_start) and as_utc(run_end) else 0
-    return (int(participants or 0), length) > (int(occurrence.get('participant_count') or 0), stored_length)
-
-
-def completion_to_reopen(occurrence, now=None):
-    """Whether a session saved as completed is in fact still to come.
-
-    Only a session whose scheduled start is in the future and whose saved run
-    is not its delivery qualifies. A past session is never reopened here: its
-    real run replaces the test open on the next sync, and anything else is for
-    Calendar health to show and a person to resolve.
-    """
-    now = now or datetime.now(timezone.utc)
-    scheduled_start = as_utc((occurrence or {}).get('scheduled_start'))
-    return (clean((occurrence or {}).get('status')).lower() == 'completed' and scheduled_start is not None
-            and scheduled_start > now and not stored_run_is_delivery(occurrence))
-
-
-_NOTED_PREMATURE = set()
-
-
-def note_premature_run(series, occurrence, report_id, run_start, run_end, job_id='', reason=RUN_BEFORE_SESSION):
-    """Log, once per process, that a Teams run was not used to complete a session."""
-    key = (clean(occurrence.get('id')), clean(report_id))
-    if key in _NOTED_PREMATURE:
-        return
-    _NOTED_PREMATURE.add(key)
-    record_event(clean(series.get('id')), EVENT_PREMATURE_RUN, session_number=occurrence.get('session_number'),
-                 module_catalogue_id=clean(series.get('module_catalogue_id')), job_id=job_id,
-                 trigger='Teams attendance sync', outcome='ignored',
-                 detail={'scheduledStart': iso(occurrence.get('scheduled_start')), 'runStart': iso(run_start),
-                         'runEnd': iso(run_end), 'statusKept': clean(occurrence.get('status')), 'reason': reason})
-
-
-def note_reopened_by_sync(series, occurrence, job_id=''):
-    """Log the sync putting a not-yet-delivered session back to Scheduled, with what it held before."""
-    record_event(clean(series.get('id')), EVENT_REOPENED, session_number=occurrence.get('session_number'),
-                 module_catalogue_id=clean(series.get('module_catalogue_id')), job_id=job_id,
-                 trigger='Teams attendance sync',
-                 detail={'statusBefore': clean(occurrence.get('status')), 'statusAfter': 'scheduled',
-                         'scheduledStart': iso(occurrence.get('scheduled_start')),
-                         'actualStart': iso(occurrence.get('actual_start')), 'actualEnd': iso(occurrence.get('actual_end')),
-                         'attendanceReportId': clean(occurrence.get('attendance_report_id')),
-                         'participantCount': occurrence.get('participant_count'),
-                         'reason': 'The saved run was a test open before this session; its attendance rows are kept.'})
-
-
-def note_completion(series, occurrence, report_id, run_start, run_end, job_id=''):
-    """Log the transition to Completed with the run that proved it and who started the sync."""
-    record_event(clean(series.get('id')), EVENT_COMPLETED, session_number=occurrence.get('session_number'),
-                 module_catalogue_id=clean(series.get('module_catalogue_id')), job_id=job_id,
-                 trigger='Teams attendance sync',
-                 detail={'statusBefore': clean(occurrence.get('status')) or 'scheduled', 'statusAfter': 'completed',
-                         'scheduledStart': iso(occurrence.get('scheduled_start')), 'runStart': iso(run_start),
-                         'runEnd': iso(run_end), 'evidence': 'teams_attendance_report'})
-
-
-def lifecycle_state(row, now=None):
-    status = clean(row.get('status')).lower() or 'scheduled'
-    now = now or datetime.now(timezone.utc)
-    if status in ('cancelled', 'canceled'):
-        return 'cancelled'
-    if status == 'superseded':
-        return 'not_in_plan'
-    if status == 'completed':
-        return 'completed'
-    end = as_utc(row.get('scheduled_end'))
-    if end and end < now:
-        return 'scheduled_date_passed'
-    return 'scheduled'
-
-
-def lifecycle_issues(row, now=None):
-    """Confirmed errors and insufficient-data notices about a session's status."""
-    now = now or datetime.now(timezone.utc)
-    issues = []
-    if clean(row.get('status')).lower() != 'completed':
-        return issues
-    start = as_utc(row.get('scheduled_start'))
-    actual_start = as_utc(row.get('actual_start'))
-    actual_end = as_utc(row.get('actual_end'))
-    if start and start > now:
-        issues.append({'code': 'future_session_completed', 'severity': 'error', 'confirmed': True,
-                       'message': 'This session is marked Completed but its scheduled start is still in the future.'})
-    if start and actual_end and actual_end <= start:
-        # A run hours or days before the session (a link being tried out) is
-        # a confirmed error. A short run the same morning is common on sessions
-        # that were then delivered -- the tutor testing the room -- so it is a
-        # note to check, not a claim that the session never ran.
-        early = start - actual_end > PREMATURE_CONFIRMED_GAP
-        issues.append({'code': 'completed_before_start', 'severity': 'error' if early else 'warning', 'confirmed': early,
-                       'message': 'This session was marked Completed from a Teams run that ended before its scheduled start.'
-                       if early else 'The Teams run linked to this session ended shortly before its scheduled start. '
-                                     'Check its attendance to confirm it was delivered.'})
-    elif start and actual_start and not actual_end and actual_start < start - timedelta(hours=12):
-        issues.append({'code': 'completion_timestamp_inconsistent', 'severity': 'warning', 'confirmed': False,
-                       'message': 'The recorded run started well before this session was scheduled.'})
-    if not clean(row.get('attendance_report_id')) and not actual_start:
-        issues.append({'code': 'completion_evidence_missing', 'severity': 'warning', 'confirmed': False,
-                       'message': 'This session is marked Completed but no Teams attendance run is linked to it.'})
-    return issues
-
-
-# ------------------------------------------------------------ classification
-
-def legitimate_links(series):
-    links = {clean(series.get('join_url'))}
-    events = {clean(series.get('graph_event_id'))}
-    for entry in parse_json(series.get('calendar_series'), []) or []:
-        if isinstance(entry, dict):
-            links.add(clean(entry.get('joinUrl')))
-            events.add(clean(entry.get('eventId')))
-    links.discard('')
-    events.discard('')
-    return links, events
-
-
-def membership(row):
-    status = clean(row.get('status')).lower()
-    if status in ('cancelled', 'canceled'):
-        return MEMBERSHIP_CANCELLED
-    if status == 'superseded':
-        return MEMBERSHIP_NOT_IN_PLAN
-    return MEMBERSHIP_IN_PLAN
-
-
-def meeting_type(series, row):
-    if clean(series.get('status')) == 'week-meeting':
-        return MEETING_ADDITIONAL
-    links, events = legitimate_links(series)
-    join = clean(row.get('join_url'))
-    if join and join not in links:
-        return MEETING_STANDALONE
-    event_id = clean(row.get('graph_event_id'))
-    if not join and event_id and event_id not in events and clean(row.get('online_meeting_id')):
-        return MEETING_STANDALONE
-    return MEETING_MAIN
-
-
-def latest_reconcile(events):
-    for event in reversed(events):
-        if event.get('event_type') == EVENT_RECONCILED:
-            return event
-    return None
-
-
-def latest_verification(events):
-    for event in reversed(events):
-        if event.get('event_type') in (EVENT_VERIFIED, EVENT_VERIFY_FAILED):
-            return event
-    return None
-
-
-def resolution_for(row, events):
-    """The latest decision recorded for this session's *current* meeting, if any."""
-    reference = join_ref(row.get('join_url'))
-    number = int(row.get('session_number') or 0)
-    for event in reversed(events):
-        if event.get('event_type') not in RESOLUTION_EVENTS or int(event.get('session_number') or 0) != number:
-            continue
-        if (event.get('meeting_after') or {}).get('joinRef') == reference:
-            return event
-        return None
-    return None
-
-
-def creation_event_for(row, events):
-    reference = join_ref(row.get('join_url'))
-    number = int(row.get('session_number') or 0)
-    for event in reversed(events):
-        if (event.get('event_type') in (EVENT_REPLACEMENT, EVENT_REASSOCIATED)
-                and int(event.get('session_number') or 0) == number
-                and (event.get('meeting_after') or {}).get('joinRef') == reference):
-            return event
-    return None
-
-
-def describe_attribution(event):
-    if not event:
-        return {'known': False, 'label': 'System — original trigger unknown', 'origin': ORIGIN_UNKNOWN,
-                'initiatedBy': '', 'trigger': '', 'jobId': '', 'at': ''}
-    who = clean(event.get('initiated_by_name')) or clean(event.get('initiated_by_email'))
-    origin = clean(event.get('origin'))
-    labels = {
-        ORIGIN_MANUAL: f'{who or "A signed-in person"}',
-        ORIGIN_USER_BACKGROUND: f'System, started by {who or "a signed-in person"}',
-        ORIGIN_SCHEDULED: 'Scheduled automation' + (f' (job {clean(event.get("job_id"))})' if clean(event.get('job_id')) else ''),
-        ORIGIN_SYSTEM: 'System',
-    }
-    return {'known': origin in (ORIGIN_MANUAL, ORIGIN_USER_BACKGROUND, ORIGIN_SCHEDULED),
-            'label': labels.get(origin, 'System — original trigger unknown'),
-            'origin': origin or ORIGIN_UNKNOWN, 'initiatedBy': who, 'trigger': clean(event.get('trigger')),
-            'jobId': clean(event.get('job_id')), 'at': iso(event.get('created_at'))}
-
-
-def classify_session(series, row, *, events, snapshot, checked_at, now):
-    kind = meeting_type(series, row)
-    member = membership(row)
-    number = int(row.get('session_number') or 0)
-    integrity = None
-    integrity_basis = ''
-    resolution = None
-    if member != MEMBERSHIP_CANCELLED:
-        if kind == MEETING_ADDITIONAL:
-            # Separate by design. The status check does not read additional
-            # meetings, so this is never shown as verified by Microsoft.
-            own_link = clean(series.get('join_url'))
-            integrity = INTEGRITY_REQUIRED if not own_link or clean(row.get('join_url')) in ('', own_link) else INTEGRITY_CONFLICT
-            integrity_basis = 'lms'
-        elif kind == MEETING_STANDALONE:
-            resolution = resolution_for(row, events)
-            if resolution and resolution.get('event_type') == EVENT_INTENTIONAL:
-                integrity, integrity_basis = INTEGRITY_VERIFIED, 'microsoft_at_resolution'
-            else:
-                integrity, integrity_basis = INTEGRITY_CONFLICT, 'lms'
-        else:
-            reconcile = latest_reconcile(events)
-            missing_starts = {
-                int(item.get('sessionNumber') or 0): minute_key(item.get('startDateTimeUtc'))
-                for item in ((reconcile or {}).get('detail') or {}).get('missing') or []
-            }
-            saved = (snapshot.get('occurrences') or {}).get(clean(row.get('id'))) or {}
-            dates = [iso(row.get('scheduled_start')), iso(row.get('scheduled_end'))]
-            saved_dates = [iso(value) for value in (saved.get('dates') or [])]
-            snapshot_matches = bool(saved) and saved_dates == dates
-            unmatched = clean(row.get('id')) in set(((snapshot.get('integrity') or {}).get('unmatched')) or [])
-            reconcile_at = as_utc((reconcile or {}).get('created_at'))
-            missing_now = number in missing_starts and missing_starts[number] == minute_key(row.get('scheduled_start'))
-            if missing_now and not (snapshot_matches and checked_at and reconcile_at and checked_at > reconcile_at):
-                integrity, integrity_basis = INTEGRITY_MISSING, 'lms_save'
-                resolution = resolution_for(row, events)
-            elif unmatched and member == MEMBERSHIP_IN_PLAN:
-                integrity, integrity_basis = INTEGRITY_FAILED, 'microsoft'
-            elif snapshot_matches and checked_at:
-                integrity, integrity_basis = INTEGRITY_VERIFIED, 'microsoft'
-            else:
-                integrity, integrity_basis = INTEGRITY_REQUIRED, ''
-    issues = lifecycle_issues(row, now)
-    creation = creation_event_for(row, events) if kind == MEETING_STANDALONE else None
-    completion = next((event for event in reversed(events)
-                       if event.get('event_type') == EVENT_COMPLETED
-                       and int(event.get('session_number') or 0) == number
-                       and clean(event.get('live_session_id')) == clean(series.get('id'))), None)
-    audit_issues = []
-    if kind == MEETING_STANDALONE and not describe_attribution(creation)['known']:
-        audit_issues.append({'code': 'unknown_meeting_origin', 'severity': 'notice',
-                             'message': 'The original user or trigger that created this separate meeting could not be identified.'})
-    if any(issue['confirmed'] for issue in issues) and not describe_attribution(completion)['known']:
-        audit_issues.append({'code': 'unknown_completion_origin', 'severity': 'notice',
-                             'message': 'The user or job that marked this session Completed could not be identified.'})
-    stale = bool(checked_at and now - checked_at > STALE_AFTER)
-    return {
-        'occurrenceId': clean(row.get('id')),
-        'liveSessionId': clean(series.get('id')),
-        'sessionNumber': number,
-        'startDateTimeUtc': iso(row.get('scheduled_start')),
-        'endDateTimeUtc': iso(row.get('scheduled_end')),
-        'meetingType': kind,
-        'integrity': integrity,
-        'integrityBasis': integrity_basis,
-        'verificationStale': stale if integrity == INTEGRITY_VERIFIED and integrity_basis == 'microsoft' else False,
-        'membership': member,
-        'lifecycle': lifecycle_state(row, now),
-        'lifecycleIssues': issues,
-        'auditIssues': audit_issues,
-        # Calls on this link that were not this session (a test, another day's use).
-        'offScheduleRuns': off_schedule_runs(row, events),
-        'attribution': describe_attribution(creation) if kind == MEETING_STANDALONE else None,
-        'resolution': {'type': resolution.get('event_type'), 'at': iso(resolution.get('created_at')),
-                       'by': describe_attribution(resolution)['label']} if resolution else None,
-        'meeting': {'eventId': clean(row.get('graph_event_id')), 'onlineMeetingId': clean(row.get('online_meeting_id')),
-                    'joinUrl': clean(row.get('join_url')) or clean(series.get('join_url')),
-                    'joinRef': join_ref(clean(row.get('join_url')) or clean(series.get('join_url')))},
-    }
-
-
-def has_confirmed_issue(session):
-    return any(issue.get('confirmed') for issue in session['lifecycleIssues'])
-
-
-def needs_attention(session):
-    if session['membership'] == MEMBERSHIP_CANCELLED:
-        return False
-    open_link = session['integrity'] in (INTEGRITY_CONFLICT, INTEGRITY_MISSING) and not (
-        session['resolution'] and session['resolution']['type'] == EVENT_KEPT)
-    return open_link or any(issue['confirmed'] for issue in session['lifecycleIssues'])
-
-
-def matches_filter(session, name):
-    name = clean(name) or 'all'
-    if name == 'all':
-        return True
-    if name in (MEETING_MAIN, MEETING_ADDITIONAL, MEETING_STANDALONE):
-        return session['meetingType'] == name
-    if name in (INTEGRITY_CONFLICT, INTEGRITY_MISSING):
-        return session['integrity'] == name
-    if name == 'lifecycle':
-        return has_confirmed_issue(session)
-    if name == 'audit':
-        return bool(session['auditIssues'])
-    if name == 'not_in_plan':
-        return session['membership'] == MEMBERSHIP_NOT_IN_PLAN
-    return True
-
-
-def summarize(sessions, *, checked_at, last_verification, now, log_available):
-    main_rows = [item for item in sessions if item['meetingType'] != MEETING_ADDITIONAL]
-    in_plan = [item for item in main_rows if item['membership'] == MEMBERSHIP_IN_PLAN]
-    counts = {
-        'plannedSessions': len(in_plan),
-        'mainSeries': sum(item['meetingType'] == MEETING_MAIN for item in in_plan),
-        'additionalMeetings': sum(item['meetingType'] == MEETING_ADDITIONAL and item['membership'] != MEMBERSHIP_CANCELLED
-                                  for item in sessions),
-        'standaloneReplacements': sum(item['meetingType'] == MEETING_STANDALONE and item['membership'] != MEMBERSHIP_CANCELLED
-                                      for item in main_rows),
-        'missingOccurrences': sum(item['integrity'] == INTEGRITY_MISSING for item in in_plan),
-        'linkConflicts': sum(item['integrity'] == INTEGRITY_CONFLICT for item in sessions
-                             if item['membership'] != MEMBERSHIP_CANCELLED),
-        'lifecycleIssues': sum(has_confirmed_issue(item) for item in sessions),
-        'auditIssues': sum(bool(item['auditIssues']) for item in sessions),
-        'notInPlan': sum(item['membership'] == MEMBERSHIP_NOT_IN_PLAN for item in main_rows),
-    }
-    failed_since = (last_verification and last_verification.get('event_type') == EVENT_VERIFY_FAILED
-                    and (not checked_at or as_utc(last_verification.get('created_at')) > checked_at))
-    stale = not checked_at or now - checked_at > STALE_AFTER
-    unverified = any(item['integrity'] in (INTEGRITY_REQUIRED, INTEGRITY_FAILED) for item in in_plan)
-    if any(needs_attention(item) for item in sessions):
-        status = HEALTH_ATTENTION
-    elif failed_since or any(item['integrity'] == INTEGRITY_FAILED for item in in_plan):
-        status = HEALTH_FAILED
-    elif stale or unverified:
-        status = HEALTH_PENDING
-    else:
-        status = HEALTH_HEALTHY
-    return {
-        'status': status,
-        'counts': counts,
-        'lastVerifiedAt': iso(checked_at),
-        'verificationStale': bool(checked_at) and stale,
-        'neverVerified': not checked_at,
-        'lastVerificationFailure': {
-            'at': iso(last_verification.get('created_at')),
-            'message': clean((last_verification.get('detail') or {}).get('message')),
-        } if failed_since else None,
-        'auditLogAvailable': log_available,
-    }
-
-
-def session_title(session):
-    return f"Week {session['sessionNumber']}" if session['sessionNumber'] > 0 else 'A former session'
-
-
-def category_warnings(sessions, *, module_title, checked_at):
-    """Three independent warning categories. Clearing one never clears another."""
-    warnings = []
-    link = [item for item in sessions if item['membership'] != MEMBERSHIP_CANCELLED
-            and item['integrity'] in (INTEGRITY_CONFLICT, INTEGRITY_MISSING)]
-    if link:
-        unresolved = [item for item in link if not item['resolution']]
-        warnings.append({
-            'category': 'link', 'severity': 'error' if unresolved else 'warning',
-            'title': 'Meeting Link Conflict — Review Required',
-            'module': module_title,
-            'sessions': [item['sessionNumber'] for item in link],
-            'explanation': ' '.join(
-                f"{session_title(item)} uses a separate Teams meeting from the module's main recurring series."
-                if item['integrity'] == INTEGRITY_CONFLICT else
-                f"{session_title(item)} is in the plan, but its occurrence is missing from the Teams recurring series."
-                for item in link),
-            'evidence': [{'sessionNumber': item['sessionNumber'], 'eventId': item['meeting']['eventId'],
-                          'joinRef': item['meeting']['joinRef']} for item in link],
-            'nextAction': 'Open each session, compare the meetings and choose a resolution. Nothing changes until you confirm.',
-            'lastVerifiedAt': iso(checked_at),
-        })
-    lifecycle = [item for item in sessions if has_confirmed_issue(item)]
-    if lifecycle:
-        warnings.append({
-            'category': 'lifecycle',
-            'severity': 'error',
-            'title': 'Session Lifecycle Issue — Review Required',
-            'module': module_title,
-            'sessions': [item['sessionNumber'] for item in lifecycle],
-            'explanation': ' '.join(f"{session_title(item)}: {next(i for i in item['lifecycleIssues'] if i['confirmed'])['message']}"
-                                    for item in lifecycle),
-            'evidence': [{'sessionNumber': item['sessionNumber'], 'codes': [issue['code'] for issue in item['lifecycleIssues']]}
-                         for item in lifecycle],
-            'nextAction': 'Open the session and review its status history before correcting it.',
-            'lastVerifiedAt': '',
-        })
-    audit = [item for item in sessions if item['auditIssues']]
-    if audit:
-        warnings.append({
-            'category': 'audit', 'severity': 'notice',
-            'title': 'Audit Attribution Incomplete',
-            'module': module_title,
-            'sessions': [item['sessionNumber'] for item in audit],
-            'explanation': 'The original user or trigger for an action on '
-                           + ', '.join(session_title(item) for item in audit)
-                           + ' could not be identified. It is shown as unknown and is not inferred.',
-            'evidence': [{'sessionNumber': item['sessionNumber'], 'codes': [issue['code'] for issue in item['auditIssues']]}
-                         for item in audit],
-            'nextAction': 'No action can recover historical attribution. Changes from now on record who started them.',
-            'lastVerifiedAt': '',
-        })
-    return warnings
 
 
 # ------------------------------------------------------------ loading health
-
-def load_snapshot(live_session_id):
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT to_regclass('curriculum.teams_calendar_sync_state')")
-            if not cursor.fetchone()[0]:
-                return {}, None
-            cursor.execute('SELECT snapshot, checked_at FROM curriculum.teams_calendar_sync_state WHERE live_session_id = %s',
-                           [live_session_id])
-            row = cursor.fetchone()
-    except DatabaseError:
-        return {}, None
-    if not row:
-        return {}, None
-    return parse_json(row[0], {}), as_utc(row[1])
 
 
 def load_calendar(live_session_id):
@@ -926,53 +225,6 @@ def load_calendar(live_session_id):
         found = v.authoring_fetch_all(v.AUTHORING_MODULES_TABLE, 'module_catalogue_id = %s', [module_id], ensure_tables=False)
         module = dict(found[0]) if found else {}
     return series, rows, additional, module
-
-
-def build_health(series, rows, additional, module, *, events, snapshot, checked_at, now=None, log_available=True):
-    """The whole health picture for one calendar. Pure: no database and no Microsoft."""
-    now = now or datetime.now(timezone.utc)
-    sessions = [classify_session(series, row, events=events, snapshot=snapshot, checked_at=checked_at, now=now)
-                for row in rows if int(row.get('session_number') or 0) > 0 or membership(row) != MEMBERSHIP_IN_PLAN]
-    for extra, extra_rows in additional:
-        extra_events = [event for event in events if clean(event.get('live_session_id')) == clean(extra.get('id'))]
-        for row in extra_rows:
-            item = classify_session(extra, row, events=extra_events, snapshot={}, checked_at=None, now=now)
-            item['title'] = clean(extra.get('module_title'))
-            sessions.append(item)
-    sessions.sort(key=lambda item: (item['startDateTimeUtc'] or '9999', item['meetingType'] == MEETING_ADDITIONAL))
-    series_events = [event for event in events if clean(event.get('live_session_id')) == clean(series.get('id'))]
-    summary = summarize(sessions, checked_at=checked_at, last_verification=latest_verification(series_events),
-                        now=now, log_available=log_available)
-    title = clean(module.get('title')) or clean(series.get('module_title'))
-    return {
-        'liveSessionId': clean(series.get('id')),
-        'module': {
-            'moduleCatalogueId': clean(series.get('module_catalogue_id')),
-            'title': title,
-            'programme': clean(module.get('programme_name')),
-            'cohort': clean(module.get('cohort_name')),
-            'group': clean(module.get('group_name')),
-        },
-        'mainMeeting': {
-            'eventId': clean(series.get('graph_event_id')),
-            'onlineMeetingId': clean(series.get('online_meeting_id')),
-            'organizer': clean(series.get('organizer_email')),
-            'joinUrl': clean(series.get('join_url')),
-            'joinRef': join_ref(series.get('join_url')),
-        },
-        'summary': summary,
-        'warnings': category_warnings(sessions, module_title=title, checked_at=checked_at),
-        'sessions': sessions,
-    }
-
-
-def page_of(sessions, filter_name='all', page=1, page_size=DEFAULT_PAGE_SIZE):
-    chosen = [item for item in sessions if matches_filter(item, filter_name)]
-    size = max(1, min(MAX_PAGE_SIZE, int(page_size or DEFAULT_PAGE_SIZE)))
-    pages = max(1, -(-len(chosen) // size))
-    page = max(1, min(pages, int(page or 1)))
-    return {'items': chosen[(page - 1) * size: page * size], 'page': page, 'pageSize': size,
-            'pages': pages, 'total': len(chosen), 'filter': filter_name if filter_name in FILTERS else 'all'}
 
 
 def health_for(live_session_id, now=None):
@@ -1004,29 +256,6 @@ def evidence_for(occurrence_id):
         return {'attendanceRecords': None, 'recordings': None, 'transcripts': None}
     return {'attendanceRecords': int(attendance or 0), 'recordings': int(artifacts.get('recording') or 0),
             'transcripts': int(artifacts.get('transcript') or 0)}
-
-
-def timeline_entry(event):
-    who = describe_attribution(event)
-    return {
-        'id': clean(event.get('id')),
-        'type': clean(event.get('event_type')),
-        'at': iso(event.get('created_at')),
-        'sessionNumber': event.get('session_number'),
-        'origin': who['origin'],
-        'by': who['label'],
-        'executedBy': clean(event.get('executed_by')),
-        'trigger': clean(event.get('trigger')),
-        'jobId': clean(event.get('job_id')),
-        'correlationId': clean(event.get('correlation_id')),
-        'before': event.get('meeting_before') or {},
-        'after': event.get('meeting_after') or {},
-        'outcome': clean(event.get('outcome')),
-        'detail': event.get('detail') or {},
-    }
-
-
-LIFECYCLE_TYPES = (EVENT_COMPLETED, EVENT_PREMATURE_RUN, EVENT_REOPENED)
 
 
 def session_detail(health, row, events, series):
@@ -1070,143 +299,13 @@ def session_detail(health, row, events, series):
     }
 
 
-# --------------------------------------------------------------- resolutions
-
-ACTION_KEEP = 'keep_existing'
-ACTION_INTENTIONAL = 'mark_intentional'
-ACTION_REASSOCIATE = 'reassociate_main'
-ACTION_REPLACE = 'create_replacement'
-ACTION_REOPEN = 'reopen_completion'
-ACTION_RECHECK = 'recheck_occurrence'
-ACTIONS = (ACTION_KEEP, ACTION_INTENTIONAL, ACTION_REASSOCIATE, ACTION_REPLACE, ACTION_REOPEN, ACTION_RECHECK)
-
-ACTION_LABELS = {
-    ACTION_KEEP: 'Keep existing arrangement',
-    ACTION_INTENTIONAL: 'Mark as intentional separate meeting',
-    ACTION_REASSOCIATE: 'Reassociate with the main recurring meeting',
-    ACTION_REPLACE: 'Create a replacement meeting',
-    ACTION_REOPEN: 'Return session to Scheduled',
-    ACTION_RECHECK: 'Re-check Microsoft (read-only)',
-}
-
-
-def resolution_options(session, evidence=None):
-    """Which actions apply to this session, each with whether it may run now and why not."""
-    options = []
-    if session['membership'] == MEMBERSHIP_CANCELLED or session['meetingType'] == MEETING_ADDITIONAL:
-        return options
-    if session['integrity'] == INTEGRITY_CONFLICT:
-        options += [ACTION_KEEP, ACTION_INTENTIONAL, ACTION_REASSOCIATE]
-    elif session['integrity'] == INTEGRITY_MISSING:
-        options += [ACTION_RECHECK, ACTION_KEEP, ACTION_REPLACE]
-    if any(issue['code'] in ('completed_before_start', 'future_session_completed') for issue in session['lifecycleIssues']):
-        options.append(ACTION_REOPEN)
-    return [{'action': action, 'label': ACTION_LABELS[action], 'readOnly': action == ACTION_RECHECK} for action in options]
-
-
-def preview_token(row, action):
-    """Binds a confirmation to the exact state it was previewed against."""
-    material = json.dumps([clean(row.get('id')), clean(row.get('status')), clean(row.get('graph_event_id')),
-                           join_ref(row.get('join_url')), clean(row.get('online_meeting_id')),
-                           iso(row.get('scheduled_start')), iso(row.get('scheduled_end')), action])
-    return hashlib.sha256(material.encode('utf-8')).hexdigest()[:32]
-
-
-def replacement_transaction_id(live_session_id, row):
-    """Deterministic, so Microsoft de-duplicates a retried create of the same replacement."""
-    seed = f'lms-replacement:{clean(live_session_id)}:{int(row.get("session_number") or 0)}:{minute_key(row.get("scheduled_start"))}'
-    return hashlib.sha256(seed.encode('utf-8')).hexdigest()
-
-
-def build_preview(action, session, row, series, evidence):
-    """What an action will and will not do. Pure; every claim here is tested."""
-    has_evidence = bool(evidence.get('attendanceRecords') or evidence.get('recordings') or evidence.get('transcripts')
-                        or clean(row.get('attendance_report_id')))
-    blocked = ''
-    changes, unchanged, follow_up = [], [], []
-    microsoft = {'creates': False, 'updates': False, 'cancels': False, 'reads': False, 'mayEmail': False}
-    lms_email = False
-    allowed = {item['action'] for item in resolution_options(session)}
-    if action not in allowed:
-        blocked = 'This action does not apply to this session in its current state.'
-    if action == ACTION_KEEP:
-        changes.append('Records that this arrangement was reviewed and kept.')
-        unchanged += ['Both meeting links', 'Every Microsoft event and invitation', 'Attendance, recordings and transcripts']
-    elif action == ACTION_INTENTIONAL:
-        microsoft['reads'] = True
-        changes.append('Reads the separate meeting from Microsoft to confirm it exists and is not cancelled, then records '
-                       'it as an intentional separate meeting for this session.')
-        unchanged += ['Both meeting links', 'Every Microsoft event and invitation', 'Attendance, recordings and transcripts']
-    elif action == ACTION_REASSOCIATE:
-        microsoft['reads'] = True
-        changes.append("Points this LMS session at the module's main recurring meeting, once Microsoft confirms the "
-                       'recurring series has an occurrence on this date.')
-        unchanged += ['The separate meeting stays on Teams: nothing is cancelled', 'Outlook invitations people hold']
-        follow_up += ['People who saved the separate meeting’s link may still use it.',
-                      'If the separate meeting should go, cancel it in Teams yourself; Microsoft will email its invitees.']
-        if has_evidence:
-            blocked = ('Attendance, a recording or a transcript is already linked to this session’s current meeting. '
-                       'Reassociating would separate that evidence from future syncs, so it is blocked.')
-    elif action == ACTION_REPLACE:
-        microsoft.update(reads=True, creates=True, mayEmail=True)
-        changes += ['Checks Microsoft that the occurrence is still missing and that no separate meeting already exists.',
-                    'Creates ONE separate Teams meeting for this session with its own, different join link, '
-                    'with the module’s invited people and meeting options.',
-                    'Points this LMS session at the new meeting.']
-        unchanged += ['The recurring series and every other session', 'No meeting is cancelled']
-        follow_up += ['Microsoft may send an invitation for the new meeting to everyone on it. The LMS cannot '
-                      'guarantee it stays silent.',
-                      'People who use the main series link on this date will not reach the new meeting. Tell learners '
-                      'which link to use.']
-        if not clean(series.get('organizer_email')) or not clean(series.get('graph_event_id')):
-            blocked = 'This calendar is missing its organiser or event identity.'
-    elif action == ACTION_REOPEN:
-        changes.append('Sets this session back to Scheduled.')
-        unchanged += ['Attendance records, recordings and transcripts stay where they are',
-                      'Every Microsoft event and invitation']
-        follow_up.append('A later sync will not complete it again from a Teams run that ended before its start.')
-    elif action == ACTION_RECHECK:
-        microsoft['reads'] = True
-        changes.append('Reads the recurring series from Microsoft and reports whether this occurrence is there now.')
-        unchanged.append('Everything: this check only reads.')
-    return {
-        'action': action,
-        'label': ACTION_LABELS.get(action, action),
-        'sessionNumber': int(row.get('session_number') or 0),
-        'changes': changes,
-        'unchanged': unchanged,
-        'followUp': follow_up,
-        'microsoft': microsoft,
-        'lmsEmail': lms_email,
-        'blocked': blocked,
-        'requiresConfirmation': action != ACTION_RECHECK,
-        'previewToken': preview_token(row, action),
-    }
-
-
 # ----------------------------------------------- Microsoft reads for resolutions
-
-def graph():
-    from coach_api.shared.infrastructure.graph_client import microsoft_graph_request
-    return microsoft_graph_request
 
 
 def owner_key(series):
     from . import views as v
     organizer = clean(series.get('organizer_email')) or v.teams_meeting_default_organizer()
     return urllib_parse.quote(organizer, safe='')
-
-
-def graph_instant(item, field):
-    value = (item or {}).get(field) or {}
-    instant = as_utc(clean(value.get('dateTime')))
-    if instant and clean(value.get('timeZone')) not in ('', 'UTC'):
-        from .teams_calendar_checks import event_instant
-        try:
-            instant = event_instant(item, field)
-        except Exception:
-            return None
-    return instant
 
 
 def series_instance_on(series, row, request=None):
@@ -1249,12 +348,6 @@ def separate_events_at(series, row, request=None, transaction_id=''):
 
 
 # ------------------------------------------------------ executing resolutions
-
-class ResolutionRefused(Exception):
-    def __init__(self, message, status=409, **extra):
-        super().__init__(message)
-        self.status = status
-        self.extra = extra
 
 
 def lock_row(live_session_id, occurrence_id):
@@ -1543,3 +636,8 @@ def calendar_health_resolution(request, live_session_id):
     except RuntimeError as exc:
         logger.warning('Calendar health resolution could not read Microsoft: %s', exc)
         return _json({'error': 'Microsoft could not be read, so nothing was changed.', 'detail': clean(exc)[:300]}, 502)
+
+
+from .calendar_integrity.facade_forwarding import forward_attribute_writes  # noqa: E402 - must run after every re-export
+
+forward_attribute_writes(__name__, contexts=("calendar_integrity",))

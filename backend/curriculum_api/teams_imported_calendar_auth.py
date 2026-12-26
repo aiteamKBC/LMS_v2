@@ -4,117 +4,70 @@ Reuses the registered Microsoft SSO callback, but never signs somebody into the
 LMS or changes a meeting. Personal connections stay session/series-bound and
 short-lived. Administrators may explicitly establish renewable, encrypted
 organization delegation for group calendars, shared by authorised staff.
+
+The connection rules, credential sealing, sign-in settings, Microsoft identity
+checks and HTTP helpers live in ``curriculum_api/calendar_connection/`` and are
+re-exported here. ``_series`` (it reads through ``views``), the access check and
+the three endpoints stay in this file. They are the only callers of the names
+tests patch on this module (``_series``, ``_configuration``,
+``_frontend_origin``, ``_exchange``), so those patches still reach them without
+attribute forwarding.
 """
 import base64
 import hashlib
-import html
 import json
-import os
-import re
 import secrets
 import time
 from datetime import datetime, timezone
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 import httpx
-from cryptography.exceptions import InvalidSignature
-from cryptography.fernet import Fernet, InvalidToken
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from django.conf import settings
 from django.core import signing
 from django.core.cache import cache
 from django.db import DatabaseError
-from django.http import HttpResponse, JsonResponse
+from django.http import JsonResponse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from login.permissions import require_role
 from login.security import hash_token, tokens_equal
-from login.sessions import authenticate_request
 
-from .teams_imported_participants import GUID, join_context, text
+from .teams_imported_participants import text
 
-
-STATE_PREFIX = 'teams-calendar:'
-STATE_SALT = 'imported-teams-calendar-connect-v1'
-NONCE_COOKIE = 'kbc_teams_calendar_nonce'
-STATE_TTL = 600
-ACCESS_TTL = 900
-AUTHORITY = 'https://login.microsoftonline.com'
-SCOPES = {'group': 'Group.ReadWrite.All', 'user': 'Calendars.ReadWrite'}
-
-
-class CalendarConnectionError(RuntimeError):
-    def __init__(self, message, code='calendar_connection_unavailable', status=409):
-        super().__init__(message)
-        self.code, self.status = code, status
-
-
-def _oauth_error(details, kind):
-    """Classify by OAuth error; expose only a numeric Microsoft diagnostic.
-
-    Microsoft descriptions can contain account details. AADSTS numbers are
-    diagnostic context only, never a basis for authorization or recovery.
-    """
-    details = details if isinstance(details, dict) else {}
-    error = details.get('error')
-    code = 'calendar_connection_unavailable'
-    if error in {'invalid_client', 'unauthorized_client', 'invalid_request', 'invalid_scope', 'invalid_resource'}:
-        message = 'Microsoft rejected the calendar sign-in configuration. Ask the LMS administrator to check its registered app and callback.'
-        code = 'calendar_connection_configuration'
-    elif error in {'interaction_required', 'login_required', 'account_selection_required'}:
-        message = 'Complete Microsoft sign-in and any security checks in the connection window, then reconnect this calendar.'
-        code = 'calendar_connection_interaction'
-    elif error == 'invalid_grant':
-        message = 'The Microsoft sign-in could not be redeemed. Start a fresh calendar connection from the LMS.'
-        code = 'calendar_connection_restart'
-    elif error == 'temporarily_unavailable':
-        message = 'Microsoft sign-in is temporarily unavailable. Retry the calendar connection shortly.'
-    else:
-        scope = SCOPES.get(kind, SCOPES['group'])
-        message = f'Microsoft did not grant this calendar connection. Sign in with an account allowed to manage the original calendar and approve {scope} if requested.'
-    numbers = details.get('error_codes')
-    diagnostic = next((str(number) for number in numbers[:10] if re.fullmatch(r'[0-9]{4,12}', str(number))), '') if isinstance(numbers, list) else ''
-    if not diagnostic:
-        match = re.search(r'\bAADSTS([0-9]{4,12})\b', text(details.get('error_description'))[:2048])
-        diagnostic = match.group(1) if match else ''
-    if diagnostic:
-        message += f' (AADSTS{diagnostic})'
-    return CalendarConnectionError(message, code)
-
-
-def _error(exc):
-    return JsonResponse({'error': str(exc), 'code': exc.code}, status=exc.status)
-
-
-def _cipher():
-    raw = text(os.environ.get('CREDENTIAL_ENCRYPTION_KEY'))
-    if not raw:
-        raise CalendarConnectionError('Calendar connection encryption is not configured.', status=503)
-    key = hashlib.sha256(('imported-teams-calendar-v1\0' + raw).encode()).digest()
-    return Fernet(base64.urlsafe_b64encode(key))
-
-
-def _seal(value):
-    return _cipher().encrypt(json.dumps(value, separators=(',', ':')).encode()).decode()
-
-
-def _unseal(value):
-    try:
-        result = json.loads(_cipher().decrypt(value.encode(), ttl=ACCESS_TTL + STATE_TTL).decode())
-        return result if isinstance(result, dict) else None
-    except (InvalidToken, AttributeError, TypeError, ValueError):
-        return None
-
-
-def _actor_binding(request):
-    account = authenticate_request(request)
-    session = getattr(request, 'login_session', None)
-    if not account or account.role not in {'admin', 'staff'} or not session:
-        raise CalendarConnectionError('Sign in to the same staff session before connecting this calendar.',
-                                      'calendar_connection_session', 403)
-    return {'account': str(account.pk), 'session': str(session.pk)}
+from .calendar_connection.domain.connection_rules import (  # noqa: F401 - compatibility exports
+    ACCESS_TTL,
+    AUTHORITY,
+    CalendarConnectionError,
+    NONCE_COOKIE,
+    SCOPES,
+    STATE_PREFIX,
+    STATE_SALT,
+    STATE_TTL,
+    _access_key,
+    _oauth_error,
+    _series_binding,
+)
+from .calendar_connection.infrastructure.credential_sealing import (  # noqa: F401 - compatibility exports
+    _cipher,
+    _seal,
+    _unseal,
+)
+from .calendar_connection.infrastructure.connection_settings import (  # noqa: F401 - compatibility exports
+    _configuration,
+    _frontend_origin,
+    _origin,
+)
+from .calendar_connection.infrastructure.microsoft_identity import (  # noqa: F401 - compatibility exports
+    _decode64,
+    _exchange,
+    _verified_id_claims,
+)
+from .calendar_connection.api.connection_http import (  # noqa: F401 - compatibility exports
+    _actor_binding,
+    _completion,
+    _error,
+)
 
 
 def _series(live_id):
@@ -126,75 +79,6 @@ def _series(live_id):
     if text(item.get('meeting_type')) != 'linked-external' or text(item.get('status')) != 'active':
         raise CalendarConnectionError('Connect only an active imported Teams series.', 'not_imported')
     return item
-
-
-def _series_binding(series):
-    # The same LMS row must not silently lend its credential to a replacement
-    # meeting. Oid is only an identity candidate, never proof of calendar ownership.
-    value = [text(series.get('id')), text(series.get('join_url')),
-             text(series.get('organizer_email')).casefold()]
-    return hashlib.sha256(json.dumps(value).encode()).hexdigest()
-
-
-def _origin(value):
-    try:
-        url = urlsplit(text(value))
-        local = url.hostname in {'localhost', '127.0.0.1', '::1'}
-        if (url.username or url.password or not url.hostname or
-                (url.scheme != 'https' and not (settings.DEBUG and local and url.scheme == 'http'))):
-            return ''
-        # Accessing port also rejects invalid/out-of-range ports.
-        _ = url.port
-        return f'{url.scheme}://{url.netloc}'.lower()
-    except ValueError:
-        return ''
-
-
-def _frontend_origin(request):
-    from login.invitations import frontend_base_url
-    own = _origin(request.build_absolute_uri('/'))
-    supplied = text(request.headers.get('Origin'))
-    requested = _origin(supplied) if supplied else own
-    allowed = {own, _origin(frontend_base_url()), *(_origin(item) for item in settings.CSRF_TRUSTED_ORIGINS)}
-    allowed.discard('')
-    if not requested or requested not in allowed or (supplied and supplied.rstrip('/').lower() != requested):
-        raise CalendarConnectionError('Open the calendar connection from the LMS.', 'calendar_connection_origin', 403)
-    return requested
-
-
-def _configuration(request, series, *, browser_origin=None):
-    from coach_api.shared.infrastructure.graph_client import get_graph_settings
-    from login.microsoft_sso import config, missing_settings
-    value = config()
-    if missing_settings():
-        raise CalendarConnectionError('Microsoft sign-in must be configured before connecting the original calendar.', status=503)
-    _cipher()
-    tenant = text(get_graph_settings().get('tenant_id')).lower()
-    saved_tenant = join_context(series.get('join_url')).get('Tid', '').lower()
-    if not GUID.fullmatch(tenant) or not saved_tenant or tenant != saved_tenant:
-        raise CalendarConnectionError('The imported link must belong to the configured Microsoft tenant before it can be connected.')
-    callback = urlsplit(value['callback'])
-    callback_origin = _origin(value['callback'])
-    if (not callback_origin or callback.query or callback.fragment or
-            not callback.path.endswith('/login_api/microsoft/callback/')):
-        raise CalendarConnectionError('The registered Microsoft sign-in callback is not valid for calendar connection.', status=503)
-    # Compare the browser's cookie host, not the upstream HTTP Host. The local
-    # Vite proxy rewrites localhost:3000 to 127.0.0.1:8000 on both API routes.
-    # Connect supplies an allowlisted Origin; callback/access supply only the
-    # origin kept in their encrypted, session-bound record. A disconnected GET
-    # has no browser Origin and only reports configuration readiness here.
-    if browser_origin is not None:
-        origin = _origin(browser_origin)
-        if not origin or origin != browser_origin:
-            raise CalendarConnectionError('The calendar browser origin could not be verified. Reconnect from the LMS.', 'calendar_connection_origin', 403)
-        if callback.hostname != urlsplit(origin).hostname:
-            raise CalendarConnectionError('Open the LMS on the Microsoft sign-in callback host to connect this calendar. The current browser host cannot share its staff session with that callback.', status=503)
-    return {**value, 'tenant': tenant, 'callbackOrigin': callback_origin}
-
-
-def _access_key(binding, live_id):
-    key = json.dumps([binding['account'], binding['session'], str(live_id)])
-    return 'teams-calendar:access:' + hashlib.sha256(key.encode()).hexdigest()
 
 
 def delegated_calendar_access(request, live_session_id):
@@ -323,114 +207,6 @@ def imported_calendar_connect(request, live_session_id):
         return _error(exc)
     except DatabaseError:
         return JsonResponse({'error': 'The imported meeting could not be read. Retry.'}, status=503)
-
-
-def _decode64(value):
-    return base64.urlsafe_b64decode(value + '=' * (-len(value) % 4))
-
-
-def _verified_id_claims(token, cfg, nonce, client):
-    """Verify the tenant-issued OIDC identity; no unverified JWT claim is trusted."""
-    try:
-        if not isinstance(token, str) or len(token) > 32768:
-            raise ValueError()
-        header_part, payload_part, signature_part = token.split('.')
-        header, claims = json.loads(_decode64(header_part)), json.loads(_decode64(payload_part))
-        if not isinstance(header, dict) or not isinstance(claims, dict) or header.get('alg') != 'RS256' or header.get('crit'):
-            raise ValueError()
-        response = client.get(f'{AUTHORITY}/{cfg["tenant"]}/discovery/v2.0/keys')
-        response.raise_for_status()
-        keys = response.json().get('keys', [])
-        matches = [key for key in keys if isinstance(key, dict) and key.get('kid') == header.get('kid')
-                   and key.get('kty') == 'RSA' and key.get('use', 'sig') == 'sig'
-                   and key.get('alg', 'RS256') == 'RS256']
-        if len(matches) != 1 or not header.get('kid'):
-            raise ValueError()
-        key = matches[0]
-        public = rsa.RSAPublicNumbers(int.from_bytes(_decode64(key['e']), 'big'),
-                                     int.from_bytes(_decode64(key['n']), 'big')).public_key()
-        public.verify(_decode64(signature_part), f'{header_part}.{payload_part}'.encode(),
-                      padding.PKCS1v15(), hashes.SHA256())
-        now = time.time()
-        if (claims.get('aud') != cfg['client_id'] or
-                text(claims.get('tid')).lower() != cfg['tenant'] or
-                claims.get('iss') != f'{AUTHORITY}/{cfg["tenant"]}/v2.0' or
-                not tokens_equal(text(claims.get('nonce')), nonce) or
-                not GUID.fullmatch(text(claims.get('oid'))) or
-                float(claims.get('exp', 0)) <= now + 60 or
-                float(claims.get('nbf', 0)) > now + 120 or
-                float(claims.get('iat', 0)) > now + 120):
-            raise ValueError()
-        return claims
-    except (InvalidSignature, ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
-        raise CalendarConnectionError('Microsoft account identity could not be verified. Reconnect the calendar.') from exc
-
-
-def _exchange(code, cfg, pending):
-    with httpx.Client(timeout=15, follow_redirects=False) as client:
-        response = client.post(f'{AUTHORITY}/{cfg["tenant"]}/oauth2/v2.0/token', data={
-            'client_id': cfg['client_id'], 'client_secret': cfg['client_secret'],
-            'redirect_uri': cfg['callback'], 'code': code, 'grant_type': 'authorization_code',
-            'scope': pending['scope'], 'code_verifier': pending['verifier'],
-        })
-        if response.status_code != 200:
-            try:
-                details = response.json()
-            except ValueError:
-                details = {}
-            raise _oauth_error(details, pending['calendarKind'])
-        tokens = response.json()
-        scopes = text(tokens.get('scope')).split()
-        required = {'User.Read', SCOPES[pending['calendarKind']]}
-        if not required.issubset(scopes) or tokens.get('token_type', '').lower() != 'bearer':
-            raise CalendarConnectionError('Microsoft did not grant the requested calendar permission. No calendar was changed.')
-        claims = _verified_id_claims(tokens.get('id_token'), cfg, pending['oidcNonce'], client)
-        token = text(tokens.get('access_token'))
-        if not token:
-            raise CalendarConnectionError('Microsoft did not return calendar access.')
-        response = client.get('https://graph.microsoft.com/v1.0/me?$select=id,displayName,mail,userPrincipalName',
-                              headers={'Authorization': f'Bearer {token}'})
-        response.raise_for_status()
-        person = response.json()
-        if text(person.get('id')).lower() != text(claims.get('oid')).lower():
-            raise CalendarConnectionError('Microsoft returned an unexpected account identity.')
-        ttl = min(ACCESS_TTL, int(tokens.get('expires_in', 0)) - 60, int(float(claims['exp']) - time.time()) - 60)
-        if ttl <= 60:
-            raise CalendarConnectionError('Microsoft calendar access expired. Reconnect the calendar.')
-        access = {'accessToken': token, 'actorId': text(person['id']), 'scopes': sorted(required),
-                  'calendarKind': pending['calendarKind'], 'expires': int(time.time()) + ttl,
-                  'accountName': text(person.get('displayName')),
-                  'accountEmail': text(person.get('mail') or person.get('userPrincipalName'))}
-        if pending.get('organizationManaged'):
-            refresh = tokens.get('refresh_token')
-            if not isinstance(refresh, str) or not refresh:
-                raise CalendarConnectionError('Microsoft did not return renewable calendar access. Reconnect the organization calendar.')
-            access['refreshToken'] = refresh
-            # The cached personal flow retains its 15-minute limit. The
-            # institutional flow refreshes the actual token lifetime in SQL.
-            access['expires'] = int(time.time()) + int(tokens.get('expires_in', 0)) - 60
-        return access, ttl
-
-
-def _completion(ok, message, *, origin='', live_id=''):
-    payload = {'type': 'lms:teams-calendar-connected', 'liveSessionId': live_id, 'ok': bool(ok)}
-    if not ok:
-        payload['error'] = message
-    script = ''
-    script_nonce = secrets.token_urlsafe(24)
-    if origin:
-        safe_payload = json.dumps(payload).replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026')
-        script = (f'<script nonce="{script_nonce}">if(window.opener){{window.opener.postMessage('
-                  f'{safe_payload},{json.dumps(origin)});window.close();}}</script>')
-    response = HttpResponse('<!doctype html><meta charset="utf-8"><title>Calendar connection</title>'
-                            '<p>' + html.escape(message) + '</p><p>You can close this window.</p>' + script)
-    response['Cache-Control'] = 'no-store, private'
-    response['Pragma'] = 'no-cache'
-    response['Referrer-Policy'] = 'no-referrer'
-    response['X-Frame-Options'] = 'DENY'
-    response['Content-Security-Policy'] = f"default-src 'none'; script-src 'nonce-{script_nonce}'; frame-ancestors 'none'; base-uri 'none'"
-    response.delete_cookie(NONCE_COOKIE, path='/')
-    return response
 
 
 @never_cache
