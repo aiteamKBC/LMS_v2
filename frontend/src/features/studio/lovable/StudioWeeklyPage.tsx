@@ -21,10 +21,10 @@ import { canPreviewCompletedWeek, completedWeekPresentation, localCompletionPrev
 import { EssentialTile, type Resource } from './EssentialTile';
 import { ActivityCard, PointSection, type ActivityHandlers } from './PointSection';
 import { StudioActivityHost } from './StudioActivityHost';
-import { isRiskModule, isStudioNavigationOnly, studioActionableCounts } from '../week/presentation';
+import { isRiskModule, isStudioNavigationOnly } from '../week/presentation';
 import { StudioGuidance, StudioGuidanceProvider } from './StudioGuidance';
 import { tutorConversationActivities } from './tutorConversationMapping';
-import { allocatedActivityHours, requiredActivityRows } from '@/utils/activityPlan';
+import { requiredWeekProgress } from './requiredWeekProgress';
 
 /** All learning activity selection lives in the URL; the selected week stays mounted. */
 export default function StudioWeeklyPage() {
@@ -112,14 +112,8 @@ export default function StudioWeeklyPage() {
   const resourceTypes = { song: 'song', podcast: 'podcast', chapter_reading: 'book', teaching_slides: 'slides' } as const;
   const resources: Resource[] = (['song', 'podcast', 'chapter_reading', 'teaching_slides'] as const).flatMap(role => partition.resources[role].map(a => ({ ...referenceActivity(a), kind: resourceTypes[role], subtitle: '' })));
   resources.push(...weeklySlides.map(a => ({ ...referenceActivity(a), kind: 'slides' as const, subtitle: '' })));
-  const rows = selected.activities.filter(a => !isStudioNavigationOnly(a)).map(a => ({ ...a, componentId: a.id, expectedOtjh: a.expectedHours }));
-  const requiredIds = new Set([...requiredActivityRows(rows)].map(a => a.componentId));
-  // Authored Point membership also links quizzes when legacy point numbers are absent.
-  for (const point of [...groups, ...caseStudies]) {
-    if (point.activities.some(a => allocatedActivityHours(a.canonical.expectedHours) != null)) {
-      point.activities.filter(a => a.type === 'quiz').forEach(a => requiredIds.add(a.id));
-    }
-  }
+  const counts = requiredWeekProgress(presented ?? selected, [...partition.groups, ...partition.caseStudies], activityPoster?.componentId);
+  const { requiredIds } = counts;
   const visibleIds = requiredOnly ? new Set([...requiredIds, ...(active ? [active.id] : [])]) : undefined;
   const isVisible = (a: { id: string }) => !visibleIds || visibleIds.has(a.id);
   const pointVisible = (p: Point) => !visibleIds || p.activities.some(isVisible);
@@ -148,8 +142,7 @@ export default function StudioWeeklyPage() {
   const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
   const outcomes = selected.learningOutcomes?.filter(Boolean) ?? [];
   const actionable = selected.activities.filter(a => !isStudioNavigationOnly(a));
-  const counts = studioActionableCounts((presented ?? selected).activities.filter(a => requiredIds.has(a.id)));
-  const requiredProgress = counts.total ? Math.round(counts.completed / counts.total * 10000) / 100 : 0;
+  const requiredProgress = counts.progress;
   const moduleWeeks = plan.weeks.filter(item => item.moduleId === week.moduleId);
   const nextWeek = moduleWeeks[moduleWeeks.findIndex(item => item.id === week.id) + 1];
   const exitPreview = () => { const next = new URLSearchParams(query); next.delete('previewCompletedWeek'); navigate({ pathname: location.pathname, search: next.toString() }, { replace: true }); };
@@ -165,7 +158,7 @@ export default function StudioWeeklyPage() {
             <h1 id="studio-home-week-title" className="mt-5 max-w-3xl font-display text-4xl font-medium leading-[1.02] tracking-tight sm:text-5xl lg:text-[4.25rem]">{week.title}</h1>
             {selected.introduction && <p className="mt-5 max-w-2xl text-lg leading-relaxed text-foreground/75">{selected.introduction}</p>}
             {!poster && <div className="mt-5 max-w-sm">{pageTimer}</div>}
-            {!!partition.guidance.length && <div className="mt-5 max-w-2xl"><StudioGuidance ids={partition.guidance.map(guide => guide.id)} title={week.title} /></div>}
+            {!isRiskModule(week.moduleId) && !!partition.guidance.length && <div className="mt-5 max-w-2xl"><StudioGuidance ids={partition.guidance.map(guide => guide.id)} title={week.title} /></div>}
             <dl className="mt-8 grid max-w-2xl grid-cols-3 divide-x divide-border border-y py-4">
               <div className="pr-4"><dt className="flex items-center gap-1.5 text-xs text-muted-foreground"><CalendarDays size={14} />Dates</dt><dd className="mt-1 text-sm font-semibold">{formatStudioWeekRange(week.startDate, week.endDate)}</dd></div>
               <div className="px-4"><dt className="flex items-center gap-1.5 text-xs text-muted-foreground"><Clock size={14} />Learning hours</dt><dd className="mt-1 text-sm font-semibold">{selected.summary.otjhHours == null ? 'Unavailable' : selected.summary.otjhHours.toLocaleString('en-GB', { maximumFractionDigits: 2 })} / {selected.summary.plannedOtjhHours} h</dd></div>
