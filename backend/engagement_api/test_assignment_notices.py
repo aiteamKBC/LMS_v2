@@ -68,6 +68,14 @@ class AssignmentNoticeTests(unittest.TestCase):
         )
         return account
 
+    def employer_form(self, *, published_at):
+        form = FeedbackForm.objects.create(
+            title='Employer review', form_type='post_progress_review_employer',
+            status='published', published_at=published_at, created_by='Staff',
+        )
+        self.addCleanup(FeedbackForm.objects.filter(pk=form.pk).update, status='closed')
+        return form
+
     def dispatch(self):
         return worker.dispatch_notices(origin='https://lms.example.test', limit=25)
 
@@ -187,8 +195,7 @@ class AssignmentNoticeTests(unittest.TestCase):
 
     def test_employer_email_still_sends_at_assignment_time(self):
         self.account(8701, role='employer')
-        employer_form = FeedbackForm.objects.create(title='Synthetic employer review', form_type='post_progress_review_employer',
-                                                   status='published', created_by='Staff')
+        employer_form = self.employer_form(published_at=self.now)
         pending, _ = FeedbackEmployerReviewDelivery.objects.update_or_create(source_review_id=501, defaults={
             'form': employer_form, 'learner_id': '8701', 'review_type': 'PR', 'completed_at': self.now,
             'employer_id': 8701, 'pending_reason': '',
@@ -196,6 +203,33 @@ class AssignmentNoticeTests(unittest.TestCase):
         notices.queue_employer_delivery(pending)
         self.assertEqual(self.dispatch().get('sent'), 1)
         self.assertIn(f'/employers/8701/feedback/{pending.pk}', self.mail.call_args.kwargs['text_body'])
+
+    def test_employer_notice_needs_a_review_completed_since_publication(self):
+        for source_id, published_at in ((510, self.now), (511, None)):
+            with self.subTest(published_at=published_at):
+                form = self.employer_form(published_at=published_at)
+                delivery = FeedbackEmployerReviewDelivery.objects.create(
+                    form=form, source_review_id=source_id, learner_id='8701', review_type='PR',
+                    completed_at=self.now - timedelta(minutes=10), employer_id=8701, pending_reason='',
+                )
+                notices.queue_employer_delivery(delivery)
+                self.assertFalse(FeedbackAssignmentNotice.objects.filter(kind='employer', source_id=delivery.pk).exists())
+
+    def test_general_worker_skips_queued_employer_reviews_completed_before_publication(self):
+        self.account(8701, role='employer')
+        form = self.employer_form(published_at=self.now)
+        for source_id, state in ((512, 'pending'), (513, 'retry')):
+            delivery = FeedbackEmployerReviewDelivery.objects.create(
+                form=form, source_review_id=source_id, learner_id='8701', review_type='PR',
+                completed_at=self.now - timedelta(minutes=10), employer_id=8701, pending_reason='',
+            )
+            FeedbackAssignmentNotice.objects.create(
+                kind='employer', source_id=delivery.pk, form_id=form.pk, subject_id=8701, state=state,
+            )
+
+        self.assertEqual(self.dispatch().get('skipped'), 2)
+        self.assertEqual(FeedbackAssignmentNotice.objects.filter(kind='employer', state='skipped').count(), 2)
+        self.mail.assert_not_called()
 
     def use_lecture_notices(self):
         self.start = datetime(2026, 10, 1, tzinfo=utc_timezone.utc)
@@ -346,8 +380,7 @@ class AssignmentNoticeTests(unittest.TestCase):
                     self.assertNotIn('_assignmentEmailKey', by_coach)
                     self.assertNotIn('_assignmentEmailKey', by_day)
 
-        form = FeedbackForm.objects.create(title='Employer review', form_type='post_progress_review_employer',
-                                           status='published', created_by='Staff')
+        form = self.employer_form(published_at=self.start)
         employer = FeedbackEmployerReviewDelivery.objects.create(form=form, source_review_id=792,
             learner_id='8701', review_type='Review', completed_at=self.now, employer_id=6380, pending_reason='')
         notices.queue_employer_delivery(employer)

@@ -74,8 +74,13 @@ def queue_review_delivery(delivery):
         queue_notice('review', delivery.pk, delivery.form_id, delivery.learner_id)
 
 
+def employer_review_completed_since_publication(completed_at: datetime, published_at: datetime | None) -> bool:
+    return published_at is not None and completed_at >= published_at
+
+
 def queue_employer_delivery(delivery):
-    if is_new(delivery.assigned_at, delivery.completed_at):
+    if (is_new(delivery.assigned_at, delivery.completed_at)
+            and employer_review_completed_since_publication(delivery.completed_at, delivery.form.published_at)):
         queue_notice('employer', delivery.pk, delivery.form_id, delivery.employer_id)
 
 
