@@ -2,7 +2,7 @@ name: Learner assignment checks
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, dev]
     paths:
       - 'backend/learner_api/reflection_submissions.py'
       - 'backend/learner_api/test_assignment_timer_display_no_db.py'
