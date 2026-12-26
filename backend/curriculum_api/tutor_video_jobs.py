@@ -26,7 +26,7 @@ MEDIA_KIND = 'tutor_media'
 JOURNAL_STATUS = 'reserved'
 MAX_RUNNING = 6
 TERMINAL = ('uploaded', 'review_required')
-REVISION_RECOVERABLE = frozenset({'processing_retries_exhausted',
+REVISION_RECOVERABLE = frozenset({'processing_retries_exhausted', 'processor_image_missing',
     'processor_memory_limit_or_forced_stop', 'processor_disk_space_exhausted',
     'processor_progress_or_time_limit', 'provider_access_requires_review', 'processor_code_requires_review'})
 POST_ENCODE_REVIEWS = frozenset({'prepared_video_frame_metadata_changed', 'shared_content_not_confirmed'})
@@ -39,6 +39,11 @@ def approved_review_recovery(job, config):
     An unrelated deployment, secret rotation or policy pause is not approval.
     """
     approval = config.get('review_recovery') or {}
+    if 'imports' in approval:
+        selected = approval['imports']
+        if (not isinstance(selected, dict) or job.target_id not in selected
+                or not job.scope.get('binding') or selected[job.target_id] != job.scope['binding']):
+            return False
     return (job.scope.get('state') == 'review_required'
             and job.scope.get('reason') in POST_ENCODE_REVIEWS
             and job.scope['reason'] in approval.get('reasons', [])
@@ -68,6 +73,15 @@ def completed_encoder_review(job, config):
 
 
 def stopped_review(task):
+    # Preserve only a closed classification, never the registry URL or provider body.
+    # A transient pull timeout still follows the existing bounded retry policy.
+    if task.get('lastStatus') == 'STOPPED' and task.get('failure_class') == 'processor_image_missing':
+        return 'processor_image_missing'
+    if task.get('lastStatus') == 'STOPPED' and task.get('stopCode') == 'TaskFailedToStart':
+        reason = str(task.get('stoppedReason') or '').casefold()
+        if ('cannotpullcontainererror' in reason and
+                any(marker in reason for marker in ('not found', 'manifest unknown', 'manifest_unknown'))):
+            return 'processor_image_missing'
     codes = {row.get('exitCode') for row in task.get('containers', [])}
     if 124 in codes:
         return 'processor_progress_or_time_limit'
@@ -86,7 +100,10 @@ def _task_state(job):
             and identity['task_arn'] and instant(proof.get('observed_at'))
             and isinstance(proof.get('exit_codes'), list)
             and all(type(code) is int for code in proof['exit_codes'])):
-        return {'lastStatus': 'STOPPED', 'containers': [{'exitCode': code} for code in proof['exit_codes']]}
+        result = {'lastStatus': 'STOPPED', 'containers': [{'exitCode': code} for code in proof['exit_codes']]}
+        if proof.get('failure_class') == 'processor_image_missing':
+            result['failure_class'] = proof['failure_class']
+        return result
     response = _ecs(scope['region']).describe_tasks(cluster=scope['cluster'], tasks=[scope['task_arn']])
     tasks = response.get('tasks', [])
     failures = response.get('failures') or []
@@ -102,6 +119,8 @@ def _task_state(job):
         proof = {**identity, 'observed_at': timezone.now().isoformat(),
                  'exit_codes': sorted({item['exitCode'] for item in task.get('containers', [])
                                        if type(item.get('exitCode')) is int})}
+        if stopped_review(task) == 'processor_image_missing':
+            proof['failure_class'] = 'processor_image_missing'
         job.scope = {**scope, 'stopped_task': proof}
         job.save(update_fields=['scope', 'updated_at'])
     return task
@@ -179,8 +198,12 @@ def resume_repaired_jobs(limit=20, *, series_ids=()):
     eligible = Q(scope__state='failed') | Q(scope__state='review_required', scope__reason__in=REVISION_RECOVERABLE)
     approval = config.get('review_recovery') or {}
     if approval.get('to_task_definition') == config.get('task_definition'):
-        eligible |= Q(scope__state='review_required', scope__task_definition=approval.get('from_task_definition'),
-                      scope__reason__in=POST_ENCODE_REVIEWS.intersection(approval.get('reasons', [])))
+        reviewed = Q(scope__state='review_required', scope__task_definition=approval.get('from_task_definition'),
+                     scope__reason__in=POST_ENCODE_REVIEWS.intersection(approval.get('reasons', [])))
+        if 'imports' in approval:
+            selected = approval['imports']
+            reviewed &= Q(target_id__in=list(selected) if isinstance(selected, dict) else [])
+        eligible |= reviewed
     parents = CurriculumVideoImport.objects.filter(target_kind='live_session',
         status__in=['queued','processing','uploading','failed'])
     if series_ids:
@@ -330,7 +353,8 @@ def defer_to_worker(asset):
 def exclude_deferred_imports(rows):
     """Keep dispatcher-owned rows from filling the material uploader's batch."""
     if os.environ.get('TUTOR_VIDEO_DISPATCH_ENABLED', '').lower() == 'true':
-        return rows
+        from .recording_retry import without_held_transfers
+        return without_held_transfers(rows)
     protected = Q(scope__tutor_video_version=VERSION)
     try:
         config = configuration()
@@ -410,6 +434,10 @@ def _adopt_processor_revision(job, config):
     eligible = (state in ('waiting', 'failed') or
                 (state == 'review_required' and scope.get('reason') in REVISION_RECOVERABLE)
                 or approved_review_recovery(job, config))
+    # Rotating credentials cannot repair an expired registry digest.
+    if (scope.get('reason') == 'processor_image_missing'
+            and scope.get('task_definition') == config['task_definition']):
+        return False
     if not changed or not eligible:
         return False
     history = list(scope.get('revision_recoveries') or [])
@@ -551,8 +579,8 @@ def transfer_if_required(asset, artifact, source):
         return False
     if source != asset.source_url or source != asset.source_at_start:
         raise VideoImportError('The tutor video source changed before preparation.')
-    from .tutor_video_evidence import prelecture_exclusion
-    reviewed = prelecture_exclusion(asset)
+    from .tutor_video_evidence import reviewed_part_exclusion
+    reviewed = reviewed_part_exclusion(asset)
     if reviewed:
         asset.status, asset.error = 'processing', ''
         asset.scope = {**asset.scope, 'tutor_part_exclusion': {

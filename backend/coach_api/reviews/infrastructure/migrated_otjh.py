@@ -15,6 +15,8 @@ from types import SimpleNamespace
 from django.db import connection, transaction, OperationalError
 from django.utils import timezone
 
+from coach_api.migrated_reviews import review_family
+
 UK = ZoneInfo("Europe/London")
 BASIS = "migrated-review:configured-hours"
 
@@ -82,8 +84,12 @@ def require_mcm_credit_month(owner, month):
             raise ValueError('This Activity Log month has an audit signature.')
 
 
-def require_credit_month(overlay, owner, month):
-    family = (overlay.template_snapshot.get('templateSource') or {}).get('family') or overlay.migrated_template.review_family
+def require_credit_month(overlay, owner, month, source_type):
+    family = ((overlay.template_snapshot.get('templateSource') or {}).get('family')
+              or getattr(overlay.migrated_template, 'review_family', None)
+              or review_family(source_type))
+    if not family:
+        raise ValueError('The original review type could not be verified for Activity Log credit. Ask your coach to check the review in Aptem.')
     if family == 'MCM':
         return require_mcm_credit_month(owner, month)
     from curriculum_api.learner_activity_status import require_open_month
@@ -107,7 +113,7 @@ def record_completion(overlay):
         raise ValueError("This review already has an OTJH completion receipt.")
     suffix = " FOR UPDATE" if connection.vendor == "postgresql" else ""
     owners = query(f'SELECT id,enrolment_id,aptem_id FROM {table("learners")} WHERE id=%s{suffix}', [overlay.learner_profile_id])
-    sources = query(f'''SELECT id,learner_id,aptem_review_id,status,completed_date
+    sources = query(f'''SELECT id,learner_id,aptem_review_id,status,completed_date,review_type
         FROM {table("reviews")} WHERE id=%s AND learner_id=%s''', [overlay.source_review_id, overlay.learner_profile_id])
     if (not owners or not owners[0]["enrolment_id"] or not owners[0]["aptem_id"] or not sources
             or str(sources[0]["status"] or "").strip().casefold() == "completed" or sources[0]["completed_date"]
@@ -143,7 +149,7 @@ def record_completion(overlay):
                 raise ValueError("The learner's hours are being updated. Please retry the review completion.") from exc
             raise
     credit_month = at.astimezone(UK).strftime("%Y-%m")
-    require_credit_month(overlay, owner, credit_month)
+    require_credit_month(overlay, owner, credit_month, sources[0]['review_type'])
     seconds = Decimal(str(hours)) * 3600
     payload = {"original_source_ref": reference, "reviewOtjh": {
         "overlayId": overlay.pk, "sourceReviewId": overlay.source_review_id,

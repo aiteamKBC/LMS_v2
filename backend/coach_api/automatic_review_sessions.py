@@ -6,7 +6,7 @@ from hashlib import sha256
 from django.db import close_old_connections, router, transaction
 from django.utils import timezone
 
-from . import views
+from . import graph_delivery as delivery, views
 from .background_meeting_sync import imported_context
 from .migrated_intelligence_views import (
     _resource_state, _saved_generation_context, fetch_verified_review_resources, stamp_review_resources,
@@ -48,19 +48,28 @@ def register_due_reviews():
     close_old_connections()
     now = timezone.now()
     # Include meetings crossing midnight in the business time zone.
+    scheduled = delivery.enabled()
+    cutoff = now + timedelta(seconds=delivery.GRAPH_RECOVERY) if scheduled else now
     records = eligible_bookings().filter(scheduled_date__range=(
-        timezone.localdate(now - LOOKBACK - timedelta(days=1)), timezone.localdate(now),
+        timezone.localdate(now - LOOKBACK - timedelta(days=1)), timezone.localdate(cutoff),
     )).order_by('pk')
-    items = []
+    items, deadlines = [], {}
+
+    def register():
+        options = {'due': lambda ctx: deadlines[ctx['calendarId']]} if scheduled else {}
+        ensure_jobs(items, background=True, include_result=False, **options)
+
     for record in records.iterator(chunk_size=200):
         start, end = booking_window(record)
-        if start <= now <= end + LOOKBACK:
+        if start and start <= cutoff and now <= end + LOOKBACK:
             items.append((KIND, job_context(record)))
+            deadlines[record.pk] = max(now, end + timedelta(minutes=1))
         if len(items) == 100:
-            ensure_jobs(items, background=True, include_result=False)
+            register()
             items = []
+            deadlines.clear()
     if items:
-        ensure_jobs(items, background=True, include_result=False)
+        register()
 
 
 def review_source(record):
@@ -119,6 +128,8 @@ def retry_seconds(end, now, *, settled=False):
     if remaining <= 0:
         return None
     delay = 3600 if settled or now > end + timedelta(hours=2) else SCAN_SECONDS
+    if delivery.enabled():
+        delay = delivery.next_check(end, now, settled=settled)
     return max(1, min(delay, int(remaining)))
 
 

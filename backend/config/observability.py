@@ -19,6 +19,7 @@ SAFE_LOG_FIELDS = (
     "stage",
     "duration_ms",
     "query_count",
+    "activity_minute",
     "query_duration_ms",
     "event",
     "method",
@@ -31,6 +32,7 @@ SAFE_LOG_FIELDS = (
     "operation_id",
     "graph_status",
     "attempt_count",
+    "retry_seconds",
     # Curriculum write tracking. Ids, tables, counts and branch names only --
     # deliberately no group/cohort/staff *names*, so turning the trace on never
     # starts spilling people's names into the log stream.

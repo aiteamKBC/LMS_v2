@@ -12,6 +12,10 @@ from urllib.parse import urlsplit
 TRANSIENT = frozenset({408, 429, 502, 503, 504})
 
 
+class UnresolvedOutlookIdentity(RuntimeError):
+    """Exchange returned no unique target for the requested ID."""
+
+
 class GraphRequestError(RuntimeError):
     def __init__(self, message, *, status=None, retry_after=None, uncertain=False, request_id=''):
         super().__init__(message)

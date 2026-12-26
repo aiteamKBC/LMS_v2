@@ -14,7 +14,7 @@ from ...tutor_video_vision import (
 class TutorVideoVisionTests(unittest.TestCase):
     def test_wide_presenter_retry_requires_an_exact_independent_read_of_the_same_name_band(self):
         from types import SimpleNamespace
-        from .tutor_video_vision import WideShareTracker
+        from curriculum_api.tutor_video_vision import WideShareTracker
         parent = self.tracker()
         parent.stats['ocr_passes'] = 0
         parent.name_reader = SimpleNamespace(passes=0, read=Mock(return_value={0: 'knownteacber'}),
@@ -150,6 +150,61 @@ class TutorVideoVisionTests(unittest.TestCase):
         self.assertEqual(tracker.stats['unshared_frames'], 1)
         tracker.locate.assert_not_called()
 
+    def dark_deck(self):
+        tracker = self.tracker()
+        tracker.width, tracker.height = 1920, 1080
+        tracker.layout = geometry(1920, 1080)
+        tracker.background = np.full((1080, 1920, 3), (39, 24, 16), np.uint8)
+        tracker.detector = Mock()
+        tracker.detector.detect.return_value = (None, None)
+        frame = np.zeros_like(tracker.background)
+        pane = crop(frame, tracker.layout['screen'])
+        pane[:] = (28, 17, 8)
+        for y in range(48, 850, 55):
+            cv2.putText(pane, 'Course material', (72, y), cv2.FONT_HERSHEY_SIMPLEX,
+                        1.25, (235, 235, 235), 3)
+        frame[125:298, 1594:] = (40, 129, 219)
+        return tracker, frame
+
+    def test_dark_slide_needs_explicit_review_and_never_copies_participant_rail(self):
+        tracker, frame = self.dark_deck()
+        self.assertFalse(shared_layout(frame, tracker.layout))
+        tracker.compose(frame, None, '', 0, camera_enabled=False)
+        self.assertEqual(tracker.stats['screen_frames'], 0)
+        tracker.layout['approved_dark_slides'] = True
+        out = tracker.compose(frame, 'speaker', 'Known Teacher', 1, camera_enabled=True)
+        self.assertTrue(np.array_equal(out[90:986, :1592], frame[90:986, :1592]))
+        self.assertTrue(np.array_equal(out[:, 1592:], tracker.background[:, 1592:]))
+        self.assertEqual(tracker.stats['dark_slide_frames'], 1)
+        tracker.locate.assert_called_once()
+
+    def test_reviewed_dark_face_and_changed_frames_are_checked_even_for_audio_only(self):
+        tracker, frame = self.dark_deck()
+        tracker.layout['approved_dark_slides'] = True
+        tracker.compose(frame, None, '', 0, camera_enabled=False)
+        tracker.compose(frame, None, '', 1, camera_enabled=False)
+        self.assertEqual(tracker.detector.detect.call_count, 1)
+        frame[350:450, 400:500] = 198
+        tracker.detector.detect.return_value = (None, [[1, 2, 3, 4]])
+        tracker.compose(frame, None, '', 2, camera_enabled=False)
+        self.assertEqual(tracker.detector.detect.call_count, 2)
+        self.assertEqual(tracker.stats['screen_frames'], 2)
+        self.assertEqual(tracker.stats['unshared_frames'], 1)
+
+    def test_reviewed_dark_profile_rejects_unknown_geometry_and_empty_slates(self):
+        from curriculum_api.tutor_video_vision import reviewed_dark_slide
+        tracker, frame = self.dark_deck()
+        self.assertTrue(reviewed_dark_slide(frame))
+        self.assertFalse(reviewed_dark_slide(frame[::2, ::2]))
+        for area in ((0, 86, 0, 1592), (988, 1080, 0, 1592), (326, 376, 1592, 1920),
+                     (90, 986, 0, 40), (90, 986, 1550, 1592)):
+            y, bottom, x, right = area
+            changed = frame.copy()
+            changed[y:bottom, x:right] = 240
+            self.assertFalse(reviewed_dark_slide(changed), area)
+        crop(frame, tracker.layout['screen'])[:] = (28, 17, 8)
+        self.assertFalse(reviewed_dark_slide(frame))
+
     def test_screen_only_excludes_every_right_strip_pixel(self):
         tracker, frame = self.tracker(), self.frame()
         self.assertTrue(shared_layout(frame, tracker.layout))
@@ -252,7 +307,7 @@ class TutorVideoVisionTests(unittest.TestCase):
             geometry(1280, 1024)
 
     def wide_frame(self):
-        from .tutor_video_vision import wide_geometry
+        from curriculum_api.tutor_video_vision import wide_geometry
         frame = np.zeros((540, 960, 3), np.uint8)
         layout = wide_geometry(960, 540)
         x, y, w, h = layout['screen']
@@ -267,6 +322,119 @@ class TutorVideoVisionTests(unittest.TestCase):
         self.assertFalse(shared_layout(frame, tracker.layout))
         output = tracker.compose(frame, None, '', 0, camera_enabled=False)
         self.assertFalse(np.any(np.all(output == 220, axis=2)))
+
+    def short_column(self, count):
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        frame[68:1014, :1674] = 220
+        first, pitch, name = (46, 232, 208) if count == 4 else (24, 186, 163)
+        for index in range(count):
+            y, label = first + index*pitch, name + index*pitch
+            frame[y:y+138, 1676:] = (10, 120, 240) if index != count-1 else (50, 100, 150)
+            frame[label:label+12, 1680:1820] = (195, 205, 215)
+        return frame
+
+    def test_short_columns_require_approval_complete_rail_and_unambiguous_bounds(self):
+        for count in (4, 5):
+            layout = geometry(1920, 1080)
+            frame = self.short_column(count)
+            self.assertFalse(shared_layout(frame, layout))
+            layout['approved_wide_share'] = True
+            self.assertTrue(shared_layout(frame, layout))
+            for band, value in ((slice(203, 225) if count == 4 else slice(159, 181), 0),
+                                (slice(263, 275) if count == 4 else slice(195, 207), 180),
+                                (slice(939, 972), 180)):
+                changed = frame.copy()
+                changed[band, 1676:] = value
+                self.assertFalse(shared_layout(changed, layout))
+            frame[1030:1040, 400:500] = 250
+            self.assertFalse(shared_layout(frame, layout))
+
+    def test_changing_columns_forget_camera_slot_and_never_copy_names_or_neighbours(self):
+        from curriculum_api.tutor_video_vision import WideShareTracker
+        tracker = self.tracker()
+        tracker.width, tracker.height = 1920, 1080
+        tracker.layout = dict(geometry(1920, 1080), approved_wide_share=True)
+        tracker.background = np.zeros((1080, 1920, 3), np.uint8)
+        del tracker.locate  # Exercise the new view, not the standard view stub.
+        with patch.object(WideShareTracker, 'presenter_matches', return_value=True), \
+                patch.object(WideShareTracker, 'content_without_faces', return_value=True), \
+                patch.object(WideShareTracker, 'locate', autospec=True) as locate:
+            for count in (4, 5, 4):
+                frame = self.short_column(count)
+                locate.return_value = count-1
+                output = tracker.compose(frame, 'teacher', 'Known Teacher', 0, camera_enabled=True)
+                view = tracker.wide_view
+                self.assertEqual(len(view.layout['cameras']), count)
+                self.assertIsNone(view.last_slot)
+                self.assertEqual(view.names, {})
+                self.assertTrue(np.all(output[68:1014, :1674] == 220))
+                self.assertTrue(np.all(crop(output, view.layout['cameras'][0]) == (50, 100, 150)))
+                self.assertFalse(np.any(np.all(output[:, 1676:] == (10, 120, 240), axis=2)))
+                self.assertFalse(np.any(np.all(output[:, 1676:] == (195, 205, 215), axis=2)))
+                view.last_slot, view.names = count-1, {count-1: 'knownteacher'}
+
+    def full_column(self, count):
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        frame[68:1014, :1674] = 220
+        first, pitch, name = (94, 326, 302) if count == 3 else (66, 270, 246)
+        for i in range(count):
+            y, label = first + pitch*i, name + pitch*i
+            frame[y:y+138, 1676:] = (50, 100, 150) if i == count-1 else (10, 120, 240)
+            frame[label:label+12, 1680:1820] = (195, 205, 215)
+        return frame
+
+    def test_full_height_columns_need_all_gaps_and_labels_even_when_approved(self):
+        for count, first, name in ((3, 94, 302), (4, 66, 246)):
+            frame = self.full_column(count)
+            layout = geometry(1920, 1080)
+            self.assertFalse(shared_layout(frame, layout))
+            layout['approved_wide_share'] = True
+            self.assertTrue(shared_layout(frame, layout))
+            for y, colour in ((first-15, 220), (first+142, 220), (name, 0)):
+                damaged = frame.copy()
+                damaged[y:y+12, 1676:] = colour
+                self.assertFalse(shared_layout(damaged, layout))
+            frame[1030:1040, 400:500] = 230
+            self.assertFalse(shared_layout(frame, layout))
+
+    def test_single_wide_rail_uses_its_own_label_and_never_seven_slots(self):
+        from curriculum_api.tutor_video_vision import _wide_layout
+        frame = self.full_column(3)
+        frame[324:, 1676:] = 0
+        self.assertFalse(shared_layout(frame, geometry(1920, 1080)))
+        layout = _wide_layout(frame)
+        self.assertEqual(layout['labels'], [(1676, 296, 242, 26)])
+        self.assertEqual(layout['cameras'], [(1676, 98, 242, 132)])
+        self.assertTrue(np.all(crop(frame, layout['cameras'][0]) == (10, 120, 240)))
+        frame[296:322, 1676:] = 0
+        self.assertIsNone(_wide_layout(frame))
+
+    def test_four_cells_with_new_spacing_require_fresh_verification(self):
+        from curriculum_api.tutor_video_vision import WideShareTracker
+        tracker = self.tracker()
+        tracker.width, tracker.height = 1920, 1080
+        tracker.layout = dict(geometry(1920, 1080), approved_wide_share=True)
+        tracker.background = np.zeros((1080, 1920, 3), np.uint8)
+        del tracker.locate
+        with patch.object(WideShareTracker, 'presenter_matches', return_value=True), \
+                patch.object(WideShareTracker, 'content_without_faces', return_value=True), \
+                patch.object(WideShareTracker, 'locate', autospec=True) as locate:
+            single = self.full_column(3)
+            single[324:, 1676:] = 0
+            single[94:232, 1676:] = (50, 100, 150)
+            for frame, count, start, label in ((single, 1, 98, 296),
+                                               (self.short_column(4), 4, 50, 203),
+                                               (self.full_column(4), 4, 70, 240),
+                                               (self.full_column(3), 3, 98, 296)):
+                locate.return_value = count - 1
+                output = tracker.compose(frame, 'teacher', 'Known Teacher', 1, camera_enabled=True)
+                view = tracker.wide_view
+                self.assertIsNone(view.last_slot)
+                self.assertEqual(view.names, {})
+                self.assertEqual(view.layout['labels'][0][1], label)
+                self.assertTrue(np.all(output[start:start+132, 1676:1918] == (50, 100, 150)))
+                self.assertEqual(np.count_nonzero(output[:, 1674:]), 132*242*3)
+                view.last_slot, view.names = 0, {0: 'knownteacher'}
 
     def test_source_approved_wide_share_copies_only_content_and_verified_teacher_cell(self):
         tracker = self.tracker()

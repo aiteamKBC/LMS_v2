@@ -146,6 +146,7 @@ describe('compact My Learning route', () => {
     await import('./FreeCourseMaterial');
     vi.mocked(fetch).mockImplementation(async input => {
       const url = String(input);
+      if (url.endsWith('/my-learning/commercial/7/')) return reply(makeCatalogue());
       if (url.includes('/certificates/')) return reply({ template: null, csrfToken: '' });
       if (url.includes('/free-courses/') && url.includes('/courses/')) return reply({ freeCourse: canonicalFreeCourse });
       if (url.includes('/free-courses/')) return reply({ freeCourses: [{
@@ -156,7 +157,7 @@ describe('compact My Learning route', () => {
     });
     route('/learner/my-learning/commercial/7?mode=free&tab=quizzes&resume=1');
     expect(await screen.findByText('Canonical free content')).toBeVisible();
-    expect(urls().every(url => url.includes('/certificates/') || url.includes('/free-courses/'))).toBe(true);
+    expect(urls().every(url => url.includes('/certificates/') || url.includes('/free-courses/') || url.endsWith('/my-learning/commercial/7/'))).toBe(true);
     expect(urls().filter(url => url.includes('/courses/FC-1/'))).toHaveLength(1);
   });
 
@@ -308,6 +309,36 @@ describe('compact My Learning route', () => {
     expect(await screen.findByText('Canonical free content')).toBeVisible();
     expect(urls()).toContain(`/learner_api/free-courses/${kind}/7/courses/FC-1/`);
     expect(urls().some(url => url.includes('/modules/'))).toBe(false);
+  });
+
+  it.each(['commercial', 'apprenticeship'] as const)('shows classified historical Free Courses only in Free courses (%s)', async kind => {
+    const catalogue = makeCatalogue(kind);
+    catalogue.modules.push({
+      ...catalogue.modules[1],
+      id: 'legacy:80', freeCourseId: 'FREECOURSE-MBA-M80', title: 'Historical free course',
+      activityCount: 4, completedActivityCount: 1, progress: 25,
+    });
+    catalogue.summary.previous = { subjects: 2, total: 7, completed: 2, percent: 28.57 };
+    catalogue.summary.subjectCount = 3;
+    vi.mocked(fetch).mockImplementation(async input => {
+      const url = String(input);
+      if (url.includes('/certificates/')) return reply({ template: null, csrfToken: '' });
+      if (url.includes('/free-courses/')) return reply({ freeCourses: [] });
+      if (url.includes('/modules/')) return reply(makeModule('legacy:80'));
+      return reply(catalogue);
+    });
+    route(`/learner/my-learning/${kind}/7`);
+    fireEvent.click(await screen.findByRole('tab', { name: 'All modules' }));
+    expect(screen.getByRole('heading', { name: 'One' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Old' })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Historical free course' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Free courses' }));
+    const free = within((await screen.findByRole('heading', { name: 'Historical free course' })).closest('article')!);
+    expect(free.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25');
+    expect(screen.queryByRole('heading', { name: 'Old' })).not.toBeInTheDocument();
+    fireEvent.click(free.getByRole('button', { name: /Open course/ }));
+    await waitFor(() => expect(urls()).toContain(`/learner_api/my-learning/${kind}/7/modules/legacy%3A80/`));
   });
 
   it.each(['commercial', 'apprenticeship'] as const)('resumes the most recently studied assigned module for %s', async kind => {

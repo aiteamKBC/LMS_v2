@@ -69,8 +69,11 @@ def url(host, name='neondb'):
 
 def built_databases(**overrides):
     """Import config.settings in a fresh interpreter and summarise DATABASES."""
-    env = {key: value for key, value in os.environ.items() if key not in DATABASE_ENV}
-    env.update({key: '' for key in DATABASE_ENV})
+    # Match the child's environment semantics. Windows treats DATABASE_URL
+    # and Database_url as one key, including when a blank alias is supplied.
+    env = dict(os.environ)
+    for key in DATABASE_ENV:
+        env[key.upper() if os.name == 'nt' else key] = ''
     env['DJANGO_USE_SQLITE'] = 'false'
     env.pop('DJANGO_SETTINGS_MODULE', None)
     env['PYTHONPATH'] = str(BACKEND)

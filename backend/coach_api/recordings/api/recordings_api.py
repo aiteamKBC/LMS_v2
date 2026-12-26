@@ -268,6 +268,7 @@ def coaching_recordings_calendar(request):
         except Exception as failure:
             return None, calendar_failure(failure)
 
+    uncertain_calendars = set()
     pending_calendars = pending_evidence = 0
     initial_calendars = initial_evidence = 0
     stamps = []
@@ -284,6 +285,7 @@ def coaching_recordings_calendar(request):
                     stamps.append(snapshot['syncedAt'])
                 if snapshot['error']:
                     errors.append({'coachEmail': coach['email'], **snapshot['error']})
+                    uncertain_calendars.add(coach['email'])
                 calendar_pages.append((snapshot['events'], None))
                 contexts.extend(event_context(coach['email'], event) for event in snapshot['events'] or [])
             discoveries = evidence_jobs(contexts)
@@ -381,8 +383,10 @@ def coaching_recordings_calendar(request):
                or any(file['state'] in {'unavailable', 'missing', 'failed'} for file in row['media']['recordings']) for row in visible):
             errors.append({'coachEmail': email, 'code': 'recordings_incomplete'})
         meetings.extend(visible)
-        lms_only.extend({**row, 'coachEmail': email} for row in result['lmsOnly']
-                        if not learner_id or learner_id == row['learnerId'])
+        # A partial or stale calendar cannot prove an LMS booking is missing.
+        if email not in uncertain_calendars:
+            lms_only.extend({**row, 'coachEmail': email} for row in result['lmsOnly']
+                            if not learner_id or learner_id == row['learnerId'])
     next_offset = offset + len(page) if not background and offset + len(page) < len(selected) else None
     if directory_only:
         next_offset = 0 if selected else None

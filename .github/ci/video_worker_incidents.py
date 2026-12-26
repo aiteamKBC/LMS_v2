@@ -23,10 +23,11 @@ ERROR_TYPES = frozenset({'Unknown','MissingBunnyCredential','VideoImportError','
 REASONS=frozenset({'none','configuration','provider','source_unavailable','code_failure','privacy_review'})
 CODE_ERRORS=frozenset({'KeyError','TypeError','AttributeError','ProgrammingError','IntegrityError','AssertionError'})
 REVIEW_REASONS=frozenset({'unknown','prepared_video_frame_metadata_changed','shared_content_not_confirmed',
-    'processing_retries_exhausted','processor_memory_limit_or_forced_stop','processor_disk_space_exhausted',
+    'processing_retries_exhausted','processor_image_missing','processor_memory_limit_or_forced_stop','processor_disk_space_exhausted',
     'processor_progress_or_time_limit','provider_access_requires_review','launch_confirmation_expired',
     'processor_code_requires_review','lecturer_identity_unverified','lecturer_camera_unconfirmed','prelecture_excluded',
-    'verified_render_replacement'})
+    'verified_render_replacement','cancellation_excluded'})
+EXCLUSIONS = ('prelecture_excluded', 'cancellation_excluded')
 ROW_KEYS=frozenset({'id','kind','status','reason','error_type','http_status','stage','locations','review_reason',
     'age_seconds','idle_seconds','failures','retry_in_seconds','published','component_linked','transcript_ready',
     'captions_ready','current_worker_failure'})
@@ -103,7 +104,7 @@ def incident_key(row):
 def group_incidents(snapshot):
     groups={}
     for row in snapshot['rows']:
-        if row['status']=='excluded' and row['review_reason']=='prelecture_excluded':
+        if row['status']=='excluded' and row['review_reason'] in EXCLUSIONS:
             continue
         if row['status']=='replaced' and row['review_reason']=='verified_render_replacement':
             continue
@@ -139,7 +140,7 @@ def confirmed_delivery(snapshot,ids):
     rows={row['id']:row for row in snapshot['rows']}
     # Absence or truncation alone can never close an incident.
     return bool(ids) and all(identifier in rows and (
-        rows[identifier]['status']=='excluded' and rows[identifier]['review_reason']=='prelecture_excluded'
+        rows[identifier]['status']=='excluded' and rows[identifier]['review_reason'] in EXCLUSIONS
         or rows[identifier]['status']=='replaced' and rows[identifier]['review_reason']=='verified_render_replacement'
         or rows[identifier]['reason']!='privacy_review' and all(rows[identifier][key] for key in BOOL_KEYS)) for identifier in ids)
 

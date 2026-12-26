@@ -84,4 +84,16 @@ describe('coach learner review timeline', () => {
     expect(timeline.mcr[0]).toMatchObject({ date: '2027-01-29', plannedDate: '2027-01-29',
       scheduledDate: null, scheduledTime: null, status: 'planned' });
   });
+
+  it('displays the verified Aptem MCM appointment on the marker while retaining the original target', () => {
+    const events = [
+      review('imported-moved', { reviewSource: 'aptem', aptemReviewId: 'source-1', status: 'scheduled',
+        sourceStatus: 'scheduled', targetDate: '2026-11-24', scheduledDate: '2026-12-17', scheduledTime: '12:00' }),
+      review('completed-between', { status: 'completed', targetDate: '2026-11-27' }),
+    ];
+    const timeline = coachLearnerTimeline(events, 'learner-1').mcr;
+    expect(timeline.map(item => item.id)).toEqual(['imported-moved', 'completed-between']);
+    expect(timeline[0]).toMatchObject({ date: '2026-12-17', plannedDate: '2026-11-24',
+      scheduledDate: '2026-12-17', scheduledTime: '12:00', appointmentSource: 'aptem' });
+  });
 });

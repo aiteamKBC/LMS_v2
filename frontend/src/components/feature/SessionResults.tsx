@@ -127,6 +127,10 @@ export function SessionResults({ seriesId, sessionNumber, moduleId, displayTitle
   const attachments = files.filter(file => file.type === 'attachment');
   const playableTranscripts = session?.artifacts?.filter(file => file.type === 'transcript'
     && ((!learner && !preview) || !file.hiddenFromLearners)) || [];
+  const learnerRecordings = Boolean(learner || preview);
+  const delayed = learnerRecordings && recordings.some(file => file.state === 'failed');
+  const readyParts = recordings.filter(file => file.state === 'ready').length;
+  const availableText = !recordingsOnly && transcripts.some(file => file.state === 'ready' && file.text?.trim());
   const savedSessionReady = !upcoming && session?.reportReady && session.archiveReady !== false
     && recordings.length > 0 && files.filter(file => file.type !== 'attachment').every(file => file.state === 'ready');
   const recordingWatchTotal = recordings.reduce((total, file) => total + (recordingWatchSeconds[file.id] || 0), 0);
@@ -261,12 +265,24 @@ export function SessionResults({ seriesId, sessionNumber, moduleId, displayTitle
       </div>
       <div className="p-5" role="tabpanel">
         {tab === 'recordings' && <div className="space-y-5">{!recordings.length && <p className="text-sm text-foreground-500">{upcoming ? 'Recordings will appear here if this session is recorded.' : 'No recording is saved for this session. Check the session date; other sessions may have recordings. New saved results appear automatically.'}</p>}
+          {delayed && <section role="status" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+            <h3 className="font-semibold">{readyParts > 0
+              ? `${readyParts} of ${recordings.length} recording parts available`
+              : 'Your recording is taking longer than expected'}</h3>
+            <p>{readyParts > 0 ? 'You can watch the available parts now. ' : ''}This page will update when the delayed recording is ready.</p>
+            {attachments.some(file => file.state === 'ready') && <p>You can use the session files below in the meantime.</p>}
+            {availableText && <button type="button" className="font-semibold text-primary-800 underline"
+              onClick={() => setTab('transcripts')}>View available transcripts</button>}
+            <p className="text-xs">If this affects a deadline, please contact your tutor.</p>
+          </section>}
           {recordings.map((file, index) => <div key={file.id}><div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-bold">Recording {index + 1}{file.hiddenFromLearners ? ' · Hidden from learners' : ''}</h3>
             {!learner && !preview && <button type="button" disabled={Boolean(visibilityBusy)} onClick={() => void toggleVisibility(file)} className="rounded-lg border px-3 py-2 text-sm font-semibold disabled:opacity-50">{visibilityBusy === file.id ? 'Updating…' : file.hiddenFromLearners ? 'Show to learners' : 'Hide from learners'}</button>}</div>
             {file.state === 'ready' ? <SessionRecordingPlayer seriesId={seriesId} file={file} transcripts={playableTranscripts} learner={learner} label={`Session recording ${index + 1}`} trackWatch={Boolean(learner) && !preview}
               onPlayingChange={onRecordingPlayingChange}
               onWatchTimeChange={seconds => setRecordingWatchSeconds(current => current[file.id] === seconds ? current : { ...current, [file.id]: seconds })} />
-              : <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm">{session.archiveReady === false ? 'Teams has a recording for this session. A saved playback copy is not available yet.' : file.state === 'failed' ? 'Saving this recording needs retry. An administrator can request synchronization.' : 'Recording found. Saving a copy for playback…'}</p>}</div>)}
+              : learnerRecordings && file.state === 'failed'
+                ? <p className="text-sm text-foreground-600">Playback delayed</p>
+                : <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm">{session.archiveReady === false ? 'Teams has a recording for this session. A saved playback copy is not available yet.' : file.state === 'failed' ? 'Saving this recording needs retry. An administrator can request synchronization.' : 'Recording found. Saving a copy for playback…'}</p>}</div>)}
         </div>}
         {tab === 'recordings' && <SessionAttachments seriesId={seriesId} sessionNumber={sessionNumber} files={attachments} learner={learner}
           preview={preview} settings={saved.data?.attachmentSettings} onSaved={saved.refresh} />}

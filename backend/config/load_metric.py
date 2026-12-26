@@ -1,10 +1,10 @@
 """High-resolution load metric for AWS auto scaling (ECS staging/production).
 
 ECS reports CPU once a minute and late, so CPU alarms notice a surge only
-minutes after it starts. Every 10 seconds each worker process prints its
-average number of requests in progress (request-seconds / 10 s) as a
-CloudWatch Embedded Metric Format line on stdout; the awslogs driver ships
-it and CloudWatch turns it into the high-resolution metric
+minutes after it starts. Every 10 seconds each worker process measures its
+average requests in progress. The optional task collector packs separate
+values into one CloudWatch Embedded Metric Format line on stdout. The
+awslogs driver ships it and CloudWatch extracts the high-resolution metric
 ``LMS/App ConcurrentRequests`` (dimension ``Service``), which a 10-second
 alarm uses to add tasks (infrastructure/autoscaling.tf).
 
@@ -17,8 +17,12 @@ WebSockets and ``/health/`` are not counted; the load balancer's first health
 check starts the reporter in a new worker.
 """
 
+from contextlib import ExitStack, contextmanager
 import json
+import logging
 import os
+import socket
+import struct
 import threading
 import time
 
@@ -52,21 +56,129 @@ class _Load:
         return value
 
 
+# Uvicorn starts each child in a fresh interpreter. Its launcher installs the
+# sending side of a private datagram socket before loading the ASGI application.
+_sender = None
+_SAMPLE = struct.Struct('!Qd')
+_BATCH_SECONDS = 0.5
+_MAX_SAMPLES = 100  # CloudWatch EMF limit per metric target
+
+
+def install_sender(sender):
+    global _sender
+    if sender is not None:
+        sender.setblocking(False)
+    _sender = sender
+
+
+def _emit(service, timestamp, values):
+    print(json.dumps({
+        '_aws': {
+            'Timestamp': timestamp,
+            'CloudWatchMetrics': [{
+                'Namespace': NAMESPACE,
+                'Dimensions': [['Service']],
+                'Metrics': [{'Name': METRIC, 'Unit': 'Count', 'StorageResolution': 1}],
+            }],
+        },
+        'Service': service,
+        METRIC: values[0] if len(values) == 1 else values,
+    }, separators=(',', ':')), flush=True)
+
+
+def _submit(service, timestamp, value):
+    if _sender is not None:
+        try:
+            _sender.send(_SAMPLE.pack(timestamp, value))
+            return
+        except OSError:
+            # A full socket or stopped collector must never block a web worker.
+            pass
+    _emit(service, timestamp, [value])
+
+
+def _collect(service, reader, stop):
+    values = []
+    timestamp = None
+    deadline = 0
+    try:
+        while True:
+            if values and time.monotonic() >= deadline:
+                _emit(service, timestamp, values)
+                values = []
+            if stop.is_set() and not values:
+                reader.settimeout(0.05)
+            else:
+                reader.settimeout(max(0.001, deadline - time.monotonic()) if values else None)
+            try:
+                packet = reader.recv(_SAMPLE.size)
+            except TimeoutError:
+                if stop.is_set():
+                    break
+                continue
+            if not packet:
+                break
+            stamp, value = _SAMPLE.unpack(packet)
+            if values and (len(values) >= _MAX_SAMPLES or stamp // 10000 != timestamp // 10000):
+                _emit(service, timestamp, values)
+                values = []
+            if not values:
+                timestamp = stamp
+                deadline = time.monotonic() + _BATCH_SECONDS
+            values.append(value)
+    except (OSError, struct.error) as error:
+        logging.getLogger(__name__).warning('Load collection stopped (%s)', type(error).__name__)
+    finally:
+        reader.close()
+        if values:
+            _emit(service, timestamp, values)
+
+
+@contextmanager
+def task_collector():
+    """Only the multi-worker launcher owns a reader. No public port or shared filesystem."""
+    service = os.environ.get('LOAD_METRIC_SERVICE')
+    if not service or os.environ.get('LMS_BATCH_LOAD_METRICS', '').lower() != 'true':
+        yield None
+        return
+    stop = threading.Event()
+    with ExitStack() as stack:
+        try:
+            reader, writer = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+            stack.enter_context(reader)
+            stack.enter_context(writer)
+            writer.setblocking(False)
+            collector = threading.Thread(target=_collect, args=(service, reader, stop), daemon=True,
+                                         name='cloudwatch-load')
+            collector.start()
+        except (AttributeError, OSError, RuntimeError, ValueError) as error:
+            logging.getLogger(__name__).warning('Using individual load samples (%s)', type(error).__name__)
+            yield None
+            return
+        try:
+            yield writer
+        finally:
+            stop.set()
+            try:
+                writer.send(b'')  # Stop after earlier samples have been read.
+            except OSError as error:
+                logging.getLogger(__name__).warning('Load collector shutdown (%s)', type(error).__name__)
+            collector.join(timeout=2)
+
+
 def _report(service, load):
+    previous = time.monotonic()
     while True:
-        time.sleep(INTERVAL_SECONDS)
-        print(json.dumps({
-            '_aws': {
-                'Timestamp': int(time.time() * 1000),
-                'CloudWatchMetrics': [{
-                    'Namespace': NAMESPACE,
-                    'Dimensions': [['Service']],
-                    'Metrics': [{'Name': METRIC, 'Unit': 'Count', 'StorageResolution': 1}],
-                }],
-            },
-            'Service': service,
-            METRIC: round(load.take(INTERVAL_SECONDS), 3),
-        }), flush=True)
+        # Align process samples to the same alarm window. Each live process
+        # still contributes exactly one value, including zero, per full interval.
+        if _sender is None:
+            time.sleep(INTERVAL_SECONDS)
+        else:
+            time.sleep(INTERVAL_SECONDS - time.time() % INTERVAL_SECONDS)
+        now = time.monotonic()
+        elapsed = max(0.001, now - previous) if _sender is not None else INTERVAL_SECONDS
+        previous = now
+        _submit(service, int(time.time() * 1000), round(load.take(elapsed), 3))
 
 
 def with_load_metric(app):

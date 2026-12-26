@@ -1038,3 +1038,21 @@ class FeedbackUpload(models.Model):
     class Meta:
         managed = False
         db_table = 'Feedback"."feedback_uploads'
+
+
+class Satisfaction(models.Model):
+    event_id = models.BigIntegerField(primary_key=True)
+    case_id = models.BigIntegerField()
+    assigned_login_id = models.BigIntegerField()
+    completed_at = models.DateTimeField()
+    via_call = models.BooleanField()
+    rating = models.SmallIntegerField()
+    answers = models.JSONField()
+    reviewed_at = models.DateTimeField(null=True)
+    history = models.JSONField(default=list)
+    version = models.IntegerField(default=1)
+    imported_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        managed = False
+        db_table = 'Feedback"."learner_satisfaction'

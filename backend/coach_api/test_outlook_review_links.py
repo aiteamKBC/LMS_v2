@@ -7,13 +7,13 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import DEFAULT, patch
 
-from django.db import connections
+from django.db import connections, transaction
 from django.db.backends.sqlite3.base import DatabaseWrapper
 from django.test import RequestFactory, override_settings
 
 from . import outlook_review_links as links, views
 from learner_api.models import LearnerProfile, PlacementCoach, PlacementProgramme, PlacementCohort, PlacementGroup
-from .models import CoachCalendarEvent, CoachCalendarSequence, CoachingRecordingJob, ImportedReviewInstance, MigratedReviewTemplate, ReviewBookingReschedule
+from .models import CoachCalendarEvent, CoachCalendarSequence, CoachingRecordingJob, ImportedReviewInstance, MigratedReviewTemplate, ReviewBookingReschedule, ReviewMeetingEvidenceLink
 
 
 class OutlookReviewLinkTests(TestCase):
@@ -31,7 +31,7 @@ class OutlookReviewLinkTests(TestCase):
         self.enterContext(patch.object(connections._connections, 'default', db))
         models = (PlacementProgramme, PlacementCohort, PlacementGroup, PlacementCoach, LearnerProfile,
                   CoachCalendarEvent, CoachCalendarSequence, CoachingRecordingJob, MigratedReviewTemplate,
-                  ImportedReviewInstance, ReviewBookingReschedule)
+                  ImportedReviewInstance, ReviewBookingReschedule, ReviewMeetingEvidenceLink)
         for model in models:
             self.enterContext(patch.object(model._meta, 'db_table', 'outlook_test_' + model._meta.model_name))
             for field in model._meta.local_fields:
@@ -176,7 +176,8 @@ class OutlookReviewLinkTests(TestCase):
         self.assertEqual((overlay.status, overlay.answers), ('in-progress', {'saved': 'answer'}))
         self.assertEqual(ReviewBookingReschedule.objects.get().graph_event_id, 'old-regular')
 
-    def post_as_staff(self, access, *, selected_coach=None, staff_id=21, learner_id=7, context=None, release_version=None):
+    def post_as_staff(self, access, *, selected_coach=None, staff_id=21, learner_id=7, context=None,
+                      release_version=None, purpose=None):
         actor_email = self.owner if access == 'coach' else 'staff@example.invalid'
         actor = SimpleNamespace(id=staff_id, pk=staff_id, username='Synthetic staff', email=actor_email, access=access, access_extra='')
         coach = SimpleNamespace(id=31, pk=31, username='Test coach', email=self.owner, access='coach', access_extra='')
@@ -184,6 +185,8 @@ class OutlookReviewLinkTests(TestCase):
                 'reviewKey': self.key, 'linkedByAdminStaffId': 999}
         if selected_coach:
             body['viewAsCoach'] = selected_coach
+        if purpose:
+            body['purpose'] = purpose
         if release_version is not None:
             body.update(action='release', bookingVersion=release_version)
         path = '/booking/manage' if release_version is not None else '/outlook/link'
@@ -228,6 +231,119 @@ class OutlookReviewLinkTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(CoachCalendarEvent.objects.get().owner_email, self.owner)
         self.assertNotIn('linkedByAdminStaffId', CoachingRecordingJob.objects.get().context)
+
+    def test_official_outlook_booking_is_available_as_evidence_from_its_review(self):
+        from .review_meeting_evidence import review_evidence
+
+        self.link()
+        for params in ({'reviewKey': self.key}, {'instanceId': 'review-instance'}):
+            request = RequestFactory().get('/review-meeting-evidence', params)
+            request.coach_email = self.owner
+            data = json.loads(unwrap(review_evidence)(request).content)
+            self.assertEqual(data, {'link': None, 'booking': {
+                'eventKey': self.key, 'startsAt': self.context['start'],
+            }})
+        self.assertFalse(ReviewMeetingEvidenceLink.objects.exists())
+        request = RequestFactory().get('/review-meeting-evidence', {'reviewKey': self.key})
+        request.coach_email = 'other@example.invalid'
+        self.assertEqual(json.loads(unwrap(review_evidence)(request).content), {'link': None})
+
+    def test_completed_source_review_links_historical_evidence_without_opening_a_form_or_booking(self):
+        from .review_meeting_evidence import review_evidence
+
+        self.key = 'imported-review:historical'
+        self.base.update(eventKey=self.key, source='review', status='completed', reviewSource='aptem')
+        self.base.pop('reviewTemplateId')
+        public_event = {**self.event, 'id': 'regular'}
+        for field, stamp in [('start', '2024-04-08T09:00:12Z'), ('end', '2024-04-08T10:00:12Z')]:
+            public_event[field] = self.event[field] = {'dateTime': stamp}
+        self.context = links.event_context(self.owner, public_event)
+        for actor in (21, 22):
+            response = self.post_as_staff('super-admin', selected_coach=self.owner, staff_id=actor, purpose='evidence')
+            self.assertEqual(response.status_code, 200, response.content)
+        attachment = ReviewMeetingEvidenceLink.objects.get()
+        self.assertEqual((attachment.review_key, attachment.linked_by_admin_id), (self.key, 21))
+        self.assertEqual(CoachingRecordingJob.objects.get(kind='review-evidence').context, self.context)
+        self.assertFalse(CoachCalendarEvent.objects.exists())
+        self.assertFalse(ImportedReviewInstance.objects.exists())
+        self.assertEqual([call.args[0] for call in self.graph.call_args_list], ['GET', 'GET'])
+
+        request = RequestFactory().get('/outlook', {'start': '2024-04-08', 'end': '2024-04-08'})
+        request.coach_email = self.owner
+        with patch.object(links, 'load_coach_calendar', return_value=[public_event]):
+            event, = json.loads(unwrap(links.calendar_feed)(request).content)['events']
+        self.assertEqual((event['evidenceLinked'], event['reference'], event['eventKey']), (True, None, None))
+
+        for param in ('reviewKey', 'instanceId'):
+            request = RequestFactory().get('/review-meeting-evidence', {param: self.key})
+            request.coach_email = self.owner
+            result = json.loads(unwrap(review_evidence)(request).content)['link']
+            self.assertEqual(result['eventKey'], attachment.calendar_key)
+            self.assertEqual(links.read_reference(result['reference']), self.context)
+            request.coach_email = 'other@example.invalid'
+            self.assertIsNone(json.loads(unwrap(review_evidence)(request).content)['link'])
+
+    def test_evidence_attachment_preserves_a_review_awaiting_signature_and_cannot_be_reused(self):
+        self.key = 'imported-review:submitted'
+        self.base.update(eventKey=self.key, status='awaiting-signature', reviewSource='aptem')
+        overlay = ImportedReviewInstance.objects.create(event_key=self.key, learner_id=7, owner_email=self.owner,
+            source_review_id=100, status='awaiting-signature', answers={'meeting:summary': 'Saved by the coach'})
+        snapshot = ImportedReviewInstance.objects.values().get(pk=overlay.pk)
+        self.assertEqual(self.post_as_staff('coach', purpose='evidence').status_code, 200)
+        self.assertEqual(ImportedReviewInstance.objects.values().get(pk=overlay.pk), snapshot)
+
+        self.key = 'another-review'
+        self.base.update(eventKey=self.key, status='not-scheduled')
+        for purpose in ('evidence', 'booking'):
+            self.assertEqual(self.post_as_staff('coach', purpose=purpose).status_code, 409)
+        self.assertFalse(CoachCalendarEvent.objects.exists())
+        self.assertEqual(ReviewMeetingEvidenceLink.objects.count(), 1)
+
+    def test_native_custom_review_resolves_an_attachment_by_manual_occurrence_after_form_creation(self):
+        from .review_meeting_evidence import review_evidence
+
+        self.key = 'review:7:template-1:manual:addition-1'
+        self.base.update(eventKey=self.key, source='review', status='completed')
+        self.assertEqual(self.post_as_staff('coach', purpose='evidence').status_code, 200)
+        request = RequestFactory().get('/review-meeting-evidence', {'instanceId': 'custom-instance'})
+        request.coach_email = self.owner
+        instance = dict(id='custom-instance', learner_id=7, coach_email=self.owner,
+                        review_template_id='template-1', occurrence_ref='manual:addition-1')
+        with patch('curriculum_api.review_management.infrastructure.instance_rows.get_review_instance', return_value=instance), \
+             patch('coach_api.reconciliation_links.for_native', return_value=None):
+            data = json.loads(unwrap(review_evidence)(request).content)
+        self.assertEqual(links.read_reference(data['link']['reference']), self.context)
+
+    def test_background_worker_fetches_then_reuses_exact_historical_transcript(self):
+        from django.utils import timezone
+        from . import recordings_api, recordings_jobs, recordings_transcripts
+        from .recordings_calendar_media import calendar_record
+        from .recordings_evidence import saved_evidence
+
+        self.event.update(start={'dateTime': '2024-04-08T09:00:00Z'}, end={'dateTime': '2024-04-08T10:00:00Z'})
+        self.context = links.event_context(self.owner, {**self.event, 'id': 'regular'})
+        self.base.update(status='completed')
+        self.assertEqual(self.post_as_staff('coach', purpose='evidence').status_code, 200)
+        with patch.object(recordings_api, '_coaches', return_value=[{'email': self.owner}]):
+            recordings_jobs.execute_job(recordings_jobs.claim_job(('review-evidence',)))
+            source = CoachingRecordingJob.objects.get(kind='evidence')
+            self.assertEqual(source.context, CoachingRecordingJob.objects.get(kind='attendance').context)
+            self.assertEqual(source.context, self.context)
+            source.result = {'base': 'users/test-organizer/onlineMeetings/meeting-id'}
+            source.save(update_fields=['result'])
+            CoachingRecordingJob.objects.filter(kind='review-evidence').update(next_run_at=timezone.now())
+            transcript = {'content': 'WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nSynthetic text', 'source': 'microsoft'}
+            with patch.object(recordings_transcripts, 'microsoft_transcript', return_value={'transcript': transcript}) as fetch:
+                recordings_jobs.execute_job(recordings_jobs.claim_job(('review-evidence',)))
+            self.assertEqual(fetch.call_args.args[0].event_key, calendar_record(self.context).event_key)
+            self.assertEqual(fetch.call_args.args[1].pk, source.pk)
+        self.assertIsNone(CoachingRecordingJob.objects.get(kind='review-evidence').next_run_at)
+        with patch('coach_api.recordings_evidence.source_evidence', return_value={'state': 'not-found', 'transcript': None}), \
+             patch('coach_api.recordings_evidence.local_transcript', return_value=None), \
+             patch('coach_api.recordings_bunny.saved_transcript', return_value=None):
+            self.assertEqual(saved_evidence(calendar_record(self.context), source)['transcript'], transcript)
+            other = {**self.context, 'start': '2024-04-08T10:00:00+00:00', 'end': '2024-04-08T11:00:00+00:00'}
+            self.assertIsNone(saved_evidence(calendar_record(other), source)['transcript'])
 
     def test_attributed_link_requires_authorized_role_selected_coach_and_matching_occurrence(self):
         for role, selected, status in [('curriculum', self.owner, 403), ('tenant-admin', self.owner, 403),
@@ -432,6 +548,95 @@ class OutlookReviewLinkTests(TestCase):
         links.register_lms_review_bookings()
         self.assertEqual(CoachingRecordingJob.objects.filter(context__existing='immutable').count(), 1)
 
+    def _legacy_booking(self):
+        self.link()
+        row = CoachCalendarEvent.objects.get()
+        row.idempotency_key, row.graph_organizer_email = 'legacy-booking', self.owner
+        row.graph_immutable_event_id = ''
+        row.save()
+        CoachingRecordingJob.objects.all().delete()
+        links.register_lms_review_bookings()
+        self.graph.reset_mock()
+        return row, CoachingRecordingJob.objects.get()
+
+    @patch.dict('os.environ', {'LMS_GRAPH_RECONCILE': 'true'})
+    def test_repeated_missing_legacy_id_defers_only_the_failed_link_and_can_recover(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from . import recordings_jobs as jobs
+        from .graph_transport import GraphRequestError
+        from .outlook_review_reconciliation import REVIEW_REQUIRED
+
+        booking, job = self._legacy_booking()
+        original = (booking.graph_event_id, booking.meeting_link, booking.scheduled_date, booking.scheduled_time)
+        self.enterContext(patch('coach_api.recordings_api._coaches', return_value=[{'email': self.owner}]))
+        for attempt, status in enumerate((404, 410, 404), start=1):
+            missing = {'sourceId': booking.graph_event_id, 'errorDetails': {'code': 'ErrorItemNotFound'}}
+            self.graph.side_effect = [GraphRequestError('gone', status=status), {'value': [missing] if attempt == 3 else []}]
+            CoachingRecordingJob.objects.filter(pk=job.pk).update(next_run_at=timezone.now())
+            before = timezone.now()
+            self.assertEqual(jobs.run_one(('review-link',)), 'failed')
+            job.refresh_from_db()
+            booking.refresh_from_db()
+            self.assertEqual(job.error_code, 'review-link_unavailable')
+            self.assertEqual(job.attempts, attempt)
+            self.assertEqual((booking.status, booking.sync_state, booking.last_graph_sync_error),
+                             ('scheduled', 'reconciliation', REVIEW_REQUIRED))
+            self.assertEqual((booking.graph_event_id, booking.meeting_link, booking.scheduled_date,
+                              booking.scheduled_time), original)
+            if attempt < 3:
+                self.assertLess(job.next_run_at, before + timedelta(minutes=5))
+            else:
+                self.assertGreaterEqual(job.next_run_at, before + timedelta(hours=4))
+                self.assertLessEqual(job.next_run_at, timezone.now() + timedelta(hours=4))
+                self.assertIsNone(jobs.run_one(('review-link',)))
+        self.assertEqual([c.args[0] for c in self.graph.call_args_list], ['GET', 'POST'] * 3)
+        self.assertTrue(all('/translateExchangeIds' in c.args[1]
+                            for c in self.graph.call_args_list if c.args[0] == 'POST'))
+        jobs.ensure_jobs([('review-link', job.context)], refresh=True)
+        self.event['organizer']['emailAddress']['address'] = self.owner
+        self.graph.side_effect = [GraphRequestError('moved', status=404),
+                                  {'value': [{'sourceId': booking.graph_event_id, 'targetId': self.event['id']}]},
+                                  self.event]
+        self.assertEqual(jobs.run_one(('review-link',)), 'complete')
+        booking.refresh_from_db()
+        self.assertEqual(booking.graph_immutable_event_id, self.event['id'])
+        self.assertEqual((booking.status, booking.scheduled_time), ('scheduled', original[3]))
+
+    @patch.dict('os.environ', {'LMS_GRAPH_RECONCILE': 'true'})
+    def test_missing_legacy_lookup_respects_provider_pause_and_propagates_outages(self):
+        from .graph_transport import GraphRequestError
+
+        _, job = self._legacy_booking()
+        paused = GraphRequestError('retry later', status=404, retry_after=72000)
+        self.graph.side_effect = [paused]
+        with self.assertRaises(GraphRequestError) as caught:
+            links.refresh_booking(job.context)
+        self.assertIs(caught.exception, paused)
+        self.graph.assert_called_once()
+        outage = GraphRequestError('unavailable', status=503)
+        self.graph.side_effect = [GraphRequestError('gone', status=410), outage]
+        with self.assertRaises(GraphRequestError) as caught:
+            links.refresh_booking(job.context)
+        self.assertIs(caught.exception, outage)
+
+    def test_matched_exchange_not_found_is_unresolved_even_on_http_success(self):
+        from .graph_transport import UnresolvedOutlookIdentity
+        self.graph.return_value = {'value': [{'sourceId': 'legacy', 'errorDetails': {'code': 'NotFound'}}]}
+        with self.assertRaises(UnresolvedOutlookIdentity):
+            views.translate_outlook_event_id(self.owner, 'legacy', 'restId', 'restImmutableEntryId')
+
+    def test_unrelated_or_temporary_translation_errors_do_not_classify_a_missing_booking(self):
+        from .graph_transport import UnresolvedOutlookIdentity
+        for value in (None, [{'sourceId': 'other', 'errorDetails': {'code': 'ErrorItemNotFound'}}],
+                      [{'sourceId': 'source', 'errorDetails': {'code': 'ErrorServerBusy'}}],
+                      [{'sourceId': 'source', 'targetId': target} for target in ('one', 'two')]):
+            with self.subTest(value=value):
+                self.graph.return_value = {'value': value}
+                with self.assertRaises(RuntimeError) as caught:
+                    views.translate_outlook_event_id(self.owner, 'source', 'restId', 'restImmutableEntryId')
+                self.assertNotIsInstance(caught.exception, UnresolvedOutlookIdentity)
+
     def test_verified_external_cancellation_releases_only_the_booking(self):
         self.link()
         self.assert_availability_read()
@@ -557,6 +762,24 @@ class OutlookReviewLinkTests(TestCase):
         row.refresh_from_db()
         self.assertEqual((row.scheduled_time, row.idempotency_key), (time(16), 'existing-booking-request'))
 
+    @patch.dict('os.environ', {'LMS_GRAPH_RECONCILE': 'true'})
+    def test_stable_outlook_version_can_skip_unchanged_detailed_reads(self):
+        from curriculum_api.lecture_notifications import fingerprint
+        self.link()
+        row = CoachCalendarEvent.objects.get()
+        row.idempotency_key, row.graph_organizer_email = 'existing-booking-request', self.owner
+        row.save()
+        self.event['organizer']['emailAddress']['address'] = self.owner
+        self.event['changeKey'] = 'outlook-stamp'
+        context = {**CoachingRecordingJob.objects.get().context, 'existing': 'immutable'}
+        checked = {}
+        self.assertEqual(links.refresh_booking(context, checked=checked), 14400)
+        self.assertEqual(checked, {'version': fingerprint('outlook-stamp', row.updated_at.isoformat())})
+        self.event['onlineMeeting'] = {'joinUrl': 'https://example.invalid/different'}
+        checked.clear()
+        self.assertEqual(links.refresh_booking(context, checked=checked), 14400)
+        self.assertEqual(checked, {})
+
     def test_outlook_conflict_preserves_existing_time_and_submitted_answers(self):
         self.link()
         CoachCalendarEvent.objects.update(review_responses={'saved': 'answer'})
@@ -584,6 +807,23 @@ class OutlookReviewLinkTests(TestCase):
         public, hidden = json.loads(response.content)['events']
         self.assertTrue(public['reference'])
         self.assertEqual((hidden['title'], hidden['reference'], hidden['meetingLink']), ('Busy', None, ''))
+
+    def test_feed_keeps_appointments_visible_without_the_evidence_table(self):
+        with connections['default'].schema_editor() as editor:
+            editor.delete_model(ReviewMeetingEvidenceLink)
+        request = RequestFactory().get('/outlook', {'start': '2099-04-08', 'end': '2099-04-08'})
+        request.coach_email = self.owner
+        request.coach_view_as = True
+        with patch.object(links, 'load_coach_calendar', return_value=[self.event]), transaction.atomic():
+            with self.assertLogs(links.log, level='WARNING'):
+                response = unwrap(links.calendar_feed)(request)
+        self.assertEqual(response.status_code, 200)
+        result = json.loads(response.content)
+        self.assertFalse(result['evidenceLinksAvailable'])
+        appointment, = result['events']
+        self.assertEqual(appointment['id'], self.event['id'])
+        self.assertIsNone(appointment['reference'])
+        self.assertFalse(appointment['bookingLinkAllowed'])
 
     def test_feed_classifies_catchups_without_linking_a_learner_or_matching_staff_meetings(self):
         from learner_api.models import LearnerProfile

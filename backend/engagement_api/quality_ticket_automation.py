@@ -244,11 +244,13 @@ def _reconcile_candidates(candidates):
     return synced, unavailable, skipped
 
 
-def reconcile_closures(*, limit=100, after_id=''):
+def reconcile_closures(*, limit=100, after_id='', ticket_ids=None):
     """Bounded, read-remote/write-local pass over durable feedback links. No new tickets."""
     # A Quality Team assignment alone is not proof of feedback ownership.
     # Only this workflow's durable response links admit tickets to the worker.
     query = FeedbackQualityTicket.objects.exclude(ticket_data={}).order_by('ticket_id')
+    if ticket_ids is not None:
+        query = query.filter(ticket_id__in=ticket_ids)
     if after_id:
         query = query.filter(ticket_id__gt=after_id)
     jobs = list(query.select_related('response').only('response_id', 'ticket_id', 'ticket_data', 'response__enrolment_id')[:limit])
@@ -265,7 +267,7 @@ def reconcile_closures(*, limit=100, after_id=''):
             'nextCursor': str(jobs[-1].ticket_id) if len(jobs) == limit else ''}
 
 
-def reconcile_legacy_closures(*, limit=100, after_id=''):
+def reconcile_legacy_closures(*, limit=100, after_id='', ticket_ids=None):
     """Learner-owned Quality tickets created without a job row (explicit escalation).
 
     Ownership is proven by recomputing the deterministic ticket UUID from the
@@ -273,6 +275,9 @@ def reconcile_legacy_closures(*, limit=100, after_id=''):
     """
     params = [limit]
     where = "t.data->>'assignedTeam'='Quality Team'"
+    if ticket_ids is not None:
+        where += ' AND t.id=ANY(%s::uuid[])'
+        params.insert(0, list(ticket_ids))
     if after_id:
         where += ' AND t.id > %s::uuid'
         params.insert(0, after_id)

@@ -204,7 +204,10 @@ def enqueue_recording(series, occurrence, artifact, module):
         from .meetings.infrastructure.live_recording_migration import replacement_import
         asset = replacement_import(asset)
     if not created and asset.status == 'failed':
-        CurriculumVideoImport.objects.filter(pk=asset.pk, status='failed').update(status='queued', error='')
+        from .recording_retry import without_held_transfers
+        # Seeing the original in Teams again is not approval to clear its error.
+        failed = CurriculumVideoImport.objects.filter(pk=asset.pk, status='failed', lease_until__isnull=True)
+        without_held_transfers(failed).update(status='queued', error='')
         asset.refresh_from_db()
     return asset
 
@@ -369,11 +372,14 @@ def publish_outcome(asset):
                'collectionId': asset.collection_id, 'importId': str(asset.pk)}
     reviewed = None
     if asset.scope.get('tutor_part_exclusion'):
-        from .tutor_video_evidence import prelecture_exclusion
-        reviewed = prelecture_exclusion(asset)
-        if reviewed:
-            payload.update(state='excluded', teachingExclusion='before_verified_teaching',
-                           sourceSha256=reviewed['source_sha256'])
+        from .tutor_video_evidence import reviewed_part_exclusion
+        reviewed = reviewed_part_exclusion(asset)
+        marker = asset.scope['tutor_part_exclusion']
+        if (not reviewed or marker.get('binding') != reviewed['binding']
+                or marker.get('source_sha256') != reviewed['source_sha256']):
+            raise VideoImportError('The source review changed before publication.')
+        payload.update(state='excluded', teachingExclusion=reviewed['reason'],
+                       sourceSha256=reviewed['source_sha256'])
     with transaction.atomic(), connections['default'].cursor() as cursor:
         cursor.execute('''UPDATE curriculum.live_session_artifacts a
             SET metadata=jsonb_set(coalesce(a.metadata::jsonb,'{}'::jsonb),'{lmsBunnyRecording}',%s::jsonb),updated_at=now()
@@ -398,6 +404,13 @@ def publish_outcome(asset):
         artifact_ids = [row[0] for row in cursor.fetchall()]
         if asset.component_id not in artifact_ids:
             raise VideoImportError('The recording changed while Bunny was processing it.')
+        if reviewed and reviewed['reason'] == 'cancellation_notice':
+            cursor.execute("""UPDATE curriculum.live_session_artifacts
+                SET metadata=jsonb_set(metadata::jsonb,'{lmsHiddenFromLearners}','true'::jsonb)
+                WHERE id=%s AND occurrence_id=%s AND artifact_type='recording'""",
+                [asset.component_id, asset.scope['occurrence_id']])
+            if cursor.rowcount != 1:
+                raise VideoImportError('The reviewed cancellation recording changed.')
         for artifact_id in artifact_ids:
             cursor.execute('''INSERT INTO curriculum.session_result_archive
                 (artifact_id,occurrence_id,container,blob_name,status,last_error)
