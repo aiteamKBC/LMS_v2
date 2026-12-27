@@ -29,10 +29,13 @@ function response(overrides: Partial<FeedbackResponse> = {}): FeedbackResponse {
   };
 }
 
+const assignedListName = (count: number) => `View list of assignments for Workshop feedback (${count})`;
+
 function setupAssigned(formType: FeedbackForm['formType'] = 'attendee_feedback', recipients?: FeedbackRecipient[]) {
   const form = {
-    id: 5, title: 'Workshop feedback', formType, status: 'published', assignedCount: 2,
-    responseCount: 1, createdAt: '2026-11-30T12:00:00Z', updatedAt: '2026-11-30T12:00:00Z',
+    id: 5, title: 'Workshop feedback', formType, status: 'published', assignedCount: recipients?.length ?? 2,
+    responseCount: recipients?.filter(item => item.responseStatus === 'completed').length ?? 1,
+    createdAt: '2026-11-30T12:00:00Z', updatedAt: '2026-11-30T12:00:00Z',
   } as FeedbackForm;
   const recipient = {
     key: 'attendee-1', learnerId: '', learnerName: 'Example guest', email: 'guest@example.test',
@@ -85,9 +88,23 @@ it('lists form-link submissions in Responses and opens their answers from the us
   expect(feedbackApi.response).not.toHaveBeenCalled();
 });
 
+it('shows a disabled View list button with a zero count when nobody is assigned', async () => {
+  setupAssigned('general', []);
+  const button = await screen.findByRole('button', { name: assignedListName(0) });
+  expect(button).toBeDisabled();
+  expect(button).toHaveTextContent('View list');
+  expect(within(button).getByText('0')).toBeVisible();
+  fireEvent.click(button);
+  expect(feedbackApi.recipients).not.toHaveBeenCalled();
+});
+
 it('opens a read-only attendee list from Assigned and keeps email editing and upload in Import attendees', async () => {
   setupAssigned();
-  fireEvent.click(await screen.findByRole('button', { name: '2' }));
+  const button = await screen.findByRole('button', { name: assignedListName(2) });
+  expect(button).toHaveAttribute('aria-haspopup', 'dialog');
+  expect(within(button).getByText('View list')).toBeVisible();
+  expect(within(button).getByText('2')).toBeVisible();
+  fireEvent.click(button);
   const assigned = await screen.findByRole('dialog');
   expect(within(assigned).getByRole('heading', { name: 'Assigned attendees — Workshop feedback' })).toBeInTheDocument();
   expect(await within(assigned).findByText('Example guest')).toBeInTheDocument();
@@ -122,7 +139,7 @@ it.each([
   ['event_rsvp', 'Assigned attendees — Workshop feedback', 'Attendee'],
 ] as const)('shows the email status in the Assigned list for %s forms', async (formType, title, column) => {
   setupAssigned(formType);
-  fireEvent.click(await screen.findByRole('button', { name: '2' }));
+  fireEvent.click(await screen.findByRole('button', { name: assignedListName(2) }));
   const dialog = await screen.findByRole('dialog');
   expect(within(dialog).getByRole('heading', { name: title })).toBeInTheDocument();
   expect(await within(dialog).findByText('Example guest')).toBeInTheDocument();
@@ -136,13 +153,13 @@ it('closes the assigned list in one step after paging through recipients', async
   vi.mocked(feedbackApi.recipients).mockImplementation(async (_id, _search, page = 1) => ({
     recipients: [], sources: [], lectures: [], total: 51, page, pageSize: 50,
   }));
-  fireEvent.click(await screen.findByRole('button', { name: '2' }));
+  fireEvent.click(await screen.findByRole('button', { name: assignedListName(2) }));
   const dialog = await screen.findByRole('dialog');
   fireEvent.click(await within(dialog).findByRole('button', { name: 'Next' }));
   expect(await within(dialog).findByText('Page 2 of 2')).toBeVisible();
   fireEvent.click(within(dialog).getByRole('button', { name: 'Back' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-  expect(screen.getByRole('button', { name: '2' })).toBeVisible();
+  expect(screen.getByRole('button', { name: assignedListName(2) })).toBeVisible();
 });
 
 it('shows the email status and London send time for each lecture recipient', async () => {
@@ -160,7 +177,7 @@ it('shows the email status and London send time for each lecture recipient', asy
     { ...lecture, key: 'lecture-1-13', learnerId: '13', learnerName: 'Example learner C', assignmentEmail: { status: 'uncertain', sentAt: null } },
     { ...lecture, key: 'lecture-1-14', learnerId: '14', learnerName: 'Example learner D' },
   ]);
-  fireEvent.click(await screen.findByRole('button', { name: '2' }));
+  fireEvent.click(await screen.findByRole('button', { name: assignedListName(4) }));
   const dialog = await screen.findByRole('dialog');
   const sent = (await within(dialog).findByText('Example learner A')).closest('tr')!;
   expect(within(dialog).getByRole('columnheader', { name: 'Email status' })).toBeInTheDocument();
@@ -196,7 +213,7 @@ it('shows the same MCM email status in the coach and daily views', async () => {
     selectedTotal: 1, page: 1, pageSize: 25, pages: 1,
   }));
   setupAssigned('post_mcm_review');
-  fireEvent.click(await screen.findByRole('button', { name: '2' }));
+  fireEvent.click(await screen.findByRole('button', { name: assignedListName(2) }));
   const dialog = await screen.findByRole('dialog');
   fireEvent.click(await within(dialog).findByRole('button', { name: /Example coach/ }));
   fireEvent.click(await within(dialog).findByText('Example learner'));
@@ -209,7 +226,7 @@ it('shows the same MCM email status in the coach and daily views', async () => {
   expect(within(daily).getByText(/20:15 BST/)).toBeVisible();
   fireEvent.click(within(dialog).getByRole('button', { name: 'Back' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-  expect(screen.getByRole('button', { name: '2' })).toBeVisible();
+  expect(screen.getByRole('button', { name: assignedListName(2) })).toBeVisible();
 });
 
 it('labels guest and learner responses separately in the table and response details', async () => {

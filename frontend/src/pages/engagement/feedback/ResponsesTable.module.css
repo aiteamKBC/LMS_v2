@@ -115,11 +115,38 @@
 
 .card .scrollArea .table.formsTable { min-width: 1200px; }
 .card .scrollArea .table.formsTable tbody td:first-child { min-width: 240px; }
-.card .scrollArea .table.formsTable tbody td:nth-child(3) { min-width: 80px; }
 .card .scrollArea .table.formsTable tbody td:nth-child(4) { min-width: 100px; }
 .card .scrollArea .table.formsTable tbody td:nth-child(5) { color: var(--response-muted); }
 .card .scrollArea .table.formsTable tbody td:is(:nth-child(5), :nth-child(6)) { white-space: nowrap; }
 .formActions { min-width: 360px; }
+
+.assignedButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 8px 5px 10px;
+  border: 1px solid var(--response-border);
+  border-radius: 10px;
+  background: var(--response-surface);
+  color: var(--enrolment-ui-link, var(--kbc-primary));
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.assignedCount {
+  min-width: 3ch;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--response-header);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.assignedButton:enabled:hover { border-color: currentColor; }
+.assignedButton:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.assignedButton:disabled { color: var(--response-muted); cursor: not-allowed; opacity: .65; }
 
 .status > span {
   display: inline-flex;
