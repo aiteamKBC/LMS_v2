@@ -140,6 +140,35 @@ class VoiceSpeakTests(unittest.TestCase):
         self.assertEqual(text({'quizId': 12, 'questionId': 340}), 'Who has high power & low interest?')
         self.assertEqual(text({'quizId': 12, 'answerId': 902}), 'Manage closely')
 
+    def test_skipped_question_clips_use_the_right_wording_and_are_reused(self):
+        scope, _, calls = load()
+        clips = [
+            {'phrase': 'question_skipped'},
+            {'phrase': 'skipped_left', 'args': {'count': 1}},
+            {'phrase': 'skipped_left', 'args': {'count': 2}},
+            {'phrase': 'skipped_left', 'args': {'count': 50}},
+        ]
+        expected = [
+            "No problem, we'll come back to it.",
+            'You left 1 question empty. Say yes to answer it now, or no to carry on.',
+            'You left 2 questions empty. Say yes to answer them now, or no to carry on.',
+            'You left 50 questions empty. Say yes to answer them now, or no to carry on.',
+        ]
+        first = scope['speak_clips'](request(clips))['clips']
+        self.assertEqual([c.get('text') for c in first], expected)
+        again = scope['speak_clips'](request(clips, account=8))['clips']
+        self.assertEqual([c['url'] for c in again], [c['url'] for c in first])
+        self.assertCountEqual(calls.generated, expected)
+
+    def test_skipped_left_refuses_missing_or_invalid_counts_before_generation(self):
+        scope, _, calls = load()
+        clips = [{'phrase': 'skipped_left'}]
+        clips.extend({'phrase': 'skipped_left', 'args': {'count': value}}
+                     for value in (None, 0, 51, True, 1.5, '2'))
+        result = scope['speak_clips'](request(clips))
+        self.assertEqual([c['code'] for c in result['clips']], ['clip_refused'] * len(clips))
+        self.assertEqual(calls.generated, [])
+
     def test_nothing_the_app_writes_is_ever_spoken(self):
         scope, _, _ = load()
         text = lambda spec: scope['clip_text'](spec, account=SimpleNamespace(display_name='Aya'),
