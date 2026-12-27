@@ -114,29 +114,30 @@ def configure_campaign(*, event, form_id, learner_ids, guests, created_by):
 def send_invitations(campaign, recipients):
     results = []
     event = campaign.event
-    for recipient in recipients:
-        token = generate_token()
-        recipient.token_hash = hash_token(token)
-        recipient.token_expires_at = timezone.now() + TOKEN_TTL
-        recipient.invite_status = 'pending'
-        recipient.invitation_error = ''
-        recipient.save(update_fields=[
-            'token_hash', 'token_expires_at', 'invite_status',
-            'invitation_error', 'updated_at',
-        ])
-        link = rsvp_link(token)
-        subject, text, html = render_email(event, recipient.recipient_name, link, 'event_rsvp')
-        sent, detail = email_azure.send_mail(
-            to=recipient.recipient_email, subject=subject, html_body=html,
-            text_body=text, save_to_sent=True, attachments=[event_logo_attachment()],
-        )
-        recipient.invite_status = 'sent' if sent else 'failed'
-        recipient.invitation_sent_at = timezone.now() if sent else None
-        recipient.invitation_error = '' if sent else str(detail or 'Email delivery failed')[:1000]
-        recipient.save(update_fields=[
-            'invite_status', 'invitation_sent_at', 'invitation_error', 'updated_at',
-        ])
-        results.append({'id': recipient.id, 'email': recipient.recipient_email, 'sent': sent})
+    for selected in recipients:
+        with transaction.atomic():
+            recipient = EventRsvpRecipient.objects.select_for_update(skip_locked=True).filter(
+                pk=selected.pk, campaign_id=campaign.pk, revoked_at__isnull=True,
+                invite_status__in=['pending', 'failed'], updated_at=selected.updated_at,
+            ).first()
+            if recipient is None:
+                continue
+            token = generate_token()
+            link = rsvp_link(token)
+            subject, text, html = render_email(event, recipient.recipient_name, link, 'event_rsvp')
+            sent, detail = email_azure.send_mail(
+                to=recipient.recipient_email, subject=subject, html_body=html,
+                text_body=text, save_to_sent=True, attachments=[event_logo_attachment()],
+            )
+            recipient.token_hash = hash_token(token)
+            recipient.token_expires_at = timezone.now() + TOKEN_TTL
+            recipient.invite_status = 'sent' if sent else 'failed'
+            recipient.invitation_sent_at = timezone.now() if sent else None
+            recipient.invitation_error = '' if sent else str(detail or 'Email delivery failed')[:1000]
+            recipient.save(update_fields=[
+                'token_hash', 'token_expires_at', 'invite_status', 'invitation_sent_at', 'invitation_error', 'updated_at',
+            ])
+            results.append({'id': recipient.id, 'email': recipient.recipient_email, 'sent': sent})
     return results
 
 

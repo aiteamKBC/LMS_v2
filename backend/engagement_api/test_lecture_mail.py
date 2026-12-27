@@ -42,12 +42,61 @@ class LectureRuntimeTests(unittest.TestCase):
     def test_loop_continues_approved_work_on_evidence_error_and_closes_connections(self):
         with patch.dict(os.environ, {'FRONTEND_URL': ORIGIN}), \
                 patch.object(lecture_mail, 'deployed', side_effect=[True, False]), \
+                patch.object(lecture_clock, 'claim', return_value='legacy'), \
+                patch('coach_api.graph_wakeup.Listener'), \
+                patch('engagement_api.learner_review_mail.tick'), \
+                patch.object(lecture_mail.threading, 'Event') as wake, \
                 patch.object(lecture_mail, 'process_pending', side_effect=RuntimeError), \
                 patch.object(lecture_mail, 'dispatch', return_value={}) as send, \
-                patch.object(lecture_mail, 'connections') as db, patch.object(lecture_mail.time, 'sleep'):
+                patch.object(lecture_mail, 'connections') as db:
             lecture_mail._loop()
             send.assert_called_once_with(origin=ORIGIN, send=True)
             db.close_all.assert_called_once()
+            wake.return_value.wait.assert_called_once_with(30)
+
+    def test_waits_for_saved_deadline_even_without_wake_signals(self):
+        for mode, delay in (('idle', 600), ('standby', 420), ('active', 60)):
+            with self.subTest(mode=mode), patch.dict(os.environ, {'FRONTEND_URL': ORIGIN}), \
+                    patch('coach_api.graph_wakeup.Listener') as listener, \
+                    patch('engagement_api.learner_review_mail.tick') as review, \
+                    patch.object(lecture_mail, 'deployed', side_effect=[True, False]), \
+                    patch.object(lecture_mail.threading, 'Event') as wake, \
+                    patch.object(lecture_clock, 'claim', return_value=mode), \
+                    patch.object(lecture_clock, 'idle_delay', return_value=delay), \
+                    patch.object(lecture_clock, 'finish') as finish, \
+                    patch.object(lecture_mail, 'process_pending'), \
+                    patch.object(lecture_mail, 'dispatch', return_value={}) as send, \
+                    patch.object(lecture_mail, 'connections'):
+                listener.return_value.start.return_value.connected.is_set.return_value = False
+                lecture_mail._loop()
+                listener.assert_called_once_with(mail=wake.return_value.set)
+                wake.return_value.wait.assert_called_once_with(delay)
+                self.assertEqual(review.call_count, int(mode != 'standby'))
+                self.assertEqual(send.call_count, int(mode == 'active'))
+                self.assertEqual(finish.call_count, int(mode == 'active'))
+
+    def test_idle_delay_aligns_recovery_checks_and_respects_earlier_work(self):
+        for row, standby, expected in (
+            ((28800, 3720, 100), False, 10680), ((28800, 3720, 100), True, 10680),
+            ((1200, 3720, None), False, 1200), ((45, 1920, None), False, 45),
+            ((0, 1920, 100), False, 30), ((0, 1920, 100), True, 100), (None, False, 30),
+        ):
+            with self.subTest(row=row), patch.object(lecture_clock, 'connection') as db:
+                db.cursor.return_value.__enter__.return_value.fetchone.return_value = row
+                self.assertEqual(lecture_clock.idle_delay(standby=standby), expected)
+
+    def test_idle_worker_keeps_short_retry_if_learner_mail_check_fails(self):
+        with patch.dict(os.environ, {'FRONTEND_URL': ORIGIN}), \
+                patch('coach_api.graph_wakeup.Listener'), \
+                patch('engagement_api.learner_review_mail.tick', side_effect=RuntimeError), \
+                patch.object(lecture_mail, 'deployed', side_effect=[True, False]), \
+                patch.object(lecture_mail.threading, 'Event') as wake, \
+                patch.object(lecture_clock, 'claim', return_value='idle'), \
+                patch.object(lecture_clock, 'idle_delay') as idle, \
+                patch.object(lecture_mail, 'connections'):
+            lecture_mail._loop()
+            idle.assert_not_called()
+            wake.return_value.wait.assert_called_once_with(30)
 
 
 @unittest.skipUnless(getattr(settings, 'ATTENDEE_TEST_ISOLATED', False), 'Disposable PostgreSQL required')

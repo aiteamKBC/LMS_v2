@@ -697,3 +697,20 @@ it('retains the frontend current/previous canonical summary fixture', () => {
     retiredQuizComponents: [{ componentId: 'OLD', moduleId: 'M1', module: 'One', component: 'Old quiz', isQuiz: true, quizMeta: { quizId: 99 } }] } as unknown as LearnerDetail;
   expect(buildUnifiedLearningSummary(null,real).percent).toBe(80);
 });
+
+  it.each(['commercial', 'apprenticeship'] as const)('preserves current-plan totals and excludes free courses (%s)', async kind => {
+    const catalogue = makeCatalogue(kind);
+    catalogue.modules.push({ ...catalogue.modules[1], id: 'legacy:FREE', title: 'Free course',
+      freeCourseId: 'FREE', activityCount: 10, completedActivityCount: 10, progress: 100 });
+    vi.mocked(fetch).mockImplementation(async input => String(input).includes('/certificates/')
+      ? reply({ template: null, csrfToken: '' }) : reply(catalogue));
+    route(`/learner/my-learning/${kind}/7`);
+    expect(await screen.findByText('1 of 2 activities completed')).toBeVisible();
+    expect(screen.getByRole('progressbar', { name: 'Current learning plan progress' })).toHaveAttribute('aria-valuenow', '50');
+    expect(screen.getByText('Current subjects').parentElement).toHaveTextContent('1');
+    expect(screen.getByText('Learning activities').parentElement).toHaveTextContent('2');
+    expect(screen.getByText('Completed activities').parentElement).toHaveTextContent('1');
+    expect(screen.queryByRole('heading', { name: 'Free course' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'New LMS' }));
+    expect(screen.getByText('1 of 2 activities completed')).toBeVisible();
+  });

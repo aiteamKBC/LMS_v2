@@ -19,6 +19,66 @@ const home: HomeProgress = { period: { start: '2026-01-01', end: '2026-12-06' },
 const wrapper = ({ children }: { children: React.ReactNode }) => <MemoryRouter>{children}</MemoryRouter>;
 
 describe('learner lecture progress cards', () => {
+  const freeCourses = { modules: { completed: 0, total: 3 }, activities: { completed: 3, total: 146 } };
+
+  it('separates Free Courses from programme counts and preserves hours and learner navigation', () => {
+    render(<ProgressCard data={{ ...home, freeCourses }} loading={false} error="" refresh={vi.fn()}
+      dashboardHref="/dashboard" lectureRead={read()} link={href => `${href}&learner=123`} />, { wrapper });
+    const free = within(screen.getByRole('region', { name: 'Free courses progress' }));
+    expect(free.getByText(/Modules completed/)).toHaveTextContent('0 of 3 Modules completed');
+    expect(free.getByText(/Activities completed/)).toHaveTextContent('3 of 146 Activities completed');
+    expect(free.getByRole('link', { name: 'Free Courses' })).toHaveAttribute('href', '/learner/my-learning?mode=free&learner=123');
+    expect(screen.getByRole('link', { name: /Modules completed/ })).toHaveTextContent('1 of 2');
+    expect(screen.getByRole('link', { name: /Activities completed/ })).toHaveTextContent('1 of 2');
+    expect(screen.getByRole('progressbar', { name: 'OTJ progress' })).toHaveAttribute('aria-valuenow', '50');
+  });
+
+  it('shows an explicit free-course read failure and retries without fabricating zero counts', () => {
+    const retry = vi.fn();
+    render(<ProgressCard data={{ ...home, freeCourses: null }} loading={false} error="" refresh={retry}
+      dashboardHref="/dashboard" lectureRead={read()} />, { wrapper });
+    const free = within(screen.getByRole('region', { name: 'Free courses progress' }));
+    expect(free.getByRole('status')).toHaveTextContent('Free course progress unavailable.');
+    expect(free.queryByText(/0 of/)).not.toBeInTheDocument();
+    fireEvent.click(free.getByRole('button', { name: 'Retry free course progress' }));
+    expect(retry).toHaveBeenCalledOnce();
+    expect(screen.getByRole('link', { name: /Activities completed/ })).toHaveTextContent('1 of 2');
+  });
+
+  it('shows the same separate summary in Overview without adding free modules to the programme picker', () => {
+    const payload = { ...dashboardOverviewFixture(), freeCourses };
+    render(<OverviewCharts payload={payload} freeCoursesHref="/learner/my-learning?mode=free" />, { wrapper });
+    const free = within(screen.getByRole('region', { name: 'Free courses progress' }));
+    expect(free.getByText(/Modules completed/)).toHaveTextContent('0 of 3 Modules completed');
+    expect(free.getByText(/Activities completed/)).toHaveTextContent('3 of 146 Activities completed');
+    expect(within(screen.getByRole('combobox', { name: 'Select module' })).getAllByRole('option')).toHaveLength(payload.modules.length);
+    expect(free.getByRole('link')).toHaveAttribute('href', '/learner/my-learning?mode=free');
+  });
+
+  it('distinguishes known empty Free Courses from an older payload without a summary', () => {
+    const view = render(<OverviewCharts payload={dashboardOverviewFixture()} />, { wrapper });
+    expect(screen.queryByRole('region', { name: 'Free courses progress' })).not.toBeInTheDocument();
+    view.rerender(<OverviewCharts payload={{ ...dashboardOverviewFixture(), freeCourses: {
+      modules: { completed: 0, total: 0 }, activities: { completed: 0, total: 0 },
+    } }} />);
+    const free = within(screen.getByRole('region', { name: 'Free courses progress' }));
+    expect(free.getByText(/Modules completed/)).toHaveTextContent('0 of 0');
+    expect(free.getByText(/Activities completed/)).toHaveTextContent('0 of 0');
+    expect(free.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('labels shared activity and module counts as whole programme including undated learning', () => {
+    render(<ProgressCard data={{ ...home, undatedActivities: 219 }} loading={false} error="" refresh={vi.fn()}
+      dashboardHref="/dashboard" lectureRead={read()} />, { wrapper });
+    for (const label of ['Activities completed', 'Modules completed']) {
+      expect(screen.getByRole('link', { name: new RegExp(label) })).toHaveTextContent('1 of 2');
+      expect(screen.getByRole('link', { name: new RegExp(label) })).toHaveTextContent('Whole programme');
+    }
+    expect(screen.getByRole('link', { name: /Assignments completed/ })).toHaveTextContent('Period shown above');
+    expect(screen.getByText(/include previous learning and undated activities/)).toBeVisible();
+    expect(screen.queryByText(/undated activities excluded/)).not.toBeInTheDocument();
+  });
+
   it('shows full-plan counts in Home rather than the old period-limited totals', () => {
     render(<ProgressCard data={home} loading={false} error="" refresh={vi.fn()} dashboardHref="/dashboard"
       lectureRead={read()} link={href => `${href}/commercial/123`} />, { wrapper });

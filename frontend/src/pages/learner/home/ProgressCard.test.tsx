@@ -112,7 +112,7 @@ describe('home progress card', () => {
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
     expect(screen.getByText('Start date unavailable')).toBeVisible();
     expect(screen.getByText('Planned hours missing for 3 activities.')).toBeVisible();
-    expect(screen.getByText('2 undated activities excluded from period totals.')).toBeVisible();
+    expect(screen.getByText('Programme totals include previous learning and undated activities.')).toBeVisible();
     expect(screen.getByRole('link', { name: /Modules completed/ })).toHaveTextContent('1 of 5');
     expect(screen.getByRole('link', { name: /Activities completed/ })).toHaveTextContent('—');
   });

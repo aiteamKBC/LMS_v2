@@ -201,7 +201,7 @@ def overview_subjects(learning):
 
 def read_overview(source, kind, owner, profile, request, *, employer_performance=False, allow_partial_attendance=False):
     from .overview_week import read_week
-    from .module_progress import aggregate_module_progress
+    from .learning_progress import read_learning_progress, programme_subjects
     from .dashboard_metrics import coach_otjh_target_to_date
     from .dashboard_tabs import learning_projection, monthly_hours
     from .official_hours import normalise_official_planned_hours
@@ -219,7 +219,10 @@ def read_overview(source, kind, owner, profile, request, *, employer_performance
     weekly = read_week(source, monthly_hours_only=True)
     learning = learning_projection(source, owner, records, compact_content=True)
     native = learning['detail']
-    subjects = overview_subjects(learning)
+    progress_snapshot = read_learning_progress(source, profile, owner=owner, include_free_courses=True)
+    programme = progress_snapshot['modules']
+    progress_by_id = {row['id']: row for row in programme}
+    subjects = programme_subjects(progress_snapshot, overview_subjects(learning))
     bounds_by_module = {r['module_id']: r for r in bounds}
     displayed = display_modules(subjects, with_legacy_targets(subjects, modules, links=links),
                                 links, bounds_by_module, owner=owner)
@@ -262,9 +265,11 @@ def read_overview(source, kind, owner, profile, request, *, employer_performance
         entry = ledger.get(str(module['moduleId']))
         historical = historical_hours.get(module['id'][7:], []) if module['id'].startswith('legacy:') else []
         actual = entry['hours']['actual'] if entry else sum(historical) if historical else None
+        activity_progress = progress_by_id[module['id']]
         chart_modules.append({'id': module['id'], 'title': module['title'], 'start': module['start'], 'end': module['end'],
             'moduleId': str(module['moduleId']) if module['moduleId'] is not None else None,
-            'activities': {'completed': module['done'], 'total': module['activityCount']},
+            'activities': {key: activity_progress[key] for key in ('completed', 'total')},
+            'activityProgress': {key: activity_progress[key] for key in ('completed', 'total', 'percent')},
             'attendance': attendance_by_module[module['id']],
             'hours': {'actual': actual, 'planned': module['detail'].get('total_otjh')},
             'ksb': {key: entry['ksb'][key] for key in ('completed', 'total')} if entry else None})
@@ -273,9 +278,9 @@ def read_overview(source, kind, owner, profile, request, *, employer_performance
             chart_modules[-1]['employerSessionPlannedHours'] = session_planned_hours(module['detail'])
             module_metrics = learning_metrics[module['id']]
             chart_modules[-1].update(module_metrics)
-            activity_progress = module_metrics.get('activityProgress')
-            if activity_progress is not None:
-                chart_modules[-1]['activities'] = {key: activity_progress[key] for key in ('completed', 'total')}
+            # All roles use the same programme population, including grouped
+            # previous learning. Employer KSB/hour/assignment facts stay separate.
+            chart_modules[-1]['activityProgress'] = {key: activity_progress[key] for key in ('completed', 'total', 'percent')}
         duplicate_rows = [a for a in module['_subject']['activities'] if duplicates.get(a.get('dedupe'), 0) > 1]
         if duplicate_rows:
             # Only cross-subject duplicate identities leave the reader. Browser
@@ -292,21 +297,6 @@ def read_overview(source, kind, owner, profile, request, *, employer_performance
                 'first': min(unique_dates, default=''), 'last': max(unique_dates, default='')}
         if day(module['detail'].get('effectiveEndDate')) > module['end']:
             chart_modules[-1]['deliveryEnd'] = day(module['detail']['effectiveEndDate'])
-    # Keep the canonical activity population used by programme module progress.
-    # Reuse already-read native completion facts instead of a second ORM read.
-    progress = [{**r, 'component_ref': r.get('componentId'),
-                 'submitted_at': True if r.get('kind') == 'quiz_reading' else None}
-                for bucket in ('videoProgress', 'componentProgress') for r in native.get(bucket, [])]
-    metadata = learning['metadata']
-    programme = aggregate_module_progress(learning['activity'], native, metadata['current_subjects'],
-                                         progress, metadata['builder_subjects'])
-    if learning_metrics is not None:
-        # Employer journeys use the same full catalogue (including unstarted
-        # imported activities) as the learner's module and week sidebar.
-        for row in programme:
-            activity_progress = learning_metrics.get(row['id'], {}).get('activityProgress')
-            if activity_progress is not None:
-                row['percent'] = activity_progress['percent']
     signed = [r['report_month'] for r in canonical.query('''SELECT DISTINCT report_month
         FROM "Learner".learner_monthly_signatures WHERE learner_id=%s AND review_confirmed IS TRUE''', [owner['id']])]
     today = timezone.localdate(timezone=schedule.UK).isoformat()
@@ -337,6 +327,7 @@ def read_overview(source, kind, owner, profile, request, *, employer_performance
                 'otjh': ('actual', 'targetToDate', 'officialPlannedHours')}.items()},
             'attendance': attendance, 'reviews': reviews_to_date(reviews, today),
             'modules': chart_modules, 'programme': [{key: r[key] for key in ('id', 'title', 'percent')} for r in programme],
+            'freeCourses': progress_snapshot.get('freeCourses'),
             'hours': {'months': hour_rows(records, targets, weekly, signed, today[:7], log_summary=log_summary,
                                          actual_rows=actual_rows),
                       'planned': log_summary['training_plan_totals']['planned_hours'],

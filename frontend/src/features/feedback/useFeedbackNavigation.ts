@@ -41,12 +41,40 @@ export function useFeedbackNavigation() {
     });
   };
   const open = (fields: Fields) => change(fields, { overlay: true });
-  const close = (...keys: string[]) => {
-    if (location.state?.feedbackOverlay) navigate(-1);
-    else change(Object.fromEntries(keys.map(key => [key, null])), { replace: true, overlay: false });
-  };
   const remember = (values: Record<string, string>) => change({}, { replace: true, privateFilters: values });
-  return { params, change, open, close, privateFilters, remember };
+  return { params, change, open, privateFilters, remember };
+}
+
+/** Keep browser Back and the dialog's own close control on the same history step. */
+export function useFeedbackOverlay(active: boolean, ...keys: string[]) {
+  const { pathname, search, hash, state, key } = useLocation();
+  const navigate = useNavigate();
+  const parent = new URLSearchParams(search);
+  for (const field of keys) parent.delete(field);
+  const parentSearch = parent.toString();
+  const seeded = useRef(false);
+  const currentEntry = useRef<string | null>(null);
+
+  useLayoutEffect(() => {
+    currentEntry.current = key;
+    return () => { currentEntry.current = null; };
+  }, [key]);
+
+  useEffect(() => {
+    // Only a fresh, pasted URL lacks a parent. Preserve existing history on
+    // reload, Forward and entry from a different report (e.g. Analytics).
+    if (!active || key !== 'default' || state?.feedbackOverlay || seeded.current) return;
+    seeded.current = true;
+    navigate({ pathname, search: parentSearch, hash }, { replace: true, state, preventScrollReset: true });
+    navigate({ pathname, search, hash }, { state: { ...state, feedbackOverlay: true }, preventScrollReset: true });
+  }, [active, key, pathname, search, parentSearch, hash, state, navigate]);
+
+  return () => {
+    // An async assignment can finish after the user already went back.
+    if (!active || currentEntry.current !== key) return;
+    if (state?.feedbackOverlay) navigate(-1);
+    else navigate({ pathname, search: parentSearch, hash }, { replace: true, state, preventScrollReset: true });
+  };
 }
 
 /** Mount only while there is unsaved work so browser Back and the close control agree. */

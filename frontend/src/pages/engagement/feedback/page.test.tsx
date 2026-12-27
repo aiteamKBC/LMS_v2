@@ -424,7 +424,7 @@ describe('feedback form version history', () => {
     const user = userEvent.setup();
     render(<MemoryRouter><FeedbackPage /></MemoryRouter>);
     await user.click(await screen.findByRole('button', { name: 'Forms' }));
-    await user.click(screen.getByRole('button', { name: '22' }));
+    await user.click(screen.getByRole('button', { name: /^View list of assignments for .+ \(22\)$/ }));
 
     const lectureFilter = await screen.findByRole('combobox', { name: 'Filter by lecture' });
     expect(feedbackApi.recipients).toHaveBeenCalledExactlyOnceWith(20, '', 1, 50, undefined);
@@ -446,7 +446,7 @@ describe('feedback form version history', () => {
     vi.mocked(feedbackApi.recipientsByCoach).mockResolvedValue({ coaches: [], coachKey: '', learners: [], totalLearners: 0, totalReviews: 0, totalCompleted: 0, page: 1, pageSize: 25, pages: 1 });
     const user = userEvent.setup(); render(<MemoryRouter><FeedbackPage /></MemoryRouter>);
     await user.click(await screen.findByRole('button', { name: 'Forms' }));
-    await user.click(screen.getByRole('button', { name: '22' }));
+    await user.click(screen.getByRole('button', { name: /^View list of assignments for .+ \(22\)$/ }));
     expect(await screen.findByText('No MCM feedback assignments yet.')).toBeVisible();
     expect(feedbackApi.recipientsByCoach).toHaveBeenCalledWith(20, '', '', 1);
     expect(feedbackApi.recipients).not.toHaveBeenCalled();
@@ -471,7 +471,7 @@ describe('feedback form version history', () => {
     });
     render(<MemoryRouter><FeedbackPage /></MemoryRouter>);
     await user.click(await screen.findByRole('button', { name: 'Forms' }));
-    await user.click(screen.getByRole('button', { name: '1' }));
+    await user.click(screen.getByRole('button', { name: 'View list of assignments for Event feedback (1)' }));
 
     expect(await screen.findByText('Assigned attendees — Event feedback')).toBeInTheDocument();
     // The default source and its roster arrive in the same response.

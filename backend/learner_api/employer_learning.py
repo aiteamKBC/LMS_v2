@@ -60,7 +60,8 @@ def without_free_courses(payload):
         if isinstance(value, dict):
             return {key: [] if key in ('freeCourses', 'standaloneCourses')
                     else None if hidden(item, key) else filtered(item, key)
-                    for key, item in value.items()}
+                    for key, item in value.items()
+                    if not (key == 'freeCourses' and (item is None or isinstance(item, dict)))}
         if isinstance(value, list):
             return [filtered(item, section) for item in value if not hidden(item, section)
                     and not (section == 'modules' and isinstance(item, str) and item in excluded_titles)]

@@ -3,7 +3,7 @@ import { Link, useLocation } from "react-router-dom";
 import { QualityPageHeader } from '@/pages/quality/QualityPageHeader';
 import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { FeedbackLeaveGuard, positiveId, useFeedbackNavigation, useFeedbackScroll } from "@/features/feedback/useFeedbackNavigation";
+import { FeedbackLeaveGuard, positiveId, useFeedbackNavigation, useFeedbackOverlay, useFeedbackScroll } from "@/features/feedback/useFeedbackNavigation";
 import { useFeedbackTabResource } from "@/features/feedback/useFeedbackTabResource";
 import { ArrowUpRight, CircleAlert, CircleCheck, CircleMinus, Info, MessagesSquare, RefreshCw, Search, SlidersHorizontal } from "lucide-react";
 import { feedbackApi, type FeedbackTicketReport, type FeedbackQualityTicket, type FeedbackResponse, type FeedbackScoreClass } from "@/api/feedback";
@@ -44,7 +44,7 @@ export default function FeedbacksPage() {
 }
 
 function FeedbackList({ accountId }: { accountId: number | null }) {
-  const { params: searchParams, change, close, open, privateFilters, remember } = useFeedbackNavigation();
+  const { params: searchParams, change, open, privateFilters, remember } = useFeedbackNavigation();
   const { state } = useLocation();
   const requested = searchParams.get("classification");
   const classification = requested === "review" ? "review" : requested && Object.prototype.hasOwnProperty.call(classes, requested) ? requested as FeedbackScoreClass : null;
@@ -132,7 +132,6 @@ function FeedbackList({ accountId }: { accountId: number | null }) {
 
   useEffect(() => {
     const refresh = () => setTicketRetry(value => value + 1);
-    const onFocus = () => { if (Date.now() - (ticketCache.current?.checked ?? 0) >= 30000) refresh(); };
     const changed = (event: Event) => {
       const detail = (event as CustomEvent<{ responseId: number; status: string; updatedLocally?: boolean }>).detail;
       if (detail?.updatedLocally) return;
@@ -145,10 +144,18 @@ function FeedbackList({ accountId }: { accountId: number | null }) {
       });
     };
     window.addEventListener(QUALITY_TICKET_CHANGED, changed);
+    return () => window.removeEventListener(QUALITY_TICKET_CHANGED, changed);
+  }, []);
+
+  useEffect(() => {
+    if (!showingList) return;
+    const refresh = () => setTicketRetry(value => value + 1);
+    const onFocus = () => { if (Date.now() - (ticketCache.current?.checked ?? 0) >= 30000) refresh(); };
+    if (ticketCache.current && document.visibilityState === "visible") onFocus();
     window.addEventListener("focus", onFocus);
     const interval = window.setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 30000);
-    return () => { window.removeEventListener(QUALITY_TICKET_CHANGED, changed); window.removeEventListener("focus", onFocus); window.clearInterval(interval); };
-  }, []);
+    return () => { window.removeEventListener("focus", onFocus); window.clearInterval(interval); };
+  }, [showingList]);
 
   useEffect(() => {
     setDirty(false); setBusy(false);
@@ -199,7 +206,8 @@ function FeedbackList({ accountId }: { accountId: number | null }) {
     query.set("response", String(id));
     return { search: query.toString() };
   };
-  const closeDetail = () => { if (!busy) close("response"); };
+  const close = useFeedbackOverlay(!showingList, reviewing ? "lecturers" : "response");
+  const closeDetail = () => { if (!busy) close(); };
   const saveTicket = (responseId: number, ticket: FeedbackQualityTicket) => {
     ticketRevision.current += 1;
     const cached = ticketCache.current;
@@ -222,16 +230,16 @@ function FeedbackList({ accountId }: { accountId: number | null }) {
         <RecordingButton className={styles.button} type="button" onClick={() => { setRetry(value => value + 1); setTicketRetry(value => value + 1); }}><RefreshCw size={16} aria-hidden="true" />Refresh feedback</RecordingButton>
       </div>
       <div className={styles.toolbar}>
-        <label className={styles.search}><span className="sr-only">Search feedback</span><Search size={18} aria-hidden="true" /><input type="search" value={search} onChange={event => remember({ ticketSearch: event.target.value })} placeholder="Search respondent, form, session, group, ticket or assigned staff…" /></label>
+        <label className={styles.search}><span className="sr-only">Search feedback</span><Search size={18} aria-hidden="true" /><input type="search" value={search} onChange={event => remember({ ticketSearch: event.target.value })} placeholder="Search respondent, form, session, group, ticket or assigned staffâ€¦" /></label>
         <RecordingButton className={styles.button} type="button" aria-expanded={showFilters} aria-controls="feedback-filters" onClick={() => change({ filters: showFilters ? null : 1 }, { replace: true })}><SlidersHorizontal size={16} aria-hidden="true" />Filters</RecordingButton>
         <RecordingButton className={styles.button} type="button" onClick={reset}>Clear filters</RecordingButton>
       </div>
       <div className={styles.tabs}>{([["all", "All responses"], ["open", "Open tickets"], ["closed", "Closed tickets"], ["none", "Without a ticket"]] as const).map(([value, text]) =>
-        <RecordingButton key={value} type="button" className={styles.tab} aria-pressed={scope === value} disabled={value !== "all" && !tickets} onClick={() => change({ scope: value === "all" ? null : value })}>{text} <span>{value === "all" || tickets ? ticketCounts[value] : "—"}</span></RecordingButton>)}</div>
+        <RecordingButton key={value} type="button" className={styles.tab} aria-pressed={scope === value} disabled={value !== "all" && !tickets} onClick={() => change({ scope: value === "all" ? null : value })}>{text} <span>{value === "all" || tickets ? ticketCounts[value] : "â€”"}</span></RecordingButton>)}</div>
       <div className={styles.classifications}><span>Feedback classification</span>
-        <RecordingButton className={styles.chip} type="button" aria-pressed={!classification && scope === "all"} onClick={() => change({ scope: null, classification: null })}>All <small>{counts?.total ?? "—"}</small></RecordingButton>
-        {Object.entries(classes).filter(([value]) => value !== "unscored").map(([value, item]) => <RecordingButton key={value} type="button" className={styles.chip} aria-pressed={classification === value} onClick={() => selectClassification(value as FeedbackScoreClass)}>{item.label} <small>{counts?.[value as FeedbackScoreClass] ?? "—"}</small></RecordingButton>)}
-        <RecordingButton className={styles.chip} type="button" aria-pressed={classification === "review"} onClick={() => selectClassification("review")}>Needs review <small>{counts ? counts.neutral + counts.negative : "—"}</small></RecordingButton>
+        <RecordingButton className={styles.chip} type="button" aria-pressed={!classification && scope === "all"} onClick={() => change({ scope: null, classification: null })}>All <small>{counts?.total ?? "â€”"}</small></RecordingButton>
+        {Object.entries(classes).filter(([value]) => value !== "unscored").map(([value, item]) => <RecordingButton key={value} type="button" className={styles.chip} aria-pressed={classification === value} onClick={() => selectClassification(value as FeedbackScoreClass)}>{item.label} <small>{counts?.[value as FeedbackScoreClass] ?? "â€”"}</small></RecordingButton>)}
+        <RecordingButton className={styles.chip} type="button" aria-pressed={classification === "review"} onClick={() => selectClassification("review")}>Needs review <small>{counts ? counts.neutral + counts.negative : "â€”"}</small></RecordingButton>
       </div>
       <div id="feedback-filters" className={styles.filters}>
         {label("Feedback type", <select aria-label="Quality feedback type" value={formType} onChange={event => change({ type: event.target.value, formId: null, group: null })}><option value="all">All feedback types</option>{qualityDashboardFeedbackTypeEntries(allForms).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select>)}
@@ -259,40 +267,40 @@ function FeedbackList({ accountId }: { accountId: number | null }) {
       Automatic Quality ticket creation is awaiting database setup. Existing ticket states and filters are available.
     </p>}
     {ticketError && <div role="alert" className={styles.error}>{ticketError} Ticket filters are unavailable; feedback responses remain visible. <RecordingButton className={styles.button} type="button" onClick={() => setTicketRetry(value => value + 1)}>Retry tickets</RecordingButton></div>}
-    {!report && !error && <p role="status" className={styles.empty}>Loading feedback…</p>}
+    {!report && !error && <p role="status" className={styles.empty}>Loading feedbackâ€¦</p>}
     {report && <>
-      {!tickets && !ticketError && <p role="status" className="text-xs text-foreground-500">Loading linked ticket states…</p>}
+      {!tickets && !ticketError && <p role="status" className="text-xs text-foreground-500">Loading linked ticket statesâ€¦</p>}
       <section aria-labelledby="feedback-responses-heading" className={styles.panel}>
         <div className={styles.panelHeading}><div><h2 id="feedback-responses-heading">Feedback responses</h2><p>Review scores, assignments and linked Quality tickets.</p></div><span className={styles.resultCount}>{rows.length} responses</span></div>
       {classification && <p>{classification === "review" ? "Showing neutral and negative responses that need a quality review." : `Showing ${classification} responses.`} <button type="button" onClick={() => selectClassification(null)}>Show all responses</button></p>}
       <p>{rows.length} of {reviewMode ? counts!.neutral + counts!.negative : counts!.total} responses shown.</p>
       <div ref={scroll} role="region" aria-label="Feedback responses table" tabIndex={0} className={styles.tableWrap}>
-        <table className={styles.table}><thead><tr><th scope="col">Respondent</th><th scope="col">Form / session</th><th scope="col">Score</th><th scope="col">Classification</th><th scope="col" aria-sort={sortNewest ? "descending" : "ascending"}><RecordingButton type="button" onClick={() => change({ sort: sortNewest ? "oldest" : null })}>Submitted {sortNewest ? "↓" : "↑"}</RecordingButton></th><th scope="col">Quality ticket</th><th scope="col">Assigned</th><th scope="col">Internal notes</th><th scope="col">View</th></tr></thead>
+        <table className={styles.table}><thead><tr><th scope="col">Respondent</th><th scope="col">Form / session</th><th scope="col">Score</th><th scope="col">Classification</th><th scope="col" aria-sort={sortNewest ? "descending" : "ascending"}><RecordingButton type="button" onClick={() => change({ sort: sortNewest ? "oldest" : null })}>Submitted {sortNewest ? "â†“" : "â†‘"}</RecordingButton></th><th scope="col">Quality ticket</th><th scope="col">Assigned</th><th scope="col">Internal notes</th><th scope="col">View</th></tr></thead>
           <tbody>{rows.map(row => {
             const ticket = tickets?.[row.responseId];
-            return <tr key={row.responseId}><td>{row.respondent || "Anonymous respondent"}</td><td><strong>{row.contextTitle || row.formTitle}</strong><small>{row.formTitle} · v{row.version}</small></td><td>{row.score == null ? "—" : row.score + "%"}</td>
+            return <tr key={row.responseId}><td>{row.respondent || "Anonymous respondent"}</td><td><strong>{row.contextTitle || row.formTitle}</strong><small>{row.formTitle} Â· v{row.version}</small></td><td>{row.score == null ? "â€”" : row.score + "%"}</td>
               <td><span className={styles.badge} data-classification={row.classification}>{classes[row.classification].label}</span></td><td>{dateLabel(row.submittedAt)}</td>
-              <td>{!tickets ? ticketError ? "Unavailable" : "Loading…" : ticket ? <FeedbackStatusCell key={String(accountId) + ":" + row.responseId} responseId={row.responseId} ticket={ticket}
+              <td>{!tickets ? ticketError ? "Unavailable" : "Loadingâ€¦" : ticket ? <FeedbackStatusCell key={String(accountId) + ":" + row.responseId} responseId={row.responseId} ticket={ticket}
                 ticketLink={<Link className="underline underline-offset-2" to={ticketUrl(row.responseId)}
                   state={{ ...state, feedbackOverlay: true }}>{ticket.publicId}</Link>}
                 onSaved={saved => saveTicket(row.responseId, saved)} /> : "No ticket"}</td>
-              <td><FeedbackAssignmentCell key={String(accountId) + ":" + row.responseId} responseId={row.responseId} ticket={ticket} available={Boolean(tickets)} onSaved={saved => saveTicket(row.responseId, saved)} /></td><td>{tickets ? ticket?.notesCount ?? 0 : "—"}</td><td><RecordingButton type="button" className={styles.view} aria-label={"View feedback response " + row.responseId} onClick={() => { if (accountId !== null) open({ response: row.responseId }); }}>View</RecordingButton></td></tr>;
+              <td><FeedbackAssignmentCell key={String(accountId) + ":" + row.responseId} responseId={row.responseId} ticket={ticket} available={Boolean(tickets)} onSaved={saved => saveTicket(row.responseId, saved)} /></td><td>{tickets ? ticket?.notesCount ?? 0 : "â€”"}</td><td><RecordingButton type="button" className={styles.view} aria-label={"View feedback response " + row.responseId} onClick={() => { if (accountId !== null) open({ response: row.responseId }); }}>View</RecordingButton></td></tr>;
           })}</tbody></table>
         {!rows.length && <p className={styles.empty}>{scope !== "all" && !tickets ? "Ticket states are unavailable. Retry tickets or clear filters." : "No responses match these filters."}</p>}
       </div>
-      <footer className={styles.footer}><span>{rows.length} matching responses · Open tickets includes active statuses; closed includes resolved.{scope === "none" ? " Without a ticket shows Positive feedback only." : ""}</span></footer>
+      <footer className={styles.footer}><span>{rows.length} matching responses Â· Open tickets includes active statuses; closed includes resolved.{scope === "none" ? " Without a ticket shows Positive feedback only." : ""}</span></footer>
       </section>
     </>}
     </>}
     {(dirty || busy) && <FeedbackLeaveGuard busy={busy} message="Discard unsaved ticket changes and close this response?" />}
-    {reviewing && <LectureReviews key={accountId} onClose={() => close("lecturers")} />}
+    {reviewing && <LectureReviews key={accountId} onClose={close} />}
     {selectedId != null && <QualityModal title="Feedback response" onClose={closeDetail}>
       <div className="space-y-6">
         <FeedbackTicketPanel key={String(accountId) + ":" + selectedId} responseId={selectedId} onSaved={saved => saveTicket(selectedId, saved)} onDirtyChange={setDirty} onBusyChange={setBusy} />
         <section aria-label="Feedback answers"><h3 className="mb-3 text-sm font-bold text-foreground-950">Original feedback answers</h3>
           {detailError ? <p role="alert" className={styles.error}>{detailError} <RecordingButton type="button" onClick={() => setDetailRetry(value => value + 1)}>Retry answers</RecordingButton></p> : detail?.id === selectedId ?
-            <><p className="mb-4 text-xs text-foreground-500">{detail.formTitle} · {dateLabel(detail.submittedAt)}</p><FormRenderer sections={detail.sections || []} answers={Object.fromEntries((detail.sections || []).flatMap(section => section.questions.map(question => [String(question.id), question.answer ?? null])))} readOnly /></>
-            : <p role="status">Loading answers…</p>}
+            <><p className="mb-4 text-xs text-foreground-500">{detail.formTitle} Â· {dateLabel(detail.submittedAt)}</p><FormRenderer sections={detail.sections || []} answers={Object.fromEntries((detail.sections || []).flatMap(section => section.questions.map(question => [String(question.id), question.answer ?? null])))} readOnly /></>
+            : <p role="status">Loading answersâ€¦</p>}
         </section>
       </div>
     </QualityModal>}

@@ -8,6 +8,7 @@ import type { useLectureProgress } from '@/hooks/useLectureProgress';
 import { lectureProgressBreakdown } from '../attendance/lectureProgress';
 import type { LiveLearnerReadResult } from '@/hooks/useLiveLearnerRead';
 import type { FreeCourseProgress } from './freeCourseHours';
+import { FreeCourseProgressSummary } from '@/components/feature/FreeCourseProgressSummary';
 
 const numeric = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 });
 const hours = (value: number | null | undefined) => value == null ? '—' : `${numeric.format(value)} h`;
@@ -77,14 +78,17 @@ export function ProgressCard({ data, loading, error, refresh, dashboardHref, lin
           <Link to={link(row.href)}><span className={styles.progressIcon}><row.icon aria-hidden="true"/></span>
             <span><strong>{index === 2 ? lectureRead.loading ? <SkeletonBlock className="inline-block h-3 w-12"/> : count(row.value) : figure(count(row.value), 'w-12')}</strong> {row.label}
               {index === 2 && <small>Whole programme{lectures && <> · {lectures.percent == null ? 'No lectures scheduled' : `${lectures.percent}% attended`}<br/>{lectureProgressBreakdown(lectures)}</>}</small>}
-              {index === 3 && <> <small>Whole programme</small></>}</span>
+              {(index === 0 || index === 3) && <> <small>Whole programme</small></>}
+              {index === 1 && <small>Period shown above</small>}</span>
           </Link>
         </li>)}</ul>
-        {freeProgress && <section className={styles.freeCourseCounts} aria-labelledby="home-free-course-heading">
+        {progress?.freeCourses === undefined && freeProgress && <section className={styles.freeCourseCounts} aria-labelledby="home-free-course-heading">
           <h3 id="home-free-course-heading">Free Courses</h3>
           <p><strong>{cataloguePending ? <SkeletonBlock className="inline-block h-3 w-12"/> : count(freeCounts?.modules)}</strong> Modules completed</p>
           <p><strong>{cataloguePending ? <SkeletonBlock className="inline-block h-3 w-12"/> : count(freeCounts?.activities)}</strong> Activities completed</p>
         </section>}
+        {progress?.freeCourses !== undefined && <FreeCourseProgressSummary data={progress.freeCourses}
+          href={link('/learner/my-learning?mode=free')} onRetry={refresh} />}
       </div>
     </div>
     {pending && <p className="sr-only" role="status">Loading progress…</p>}
@@ -92,8 +96,8 @@ export function ProgressCard({ data, loading, error, refresh, dashboardHref, lin
     {!error && freeRead?.error && <p className={styles.progressNote} role="alert">{freeActual != null ? 'Free Course activity and module counts unavailable.' : 'Free Course progress unavailable. Total Completed cannot be calculated.'} <button onClick={freeRead.refresh}>Retry Free Course hours</button></p>}
     {error && <p className={styles.progressNote} role="alert">Progress unavailable. <button onClick={refresh}>Try again</button></p>}
     {!loading && !error && !progress && <p className={styles.progressNote}>Progress will appear when your learning plan is available.</p>}
-    {progress && !progress.period.start && <p className={styles.progressNote}>A programme start date is needed for activity and assignment period totals.</p>}
-    {!!progress?.undatedActivities && <p className={styles.progressNote}>{numeric.format(progress.undatedActivities)} undated activities excluded from period totals.</p>}
+    {progress && !progress.period.start && <p className={styles.progressNote}>A programme start date is needed for assignment period totals.</p>}
+    {progress && <p className={styles.progressNote}>Programme totals include previous learning and undated activities.</p>}
     {!!otjh?.missingPlannedActivities && <p className={styles.progressNote}>Planned hours missing for {numeric.format(otjh.missingPlannedActivities)} activities.</p>}
     {lectureRead.error && <p className={styles.progressNote} role="alert">Lecture attendance unavailable. <button className={styles.retry} onClick={lectureRead.refresh}>Retry lecture attendance</button></p>}
   </aside>;

@@ -9,12 +9,13 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.conf import settings
-from django.db import connection
+from django.db import connection, transaction
 from django.test import RequestFactory
 from django.utils import timezone
 
+from learner_api.models import EnrolmentUser
 from . import lecture_attribution as lecturers, lecture_reviews as reviews, lecture_visitors as visitors
-from .feedback_delivery import LectureOccurrence, QR_SCHEDULE_SOURCE, sync_post_lecture_feedback
+from .feedback_delivery import Attendee, LectureOccurrence, QR_SCHEDULE_SOURCE, sync_post_lecture_feedback
 from .models import FeedbackDelivery, FeedbackDeliveryRecipient, FeedbackForm, FeedbackQuestion, FeedbackSection
 
 
@@ -210,6 +211,27 @@ class LecturerPostgresTests(unittest.TestCase):
             self.assertEqual(lecturers.process_pending(), {'verified': 1})
             self.assertEqual(self.sync().tutor_name, 'Teacher Two')
             self.assertEqual(lecturers.process_pending(), {})
+
+    def test_final_register_signals_mail_for_new_or_restored_work_with_general_mail_off(self):
+        learner_id = 99582
+        attendees = [Attendee(learner_id=str(learner_id))]
+        with transaction.atomic(), patch('engagement_api.feedback_delivery.activation_time', return_value=None), \
+                patch('coach_api.graph_wakeup.notify') as notify:
+            EnrolmentUser._base_manager.bulk_create([
+                EnrolmentUser(id=learner_id, username='Test attendee', learner_type='apprenticeship'),
+            ])
+            delivery = self.sync()
+            notify.assert_called_once_with('mail')
+            notify.reset_mock()
+            sync_post_lecture_feedback(self.lecture, attendees, attendance_finalized=True)
+            notify.assert_called_once_with('mail')
+            notify.reset_mock()
+            sync_post_lecture_feedback(self.lecture, attendees, attendance_finalized=True)
+            notify.assert_not_called()
+            delivery.recipients.update(revoked_at=timezone.now())
+            sync_post_lecture_feedback(self.lecture, attendees, attendance_finalized=True)
+            notify.assert_called_once_with('mail')
+            transaction.set_rollback(True)
 
     def test_approved_alias_applies_to_its_group_only_while_source_is_valid(self):
         self.lecture = replace(self.lecture, group_id=str(uuid4()))
