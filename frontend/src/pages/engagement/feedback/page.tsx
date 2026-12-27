@@ -161,14 +161,7 @@ function FeedbackWorkspace() {
     {missingForm && <Modal title="Feedback form" onClose={closeForm}><p role="alert">This form or action is unavailable.</p></Modal>}
     {assigning?.formType === 'attendee_feedback' && <AttendeeFeedbackManager form={assigning} onClose={closeForm} onChanged={refresh} />}
     {assigning && assigning.formType !== 'attendee_feedback' && <AssignmentDialog form={assigning} onClose={closeForm} onAssigned={() => { closeForm(); refresh(); }} />}
-    {recipientForm && (recipientForm.formType === 'post_mcm_review' || recipientForm.formType === 'post_progress_review'
-      ? <Modal title={`Assigned learners — ${recipientForm.title}`} onClose={closeForm} hideClose wide>
-        <ReviewRecipients key={recipientForm.id} formId={recipientForm.id} formType={recipientForm.formType} />
-        <div className="sticky bottom-4 z-10 ml-auto mt-5 flex w-fit flex-wrap justify-end gap-3">
-          <button type="button" onClick={closeForm} className={`${button} primary-action bg-primary-600 text-white shadow-sm hover:bg-primary-700 disabled:opacity-50`}>Back</button>
-        </div>
-      </Modal>
-      : <RecipientsDialog form={recipientForm} onClose={closeForm} />)}
+    {recipientForm && <RecipientsDialog key={recipientForm.id} form={recipientForm} onClose={closeForm} />}
     {versionForm && <VersionsDialog form={versionForm} onClose={closeForm} onPreview={id => navigate(`/engagement/reports/feedback/forms/${id}/preview`, { state: { fromFeedback: true } })} />}
     {hasDetail && <QualityModal key={detailKey} title="Feedback response" onClose={closeResponse}>
       {!viewing ? <>
@@ -332,6 +325,23 @@ function VersionsDialog({ form, onClose, onPreview }: { form: FeedbackForm; onCl
 }
 
 function RecipientsDialog({ form, onClose }: { form: FeedbackForm; onClose: () => void }) {
+  const { formType } = form;
+  const employer = formType === 'post_progress_review_employer';
+  const event = formType === 'post_event' || formType === 'attendee_feedback' || formType === 'event_rsvp';
+  const title = employer ? 'Assigned employers' : event ? 'Assigned attendees' : 'Assigned learners';
+  return <Modal title={`${title} — ${form.title}`} onClose={onClose} hideClose wide>
+    {formType === 'post_mcm_review' || formType === 'post_progress_review' || employer
+      ? <ReviewRecipients formId={form.id} formType={formType}>
+        {employer && <RecipientList form={form} />}
+      </ReviewRecipients>
+      : <RecipientList form={form} />}
+    <div className="sticky bottom-4 z-10 ml-auto mt-5 flex w-fit flex-wrap justify-end gap-3">
+      <button type="button" onClick={onClose} className={`${button} primary-action bg-primary-600 text-white shadow-sm hover:bg-primary-700 disabled:opacity-50`}>Back</button>
+    </div>
+  </Modal>;
+}
+
+function RecipientList({ form }: { form: FeedbackForm }) {
   const [recipients, setRecipients] = useState<FeedbackRecipient[]>([]);
   const [sources, setSources] = useState<FeedbackAssignmentSource[]>([]);
   const { params, change, privateFilters } = useFeedbackNavigation();
@@ -368,24 +378,20 @@ function RecipientsDialog({ form, onClose }: { form: FeedbackForm; onClose: () =
     <span className="text-xs text-foreground-500">Page {page} of {pages}</span>
     <button type="button" disabled={page >= pages} onClick={() => setPage(page + 1)} className={`${button} border disabled:opacity-40`}>Next</button>
   </div>;
-  const back = <button type="button" onClick={onClose} className={`${button} primary-action bg-primary-600 text-white shadow-sm hover:bg-primary-700 disabled:opacity-50`}>Back</button>;
-  if (isEmployer) return <Modal title={`Assigned employers — ${form.title}`} onClose={onClose} hideClose wide>
+  if (isEmployer) return <>
     <EmployerAssignments recipients={recipients} sources={sources} search={search} sourceKey={sourceKey}
       total={total} offset={(page - 1) * pageSize} loading={loading} error={error}
       onFilter={(recipientSearch, source) => change({ recipientPage: null, source: source || 'all' },
         { replace: true, privateFilters: { recipientSearch } })} />
-    <div className="mt-4 flex flex-wrap items-center gap-3">
-      {!loading && !error && pagination}
-      <div className="ml-auto">{back}</div>
-    </div>
-  </Modal>;
+    {!loading && !error && pagination && <div className="mt-4">{pagination}</div>}
+  </>;
   const isEvent = form.formType === 'post_event' || form.formType === 'attendee_feedback' || form.formType === 'event_rsvp';
   const isReview = form.formType === 'post_epa_review';
   const isLecture = form.formType === 'post_lecture';
   const contextHeading = isEvent ? 'Event' : isLecture ? 'Lecture' : isReview ? 'Review' : ['mid_module', 'end_module'].includes(form.formType) ? 'Module' : 'Assignment';
   const recipientHeading = isEvent ? 'Attendee' : 'Learner';
   const columns = [recipientHeading, 'Programme', 'Assigned From', contextHeading, 'Assigned', 'Response', 'Email status'];
-  return <Modal title={`${isEvent ? 'Assigned attendees' : 'Assigned learners'} — ${form.title}`} onClose={onClose} hideClose wide>
+  return <>
     {sources.length > 0 && sources.some(source => source.type !== 'manual') && <div className="mb-3 rounded-xl border border-primary-100 bg-primary-50/40 p-3"><label htmlFor="feedback-source-filter" className="mb-1.5 block text-xs font-semibold text-foreground-700">{contextHeading}</label>{contextHeading === 'Lecture'
       ? <GroupedLectureFilter sources={sources.filter(source => source.type === 'lecture')} value={sourceKey} onChange={value => setSource(value)} />
       : <select id="feedback-source-filter" aria-label={`Filter by ${contextHeading.toLowerCase()}`} value={sourceKey} onChange={event => setSource(event.target.value)} className="w-full rounded-lg border border-foreground-200 bg-white px-3 py-2.5 text-xs text-foreground-800"><option value="">All {contextHeading.toLowerCase()}s ({sources.reduce((count, source) => count + source.assignedCount, 0)} assignments)</option>{sources.map(source => <option key={source.key} value={source.key}>{sourceOptionLabel(source)}</option>)}</select>}</div>}
@@ -423,8 +429,7 @@ function RecipientsDialog({ form, onClose }: { form: FeedbackForm; onClose: () =
       </div>
     )}
     {pagination}
-    <div className="sticky bottom-4 z-10 ml-auto mt-5 flex w-fit flex-wrap justify-end gap-3">{back}</div>
-  </Modal>;
+  </>;
 }
 
 function GroupedLectureFilter({ sources, value, onChange }: { sources: FeedbackAssignmentSource[]; value: string; onChange: (value: string) => void }) {

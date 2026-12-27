@@ -4,6 +4,7 @@ import { positiveId, useFeedbackNavigation } from './useFeedbackNavigation';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { AssignmentEmailStatus } from './AssignmentEmailStatus';
+import { ReviewResponseStatus } from './ReviewResponseStatus';
 import styles from './McmRecipients.module.css';
 
 const dateLabel = (value: string) => new Intl.DateTimeFormat('en-GB', {
@@ -13,7 +14,7 @@ const timeLabel = (value: string | null) => value ? new Intl.DateTimeFormat('en-
   hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London',
 }).format(new Date(value)) : 'Not recorded';
 
-export function DailyReviewAssignments({ formId, label, fallbackTitle }: { formId: number; label: string; fallbackTitle: string }) {
+export function DailyReviewAssignments({ formId, label, fallbackTitle, employer }: { formId: number; label: string; fallbackTitle: string; employer: boolean }) {
   const prefix = useId();
   const { params, change, privateFilters } = useFeedbackNavigation();
   const { dailyCoach = '', dailySearch = '' } = privateFilters;
@@ -72,13 +73,13 @@ export function DailyReviewAssignments({ formId, label, fallbackTitle }: { formI
       </>}
     </div>
     <div className={styles.toolbar}>
-      <label className={styles.search}><span>Find a learner or review</span><input type="search" placeholder="Search name, email, programme or review…" value={filters.search} onChange={event => changeFilters({ search: event.target.value })} /></label>
+      <label className={styles.search}><span>{employer ? 'Find a learner, line manager or review' : 'Find a learner or review'}</span><input type="search" placeholder="Search name, email, programme or review…" value={filters.search} onChange={event => changeFilters({ search: event.target.value })} /></label>
       <button type="button" className={styles.refresh} disabled={loading || invalidDates} onClick={() => setRevision(value => value + 1)}>Refresh</button>
     </div>
     {invalidDates && <p role="status" className={styles.error}>Choose both dates, with From on or before To.</p>}
     {error && <div role="alert" className={styles.error}>{error}<button type="button" onClick={() => setRevision(value => value + 1)}>Try again</button></div>}
     {!invalidDates && (loading && !data ? <LoadingSkeleton label="Loading daily assignments…" variant="rows" /> : data && <>
-      <p className={styles.pageHint}>{dateLabel(data.from)} – {dateLabel(data.to)} · {data.totalLearners} unique students in this period · {data.totalAssignments} assignments. Daily student counts exclude repeats.</p>
+      <p className={styles.pageHint}>{dateLabel(data.from)} – {dateLabel(data.to)} · {data.totalLearners} unique {data.totalLearners === 1 ? 'student' : 'students'} in this period · {data.totalAssignments} {data.totalAssignments === 1 ? 'assignment' : 'assignments'}. Daily student counts exclude repeats.</p>
       {data.undatedCount > 0 && <p role="status" className={styles.error}>{data.undatedCount} matching assignments have no recorded assignment date and cannot be included in a day.</p>}
       {!data.days.length && !error && <p role="status" className={styles.empty}>No {label} feedback assignments match this period and filters.</p>}
       <div className={styles.groups} aria-busy={loading}>
@@ -95,14 +96,19 @@ export function DailyReviewAssignments({ formId, label, fallbackTitle }: { formI
               {error ? null : loading || data.day !== filters.day ? <LoadingSkeleton label="Loading this day’s assignments…" variant="rows" /> : <>
                 <p className={styles.pageHint}>Showing {data.assignments.length ? (data.page - 1) * data.pageSize + 1 : 0}–{Math.min(data.page * data.pageSize, data.selectedTotal)} of {data.selectedTotal} assignments · Current response status</p>
                 <div className={styles.dailyTableScroll} role="region" aria-label="Scroll daily assignment details" tabIndex={0}>
-                  <table className={styles.dailyTable} aria-label="Assigned learners for selected day">
-                    <thead><tr>{['Student', 'Current coach', 'Review', 'Assigned (UK)', 'Response', 'Email status'].map(title => <th key={title} scope="col">{title}</th>)}</tr></thead>
+                  <table className={styles.dailyTable} data-employer={employer} aria-label={employer ? 'Assigned employers for selected day' : 'Assigned learners for selected day'}>
+                    <thead><tr>{['Student', ...(employer ? ['Line manager'] : []), 'Current coach', 'Review', 'Assigned (UK)', 'Response', 'Email status'].map(title => <th key={title} scope="col">{title}</th>)}</tr></thead>
                     <tbody>{data.assignments.map(assignment => <tr key={assignment.key}>
-                      <td><strong>{assignment.learnerName}</strong><small>{assignment.programme}</small><small>{assignment.email}</small></td>
+                      <td>
+                        <strong>{employer ? assignment.relatedLearnerName || 'Learner not recorded' : assignment.learnerName}</strong>
+                        <small>{assignment.programme}</small>
+                        {!employer && <small>{assignment.email}</small>}
+                      </td>
+                      {employer && <td><strong>{assignment.learnerName || 'Employer awaiting link'}</strong><small>{assignment.email || 'No email recorded'}</small></td>}
                       <td><span>{assignment.coachName}</span><small>{assignment.coachEmail}</small></td>
                       <td><span>{assignment.sourceTitle || fallbackTitle}</span><small>Form v{assignment.formVersion}</small></td>
                       <td><time dateTime={assignment.assignedAt || undefined}>{timeLabel(assignment.assignedAt)}</time></td>
-                      <td><span className={styles.status} data-status={assignment.responseStatus}>{assignment.responseStatus === 'completed' ? 'Completed' : assignment.responseStatus === 'in_progress' ? 'In progress' : assignment.responseStatus === 'not_started' ? 'Not started' : assignment.responseStatus.replaceAll('_', ' ')}</span></td>
+                      <td><ReviewResponseStatus review={assignment} /></td>
                       <td><AssignmentEmailStatus email={assignment.assignmentEmail} /></td>
                     </tr>)}</tbody>
                   </table>

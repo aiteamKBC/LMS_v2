@@ -2,20 +2,9 @@ import { Search } from 'lucide-react';
 import type { FeedbackAssignmentSource, FeedbackRecipient } from '@/api/feedback';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { AssignmentEmailStatus } from '@/features/feedback/AssignmentEmailStatus';
+import { ReviewResponseStatus } from '@/features/feedback/ReviewResponseStatus';
 import { formatSystemTimestamp } from '@/lib/format';
 import styles from './EmployerAssignments.module.css';
-
-const responseLabels = {
-  completed: 'Completed', in_progress: 'In progress', not_started: 'Not started', pending_link: 'Pending link',
-};
-
-const linkReasons: Record<string, string> = {
-  missing_employer_link: 'No employer is linked to this learner.',
-  invalid_employer_link: 'The linked employer profile could not be found.',
-  ambiguous_employer_email: 'Multiple employer profiles use this email.',
-  missing_employer_profile: 'No employer profile matches this email.',
-  missing_employer_account: 'The employer needs an active portal account.',
-};
 
 function dateTime(value: string | null) {
   if (!value) return '—';
@@ -97,10 +86,7 @@ export function EmployerAssignments({ recipients, sources, sourceKey, search, on
             </td>
             <td>
               <span className={styles.label} aria-hidden="true">Response</span>
-              <span className={styles.status} data-status={row.responseStatus}>{responseLabels[row.responseStatus]}</span>
-              {row.responseStatus === 'pending_link' && <span className={styles.detail}>
-                {linkReasons[row.pendingReason ?? ''] || 'Link the employer account to make this review available.'}
-              </span>}
+              <ReviewResponseStatus review={row} />
             </td>
             <td>
               <span className={styles.label} aria-hidden="true">Email status</span>

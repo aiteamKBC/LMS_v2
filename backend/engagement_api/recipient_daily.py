@@ -1,9 +1,9 @@
-"""Read-only daily MCM assignment reporting, grouped before pagination."""
+"""Read-only daily review assignment reporting, grouped before pagination."""
 import re
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from .recipient_coaches import current_coach
+from .recipient_coaches import current_coach, matches_review
 
 UK_TIME = ZoneInfo('Europe/London')
 
@@ -46,10 +46,7 @@ def daily_mcm_recipients(rows, owners, *, start, end, search='', coach_key='',
     undated = 0
     for row in rows:
         owner = current_coach(owners.get(str(row['learnerId']), {}))
-        matches = not query or any(query in str(value or '').casefold() for value in (
-            row['learnerName'], row.get('email'), row.get('programme'), row.get('sourceTitle'),
-            owner['name'], owner['email'], owner['recordedName'],
-        ))
+        matches = matches_review(row, owner, query)
         try:
             assigned = datetime.fromisoformat(str(row.get('assignedAt') or '').replace('Z', '+00:00'))
             if assigned.tzinfo is None:

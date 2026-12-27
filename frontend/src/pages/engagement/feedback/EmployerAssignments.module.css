@@ -77,18 +77,6 @@
 .detail { display: block; margin-top: 3px; font-size: 12px; color: var(--muted); }
 .label { display: none; }
 .scroll td time { white-space: normal; }
-.status {
-  display: inline-block;
-  padding: 4px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  background: oklch(var(--background-200));
-}
-.status[data-status="completed"] { background: #d1fae5; color: #065f46; }
-.status[data-status="in_progress"] { background: #fef3c7; color: #92400e; }
-.status[data-status="pending_link"] { background: #ffe4e6; color: #9f1239; }
-
 @container (max-width: 52rem) {
   .scroll table, .scroll tbody { display: block; }
   .scroll thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
