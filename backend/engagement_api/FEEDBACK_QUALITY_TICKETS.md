@@ -16,8 +16,9 @@ email and delivery/meeting titles. They have no learner account or conversation.
 General creation refuses an incompatible portal schema rather than inventing
 an account. Transient failures remain visible as Pending synchronization.
 
-Feedbacks reads portal status on refresh/focus and every 30 seconds while visible.
-Its detail panel refreshes while idle, preserving unsaved drafts. Explicit status
+Feedbacks reads portal status on refresh/focus and every 30 seconds while the
+list is visible. Opening details pauses the list's polling. Its detail panel
+refreshes while idle, preserving unsaved drafts. Explicit status
 changes commit remotely first, then locally; a durable remote marker permits
 retry after a partial failure. The worker also merges portal Closed states into
 local tickets captured by the new durable response links, without clearing notes,
@@ -69,10 +70,13 @@ require the migration so no durable jobs are silently dropped.
    idempotent installation can still be run later through the normal release.
 5. The ASGI/WSGI application automatically starts one Feedback worker thread per
    serving process on its first `/engagement_api/feedback/` HTTP request. New
-   completion jobs wake it after commit; it also retries due jobs and scans
-   bounded closure pages every 30 seconds. It never scans historical responses
-   to create tickets. Health checks, WebSockets, unrelated routes, management
-   commands and isolated test settings do not start it.
+   completion jobs wake it after commit. When worker signals are enabled and
+   connected, the idle recovery check runs at most four hours apart. Due
+   retries, closure scans and portal notifications can wake it sooner. The
+   existing shorter polling applies when worker signals are unavailable.
+   It never scans historical responses to create tickets. Health checks,
+   WebSockets, unrelated routes, management commands and isolated test
+   settings do not start it.
 
    A separately supervised worker remains optional, from backend:
 

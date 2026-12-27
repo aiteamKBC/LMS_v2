@@ -1,5 +1,5 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import { feedbackApi, type FeedbackFormType, type LearnerFeedbackListItem, type LearnerFeedbackStatus } from '@/api/feedback';
@@ -8,12 +8,14 @@ import { ThemedSelect, type ThemedSelectOption } from '@/components/feature/Them
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { useAuth } from "@/hooks/useAuth";
 import { useResolvedLearner } from '@/hooks/useMyLearner';
+import { useRefreshOnReturn } from '@/hooks/useRefreshOnReturn';
 import { LEARNER_FEEDBACK_ENABLED } from '@/lib/featureFlags';
 import { roleNavMap } from '@/mocks/navigation';
 
 type FeedbackCategory = 'mid-module' | 'end-module' | 'lecture' | 'mcm' | 'progress-review' | 'epa' | 'event' | 'attendee' | 'general';
 type CategoryFilter = 'all' | FeedbackCategory;
 type StatusFilter = 'all' | LearnerFeedbackStatus;
+const EMPTY_FORMS: LearnerFeedbackListItem[] = [];
 
 interface FeedbackCategoryConfig {
   id: FeedbackCategory;
@@ -53,36 +55,37 @@ export default function LearnerFeedbackPage() {
   const learnerId = isLearner ? String(account.subjectId) : resolved.id;
   const learnerKind = isLearner ? account.learnerType || 'apprenticeship' : resolved.kind;
   const preview = Boolean(account && !isLearner);
-  const [forms, setForms] = useState<LearnerFeedbackListItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const scope = isInitialized && account && learnerId ? JSON.stringify([account.id, preview, learnerKind, learnerId]) : '';
+  const [snapshot, setSnapshot] = useState<{ scope: string; forms: LearnerFeedbackListItem[] }>();
+  const [revision, setRevision] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const recentForms = useMemo(() => scope ? feedbackApi.peekMyForms(preview ? learnerId : undefined) : undefined,
+    [scope, preview, learnerId]);
+  const currentForms = snapshot?.scope === scope ? snapshot.forms : recentForms;
+  const forms = currentForms ?? EMPTY_FORMS;
+  const loading = !isInitialized || Boolean(scope && !currentForms);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
 
-  const loadForms = useCallback(async () => {
-    if (!isInitialized) return;
-    if (!learnerId) { setForms([]); setLoading(false); return; }
-    setLoading(true);
-    try {
-      const result = await feedbackApi.myForms(preview ? learnerId : undefined);
-      setForms(Array.isArray(result.forms) ? result.forms : []);
-    } catch (error) {
-      void Swal.fire({ icon: 'error', title: 'Could not load feedback', text: error instanceof Error ? error.message : 'Please try again.' });
-    } finally {
-      setLoading(false);
-    }
-  }, [isInitialized, learnerId, preview]);
+  const refresh = () => {
+    if (!loading && !refreshing) setRevision(value => value + 1);
+  };
+  useRefreshOnReturn(refresh, { enabled: Boolean(scope) });
 
   useEffect(() => {
-    void loadForms();
-    const refreshOnFocus = () => { void loadForms(); };
-    const refreshWhenVisible = () => { if (!document.hidden) void loadForms(); };
-    window.addEventListener('focus', refreshOnFocus);
-    document.addEventListener('visibilitychange', refreshWhenVisible);
-    return () => {
-      window.removeEventListener('focus', refreshOnFocus);
-      document.removeEventListener('visibilitychange', refreshWhenVisible);
-    };
-  }, [loadForms]);
+    if (!scope) { setSnapshot(undefined); setRefreshing(false); return; }
+    let active = true;
+    setRefreshing(true);
+    feedbackApi.myForms(preview ? learnerId : undefined).then(result => {
+      if (active) setSnapshot({ scope, forms: Array.isArray(result.forms) ? result.forms : [] });
+    }).catch(error => {
+      if (!active) return;
+      const accessDenied = error?.status === 401 || error?.status === 403;
+      setSnapshot(previous => !accessDenied && previous?.scope === scope ? previous : { scope, forms: [] });
+      void Swal.fire({ icon: 'error', title: 'Could not load feedback', text: error instanceof Error ? error.message : 'Please try again.' });
+    }).finally(() => { if (active) setRefreshing(false); });
+    return () => { active = false; };
+  }, [scope, learnerId, preview, revision]);
 
   const nav = roleNavMap.learner;
   const previewQuery = preview && learnerId
@@ -96,16 +99,17 @@ export default function LearnerFeedbackPage() {
   }), [learnerId, learnerKind, nav.items, preview, previewQuery]);
 
   const allowedCategoryIds = useMemo(() => new Set(availableCategories.map(category => category.id)), [availableCategories]);
-  const visibleForms = useMemo(() => forms.filter(form => allowedCategoryIds.has(categoryFor(form))), [allowedCategoryIds, forms]);
-  const actionForms = useMemo(() => visibleForms.filter(form => form.status !== 'completed').sort(compareFeedbackPriority), [visibleForms]);
+  const visibleForms = useMemo(() => forms
+    .filter(form => allowedCategoryIds.has(categoryFor(form)))
+    .sort((left, right) => feedbackTime(right) - feedbackTime(left)), [allowedCategoryIds, forms]);
+  const actionForms = useMemo(() => visibleForms.filter(form => form.status !== 'completed'), [visibleForms]);
   const filteredForms = useMemo(() => {
     const term = search.trim().toLowerCase();
     return visibleForms
       .filter(form => !activeCategory || categoryFor(form) === activeCategory.id)
       .filter(form => statusFilter === 'all' || form.status === statusFilter)
       .filter(form => !term || [form.title, form.description, form.sessionTitle, form.moduleName, categoryConfig(form).title]
-        .some(value => value?.toLowerCase().includes(term)))
-      .sort(compareFeedbackPriority);
+        .some(value => value?.toLowerCase().includes(term)));
   }, [activeCategory, search, statusFilter, visibleForms]);
 
   function contextSearch(category?: FeedbackCategory, eventRecipientId?: number | null) {
@@ -133,7 +137,7 @@ export default function LearnerFeedbackPage() {
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
         <div className="min-w-0 space-y-5">
           <ActionNeeded forms={actionForms} loading={loading} onOpen={openForm} />
-          <AllFeedback categories={availableCategories} activeCategory={activeCategory} forms={filteredForms} loading={loading} search={search} statusFilter={statusFilter} totalForms={visibleForms.length} onCategoryChange={selectCategory} onOpen={openForm} onRefresh={loadForms} onSearchChange={setSearch} onStatusChange={setStatusFilter} />
+          <AllFeedback categories={availableCategories} activeCategory={activeCategory} forms={filteredForms} loading={loading} search={search} statusFilter={statusFilter} totalForms={visibleForms.length} onCategoryChange={selectCategory} onOpen={openForm} onRefresh={refresh} refreshing={refreshing} onSearchChange={setSearch} onStatusChange={setStatusFilter} />
         </div>
         <HelpfulDetails />
       </div>
@@ -176,8 +180,8 @@ function HelpfulDetails() {
   return <aside aria-labelledby="helpful-details-title" className="rounded-2xl border border-primary-100 bg-gradient-to-b from-primary-50/70 to-white p-5 shadow-sm xl:sticky xl:top-4"><div className="flex items-center gap-2 text-primary-800"><i className="ri-information-line text-xl" /><h2 id="helpful-details-title" className="font-heading text-sm font-bold">Helpful details before you submit</h2></div><p className="mt-2 text-[11px] leading-4 text-foreground-500">Here’s what to look for when deciding whether to complete feedback.</p><div className="mt-4 space-y-4">{details.map(([icon, title, copy]) => <div key={title} className="flex gap-3"><i className={`${icon} mt-0.5 text-lg text-primary-600`} /><div><p className="text-xs font-bold text-foreground-800">{title}</p><p className="mt-0.5 text-[11px] leading-4 text-foreground-500">{copy}</p></div></div>)}</div></aside>;
 }
 
-function AllFeedback({ categories, activeCategory, forms, loading, search, statusFilter, totalForms, onCategoryChange, onOpen, onRefresh, onSearchChange, onStatusChange }: {
-  categories: FeedbackCategoryConfig[]; activeCategory: FeedbackCategoryConfig | null; forms: LearnerFeedbackListItem[]; loading: boolean; search: string; statusFilter: StatusFilter; totalForms: number; onCategoryChange: (category?: FeedbackCategory) => void; onOpen: (form: LearnerFeedbackListItem) => void; onRefresh: () => Promise<void>; onSearchChange: (value: string) => void; onStatusChange: (value: StatusFilter) => void;
+function AllFeedback({ categories, activeCategory, forms, loading, search, statusFilter, totalForms, onCategoryChange, onOpen, onRefresh, refreshing, onSearchChange, onStatusChange }: {
+  categories: FeedbackCategoryConfig[]; activeCategory: FeedbackCategoryConfig | null; forms: LearnerFeedbackListItem[]; loading: boolean; search: string; statusFilter: StatusFilter; totalForms: number; onCategoryChange: (category?: FeedbackCategory) => void; onOpen: (form: LearnerFeedbackListItem) => void; onRefresh: () => void; refreshing: boolean; onSearchChange: (value: string) => void; onStatusChange: (value: StatusFilter) => void;
 }) {
   const categoryOptions: ThemedSelectOption<CategoryFilter>[] = [
     { value: 'all', label: `All feedback types (${totalForms})` },
@@ -190,7 +194,7 @@ function AllFeedback({ categories, activeCategory, forms, loading, search, statu
     { value: 'completed', label: 'Submitted' },
   ];
   return <section id="all-feedback" aria-labelledby="all-feedback-title" className="overflow-hidden rounded-2xl border border-foreground-200/70 bg-white shadow-sm">
-    <div className="border-b border-foreground-100 px-5 py-4"><div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-50 text-lg text-primary-700"><i className="ri-list-check-2" /></span><div><h2 id="all-feedback-title" className="font-heading text-base font-bold text-foreground-900">All feedback requests</h2><p className="mt-0.5 text-xs text-foreground-500">View and manage feedback assigned to you.</p></div></div><button type="button" disabled={loading} onClick={() => void onRefresh()} className="rounded-lg border border-foreground-200 bg-white px-3 py-2 text-xs font-semibold text-primary-700 hover:bg-primary-50 disabled:opacity-50"><i className="ri-refresh-line mr-1" />Refresh</button></div>
+    <div className="border-b border-foreground-100 px-5 py-4"><div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-50 text-lg text-primary-700"><i className="ri-list-check-2" /></span><div><h2 id="all-feedback-title" className="font-heading text-base font-bold text-foreground-900">All feedback requests</h2><p className="mt-0.5 text-xs text-foreground-500">View and manage feedback assigned to you.</p></div></div><button type="button" disabled={loading || refreshing} onClick={onRefresh} className="rounded-lg border border-foreground-200 bg-white px-3 py-2 text-xs font-semibold text-primary-700 hover:bg-primary-50 disabled:opacity-50"><i className="ri-refresh-line mr-1" />{refreshing && !loading ? 'Refreshing…' : 'Refresh'}</button></div>
       <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(220px,1fr)_220px_170px]"><label className="relative block sm:col-span-2 lg:col-span-1"><span className="sr-only">Search feedback</span><i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-foreground-400" /><input value={search} onChange={event => onSearchChange(event.target.value)} placeholder="Search feedback…" className="h-10 w-full rounded-lg border border-foreground-200 bg-background-50 pl-9 pr-3 text-sm text-foreground-800 outline-none transition placeholder:text-foreground-400 focus:border-primary-400 focus:ring-2 focus:ring-primary-100" /></label><ThemedSelect<CategoryFilter> value={activeCategory?.id || 'all'} options={categoryOptions} onChange={value => onCategoryChange(value === 'all' ? undefined : value)} buttonClassName="bg-background-50 shadow-none" /><ThemedSelect<StatusFilter> value={statusFilter} options={statusOptions} onChange={onStatusChange} buttonClassName="bg-background-50 shadow-none" /></div>
     </div>
     <div className="hidden grid-cols-[minmax(180px,1.1fr)_minmax(220px,1.6fr)_120px_110px] gap-4 bg-[#AEB8C5] px-5 py-3 text-[10px] font-bold uppercase tracking-wide text-white md:grid"><span>Feedback type</span><span>Related to / event info</span><span>Status</span><span className="text-center">Action</span></div>
@@ -203,8 +207,17 @@ function FeedbackRow({ form, onOpen }: { form: LearnerFeedbackListItem; onOpen: 
   return <div className="grid gap-3 px-5 py-4 transition hover:bg-primary-50/30 md:grid-cols-[minmax(180px,1.1fr)_minmax(220px,1.6fr)_120px_110px] md:items-center md:gap-4"><div className="flex min-w-0 items-center gap-3"><span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-lg ring-1 ${category.tone}`}><i className={category.icon} /></span><div className="min-w-0"><p className="truncate text-sm font-bold text-foreground-900">{category.title}</p><p className="mt-0.5 truncate text-[11px] text-foreground-500">{form.title}</p></div></div><div className="min-w-0 md:pl-0"><p className="truncate text-sm font-semibold text-foreground-800">{form.sessionTitle || form.moduleName || form.title}</p>{form.moduleName && form.moduleName !== form.sessionTitle && <p className="mt-0.5 truncate text-xs text-foreground-500">{form.moduleName}</p>}<FeedbackDate form={form} /></div><div><Status status={form.status} /></div><button type="button" aria-label={`${actionLabel(form.status)} ${form.sessionTitle || form.title}`} onClick={() => onOpen(form)} className={`inline-flex w-full items-center justify-center rounded-lg px-3 py-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 ${form.status === 'completed' ? 'border border-primary-300 bg-white text-primary-700 hover:bg-primary-50' : 'bg-primary-600 text-white shadow-sm hover:bg-primary-700'}`}>{actionLabel(form.status)}{form.status !== 'completed' && <i className="ri-arrow-right-line ml-1.5" />}</button></div>;
 }
 
+function primaryFeedbackDate(form: LearnerFeedbackListItem) {
+  return form.sessionStartsAt || form.assignedAt;
+}
+
+function feedbackTime(form: LearnerFeedbackListItem) {
+  const time = Date.parse(primaryFeedbackDate(form) ?? '');
+  return Number.isFinite(time) ? time : Number.MIN_SAFE_INTEGER;
+}
+
 function FeedbackDate({ form, compact = false }: { form: LearnerFeedbackListItem; compact?: boolean }) {
-  const primaryDate = form.sessionStartsAt || form.assignedAt;
+  const primaryDate = primaryFeedbackDate(form);
   return <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-foreground-500 ${compact ? 'mt-1' : 'mt-1.5'}`}>{primaryDate && <span><i className="ri-calendar-line mr-1 text-primary-600" />{form.sessionStartsAt ? formatDateTime(primaryDate) : `Assigned ${formatDate(primaryDate)}`}</span>}{form.dueDate && <span className="font-medium text-rose-600"><i className="ri-time-line mr-1" />Due {formatDate(form.dueDate)}</span>}</div>;
 }
 
@@ -236,8 +249,6 @@ function categoryFor(form: LearnerFeedbackListItem): FeedbackCategory {
 
 function categoryConfig(form: LearnerFeedbackListItem) { return CATEGORIES.find(category => category.id === categoryFor(form)) || CATEGORIES[CATEGORIES.length - 1]; }
 function formKey(form: LearnerFeedbackListItem) { return form.reviewDeliveryId ? `review-${form.reviewDeliveryId}` : form.eventRecipientId ? `event-${form.eventRecipientId}-${form.id}` : form.deliveryId ? `delivery-${form.deliveryId}` : `form-${form.id}`; }
-function dateValue(form: LearnerFeedbackListItem) { const value = form.dueDate || form.sessionStartsAt || form.assignedAt; return value ? new Date(value).getTime() : Number.MAX_SAFE_INTEGER; }
-function compareFeedbackPriority(left: LearnerFeedbackListItem, right: LearnerFeedbackListItem) { const rank = { in_progress: 0, not_started: 1, completed: 2 }; return rank[left.status] - rank[right.status] || dateValue(left) - dateValue(right); }
 function actionLabel(status: LearnerFeedbackStatus) { return status === 'completed' ? 'View' : status === 'in_progress' ? 'Continue' : 'Start'; }
 function Status({ status }: { status: LearnerFeedbackStatus }) { const config = status === 'completed' ? ['bg-emerald-100 text-emerald-700', 'ri-checkbox-circle-line', 'Submitted'] : status === 'in_progress' ? ['bg-amber-100 text-amber-700', 'ri-time-line', 'In progress'] : ['bg-rose-100 text-rose-700', 'ri-time-line', 'Not started']; return <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-[10px] font-semibold ${config[0]}`}><i className={`${config[1]} mr-1`} />{config[2]}</span>; }
 function formatDate(value: string | null) { return value ? new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'; }

@@ -15,6 +15,10 @@ from engagement_api.employer_review_emails import dispatch_batch as dispatch_emp
 from engagement_api.module_feedback import sync_module_feedback
 
 
+IDLE_POLL_SECONDS = 15 * 60
+WAITING_OUTCOMES = {'awaiting_identity', 'awaiting_eligibility', 'pending', 'eligible_managers', 'unavailable'}
+
+
 def employer_activation_time():
     try:
         start = parse_datetime(os.environ.get('EMPLOYER_REVIEW_EMAILS_START_AT', ''))
@@ -61,6 +65,9 @@ class Command(BaseCommand):
             raise CommandError('Use a limit of 1–100, an interval of at least 15s and a module interval of at least 300s.')
         review_after = employer_after = 0
         next_module_sync = 0
+        interval = options['interval']
+        poll_delay = interval
+        max_poll_delay = max(interval, IDLE_POLL_SECONDS)
         try:
             while True:
                 if get_start() != start:
@@ -105,6 +112,17 @@ class Command(BaseCommand):
                            for counts in report.values()):
                         raise CommandError('Some assignment notification work failed or has an unknown outcome.')
                     return
-                time.sleep(options['interval'])
+                made_progress = any(
+                    count for counts in report.values() for outcome, count in counts.items()
+                    if outcome not in WAITING_OUTCOMES
+                )
+                if review_after or employer_after or made_progress:
+                    poll_delay = interval
+                else:
+                    poll_delay = min(max_poll_delay, poll_delay * 2)
+                wait = poll_delay
+                if not employers_only:
+                    wait = min(wait, max(interval, next_module_sync - time.monotonic()))
+                time.sleep(wait)
         except KeyboardInterrupt:
             return

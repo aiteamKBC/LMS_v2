@@ -1,0 +1,101 @@
+/* Keep the results scrollable between the dialog heading and its controls. */
+:global([role="dialog"]) > div:has(> .root), .root {
+  display: flex;
+  flex-direction: column;
+}
+
+.root {
+  container-type: inline-size;
+  overflow-y: auto;
+  --border: var(--kbc-border, oklch(var(--foreground-200)));
+  --muted: var(--kbc-muted, oklch(var(--foreground-500)));
+  color: var(--kbc-text, oklch(var(--foreground-900)));
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.hint, .summary, .empty { color: var(--muted); }
+.filters { display: grid; grid-template-columns: 3fr 2fr; gap: 12px; margin-top: 16px; }
+.filters label { display: grid; gap: 6px; min-width: 0; font-weight: 600; }
+.filters :is(input, select) {
+  min-width: 0;
+  width: 100%;
+  height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background-color: var(--kbc-surface, oklch(var(--background-50)));
+  padding-inline: 12px 32px;
+  color: inherit;
+  font: inherit;
+  font-weight: 400;
+}
+.search { display: flex; align-items: center; position: relative; min-width: 0; }
+.search svg { position: absolute; left: 12px; color: var(--muted); pointer-events: none; }
+.search input { padding-inline: 36px 12px; }
+.summary { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin: 12px 0; font-size: 12px; }
+.summary button { color: var(--enrolment-ui-link, var(--kbc-primary)); font-weight: 600; }
+.summary button:hover { text-decoration: underline; }
+.root :focus-visible { outline: 2px solid var(--enrolment-ui-link, var(--kbc-primary)); outline-offset: -2px; }
+.empty { padding: 28px 8px; text-align: center; }
+
+.scroll {
+  max-height: min(50vh, 34rem);
+  min-height: min(9rem, 35vh);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.root .scroll table[aria-label] {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+  overflow: visible;
+  white-space: normal;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.scroll thead { position: sticky; top: 0; z-index: 1; }
+.root .scroll table thead th, .root .scroll table tbody td {
+  padding: 12px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  color: inherit;
+  font-size: 13px;
+}
+.root .scroll table thead th {
+  background: var(--kbc-purple-soft, oklch(var(--primary-50)));
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.scroll th:first-child, .scroll th:nth-child(2) { width: 22%; }
+.scroll th:nth-child(3) { width: 24%; }
+.scroll th:nth-child(4) { width: 14%; }
+.scroll strong { font-weight: 600; }
+.detail { display: block; margin-top: 3px; font-size: 12px; color: var(--muted); }
+.label { display: none; }
+.scroll td time { white-space: normal; }
+@container (max-width: 52rem) {
+  .scroll table, .scroll tbody { display: block; }
+  .scroll thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .scroll tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 16px; }
+  .scroll tbody tr + tr { border-top: 1px solid var(--border); }
+  .root .scroll table tbody td { height: auto; padding: 0; border: 0 !important; }
+  .scroll td:nth-child(3) { grid-column: 1 / -1; }
+  .label { display: block; font-size: 11px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+}
+
+@container (max-width: 36rem) {
+  .filters { grid-template-columns: minmax(0, 1fr); }
+}
+
+@container (max-width: 26rem) {
+  .scroll td:nth-child(-n+2) { grid-column: 1 / -1; }
+}
+
+/* With little vertical space, scroll the filters and rows together. */
+@media (max-height: 40rem) and (max-width: 42rem), (max-height: 29rem) {
+  .scroll { flex-shrink: 0; max-height: none; overflow: visible; }
+}

@@ -2,7 +2,7 @@ import { Link, useLocation } from "react-router-dom";
 import { QualityPageHeader } from '@/pages/quality/QualityPageHeader';
 import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { FeedbackLeaveGuard, positiveId, useFeedbackNavigation, useFeedbackScroll } from "@/features/feedback/useFeedbackNavigation";
+import { FeedbackLeaveGuard, positiveId, useFeedbackNavigation, useFeedbackOverlay, useFeedbackScroll } from "@/features/feedback/useFeedbackNavigation";
 import { useFeedbackTabResource } from "@/features/feedback/useFeedbackTabResource";
 import { ArrowUpRight, CircleAlert, CircleCheck, CircleMinus, Info, MessagesSquare, RefreshCw, Search, SlidersHorizontal } from "lucide-react";
 import { feedbackApi, type FeedbackTicketReport, type FeedbackQualityTicket, type FeedbackResponse, type FeedbackScoreClass } from "@/api/feedback";
@@ -43,7 +43,7 @@ export default function FeedbacksPage() {
 }
 
 function FeedbackList({ accountId }: { accountId: number | null }) {
-  const { params: searchParams, change, close, open, privateFilters, remember } = useFeedbackNavigation();
+  const { params: searchParams, change, open, privateFilters, remember } = useFeedbackNavigation();
   const { state } = useLocation();
   const requested = searchParams.get("classification");
   const classification = requested === "review" ? "review" : requested && Object.prototype.hasOwnProperty.call(classes, requested) ? requested as FeedbackScoreClass : null;
@@ -130,7 +130,6 @@ function FeedbackList({ accountId }: { accountId: number | null }) {
 
   useEffect(() => {
     const refresh = () => setTicketRetry(value => value + 1);
-    const onFocus = () => { if (Date.now() - (ticketCache.current?.checked ?? 0) >= 30000) refresh(); };
     const changed = (event: Event) => {
       const detail = (event as CustomEvent<{ responseId: number; status: string; updatedLocally?: boolean }>).detail;
       if (detail?.updatedLocally) return;
@@ -143,10 +142,18 @@ function FeedbackList({ accountId }: { accountId: number | null }) {
       });
     };
     window.addEventListener(QUALITY_TICKET_CHANGED, changed);
+    return () => window.removeEventListener(QUALITY_TICKET_CHANGED, changed);
+  }, []);
+
+  useEffect(() => {
+    if (!showingList) return;
+    const refresh = () => setTicketRetry(value => value + 1);
+    const onFocus = () => { if (Date.now() - (ticketCache.current?.checked ?? 0) >= 30000) refresh(); };
+    if (ticketCache.current && document.visibilityState === "visible") onFocus();
     window.addEventListener("focus", onFocus);
     const interval = window.setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 30000);
-    return () => { window.removeEventListener(QUALITY_TICKET_CHANGED, changed); window.removeEventListener("focus", onFocus); window.clearInterval(interval); };
-  }, []);
+    return () => { window.removeEventListener("focus", onFocus); window.clearInterval(interval); };
+  }, [showingList]);
 
   useEffect(() => {
     setDirty(false); setBusy(false);
@@ -190,7 +197,8 @@ function FeedbackList({ accountId }: { accountId: number | null }) {
     query.set("response", String(id));
     return { search: query.toString() };
   };
-  const closeDetail = () => { if (!busy) close("response"); };
+  const close = useFeedbackOverlay(!showingList, reviewing ? "lecturers" : "response");
+  const closeDetail = () => { if (!busy) close(); };
   const saveTicket = (responseId: number, ticket: FeedbackQualityTicket) => {
     ticketRevision.current += 1;
     const cached = ticketCache.current;
@@ -273,7 +281,7 @@ function FeedbackList({ accountId }: { accountId: number | null }) {
       </section>
     </>}
     </>}
-    {reviewing && <LectureReviews key={accountId} onClose={() => close("lecturers")} />}
+    {reviewing && <LectureReviews key={accountId} onClose={close} />}
     {(dirty || busy) && <FeedbackLeaveGuard busy={busy} message="Discard unsaved ticket changes and close this response?" />}
     {selectedId != null && <QualityModal title="Feedback response" onClose={closeDetail}>
       <div className="space-y-6">
