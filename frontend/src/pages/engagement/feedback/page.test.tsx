@@ -1,14 +1,15 @@
-import type { ReactNode } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { StrictMode, type ReactNode } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import Swal from 'sweetalert2';
 import { feedbackApi, type FeedbackForm, type FeedbackRecipient, type FeedbackResponse } from '@/api/feedback';
 import { buildFeedbackResponsePdf } from '@/features/feedback/feedbackResponsePdf';
 import FeedbackPage from './page';
 
 vi.mock('@/api/feedback', () => ({ feedbackApi: {
   insightsDashboard: vi.fn(), qualityTickets: vi.fn(), listForms: vi.fn(), responses: vi.fn(), response: vi.fn(), qrResponse: vi.fn(), analytics: vi.fn(), recipients: vi.fn(),
-  recipientsByCoach: vi.fn(), recipientsByDay: vi.fn(),
+  recipientsByCoach: vi.fn(), recipientsByDay: vi.fn(), learners: vi.fn(), assign: vi.fn(),
   satisfaction: vi.fn(), satisfactionDetail: vi.fn(), reviewSatisfaction: vi.fn(),
   attendees: vi.fn(), attendeeEmail: vi.fn(), importAttendees: vi.fn(), retryAttendeeInvitations: vi.fn(),
 } }));
@@ -273,6 +274,73 @@ it('opens a direct response without loading any list or report, and closes to it
   await screen.findByRole('table', { name: 'Feedback responses' });
   expect(screen.getByTestId('url')).toHaveTextContent('?tab=responses&formId=5');
   expect(feedbackApi.responses).toHaveBeenCalledWith({ formId: 5, includeVersions: true, includeQrResponses: true });
+});
+
+it('gives a pasted response one parent entry for browser Back and Forward, even in StrictMode', async () => {
+  vi.mocked(feedbackApi.response).mockResolvedValue({ response: response({ id: 91 }) });
+  vi.mocked(feedbackApi.listForms).mockResolvedValue({ forms: [], summary: {} } as never);
+  vi.mocked(feedbackApi.responses).mockResolvedValue({ responses: [] });
+  render(<StrictMode><MemoryRouter initialEntries={['/engagement/reports/feedback?tab=responses&status=completed&response=91']}>
+    <HistoryControls /><FeedbackPage />
+  </MemoryRouter></StrictMode>);
+  await screen.findByText('Example guest');
+  expect(feedbackApi.responses).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('History back'));
+  expect(screen.getByTestId('url').textContent).toBe('?tab=responses&status=completed');
+  await screen.findByRole('table', { name: 'Feedback responses' });
+  fireEvent.click(screen.getByText('History forward'));
+  const dialog = await screen.findByRole('dialog', { name: 'Feedback response' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Close Feedback response' }));
+  expect(screen.getByTestId('url').textContent).toBe('?tab=responses&status=completed');
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('closes the response popup one step at a time and restores the filtered table and keyboard focus', async () => {
+  const row = response({ formType: 'post_progress_review', learnerName: 'Example reviewer' });
+  vi.mocked(feedbackApi.response).mockResolvedValue({ response: row });
+  vi.mocked(feedbackApi.listForms).mockResolvedValue({ forms: [], summary: {} } as never);
+  vi.mocked(feedbackApi.responses).mockResolvedValue({ responses: [row] });
+  render(<MemoryRouter initialEntries={['/?tab=forms', '/?tab=responses']}>
+    <HistoryControls /><FeedbackPage />
+  </MemoryRouter>);
+  const search = await screen.findByLabelText('Search respondent');
+  fireEvent.change(search, { target: { value: 'Example' } });
+  const trigger = screen.getByRole('button', { name: row.formTitle });
+  trigger.focus();
+  fireEvent.click(trigger);
+  await screen.findByRole('button', { name: 'Export PDF' });
+  const dialog = screen.getByRole('dialog', { name: 'Feedback response' });
+  expect(dialog).toHaveAttribute('aria-modal', 'true');
+  expect(within(dialog).getByRole('button', { name: 'Close Feedback response' })).toHaveFocus();
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(trigger).toHaveFocus();
+  expect(search).toHaveValue('Example');
+  expect(screen.getByTestId('url').textContent).toBe('?tab=responses');
+  fireEvent.click(screen.getByText('History back'));
+  expect(screen.getByTestId('url').textContent).toBe('?tab=forms');
+});
+
+it('does not go back again when an assignment finishes after the dialog has closed', async () => {
+  const form = { id: 5, title: 'Workshop feedback', status: 'published', formType: 'general' } as FeedbackForm;
+  vi.mocked(feedbackApi.listForms).mockResolvedValue({ forms: [form], summary: {} } as never);
+  vi.mocked(feedbackApi.learners).mockResolvedValue({ learners: [] });
+  vi.mocked(feedbackApi.responses).mockResolvedValue({ responses: [] });
+  let finish!: () => void;
+  vi.mocked(feedbackApi.assign).mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
+  const notice = vi.spyOn(Swal, 'fire').mockResolvedValue({ isConfirmed: true, isDenied: false, isDismissed: false });
+  render(<MemoryRouter initialEntries={['/?tab=responses', '/?tab=forms']}>
+    <HistoryControls /><FeedbackPage />
+  </MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Assign' }));
+  const dialog = within(screen.getByRole('dialog'));
+  fireEvent.click(dialog.getByRole('button', { name: 'All Learners' }));
+  fireEvent.click(dialog.getByRole('button', { name: 'Assign' }));
+  fireEvent.click(screen.getByText('History back'));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await act(async () => { finish(); });
+  expect(notice).toHaveBeenCalledOnce();
+  expect(screen.getByTestId('url').textContent).toBe('?tab=forms');
 });
 
 it('returns from a review to the same filtered Analytics page without repeating list reads', async () => {

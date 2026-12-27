@@ -393,6 +393,18 @@ it('loads only one ticket and its answers from a direct link', async () => {
   expect(screen.queryByText('Synthetic Learner Three')).not.toBeInTheDocument();
 });
 
+it('returns from a pasted ticket to its filtered Quality list on browser Back', async () => {
+  render(<MemoryRouter initialEntries={['/curriculum/quality-demo?view=feedbacks&scope=open&response=1']}>
+    <HistoryControls /><FeedbacksPage />
+  </MemoryRouter>);
+  await screen.findByLabelText('Ticket status');
+  expect(feedbackApi.insightsDashboard).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Browser back'));
+  await loaded();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByTestId('url').textContent).toBe('?view=feedbacks&scope=open');
+});
+
 it('restores the ticket list and private search after Back, protecting a draft first', async () => {
   const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
   render(<MemoryRouter initialEntries={['/curriculum/quality-demo?view=feedbacks']}>

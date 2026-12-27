@@ -1,7 +1,7 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthContext } from '@/hooks/useAuth.helpers';
-import { FeedbackLeaveGuard, positiveId, useFeedbackNavigation, useFeedbackScroll } from '@/features/feedback/useFeedbackNavigation';
+import { FeedbackLeaveGuard, positiveId, useFeedbackNavigation, useFeedbackOverlay, useFeedbackScroll } from '@/features/feedback/useFeedbackNavigation';
 import { useNavigate } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import { feedbackApi, type FeedbackAnalyticsData, type FeedbackAssignmentSource, type FeedbackForm, type FeedbackFormVersion, type FeedbackLearnerOption, type FeedbackQrResponseDetail, type FeedbackRecipient, type FeedbackResponse, type FeedbackResponseActivity } from '@/api/feedback';
@@ -14,6 +14,7 @@ import { FEEDBACK_TYPE_LABELS } from '@/features/feedback/feedbackDashboardData'
 import { feedbackRespondentLabel } from '@/features/feedback/feedbackRespondentLabel';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { WorkspaceHeroBanner } from '@/components/feature/WorkspaceHeroBanner';
+import QualityModal from '@/pages/coaching-recordings/QualityModal';
 import { FormRenderer } from '@/features/feedback/FormRenderer';
 import { useOperatorIdentity } from '@/hooks/useOperatorIdentity';
 import { roleNavMap } from '@/mocks/navigation';
@@ -39,7 +40,7 @@ export default function FeedbackPage() {
 function FeedbackWorkspace() {
   const operator = useOperatorIdentity();
   const navigate = useNavigate();
-  const { params, change, open, close, remember, privateFilters } = useFeedbackNavigation();
+  const { params, change, open, remember, privateFilters } = useFeedbackNavigation();
   const requestedTab = params.get('tab');
   const tab: Tab = requestedTab === 'analytics' || requestedTab === 'insights' ? 'insights'
     : requestedTab === 'forms' || requestedTab === 'responses' || requestedTab === 'satisfaction' ? requestedTab : 'overview';
@@ -60,7 +61,8 @@ function FeedbackWorkspace() {
     if (response.id !== (responseId ?? qrId)) throw new Error('The requested response is unavailable.');
     return response;
   }, [responseId, qrId]);
-  const detail = useFeedbackTabResource(loadDetail, hasDetail, revision, responseId ? 'response-' + responseId : 'qr-' + qrId);
+  const detailKey = responseId ? 'response-' + responseId : 'qr-' + qrId;
+  const detail = useFeedbackTabResource(loadDetail, hasDetail, revision, detailKey);
   const viewing = hasDetail ? detail.data : null;
   const [insightsOpened, setInsightsOpened] = useState(tab === 'insights' && listMounted);
   useEffect(() => { if (tab === 'insights' && listMounted) setInsightsOpened(true); }, [tab, listMounted]);
@@ -98,10 +100,10 @@ function FeedbackWorkspace() {
     ? assignment : undefined;
   const recipientForm = modalForm('assigned');
   const versionForm = modalForm('versions');
-  const missingForm = tab === 'forms' && formData.data && !assigning && !recipientForm && !versionForm
-    && ['assign', 'assigned', 'versions'].some(key => params.has(key));
-  const closeForm = () => close('assign', 'assigned', 'versions', 'source', 'recipientPage', 'mcm', 'period', 'day', 'dayPage', 'from', 'to', 'coachPage');
-  const closeResponse = () => close('response', 'qrResponse');
+  const hasFormDialog = tab === 'forms' && ['assign', 'assigned', 'versions'].some(key => params.has(key));
+  const missingForm = hasFormDialog && formData.data && !assigning && !recipientForm && !versionForm;
+  const closeForm = useFeedbackOverlay(hasFormDialog && !hasDetail, 'assign', 'assigned', 'versions', 'source', 'recipientPage', 'mcm', 'period', 'day', 'dayPage', 'from', 'to', 'coachPage');
+  const closeResponse = useFeedbackOverlay(hasDetail, 'response', 'qrResponse');
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   const required = tab === 'insights' || tab === 'satisfaction' ? [] : tab === 'responses' ? [formData, responseData] : [formData];
   const loading = required.some(resource => resource.loading);
@@ -154,14 +156,6 @@ function FeedbackWorkspace() {
       </>}
       {insightsOpened && <div hidden={tab !== 'insights'}><FeedbackDashboard active={tab === 'insights'} revision={revision} onViewResponse={id => void openResponse(id)} /></div>}
     </div>}
-    {hasDetail && !viewing && (detail.error
-      ? <Modal title="Feedback response" onClose={closeResponse}>
-        <div role="alert">{detail.error} <button className={button} onClick={detail.reload}>Retry response</button></div>
-      </Modal>
-      : <div role="status" className="fixed inset-0 z-[100] flex items-center justify-center bg-black/30">
-        <div className="rounded-xl bg-background-50 p-5"><LoadingSkeleton label="Loading feedback response…" variant="rows" />
-          <button type="button" onClick={closeResponse} className={button}>Back</button></div>
-      </div>)}
     {missingForm && <Modal title="Feedback form" onClose={closeForm}><p role="alert">This form or action is unavailable.</p></Modal>}
     {assigning?.formType === 'attendee_feedback' && <AttendeeFeedbackManager form={assigning} onClose={closeForm} onChanged={refresh} />}
     {assigning && assigning.formType !== 'attendee_feedback' && <AssignmentDialog form={assigning} onClose={closeForm} onAssigned={() => { closeForm(); refresh(); }} />}
@@ -174,9 +168,16 @@ function FeedbackWorkspace() {
       </Modal>
       : <RecipientsDialog form={recipientForm} onClose={closeForm} />)}
     {versionForm && <VersionsDialog form={versionForm} onClose={closeForm} onPreview={id => navigate(`/engagement/reports/feedback/forms/${id}/preview`, { state: { fromFeedback: true } })} />}
-    {viewing && ('layout' in viewing
-      ? <PublicResponseDialog response={viewing} onClose={closeResponse} />
-      : <ResponseDialog response={viewing} onClose={closeResponse} />)}
+    {hasDetail && <QualityModal key={detailKey} title="Feedback response" onClose={closeResponse}>
+      {!viewing ? <>
+        {detail.error
+          ? <div role="alert">{detail.error} <button className={button} onClick={detail.reload}>Retry response</button></div>
+          : <LoadingSkeleton label="Loading feedback response…" variant="rows" />}
+        <button type="button" onClick={closeResponse} className={button}>Back</button>
+      </> : 'layout' in viewing
+        ? <PublicResponseDetails response={viewing} />
+        : <ResponseDetails response={viewing} onClose={closeResponse} />}
+    </QualityModal>}
   </WorkspaceShell>;
 }
 
@@ -464,8 +465,8 @@ function lectureSourceContext(source: FeedbackAssignmentSource) {
   return [source.programmeName, source.cohortName, source.groupName].filter(Boolean).join(' · ');
 }
 
-function PublicResponseDialog({ response, onClose }: { response: FeedbackQrResponseDetail; onClose: () => void }) {
-  return <Modal title="Feedback response" onClose={onClose}>
+function PublicResponseDetails({ response }: { response: FeedbackQrResponseDetail }) {
+  return <>
     <div className="mb-4 grid gap-3 rounded-lg bg-background-100 p-3 text-xs sm:grid-cols-3">
       <div>
         {response.respondentName && <><span className="text-foreground-400">Name matched by email</span><p className="mb-1 font-semibold">{response.respondentName}</p></>}
@@ -475,10 +476,10 @@ function PublicResponseDialog({ response, onClose }: { response: FeedbackQrRespo
       <div><span className="text-foreground-400">Submitted</span><p className="font-semibold">{formatDate(response.submittedAt)}</p></div>
     </div>
     <FormRenderer sections={response.layout.sections} answers={response.answers} readOnly />
-  </Modal>;
+  </>;
 }
 
-function ResponseDialog({ response, onClose }: { response: FeedbackResponse; onClose: () => void }) {
+function ResponseDetails({ response, onClose }: { response: FeedbackResponse; onClose: () => void }) {
   const [downloading, setDownloading] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
   const [emailMounted, setEmailMounted] = useState(false);
@@ -513,14 +514,14 @@ function ResponseDialog({ response, onClose }: { response: FeedbackResponse; onC
       setDownloading(false);
     }
   };
-  return <Modal title="Feedback response" onClose={close} hideClose>
+  return <>
     {(emailDirty || emailSending) && <FeedbackLeaveGuard busy={emailSending} message="Discard your unsent email message?" />}
-    <div className="mb-4 grid grid-cols-3 gap-3 rounded-lg bg-background-100 p-3 text-xs">
+    <div className="mb-4 grid gap-3 rounded-lg bg-background-100 p-3 text-xs [overflow-wrap:anywhere] sm:grid-cols-3">
       <div><span className="text-foreground-400">{feedbackRespondentLabel(response)}</span><p className="font-semibold">{response.learnerName}</p></div>
       <div><span className="text-foreground-400">Form</span><p className="font-semibold">{response.formTitle}</p></div>
       <div><span className="text-foreground-400">Submitted</span><p className="font-semibold">{formatDate(response.submittedAt)}</p></div>
     </div>
-    {response.formType === 'post_lecture' && <div className="mb-4 grid gap-3 rounded-lg bg-background-100 p-3 text-xs sm:grid-cols-3">
+    {response.formType === 'post_lecture' && <div className="mb-4 grid gap-3 rounded-lg bg-background-100 p-3 text-xs [overflow-wrap:anywhere] sm:grid-cols-3">
       <div><span className="text-foreground-400">Lecture</span><p className="font-semibold">{response.sessionTitle || 'Lecture'}</p></div>
       <div><span className="text-foreground-400">Lecture date</span><p className="font-semibold">{formatDate(response.sessionStartsAt)}</p></div>
       <div><span className="text-foreground-400">Tutor</span><p className="font-semibold">{response.tutorName || 'Not recorded'}</p></div>
@@ -537,7 +538,7 @@ function ResponseDialog({ response, onClose }: { response: FeedbackResponse; onC
       <button type="button" disabled={downloading} onClick={() => void download()} className={`${button} inline-flex items-center gap-1.5 bg-primary-600 text-white shadow-sm hover:bg-primary-700 disabled:opacity-50`}><i className="ri-download-2-line" aria-hidden="true" />{downloading ? 'Preparing PDF...' : 'Export PDF'}</button>
       <button type="button" disabled={emailSending} onClick={close} className={`${button} primary-action bg-primary-600 text-white shadow-sm hover:bg-primary-700 disabled:opacity-50`}>Back</button>
     </div>
-  </Modal>;
+  </>;
 }
 function Modal({ title, onClose, hideClose = false, wide = false, children }: { title: string; onClose: () => void; hideClose?: boolean; wide?: boolean; children: React.ReactNode }) { return <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true"><div className={`max-h-[90vh] w-full ${wide ? 'max-w-5xl' : 'max-w-3xl'} overflow-y-auto rounded-2xl bg-white p-5 shadow-xl`}><div className="mb-4 flex items-center justify-between gap-3"><h2 className="font-heading text-lg font-bold">{title}</h2>{!hideClose && <button onClick={onClose} aria-label="Close" className="text-xl text-foreground-400">×</button>}</div>{children}</div></div>; }
 function Status({ status }: { status: string }) { const styles = status === 'published' || status === 'completed' ? 'bg-emerald-100 text-emerald-700' : status === 'draft' || status === 'in_progress' ? 'bg-amber-100 text-amber-700' : 'bg-background-200 text-foreground-600'; return <span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${styles}`}>{status.replace('_', ' ').replace(/\b\w/g, x => x.toUpperCase())}</span>; }
