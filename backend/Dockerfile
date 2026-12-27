@@ -31,6 +31,13 @@ COPY requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install -r requirements.txt
 
+# RapidOCR downloads its models into site-packages on first use, which the
+# unprivileged app user below cannot write to. Fetch the models used for
+# scanned assignment answers now (same settings as
+# learner_api.assignment_answer_text.ocr_engine_for_answers).
+COPY verify_local_ocr.py /tmp/verify_local_ocr.py
+RUN python /tmp/verify_local_ocr.py
+
 # Uvicorn for the container only (the VPS keeps Daphne from requirements.txt).
 # Unlike Daphne it runs several worker processes on one port; [standard] adds
 # WebSocket support for chat.
@@ -38,6 +45,11 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     pip install "uvicorn[standard]==0.34.0"
 
 COPY . .
+
+# Ephemeral tutor-video tasks use these local models; API/coach code does not
+# load them. Hash verification prevents mutable upstream model replacements.
+RUN python download_tutor_video_models.py
+ENV TUTOR_VIDEO_MODEL_DIR=/opt/tutor-video/models
 
 # Run as an unprivileged user
 # and give it the folders the app writes to on local disk: media/ (quiz
@@ -51,6 +63,10 @@ RUN useradd --create-home --uid 10001 appuser \
     && chown -R appuser:appuser /app/media /app/private_media
 USER appuser
 
+# This must succeed with the real runtime permissions and no model downloads.
+# RapidOCR loads lazily: constructing the engine during build is insufficient.
+RUN python /tmp/verify_local_ocr.py --offline
+
 # Each API runs as its own ECS service on its own port, as on the VPS
 # (8001 curriculum_api ... 8009 login_api; see infrastructure/variables.tf).
 # The service sets PORT; 8000 is only the local default.
@@ -61,11 +77,16 @@ EXPOSE 8000-8009
 
 # Uvicorn serves HTTP and WebSockets on one port with WEB_CONCURRENCY processes,
 # so one container can use more than one CPU thread for ordinary Django views.
+# config/serve.py starts it with the same options as
+#   uvicorn config.asgi:application --host 0.0.0.0 --port $PORT
+#     --workers $WEB_CONCURRENCY --proxy-headers --forwarded-allow-ips '*' --lifespan off
 #   --proxy-headers/--forwarded-allow-ips: client IP from the load balancer's
 #     X-Forwarded-For (tasks are only reachable through the load balancer)
 #   --lifespan off: the Channels router has no lifespan handler
-#   /health/ is answered in config/health.py for the load balancer.
-# `exec` makes Uvicorn PID 1, so it receives ECS's stop signal and shuts down cleanly.
+# and, with 2+ workers, restarts a worker whose memory has grown too large
+# (after its open requests finish), so a task never reaches its memory limit.
+# /health/ is answered in config/health.py for the load balancer.
+# The entrypoint `exec`s it as PID 1, so it receives ECS's stop signal and shuts down cleanly.
 # docker-entrypoint.sh writes secret files (e.g. the YouTube cookies) first
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
-CMD ["sh", "-c", "exec uvicorn config.asgi:application --host 0.0.0.0 --port \"$PORT\" --workers \"$WEB_CONCURRENCY\" --proxy-headers --forwarded-allow-ips '*' --lifespan off"]
+CMD ["python", "-m", "config.serve"]

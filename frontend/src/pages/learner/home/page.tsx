@@ -1,3 +1,4 @@
+import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { ArrowRight, CalendarCheck2, MapPin, ShieldCheck } from 'lucide-react';
@@ -18,6 +19,7 @@ import { homeActions, greeting, homeUpcomingEvents, withLearner } from './homeDa
 import { ReferenceIcon } from './ReferenceIcon';
 import { SkeletonBlock } from '@/components/feature/Skeletons';
 import { ProgressCard } from './ProgressCard';
+import { useLectureProgress } from '@/hooks/useLectureProgress';
 import { ShieldAction, ShieldCrest } from './ShieldArtwork';
 import { ContinueLearning } from './ContinueLearning';
 import { StudentHomeHeader } from './StudentHomeHeader';
@@ -61,6 +63,13 @@ export default function StudentHome() {
 function StaffStudentHome() {
   const { kind: urlKind, id: urlId } = useParams<{ kind?: string; id?: string }>();
   const { kind, id } = useResolvedLearner(urlKind, urlId);
+  if (!kind || !id) return <main className="mx-auto max-w-xl p-6">
+    <section aria-labelledby="student-selection-heading" className="rounded-2xl border border-foreground-200 bg-background-50 p-8 text-center">
+      <h1 id="student-selection-heading" className="text-lg font-semibold text-foreground-900">No learner selected</h1>
+      <p className="mt-2 text-sm text-foreground-500">Open a learner from your workspace to view their Student Home.</p>
+      <Link to="/" className="mt-5 inline-flex min-h-11 items-center rounded-lg bg-primary-600 px-4 py-2 text-sm font-semibold text-white hover:bg-primary-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-300">Return to your workspace</Link>
+    </section>
+  </main>;
   return <LearnerHome key={`${kind}:${id}`} kind={kind} id={id} preview />;
 }
 
@@ -102,6 +111,7 @@ function LearnerHome({ kind, id, preview = false }: { kind?: LearnerKind; id?: s
   const loadFeedbackCount = feedbackEnabled && ready && (preview || kind === 'commercial' || (!onboarding && !fresh));
   const schedule = useLiveLearnerRead(kind, id, loadCards, upcomingSchedule.read, upcomingSchedule.peek);
   const week = useLiveLearnerRead(kind, id, loadCards, homeSummary.read, homeSummary.peek);
+  const lectureRead = useLectureProgress(kind, id, loadCards);
   const [feedbackPendingCount, setFeedbackPendingCount] = useState(0);
   useEffect(() => {
     let active = true;
@@ -117,7 +127,7 @@ function LearnerHome({ kind, id, preview = false }: { kind?: LearnerKind; id?: s
 
   if (!kind || !id) return <LearnerLoadError error="We could not verify your learner profile. Please try again." onRetry={retryInitialization}/>;
   if (profile.loadError) return <LearnerLoadError error={profile.loadError} onRetry={profile.refresh}/>;
-  if (!profile.real || checkingFirstLogin) return <div className={styles.loading} role="status">Loading your student home…</div>;
+  if (!profile.real || checkingFirstLogin) return <div className={styles.loading} ><LoadingSkeleton label="Loading your student home…" variant="rows" /></div>;
   // Student Home opens once an apprentice's programme has started; until then
   // each enrolment stage has its own page. Their own sign-in only — a staff
   // preview still shows the page, and commercial learners keep it throughout.
@@ -126,7 +136,7 @@ function LearnerHome({ kind, id, preview = false }: { kind?: LearnerKind; id?: s
   if (beforeActive) return <Navigate to={beforeActive} replace />;
   const name = profile.real.name?.trim() || (!preview && account.displayName?.trim()) || 'Learner';
   const firstName = name.split(/\s+/)[0];
-  const events = homeUpcomingEvents(schedule.error ? null : schedule.data, now)
+  const events = homeUpcomingEvents(schedule.error ? null : schedule.data, now, kind, id)
     .map(event => ({ ...event, href: link(event.href) }));
   return <div className={styles.home}>
     <a href="#student-main" className={styles.skip}>Skip to main content</a>
@@ -146,7 +156,7 @@ function LearnerHome({ kind, id, preview = false }: { kind?: LearnerKind; id?: s
       <LearningShield link={link}>
         <ContinueLearning kind={kind} learnerId={id} enabled={loadCards} linkIdentity={preview}/>
       </LearningShield>
-      <ProgressCard data={week.data?.homeProgress} loading={week.loading} error={week.error} refresh={week.refresh} dashboardHref={dashboardHref} link={link}/>
+      <ProgressCard data={week.data?.homeProgress} loading={week.loading} error={week.error} refresh={week.refresh} dashboardHref={dashboardHref} link={link} lectureRead={lectureRead}/>
       <div className={styles.kent} aria-hidden="true"><span>Kent</span><p>Always a step ahead</p></div>
       <div className={styles.sideActions}>
         <a className={styles.safeguarding} href={import.meta.env.VITE_SAFEGUARDING_URL || (import.meta.env.DEV ? 'http://127.0.0.1:5173/' : 'https://safeguarding.kentbusinesscollege.net/')}>

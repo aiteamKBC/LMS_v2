@@ -28,6 +28,7 @@ export interface RbacContextValue {
    */
   login: (email: string, password: string, remember?: boolean) => Promise<AuthUser>;
   logout: () => void;
+  logoutForFeedback: (target: string) => void;
   /** False until the initial `/login_api/me/` call has settled. */
   isInitialized: boolean;
   /** A failed lookup does not mean the session has ended. */

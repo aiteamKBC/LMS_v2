@@ -1,3 +1,4 @@
+import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { LearnerKind } from '@/api/learnerDetail';
@@ -49,8 +50,11 @@ export function CompactModules({ kind, id, catalogue: incomingCatalogue, loading
   const [progressOverrides, setProgressOverrides] = useState<Record<string, { total: number; completed: number }>>({});
   useEffect(() => { setProgressOverrides({}); }, [incomingCatalogue]);
   const catalogue = useMemo(() => {
-    if (!incomingCatalogue || !Object.keys(progressOverrides).length) return incomingCatalogue;
-    const modules = incomingCatalogue.modules.map(card => {
+    if (!incomingCatalogue) return incomingCatalogue;
+    const visible = view === 'catalogue' ? incomingCatalogue.modules.filter(card => !card.freeCourseId) : incomingCatalogue.modules;
+    const filtered = visible.length !== incomingCatalogue.modules.length;
+    if (!filtered && !Object.keys(progressOverrides).length) return incomingCatalogue;
+    const modules = visible.map(card => {
       const known = progressOverrides[card.id];
       if (!known || known.total !== card.activityCount || card.transferredProgress != null || card.transferPending || card.demoProgress) return card;
       const completed = Math.max(card.completedActivityCount, known.completed);
@@ -63,8 +67,9 @@ export function CompactModules({ kind, id, catalogue: incomingCatalogue, loading
       const completed = rows.reduce((sum, card) => sum + card.completedActivityCount, 0);
       return { subjects: rows.length, total, completed, percent: total ? Math.round(rows.reduce((sum, card) => sum + card.progress * card.activityCount, 0) / total * 100) / 100 : 0 };
     };
-    return { ...incomingCatalogue, modules, summary: { ...incomingCatalogue.summary, current: count('current'), previous: count('legacy') } };
-  }, [incomingCatalogue, progressOverrides]);
+    return { ...incomingCatalogue, modules, summary: { ...incomingCatalogue.summary, current: count('current'), previous: count('legacy'),
+      subjectCount: filtered ? visible.filter(card => !card.previousLearningFor).length : incomingCatalogue.summary.subjectCount } };
+  }, [incomingCatalogue, progressOverrides, view]);
   const [certificate, setCertificate] = useState<{ template: CertificateTemplateSummary | null; csrfToken: string }>({ template: null, csrfToken: '' });
   useEffect(() => {
     setCertificate({ template: null, csrfToken: '' });
@@ -144,7 +149,7 @@ export function CompactModules({ kind, id, catalogue: incomingCatalogue, loading
     {activitySearch.error && <LearnerLoadError error={activitySearch.error} onRetry={activitySearch.retry} title="The activity search could not be completed" />}
     {activitySearch.loading && search.trim() && <p role="status">Searching activities…</p>}
     {upcomingError && <LearnerLoadError error={upcomingError} onRetry={loadUpcoming} title="Upcoming learning could not be loaded" />}
-    {upcomingLoading && <p role="status">Loading upcoming learning…</p>}
+    {upcomingLoading && <p ><LoadingSkeleton label="Loading upcoming learning…" variant="rows" /></p>}
     <p className="text-sm text-foreground-500">{catalogue.learner.name}</p>
     <LearningCatalogue summary={summary} search={search} onSearch={setSearch} current={current}
       moduleActivity={catalogue.moduleActivity}
@@ -160,6 +165,7 @@ export function CompactModules({ kind, id, catalogue: incomingCatalogue, loading
         const card = catalogue.modules.find(item => item.id === subject.id)!;
         return <SubjectCard key={subject.id} subject={subject} cover={card.cover || undefined}
           teachingActive={moduleTeachingActive(catalogue.moduleActivity?.[subject.id], learningToday())}
+          ksbProgress={card.ksbProgress ?? null}
           tone={subjectTones.get(subject.id)} onOpen={() => open(subject)} template={certificate.template}
           csrfToken={certificate.csrfToken} kind={kind} learnerId={id} planModule={schedule.modules.find(item => item.id === subject.moduleId)}
           moduleProgress={card.actualHours == null ? undefined : { hours: { actual: card.actualHours } }} />;

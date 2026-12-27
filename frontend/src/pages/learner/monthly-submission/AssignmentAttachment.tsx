@@ -1,3 +1,4 @@
+import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { lazy, Suspense, useId, useState } from 'react';
 import { Download, Eye, Paperclip, X } from 'lucide-react';
 import styles from './monthlySubmission.module.css';
@@ -17,6 +18,15 @@ function attachmentName(url: string, fileName?: string | null): string {
 export function AssignmentAttachment({ url, fileName, title, defaultExpanded = false, pdfTools = true }: {
   url: string; fileName?: string | null; title: string; defaultExpanded?: boolean; pdfTools?: boolean;
 }) {
+  // Authored LMS upload links can retain the production origin. Fetch them
+  // through this LMS instance so its session and storage serve the attachment.
+  try {
+    const parsed = new URL(url, window.location.origin);
+    if (parsed.origin === 'https://lms.kentbusinesscollege.org' &&
+        parsed.pathname.startsWith('/curriculum_api/curriculum/uploads/')) {
+      url = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    }
+  } catch { /* Keep invalid URLs available for the viewer's existing error state. */ }
   const [expanded, setExpanded] = useState(defaultExpanded);
   const previewId = useId();
   const name = attachmentName(url, fileName);
@@ -34,7 +44,7 @@ export function AssignmentAttachment({ url, fileName, title, defaultExpanded = f
       </div>
     </div>
     <div id={previewId} hidden={!expanded} className={styles.attachmentPreview}>
-      {expanded && <Suspense fallback={<p role="status">Loading file preview…</p>}>
+      {expanded && <Suspense fallback={<p ><LoadingSkeleton label="Loading file preview…" variant="rows" /></p>}>
         <AttachmentPreview url={url} fileName={name} title={title} pdfTools={pdfTools} allowAnnotatedDownload />
       </Suspense>}
     </div>

@@ -96,6 +96,7 @@ export interface HistoricalAssignmentContent {
 }
 
 export interface StoredLearningReflectionSubmission extends LearningReflectionSubmissionInput {
+  assignmentEdit?: { canEdit: boolean; expiresAt: string | null; revision: number };
   lectureReflectionPendingTime?: { operation: ReflectionTimeOperation; seconds: number };
   submissionAttempts?: SubmissionAttempt[];
   /** Server-owned provenance; learners cannot request the import exemption. */

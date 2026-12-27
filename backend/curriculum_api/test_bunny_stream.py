@@ -1,11 +1,14 @@
 """No database, credentials, Django setup or live HTTP calls."""
 import io
+import hashlib
+import os
 import unittest
+from urllib.parse import parse_qs, urlsplit
 from unittest.mock import Mock, patch
 
 import requests
 
-from curriculum_api.bunny_stream import BunnyStream, VideoImportError, is_bunny_url, playback_url, video_title
+from curriculum_api.bunny_stream import BunnyStream, MissingProgrammeCollection, VideoImportError, is_bunny_url, playback_url, video_title
 from curriculum_api.video_sources import _drive_confirmation, _public_target, download_url, download_video, source_url, validate_video, youtube_url
 
 VIDEO_ID = 'c1c2c3c4-1234-5678-abcd-123456789abc'
@@ -22,6 +25,16 @@ class BunnyTransportTests(unittest.TestCase):
     def setUp(self):
         self.http = Mock()
         self.client = BunnyStream('798153', 'synthetic-library-key', self.http)
+
+    def test_throttle_preserves_provider_cooldown_and_closes_response(self):
+        reply=response({},status=429)
+        reply.headers={'Retry-After':'900'}
+        self.http.request.return_value=reply
+        with self.assertRaises(VideoImportError) as caught:
+            self.client.video(VIDEO_ID)
+        self.assertEqual(caught.exception.retry_after,900)
+        self.assertEqual(caught.exception.status_code,429)
+        reply.close.assert_called_once()
 
     def test_collection_uses_existing_programme_and_does_not_create_one(self):
         self.http.request.return_value = response({'items': [
@@ -43,6 +56,44 @@ class BunnyTransportTests(unittest.TestCase):
         with self.assertRaises(VideoImportError):
             self.client.collection('UNKNOWN', '')
 
+    def test_collection_discovery_distinguishes_absence_from_provider_failure(self):
+        self.http.request.return_value = response({'items': []})
+        with self.assertRaises(MissingProgrammeCollection):
+            self.client.collection('NEW-PROGRAMME', 'Example programme')
+        self.http.request.return_value = response({}, status=503)
+        with self.assertRaises(VideoImportError) as caught:
+            self.client.collection('NEW-PROGRAMME', 'Example programme')
+        self.assertNotIsInstance(caught.exception, MissingProgrammeCollection)
+        self.assertEqual(caught.exception.status_code, 503)
+
+    def test_programme_collection_matches_normalised_whitespace(self):
+        self.http.request.return_value = response({'items': [{'guid': VIDEO_ID, 'name': 'Example Programme'}]})
+        self.assertEqual(self.client.collection('P', '  Example  Programme '), VIDEO_ID)
+        self.assertEqual(self.http.request.call_args.args[0], 'GET')
+
+    def test_new_programme_collection_is_created_with_saved_name(self):
+        self.http.request.return_value = response({'guid': VIDEO_ID})
+        self.assertEqual(self.client.create_programme_collection('P', '  Example  Programme '), VIDEO_ID)
+        self.assertEqual(self.http.request.call_args.args, ('POST', 'https://video.bunnycdn.com/library/798153/collections'))
+        self.assertEqual(self.http.request.call_args.kwargs['json'], {'name': 'Example Programme'})
+
+    def test_collection_discovery_failure_or_ambiguity_never_creates(self):
+        for data in ({'items': None}, {'items': [None]}, {'items': [{'name': 'Example', 'guid': ''}]},
+                     {'items': [{'name': 'Example', 'guid': VIDEO_ID}] * 2}):
+            with self.subTest(data=data):
+                self.http.request.return_value = response(data)
+                with self.assertRaises(VideoImportError):
+                    self.client.collection('P', 'Example')
+                self.assertEqual(self.http.request.call_args.args[0], 'GET')
+
+    def test_collection_creation_requires_programme_and_confirmed_guid(self):
+        with self.assertRaises(VideoImportError):
+            self.client.create_programme_collection('', 'Example')
+        self.http.request.assert_not_called()
+        self.http.request.return_value = response({'guid': ''})
+        with self.assertRaises(VideoImportError):
+            self.client.create_programme_collection('P', 'Example')
+
     def test_upload_sends_bytes_and_never_follows_redirects_with_key(self):
         self.http.request.return_value = response({'success': True})
         stream = io.BytesIO(MP4)
@@ -52,6 +103,70 @@ class BunnyTransportTests(unittest.TestCase):
         self.assertIs(kwargs['data'], stream)
         self.assertFalse(kwargs['allow_redirects'])
         self.assertEqual(kwargs['headers']['Content-Type'], 'application/octet-stream')
+
+    def test_upload_400_is_distinguished_from_other_bunny_failures(self):
+        self.http.request.return_value = response({'message': 'private provider detail'}, status=400)
+        with self.assertRaises(VideoImportError) as caught:
+            self.client.upload(VIDEO_ID, io.BytesIO(MP4))
+        self.assertEqual(type(caught.exception).__name__, 'VideoUploadConflict')
+        self.assertNotIn('private provider detail', str(caught.exception))
+        self.http.request.return_value = response({}, status=400)
+        with self.assertRaises(VideoImportError) as metadata:
+            self.client.metadata(VIDEO_ID, {}, 'Synthetic video')
+        self.assertEqual(type(metadata.exception), VideoImportError)
+
+    def test_free_courses_use_only_the_shared_collection_name(self):
+        self.http.request.side_effect = [response({'items': []}), response({'guid': VIDEO_ID})]
+        self.assertEqual(self.client.free_course_collection(), VIDEO_ID)
+        call = self.http.request.call_args
+        self.assertEqual(call.args, ('POST', 'https://video.bunnycdn.com/library/798153/collections'))
+        self.assertEqual(call.kwargs['json'], {'name': 'Free course'})
+
+    def test_free_course_reuses_shared_collection_in_later_page(self):
+        self.http.request.side_effect = [response({'items': [{'guid': str(i), 'name': f'Other {i}'} for i in range(100)]}),
+            response({'items': [{'guid': VIDEO_ID, 'name': 'Free course'}]})]
+        self.assertEqual(self.client.free_course_collection(), VIDEO_ID)
+        self.assertTrue(all(call.args[0] == 'GET' for call in self.http.request.call_args_list))
+        self.assertEqual(self.http.request.call_args.kwargs['params']['page'], 2)
+
+    def test_free_course_retry_recovers_collection_after_a_lost_create_response(self):
+        self.http.request.side_effect = [response({'items': []}), requests.Timeout('private address'),
+            response({'items': [{'guid': VIDEO_ID, 'name': 'Free course'}]})]
+        with self.assertRaises(VideoImportError):
+            self.client.free_course_collection()
+        self.assertEqual(self.client.free_course_collection(), VIDEO_ID)
+        self.assertEqual(sum(call.args[0] == 'POST' for call in self.http.request.call_args_list), 1)
+
+    def test_free_course_ambiguous_or_invalid_collections_do_not_claim_success(self):
+        for data in ({'items': [{'guid': VIDEO_ID, 'name': 'Free course'}] * 2},
+                     {'items': [{'guid': '', 'name': 'Free course'}]}, {'items': None}):
+            with self.subTest(data=data):
+                self.http.reset_mock()
+                self.http.request.return_value = response(data)
+                with self.assertRaises(VideoImportError):
+                    self.client.free_course_collection()
+                self.assertEqual(self.http.request.call_args.args[0], 'GET')
+
+    def test_named_course_collection_does_not_override_shared_destination(self):
+        self.http.request.side_effect = [response({'items': [{'guid': 'old', 'name': 'Independent study'}]}),
+            response({'guid': VIDEO_ID})]
+        self.assertEqual(self.client.free_course_collection(), VIDEO_ID)
+        self.assertEqual(self.http.request.call_args.kwargs['json'], {'name': 'Free course'})
+
+    def test_free_course_metadata_identifies_the_course_and_type_in_shared_collection(self):
+        self.http.request.return_value = response({'success': True})
+        self.client.metadata(VIDEO_ID, {'free_course_module_id': 'FREE-1',
+            'free_course_name': 'Independent study', 'course_type': 'free_course',
+            'collection_name': 'Free course'}, 'Introduction')
+        tags = {tag['property']: tag['value'] for tag in self.http.request.call_args.kwargs['json']['metaTags']}
+        self.assertEqual(tags, {'lms.free_course_module_id': 'FREE-1',
+            'lms.free_course_name': 'Independent study', 'lms.course_type': 'free_course',
+            'lms.collection_name': 'Free course', 'lms.title': 'Introduction'})
+
+    def test_free_course_video_title_uses_course_name_without_programme_aliases(self):
+        name = 'Managing Successful Programmes for beginners'
+        scope = {'free_course_module_id': 'FREE-1', 'free_course_name': name, 'module_title': name}
+        self.assertEqual(video_title('asset', 'Introduction', scope), f'{name} — Introduction [LMS:asset]')
 
     def test_api_failure_never_exposes_upstream_text(self):
         for status in (401, 403, 429, 500):
@@ -208,6 +323,49 @@ class VideoSourceTests(unittest.TestCase):
     def test_bunny_parser_only_recognises_exact_embed_host_and_path(self):
         self.assertTrue(is_bunny_url(playback_url('798153', VIDEO_ID)))
         self.assertFalse(is_bunny_url(f'https://iframe.mediadelivery.net.attacker.test/embed/798153/{VIDEO_ID}'))
+
+
+class SeparateLibraryCredentialsTests(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(os.environ, {
+            'BUNNY_STREAM_LIBRARY_ID': '798153', 'BUNNY_STREAM_API_KEY': 'synthetic-materials-api',
+            'BUNNY_STREAM_TOKEN_KEY': 'synthetic-materials-token',
+            'BUNNY_LIVE_STREAM_LIBRARY_ID': '796471', 'BUNNY_LIVE_STREAM_API_KEY': 'synthetic-live-api',
+            'BUNNY_LIVE_STREAM_TOKEN_KEY': 'synthetic-live-token',
+        }, clear=True)
+        env.start(); self.addCleanup(env.stop)
+
+    def test_materials_and_live_sessions_use_their_own_credentials(self):
+        self.assertEqual(BunnyStream().library_id, '798153')
+        self.assertEqual(BunnyStream('798153').api_key, 'synthetic-materials-api')
+        self.assertEqual(BunnyStream('796471').api_key, 'synthetic-live-api')
+
+    def test_missing_live_key_never_sends_the_materials_key_to_another_library(self):
+        with patch.dict(os.environ, BUNNY_LIVE_STREAM_API_KEY=''):
+            with self.assertRaises(VideoImportError):
+                BunnyStream('796471')
+            self.assertEqual(BunnyStream('798153').api_key, 'synthetic-materials-api')
+
+    def test_unknown_library_requires_an_explicit_credential(self):
+        with self.assertRaises(VideoImportError):
+            BunnyStream('999999')
+        self.assertEqual(BunnyStream('999999', api_key='explicit-synthetic').api_key, 'explicit-synthetic')
+
+    def test_saved_playback_uses_the_security_key_for_its_library(self):
+        from curriculum_api.session_bunny_policy import signed_embed
+        for library, key in (('798153', 'synthetic-materials-token'), ('796471', 'synthetic-live-token')):
+            url = signed_embed(library, VIDEO_ID, now=100)
+            query = parse_qs(urlsplit(url).query)
+            expected = hashlib.sha256(f'{key}{VIDEO_ID}{100 + 4 * 60 * 60}'.encode()).hexdigest()
+            self.assertEqual(query['token'], [expected])
+            self.assertIn('/embed/' + library + '/', url)
+
+    def test_missing_live_security_key_leaves_old_playback_working(self):
+        from curriculum_api.session_bunny_policy import signed_embed
+        with patch.dict(os.environ, BUNNY_LIVE_STREAM_TOKEN_KEY=''):
+            with self.assertRaises(VideoImportError):
+                signed_embed('796471', VIDEO_ID)
+            self.assertIn('/embed/798153/', signed_embed('798153', VIDEO_ID))
 
 
 if __name__ == '__main__':

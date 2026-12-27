@@ -9,7 +9,8 @@ from learner_api.progress_rules import progress_counts_as_achieved
 from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
 from learner_api.weekly_display import display_policies, display_weeks, default_week
 from .weekly_live_attendance import (read_weekly_live_evidence, credit_in_week,
-                                     week_live_session, add_live_activity_hours)
+                                     week_live_session, add_live_activity_hours,
+                                     attribute_live_activity_records)
 
 BUSINESS_ZONE = ZoneInfo('Europe/London')
 VISIBLE_WEEK = visible_week_sql('weeks')
@@ -112,7 +113,8 @@ def week_rows(modules, today):
     return result
 
 
-def read_weekly_learning(context, selection=None, *, module_id=None, include_weeks=True, include_actions=False):
+def read_weekly_learning(context, selection=None, *, module_id=None, include_weeks=True, include_actions=False,
+                         module_navigation=False, prefer_current=True):
     from learner_api.weekly_hours import module_activity_hours, selected_activity_hours, activity_hours_index
     from learner_api.learning_plan import _effective_plan_ids
     from learner_api import canonical_learning
@@ -179,12 +181,15 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
         # Match learnerHeaderPlan's default module ordering/window selection.
         candidates = sorted([row for row in modules if spine[row['id']].get('curriculumSlots')],
                             key=lambda row: (str(row['start_date'] or '9999'), row['title'], row['id']))
-        active = [row for row in candidates if row['start_date'] and row['end_date']
+        # Source memberships retain historical navigation, while the effective
+        # teaching plan owns the initial module. Explicit selections stay valid.
+        default_candidates = [row for row in candidates if row['id'] in content_ids] or candidates
+        active = [row for row in default_candidates if row['start_date'] and row['end_date']
                   and str(row['start_date'])[:10] <= today <= str(row['end_date'])[:10]]
-        future = [row for row in candidates if row['start_date'] and str(row['start_date'])[:10] > today]
-        past = sorted([row for row in candidates if row['end_date'] and str(row['end_date'])[:10] < today],
+        future = [row for row in default_candidates if row['start_date'] and str(row['start_date'])[:10] > today]
+        past = sorted([row for row in default_candidates if row['end_date'] and str(row['end_date'])[:10] < today],
                       key=lambda row: (str(row['end_date']), row['id']), reverse=True)
-        default_module = module_id or (active or future or past or candidates or [{}])[0].get('id')
+        default_module = module_id or (active or future or past or default_candidates or [{}])[0].get('id')
         weeks = week_rows([spine[row['id']] for row in modules], today)
         default_weeks = [week for week in weeks if week['moduleId'] == default_module]
         selected = next((week for week in weeks if week['id'] == selection), None) if selection else (
@@ -224,7 +229,37 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
             {detail_filter}
             ORDER BY c.week_id,c.display_order,c.id''', detail_params)
         components = [row for row in rows(cur) if row['has_content'] or row['is_quiz']]
-        register, live_credits = read_weekly_live_evidence(source, owner, schedule_ids, sorted(content_ids))
+        evidence_ids, credit_ids = schedule_ids, sorted(content_ids)
+        scheduled = []
+        if module_navigation and include_weeks:
+            # The Student panel displays one module's rail at a time. Keep the
+            # complete identity population for ledger/quiz ambiguity and picker
+            # membership, but resolve expensive attendance only for that rail.
+            provisional = []
+            activity_counts = defaultdict(int)
+            for component in components:
+                activity_counts[(component['module_catalogue_id'], component['week_id'])] += 1
+            for week in weeks:
+                provisional.append({**week, 'totalActivities': 0 if week['kind'] == 'reading-week'
+                                    else activity_counts[(week['moduleId'], week['weekId'])]})
+            from learner_api.attendance_lectures import read_native_occurrences
+            scheduled = read_native_occurrences(source, module_ids=schedule_ids)
+            scheduled_markers = {(week['moduleId'], week['startDate']) for week in weeks
+                                 if week_live_session(scheduled, week, now)}
+            visible = display_weeks(visible_week_rows(provisional, scheduled_markers), policies, today)
+            current = (next((week for week in visible if week['moduleId'] == default_module and week['status'] == 'current'), None)
+                       or next((week for week in visible if week['status'] == 'current'), None)) if prefer_current else None
+            retained = {week['moduleId'] for week in visible}
+            if current:
+                module_id = current['moduleId']
+            elif default_module in retained or not prefer_current:
+                module_id = default_module
+            else:
+                module_id = next((row['id'] for row in active + future + past + default_candidates
+                                  if row['id'] in retained), None)
+            evidence_ids = [module_id] if module_id else []
+            credit_ids = sorted(content_ids.intersection(evidence_ids))
+        register, live_credits = read_weekly_live_evidence(source, owner, evidence_ids, credit_ids)
         credits_by_component = {credit['componentId']: credit for credit in live_credits}
         progress_query = context.profile.progress_entries.filter(kind__in=['quiz', 'video', 'component', 'quiz_reading'])
         from django.db.models import Q
@@ -238,6 +273,9 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
         def completion_for_week(component, week):
             credit = credits_by_component.get(str(component['id']))
             if credit is not None and credit_in_week(credit, week):
+                learning = credit.get('liveSessionLearning')
+                if learning and learning['status'] != 'completed':
+                    return False, 'in-progress'
                 return True, 'completed'
             return completion_by_id[component['id']]
         by_week = defaultdict(list)
@@ -287,6 +325,16 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
                 'sessionDurationMinutes': (finish - start).total_seconds() / 60 if finish else None}
             markers[(row['module_catalogue_id'], row['day'].isoformat())] = derived_session(
                 row['start'], row['finish'], row['status'], row['attended'], now)
+        if module_navigation and include_weeks:
+            # Shared deliveries may have generated slots and no local series.
+            # Read their compact schedule to preserve picker membership without
+            # resolving another module's reviewed attendance/learning credits.
+            for week in weeks:
+                if week['moduleId'] not in evidence_ids:
+                    session = week_live_session(scheduled, week, now)
+                    if session:
+                        markers.setdefault((week['moduleId'], week['startDate']),
+                            {'state': session['sessionState'], 'attended': session['attended']})
         register_by_module = defaultdict(list)
         for row in register:
             register_by_module[row.get('module_catalogue_id')].append(row)
@@ -306,7 +354,7 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
         weeks = visible_week_rows(weeks, markers)
         navigation_weeks = display_weeks(weeks, policies, today)
         retained_modules = {week['moduleId'] for week in navigation_weeks}
-        default_module = module_id or next((row['id'] for row in active + future + past + candidates
+        default_module = module_id or next((row['id'] for row in active + future + past + default_candidates
                                if row['id'] in retained_modules), None)
         default_weeks = [week for week in navigation_weeks if week['moduleId'] == default_module]
         selected_navigation = next((week for week in navigation_weeks if week['id'] == selection), None) if selection else default_week(
@@ -321,7 +369,7 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
         fallback_columns = f''', (SELECT jsonb_agg(jsonb_build_object('code',k.ksb_code) ORDER BY k.ksb_code)
             FROM curriculum.ksb_mappings k WHERE k.component_id=c.id AND {visible_child_sql('k')})
             AS fallback_ksb_mappings'''
-        cur.execute(f'''SELECT c.id,c.title,c.type,c.ksb_mappings,
+        cur.execute(f'''SELECT c.id,c.title,c.type,c.ksb_mappings,c.expected_otjh,
             CASE WHEN jsonb_typeof(c.settings_json->'durationMinutes')='number'
                 THEN c.settings_json->>'durationMinutes' END AS duration_minutes,
             q.title AS quiz_title,q.duration AS quiz_duration,q.time_unit AS quiz_time_unit,
@@ -352,20 +400,21 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
                               for row in details if row.get('resolved_quiz_id') is not None},
             }
         activities = []
+        from learner_api.module_hours import planned_hours
         for row in details:
             done, status = completion[row['id']]
             duration = float(row['duration_minutes'] or 0) or None
             quiz_duration = row['quiz_duration']
-            unit = (row['quiz_time_unit'] or 'mins').strip().lower()
-            factor = 60 if unit in {'h','hr','hrs','hour','hours'} else 1/60 if unit in {'s','sec','secs','second','seconds'} else 1 if unit in {'min','mins','minute','minutes'} else None
-            minutes = (float(quiz_duration) * factor if factor is not None else None) if quiz_duration else duration
             activities.append({'id': row['id'], 'title': _display_quiz_title(row['quiz_title']) if selected_by_id[row['id']]['is_quiz'] else _display_component_title(row['type'], row['title']),
                                'type': row['type'], 'status': status,
                                'isQuiz': selected_by_id[row['id']]['is_quiz'],
-                               'expectedHours': minutes / 60 if minutes is not None else None,
+                               'expectedHours': planned_hours(row['expected_otjh']),
                                'durationMinutes': duration, 'quizDuration': quiz_duration, 'quizTimeUnit': row['quiz_time_unit'],
                                'ksbCodes': sorted({str(item['code']).strip().upper() for item in mappings.get(row['id'], []) if item.get('code')})})
         for activity in activities:
+            credit = credits_by_component.get(activity['id'])
+            if credit and credit_in_week(credit, selected) and credit.get('liveSessionLearning'):
+                activity['liveSessionLearning'] = credit['liveSessionLearning']
             if activity['isQuiz']:
                 activity['quizId'] = selected_by_id[activity['id']]['quiz_id']
         live = None
@@ -393,11 +442,11 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
     codes = {code for item in activities for code in item['ksbCodes']}
     achieved = {code for item in activities if item['status'] == 'completed' for code in item['ksbCodes']}
     planned = sum(item['expectedHours'] or 0 for item in activities)
-    records = canonical_learning.weekly_hour_records(owner)
+    week_credits = [credit for credit in live_credits if credit_in_week(credit, selected)
+                    and credit['componentId'] in selected_by_id]
+    records = attribute_live_activity_records(canonical_learning.weekly_hour_records(owner), week_credits)
     activity_hours = module_activity_hours(records, modules)
-    activity_hours = add_live_activity_hours(activity_hours, records,
-        [credit for credit in live_credits if credit_in_week(credit, selected)
-         and credit['componentId'] in selected_by_id])
+    activity_hours = add_live_activity_hours(activity_hours, records, week_credits)
     module_hours = activity_hours[str(selected['moduleId'])]
     module_components = [component for component in components if component['module_catalogue_id'] == selected['moduleId']]
     # Keep the established total summation/rounding order exactly. The index
@@ -406,8 +455,11 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
     hours_by_component = activity_hours_index(module_hours, module_components)
     for activity in activities:
         activity['actualHours'] = round(hours_by_component[str(activity['id'])], 4)
-    return compact_weekly(weeks=navigation_weeks if include_weeks else (selected_navigation,), selected=selected_navigation,
+    result = compact_weekly(weeks=navigation_weeks if include_weeks else (selected_navigation,), selected=selected_navigation,
         summary={'ksbCount': len(codes), 'achievedKsbCount': len(achieved),
                  'otjhHours': completed_hours, 'plannedOtjhHours': planned,
                  'untimedActivities': sum(item['expectedHours'] is None for item in activities)},
         live_session=live, activities=activities)
+    if module_navigation and include_weeks:
+        result['weeks'] = [week for week in result['weeks'] if week['moduleId'] == selected['moduleId']]
+    return result

@@ -1,0 +1,28 @@
+/* The shared hero has a dark surface in the coach workspace. Keep its local
+   back action legible without changing headers on unrelated pages. */
+:global(.dashboard-theme .workspace-main .page-header).detailHero {
+  min-height: 0 !important;
+}
+
+:global(.dashboard-theme .workspace-main) .detailHero > :global(a) {
+  border: 1px solid rgb(255 255 255 / 30%);
+  border-radius: 0.625rem;
+  background: rgb(255 255 255 / 12%);
+  color: #fff !important;
+  padding: 0.5rem 0.75rem;
+  text-decoration: none;
+}
+
+:global(.dashboard-theme .workspace-main) .detailHero > :global(a:hover) {
+  background: rgb(255 255 255 / 22%);
+  color: #fff !important;
+}
+
+:global(.dashboard-theme .workspace-main) .detailHero > :global(a:focus-visible) {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+
+:global([data-theme="dark"] .dashboard-theme .workspace-main) .detailHero > :global(a) {
+  color: #fff !important;
+}

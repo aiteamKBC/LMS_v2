@@ -5,7 +5,8 @@ from .ai_marking import coach_marking_ai_feedback, coach_marking_ai_prompt
 from .csrf import coach_csrf_token
 from .recordings_api import coaching_recordings_calendar, coaching_recording_session, coaching_recording_content, coaching_recordings_learners, coaching_saved_evidence_download, coaching_saved_evidence_pdf
 from .recordings_quality_api import coaching_quality_suggestion
-from .quality_review_api import review_context, reviews, review_detail, review_image, review_document, review_attachment, review_evidence_file
+from .quality_review_api import review_context, reviews, effectiveness, review_detail, review_image, review_document, review_attachment, review_evidence_file
+from .quality_review_tickets import collection as quality_review_tickets, detail as quality_review_ticket, files as quality_review_ticket_files
 from .quality_form_api import quality_form, quality_forms
 from .recordings_link_api import coaching_linked_meeting
 from .completion_api import completion_notifications
@@ -14,7 +15,11 @@ from .review_attendance_links import review_attendance_links
 from .attendance_loading import coach_attendance_options, coach_attendance_group, coach_attendance_session, coach_attendance_sessions, coach_attendance_context
 from . import personal_learning
 from . import monthly_logs
+from . import outlook_review_links
+from .review_meeting_evidence import review_evidence
+from .next_mcm_selection import next_mcm_selection
 from . import extra_activities
+from . import unmatched_attendance
 from . import presentations
 from . import lms_support_tickets
 from .monthly_reports import coach_monthly_report_detail, coach_monthly_reports
@@ -30,18 +35,23 @@ from .enrolment_documents import (
     coach_enrolment_documents,
 )
 from .review_pdf import coach_mcm_pdf
+from .review_transcript_pdf import coach_review_transcript_pdf
+from .previous_review_transcript_pdf import previous_review_transcript_pdf
 from .migrated_completion_views import (
-    migrated_review_submit, migrated_review_coach_sign,
+    migrated_review_submit, migrated_review_coach_sign, progress_review_summary_save,
     migrated_review_complete, migrated_review_generate_pdf,
 )
 from .migrated_intelligence_views import (
     migrated_review_intelligence, migrated_review_check_session, migrated_review_summary,
 )
 from .migrated_summary_upload import migrated_review_summary_upload
+from .migrated_quality_summary import migrated_review_teams_summary
 from .migrated_progress_views import migrated_review_progress
 from .dashboard_view import coach_dashboard, coach_dashboard_section
+from .dashboard_activity_plan import coach_dashboard_activity_plan, coach_dashboard_activity_plans
 from .case_file import case_file_section, case_file_ksb_detail, case_file_learning_module
 from .views import (
+    coach_automatic_review_session,
     coach_attendance,
     coach_attendance_details,
     coach_manual_attendance,
@@ -59,6 +69,7 @@ from .views import (
     coach_imported_review_history,
     coach_monthly_activity,
     coach_review_availability,
+    coach_review_outlook_reconcile,
     coach_review_instance_answers,
     coach_review_instance_complete,
     coach_review_instance_progress,
@@ -87,6 +98,8 @@ from .views import (
 
 
 urlpatterns = [
+    path('coach/attendance/unmatched', unmatched_attendance.inbox, name='coach-unmatched-attendance'),
+    path('coach/attendance/unmatched/<str:series_id>/<int:session_number>/link', unmatched_attendance.link, name='coach-unmatched-link'),
     path('coach/extra-activities', extra_activities.activities, name='coach-extra-activities'),
     path('coach/extra-activities/learners', extra_activities.learners, name='coach-extra-activities-learners'),
     path('coach/completion-notifications', completion_notifications, name='coach-completion-notifications'),
@@ -95,6 +108,10 @@ urlpatterns = [
     path('coaching-recordings/quality/form', quality_form, name='coaching-quality-form'),
     path('coaching-recordings/quality/forms', quality_forms, name='coaching-quality-forms'),
     path('coaching-recordings/quality/reviews', reviews, name='coaching-quality-reviews'),
+    path('coaching-recordings/quality/effectiveness', effectiveness, name='coaching-quality-effectiveness'),
+    path('coaching-recordings/quality/tickets', quality_review_tickets, name='coaching-quality-tickets'),
+    path('coaching-recordings/quality/tickets/<uuid:review_id>', quality_review_ticket, name='coaching-quality-ticket'),
+    path('coaching-recordings/quality/tickets/<uuid:review_id>/files', quality_review_ticket_files, name='coaching-quality-ticket-files'),
     path('coaching-recordings/quality/reviews/<uuid:review_id>', review_detail, name='coaching-quality-detail'),
     path('coaching-recordings/quality/reviews/<uuid:review_id>/pdf', review_document, name='coaching-quality-pdf'),
     path('coaching-recordings/quality/reviews/<uuid:review_id>/documents/<int:version>', review_attachment, name='coaching-quality-attachment'),
@@ -117,10 +134,13 @@ urlpatterns = [
     path('coach/case-file/<int:learner_id>/ksbs/<str:code>', case_file_ksb_detail, name='case-file-ksb-detail'),
     path('coach/case-file/<int:learner_id>/<str:section>', case_file_section, name='case-file-section'),
     path('migrated-reviews/<str:review_id>/progress', migrated_review_progress, name='migrated-review-progress'),
+    path('coach/timetable/events/<str:event_key>/transcript-pdf/<str:artifact_id>', coach_review_transcript_pdf, name='coach-review-transcript-pdf'),
     path('migrated-reviews/<str:review_id>/intelligence', migrated_review_intelligence, name='migrated-review-intelligence'),
     path('migrated-reviews/<str:review_id>/check-session', migrated_review_check_session, name='migrated-review-check-session'),
     path('migrated-reviews/<str:review_id>/summary', migrated_review_summary, name='migrated-review-summary'),
     path('migrated-reviews/<str:review_id>/summary/from-upload', migrated_review_summary_upload, name='migrated-review-summary-upload'),
+    path('migrated-reviews/<str:review_id>/summary/from-teams', migrated_review_teams_summary, name='migrated-review-teams-summary'),
+    path('migrated-reviews/<str:review_id>/summary/finalise', progress_review_summary_save, name='progress-review-summary-save'),
     path('migrated-reviews/<str:review_id>/submit', migrated_review_submit, name='migrated-review-submit'),
     path('migrated-reviews/<str:review_id>/reopen', reopen_review, name='migrated-review-reopen'),
     path('migrated-reviews/<str:review_id>/revisions/<int:number>/pdf', coach_revision_pdf, name='migrated-review-revision-pdf'),
@@ -139,6 +159,8 @@ urlpatterns = [
     path('coach/dashboard', coach_dashboard, name='coach-dashboard'),
     path('coach/dashboard/summary', coach_dashboard_section, {"section": "summary"}, name='coach-dashboard-summary'),
     path('coach/dashboard/learners', coach_dashboard_section, {"section": "learners"}, name='coach-dashboard-learners'),
+    path('coach/dashboard/learners/<int:learner_id>/activity-plan', coach_dashboard_activity_plan, name='coach-dashboard-activity-plan'),
+    path('coach/dashboard/activity-plans', coach_dashboard_activity_plans, name='coach-dashboard-activity-plans'),
     path('coach/dashboard/meetings', coach_dashboard_section, {"section": "meetings"}, name='coach-dashboard-meetings'),
     path('coach/dashboard/risk', coach_dashboard_section, {"section": "risk"}, name='coach-dashboard-risk'),
     path('coach/learners/<int:learner_id>/case-file', coach_learner_case_file, name='coach-learner-case-file'),
@@ -182,6 +204,10 @@ urlpatterns = [
     path('coach/marking-queue/<uuid:submission_id>/ai-prompt', coach_marking_ai_prompt, name='coach-marking-ai-prompt'),
     path('coach/monthly-activity', coach_monthly_activity, name='coach-monthly-activity'),
     path('coach/timetable', coach_timetable, name='coach-timetable'),
+    path('coach/timetable/outlook', outlook_review_links.calendar_feed),
+    path('coach/timetable/outlook/link', outlook_review_links.link),
+    path('coach/review-meeting-evidence', review_evidence, name='coach-review-meeting-evidence'),
+    path('coach/timetable/booking/manage', outlook_review_links.manage_booking),
     path('coach/timetable/events/book', coach_timetable_book_event, name='coach-timetable-event-book'),
     path('coach/timetable/events/schedule', coach_timetable_schedule_event, name='coach-timetable-event-schedule'),
     path('coach/timetable/events/action', coach_timetable_event_action, name='coach-timetable-event-action'),
@@ -195,6 +221,8 @@ urlpatterns = [
     # set/signature rules were resolved by Curriculum, not hard-coded here.
     path('coach/reviews/open', coach_review_instance_for_event, name='coach-review-instance-open'),
     path('coach/reviews/availability', coach_review_availability, name='coach-review-availability'),
+    path('coach/reviews/outlook-reconcile', coach_review_outlook_reconcile,
+         name='coach-review-outlook-reconcile'),
     path('coach/reviews/learners/<int:learner_id>/aptem-reconciliation-preview',
          coach_aptem_review_reconciliation_preview, name='coach-aptem-review-reconciliation-preview'),
     # Learner-specific additional Reviews (coach "Create session" -> Review):
@@ -212,10 +240,14 @@ urlpatterns = [
     path('coach/reviews/<str:instance_id>/initialize', coach_review_instance_initialize, name='coach-review-instance-initialize'),
     path('coach/reviews/<str:instance_id>/adopt-booking', coach_review_instance_adopt_booking, name='coach-review-instance-adopt-booking'),
     path('coach/reviews/<str:instance_id>/book', coach_review_instance_book, name='coach-review-instance-book'),
+    path('coach/reviews/<str:review_id>/next-mcm', next_mcm_selection, name='coach-review-next-mcm'),
     path('coach/reviews/<str:instance_id>/local-status', coach_review_instance_local_status, name='coach-review-instance-local-status'),
     path('coach/reviews/<str:instance_id>/previous', coach_review_instance_previous, name='coach-review-instance-previous'),
+    path('coach/reviews/<str:instance_id>/previous/transcript-pdf', previous_review_transcript_pdf,
+         name='coach-previous-review-transcript-pdf'),
     path('coach/reviews/<str:instance_id>/answers', coach_review_instance_answers, name='coach-review-instance-answers'),
     path('coach/reviews/<str:instance_id>/meeting-summary', coach_review_instance_meeting_summary, name='coach-review-instance-meeting-summary'),
+    path('coach/reviews/<str:instance_id>/automatic-session', coach_automatic_review_session, name='coach-automatic-review-session'),
     path('coach/reviews/<str:instance_id>/complete', coach_review_instance_complete, name='coach-review-instance-complete'),
     # Reopens a completed/awaiting-signature review for correction. Clears every
     # signature already collected -- see reopen_review_instance_for_editing.

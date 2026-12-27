@@ -37,7 +37,8 @@ EVENT_LOGO_CID = 'kbc-event-logo'
 
 @lru_cache(maxsize=1)
 def _event_logo_bytes():
-    path = Path(__file__).resolve().parents[2] / 'frontend' / 'public' / 'assets' / 'kbc-logo.png'
+    # The backend Docker build context does not contain the frontend checkout.
+    path = Path(__file__).resolve().parent / 'assets' / 'kbc-logo.png'
     return path.read_bytes()
 
 

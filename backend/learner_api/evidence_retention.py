@@ -38,8 +38,9 @@ def retained_by_submission(rows, file_id, filename, section_ref):
             if not isinstance(attachments, list):
                 raise ValueError('Invalid saved attachments.')
             presentation = _document(monthly.get('uploadedPresentation'))
+            answer_file = _document(monthly.get('answerFile'))
             if any(str(_document(item).get('id') or '') == str(file_id)
-                   for item in [*attachments, presentation]):
+                   for item in [*attachments, presentation, answer_file]):
                 return True
             names = attempt.get('evidenceFiles') or []
             if isinstance(names, str):

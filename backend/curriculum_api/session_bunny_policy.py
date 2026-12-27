@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timezone
 from urllib.parse import urlencode
 
-from .bunny_stream import VideoImportError
+from .bunny_stream import VideoImportError, library_secret
 from .session_results_policy import instant
 
 BUNNY_CONTAINER = 'bunny-stream'
@@ -31,7 +31,7 @@ def bunny_recording(metadata):
 
 
 def signed_embed(library_id, video_id, *, now=None):
-    key = os.environ.get('BUNNY_STREAM_TOKEN_KEY', '').strip()
+    key = library_secret(library_id, 'TOKEN_KEY')
     if not key:
         raise VideoImportError('Bunny playback security key is not configured.')
     if not str(library_id).isdigit() or not re.fullmatch(r'[0-9a-fA-F-]{36}', str(video_id)):
@@ -39,4 +39,4 @@ def signed_embed(library_id, video_id, *, now=None):
     expires = int(time.time() if now is None else now) + 4 * 60 * 60
     token = hashlib.sha256(f'{key}{video_id}{expires}'.encode()).hexdigest()
     query = urlencode({'token': token, 'expires': expires, 'autoplay': 'false', 'preload': 'false', 'captions': 'en'})
-    return f'https://player.mediadelivery.net/embed/{library_id}/{video_id}?{query}'
+    return f'https://iframe.mediadelivery.net/embed/{library_id}/{video_id}?{query}'

@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlparse, unquote
 
 from django.core.exceptions import ImproperlyConfigured
+from config.postgres_pooling import neon_transaction_pooler
 
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -94,6 +95,17 @@ DB_CONNECT_TIMEOUT = int(os.environ.get('DB_CONNECT_TIMEOUT', '45'))
 # error (a pooled connection sits ESTABLISHED, and psycopg just never returns).
 # This turns that into a fast, catchable OperationalError instead.
 DB_STATEMENT_TIMEOUT_MS = int(os.environ.get('DB_STATEMENT_TIMEOUT_MS', '15000'))
+
+# Fixed batch sizes for scheduled jobs (config/batching.py). Read as text so a
+# bad value falls back to the job's default instead of stopping the app.
+# SESSION_RESULTS_BATCH_SIZE: items per process_session_results pass, for each
+# of its job queues (session jobs, recording transfers, captions, ...); max 100.
+SESSION_RESULTS_BATCH_SIZE = os.environ.get('SESSION_RESULTS_BATCH_SIZE', '10')
+
+# Idempotency-Key replay for double-submitted writes (config/idempotency.py).
+# IDEMPOTENCY_ENABLED=false turns it off; the path list is in that module.
+IDEMPOTENCY_ENABLED = os.environ.get('IDEMPOTENCY_ENABLED', 'true')
+IDEMPOTENCY_TTL_SECONDS = int(os.environ.get('IDEMPOTENCY_TTL_SECONDS', str(24 * 3600)))
 # psycopg 3 connection pooling. Neon is remote, so a fresh connection costs a
 # ~1s TLS handshake; CONN_MAX_AGE alone cannot avoid that under the threaded
 # dev server (persistent connections are per-thread and runserver spawns a new
@@ -163,6 +175,7 @@ def database_from_url(database_url):
         'OPTIONS': options,
         'CONN_MAX_AGE': 0 if pooled else DB_CONN_MAX_AGE,
         'CONN_HEALTH_CHECKS': DB_CONN_HEALTH_CHECKS,
+        'DISABLE_SERVER_SIDE_CURSORS': scheme == 'postgres' and neon_transaction_pooler(parsed.hostname),
     }
 
 
@@ -340,12 +353,22 @@ CHAT_DEMO_BOOTSTRAP_ENABLED = os.environ.get(
 ).lower() == "true"
 
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
-OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4.1-mini")
+OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-6.1-terra")
 EVIDENCE_AUDIT_SERVICE_URL = os.environ.get(
     "EVIDENCE_AUDIT_SERVICE_URL", "https://fetch-evidence.kentbusinesscollege.net"
 ).rstrip("/")
-OPENAI_TRANSCRIPTION_MODEL = os.environ.get("OPENAI_TRANSCRIPTION_MODEL", "gpt-4o-mini-transcribe")
-OPENAI_REFLECTION_MODEL = os.environ.get("OPENAI_REFLECTION_MODEL", "gpt-4o-mini")
+OPENAI_TRANSCRIPTION_MODEL = os.environ.get("OPENAI_TRANSCRIPTION_MODEL", "gpt-transcribe")
+# Live listening for the learner app's hands-free quiz (learner_api/voice_live.py).
+# Off unless VOICE_LIVE_ENABLED=true. The LMS relays the audio to OpenAI, so
+# these limits are enforced here; OPENAI_LIVE_API_KEY may name a separate
+# OpenAI project with its own budget (falls back to OPENAI_API_KEY).
+VOICE_LIVE_ENABLED = os.environ.get("VOICE_LIVE_ENABLED", "false").lower() == "true"
+OPENAI_LIVE_TRANSCRIPTION_MODEL = os.environ.get("OPENAI_LIVE_TRANSCRIPTION_MODEL", "gpt-live-transcribe")
+OPENAI_LIVE_API_KEY = os.environ.get("OPENAI_LIVE_API_KEY", "")
+VOICE_LIVE_MAX_SECONDS = int(os.environ.get("VOICE_LIVE_MAX_SECONDS", "15"))
+VOICE_LIVE_DAILY_SECONDS = int(os.environ.get("VOICE_LIVE_DAILY_SECONDS", "1200"))
+VOICE_LIVE_MAX_CONCURRENT = int(os.environ.get("VOICE_LIVE_MAX_CONCURRENT", "40"))
+OPENAI_REFLECTION_MODEL = os.environ.get("OPENAI_REFLECTION_MODEL", "gpt-6.1-terra")
 # Assignment proofreading uses the existing OpenAI API key again. Ignore any
 # leftover local-trial environment setting when starting the application.
 PROOFREAD_PROVIDER = "openai"
@@ -413,6 +436,7 @@ INSTALLED_APPS = [
     # Platform authentication (auth schema on the Neon enrolment database).
     # Its tables are unmanaged and created by `manage.py apply_login_tables`.
     'login',
+    'qms_api',
 ]
 
 MIDDLEWARE = [
@@ -429,6 +453,7 @@ MIDDLEWARE = [
     # answered with a small 304 response instead of being downloaded again.
     'django.middleware.http.ConditionalGetMiddleware',
     'config.cors.ChatCorsMiddleware',
+    'content_export.middleware.ServiceRequestIsolation',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'config.performance.PerformanceTimingMiddleware',
@@ -438,15 +463,24 @@ MIDDLEWARE = [
     # Django's own AuthenticationMiddleware so both identities are available and
     # neither shadows the other while the admin still uses django.contrib.auth.
     'login.middleware.LoginSessionMiddleware',
+    # Per-account limits on the AI checks and the heaviest dashboards
+    # (improvement plan REL-6). Needs request.login_account, so it follows
+    # LoginSessionMiddleware. See config/request_throttle.py.
+    'config.request_throttle.RequestThrottleMiddleware',
     # A successful write to a learner's /learner_api/.../<kind>/<pk>/ paths
     # invalidates their cached dashboard/My Learning reads (learner_api/response_cache.py).
     'learner_api.response_cache.LearnerReadCacheMiddleware',
+    'coach_api.activity_plan_events.ActivityPlanInvalidationMiddleware',
     # Rejects anonymous callers on the API prefixes before any view runs. Must
     # sit after LoginSessionMiddleware so the session is already resolved, and
     # before anything that would act on the request. Answers only "is there a
     # session" — who may reach which record is still the per-view decorators'
     # job. See login/api_gate.py.
     'login.api_gate.ApiSessionGateMiddleware',
+    # Replays the saved answer when the same write (same Idempotency-Key) is
+    # sent twice: quiz submits, uploads, AI marking (V2 step H5). Needs the
+    # signed-in account, so it follows the gate. See config/idempotency.py.
+    'config.idempotency.IdempotencyKeyMiddleware',
     # Parks the signed-in account on a thread-local so the curriculum write
     # helpers can name who saved. They are called far below the view and never
     # see the request. Must follow LoginSessionMiddleware, which resolves the
@@ -556,11 +590,25 @@ else:
 # attendance/progress sources are external and cannot emit local invalidation
 # events. Production may override it without requiring Redis in development.
 COACH_DASHBOARD_CACHE_TTL = int(os.environ.get('COACH_DASHBOARD_CACHE_TTL', '30'))
+# Dashboard reads reuse each learner's OTJH facts this long (seconds; 0 = off).
+# Off in the test run, so tests that change hours between two reads see fresh
+# data (coach_api/test_dashboard_otjh_cache_no_db.py turns it on itself).
+COACH_DASHBOARD_OTJH_CACHE_SECONDS = 0 if "test" in sys.argv else int(os.environ.get('COACH_DASHBOARD_OTJH_CACHE_SECONDS', '60'))
+# Feedback delivery syncs on read pages run at most this often per scope
+# (seconds; 0 = every read). Off in the test run (engagement_api/sync_throttle.py).
+FEEDBACK_SYNC_SECONDS = 0 if "test" in sys.argv else int(os.environ.get('FEEDBACK_SYNC_SECONDS', '60'))
 COACH_DASHBOARD_SNAPSHOT_MAX_AGE = int(os.environ.get('COACH_DASHBOARD_SNAPSHOT_MAX_AGE', '30'))
 COACH_DASHBOARD_REFRESH_DEBOUNCE = float(os.environ.get('COACH_DASHBOARD_REFRESH_DEBOUNCE', '0.25'))
 COACH_DASHBOARD_REFRESH_LOCK_TTL = int(os.environ.get('COACH_DASHBOARD_REFRESH_LOCK_TTL', '300'))
 COACH_DASHBOARD_BACKGROUND_REFRESH_ENABLED = (
     os.environ.get('COACH_DASHBOARD_BACKGROUND_REFRESH_ENABLED', 'true').lower() == 'true'
+)
+# Coach Activities snapshot worker (coach_api/activity_plan_snapshots.py).
+# On by default. The ECS web services set it to false: the dedicated
+# coach-jobs worker (manage.py run_coach_jobs) runs it in one process instead
+# of a thread in every web process.
+COACH_ACTIVITY_PLAN_WORKER_ENABLED = (
+    os.environ.get('COACH_ACTIVITY_PLAN_WORKER_ENABLED', 'true').strip().lower() not in {'0', 'false', 'off', 'no'}
 )
 
 # Shared read models are additive and roll out behind flags. Apply the migration
@@ -707,6 +755,7 @@ if DATABASE_URL and not USE_SQLITE_FOR_TESTS:
             "OPTIONS": db_options,
             "CONN_MAX_AGE": 0 if DB_POOL else DB_CONN_MAX_AGE,
             "CONN_HEALTH_CHECKS": DB_CONN_HEALTH_CHECKS,
+            "DISABLE_SERVER_SIDE_CURSORS": neon_transaction_pooler(parsed_db.hostname),
         }
     }
 else:
@@ -763,6 +812,7 @@ elif USE_SQLITE_FOR_TESTS:
 _assistant_conversations_database_url = (
     os.environ.get('ASSISTANT_CONVERSATIONS_DATABASE_URL')
     or os.environ.get('TICKETING_DATABASE_URL')
+    or os.environ.get('Database_ticket_system')
 )
 if _assistant_conversations_database_url and not USE_SQLITE_FOR_TESTS and 'test' not in sys.argv:
     DATABASES['assistant_conversations'] = database_from_url(_assistant_conversations_database_url)
@@ -881,8 +931,10 @@ if USE_SECURITY_TEST_BRANCH:
     # than making a real call, and route Django mail to memory. (The runner also
     # forces AZURE_MAIL_ENABLED=false for the Azure Graph path.)
     OPENAI_API_KEY = ""
+    OPENAI_LIVE_API_KEY = ""
     KBC_LMS_API_KEY = ""
     os.environ.pop("OPENAI_API_KEY", None)
+    os.environ.pop("OPENAI_LIVE_API_KEY", None)
     os.environ.pop("KBC_LMS_API_KEY", None)
     EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 
@@ -908,6 +960,10 @@ def _apply_statement_timeout(sender, connection, **kwargs):
     with connection.cursor() as cursor:
         cursor.execute('SET statement_timeout = %s', [DB_STATEMENT_TIMEOUT_MS])
 
+
+if os.environ.get('LMS_DB_ACTIVITY_UNTIL'):
+    from config.db_activity import install as install_db_activity
+    install_db_activity(os.environ['LMS_DB_ACTIVITY_UNTIL'], connection_created)
 
 connection_created.connect(_apply_statement_timeout)
 
@@ -1143,6 +1199,27 @@ if not DEBUG:
 # known to overwrite it — so it defaults to off and must be enabled deliberately
 # once the deployment is behind LiteSpeed/Cloudflare.
 TRUST_PROXY_IP_HEADER = os.environ.get("TRUST_PROXY_IP_HEADER", "false").lower() == "true"
+
+# How many proxies add themselves to X-Forwarded-For after the client. Each
+# proxy APPENDS the address it received the request from, so the client is the
+# N-th entry from the right; anything further left was sent by the client and
+# can be forged. Behind CloudFront -> load balancer this is 2 (CloudFront
+# appends the viewer, the load balancer appends the CloudFront edge). 0 keeps
+# the old behaviour (leftmost entry), for proxies that overwrite the header.
+try:
+    TRUSTED_PROXY_HOPS = max(0, int(os.environ.get("TRUSTED_PROXY_HOPS", "0")))
+except ValueError:
+    TRUSTED_PROXY_HOPS = 0
+
+# Request limits (config/request_throttle.py and the per-IP sign-in and reset
+# checks in login/security.py): off | log | enforce. Start with log.
+REQUEST_THROTTLE_MODE = os.environ.get("REQUEST_THROTTLE_MODE", "log").strip().lower()
+
+# Addresses or networks (comma-separated, e.g. the college office's public
+# address) that the per-IP sign-in and reset limits never apply to.
+LOGIN_THROTTLE_EXEMPT_IPS = [
+    value.strip() for value in os.environ.get("LOGIN_THROTTLE_EXEMPT_IPS", "").split(",") if value.strip()
+]
 
 # Prefer Argon2 when the optional dependency is installed, otherwise Django's
 # PBKDF2 default. Both are acceptable; Argon2 is the stronger choice and is what

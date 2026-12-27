@@ -356,7 +356,7 @@ def account_payload(account, *, subject=None):
             # a coach who also tutors. See login.learner_enrolment.
             from .learner_enrolment import existing_learner_record
 
-            learner_record = existing_learner_record(account.email)
+            learner_record = existing_learner_record(account.email, identity_only=True)
             if learner_record is not None:
                 payload["learnerRecordId"] = learner_record.pk
                 # Needed to address the record explicitly: the bare learner

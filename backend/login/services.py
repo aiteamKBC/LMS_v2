@@ -165,6 +165,10 @@ def invite_subject(subject_type, subject_id, *, subject=None, inviter=None,
         result["awaitingInvitation"] = True
         return result
 
+    if account.subject_type == "learner" and not account.is_active:
+        result["error"] = "Restore LMS access before sending a learner invitation."
+        return result
+
     try:
         invitation, sent, detail = send_invitation(
             account, invited_by=invited_by, ip=ip, user_agent=user_agent

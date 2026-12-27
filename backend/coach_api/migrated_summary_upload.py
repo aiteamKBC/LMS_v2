@@ -14,8 +14,14 @@ from .migrated_summary_generation import apply_suggestion, parse_upload, summary
 from .migrated_summary_errors import summary_generation_error
 from .migrated_template_sync import active_answers, snapshot_fingerprint
 from .migrated_summary_attempts import claim, owns, release, SummaryInProgress
+from .meeting_summary_context import build_review_context, request_answers
+from .progress_review_completion import can_add_summary
 
 EDITABLE = {"scheduled", "in-progress"}
+
+
+def _can_generate(overlay):
+    return bool(overlay and (overlay.status in EDITABLE or can_add_summary(overlay)))
 
 
 def _identity(overlay):
@@ -40,7 +46,7 @@ def migrated_review_summary_upload(request, review_id):
     overlay = _owned_migrated_overlay(owner, definition) if definition else None
     if not overlay:
         return JsonResponse({"detail": "Migrated review not found for this coach."}, status=404)
-    if (overlay.status not in EDITABLE or definition.get("readOnly") or definition.get('previewOnly')
+    if (not _can_generate(overlay) or (definition.get("readOnly") and not can_add_summary(overlay)) or definition.get('previewOnly')
             or (definition.get('templateSync') or {}).get('status') == 'conflict'):
         return JsonResponse({"detail": "Meeting Summary is read-only at this review stage."}, status=409)
     error = _binding_error(overlay)
@@ -50,6 +56,7 @@ def migrated_review_summary_upload(request, review_id):
     if family not in {"aptem_mcm", "aptem_progress_review"}:
         return JsonResponse({"detail": "Unsupported migrated review family."}, status=409)
     try:
+        review_context = build_review_context(definition, request_answers(request))
         if len(request.FILES.getlist("transcript")) != 1 or set(request.FILES) != {"transcript"}:
             raise ValueError("Select one .vtt or .txt transcript.")
         transcript, provenance = parse_upload(request.FILES.get("transcript"))
@@ -59,11 +66,12 @@ def migrated_review_summary_upload(request, review_id):
                       generatedBy=owner, transcriptTruncated=meeting_summary_transcript_excerpt(transcript)[1])
     context = MeetingSummaryContext(event_type="mcr" if family == "aptem_mcm" else "progress-review",
                                     learner_name=definition.get("learnerName", ""),
-                                    owner_name=getattr(getattr(request, "login_account", None), "display_name", ""))
+                                    owner_name=getattr(getattr(request, "login_account", None), "display_name", ""),
+                                    review_context=review_context)
     original_fingerprint = snapshot_fingerprint(overlay.template_snapshot)
     with transaction.atomic():
         locked = _owned_migrated_overlay(owner, definition, lock=True)
-        if not locked or _identity(locked) != _identity(overlay) or locked.status not in EDITABLE:
+        if not locked or _identity(locked) != _identity(overlay) or not _can_generate(locked):
             return JsonResponse({"detail": "Review ownership or status changed during generation."}, status=409)
         if snapshot_fingerprint(locked.template_snapshot) != original_fingerprint:
             return JsonResponse({"detail": "The review template changed. Reopen it before generating a summary.", "code": "template_sync_changed"}, status=409)
@@ -77,7 +85,7 @@ def migrated_review_summary_upload(request, review_id):
         release(overlay.pk, owner, token)
 
 
-def _generate_upload(request, review_id, overlay, owner, context, transcript, provenance, original_fingerprint, token):
+def _generate_upload(request, review_id, overlay, owner, context, transcript, provenance, original_fingerprint, token, *, revalidate=None):
     from .views import _owned_migrated_overlay, openai_meeting_summary
 
     summary, model = None, None
@@ -88,12 +96,12 @@ def _generate_upload(request, review_id, overlay, owner, context, transcript, pr
         generation_error = summary_generation_error(request, exc)
     # No upload body is stored, and generation holds no database lock.
     current_owner, definition = _coach_review(request, review_id)
-    if (current_owner != owner or not definition or definition.get('readOnly') or definition.get('previewOnly')
+    if (current_owner != owner or not definition or (definition.get('readOnly') and not can_add_summary(overlay)) or definition.get('previewOnly')
             or (definition.get('templateSync') or {}).get('status') == 'conflict'):
         return JsonResponse({'detail': 'Review ownership or availability changed during generation.'}, status=409)
     with transaction.atomic():
         locked = _owned_migrated_overlay(owner, definition, lock=True)
-        if not locked or _identity(locked) != _identity(overlay) or locked.status not in EDITABLE:
+        if not locked or _identity(locked) != _identity(overlay) or not _can_generate(locked):
             return JsonResponse({"detail": "Review ownership or status changed during generation."}, status=409)
         error = _binding_error(locked)
         if error:
@@ -102,6 +110,8 @@ def _generate_upload(request, review_id, overlay, owner, context, transcript, pr
             return JsonResponse({"detail": "The review template changed during generation. Reopen the review before generating its summary again. Your saved answers are unchanged.", "code": "template_sync_changed"}, status=409)
         if not owns(locked, token):
             return JsonResponse({'detail': 'A newer summary request replaced this attempt. Refresh the review.', 'code': 'SUMMARY_SUPERSEDED'}, status=409)
+        if revalidate is not None:
+            revalidate(locked)
         state = deepcopy(locked.meeting_intelligence or {})
         state.pop('_summaryAttempt', None)
         result = {}

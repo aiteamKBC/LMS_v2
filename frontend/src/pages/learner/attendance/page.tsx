@@ -1,5 +1,5 @@
 import { invalidateLearnerReads } from '@/api/learnerRead';
-import { useCallback, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useMemo, useState, type CSSProperties } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { AppIcon } from '@/components/feature/AppIcon';
@@ -8,7 +8,6 @@ import { useMyLearner } from '@/hooks/useMyLearner';
 import { useLiveLearnerRead } from '@/hooks/useLiveLearnerRead';
 import { learningSchedule } from '@/api/learnerOverview';
 import { useRefreshOnReturn } from '@/hooks/useRefreshOnReturn';
-import { useLearnerWorkspaceAccess } from '@/hooks/useLearnerWorkspaceAccess';
 import { RowsSkeleton } from '@/components/feature/Skeletons';
 import { PageContainer } from '@/components/ui/PageContainer';
 import { Panel } from '@/components/ui/Panel';
@@ -17,7 +16,7 @@ import { LearnerLoadError } from '@/components/feature/LearnerLoadError';
 import type { PageTabItem } from '@/components/ui/PageTabs';
 import { RowAction } from '@/components/ui/ActionRow';
 import {
-  confirmAttendance, fetchAttendanceWorkspace, isManuallyConfirmedLecture, peekAttendanceWorkspace,
+  fetchAttendanceWorkspace, peekAttendanceWorkspace,
   type AttendanceLecture,
 } from '@/api/attendanceLectures';
 import AbsenceReportForm from './components/AbsenceReportForm';
@@ -34,6 +33,7 @@ import { learningToday } from '../my-learning/subjectLearning';
 import { dateKey } from '../training-plan-timeline/model';
 import styles from './attendance.module.css';
 import { lectureCounts } from './lectureCounts';
+import { lectureProgress, lectureProgressBreakdown } from './lectureProgress';
 import { attendanceLecturesForDisplay, attendanceModuleGroups, isLearningOnlyModule } from './moduleGroups';
 
 const learnerNav = roleNavMap.learner;
@@ -47,7 +47,6 @@ function joinErrorMessage(reason: string) {
 
 export default function AttendancePage() {
   const learner = useMyLearner();
-  const access = useLearnerWorkspaceAccess(learner.id);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const joinError = searchParams.get('joinError');
@@ -69,23 +68,16 @@ export default function AttendancePage() {
   const [catchup, setCatchup] = useState<AttendanceLecture | null>(null);
   const [catchupBooking, setCatchupBooking] = useState<LearnerCalendarEvent | null>(null);
   const [bookingBusy, setBookingBusy] = useState(false);
-  const [attendBusy, setAttendBusy] = useState(false);
-  const attendInFlight = useRef(false);
   const [attendError, setAttendError] = useState('');
   const [attendNotice, setAttendNotice] = useState('');
-  const [confirmations, setConfirmations] = useState<Record<string, number>>({});
   const allLectures = useMemo(() => {
     const modules = [...(data?.modules || []), ...(schedule.data?.modules || []).map(module => ({
       id: `native:${module.id}`, title: module.title,
     }))];
-    return attendanceLecturesForDisplay(data?.lectures || [], modules).map(row => {
-      const minutes = confirmations[`${learner.kind}:${learner.id}:${row.id}`];
-      return minutes == null ? row : { ...row, status: 'completed' as const, attendanceConfirmed: true,
-        creditedMinutes: minutes, canReportAbsence: false, catchupStatus: null };
-    });
-  }, [data, schedule.data, confirmations, learner.kind, learner.id]);
+    return attendanceLecturesForDisplay(data?.lectures || [], modules);
+  }, [data, schedule.data]);
   const now = useLectureClock(allLectures);
-  const featured = featuredLecture(allLectures, now, data?.timeZone);
+  const featured = featuredLecture(allLectures, now, data?.timeZone, schedule.data?.modules);
   const today = learningToday();
   const currentModule = useMemo(() => {
     if (!schedule.data) return null;
@@ -114,10 +106,12 @@ export default function AttendancePage() {
     return allLectures.filter(row => selectedModule === 'all' || moduleIds.includes(row.moduleId));
   }, [allLectures, selectedModule, moduleOptions]);
   const visibleLectures = useMemo(
-    () => lectures.filter(row => row.status !== 'cancelled' && !isManuallyConfirmedLecture(row)),
+    () => lectures.filter(row => row.status !== 'cancelled'),
     [lectures],
   );
   const counts = useMemo(() => lectureCounts(visibleLectures), [visibleLectures]);
+  const progress = useMemo(() => lectureProgress(visibleLectures), [visibleLectures]);
+  const covered = useMemo(() => lectureCounts(visibleLectures.filter(row => row.countsTowardLectureProgress !== false)).covered, [visibleLectures]);
   const tabs: PageTabItem[] = [
     { value: 'all', label: 'All', count: counts.all },
     { value: 'attended', label: 'Attended', count: counts.attended, tone: 'positive' },
@@ -126,35 +120,10 @@ export default function AttendancePage() {
     { value: 'upcoming', label: 'Upcoming', count: counts.upcoming },
   ];
   const openActivities = (row: AttendanceLecture) => {
-    if (row.status === 'upcoming') {
-      const activityHref = row.componentHref ?? row.activities.find(activity => activity.href)?.href;
-      if (activityHref) {
-        navigate(activityHref);
-        return;
-      }
-      const moduleRef = row.moduleId.replace(/^native:/, '');
-      const search = new URLSearchParams({ subject: `current:${moduleRef}` });
-      navigate(`/learner/my-learning/${learner.kind}/${learner.id}?${search}`);
-      return;
-    }
-    const log = row.monthlyLog ?? {
-      month: row.date.slice(0, 7),
-      sourceRef: row.source === 'kbc-attendance' ? `att:${row.sessionId}` : `attendance:${row.sessionId.replace(/^teams:/, '')}`,
-    };
-    const search = new URLSearchParams({ source: log.sourceRef });
-    navigate(`/learner/monthly-logs/${learner.kind}/${learner.id}/${log.month}?${search}`);
-  };
-  const attend = async (row: AttendanceLecture) => {
-    if (attendInFlight.current || !access.canProgress) return;
-    attendInFlight.current = true;
-    setAttendBusy(true); setAttendError(''); setAttendNotice('');
-    try {
-      const result = await confirmAttendance(learner.kind, learner.id, row.id);
-      setConfirmations(current => ({ ...current, [`${learner.kind}:${learner.id}:${row.id}`]: result.creditedMinutes }));
-      setAttendNotice(`Attendance recorded for ${row.title}. ${result.creditedHours} ${result.creditedHours === 1 ? 'hour' : 'hours'} credited.`);
-      read.refresh();
-    } catch (error) { setAttendError(error instanceof Error ? error.message : 'Could not save attendance. Please try again.'); }
-    finally { attendInFlight.current = false; setAttendBusy(false); }
+    // The API resolves this exact live-session component by occurrence/module.
+    // Attendance status must not change its destination or pick a different activity.
+    const href = row.componentHref?.trim();
+    if (href) navigate(href);
   };
   // Links a catch-up to the reported absence: an existing booking the learner picks,
   // or (passed in) one just booked here, which is linked straight away.
@@ -199,29 +168,29 @@ export default function AttendancePage() {
         Lectures could not refresh. Showing the last loaded record. <button onClick={read.refresh} className="font-semibold underline">Retry</button>
       </div>}
       {read.loading ? <Panel><RowsSkeleton rows={6} /></Panel> : !data ? <LearnerLoadError error={read.error || 'Could not load lectures.'} onRetry={read.refresh} /> : <>
-        <FeaturedLecture lecture={featured} now={now} timeZone={data.timeZone} busy={attendBusy} canAttend={access.canProgress}
-          error={attendError} notice={attendNotice} onAttend={attend} onReport={setReport} />
+        <FeaturedLecture lecture={featured} now={now} timeZone={data.timeZone} error={attendError} notice={attendNotice} />
         <div className={styles.workspace}>
           <div className={styles.mainColumn}>
             <Panel className={styles.overview}>
-              <label className={styles.moduleField}><span>Select Module</span>
-                <select className={styles.moduleSelect} aria-label="Module" value={selectedModule} onChange={event => { setModuleId(event.target.value); setFilter('all'); }}>
-                  <option value="all">All modules</option>
-                  {moduleOptions.map(module => <option key={module.id} value={module.id}>{module.title}</option>)}
-                </select>
-              </label>
-              <div className={styles.moduleOverview}>
-                <h2>Module Overview</h2>
-                <p className={styles.selectedModule} title={moduleOptions.find(module => module.id === selectedModule)?.title || 'All modules'}>
-                  {moduleOptions.find(module => module.id === selectedModule)?.title || 'All modules'}
-                </p>
-                <p className={styles.rateDescription} title="Includes late attendance">{counts.rate == null ? 'No completed attendance records yet' : <>{counts.rate}% attendance<span className="sr-only"> · includes late attendance</span></>}</p>
+              <div className={styles.moduleField}>
+                <label className={styles.modulePicker}><span>Select Module</span>
+                  <select className={styles.moduleSelect} aria-label="Module" value={selectedModule} onChange={event => { setModuleId(event.target.value); setFilter('all'); }}>
+                    <option value="all">All modules</option>
+                    {moduleOptions.map(module => <option key={module.id} value={module.id}>{module.title}</option>)}
+                  </select>
+                </label>
               </div>
-              <div className={styles.metrics}>
-                <Stat label="Total Lectures" value={counts.all} total={counts.all} icon="ri-book-open-line" tone="total" />
-                <Stat label="Attended" value={counts.attended} total={counts.all} icon="ri-checkbox-circle-line" tone="attended" />
-                <Stat label="Absent" value={counts.absent} total={counts.all} icon="ri-close-line" tone="absent" />
-                <Stat label="Covered Missed" value={counts.covered} total={counts.all} icon="ri-star-fill" tone="covered" />
+              <div className={styles.moduleSummary}>
+                <h2>Module Overview</h2>
+                <p className={styles.selectedModule}>{moduleOptions.find(module => module.id === selectedModule)?.title || 'All modules'}</p>
+                <p>{progress.percent == null ? 'No lectures scheduled' : `${progress.percent}% attendance`}</p>
+                <p>{lectureProgressBreakdown(progress)}</p>
+              </div>
+              <div className={styles.metrics} role="group" aria-label="Lecture statistics">
+                <Stat label="Total Lectures" value={progress.total} total={progress.total} icon="ri-book-open-line" tone="total" note={`${progress.upcoming} upcoming`} />
+                <Stat label="Attended" value={progress.attended} total={progress.total} icon="ri-checkbox-circle-line" tone="attended" />
+                <Stat label="Absent" value={progress.absent} total={progress.total} icon="ri-close-line" tone="absent" />
+                <Stat label="Covered Missed" value={covered} total={progress.total} icon="ri-star-fill" tone="covered" />
               </div>
             </Panel>
             {schedule.error && <p role="alert" className={styles.scheduleError}>Current module could not be identified. <button type="button" onClick={schedule.refresh}>Retry schedule</button></p>}
@@ -284,10 +253,10 @@ export default function AttendancePage() {
   </WorkspaceShell>;
 }
 
-function Stat({ label, value, total, icon, tone }: { label: string; value: number; total: number; icon: string; tone: 'total' | 'attended' | 'absent' | 'covered' }) {
+function Stat({ label, value, total, icon, tone, note }: { label: string; value: number; total: number; icon: string; tone: 'total' | 'attended' | 'absent' | 'covered'; note?: string }) {
   return <div className={styles.metric} data-tone={tone}>
     <span key={`${value}:${total}`} className={`${styles.metricRing} kbc-animated-conic-ring`} aria-hidden="true" style={{ '--kbc-ring-target': `${total ? value / total * 100 : 0}%` } as CSSProperties}><span><AppIcon className={icon} /></span></span>
-    <div><p className={styles.value}>{value}</p><p className={styles.metricLabel}>{label}</p></div>
+    <div><p className={styles.value}>{value}</p><p className={styles.metricLabel}>{label}</p>{note && <p className={styles.metricNote}>{note}</p>}</div>
   </div>;
 }
 

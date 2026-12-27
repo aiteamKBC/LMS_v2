@@ -2,7 +2,7 @@
 from django.db import transaction
 
 from .models import ImportedReviewInstance
-from .migrated_reviews import initial_local_status, review_family, validate_definition
+from .migrated_reviews import bookable_source_status, review_family, validate_definition
 from .migrated_templates import resolve_template, snapshot_for
 from .migrated_template_sync import lock_template_family
 from .migrated_signature_rules import requirements_for_definition
@@ -56,12 +56,10 @@ def initialize_imported_review(owner_email, definition):
             raise ValueError("No approved migrated template is assigned.")
         validate_definition(template.definition_json)
         answers = {}
-        status = initial_local_status(definition.get("sourceStatus"))
+        status = bookable_source_status(definition.get("sourceStatus"))
         if family == "PSP":
             from .personal_support_form import initial_answers
             answers = initial_answers(source_id, definition["instance"]["learnerId"], template.definition_json)
-            if str(definition.get("sourceStatus", "")).casefold().replace(" ", "-") == "in-progress":
-                status = "in-progress"
         elif status == ImportedReviewInstance.STATUS_NOT_SCHEDULED:
             # The meeting can be booked before this working copy exists -- the
             # learner can schedule it from their own calendar. Starting at

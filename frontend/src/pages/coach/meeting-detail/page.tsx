@@ -1,3 +1,6 @@
+import { ReviewTopic } from '@/components/feature/ReviewTopic';
+import { reviewDisplayTitle } from '@/lib/reviewDisplay';
+import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { ukOffsetForDate } from '@/lib/timeZones';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -26,6 +29,8 @@ import { loadImportedReviewForBooking } from '../shared/importedReviewBooking';
 import { useImportedMeetingJoin } from '../shared/useImportedMeetingJoin';
 import { reviewInstancePath, reviewInstanceRouteState } from '../shared/reviewInstanceNavigation';
 import { reviewAttendanceLinks } from '../shared/reviewAttendanceLinks';
+import { presentMcmCaseTimeline, revealNativeMcmCaseForm } from '@/pages/shared/mcmCasePresentation';
+import styles from './meetingDetail.module.css';
 import {
   type CoachCalendarEvent,
   type ScheduleFormState,
@@ -60,12 +65,7 @@ function isMeetingDetailEvent(event: CoachCalendarEvent) {
 }
 
 function meetingDisplayTitle(event: CoachCalendarEvent, isProgressReview: boolean) {
-  const fallback = isProgressReview ? 'Progress Review' : 'Monthly Coaching Meeting';
-  const title = event.title || fallback;
-  const occurrence = event.occurrenceNumber ?? event.sequence;
-  if (!['mcr', 'progress-review'].includes(event.source || '') || /\s#\d+$/i.test(title)) return title;
-  if (occurrence == null) return `${title} — Manual Review`;
-  return `${title} #${occurrence}`;
+  return reviewDisplayTitle(event, isProgressReview ? 'Progress Review' : 'Monthly Coaching Meeting');
 }
 
 function HeaderFact({ icon, text }: { icon: string; text: string }) {
@@ -96,12 +96,12 @@ function MeetingProgress({ status }: { status: CoachCalendarEvent['status'] }) {
           : 0;
 
   return (
-    <section className="rounded-xl border border-foreground-100 bg-white px-4 py-4 shadow-sm" aria-label="Meeting progress">
+    <section className="rounded-xl border border-foreground-100 bg-white px-5 py-5 shadow-sm" aria-label="Meeting progress">
       <div className="mb-4 flex items-center justify-between gap-3">
         <h2 className="text-[13px] font-semibold text-foreground-900">Meeting progress</h2>
         <span className="text-[11px] font-medium text-foreground-400">Step {activeStep + 1} of {steps.length}</span>
       </div>
-      <ol className="grid grid-cols-5">
+      <ol className="mx-auto grid max-w-6xl grid-cols-5">
         {steps.map((step, index) => {
           const reached = index <= activeStep;
           const current = index === activeStep;
@@ -118,7 +118,7 @@ function MeetingProgress({ status }: { status: CoachCalendarEvent['status'] }) {
               )}>
                 <AppIcon className={step.icon}></AppIcon>
               </span>
-              <span className={cn('mt-2 w-full px-1 text-[10px] font-semibold sm:text-[11px]', reached ? 'text-foreground-800' : 'text-foreground-400')}>
+              <span className={cn('mt-2 w-full px-1 text-[11px] font-semibold sm:text-xs', reached ? 'text-foreground-800' : 'text-foreground-400')}>
                 {step.label}
               </span>
             </li>
@@ -157,8 +157,8 @@ function DetailItem({ label, value, icon }: { label: string; value: string; icon
     <div className="flex min-w-0 items-start gap-2.5 border-b border-foreground-100 py-3">
       <AppIcon className={`${icon} mt-0.5 shrink-0 text-primary-500`}></AppIcon>
       <div className="min-w-0">
-        <dt className="text-[11px] font-semibold uppercase text-foreground-400">{label}</dt>
-        <dd className="mt-0.5 break-words text-[13px] font-semibold text-foreground-800">{value}</dd>
+        <dt className="text-xs font-semibold uppercase tracking-wide text-foreground-500">{label}</dt>
+        <dd className="mt-1 break-words text-[15px] font-semibold text-foreground-900">{value}</dd>
       </div>
     </div>
   );
@@ -214,17 +214,22 @@ export default function CoachMeetingDetail() {
       includeSchedulerQueues: false,
     })
       .then((data) => {
-        const selected = (data.events || []).find(item => {
+        const rawSelected = (data.events || []).find(item => {
           const identityMatches = item.reviewInstanceId === eventKey || eventIdentity(item) === eventKey;
           if (!identityMatches) return false;
           return isProgressReview
             ? (item.type === 'review' || item.source === 'progress-review' || item.source === 'review' || Boolean(item.reviewTemplateId))
             : isMeetingDetailEvent(item);
         });
-        if (!selected) throw new Error(`This ${isProgressReview ? 'review' : 'coaching meeting'} could not be found.`);
-        setEvent(selected);
-        setScheduleForm(scheduleDefaults(selected));
-        setActionNotice(selected.syncWarning || null);
+        if (!rawSelected) throw new Error(`This ${isProgressReview ? 'review' : 'coaching meeting'} could not be found.`);
+        const selected = rawSelected.source === 'mcr' && rawSelected.learnerId
+          ? presentMcmCaseTimeline((data.events || []).filter(item => item.learnerId === rawSelected.learnerId))
+            .find(item => eventIdentity(item) === eventIdentity(rawSelected)) || rawSelected
+          : rawSelected;
+        const displayed = revealNativeMcmCaseForm(selected);
+        setEvent(displayed);
+        setScheduleForm(scheduleDefaults(displayed));
+        setActionNotice(displayed.syncWarning || null);
         setOwnerName(data.owner?.name || coach.name);
       })
       .catch((err) => {
@@ -348,6 +353,30 @@ export default function CoachMeetingDetail() {
       if (data.warning) setActionNotice(data.warning);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : `Unable to schedule ${isProgressReview ? 'review' : 'meeting'}.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancelImportedMeeting = async () => {
+    if (!event || !importedReview?.canCancelMeeting || coach.isViewingAsCoach) return;
+    const confirmation = await Swal.fire({
+      icon: 'warning', title: 'Cancel this meeting?',
+      text: 'The Outlook/Teams invitation and LMS booking will be cancelled. Saved review work stays on the review.',
+      showCancelButton: true, confirmButtonText: 'Cancel Meeting', cancelButtonText: 'Keep Meeting',
+      confirmButtonColor: '#b91c1c',
+    });
+    if (!confirmation.isConfirmed) return;
+    setBusy(true);
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      const result = await runCoachCalendarAction(event, 'cancel');
+      updateEvent(result.event);
+      setImportedReviewReload(value => value + 1);
+      setActionNotice('Meeting cancelled in LMS and Outlook/Teams.');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to cancel this meeting.');
     } finally {
       setBusy(false);
     }
@@ -568,10 +597,11 @@ export default function CoachMeetingDetail() {
   const canBookImported = Boolean(!coach.isViewingAsCoach && importedBooking?.canBook);
   const canRescheduleImported = Boolean(!coach.isViewingAsCoach && importedBooking?.canReschedule);
   const canAttachImported = Boolean(!coach.isViewingAsCoach && importedBooking?.canAttach);
+  const canCancelImported = Boolean(importedReview?.canCancelMeeting);
   const importedBookingConflict = Boolean(importedBooking?.conflict);
   const showScheduleFields = canEditBooking || canBookImported || canRescheduleImported;
   const showMeetingActions = canEditBooking || event?.status === 'in-progress' || (event?.reviewSource === 'aptem' && event.status === 'scheduled')
-    || canBookImported || canAttachImported || importedBookingConflict;
+    || canBookImported || canAttachImported || canCancelImported || importedBookingConflict;
   const bookingPanelTitle = event?.status === 'not-scheduled'
     ? `Schedule ${isProgressReview ? 'Review' : 'Meeting'}`
     : event?.status === 'in-progress'
@@ -590,7 +620,7 @@ export default function CoachMeetingDetail() {
   );
 
   return (
-    <WorkspaceShell role="coach" roleLabel={coachNav.label} navItems={coachNav.items} workspaceLabel={coachNav.workspaceLabel} pageTitle={isProgressReview ? 'Review Details' : 'Meeting Details'} pageSubtitle={otherReviews ? 'Learner review workspace' : isProgressReview ? 'Progress review workspace' : 'Monthly coaching meeting workspace'} userName={ownerName} userRole="Progress Coach">
+    <WorkspaceShell role="coach" roleLabel={coachNav.label} navItems={coachNav.items} workspaceLabel={coachNav.workspaceLabel} pageTitle={isProgressReview ? 'Review Details' : 'Meeting Details'} pageSubtitle={otherReviews ? 'Learner review workspace' : isProgressReview ? 'Progress review workspace' : 'Monthly coaching meeting workspace'} breadcrumbCurrentLabel={otherReviews ? 'Review details' : isProgressReview ? 'Progress review details' : 'Meeting details'} userName={ownerName} userRole="Progress Coach">
       <PageContainer>
         {loading ? <Panel><RowsSkeleton rows={6} /></Panel> : null}
         {!loading && error ? <EmptyState variant="error" title={`Unable to load this ${isProgressReview ? 'review' : 'meeting'}.`} description={error} /> : null}
@@ -598,6 +628,7 @@ export default function CoachMeetingDetail() {
         {!loading && !error && event ? (
           <>
             <PageHeader
+              className={styles.detailHero}
               title={event.learner || (isProgressReview ? 'Progress Review' : 'Coaching Meeting')}
               description={meetingDisplayTitle(event, isProgressReview)}
               icon="ri-calendar-event-line"
@@ -621,6 +652,7 @@ export default function CoachMeetingDetail() {
               )}
             />
 
+            <ReviewTopic review={event} />
             <MeetingProgress status={event.status} />
 
             {importedReviewError ? <Panel>
@@ -662,6 +694,7 @@ export default function CoachMeetingDetail() {
                   {canEditBooking ? <RowAction label={event.status === 'not-scheduled' ? 'Schedule' : 'Reschedule'} icon="ri-calendar-check-line" emphasis="primary" disabled={busy} onClick={() => { void handleSchedule(); }} /> : null}
                   {canBookImported || canRescheduleImported ? <RowAction label={canRescheduleImported ? 'Reschedule' : isProgressReview ? 'Book Review' : 'Book Meeting'} icon="ri-calendar-check-line" emphasis="primary" disabled={busy || !scheduleForm.date || !scheduleForm.time} onClick={() => { void bookImportedReview(false); }} /> : null}
                   {canAttachImported ? <RowAction label="Retry linking meeting" icon="ri-link" disabled={busy} onClick={() => { void bookImportedReview(true); }} /> : null}
+                  {canCancelImported ? <RowAction label="Cancel Meeting" icon="ri-close-circle-line" disabled={busy || coach.isViewingAsCoach} onClick={() => { void cancelImportedMeeting(); }} /> : null}
                   {event.reviewSource === 'aptem' ? <RowAction label="Open Review" icon="ri-file-list-3-line" emphasis="primary" disabled={busy} onClick={() => { void openReviewWorkflow(false); }} /> : null}
                   {(event.status === 'scheduled' || event.status === 'in-progress') && url ? <RowAction label="Join Meeting" icon="ri-video-on-line" emphasis="meeting" disabled={busy} onClick={() => { void handleJoin(); }} /> : null}
                   {event.status === 'scheduled' && event.reviewTemplateId ? <RowAction label="Mark In Progress" icon="ri-play-circle-line" disabled={busy} onClick={() => { void markReviewInProgress(); }} /> : null}
@@ -671,18 +704,18 @@ export default function CoachMeetingDetail() {
               </Panel>
             ) : null}
 
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.45fr)_minmax(320px,0.75fr)]">
+            <div className={cn('grid grid-cols-1 gap-4', showBookingNotes && 'xl:grid-cols-[minmax(0,1.45fr)_minmax(320px,0.75fr)]')}>
               <Panel className="bg-white">
                 <SectionHeading icon="ri-information-line" title={`${isProgressReview ? 'Review' : 'Meeting'} overview`} />
-                <dl className="mt-4 grid grid-cols-1 gap-x-6 sm:grid-cols-2">
+                <dl className={cn('mt-4 grid grid-cols-1 gap-x-6 sm:grid-cols-2', !showBookingNotes && 'xl:grid-cols-4')}>
                   <DetailItem label="Target date" value={formatDateLabel(event.targetDate)} icon="ri-flag-line" />
                   <DetailItem label="Scheduled date" value={scheduledDate ? formatDateLabel(scheduledDate) : 'Not scheduled'} icon="ri-calendar-check-line" />
                   <DetailItem label="Time" value={formatTimeLabel(event)} icon="ri-time-line" />
                   <DetailItem label="Provider" value={providerLabel(event)} icon="ri-video-chat-line" />
                 </dl>
                 <div className="mt-4 border-t border-foreground-100 pt-4">
-                  <p className="text-[11px] font-semibold uppercase text-foreground-400">Reference</p>
-                  <p className="mt-1 break-all font-mono text-[11px] leading-5 text-foreground-600">#{event.occurrenceNumber || event.sequence || '--'} - {eventIdentity(event)}</p>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-foreground-500">Reference</p>
+                  <p className="mt-1 break-all font-mono text-xs leading-5 text-foreground-700">#{event.occurrenceNumber || event.sequence || '--'} - {eventIdentity(event)}</p>
                 </div>
               </Panel>
 
@@ -722,10 +755,10 @@ export default function CoachMeetingDetail() {
                 />
               ) : (
                 <Panel className="bg-white">
-                  <p role="status" className="text-sm text-foreground-600">
+                  <p  className="text-sm text-foreground-600">
                     {importedReview
                       ? 'Session checks require an available review form and a synced Teams booking. Open the review form to check its availability.'
-                      : importedReviewError ? 'Refresh the booking to load this review’s meeting resources.' : 'Loading review meeting resources…'}
+                      : importedReviewError ? 'Refresh the booking to load this review’s meeting resources.' : <LoadingSkeleton label="Loading review meeting resources…" variant="text" />}
                   </p>
                 </Panel>
               ) : <CoachMeetingArtifactsPanel event={event} onEventStatusChange={handleArtifactsStatusChange}

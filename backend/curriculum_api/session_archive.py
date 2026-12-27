@@ -13,7 +13,7 @@ from django.db import connections
 
 from .session_results import read, result_rows
 from .session_results_policy import archive_prefix, attendance_csv, transcript_text
-from .session_media_policy import artifact_metadata, transcript_timing_ready
+from .session_media_policy import artifact_metadata, transcript_timing_ready, active_artifacts
 from .session_transcripts import parse_vtt_cues
 from .session_transfer_progress import TransferProgress, byte_count
 from .session_cloud_archive import copy_matched_recording, verify_existing_recording
@@ -21,6 +21,14 @@ from .session_cloud_archive import copy_matched_recording, verify_existing_recor
 log = logging.getLogger(__name__)
 CONTAINER = os.environ.get('AZURE_SESSION_RECORDINGS_CONTAINER', 'session-recordings')
 DOWNLOAD_RANGE_BYTES = 16 * 1024 * 1024
+
+
+class ArchiveResult(list):
+    """List-compatible errors, with unfinished recording work kept separate."""
+
+    def __init__(self, errors=(), *, pending_recordings=()):
+        super().__init__(errors)
+        self.pending_recordings = list(pending_recordings)
 
 
 def storage_client():
@@ -91,11 +99,13 @@ def archive_series(series_id, *, lease_id=None, artifact_ids=None):
     artifacts = read('''SELECT a.*,r.status AS saved_status,r.blob_name AS saved_name,
         r.occurrence_id AS saved_occurrence_id FROM curriculum.live_session_artifacts a
         JOIN curriculum.live_session_occurrences o ON o.id=a.occurrence_id
-        LEFT JOIN curriculum.session_result_archive r ON r.artifact_id=a.id WHERE o.live_session_id=%s''', [series_id])
+        LEFT JOIN curriculum.session_result_archive r ON r.artifact_id=a.id WHERE o.live_session_id=%s
+        AND a.artifact_type IN ('recording','transcript')''', [series_id])
+    artifacts = active_artifacts(artifacts)
     if artifact_ids is not None:
         selected = set(artifact_ids)
         artifacts = [artifact for artifact in artifacts if artifact['id'] in selected]
-    errors = []
+    errors = ArchiveResult()
     client = None
     token = None
     drive_cache = {}
@@ -112,7 +122,15 @@ def archive_series(series_id, *, lease_id=None, artifact_ids=None):
                 asset = process(asset.pk, session_lease_id=lease_id)
                 caption_candidates = caption_candidates or asset.status == 'ready'
                 if asset.status != 'ready':
-                    errors.append(asset.error or f"Bunny is processing recording {artifact['id']}.")
+                    from .tutor_video_evidence import reviewed_part_exclusion
+                    excluded = (asset.status == 'superseded'
+                        and asset.scope.get('tutor_part_exclusion', {}).get('published') is True
+                        and reviewed_part_exclusion(asset) is not None)
+                    if not excluded:
+                        if asset.status in ('queued', 'processing', 'uploading') and not asset.error:
+                            errors.pending_recordings.append(artifact['id'])
+                        else:
+                            errors.append(asset.error or f"Bunny is processing recording {artifact['id']}.")
             except VideoImportError as failure:
                 errors.append(str(failure))
             except Exception as failure:
@@ -228,7 +246,10 @@ def archive_series(series_id, *, lease_id=None, artifact_ids=None):
                                 progress = TransferProgress(series_id, artifact['id'], lease_id)
                             progress.update('downloading', offset, total, force=True)
                             try:
-                                with transport.stream('GET', f'{base}/{path}', headers=request_headers) as response:
+                                from .transcript_transport import transcript_stream
+                                source_response = (transcript_stream(transport, f'{base}/{path}', headers=request_headers)
+                                                   if kind == 'transcript' else transport.stream('GET', f'{base}/{path}', headers=request_headers))
+                                with source_response as response:
                                     response.raise_for_status()
                                     ranged = kind == 'recording' and response.status_code == 206
                                     expected = None
@@ -340,11 +361,25 @@ def archive_series(series_id, *, lease_id=None, artifact_ids=None):
             continue
         occurrence = by_id[session['id']]
         prefix = archive_prefix(series, occurrence, modules[0] if modules else {})
+        phase = 'preparing'
         try:
             client = client or storage_client()
-            client.get_blob_client(CONTAINER, prefix + '/attendance.csv').upload_blob(attendance_csv(session['attendance']).encode('utf-8'), overwrite=True)
+            phase = 'exporting'
+            csv_data = attendance_csv(session['attendance']).encode('utf-8')
+            phase = 'uploading_csv'
+            client.get_blob_client(CONTAINER, prefix + '/attendance.csv').upload_blob(csv_data, overwrite=True)
+            phase = 'reading'
             raw = read('SELECT raw_data FROM curriculum.live_session_attendance WHERE occurrence_id=%s', [session['id']])
-            client.get_blob_client(CONTAINER, prefix + '/teams-attendance-original.json').upload_blob(json.dumps(raw, default=str).encode('utf-8'), overwrite=True)
-        except Exception:
-            errors.append(f"Could not archive attendance for session {session['sessionNumber']}.")
+            phase = 'serializing'
+            raw_data = json.dumps(raw, default=str).encode('utf-8')
+            phase = 'uploading_original'
+            client.get_blob_client(CONTAINER, prefix + '/teams-attendance-original.json').upload_blob(raw_data, overwrite=True)
+        except Exception as failure:
+            status = getattr(failure, 'status_code', None) or getattr(getattr(failure, 'response', None), 'status_code', None)
+            status_label = f', HTTP {status}' if isinstance(status, int) and 400 <= status < 600 else ''
+            # Never include exception text, learner rows, URLs or credentials.
+            error = f"Could not archive attendance for session {session['sessionNumber']} during {phase} ({type(failure).__name__}{status_label}). Check worker logs and storage access."
+            log.warning('Attendance archive failed for session %s during %s (%s%s).',
+                        session['sessionNumber'], phase, type(failure).__name__, status_label)
+            errors.append(error)
     return errors

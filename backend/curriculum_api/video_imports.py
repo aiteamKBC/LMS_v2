@@ -25,9 +25,9 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_protect
 from login.permissions import require_role
 
-from .bunny_stream import BunnyStream, VideoImportError, is_bunny_url, playback_url
+from .bunny_stream import BunnyStream, FREE_COURSE_COLLECTION, VideoImportError, is_bunny_url, playback_url
 from .models import CurriculumVideoImport
-from .video_sources import download_url, download_video, source_url, validate_video
+from .video_sources import download_url, download_video, source_url, validate_video, youtube_url
 from .video_uploads import save_mp4, stored_video, stored_video_path
 
 logger = logging.getLogger(__name__)
@@ -50,7 +50,24 @@ def _settings(row):
     return json.loads(value) if isinstance(value, str) else value or {}
 
 
+def _unassigned_programme(row):
+    placeholders = {'', 'unassigned', 'unassigned programme', 'unassigned program',
+                    'not assigned', 'not assigned programme', 'not assigned program'}
+    return all(' '.join(str(row.get(key) or '').split()).casefold() in placeholders
+               for key in ('programme_id', 'programme_name'))
+
+
 def target(kind, target_id):
+    from .learning_storage import course, native_authoring_scope
+
+    # A standalone course's public reference is not an ordinary module row.
+    # Keep status, upload and worker reads on its own authoring projections.
+    native = kind == 'module' and course(target_id) is not None
+    with native_authoring_scope() if native else nullcontext():
+        return _target(kind, target_id)
+
+
+def _target(kind, target_id):
     v = _views()
     if kind == 'module':
         table, key = v.AUTHORING_MODULES_TABLE, 'module_catalogue_id'
@@ -83,6 +100,14 @@ def target(kind, target_id):
         scope['template_title'] = str(parent.get('title') or '')
     scope.update({'module_id': str(parent.get('module_catalogue_id') or (target_id if kind == 'module' else '')),
                   'module_title': str(module.get('title') or ''), 'target_kind': kind, 'target_id': target_id})
+    # Bunny routing only: an unplaced course can lack the standalone marker.
+    # Keep its saved programme fields/fingerprint and LMS course type intact.
+    # A week template needs an actual parent course; a real programme on either
+    # row must not be mistaken for an unassigned destination.
+    if module.get('source_type') == 'free_course' or (
+            module and scope['module_id'] and _unassigned_programme(module) and _unassigned_programme(parent)):
+        scope.update(free_course_module_id=scope['module_id'], free_course_name=scope['module_title'],
+                     course_type='free_course', collection_name=FREE_COURSE_COLLECTION)
     return component_table, rows, scope
 
 
@@ -106,7 +131,17 @@ def enqueue(kind, target_id, component, scope, *, file_hash='', title=''):
     })
     if not created:
         asset.requested_at = timezone.now()
-        asset.save(update_fields=['requested_at'])
+        fields = ['requested_at']
+        if (scope.get('free_course_module_id') and not asset.video_id
+                and asset.status in ('queued', 'failed', 'awaiting_file')):
+            # A pre-fix attempt has the same fingerprint but no standalone
+            # routing metadata. Retrying Save upgrades that existing request.
+            if asset.scope.get('collection_name') != FREE_COURSE_COLLECTION:
+                asset.collection_id = ''
+                fields.append('collection_id')
+            asset.scope = scope
+            fields.append('scope')
+        asset.save(update_fields=fields)
     if not created and asset.status == 'superseded':
         # Recheck a previously stored copy when the author selects it again.
         asset.source_at_start = original
@@ -144,34 +179,88 @@ def _matches_current_source(asset):
     return source_url(_settings(row)) == asset.source_at_start
 
 
+def _import_collection(asset, client):
+    course_id = asset.scope.get('free_course_module_id')
+    if not course_id:
+        from .bunny_programme_collections import programme_collection
+        return programme_collection(asset, client)
+    # Serialize collection discovery/creation for all free courses in this
+    # library. Course names identify videos, never separate collections.
+    # This short lock ends before any video download, upload or encoding poll.
+    with transaction.atomic():
+        anchor = CurriculumVideoImport.objects.select_for_update().filter(
+            library_id=asset.library_id, scope__collection_name=FREE_COURSE_COLLECTION,
+        ).order_by('created_at', 'id').first()
+        if anchor.collection_id:
+            return anchor.collection_id
+        anchor.collection_id = client.free_course_collection()
+        anchor.save(update_fields=['collection_id', 'updated_at'])
+        return anchor.collection_id
+
+
 def process(import_id, file_obj=None, *, session_lease_id=None):
+    from . import recording_retry
+    from .bunny_module_collections import KIND, process_collection
+    from coach_api.recordings_bunny import KIND as COACH_KIND, COLLECTION_KIND
+    coach_container = CurriculumVideoImport.objects.filter(pk=import_id, target_kind=COLLECTION_KIND).first()
+    if coach_container is not None:
+        from coach_api.recordings_bunny import ensure_collection
+        ensure_collection(coach_container, BunnyStream(coach_container.library_id))
+        return coach_container
+    container = CurriculumVideoImport.objects.filter(pk=import_id, target_kind=KIND).first()
+    if container is not None:
+        return process_collection(container)
     with transaction.atomic():
         asset = CurriculumVideoImport.objects.select_for_update().get(pk=import_id)
-        if asset.status in ('ready', 'superseded'):
-            if asset.target_kind == 'live_session' and asset.status == 'ready':
-                from .session_bunny import publish_outcome
-                publish_outcome(asset)
+        from .tutor_video_jobs import defer_to_worker
+        if defer_to_worker(asset):
             return asset
-        if asset.lease_until and asset.lease_until > timezone.now():
+        recording = asset.target_kind in recording_retry.KINDS
+        already_ready = asset.status == 'ready'
+        if asset.status == 'superseded' or (already_ready and not recording):
             return asset
-        if not asset.source_url and file_obj is None and not asset.video_id:
+        now = recording_retry.clock() if recording else timezone.now()
+        if asset.lease_until and asset.lease_until > now:
+            return asset
+        if recording and not already_ready and not recording_retry.due(asset, now):
+            return asset
+        if not already_ready and not asset.source_url and file_obj is None and not asset.video_id:
             asset.status, asset.error = 'failed', 'Choose the MP4 again to retry this upload.'
-            asset.save(update_fields=['status', 'error', 'updated_at'])
+            fields = ['status', 'error', 'updated_at']
+            if recording:
+                recording_retry.schedule(asset)
+                fields.append('scope')
+            asset.save(update_fields=fields)
             return asset
-        asset.lease_until = timezone.now() + timedelta(minutes=60)
-        asset.status, asset.error = 'uploading', ''
+        asset.lease_until = now + timedelta(minutes=60)
+        asset.status, asset.error = ('ready' if already_ready else 'uploading'), ''
         asset.save(update_fields=['lease_until', 'status', 'error', 'updated_at'])
+    failure_for_retry = None
+    failure_stage = 'transfer'
     try:
+        if already_ready:
+            return asset
+        if asset.target_kind == COACH_KIND:
+            from coach_api.recordings_bunny import transfer
+            transfer(asset)
+            return asset
         if asset.target_kind == 'live_session':
             from .session_bunny import transfer_recording
             transfer_recording(asset, lease_id=session_lease_id)
             return asset
+        if (asset.scope.get('free_course_module_id') and not asset.video_id
+                and asset.scope.get('collection_name') != FREE_COURSE_COLLECTION):
+            # Pending work from the earlier course-name route must use the
+            # shared destination. Existing remote videos are not moved here.
+            asset.scope = {**asset.scope, 'course_type': 'free_course', 'collection_name': FREE_COURSE_COLLECTION}
+            asset.collection_id = ''
+            asset.save(update_fields=['scope', 'collection_id', 'updated_at'])
         local_source = stored_video_path(asset.source_url)
         if asset.source_url and not local_source:
             download_url(asset.source_url)
         client = BunnyStream(asset.library_id)
         if not asset.collection_id:
-            asset.collection_id = client.collection(asset.scope.get('programme_id'), asset.scope.get('programme_name'))
+            asset.collection_id = _import_collection(asset, client)
             asset.save(update_fields=['collection_id', 'updated_at'])
         if not asset.video_id:
             recovered = client.find_import(asset.id)
@@ -186,7 +275,10 @@ def process(import_id, file_obj=None, *, session_lease_id=None):
             source_stream = (nullcontext(file_obj) if file_obj is not None else
                              stored_video(asset.source_url) if local_source else download_video(asset.source_url))
             with source_stream as stream:
-                validate_video(stream)
+                # YouTube imports have no byte cap. Device uploads and other
+                # sources retain their existing size checks, including retries.
+                youtube_source = file_obj is None and not local_source and bool(youtube_url(asset.source_url))
+                validate_video(stream, enforce_size_limit=not youtube_source)
                 if not asset.video_id:
                     # Verify/download the source before creating a remote object.
                     # Persist its ID before sending bytes so retries reuse it.
@@ -206,27 +298,50 @@ def process(import_id, file_obj=None, *, session_lease_id=None):
             asset.status = 'processing'
     except VideoImportError as exc:
         asset.status, asset.error = 'failed', str(exc)
-    except Exception:
+        failure_for_retry = exc
+    except Exception as exc:
+        failure_for_retry = exc
         # Do not log upstream exception text: it may contain a signed URL/key.
         logger.error('Curriculum video import %s failed unexpectedly.', asset.id)
         asset.status, asset.error = 'failed', 'The import could not finish. The original video is unchanged.'
     finally:
+        # Keep the lease while publishing: another worker must not publish or
+        # transfer this same asset between saving its outcome and linking it.
+        asset.save(update_fields=['status', 'error', 'updated_at'])
+        if recording:
+            try:
+                if asset.target_kind == 'live_session':
+                    from .session_bunny import publish_outcome
+                    publish_outcome(asset)
+                    asset.scope.pop('tutor_publication_pending', None)
+                else:
+                    from coach_api.recordings_bunny import publish
+                    publish(asset)
+            except Exception as failure:
+                if asset.target_kind == 'live_session' and asset.scope.get('tutor_video_binding'):
+                    asset.scope['tutor_publication_pending'] = True
+                if failure_for_retry is None:
+                    failure_stage = 'publication'
+                failure_for_retry = failure_for_retry or failure
+                logger.warning('Recording import %s publication needs retry (%s).', asset.pk, type(failure).__name__)
+                asset.status, asset.error = 'failed', 'The recording could not be linked to its session yet. It will be retried automatically.'
+            recording_retry.schedule(asset, failure=failure_for_retry, stage=failure_stage)
         asset.lease_until = None
-        asset.save(update_fields=['status', 'error', 'lease_until', 'updated_at'])
-        if asset.target_kind == 'live_session':
-            from .session_bunny import publish_outcome
-            publish_outcome(asset)
+        fields = ['status', 'error', 'lease_until', 'updated_at'] + (['scope'] if recording else [])
+        asset.save(update_fields=fields)
     return asset
 
 
 def run_pending(limit=20):
     from .video_changes import capture_pending
+    from .tutor_video_jobs import exclude_deferred_imports
 
     capture_pending(limit)
     now = timezone.now()
     pending = CurriculumVideoImport.objects.filter(status__in=['queued', 'processing', 'uploading']).filter(
         Q(lease_until__isnull=True) | Q(lease_until__lte=now),
-    ).order_by('updated_at')
+    ).exclude(target_kind__in=['coach_recording', 'coach_collection']).order_by('updated_at')
+    pending = exclude_deferred_imports(pending)
     ids = list(pending.values_list('id', flat=True)[:limit])
     for import_id in ids:
         process(import_id)

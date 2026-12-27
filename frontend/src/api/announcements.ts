@@ -7,6 +7,9 @@
 // stays tiny because the banner that imports it is on every page.
 // ============================================================================
 
+import { createCachedResource } from './cachedRequest';
+import { withCallerSignal } from './learnerRead';
+
 export interface Announcement {
   id: number;
   message: string;
@@ -16,11 +19,19 @@ export interface Announcement {
   endsAt: string;
 }
 
-export async function fetchActiveAnnouncements(signal?: AbortSignal): Promise<Announcement[]> {
-  const res = await fetch('/login_api/announcements/', { credentials: 'include', signal });
+// The feed is public. Sending a session cookie needlessly runs the signed-in
+// identity checks before reading the same banners everyone can see.
+// Share pending reads across StrictMode cleanup; completed reads stay fresh.
+const activeAnnouncements = createCachedResource<Announcement[]>('public-announcements', async () => {
+  const res = await fetch('/login_api/announcements/', { credentials: 'omit' });
   if (!res.ok) throw new Error(`Announcements request failed (${res.status})`);
   const data = await res.json() as { announcements?: Announcement[] };
   return data.announcements ?? [];
+}, 0, 1);
+
+export function fetchActiveAnnouncements(signal?: AbortSignal): Promise<Announcement[]> {
+  if (signal?.aborted) return Promise.reject(new DOMException('The operation was aborted.', 'AbortError'));
+  return withCallerSignal(activeAnnouncements.read('active'), signal);
 }
 
 /** Near-black or white, whichever reads better on `hex` (WCAG relative luminance). */

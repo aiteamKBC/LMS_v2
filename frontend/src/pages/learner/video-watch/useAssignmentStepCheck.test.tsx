@@ -22,6 +22,16 @@ it('allows optional evidence to be empty and ignores missing future requirements
   await waitFor(() => expect(result.current.ready).toBe(true));
 });
 
+it('opens the next tab for an approved answer file while leaving learning for final checks', async () => {
+  const snapshot = JSON.stringify({ monthlyAssignment: { answerFile: { id: 'answer-1', name: 'Work.pdf' } } });
+  vi.mocked(checkMonthlyAssignment).mockResolvedValue(checks('learning'));
+  const { result } = renderHook(() => useAssignmentStepCheck(snapshot, 0, true));
+  await waitFor(() => expect(result.current.ready).toBe(true));
+  vi.mocked(checkMonthlyAssignment).mockResolvedValue(checks('answer'));
+  result.current.retry();
+  await waitFor(() => expect(result.current.missing[0]?.key).toBe('answer'));
+});
+
 it('invalidates success immediately on edit and ignores an old response', async () => {
   let resolveOld: (value: ReturnType<typeof checks>) => void = () => {};
   vi.mocked(checkMonthlyAssignment).mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve; })).mockResolvedValueOnce(checks('answer'));

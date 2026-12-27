@@ -8,6 +8,7 @@ from login.permissions import require_role
 from . import session_results
 from .attendance_identity import staff_roles
 from .recordings_day_policy import day_results, day_key
+from .session_media_policy import active_artifacts
 
 
 @require_GET
@@ -40,7 +41,7 @@ def lecture_day_results(request, series_id, session_number):
         for row in records:
             row['raw_data'] = session_results.json_value(row.get('raw_data'), {})
             row['intervals'] = session_results.json_value(row.get('intervals'), [])
-        files = session_results.read('SELECT id,created_datetime,end_datetime FROM curriculum.live_session_artifacts WHERE occurrence_id=%s', [occurrence_id])
+        files = active_artifacts(session_results.read('SELECT id,occurrence_id,metadata,created_datetime,end_datetime FROM curriculum.live_session_artifacts WHERE occurrence_id=%s', [occurrence_id]))
         return JsonResponse(day_results(session, records, files, date, zone))
     except DatabaseError:
         return session_results.unavailable()

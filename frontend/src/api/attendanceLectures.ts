@@ -14,6 +14,8 @@ export interface AttendanceLecture {
   startTime: string; endTime: string; durationMinutes: number | null;
   startsAt?: string | null; endsAt?: string | null; joinUrl?: string;
   componentHref?: string;
+  /** Authored training week of the mapped component; independent of occurrence rescheduling. */
+  weekId?: string;
   tutor?: string; coach?: string; attendanceConfirmed?: boolean; creditedMinutes?: number | null;
   contentSummary: string; ksbs: string[]; activities: LectureActivity[];
   ksbScope?: 'lecture' | 'activities' | 'module' | null;
@@ -21,6 +23,10 @@ export interface AttendanceLecture {
   rawStatus?: string;
   effectiveStatus?: string;
   counted?: boolean;
+  /** Explicit curriculum classification; does not change the attendance register. */
+  countsTowardLectureProgress?: boolean;
+  /** Live attendance outcome, kept separate from recording completion. */
+  liveAttendanceStatus?: string;
   rawAttendanceStatus?: string;
   effectiveAttendanceStatus?: string;
   effectiveAttendance?: 0 | 1 | null;

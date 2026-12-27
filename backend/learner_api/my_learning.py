@@ -16,19 +16,34 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 from login.permissions import learner_self_or_staff
 from old_otjh.service import ServiceError
+from old_otjh.repository import request_read_scope
 from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
+from curriculum_api.learning_storage import read_sql
 
 from .response_cache import cached_learner_read
+from .weekly_read_cache import weekly_read_scope
+from .subject_dates import schedule_read_scope
 from . import canonical_learning as canonical
 from .journal_sources import learner_journal_view, enabled as journal_enabled
 from .learner_detail import SOURCE_MODELS
 from .learning_plan import effective_training_plan, request_preset_cache
 from .progress_rules import progress_counts_as_achieved
+from .activity_requirements import has_required_hours, required_counts
+from .legacy_planned_hours import is_imported_module, planned_hours
+from .planned_module_metadata import with_legacy_targets
 from .projection_performance import projection_stage, local_catalogue_trace
 
 SOURCE_FIELDS = ('id', 'aptem_id', 'email', 'programme', 'cohort', 'group',
                  'learning_plan', 'training_plan', 'modules', 'weeks', 'components', 'learner_type', 'username')
 UK = ZoneInfo('Europe/London')
+
+# Verified Old LMS course and imported module identities for the historical Free
+# courses in KBC-001336. The Marketing course uses its owned legacy identity
+# when the standalone catalogue does not have an entry for it.
+HISTORICAL_FREE_COURSE_DISPLAY_IDS = {
+    ('legacy:89537', 'MOD-202608220A19E33C5552'): 'FREECOURSE-MM-MOD-202608220A19E33C5552',
+    ('legacy:102420', 'MOD-20260822DE3E29E1444E'): 'legacy:102420',
+}
 
 
 def percent(done, total):
@@ -45,17 +60,21 @@ def catalogue_module_rows(cur, ids, *, identity_metadata):
     from .training_plan_dashboard import rows, plan_module, is_educational_live_session_week
     from .student_activity import _builder_cover_url
     from .subject_origins import imported_course_links
-    cur.execute('''SELECT m.module_catalogue_id AS id,m.title,m.cover_image_url,
+    from .builder_activity_dates import STUDY_WEEK_SCHEDULE_SQL
+    from .module_hours import planned_module_sql
+    cur.execute(read_sql(f'''SELECT m.module_catalogue_id AS id,m.title,m.cover_image_url,
         m.start_date,m.end_date,m.tutor_name,m.programme_id,m.programme_name,
-        m.cohort_name,m.group_name,m.total_otjh,m.sessions_number,m.source_type,m.source_id,
+        m.cohort_name,m.group_name,{planned_module_sql()} AS total_otjh,m.total_otjh AS authored_total_otjh,
+        m.weeks_number,m.sessions_number,m.source_type,m.source_id,
         m.session_week_day,m.session_start_time,m.session_end_time,m.cohort_id,
-        to_jsonb(m)->'session_overrides' AS session_overrides
+        to_jsonb(m)->'session_overrides' AS session_overrides,
+        {STUDY_WEEK_SCHEDULE_SQL} AS study_schedule
         FROM curriculum.modules m WHERE m.module_catalogue_id=ANY(%s)
           AND (m.deleted_at IS NULL OR COALESCE(m.deleted_via_parent,'')<>'')
-        ORDER BY m.title''',[ids])
+        ORDER BY m.title''', cur.db),[ids])
     found = rows(cur)
-    modules = {r['id']:plan_module({**r,'weeks_number':None}) for r in found}
-    cur.execute(f'''WITH live_counts AS (
+    modules = {r['id']:plan_module(r) for r in found}
+    cur.execute(read_sql(f'''WITH live_counts AS (
         SELECT c.module_catalogue_id,c.week_id,count(*) AS live_session_count
         FROM curriculum.components c WHERE c.module_catalogue_id=ANY(%s)
           AND lower(replace(coalesce(c.type,''),'-','_'))='live_session'
@@ -67,13 +86,14 @@ def catalogue_module_rows(cur, ids, *, identity_metadata):
           ON live_counts.module_catalogue_id=w.module_catalogue_id AND live_counts.week_id=w.id
         WHERE w.module_catalogue_id=ANY(%s)
           AND {visible_week_sql('w')}
-        ORDER BY w.display_order,w.week_number,w.id''',[ids,ids])
+        ORDER BY w.display_order,w.week_number,w.id''', cur.db),[ids,ids])
     weeks = rows(cur)
     for week in weeks:
         module = modules.get(week['module_catalogue_id'])
         if module and is_educational_live_session_week(week['title']):
             module['educational_session_count'] += max(0,int(week['live_session_count'] or 0))
     identity_metadata.update(module_titles={r['id']:r['title'] for r in found},
+        free_course_module_ids=[r['id'] for r in found if r.get('source_type') == 'free_course'],
         weeks=[(r['id'],r['module_catalogue_id'],r['title'],r['week_number'],r['display_order']) for r in weeks],
         covers={f"current:{r['id']}":_builder_cover_url(r.get('cover_image_url')) for r in found},
         quiz_modules={r['id']:{'module':r['title'],'programmeId':r.get('programme_id') or '',
@@ -96,6 +116,28 @@ def session_instant(value):
     return (at.replace(tzinfo=timezone.utc) if at.tzinfo is None else at).astimezone(timezone.utc)
 
 
+def last_activity_at(record):
+    """Saved learner work only; authored/upload dates never anchor a resume."""
+    if not record.get('startedAt') and record.get('timeTrackingSource') in {'verified_teams_attendance', 'manual_attendance'}:
+        return None
+    instants = [at for key in ('startedAt', 'submittedAt', 'started_at', 'submitted_at',
+                              'reporting_started_at', 'reporting_ended_at')
+                if (at := session_instant(record.get(key))) is not None]
+    return max(instants).isoformat() if instants else None
+
+
+def native_activity_times(native):
+    times = {}
+    for bucket in ('quizAttempts', 'videoProgress', 'componentProgress'):
+        for record in native.get(bucket, []):
+            key = ('component', str(record['componentId'])) if record.get('componentId') else (
+                ('quiz', str(record['quizId'])) if record.get('quizId') is not None else None)
+            at = last_activity_at(record)
+            if key and at:
+                times[key] = max(times.get(key, ''), at)
+    return times
+
+
 def course_facts(owner, records, courses):
     """Minimal catalogue identities for exact denominator/lineage and card search.
 
@@ -104,18 +146,17 @@ def course_facts(owner, records, courses):
     membership exclusions. One canonical row contributes hours once per course.
     """
     from .course_catalogue_display import retain_learner_schedule
-    definitions = canonical.query('''SELECT a.source_activity_id,a.source_activity_title,a.source_activity_type,
+    from .catalogue_fact_encoding import COURSE_FIELDS, fact_sql, restore_fact
+    definitions = canonical.query(f'''SELECT a.source_activity_id,a.source_activity_title,a.source_activity_type,
         a.source_section_ref,a.source_section_title,a.source_position AS position,
         c.source_course_ref,
-        jsonb_build_object('quiz_id',a.source_payload->'quiz_id','activity_id',a.source_payload->'activity_id',
-            'parent_activity_id',a.source_payload->'parent_activity_id','section_title',a.source_payload->'section_title',
-            'section_order',coalesce(a.source_payload->'section_order',a.source_payload#>'{live_catalogue_recovery,section_order}'),
-            'component_order',coalesce(a.source_payload->'component_order',a.source_payload#>'{live_catalogue_recovery,component_order}'),
-            'created_at',a.source_payload->'created_at','created_at_utc',a.source_payload->'created_at_utc') AS source_payload
+        {fact_sql(COURSE_FIELDS, compact=True)} AS source_payload
         FROM curriculum.source_activities a
         JOIN curriculum.source_courses c ON c.id=a.source_course_id AND c.deleted_at IS NULL
         WHERE a.source_course_id=ANY(%s) AND a.deleted_at IS NULL AND a.source_system='old_lms'
         ORDER BY c.id,a.source_position NULLS LAST,a.id''', [[c['id'] for c in courses]]) if courses else []
+    definitions = [{**definition, 'source_payload': restore_fact(definition.get('source_payload'),
+        [name for name, _ in COURSE_FIELDS])} for definition in definitions]
     from .progress_demo import catalogue as demo_catalogue
     definitions = demo_catalogue(courses, [dict(d) for d in canonical.learner_course_catalogue(courses, definitions)])
     by_key = {(str(d['source_course_ref']), d['source_activity_id']): d for d in definitions}
@@ -133,6 +174,9 @@ def course_facts(owner, records, courses):
             course = str(definition['source_course_ref'])
             key = (course, definition['source_activity_id'])
             retain_learner_schedule(definition, record, completed=is_done)
+            at = last_activity_at(record) if is_started or is_done else None
+            if at:
+                definition['_last_activity_at'] = max(definition.get('_last_activity_at', ''), at)
             if is_started:
                 started.add(key)
             record_ids[key].add(record_id)
@@ -140,6 +184,10 @@ def course_facts(owner, records, courses):
                 done.add(key)
             if course not in counted and is_actual:
                 hours[course] += actual_hours
+            # Same primary placement and sum as recorded_course_items: a linked
+            # quiz must not inherit its material's planned time/Required badge.
+            if course not in counted and record.get('journal_planned_hours') is not None:
+                definition['_planned_hours'] = definition.get('_planned_hours', 0) + float(record['journal_planned_hours'])
             counted.add(course)
     return definitions, done, started, hours, record_ids
 
@@ -198,13 +246,17 @@ def next_title(items, today):
     return next((i['title'] for i in entries if not i['completed']), None)
 
 
-def assemble_cards(native, current, courses, definitions, done, started, hours, metadata, records, modules, credits, *, search=None, include_activity_items=False, show_current_replacements=False):
+def assemble_cards(native, current, courses, definitions, done, started, hours, metadata, records, modules, credits, *, search=None, include_activity_items=False, show_current_replacements=False, ksb_mappings=None):
     """Programme-wide counts with the same explicit import/replacement identities as My Learning."""
     from .progress_transfer_policy import merged_percent
     from .progress_demo import credit as demo_credit
     from .training_plan_dashboard import _canonical_module_progress, module_record_index
     from .live_session_progress import supplement_module_hours
     from .course_catalogue_display import catalogue_display_context, read_export_placements, display_schedule
+    from .subject_content import clean_text
+
+    def title_key(title):
+        return clean_text(title).casefold()
     # Required only for the visible next-activity preview. SQL expands narrow
     # placement metadata; no course curriculum JSON is transferred to Python.
     if search is None:
@@ -217,9 +269,12 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
         legacy[course].append({'activity_id': f'catalogue:{course}:{ref}', 'group_id': int(course),
             'source_activity_id': int(ident) if ident.isdigit() else 0, 'catalogue_kind': kind,
             'completed': (course, ref) in done, 'started': (course, ref) in started,
+            'required': has_required_hours(d.get('_planned_hours')),
             '_course_ref': course, 'title': d['source_activity_title'], 'section_title': d.get('source_section_title'),
-            'schedule': display_schedule(d) or {}, 'position': d.get('position') or 0})
+            'schedule': display_schedule(d) or {}, 'position': d.get('position') or 0,
+            'lastActivityAt': d.get('_last_activity_at')})
     native_component_count = len(native.get('components', []))
+    activity_times = native_activity_times(native) if search is None else {}
     components = [*native.get('components', []), *native.get('retiredQuizComponents', [])]
     from .replacement_learning import project_approved_learning, approved_retained_components
     components = project_approved_learning(components, metadata['replacement_settings'], metadata.get('progress_transfers', []))
@@ -254,7 +309,7 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
     for module in current:
         ref = f"current:{module['id']}"
         if ref in replaced:
-            skipped_titles.add(module['title'].strip().casefold())
+            skipped_titles.add(title_key(module['title']))
             continue
         by_id.setdefault(ref, dict(id=ref, title=module['title'], source='current', moduleId=module['id'], _items=[]))
     activity_ids = defaultdict(set)
@@ -263,7 +318,7 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
     for index, c in enumerate(components):
         ref = f"current:{c['moduleId']}" if c.get('moduleId') else f"unlinked:{c.get('module')}"
         if ref in replaced:
-            skipped_titles.add(str(c.get('module') or '').strip().casefold())
+            skipped_titles.add(title_key(c.get('module')))
             extension = continuations.get(ref)
             if not extension or c.get('componentId') not in extension['componentIds']:
                 continue
@@ -291,14 +346,18 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
                     placement.update(month=raw[:7],week_start=monday.isoformat(),week_end=(monday+timedelta(days=6)).isoformat())
             if delivery:
                 placement['delivery_week'] = delivery
+        saved_at = max(activity_times.get(('component', str(c.get('componentId'))), ''),
+                       activity_times.get(('quiz', str((c.get('quizMeta') or {}).get('quizId'))), '')) or None
         subject['_items'].append(dict(id=ident, title=c.get('component') or '', completed=native_done(c, native) if search is None else False,
+            lastActivityAt=saved_at,
             position=index, week=c.get('week'), weekId=c.get('weekId'), schedule=placement, component=c,
             started=(c.get('componentId') in attempted_components or str((c.get('quizMeta') or {}).get('quizId')) in attempted_quizzes) if c.get('isQuiz') else False))
-    titles = {s['title'].strip().casefold() for s in by_id.values()} | skipped_titles
+    titles = {title_key(s['title']) for s in by_id.values()} | skipped_titles
     for title in native.get('modules', []):
-        if title.strip().casefold() not in titles:
+        key = title_key(title)
+        if key not in titles:
             by_id[f'unlinked:{title}'] = dict(id=f'unlinked:{title}', title=title, source='current', _items=[])
-            titles.add(title.strip().casefold())
+            titles.add(key)
     module_list = list(modules.values())
     progress_index = module_record_index(records,module_list) if search is None else None
     for ref, transfer in approved.items():
@@ -324,6 +383,7 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
             cards.append({'id':subject['id'], '_matches':any(search in i['title'].lower() for i in items)})
             continue
         count, complete = len(items), sum(i['completed'] for i in items)
+        required_total, required_done = required_counts(items)
         module = modules.get(subject.get('moduleId'))
         imported = subject['source'] == 'legacy' and subject['id'] in metadata['imported_courses'].values()
         if imported:
@@ -339,11 +399,17 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
         if historical is not None:
             subject['legacyProgressReference'] = historical
         subject.update(activityCount=count, completedActivityCount=complete, progress=percent(complete, count),
+            requiredActivityCount=required_total,
+            completedRequiredActivityCount=required_done,
             status='Completed' if count and complete == count else 'In progress' if any(i['completed'] or i.get('started') for i in items) else 'Upcoming',
             nextTitle=next_title(items, today),
             finalTestPassed=any(i.get('component', {}).get('isQuiz') and 'final' in i['title'].lower() and native_done({k:v for k,v in i['component'].items() if k not in ('previousLearning','attendanceCompleted')}, native) for i in items),
             planModule={k: module.get(k) for k in ('start_date','end_date','tutor_name','total_otjh','educational_session_count','programme_name','cohort_name','group_name')} if module else None,
             actualHours=subject.pop('_hours',None) if subject['source'] == 'legacy' or subject.get('replacementCourseRef') else progress.get(subject.get('moduleId'), {}).get('hours', {}).get('actual'))
+        actual_learning_hours = subject['actualHours']
+        saved_at = max((i.get('lastActivityAt') or '' for i in items), default='')
+        if saved_at:
+            subject['lastActivityAt'] = saved_at
         demo = demo_credit(next((course for course in courses if subject['id'] == f"legacy:{course['source_course_ref']}"), None))
         if demo:
             subject.update(demo, status='In progress' if demo['progress'] else 'Upcoming')
@@ -365,27 +431,36 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
             native_records = [record for record in records if str(record['id']) not in previous_ids]
             native_hours = supplement_module_hours(_canonical_module_progress(native_records, module_list), native_records, credits)
             subject['actualHours'] = round(transfer['hours'] + (native_hours.get(subject.get('moduleId'), {}).get('hours', {}).get('actual') or 0), 6)
+            actual_learning_hours = subject['actualHours']
             # Keep the component-derived status, including a started native
             # attempt with no completed components yet (0% is not "Upcoming").
+        if ksb_mappings is not None:
+            from .my_learning_ksbs import card_ksb_progress
+            subject['ksbProgress'] = card_ksb_progress(items, ksb_mappings)
         if include_activity_items:
+            # Recorded course hours, excluding pending transfer and demo summaries.
+            # Keep the ordinary card's presentation unchanged.
+            subject['_actualLearningHours'] = None if subject.get('demoProgress') else actual_learning_hours
             # Internal curriculum-directory projection of this exact population.
             # Bodies, evidence and resource URLs never leave the reader.
             subject['_activityItems'] = [dict(
                 completed=bool(item['completed']), schedule=item.get('schedule') or {},
             ) for item in items]
         cards.append(subject)
+    return cards, {} if search is not None else card_totals(cards)
+
+
+def card_totals(cards):
     def totals(source):
         rows = [c for c in cards if c['source'] == source]
         total, complete = sum(c['activityCount'] for c in rows), sum(c['completedActivityCount'] for c in rows)
         weighted = sum(c['progress'] * c['activityCount'] for c in rows)
         return {'subjects': len(rows), 'total': total, 'completed': complete, 'percent': round(weighted/total, 2) if total else 0}
-    if search is not None:
-        return cards, {}
-    return cards, {'current': totals('current'), 'previous': totals('legacy'),
-                   'subjectCount': sum(not c.get('previousLearningFor') for c in cards)}
+    return {'current': totals('current'), 'previous': totals('legacy'),
+            'subjectCount': sum(not c.get('previousLearningFor') for c in cards)}
 
 
-def load_context(source, owner, subject_id=None, *, purpose='catalogue', records_override=None, include_personal_replacements=False):
+def load_context(source, owner, subject_id=None, *, purpose='catalogue', records_override=None, include_personal_replacements=False, approved_replacements_only=False):
     """One request-local owner/assignment/ledger snapshot; no write-on-read path."""
     from .weekly_learning import build_learning_content_summary
     from .dashboard_tabs import install_request_caches
@@ -438,7 +513,8 @@ def load_context(source, owner, subject_id=None, *, purpose='catalogue', records
         content_source.learning_plan = content_plan
     with projection_stage('native_learning'):
         native = build_learning_content_summary(content_source, source.pk, learning_summary=True, assigned_modules=content_plan,
-            identities_only=True, preserve_legacy=True, strict=True, resolved_metadata=resolved)
+            identities_only=True, preserve_legacy=True, strict=True, resolved_metadata=resolved,
+            **({'include_presentation': False} if subject_id is None and purpose == 'catalogue' else {}))
     if subject_id is None and purpose == 'catalogue':
         with projection_stage('attendance_completion'):
             native['components'] = annotate_attendance_completion(native['components'], profile)
@@ -466,9 +542,9 @@ def load_context(source, owner, subject_id=None, *, purpose='catalogue', records
             covers = resolved['covers']
             builder = {f'current:{mid}': {'id':mid, 'title':modules[mid]['title']} for mid in resolved['module_titles']}
         elif purpose == 'search':
-            cur.execute('''SELECT m.module_catalogue_id,m.title FROM curriculum.modules m
+            cur.execute(read_sql('''SELECT m.module_catalogue_id,m.title FROM curriculum.modules m
                 WHERE (m.deleted_at IS NULL OR COALESCE(m.deleted_via_parent,'')<>'')
-                  AND m.module_catalogue_id=ANY(%s)''',[ids])
+                  AND m.module_catalogue_id=ANY(%s)''', connections['enrolment']),[ids])
             from .subject_content import clean_text
             covers, builder = {}, {f'current:{mid}':{'id':mid,'title':clean_text(title)} for mid,title in cur.fetchall()}
         else:
@@ -490,17 +566,23 @@ def load_context(source, owner, subject_id=None, *, purpose='catalogue', records
             {key[8:] for key in {**imports, **replacements} if key[8:] not in approved_modules}
             | matched_modules
         ) & set(ids))
+        if approved_replacements_only:
+            # Cards only revalidate saved approved matches. Transfer review
+            # still uses the default full provenance read to propose matches.
+            # Keep every component in a matched module for ambiguity checks,
+            # including approvals whose original course mapping was removed.
+            settings_modules = sorted(matched_modules & set(ids))
         settings_ids = list(dict.fromkeys(c['componentId']
             for c in [*native['components'], *native.get('retiredQuizComponents', [])]
             if c.get('componentId') and c.get('moduleId') in settings_modules))
         if settings_ids and purpose != 'search':
             with projection_stage('replacement_settings'):
-                cur.execute('''SELECT id,jsonb_build_object('legacySettings',
+                cur.execute(read_sql('''SELECT id,jsonb_build_object('legacySettings',
                     CASE WHEN jsonb_typeof(settings_json->'legacySettings')='object' THEN
                         jsonb_build_object('sourceLessonId',settings_json->'legacySettings'->'sourceLessonId',
                                            'sourceMaterialKey',settings_json->'legacySettings'->'sourceMaterialKey')
                     ELSE settings_json->'legacySettings' END)
-                    FROM curriculum.components WHERE module_catalogue_id=ANY(%s) AND id=ANY(%s)''',
+                    FROM curriculum.components WHERE module_catalogue_id=ANY(%s) AND id=ANY(%s)''', connections['enrolment']),
                     [settings_modules, settings_ids])
                 settings = dict(cur.fetchall())
         with projection_stage('activity_dates'):
@@ -510,22 +592,118 @@ def load_context(source, owner, subject_id=None, *, purpose='catalogue', records
         definitions, done, started, hours, record_ids = course_facts(owner, records, selected_courses)
     metadata = dict(covers=covers, builder_subjects=builder, current_subjects=current, activity_dates=dates,
         imported_courses=imports, replacement_courses=replacements, previous_learning_groups=groups,
-        replacement_settings=settings, record_ids=record_ids, modules=modules)
+        replacement_settings=settings, record_ids=record_ids, modules=modules,
+        free_course_module_ids=resolved.get('free_course_module_ids', []) if resolved is not None else [])
     metadata['progress_transfers'] = transfers
     return assigned, ids, records, native, courses, definitions, done, started, hours, metadata, credits
 
 
-def read_catalogue(source, kind, owner, *, upcoming_only=False):
+def historical_free_course_ids(cards):
+    """Resolve Free Course copies of owned Old LMS cards using import IDs."""
+    legacy_cards = [card for card in cards if card['source'] == 'legacy' and not card.get('previousLearningFor')]
+    refs = [card['id'].removeprefix('legacy:') for card in legacy_cards]
+    if not refs:
+        return {}
+    placeholders = ', '.join(['%s'] * len(refs))
+    # The MBA import retained its original module ID in the Free Course ID.
+    # A live programme module or an ambiguous match keeps the legacy card in My courses.
+    matches = canonical.query(f'''WITH lineage AS (
+        SELECT sc.source_course_ref, min(sc.curriculum_module_ref) AS curriculum_module_ref,
+               min(legacy.module_id) AS module_id
+        FROM curriculum.source_courses sc
+        JOIN "MBA".course_curriculum legacy ON cast(legacy.course_id AS text)=sc.source_course_ref
+        WHERE sc.source_course_ref IN ({placeholders})
+          AND sc.source_system='old_lms' AND sc.deleted_at IS NULL
+        GROUP BY sc.source_course_ref
+        HAVING count(DISTINCT sc.id)=1 AND count(DISTINCT legacy.module_id)=1
+    ), matches AS (
+        SELECT lineage.source_course_ref, min(f.id) AS free_course_id
+        FROM lineage JOIN curriculum.free_courses f
+          ON f.id IN ('FREECOURSE-MM-' || lineage.module_id, 'FREECOURSE-MBA-' || lineage.module_id)
+        WHERE f.deleted_at IS NULL AND f.converted_at IS NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM curriculum.modules m
+              WHERE m.module_catalogue_id IN (lineage.curriculum_module_ref, lineage.module_id, f.id)
+                AND m.source_type IS DISTINCT FROM 'free_course'
+                AND (m.deleted_at IS NULL OR coalesce(m.deleted_via_parent,'')<>'')
+          )
+        GROUP BY lineage.source_course_ref
+        HAVING count(DISTINCT f.id)=1
+    )
+    SELECT source_course_ref, free_course_id FROM matches
+    WHERE free_course_id IN (
+        SELECT free_course_id FROM matches GROUP BY free_course_id HAVING count(*)=1
+    )''', refs)
+    free_ids = {f"legacy:{row['source_course_ref']}": row['free_course_id'] for row in matches}
+    for card in legacy_cards:
+        display_id = HISTORICAL_FREE_COURSE_DISPLAY_IDS.get((card['id'], card.get('moduleId')))
+        if display_id:
+            free_ids.setdefault(card['id'], display_id)
+    return free_ids
+
+
+@weekly_read_scope()
+@request_read_scope()
+@schedule_read_scope()
+def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_only=False):
     from .subject_store import covers_for
-    assigned, ids, records, native, courses, definitions, done, started, hours, metadata, credits = load_context(source, owner)
+    assigned, ids, records, native, courses, definitions, done, started, hours, metadata, credits = load_context(
+        source, owner, approved_replacements_only=True)
     modules = metadata['modules']
+    ksb_mappings = None
+    if not upcoming_only:
+        from .my_learning_ksbs import read_card_ksb_mappings
+        # Hidden Free courses still participate in global identity/lineage
+        # reconciliation above, but their card percentages are never returned.
+        # Keep every placement of a visible component ID in the mapping read.
+        free_ids = set(metadata.get('free_course_module_ids', []))
+        mapping_native = native
+        if free_ids:
+            # A hidden native import can contribute continuation activities to
+            # a visible historical card, so retain its mappings too.
+            hidden_only_ids = free_ids - {ref[8:] for ref in metadata['imported_courses']
+                if ref.startswith('current:')}
+            visible_ids = {str(c['componentId']) for bucket in ('components', 'retiredQuizComponents')
+                for c in native.get(bucket, []) if c.get('componentId') and c.get('moduleId') not in hidden_only_ids}
+            mapping_native = {**native, **{bucket: [c for c in native.get(bucket, [])
+                if str(c.get('componentId')) in visible_ids] for bucket in ('components', 'retiredQuizComponents')}}
+        with projection_stage('card_ksbs'):
+            ksb_mappings = read_card_ksb_mappings(owner, mapping_native, metadata['record_ids'])
+            if card_metrics_only:
+                from .my_learning_ksbs import read_catalogue_ksb_mappings
+                # Employer percentages include unstarted imported assignments.
+                # Preserve recorded mappings (including explicitly empty ones)
+                # and the ordinary learner catalogue's existing contract.
+                ksb_mappings = {**read_catalogue_ksb_mappings(owner, definitions), **ksb_mappings}
     with projection_stage('card_aggregation'):
         cards, summary = assemble_cards(native, metadata['current_subjects'], courses, definitions, done, started, hours, metadata, records, modules, credits,
-                                       show_current_replacements=True)
+                                       show_current_replacements=True, ksb_mappings=ksb_mappings)
+        planned_modules = with_legacy_targets(cards, modules)
+        for card in cards:
+            module = planned_modules.get(card.get('moduleId') or card['id'].removeprefix('current:')) or {}
+            if is_imported_module(card['id'], module):
+                card['plannedHours'] = planned_hours(card['id'], module, owner)
+                if card.get('planModule') is not None:
+                    card['planModule'] = {**card['planModule'], 'total_otjh': card['plannedHours']}
+        # Standalone assignments open from Free courses. Keep their ownership,
+        # content and actual-hours records intact; this is only the My courses list.
+        free_ids = set(metadata.get('free_course_module_ids', []))
+        if free_ids:
+            cards = [card for card in cards if (card.get('moduleId') or (
+                card['id'][8:] if card['id'].startswith('current:') else None)) not in free_ids]
+            summary = card_totals(cards)
+    if card_metrics_only:
+        # Employer observers need the exact learner card activities, points and hours,
+        # without covers, upcoming navigation or programme-wide hour reads.
+        return {'modules': [{key: card.get(key) for key in ('id', 'moduleId', 'activityCount', 'completedActivityCount', 'progress',
+                                                         'ksbProgress', 'actualHours', 'plannedHours', 'planModule')
+                             if key != 'plannedHours' or key in card}
+                            for card in cards]}
     if upcoming_only:
         # Reuse native completion before selecting deadlines, just as the
         # initial catalogue does. No cover or programme metric reads on expansion.
         return dict(upcoming=upcoming_links(source,kind,ids,native,metadata,{c['id'] for c in cards}))
+    historical_ids = historical_free_course_ids(cards)
     from .my_learning_activity import card_teaching_activity
     with projection_stage('teaching_activity'):
         module_activity = card_teaching_activity(cards)
@@ -534,6 +712,8 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False):
         covers = {**metadata['covers'], **{ref:_cover_url(path) for ref,path in covers_for([c['id'] for c in cards if c['source']=='legacy']).items()}}
     for card in cards:
         card['cover'] = covers.get(card['id']) or None
+        if card['id'] in historical_ids:
+            card['freeCourseId'] = historical_ids[card['id']]
         # Native module identity is encoded by its stable navigation ID.
         if card['source'] == 'current':
             card.pop('moduleId', None)
@@ -640,6 +820,20 @@ def read_module(source, kind, owner, subject_id):
     from .student_activity_data import summarize_activities
     from .training_plan_dashboard import plan_sessions
     from .dashboard_training import module_rows
+    from .mappers import stored_training_plan
+    from .subject_content import clean_text
+
+    if subject_id.startswith('unlinked:'):
+        title = clean_text(subject_id[9:]).casefold()
+        if title:
+            saved = stored_training_plan(source) or []
+            matches = {str(entry['moduleId']) for entry in saved
+                       if entry.get('moduleId') and clean_text(entry.get('moduleTitle')).casefold() == title}
+            has_idless = any(not entry.get('moduleId') and clean_text(entry.get('moduleTitle')).casefold() == title
+                             for entry in saved)
+            if not has_idless and len(matches) == 1:
+                subject_id = f'current:{next(iter(matches))}'
+
     assigned, ids, records, native, courses, definitions, done, started, hours, metadata, credits = load_context(source, owner, subject_id)
     owned = {f"legacy:{int(c['source_course_ref'])}":c for c in courses}
     valid = {f'current:{mid}' for mid in ids} | set(owned) | {f"unlinked:{entry['moduleTitle']}" for entry in assigned if not entry.get('moduleId') and entry.get('moduleTitle')}
@@ -682,6 +876,12 @@ def read_module(source, kind, owner, subject_id):
     course_refs = [str(owned[subject_id]['source_course_ref'])] if subject_id.startswith('legacy:') else []
     activity = canonical.source_subjects(source.pk,summarize_activities,owner=owner,records=records,
         include_totals=False,course_ids=course_refs,module_ids=[]) if course_refs else None
+    if activity:
+        record_times = {str(record['id']): last_activity_at(record) for record in records}
+        for item in activity['activities']:
+            saved_at = max((record_times.get(str(ref)) or '' for ref in item.get('record_ids', [])), default='')
+            if saved_at:
+                item['last_activity_at'] = saved_at
     demo_course = owned.get(subject_id)
     if activity and (demo_course or {}).get('demo_progress'):
         excluded = set(demo_course['demo_progress']['excluded_activity_refs'])
@@ -698,10 +898,10 @@ def read_module(source, kind, owner, subject_id):
                 candidate_ids = [ident for ident, placement in continuation_dates.items()
                                  if teaching_date(placement) > cutoff['afterDate']]
                 if candidate_ids:
-                    cur.execute(f'''SELECT DISTINCT c.week_id FROM curriculum.components c
+                    cur.execute(read_sql(f'''SELECT DISTINCT c.week_id FROM curriculum.components c
                         JOIN curriculum.weeks w ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id
                         WHERE c.module_catalogue_id=ANY(%s) AND c.id=ANY(%s)
-                          AND {visible_child_sql('c')} AND {visible_week_sql('w')}''', [scope_ids,candidate_ids])
+                          AND {visible_child_sql('c')} AND {visible_week_sql('w')}''', connections['enrolment']), [scope_ids,candidate_ids])
                     continuation_weeks = [row[0] for row in cur.fetchall()]
     selected = copy(source)
     native_scope_ids = scope_ids if subject_id.startswith('current:') or continuation_weeks else []
@@ -738,6 +938,13 @@ def read_module(source, kind, owner, subject_id):
     with connections['enrolment'].cursor() as cur:
         modules=module_rows(cur,scope_ids,rich_id=mid) if scope_ids else {}
         sessions=plan_sessions(cur,str(source.email or '').strip().casefold(),scope_ids) if scope_ids else []
+    if subject_id.startswith('legacy:') and mid and mid not in modules:
+        targets = with_legacy_targets([{'id': subject_id, 'moduleId': mid}], modules)
+        if mid in targets:
+            from .training_plan_dashboard import plan_module
+            modules[mid] = plan_module({**targets[mid], 'title': owned[subject_id]['source_course_title']})
+    if mid in modules:
+        modules[mid] = {**modules[mid], 'total_otjh': planned_hours(subject_id, modules[mid], owner)}
     visible_refs = {subject_id, *(f'current:{value}' for value in scope_ids), *(f'legacy:{value}' for value in course_refs)}
     clean_metadata={k:{ref:value for ref,value in metadata[k].items() if ref in visible_refs}
         for k in ('covers','builder_subjects','imported_courses','replacement_courses','previous_learning_groups')}
@@ -809,7 +1016,11 @@ def my_learning(request,kind,pk,subject_id=None,resource=None):
         return JsonResponse({'error':'Learner not found.'},status=404)
     try:
         with projection_stage('source'):
-            source=model.all_learners.only(*SOURCE_FIELDS).get(pk=pk)
+            if subject_id is None and resource in (None, 'upcoming'):
+                from .catalogue_source import read_catalogue_source
+                source = read_catalogue_source(model, pk, SOURCE_FIELDS)
+            else:
+                source=model.all_learners.only(*SOURCE_FIELDS).get(pk=pk)
         with projection_stage('owner'):
             owner=canonical.require_profile(pk)
         if resource == 'search':

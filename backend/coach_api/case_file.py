@@ -26,6 +26,7 @@ from learner_api.models import LearnerProfile, EnrolmentUser
 from learner_api import canonical_learning
 from learner_api.projection_performance import measure_projection
 from .auth import authenticated_coach_email, coach_access_required
+from .withdrawn_visibility import is_withdrawn_programme_status
 from .selectors.otjh import SOURCE_WINDOW_FIELDS
 
 log = logging.getLogger(__name__)
@@ -78,6 +79,8 @@ class CaseFileContext:
                         .annotate(coach_email_key=Lower(Trim('coach_email')))
                         .filter(id=learner_id, coach_email_key=self.coach)
                         .only(*fields).first())
+        if self.profile and is_withdrawn_programme_status(self.profile.programme_status):
+            self.profile = None
         self.responses = {}
         self._source_loaded = False
         self._source = None

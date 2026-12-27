@@ -20,8 +20,7 @@ import json
 
 import logging
 
-from django.db import DatabaseError, transaction
-from django.db.models.functions import Lower, Trim
+from django.db import DatabaseError, IntegrityError, transaction
 from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
@@ -30,7 +29,8 @@ from django.views.decorators.http import require_GET
 from login.permissions import staff_only
 from login.permissions import learner_self_or_staff
 from login.permissions import require_access
-from login.models import LoginAccount
+from login.identity import accesses_for_staff
+from login.models import LoginAccount, ROLE_LEARNER
 
 from .active_users import (
     PLACEMENT_SOURCE_FIELDS,
@@ -43,6 +43,7 @@ from .active_users import (
 )
 from .identity import learner_profile_for_source
 from .account_deletion import delete_learner_account
+from .account_identity import LearnerEmailConflict, email_owner, save_learner_identity
 from .learner_dates import save_enrolment_fields
 from .coach_assignment import case_owner_coach, current_coach
 from .directory import learner_directory_queryset
@@ -55,6 +56,7 @@ ACCOUNT_IDENTITY_FIELDS = ("email", "username", "preferred_name")
 #: The same for a staff row, where the role follows position and access.
 STAFF_IDENTITY_FIELDS = ("email", "username", "preferred_name", "position", "access")
 from .constants import (
+    ACCESS_ENROLMENT,
     ACCESS_SUPER_ADMIN,
     STATUS_CHOICES,
     TYPE_CHOICES,
@@ -330,7 +332,7 @@ def _error(message, status):
     return JsonResponse({"error": message}, status=status)
 
 
-def _annotate_account_state(rows, subject_type):
+def _annotate_account_state(rows, subject_type, *, show_access=False):
     """Mark each directory row with whether that person can already sign in.
 
     Creating somebody provisions an account but sends no email, so the
@@ -342,20 +344,14 @@ def _annotate_account_state(rows, subject_type):
     Best-effort: a lookup failure leaves the flags absent and the button simply
     does not appear, which is better than blocking the directory over it.
     """
-    from django.db import DatabaseError, connections
-
     ids = [int(row["id"]) for row in rows if str(row.get("id") or "").isdigit()]
     if not ids:
         return
     try:
-        with connections["enrolment"].cursor() as cur:
-            cur.execute(
-                'select "Subject_id", "Password_set_at" is not null '
-                'from login."Login_accounts" '
-                'where "Subject_type" = %s and "Subject_id" = any(%s)',
-                [subject_type, ids],
-            )
-            state = {int(row[0]): bool(row[1]) for row in cur.fetchall()}
+        accounts = LoginAccount.objects.filter(
+            subject_type=subject_type, subject_id__in=ids,
+        ).values_list("subject_id", "password_set_at", "role", "is_active")
+        state = {pk: (password_set is not None, role, active) for pk, password_set, role, active in accounts}
     except DatabaseError:
         logger.warning("Could not read account state for the %s directory", subject_type,
                        exc_info=True)
@@ -364,9 +360,12 @@ def _annotate_account_state(rows, subject_type):
     for row in rows:
         if not str(row.get("id") or "").isdigit():
             continue
-        onboarded = state.get(int(row["id"]))
-        row["hasAccount"] = onboarded is not None
-        row["hasSignedIn"] = bool(onboarded)
+        account = state.get(int(row["id"]))
+        row["hasAccount"] = account is not None
+        signed_in, role, active = account or (False, None, None)
+        row["hasSignedIn"] = signed_in
+        if show_access and role == ROLE_LEARNER:
+            row["lmsAccess"] = "enabled" if active else "suspended"
 
 
 def _send_platform_invitation(request, subject_type, subject_id, subject=None,
@@ -740,7 +739,10 @@ def enrolment_users(request):
             # directory can offer "Send invitation" only where it applies.
             # Batched deliberately: asking per row would be one query per
             # learner across the whole directory.
-            _annotate_account_state(rows, "learner")
+            grants = accesses_for_staff(getattr(request, "login_staff_subject", None))
+            _annotate_account_state(
+                rows, "learner", show_access=bool(grants & {ACCESS_ENROLMENT, ACCESS_SUPER_ADMIN}),
+            )
         except DatabaseError as exc:
             return _error(f"Database error: {exc}", 502)
         return JsonResponse({"count": len(rows), "results": rows})
@@ -779,8 +781,15 @@ def enrolment_users(request):
             row = _create_enrolment_user(
                 request, fields, session_date=session_date, session_time=session_time,
             )
+        except LearnerEmailConflict as exc:
+            return JsonResponse(exc.payload(), status=400)
         except ValidationError as exc:
             return _error(str(exc), 400)
+        except IntegrityError:
+            existing = email_owner(fields.get('email'))
+            if existing is not None:
+                return JsonResponse(LearnerEmailConflict(existing).payload(), status=400)
+            return _error('The learner could not be created. Please reload the directory and try again.', 502)
         except DatabaseError as exc:
             return _error(f"Database error: {exc}", 502)
         return JsonResponse(row, status=201)
@@ -810,17 +819,9 @@ def _create_enrolment_user(request, fields, *, require_account=False,
     # protection against two truly concurrent requests.
     email = str(fields.get('email') or '').strip()
     if email:
-        existing = (
-            EnrolmentUser.all_learners
-            .annotate(_normalised_email=Lower(Trim('email')))
-            .filter(_normalised_email=email.casefold())
-            .only('id')
-            .first()
-        )
+        existing = email_owner(email)
         if existing is not None:
-            raise ValidationError(
-                'A learner with this email already exists. Update the existing learner instead.'
-            )
+            raise LearnerEmailConflict(existing)
 
     # Stamp who/when enrolled, server-side.
     stamp = timezone.now().strftime("%d/%m/%Y %H:%M:%S")
@@ -980,18 +981,18 @@ def enrolment_user_detail(request, pk):
         except ValidationError as exc:
             return _error(str(exc), 400)
         try:
+            identity_fields = {
+                field: fields[field] for field in ACCOUNT_IDENTITY_FIELDS
+                if field in fields and fields[field] != getattr(user, field, None)
+            }
+            if identity_fields:
+                save_learner_identity(user, identity_fields)
             for attr, value in fields.items():
                 setattr(user, attr, value)
             if fields:
-                handover = save_enrolment_fields(user, fields)
-                # The address and name on this row ARE the sign-in identity, and
-                # the login account keeps its own copy — which is what an
-                # invitation is sent to. Correcting an email here without this
-                # left the invitation going to the old address for ever, since
-                # the account only refreshes itself when its owner signs in and
-                # an invited learner has not yet.
-                if any(field in fields for field in ACCOUNT_IDENTITY_FIELDS):
-                    sync_account("learner", user.pk, subject=user)
+                remaining_fields = {key: value for key, value in fields.items() if key not in identity_fields}
+                if remaining_fields:
+                    handover = save_enrolment_fields(user, remaining_fields)
                 if any(field in fields for field in PLACEMENT_SOURCE_FIELDS):
                     # A learner placed after they were created has none of the
                     # cohort's dates, and progression cannot start them without
@@ -1009,6 +1010,10 @@ def enrolment_user_detail(request, pk):
                     # hook cannot notice Active -> Active, leaving the profile
                     # in Delivery and hiding coach/review/calendar records.
                     sync_active_user(user)
+        except LearnerEmailConflict as exc:
+            return JsonResponse(exc.payload(), status=409)
+        except ValidationError as exc:
+            return _error(str(exc), 400)
         except DatabaseError as exc:
             return _error(f"Database error: {exc}", 502)
         return JsonResponse({**to_board(user), **(handover or {})})

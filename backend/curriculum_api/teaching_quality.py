@@ -77,7 +77,7 @@ def teaching_review(request):
     if not isinstance(value.get('requestId'), str):
         raise InvalidReview('Use a valid save identifier.')
     request_id = str(UUID(value['requestId']))
-    quality.validate_answers(value, definition)
+    quality.validate_answers(value, definition, teaching=True)
     # A rescheduled lecture retains the context and form frozen at its first save.
     context = {key: saved[key] for key in snapshot} if saved else snapshot
     saved = store.save_review({**context, 'definition': definition, 'form': value['form'],

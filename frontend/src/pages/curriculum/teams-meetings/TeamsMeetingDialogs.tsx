@@ -1,3 +1,4 @@
+import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import {
   useCallback,
   useEffect,
@@ -46,6 +47,7 @@ import { TeamsPermissionCheckPanel } from './TeamsPermissionCheckPanel';
 import { MicrosoftUpdateStatus } from './MicrosoftUpdateStatus';
 import { readMicrosoftUpdate } from './microsoftUpdateState';
 import { CalendarHealthPanel } from './CalendarHealthPanel';
+import { HolidayInvitationsNotice } from './HolidayInvitationsNotice';
 import { STATE_LABELS, STATE_TONES, meetingRunState, type MeetingSettingsForm, type TeamsMeetingsWorkspace } from './useTeamsMeetingsWorkspace';
 
 
@@ -276,7 +278,7 @@ function TranscriptPreview({ liveSessionId, artifact, title, onClose }: {
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-5">
           {state.status === 'loading' && (
-            <p className="text-[12px] font-semibold text-foreground-500">Loading transcript…</p>
+            <p className="text-[12px] font-semibold text-foreground-500"><LoadingSkeleton label="Loading transcript…" variant="rows" /></p>
           )}
           {state.status === 'error' && (
             <p className="text-[12px] font-semibold text-red-600">{state.message}</p>
@@ -360,9 +362,10 @@ export interface TeamsDialogSecondTab {
   render: () => ReactNode;
 }
 
-export function TeamsMeetingDialogs({ workspace, secondTab }: {
+export function TeamsMeetingDialogs({ workspace, secondTab, moduleSaveAction }: {
   workspace: TeamsMeetingsWorkspace;
   secondTab?: TeamsDialogSecondTab;
+  moduleSaveAction?: { saving: boolean; label: string; error: string; onSave: () => void };
 }) {
   const [activeTab, setActiveTab] = useState<'calendar' | 'second'>('calendar');
   const [forwardOpen, setForwardOpen] = useState(false);
@@ -372,6 +375,8 @@ export function TeamsMeetingDialogs({ workspace, secondTab }: {
   const [forwardNotice, setForwardNotice] = useState('');
   const [updateConfirmOpen, setUpdateConfirmOpen] = useState(false);
   const actionFeedbackId = useId();
+  const invitationFeedbackId = useId();
+  const moduleSaveFeedbackId = useId();
   const actionFeedbackRef = useRef<HTMLParagraphElement>(null);
   const onSecondTab = Boolean(secondTab) && activeTab === 'second';
   // Coming back from the additional-meeting tab: a week may have been booked or
@@ -395,18 +400,26 @@ export function TeamsMeetingDialogs({ workspace, secondTab }: {
     teamsLoaded, teamsError, createProgress, updateProgress, saveInvitations, addedInvitees, updateDrawer, pushDates, resendSchedule,
     selectedScopeRows, chooseMeetingScope, reattach, externalCalendar, calendarLinksLoading, calendarLinksError,
     comparison, comparing, comparisonError, compareAttendees, publishedInvitees,
-    originalCalendar, originalCalendarBlocked, originalRolesBlocked, refreshOriginalCalendar,
+    originalCalendar, originalCalendarBlocked, originalRolesBlocked, refreshOriginalCalendar, refreshPeopleFromTeams, peopleRefreshing, peopleSyncInfo,
   } = workspace;
   const actionBlockedReason = blockedReason
+    || (peopleRefreshing ? 'Wait for people and roles to finish refreshing from Teams.' : '')
     || (!graphConfigured ? 'Microsoft Teams is not connected. Check the Microsoft connection, then try again.' : '')
     || (originalCalendarBlocked ? 'The original calendar is not ready to edit. Check its connection and permissions above, then try again.' : '')
     || (externalCalendar && !selected?.summary ? 'Check this module\'s saved meeting links before updating its existing Teams calendar.' : '')
     || (selected && !(selectedForDisplay || selected).sessions.length
       ? 'This module has no saved live sessions. Add a Live session, save the module, then reopen Teams.' : '');
-  const actionError = selected?.summary ? updateDrawer.error
+  const updateWaitReason = !selected?.summary || updateProgress ? ''
+    : detailLoading ? 'Loading the saved meeting details. Save will be available when loading finishes.'
+      : updateDrawer.saving ? 'Checking the saved meeting before saving your changes. Your edits are kept.'
+        : busy ? 'A Teams calendar action is in progress. Wait for it to finish before saving.' : '';
+  const actionError = selected?.summary ? updateDrawer.error || detailError
     : createProgress || (createRecovery && createRecovery.phase !== 'failed') ? ''
       : createRecovery?.phase === 'failed' ? createRecovery.message : createDrawer.error;
-  const actionMessage = actionBlockedReason || actionError;
+  const actionMessage = actionBlockedReason || updateWaitReason || actionError;
+  const invitationError = updateDrawer.error || detailError;
+  const invitationMessage = actionBlockedReason || updateWaitReason || invitationError
+    || (originalRolesBlocked ? 'Meeting permissions must be verified before saving. Use Retry role check above.' : '');
   const explainBlockedAction = () => actionFeedbackRef.current?.focus({ preventScroll: true });
   // Who the author has typed in but not saved. Named under the comparison so a
   // reader can see why Microsoft does not have them.
@@ -446,6 +459,7 @@ export function TeamsMeetingDialogs({ workspace, secondTab }: {
             actions, then the same dialog fills in rather than a second popping up. */}
         {selected && (
           <Modal
+            className="teams-meeting-dialog !mt-0 !max-h-[calc(100dvh-2rem)] sm:!mt-[5vh] sm:!max-h-[90dvh] [&>div>h2]:min-w-0"
             /* Two lines rather than one long "name — Teams meeting" string: the
                module is the subject, its cohort and group are the context. */
             title={(
@@ -462,16 +476,28 @@ export function TeamsMeetingDialogs({ workspace, secondTab }: {
                and a wide box around two sentences is what made this look bare. */
             size={selected.summary && teamsLoaded ? 'max-w-5xl' : 'max-w-3xl'}
             onClose={requestCloseSelected}
+            dismissible={!moduleSaveAction?.saving}
             /* The footer drives the module's own calendar. The second tab has
                its own button inside it, so this is hidden rather than left
                there acting on a calendar the reader is not looking at. */
             footer={!teamsLoaded || calendarLinksLoading || calendarLinksError || onSecondTab ? undefined : (
-              <div className="flex w-full flex-wrap items-center justify-end gap-2">
+              <div className="max-h-[40dvh] w-full overflow-y-auto sm:max-h-none sm:overflow-visible flex flex-wrap items-center justify-end gap-2">
                 {actionMessage && <p id={actionFeedbackId} ref={actionFeedbackRef} role="status" aria-live="polite" aria-atomic="true"
                   aria-label="Teams calendar action" tabIndex={-1}
                   className="w-full max-h-32 overflow-y-auto rounded-lg border border-primary-200 bg-primary-50 p-3 text-[12px] font-semibold leading-relaxed text-foreground-700 outline-none focus:ring-2 focus:ring-primary-300">
                   <AppIcon className="ri-information-line mr-1.5" aria-hidden="true" />{actionMessage}
                 </p>}
+                {moduleSaveAction && <div className="w-full space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                  {moduleSaveAction.error && <p id={moduleSaveFeedbackId} role="alert" className="text-[12px] text-red-700">{moduleSaveAction.error}</p>}
+                  <button type="button" onClick={moduleSaveAction.onSave}
+                    disabled={moduleSaveAction.saving || Boolean(busy) || updateDrawer.saving || Boolean(updateProgress) || createDrawer.saving}
+                    aria-describedby={moduleSaveAction.error ? moduleSaveFeedbackId : actionFeedbackId}
+                    className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-primary-600 px-3 py-2 text-[12px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
+                    <AppIcon className={moduleSaveAction.saving ? 'ri-loader-4-line animate-spin' : 'ri-save-line'} />
+                    {moduleSaveAction.label}
+                  </button>
+                  <p className="text-[11px] text-amber-900">This saves the module first and keeps your meeting edits here. Then use Save without notifying or Save and email added people to save those changes.</p>
+                </div>}
                 {/* Only the actions this module can actually take: a footer of
                     greyed-out buttons reads as broken rather than as guidance.
                     Closing is the title bar's X — no second Close down here. */}
@@ -506,7 +532,7 @@ export function TeamsMeetingDialogs({ workspace, secondTab }: {
             {externalCalendar && !selected.summary ? (
               <button type="button" disabled className="inline-flex h-10 items-center rounded-lg bg-primary-600 px-4 text-xs font-bold text-white opacity-40">Update Teams calendar</button>
             ) : selected.summary ? (
-                  <div className="flex w-full flex-wrap items-center justify-end gap-2">
+                  <div className="flex w-full flex-wrap items-center justify-end gap-2 [&>button]:h-auto [&>button]:min-h-10 [&>button]:w-full [&>button]:whitespace-normal [&>button]:py-2 [&>button]:text-left sm:[&>button]:w-auto">
                     <button type="button" onClick={() => openCalendarAction('reschedule')}
                       disabled={Boolean(busy) || Boolean(updateProgress) || (Boolean(blockedReason) || originalCalendarBlocked) || detailLoading || detail?.series.id !== selected.summary.liveSessionId || !graphConfigured}
                       className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-background-200 bg-background-50 px-3 text-[12px] font-bold text-foreground-700 transition-colors hover:bg-background-100 disabled:cursor-not-allowed disabled:opacity-40"><AppIcon className="ri-calendar-line text-sm"></AppIcon>Edit session dates</button>
@@ -642,10 +668,7 @@ export function TeamsMeetingDialogs({ workspace, secondTab }: {
                     className="rounded-lg border px-3 py-2 text-[12px] font-bold">Try again</button>
                 </div>
               ) : (
-                <p role="status" className="flex items-center gap-1.5 rounded-xl border border-background-200 bg-background-100/60 p-3 text-[11px] font-semibold text-foreground-500">
-                  <AppIcon className="ri-loader-4-line animate-spin"></AppIcon>
-                  Loading this module&rsquo;s session dates and Teams calendar, and checking its existing Teams links…
-                </p>
+                <p  className="flex items-center gap-1.5 rounded-xl border border-background-200 bg-background-100/60 p-3 text-[11px] font-semibold text-foreground-500"><LoadingSkeleton label="Loading this module&rsquo;s session dates and Teams calendar, and checking its existing Teams links…" variant="rows" /></p>
               )
             ) : (<>
             {/* Where this module stands, in the same chips the table uses. */}
@@ -687,6 +710,9 @@ export function TeamsMeetingDialogs({ workspace, secondTab }: {
                 <p className="text-[11px] font-semibold leading-relaxed text-amber-900">{blockedReason}</p>
               </div>
             )}
+
+            <HolidayInvitationsNotice notice={selected.summary?.holidayInvitationNotice}
+              unavailable={selected.summary?.holidayInvitationNoticeUnavailable} />
 
             <MeetingScopePanel
               rows={selectedScopeRows}
@@ -807,6 +833,7 @@ export function TeamsMeetingDialogs({ workspace, secondTab }: {
                   row={selectedForDisplay || selected}
                   title="Module dates sent to Teams"
                   preserveExistingDates={Boolean(externalCalendar?.originalSeriesId)}
+                  holidayInvitationsRetained={Boolean(selected.summary?.holidayInvitationNotice)}
                   holidayLabelFor={holidayLabelFor}
                   renderActions={(index, durationMinutes, teamsUtc) => {
                     const plannedUtc = (selectedForDisplay || selected).plannedStarts[index] || '';
@@ -954,6 +981,16 @@ export function TeamsMeetingDialogs({ workspace, secondTab }: {
                     <p className="mt-1 text-[11px] text-foreground-500">
                       Only the people and settings you change here are updated. Session dates and join links stay unchanged. Save without notifying sends no LMS email; Microsoft may still send a calendar update. Save and email added people also requests LMS schedule emails for the people you add.
                     </p>
+                    <button type="button" onClick={refreshPeopleFromTeams}
+                      disabled={peopleRefreshing || originalCalendar?.loading || Boolean(busy) || Boolean(blockedReason) || calendarLinksLoading || updateDrawer.saving || Boolean(updateProgress) || !graphConfigured}
+                      className="mt-2 inline-flex min-h-10 max-w-full items-center gap-2 whitespace-normal text-left text-xs font-bold text-primary-700 underline disabled:opacity-50">
+                      <AppIcon className={peopleRefreshing || originalCalendar?.loading ? 'ri-loader-4-line animate-spin' : 'ri-refresh-line'} />
+                      {peopleRefreshing || originalCalendar?.loading ? 'Reading people and roles…' : 'Sync people and roles from Teams'}
+                    </button>
+                    <p role="status" aria-live="polite" className={`mt-1 break-words text-[11px] ${peopleSyncInfo?.status === 'failed' ? 'text-amber-800' : 'text-foreground-500'}`}>
+                      {peopleSyncInfo?.message || 'Roles are checked automatically by the existing session worker. Sync checks this meeting now.'}
+                      {updateDrawer.dirty && ' Your unsaved edits stay on screen until you save or confirm Sync.'}
+                    </p>
                   </div>
                   {originalCalendarBlocked && originalCalendar && !originalCalendar.loading && <>
                     <p role="note" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
@@ -966,7 +1003,7 @@ export function TeamsMeetingDialogs({ workspace, secondTab }: {
                     Microsoft meeting roles are not verified. The saved people below may be incomplete; their Teams permissions have not been removed.
                     {' '}<button type="button" onClick={refreshOriginalCalendar} className="font-bold underline">Retry role check</button>
                   </p>}
-                  <fieldset disabled={originalCalendarBlocked || originalRolesBlocked} className="grid gap-4 sm:grid-cols-2 disabled:opacity-60">
+                  <fieldset disabled={peopleRefreshing || originalCalendarBlocked || originalRolesBlocked} className="grid min-w-0 gap-4 sm:grid-cols-2 disabled:opacity-60 [&>label]:min-w-0">
                     <FormField label="Organizer Microsoft 365 email" hint="This organizer owns the existing calendar.">
                       <input aria-label="Organizer" readOnly value={updateDrawer.form.organizerEmail}
                         className="h-11 w-full rounded-lg border border-background-200 bg-background-100 px-3 text-[13px]" />
@@ -1029,12 +1066,26 @@ export function TeamsMeetingDialogs({ workspace, secondTab }: {
                       Save without notifying saves added people without an LMS email. Microsoft may still send a calendar update. Use Save and email added people to request their LMS schedule email.
                     </p>
                   )}
+                  {invitationMessage && (
+                    <p id={invitationFeedbackId} role="status" aria-label="Teams save status" aria-live="polite" aria-atomic="true"
+                      className={`rounded-lg border p-3 text-[12px] leading-relaxed ${invitationError && !updateWaitReason && !actionBlockedReason
+                        ? 'border-red-200 bg-red-50 text-red-700'
+                        : 'border-primary-200 bg-primary-50 text-foreground-700'}`}>
+                      {invitationMessage}
+                      {detailError && !detailLoading && (
+                        <button type="button" onClick={() => void loadDetail(selected.summary!.liveSessionId)}
+                          disabled={Boolean(busy) || updateDrawer.saving || Boolean(updateProgress)}
+                          className="ml-2 font-semibold underline disabled:opacity-50">Retry meeting details</button>
+                      )}
+                    </p>
+                  )}
                   <div className="flex flex-wrap items-center justify-end gap-3">
                     {updateDrawer.dirty && <span className="text-[11px] font-semibold text-amber-700">Changes not sent yet</span>}
                     <button
                       type="button"
                       onClick={() => void saveInvitations(selected)}
-                      disabled={!updateDrawer.dirty || updateDrawer.saving || Boolean(busy) || (Boolean(blockedReason) || originalCalendarBlocked || originalRolesBlocked) || detailLoading || !graphConfigured}
+                      disabled={peopleRefreshing || !updateDrawer.dirty || updateDrawer.saving || Boolean(busy) || (Boolean(blockedReason) || originalCalendarBlocked || originalRolesBlocked) || detailLoading || !graphConfigured}
+                      aria-describedby={invitationMessage ? invitationFeedbackId : undefined}
                       title="Save people and settings without an LMS email. Microsoft may send a calendar update. Session dates and join links stay unchanged."
                       className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-primary-200 bg-primary-50 px-3 text-[12px] font-bold text-primary-700 transition-smooth hover:bg-primary-100 disabled:cursor-not-allowed disabled:opacity-50"
                     >
@@ -1045,7 +1096,8 @@ export function TeamsMeetingDialogs({ workspace, secondTab }: {
                       <button
                         type="button"
                         onClick={() => void saveInvitations(selected, { invite: true })}
-                        disabled={!updateDrawer.dirty || updateDrawer.saving || Boolean(busy) || (Boolean(blockedReason) || originalCalendarBlocked || originalRolesBlocked) || detailLoading || !graphConfigured}
+                        disabled={peopleRefreshing || !updateDrawer.dirty || updateDrawer.saving || Boolean(busy) || (Boolean(blockedReason) || originalCalendarBlocked || originalRolesBlocked) || detailLoading || !graphConfigured}
+                        aria-describedby={invitationMessage ? invitationFeedbackId : undefined}
                         title="Save these changes, then send an individual LMS schedule email to the people you added. No LMS email is sent to existing invitees, and no session date moves."
                         className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary-600 px-3 text-[12px] font-bold text-white shadow-sm transition-colors hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-50"
                       >

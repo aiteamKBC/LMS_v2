@@ -8,9 +8,9 @@ export interface CoachingMedia {
   state: RecordingState;
   readyCount: number;
   recordings: { id: string; state: RecordingState; startsAt?: string | null; endsAt?: string | null;
-    source?: 'microsoft' | null }[];
+    source?: 'microsoft' | 'bunny' | null }[];
   check?: { state: 'pending' | 'complete' | 'failed'; checkedAt: string | null;
-    reason?: 'no-teams-link' | 'no-recordings-returned' };
+    reason?: 'no-teams-link' | 'no-recordings-returned'; errorCode?: string };
 }
 export interface CoachingSessionDetails {
   eventKey: string;
@@ -167,7 +167,7 @@ function isMedia(value: unknown): value is CoachingMedia {
       && optionalInstant(value.check.checkedAt)
       && (value.check.reason === undefined || ['no-teams-link', 'no-recordings-returned'].includes(String(value.check.reason)))))
     && value.recordings.every(row => object(row) && typeof row.id === 'string' && states.includes(String(row.state))
-      && (row.source === undefined || [null, 'microsoft'].includes(row.source as string | null)))
+      && (row.source === undefined || [null, 'microsoft', 'bunny'].includes(row.source as string | null)))
     && value.readyCount === value.recordings.filter(row => row.state === 'ready').length;
 }
 function isMeeting(row: unknown): row is CoachingMeeting {
@@ -247,9 +247,11 @@ export interface CalendarLoadOptions {
 
 export const COACHING_CALENDAR_REQUEST_TIMEOUT = 20_000;
 
+export class CoachingCoachNotFoundError extends Error {}
+
 type CalendarReply = { status: number; ok: boolean; data: unknown };
 
-// Share only an in-flight snapshot read (including StrictMode remounts).
+// Share only in-flight snapshot and directory reads (including StrictMode remounts).
 // TTL zero means the next completed poll still revalidates server-side access
 // and job state. The shared resource is cleared on account/role changes.
 const calendarReads = createCachedResource<CalendarReply>('coaching-calendar-read', async key => {
@@ -288,7 +290,7 @@ async function readCalendarPage(query: CoachingCalendarQuery, offset: number, li
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const url = `/coach_api/coaching-recordings/calendar?${params}`;
     let reply: CalendarReply;
-    if (options.background) {
+    if (options.background || options.directoryOnly) {
       reply = await withCallerSignal(calendarReads.read(JSON.stringify([url,
         !options.refresh && options.previous?.sync?.version || null])), controller.signal);
     } else {
@@ -302,6 +304,9 @@ async function readCalendarPage(query: CoachingCalendarQuery, offset: number, li
       return options.previous;
     }
     let data: unknown = reply.data;
+    if (reply.status === 404 && object(data) && data.code === 'not_found' && query.coachEmail && !query.learnerId) {
+      throw new CoachingCoachNotFoundError('Coaching calendars could not be loaded. Please retry.');
+    }
     if (object(data) && data.delta !== undefined) {
       const previous = options.previous;
       if (!previous?.sync || !isCalendar(data) || data.scope !== previous.scope || !object(data.delta)

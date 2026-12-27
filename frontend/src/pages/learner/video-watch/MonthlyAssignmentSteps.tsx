@@ -1,3 +1,4 @@
+import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { ExtraActivities } from '../monthly-submission/ExtraActivities';
 import { fetchExtraActivities, useExtraActivities } from '@/api/extraActivities';
 import { monthlyActivities as completedMonthlyActivities } from './monthlyActivities';
@@ -119,7 +120,7 @@ export function MonthlyAnswerField({ label, value, onChange, disabled, title, ro
     <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3 [&>button]:min-h-10">
       <button type="button" className={buttonClass} disabled={disabled || busy} onClick={() => void record()}>{recording ? 'Stop recording' : 'Record by voice'}</button>
       <button type="button" className={buttonClass} disabled={disabled || busy || recording || !value.trim()} onClick={() => void proofread()}>{busy ? 'Processing…' : 'AI proofread & improve'}</button>
-      {generation && <button type="button" className="w-full rounded-xl bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-primary-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 sm:w-auto" disabled={disabled || busy || recording || generation.busy || !generation.enabled} onClick={generation.onGenerate}>{generation.busy ? 'Generating?' : 'Generate learning statements'}</button>}
+      {generation && <button type="button" className="w-full rounded-xl bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-primary-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 sm:w-auto" disabled={disabled || busy || recording || generation.busy || !generation.enabled} onClick={generation.onGenerate}>{generation.busy ? 'Generating…' : 'Generate learning statements'}</button>}
       <span className="ml-auto whitespace-nowrap rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600">{value.trim().split(/\s+/).filter(Boolean).length} words</span>
     </div>
     {suggestion && <div className="mt-3 rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm">
@@ -134,15 +135,16 @@ export function MonthlyAnswerField({ label, value, onChange, disabled, title, ro
   </div>;
 }
 
-export function MonthlyAssignmentSteps({ step, data, onChange, answers, onAnswer, kind, learnerId, title, plannedOtjh, mappings, evidenceFiles, evidenceUploader, timeControl, disabled, payload, checks, checking, onCheck, onSave, historical = false, question = '', activityId = '', revisingRejected = false, onNavigateToCheck }: {
+export function MonthlyAssignmentSteps({ step, data, onChange, answers, onAnswer, kind, learnerId, title, plannedOtjh, mappings, evidenceFiles, evidenceUploader, timeControl, disabled, payload, checks, checking, onCheck, onSave, historical = false, question = '', activityId = '', revisingRejected = false, bookingExempt, checkingBooking, onNavigateToCheck, learningGeneration }: {
   step: number; data: MonthlyAssignment; onChange: Dispatch<SetStateAction<MonthlyAssignment>>;
   answers: AssignmentAnswers; onAnswer: (key: keyof AssignmentAnswers, value: string) => void;
   kind: LearnerKind; learnerId: string; title: string; plannedOtjh: number | null;
   mappings: ComponentKsbMapping[]; evidenceFiles: EvidenceRecord[]; evidenceUploader: ReactNode; timeControl: ReactNode;
   disabled: boolean; payload: () => LearningReflectionSubmissionInput;
   checks: AssignmentQualityCheck[]; checking: boolean; onCheck: () => Promise<boolean>; onSave: () => Promise<boolean>;
-  historical?: boolean; question?: string; activityId?: string; revisingRejected?: boolean;
+  historical?: boolean; question?: string; activityId?: string; revisingRejected?: boolean; bookingExempt?: boolean; checkingBooking?: boolean;
   onNavigateToCheck?: (step: number, target: string) => void;
+  learningGeneration?: { enabled: boolean; busy: boolean; phase: 'loading' | 'success' | 'error'; status: string; onGenerate: () => void };
 }) {
   const personal = parsePersonalLearning(learnerId);
   const personalStudy = personal?.mode === 'study';
@@ -222,7 +224,7 @@ export function MonthlyAssignmentSteps({ step, data, onChange, answers, onAnswer
       const element = document.createElement('div'); element.innerHTML = question;
       const slides = standardMonthlyPresentation(title, answers.assignmentAnswer, answers.whatYouLearned, answers.businessImpact, data, fresh, element.textContent || '', extraActivities);
       patch({ slides, presentationFormat: STANDARD_PRESENTATION_FORMAT, presentationReviewed: false, presentationToken: '' });
-      setNotice(`Your ${slides.length}-slide presentation is ready to review. Full text is spread across continuation slides, with original detail also in speaker notes. ${data.uploadedPresentation ? 'Your uploaded PowerPoint is still selected for submission; choose Use generated slides for submission below to submit these slides.' : 'Your selected reference or the approved MCM template will be applied when you export.'}`);
+      setNotice(`Your ${slides.length}-slide presentation is ready to review. Slides show highlights from your answers; complete answers and monthly activity details are preserved in editable speaker notes. ${data.uploadedPresentation ? 'Your uploaded PowerPoint is still selected for submission; choose Use generated slides for submission below to submit these slides.' : 'Your selected reference or the approved MCM template will be applied when you export.'}`);
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not load monthly activities. Your existing slides are preserved.'); }
     finally { setBusy(false); }
   };
@@ -266,6 +268,8 @@ export function MonthlyAssignmentSteps({ step, data, onChange, answers, onAnswer
   return <div className="space-y-5">
     {step === 0 && <section data-quality-target="learning" tabIndex={-1} className="space-y-4 border-t border-slate-200 pt-6">
       <div><h3 className="text-lg font-semibold text-slate-900">Your learning statements</h3><p className="mt-1 text-sm leading-6 text-slate-600">Review each statement and make it your own. Each field needs at least 20 words.</p></div>
+      {learningGeneration && !disabled && <button type="button" className="rounded-xl bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-primary-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500" disabled={!learningGeneration.enabled || learningGeneration.busy} onClick={learningGeneration.onGenerate}>{learningGeneration.busy ? 'Generating…' : 'Generate learning statements'}</button>}
+      {learningGeneration?.status && <p role={learningGeneration.phase === 'error' ? 'alert' : 'status'} aria-live="polite" className={`rounded-xl border px-4 py-3 text-sm ${learningGeneration.phase === 'error' ? 'border-amber-300 bg-amber-50 text-amber-950' : learningGeneration.phase === 'success' ? 'border-emerald-300 bg-emerald-50 text-emerald-950' : 'border-blue-300 bg-blue-50 text-blue-950'}`}>{learningGeneration.status}</p>}
       <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-3">
       <MonthlyAnswerField title={title} label="I learned… (at least 20 words)" value={answers.whatYouLearned} disabled={disabled} onChange={value => onAnswer('whatYouLearned', value)} minimumWords={20} />
       {field('understood', 'I understood… (at least 20 words)', 20)}
@@ -361,7 +365,7 @@ export function MonthlyAssignmentSteps({ step, data, onChange, answers, onAnswer
           <div className="min-h-0 space-y-4 overflow-y-auto p-4">
             <div className="grid grid-cols-3 gap-2" role="group" aria-label="KSB categories">{[['K', 'Knowledge'], ['S', 'Skills'], ['B', 'Behaviours']].map(([code, label]) => <button type="button" key={code} aria-pressed={ksbCategory === code} onClick={() => setKsbCategory(code)} className={`rounded-xl border p-3 text-sm ${ksbCategory === code ? 'border-primary-600 bg-primary-50 text-primary-700' : 'border-slate-200'}`}><strong className="block">{code}</strong>{label}</button>)}</div>
             <input autoFocus aria-label="Search programme KSBs" placeholder="Search by code or description" className={inputClass} value={ksbSearch} onChange={e => setKsbSearch(e.target.value)} />
-            {ksbLoading ? <p role="status">Loading programme KSBs?</p> : ksbLoadError ? <div role="alert"><p>{ksbLoadError}</p><button type="button" className={buttonClass} onClick={() => void loadProgrammeKsbs()}>Retry</button></div> : <div className="space-y-2">
+            {ksbLoading ? <p ><LoadingSkeleton label="Loading programme KSBs?" variant="rows" /></p> : ksbLoadError ? <div role="alert"><p>{ksbLoadError}</p><button type="button" className={buttonClass} onClick={() => void loadProgrammeKsbs()}>Retry</button></div> : <div className="space-y-2">
               {programmeKsbs.filter(k => k.code.toUpperCase().startsWith(ksbCategory) && `${k.code} ${k.description}`.toLowerCase().includes(ksbSearch.toLowerCase())).map(k => {
                 const assigned = mappings.some(m => m.code === k.code) || data.claims.some(c => c.code === k.code);
                 return <label key={k.code} className={`flex min-h-14 items-center gap-3 rounded-xl border p-4 ${assigned ? 'border-slate-200 bg-slate-100 text-slate-500' : 'cursor-pointer border-primary-100 hover:bg-primary-50'}`}><input type="checkbox" disabled={disabled || assigned} checked={assigned || selectedKsbs.includes(k.code)} onChange={e => setSelectedKsbs(current => e.target.checked ? [...current, k.code] : current.filter(code => code !== k.code))} className="m-0 h-4 w-4 shrink-0 accent-blue-600 disabled:cursor-not-allowed" /><span className={`min-w-0 text-sm font-medium leading-6 tracking-normal ${assigned ? 'text-slate-500' : 'text-slate-800'}`}><strong>{k.code}</strong>{assigned && <span className="ml-2 text-xs">Already assigned</span>}<span className="mt-1 block break-words">{k.description}</span></span></label>;
@@ -399,7 +403,7 @@ export function MonthlyAssignmentSteps({ step, data, onChange, answers, onAnswer
           </tr>)}</tbody>
         </table>
         {detail && !completedActivities.length && <p className="p-3 text-sm">No completed activities recorded for this month.</p>}
-        {!detail && <p className="p-3 text-sm">Loading your recorded activities…</p>}
+        {!detail && <p className="p-3 text-sm"><LoadingSkeleton label="Loading your recorded activities…" variant="rows" /></p>}
       </div>
       {activityDetails && <Modal title="Learning and impact" onClose={() => setActivityDetails(null)} size="max-w-2xl">
         <div className="mb-5 rounded-xl bg-slate-50 p-4">
@@ -437,7 +441,14 @@ export function MonthlyAssignmentSteps({ step, data, onChange, answers, onAnswer
         </div>}
       </section>
       {field('actionPlan', 'Your action plan for next month (at least 20 words)', 0, 'action')}{field('epaPreparedness', 'How has this prepared you for EPA? (at least 20 words)')}</>}
-    {step === 7 && <><h3 className="text-lg font-semibold">Submission quality checks</h3><p className="text-sm text-slate-600">{personalStudy ? 'Coaching booking is not required for personal learning. Complete and review your presentation in Step 7 (Presentation), then run the quality checks. All other submission requirements still apply.' : personal ? 'Preview does not create coaching bookings. You can inspect the presentation and submission requirements here.' : revisingRejected ? 'Run quality checks again for this revised submission. You can select any check to return to that section and make corrections. A verified MCM booking from your rejected submission in the same month satisfies the booking requirement; you do not need to book again. Your presentation must still pass its check.' : 'All checks must be green before you can submit your assignment. Complete the coaching meeting booking and presentation in Step 7 (Coaching & presentation), then run the checks again.'}</p><button type="button" className={buttonClass} disabled={checking || disabled} onClick={() => void onCheck()}>{checking ? 'Checking…' : 'Run quality checks'}</button>{checks.map(c => {
+    {step === 7 && <><h3 className="text-lg font-semibold">Submission quality checks</h3><p className="text-sm text-slate-600">{
+        bookingExempt ? 'No coaching booking is required for this assignment. Complete and review your presentation, then run all quality checks.'
+          : personalStudy ? 'Coaching booking is not required for personal learning. Complete and review your presentation in Step 7 (Presentation), then run the quality checks. All other submission requirements still apply.'
+          : personal ? 'Preview does not create coaching bookings. You can inspect the presentation and submission requirements here.'
+          : revisingRejected ? 'Run quality checks again for this revised submission. You can select any check to return to that section and make corrections. A verified MCM booking from your rejected submission in the same month satisfies the booking requirement; you do not need to book again. Your presentation must still pass its check.'
+          : bookingExempt === undefined && !disabled ? 'Run quality checks to confirm your presentation and any booking requirements before submission.'
+          : 'All checks must be green before you can submit your assignment. Complete the coaching meeting booking and presentation in Step 7 (Coaching & presentation), then run the checks again.'
+      }</p><button type="button" className={buttonClass} disabled={checking || disabled} onClick={() => void onCheck()}>{checking ? 'Checking…' : 'Run quality checks'}</button>{checks.map(c => {
       const targetStep = QUALITY_CHECK_STEPS[c.key];
       const content = <>{c.passed ? <CheckCircle2 aria-hidden="true" className="h-4 w-4 shrink-0" /> : <Circle aria-hidden="true" className="h-4 w-4 shrink-0" />}<span className="flex-1">{c.label}</span></>;
       const classes = `flex w-full items-center gap-2 rounded-xl border p-3 text-left text-sm ${c.passed ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`;
@@ -446,14 +457,16 @@ export function MonthlyAssignmentSteps({ step, data, onChange, answers, onAnswer
         : <div key={c.key} className={classes}>{content}</div>;
     })}</>}
     {step === 6 && <>
-      {!personal && revisingRejected && <p className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">You do not need a new MCM booking when your rejected submission already has a verified booking for this submission month. The final quality checks verify this automatically.</p>}
-        <h3 data-quality-target="meeting" tabIndex={-1} className="text-lg font-semibold">{personalStudy ? 'Presentation' : 'Coaching & presentation'}</h3>
-      {personal ? <p role="note" className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">{personalStudy ? 'Coaching booking is not required for personal learning. Complete your presentation and all other submission requirements.' : 'Preview does not create coaching bookings. You can review the presentation and quality checks without booking a real meeting.'}</p> : <>
+      {!personal && !bookingExempt && !checkingBooking && revisingRejected && <p className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">You do not need a new MCM booking when your rejected submission already has a verified booking for this submission month. The final quality checks verify this automatically.</p>}
+      <h3 data-quality-target="meeting" tabIndex={-1} className="text-lg font-semibold">{personalStudy || bookingExempt ? 'Presentation' : 'Coaching & presentation'}</h3>
+      {bookingExempt ? <p role="note" className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">No coaching booking is required for this assignment. Prepare and review your presentation before submitting.</p>
+        : checkingBooking && !personal ? <p role="status">Checking coaching requirements…</p>
+        : personal ? <p role="note" className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">{personalStudy ? 'Coaching booking is not required for personal learning. Complete your presentation and all other submission requirements.' : 'Preview does not create coaching bookings. You can review the presentation and quality checks without booking a real meeting.'}</p> : <>
         <p className="text-sm text-slate-600">Book coaching throughout the month at an available time offered by your coach. You can finish both tasks here and keep the whole submission as a draft until ready.</p>
         <AssignmentCoachingBooking assignmentId={activityId} topicId={payload().assignmentTopicId} kind={kind} learnerId={learnerId} month={data.month} title={title} meetingKey={data.meetingKey} disabled={disabled || historical} onSave={onSave} onSelect={meetingKey => patch({ meetingKey })} />
       </>}
       <section data-quality-target="presentation" tabIndex={-1} className="space-y-5 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6">
-        <div className="flex items-start gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-100 text-sm font-bold text-primary-700">2</span><div><h4 className="text-base font-semibold text-slate-900">Prepare your presentation</h4><p className="mt-1 text-sm text-slate-600">Generate your presentation in the approved MCM template. Full text continues across as many slides as needed. Review the content, then export. You can also upload your own MCM PowerPoint below.</p></div></div>
+        <div className="flex items-start gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-100 text-sm font-bold text-primary-700">{bookingExempt ? 1 : 2}</span><div><h4 className="text-base font-semibold text-slate-900">Prepare your presentation</h4><p className="mt-1 text-sm text-slate-600">Generate a concise 8-slide presentation in the approved MCM template. Review the highlights, confirm once that they represent your work, then export. Your complete answers and monthly activity details remain in the speaker notes. You can also upload your own MCM PowerPoint below.</p></div></div>
       <section className="space-y-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4">
         <div>
           <p className="text-sm font-semibold">PowerPoint design reference (optional)</p>
@@ -475,12 +488,12 @@ export function MonthlyAssignmentSteps({ step, data, onChange, answers, onAnswer
         <Info aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
         <div>
           <p className="font-semibold">Keep your slides up to date</p>
-          <p className="mt-1">Empty sections in older generated presentations are filled from your saved answers when you open this step. New compact slides and slides that already contain text are preserved. Complete the matching answers in the earlier steps. To rebuild your presentation from your latest answers and completed monthly activities, click Generate full-month presentation. Full text appears on continuation slides and is also retained in editable PowerPoint speaker notes. You can add or remove slides after generating.</p>
+          <p className="mt-1">Empty sections in older generated presentations are filled from your saved answers when you open this step. Slides that already contain text are preserved. To replace a long presentation with 8 review slides from your latest answers and completed monthly activities, click Generate concise presentation. Full detail is retained in editable PowerPoint speaker notes. You can add or remove slides after generating.</p>
           <p className="mt-2 font-medium">Generating again replaces all current slides, including your manual slide edits. Review the updated slides before exporting.</p>
         </div>
       </div>
-      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap"><button type="button" className={buttonClass} disabled={disabled || busy} onClick={() => { if (!data.slides.length || window.confirm('Replace your edited slides with a fresh draft from your answers?')) generate(); }}>Generate full-month presentation</button><button type="button" className={buttonClass} disabled={disabled || busy || data.slides.length >= 200} onClick={() => patch({ slides: [...data.slides, { title: '', body: '' }], presentationReviewed: false, presentationToken: '' })}>Add slide</button></div>
-      {Boolean(data.presentationFormat) && data.slides.length > 0 && <p className="text-sm font-medium text-primary-700">{data.slides.length} slides in this presentation / Full text continues across slides / Original detail also in speaker notes</p>}
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap"><button type="button" className={buttonClass} disabled={disabled || busy} onClick={() => { if (!data.slides.length || window.confirm('Replace your current slides and manual slide edits with an 8-slide draft from your saved answers? Full answer and activity details will be kept in speaker notes.')) generate(); }}>Generate concise presentation</button><button type="button" className={buttonClass} disabled={disabled || busy || data.slides.length >= 200} onClick={() => patch({ slides: [...data.slides, { title: '', body: '' }], presentationReviewed: false, presentationToken: '' })}>Add slide</button></div>
+      {Boolean(data.presentationFormat) && data.slides.length > 0 && <p className="text-sm font-medium text-primary-700">{data.slides.length} slides in this presentation / Full detail available in speaker notes</p>}
       {!data.slides.length && <p className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5 text-sm text-slate-500">No slides yet. Generate a presentation from your answers and monthly activities, or add your first slide.</p>}
       <div className="space-y-4">
       {data.slides.map((slide, i) => <fieldset id={`assignment-slide-${i}`} disabled={disabled || busy} key={i} className={`rounded-xl border p-4 sm:p-5 ${slideIssue(slide, data.presentationFormat) ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200 bg-slate-50'}`}><legend className="px-2 text-sm">Slide {i + 1}</legend>{slideIssue(slide, data.presentationFormat) && <p className="mb-3 text-sm font-medium text-amber-900">{slideIssue(slide, data.presentationFormat)}</p>}<label className="block text-xs">Title<input className={inputClass} value={slide.title} onChange={e => patch({ slides: data.slides.map((s, index) => index === i ? { ...s, title: e.target.value } : s), presentationReviewed: false, presentationToken: '' })} /></label><label className="block text-xs">Content<textarea className={inputClass} rows={5} value={slide.body} onChange={e => patch({ slides: data.slides.map((s, index) => index === i ? { ...s, body: e.target.value } : s), presentationReviewed: false, presentationToken: '' })} /></label>{Boolean(data.presentationFormat) && <details className="my-3"><summary className="cursor-pointer text-sm font-medium text-primary-700">Speaker notes - full detail</summary><label className="mt-2 block text-xs">Speaker notes for slide {i + 1}<textarea className={inputClass} rows={7} value={slide.notes || ''} onChange={e => patch({ slides: data.slides.map((s, index) => index === i ? { ...s, notes: e.target.value } : s), presentationReviewed: false, presentationToken: '' })} /></label></details>}<button type="button" className={buttonClass} onClick={() => { if (window.confirm(`Remove slide ${i + 1}${slide.title.trim() ? `: "${slide.title.trim()}"` : ''}? Its content will be deleted from this presentation.`)) patch({ slides: data.slides.filter((_, index) => index !== i), presentationReviewed: false, presentationToken: '' }); }}>Remove slide</button></fieldset>)}

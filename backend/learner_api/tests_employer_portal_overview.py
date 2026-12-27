@@ -39,7 +39,9 @@ class EmployerPortalOverviewTests(SimpleTestCase):
             mock.patch.object(employer_portal, "_employer_or_404", return_value=(SimpleNamespace(pk=9), None)),
             mock.patch.object(employer_portal, "SOURCE_MODELS", {"commercial": _model(self.learner)}),
             mock.patch("learner_api.employer_learning.canonical_learning.require_profile", return_value={'id': 55, 'enrolment_id': 101}),
-            mock.patch("learner_api.employer_learning.learner_profile_for_source", return_value=SimpleNamespace(pk=55, enrolment_id=101)),
+            mock.patch("learner_api.employer_learning.learner_profile_for_source", return_value=SimpleNamespace(pk=55, enrolment_id=101, cohort_id=None)),
+            mock.patch("learner_api.employer_learning.connections", {"enrolment": SimpleNamespace(cursor=lambda: _Cursor([], []))}),
+            mock.patch("curriculum_api.views.cohort_selected_holidays_by_cohort", return_value={}),
             mock.patch.dict("os.environ", {"LEARNER_API_REQUIRE_AUTH": "1"}),
         ]
         for patch in patches:
@@ -69,6 +71,31 @@ class EmployerPortalOverviewTests(SimpleTestCase):
         self.assertEqual(body["reviews"], [{"eventKey": "e1", "meetingLink": None, "status": "scheduled"}])
         self.assertEqual(body["coach"], {"name": "Coach", "bookingUrl": None})
         self.assertEqual(response["Cache-Control"], "private, no-store")
+
+    def test_unverified_attendance_is_explicit_and_keeps_employer_ownership(self):
+        from learner_api.live_attendance_reporting import AttendanceHistoryUnavailable
+        for kind in ('commercial', 'apprenticeship'):
+            with self.subTest(kind=kind), mock.patch.object(employer_portal, 'SOURCE_MODELS', {kind: _model(self.learner)}), \
+                    mock.patch('learner_api.employer_attendance.read_attendance',
+                               side_effect=AttendanceHistoryUnavailable('History requires review')) as read:
+                response = employer_portal.employer_portal_learner_overview(
+                    self.factory.get('/overview/attendance/'), employer_id=9,
+                    kind=kind, learner_id=101, part='attendance')
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(json.loads(response.content), {
+                    'attendance': None, 'attendanceUnavailable': 'delivery-history'})
+                self.assertEqual(response['Cache-Control'], 'private, no-store')
+                read.assert_called_once_with(self.learner, kind)
+                read.reset_mock()
+                self.learner.employer_id = 10
+                try:
+                    denied = employer_portal.employer_portal_learner_overview(
+                        self.factory.get('/overview/attendance/'), employer_id=9,
+                        kind=kind, learner_id=101, part='attendance')
+                    self.assertEqual(denied.status_code, 403)
+                    read.assert_not_called()
+                finally:
+                    self.learner.employer_id = 9
 
     def test_week_and_contract_use_the_learner_readers(self):
         with mock.patch("learner_api.overview_week.read_week", return_value={"weekStart": "2026-09-21"}) as week:
@@ -544,6 +571,59 @@ class EmployerPortalLearnerDetailTests(SimpleTestCase):
         self.assertEqual(learner["learnerEndDate"], "")
 
 
+class EmployerReviewDocumentLabelsTests(SimpleTestCase):
+    def test_signing_rows_use_the_public_review_type_for_both_sources(self):
+        signatures = {"employer": {"required": True, "signed": False}}
+        native = {
+            "native-pr": ("progress_review", "Phase B.5 validation PR"),
+            "native-mcm": ("mcm", "Global MCM"),
+            "native-custom": ("gateway", "Gateway readiness"),
+        }
+        definitions = {key: {
+            "template": {"reviewTypeCode": code, "name": name, "visibleTo": {"employer": True}},
+            "signatures": signatures,
+        } for key, (code, name) in native.items()}
+        instances = [{"id": key, "status": "awaiting-signature"} for key in native]
+
+        # The saved family wins. Older snapshots without it use the linked template.
+        overlays = []
+        for pk, (saved_family, template_family, name) in enumerate([
+            ("PR", "MCM", "Phase B.5 validation PR"),
+            (None, "MCM", "Phase B.5 validation MCM"),
+            ("PR_SKILLS_RADAR", "PR", "Phase B.5 validation PR"),
+            ("PSP", "PSP", "Workplace support plan"),
+        ], start=1):
+            snapshot = {"name": name}
+            if saved_family:
+                snapshot["templateSource"] = {"family": saved_family}
+            overlays.append(SimpleNamespace(
+                event_key=f"imported-review:{pk}", learner_id=102, source_review_id=pk,
+                status="awaiting-signature", migrated_template_id=pk, template_snapshot=snapshot,
+                migrated_template=SimpleNamespace(review_family=template_family),
+                migrated_signatures=SimpleNamespace(all=lambda: []), signature_requirements={"employer": True},
+            ))
+
+        with (
+            mock.patch.object(employer_portal.EnrolmentReview.objects, "filter") as enrolment,
+            mock.patch.object(employer_portal.review_instances, "list_review_instances_for_learners", return_value={"101": instances}),
+            mock.patch.object(employer_portal.review_instances, "review_instance_signing_definitions", return_value=definitions),
+            mock.patch.object(employer_portal.ImportedReviewInstance.objects, "select_related") as imported,
+            mock.patch.object(employer_portal, "imported_document_dates", return_value={}),
+        ):
+            enrolment.return_value.exclude.return_value.order_by.return_value = []
+            imported.return_value.prefetch_related.return_value.filter.return_value = overlays
+            rows = employer_portal._review_signing_rows_for([("apprenticeship", 101, None), ("commercial", 102, None)])
+
+        self.assertEqual({row["eventKey"]: row["label"] for row in rows["apprenticeship", 101]}, {
+            "native-pr": "Progress Review", "native-mcm": "Monthly Coaching Meeting", "native-custom": "Gateway readiness",
+        })
+        self.assertEqual({row["eventKey"]: row["label"] for row in rows["commercial", 102]}, {
+            "imported-review:1": "Progress Review", "imported-review:2": "Monthly Coaching Meeting",
+            "imported-review:3": "Progress Review + Skills Radar", "imported-review:4": "Workplace support plan",
+        })
+        self.assertEqual(overlays[0].template_snapshot["name"], "Phase B.5 validation PR")
+
+
 class EmployerPortalDocumentsTests(SimpleTestCase):
     """GET /learner_api/employer-portal/<employer_id>/documents/"""
 
@@ -612,6 +692,7 @@ class _Cursor:
 
     def __init__(self, results, calls):
         self.results, self.calls = list(results), calls
+        self.db = SimpleNamespace(vendor='sqlite')
 
     def __enter__(self):
         return self

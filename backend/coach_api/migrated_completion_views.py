@@ -1,5 +1,7 @@
 """Dedicated lifecycle endpoints for Aptem migrated reviews."""
 import json
+import logging
+from traceback import format_tb
 
 from django.db import connections, transaction
 from django.http import JsonResponse
@@ -18,8 +20,17 @@ from coach_api.migrated_summary_binding import AnswerConflict, check_answer_vers
 from coach_api.migrated_reopening import check_revision
 from coach_api.migrated_template_sync import TemplateSyncConflict, active_answers, synchronize_definition_locked
 from learner_api.models import EnrolmentUser, LearnerProfile
-from .review_sources import booking_for_overlay
+from .review_sources import ReviewIdentityConflict, booking_for_overlay
 from login.permissions import authenticate_request
+
+logger = logging.getLogger(__name__)
+
+
+def _log_party_sign_error(stage, error):
+    # Database exception text can contain submitted signature data and row values.
+    logger.error('Migrated review %s failed (%s, SQLSTATE %s).\n%s',
+                 stage, type(error).__name__, getattr(error.__cause__, 'sqlstate', None),
+                 ''.join(format_tb(error.__traceback__)).rstrip())
 
 
 def _payload(request):
@@ -90,10 +101,16 @@ def migrated_review_submit(request, review_id):
             check_answer_version(overlay, payload)
             if synchronize_definition_locked(overlay, definition):
                 return JsonResponse({"detail": "The review template changed. Reopen the review and check its latest questions before submitting. Your saved answers are unchanged.", "code": "template_sync_changed"}, status=409)
-            answers = payload.get("answers", active_answers(overlay.template_snapshot, overlay.answers))
+            answers = (payload["answers"] if "answers" in payload
+                       else active_answers(overlay.template_snapshot, overlay.answers))
+            from coach_api.views import _validated_imported_review_planning
+            planning = _validated_imported_review_planning(overlay, payload, owner, completing=True)
             record_answer_edit(overlay, answers, actor=owner,
                                edited_fields=payload.get("editedFields") if isinstance(payload.get("editedFields"), list) else ())
             submit(overlay, answers)
+            if planning is not None:
+                from .migrated_review_planning import store_planning
+                store_planning(overlay, planning)
         except TemplateSyncConflict as exc:
             return JsonResponse({"detail": str(exc), "templateSync": exc.response()}, status=409)
         except AnswerConflict as exc:
@@ -117,15 +134,34 @@ def migrated_review_coach_sign(request, review_id):
     payload = _payload(request)
     if payload is None:
         return JsonResponse({"detail": "Invalid JSON object."}, status=400)
+    retry_log = payload.get('retryMonthlyLogSignature', False)
+    if type(retry_log) is not bool:
+        return JsonResponse({"detail": "retryMonthlyLogSignature must be a boolean."}, status=400)
+    is_mcm = definition.get('template', {}).get('reviewTypeCode') == 'aptem_mcm'
+    if retry_log and (not is_mcm or 'signature' in payload):
+        return JsonResponse({"detail": "Retry uses the saved MCM signature."}, status=400)
     with transaction.atomic():
         overlay = _locked_overlay(owner, definition, lock_calendar=True)
         if not overlay:
             return JsonResponse({"detail": "Migrated review association mismatch."}, status=409)
         try:
-            check_revision(overlay, payload)
-            _sign_and_complete(overlay, "advisor", account=account, signature=payload.get("signature"))
+            if not retry_log:
+                check_revision(overlay, payload)
+                _sign_and_complete(overlay, "advisor", account=account, signature=payload.get("signature"))
+            saved = overlay.migrated_signatures.filter(role='advisor', signer_account_id=account.pk).first()
+            if retry_log and not saved:
+                raise ValueError("There is no saved coach MCM signature to retry.")
         except ValueError as exc:
             return JsonResponse({"detail": str(exc)}, status=409)
+    if is_mcm and saved:
+        from . import mcm_monthly_log
+        synced = mcm_monthly_log.sync(overlay.learner_id,
+                                    definition.get('instance', {}).get('targetDate'),
+                                    saved.signature, saved.signer_name)
+        from coach_api.views import _imported_review_definition
+        updated = _imported_review_definition(owner, review_id)
+        updated['coachMonthlyLog'] = synced
+        return JsonResponse(updated)
     return _response(owner, review_id)
 
 
@@ -224,6 +260,8 @@ def _party_definition(overlay, account):
     definition.pop("historicalReview", None)
     definition.pop("ragHistory", None)
     definition.pop("summaryBinding", None)
+    if definition.get('progressReviewCompletion'):
+        definition['progressReviewCompletion'] = {**definition['progressReviewCompletion'], 'canAddSummary': False}
     if definition["readOnly"]:
         definition.pop("answerVersion", None)
     return definition
@@ -303,12 +341,12 @@ def migrated_review_party_sign(request, review_id):
     retry_log = payload.get("retryMonthlyLogSignature") is True
     if (copy_log or retry_log) and account.role != "learner":
         return JsonResponse({"detail": "Only the learner can sign their Monthly Log."}, status=403)
-    with transaction.atomic():
-        overlay = _party_overlay(review_id, account, lock=True, lock_calendar=True)
-        if not overlay:
-            return JsonResponse({"detail": "Review not found for this account."}, status=404)
-        role = "participant" if account.role == "learner" else "employer"
-        try:
+    role = "participant" if account.role == "learner" else "employer"
+    try:
+        with transaction.atomic():
+            overlay = _party_overlay(review_id, account, lock=True, lock_calendar=True)
+            if not overlay:
+                return JsonResponse({"detail": "Review not found for this account."}, status=404)
             already_signed = overlay.migrated_signatures.filter(role=role, signer_account_id=account.pk).exists()
             if retry_log or (copy_log and migrated_monthly_log.saved_state(overlay) and already_signed):
                 migrated_monthly_log.validate_retry(overlay, account, payload)
@@ -325,11 +363,28 @@ def migrated_review_party_sign(request, review_id):
                 _sign_and_complete(overlay, role, account=account, signature=payload.get("signature"))
                 if month:
                     migrated_monthly_log.record_request(overlay, account, month)
-        except ValueError as exc:
-            return JsonResponse({"detail": str(exc)}, status=409)
+    except ReviewIdentityConflict as exc:
+        logger.warning('Migrated review signature blocked: %s', exc)
+        return JsonResponse({
+            "detail": f"{exc} Ask your coach to check the review before signing.",
+            "code": "review_association_conflict",
+        }, status=409)
+    except ValueError as exc:
+        return JsonResponse({"detail": str(exc)}, status=409)
+    except Exception as exc:
+        _log_party_sign_error("signing", exc)
+        reference = getattr(request, "request_id", "")
+        detail = "The LMS could not confirm your review signature. Refresh the review and contact support if the problem continues."
+        if reference:
+            detail += f" Support reference: {reference}."
+        return JsonResponse({"detail": detail, "code": "review_signing_failed"}, status=500)
     response = {"signed": True, "role": role}
     if copy_log or retry_log:
-        response["monthlyLogSync"] = migrated_monthly_log.sync_request(overlay)
+        try:
+            response["monthlyLogSync"] = migrated_monthly_log.sync_request(overlay)
+        except Exception as exc:
+            _log_party_sign_error("Monthly Log signature copy", exc)
+            response["monthlyLogSync"] = {"status": "failed", "message": migrated_monthly_log.FAILURE_MESSAGE}
     return JsonResponse(response)
 
 
@@ -352,6 +407,42 @@ def migrated_review_complete(request, review_id):
         except ValueError as exc:
             return JsonResponse({"detail": str(exc)}, status=409)
         _mirror_status(overlay)
+    return _response(owner, review_id)
+
+
+@coach_access_required
+@require_POST
+def progress_review_summary_save(request, review_id):
+    """Approve a dated summary addition to the submitted Progress Review."""
+    from .progress_review_completion import add_summary, summary_addendum, summary_field, summary_saved
+    owner, definition = _coach_review(request, review_id)
+    account = request.login_account
+    if account.role != 'staff' or account.email.strip().casefold() != (owner or ''):
+        return JsonResponse({'detail': 'Only the assigned coach can approve a summary addition.'}, status=403)
+    if not definition or definition.get('previewOnly'):
+        return JsonResponse({'detail': 'Progress Review not found.'}, status=404)
+    if (definition.get('templateSync') or {}).get('status') == 'conflict':
+        return JsonResponse({'detail': 'The review template changed. Refresh the review.'}, status=409)
+    payload = _payload(request)
+    if (payload is None or set(payload) - {'summary', 'answerVersion', 'reviewRevision'}
+            or not isinstance(payload.get('summary'), str) or not payload['summary'].strip()):
+        return JsonResponse({'detail': 'Enter a Meeting Summary. Only this field can be changed here.'}, status=400)
+    try:
+        with transaction.atomic():
+            overlay = _locked_overlay(owner, definition, lock_calendar=True)
+            if not overlay:
+                return JsonResponse({'detail': 'Progress Review association changed.'}, status=409)
+            check_revision(overlay, payload)
+            existing = summary_addendum(overlay)
+            field = summary_field(overlay)
+            legacy_retry = (overlay.status == 'completed' and summary_saved(overlay) and field
+                            and (overlay.answers or {}).get(field['key']) == payload['summary'])
+            if not (legacy_retry or (existing and existing['text'] == payload['summary'])):
+                check_answer_version(overlay, payload)
+                add_summary(overlay, payload['summary'], owner)
+                overlay.save(update_fields=['meeting_intelligence', 'updated_at'])
+    except (ValueError, AnswerConflict) as exc:
+        return JsonResponse({'detail': str(exc)}, status=409)
     return _response(owner, review_id)
 
 

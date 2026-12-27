@@ -3,6 +3,8 @@ import { syncTeamsCalendarState } from '../calendarState';
 import * as calendarHealth from '../calendarHealth';
 import { calendarAction } from '../calendarActions';
 import { compareTeamsAttendees } from '../attendeeComparison';
+import { searchEntraPeople } from '../entraDirectory';
+import { refreshTeamsPeople, readTeamsPeopleState } from '../meetingPeopleSync';
 import { loadModuleStructure, loadTeamsMeetingArtifacts, loadTeamsMeetingConfiguration, type ModuleCatalogueItem, type ModuleComponent } from '../../module-builder/moduleAuthoringData';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -170,6 +172,8 @@ const alertMock = vi.mocked(showCurriculumAlert);
 vi.mock('../creationResult', () => ({ finishTeamsCreation: vi.fn(), finishTeamsUpdate: vi.fn() }));
 vi.mock('../calendarState', () => ({ syncTeamsCalendarState: vi.fn() }));
 vi.mock('../calendarActions', () => ({ calendarAction: vi.fn() }));
+vi.mock('../entraDirectory', () => ({ searchEntraPeople: vi.fn() }));
+vi.mock('../meetingPeopleSync', () => ({ refreshTeamsPeople: vi.fn(), readTeamsPeopleState: vi.fn() }));
 // Only the Microsoft read is replaced; the pure helpers beside it are the real
 // ones, so the panel's "not published yet" list is the shipped logic.
 vi.mock('../attendeeComparison', async importOriginal => ({
@@ -292,6 +296,12 @@ function rowFor(name: string) {
 
 describe('Teams Meetings page', () => {
   beforeEach(() => {
+    vi.mocked(refreshTeamsPeople).mockReset();
+    vi.mocked(refreshTeamsPeople).mockResolvedValue({});
+    vi.mocked(readTeamsPeopleState).mockReset();
+    vi.mocked(readTeamsPeopleState).mockResolvedValue({ form: {}, syncInfo: { status: 'never', checkedAt: null } });
+    vi.mocked(searchEntraPeople).mockReset();
+    vi.mocked(searchEntraPeople).mockResolvedValue({ people: [], hasMore: false });
     vi.mocked(readImportedMeetingEditor).mockReset();
     vi.mocked(readImportedMeetingEditor).mockResolvedValue({ status: 'blocked', message: 'Original calendar requires connection.', connectionRequired: true, connectionKind: 'group' });
     vi.mocked(fetchOrganizationCalendarConnection).mockResolvedValue({ applicable: true, available: true, connected: false, state: 'disconnected', canManageOrganization: false, calendarKind: 'group', message: 'An administrator connects the organization calendar.' });
@@ -323,6 +333,34 @@ describe('Teams Meetings page', () => {
     vi.mocked(finishTeamsCreation).mockClear();
     vi.mocked(finishTeamsUpdate).mockClear();
     window.localStorage.removeItem('curriculumTeamsAutoSync');
+  });
+
+  it('shows retained holiday guidance in the shared calendar dialog without changing a meeting', async () => {
+    fetchCurriculumTeamsMeetingSummaries.mockImplementationOnce(async () => summaries.map((summary, index) => index ? summary : ({
+      ...summary, holidayInvitationNotice: { code: 'existing_holiday_invitations' as const, timeZone: 'Europe/London', invitationCount: 1,
+        invitations: [{ occurrenceId: 'OCC-HOLIDAY', scheduledStart: '2026-09-02T08:30:00Z', localDate: '2026-09-02',
+          weekStart: '2026-08-31', weekEnd: '2026-09-06', holidayLabels: ['Synthetic closure'] }] },
+    })));
+    await renderPage();
+    await screen.findByText('Data Foundations');
+    await userEvent.click(within(rowFor('Data Foundations')).getByRole('button', { name: 'Detail' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(await dialog.findByText('Existing holiday invitations retained')).toBeVisible();
+    const saveButton = dialog.getByRole('button', { name: 'Save without notifying' }) as HTMLButtonElement;
+    const wasDisabled = saveButton.disabled;
+    await userEvent.click(dialog.getByText('View affected invitations (1)'));
+    expect(dialog.getByText(/An invitation does not confirm/)).toBeVisible();
+    expect(updateTeamsMeetingSchedule).not.toHaveBeenCalled();
+    expect(createTeamsMeeting).not.toHaveBeenCalled();
+    expect(calendarAction).not.toHaveBeenCalled();
+    expect(saveButton.disabled).toBe(wasDisabled);
+  });
+
+  it('does not show retained holiday guidance for an unaffected module', async () => {
+    await renderPage();
+    await screen.findByText('Data Foundations');
+    await userEvent.click(within(rowFor('Data Foundations')).getByRole('button', { name: 'Detail' }));
+    expect(within(await screen.findByRole('dialog')).queryByText('Existing holiday invitations retained')).not.toBeInTheDocument();
   });
 
   it('reports a calendar that matches the module session plan as in sync', async () => {
@@ -362,6 +400,96 @@ describe('Teams Meetings page', () => {
     expect(dialog.queryByRole('button', { name: 'Edit people and settings' })).not.toBeInTheDocument();
     expect(dialog.getByRole('button', { name: 'Save without notifying' })).toBeVisible();
     expect(updateTeamsMeetingSchedule).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Data Foundations', 'LIVE-1'], ['Risk Management', 'LIVE-2'],
+  ])('explains a pending meeting read for %s and keeps edits until saving becomes available', async (name, liveId) => {
+    window.localStorage.setItem('curriculumTeamsAutoSync', 'off');
+    let release!: (value: Awaited<ReturnType<typeof loadTeamsMeetingArtifacts>>) => void;
+    vi.mocked(loadTeamsMeetingArtifacts).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    await renderPage();
+    await screen.findByText(name);
+    await userEvent.click(within(rowFor(name)).getByRole('button', { name: 'Detail' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const attendees = await dialog.findByRole('combobox', { name: 'Attendees' });
+    fireEvent.change(attendees, { target: { value: 'added@example.invalid' } });
+    fireEvent.keyDown(attendees, { key: 'Enter' });
+    const save = dialog.getByRole('button', { name: 'Save without notifying' });
+    const invite = dialog.getByRole('button', { name: 'Save and email added people' });
+    const update = dialog.getByRole('button', { name: 'Update Teams calendar' });
+    const feedback = dialog.getByRole('status', { name: 'Teams save status' });
+    expect(feedback).toHaveTextContent('Loading the saved meeting details.');
+    expect(save).toBeDisabled();
+    expect(invite).toBeDisabled();
+    expect(update).toBeDisabled();
+    expect(save).toHaveAccessibleDescription(/Loading the saved meeting details/);
+    expect(invite).toHaveAccessibleDescription(/Loading the saved meeting details/);
+    expect(update).toHaveAccessibleDescription(/Loading the saved meeting details/);
+    await userEvent.click(save);
+    expect(updateTeamsMeetingSchedule).not.toHaveBeenCalled();
+    await act(async () => { release({ ...artifacts, series: { ...artifacts.series, id: liveId } } as never); });
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(dialog.getByRole('button', { name: 'Remove added@example.invalid' })).toBeVisible();
+    expect(dialog.queryByRole('status', { name: 'Teams save status' })).not.toBeInTheDocument();
+    await userEvent.click(save);
+    await waitFor(() => expect(updateTeamsMeetingSchedule).toHaveBeenCalledWith(liveId, expect.objectContaining({
+      peopleOnly: true, invitationsOnly: true, attendees: expect.arrayContaining(['added@example.invalid']),
+    }), expect.anything()));
+  });
+
+  it('offers a read retry beside Save after a failure without losing the invitation edit', async () => {
+    window.localStorage.setItem('curriculumTeamsAutoSync', 'off');
+    vi.mocked(loadTeamsMeetingArtifacts).mockRejectedValueOnce(new Error('The meeting details request timed out.'));
+    await renderPage();
+    await screen.findByText('Data Foundations');
+    await userEvent.click(within(rowFor('Data Foundations')).getByRole('button', { name: 'Detail' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const feedback = await dialog.findByRole('status', { name: 'Teams save status' });
+    expect(feedback).toHaveTextContent('The meeting details request timed out.');
+    const attendees = dialog.getByRole('combobox', { name: 'Attendees' });
+    fireEvent.change(attendees, { target: { value: 'added@example.invalid' } });
+    fireEvent.keyDown(attendees, { key: 'Enter' });
+    let release!: (value: Awaited<ReturnType<typeof loadTeamsMeetingArtifacts>>) => void;
+    vi.mocked(loadTeamsMeetingArtifacts).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    await userEvent.click(within(feedback).getByRole('button', { name: 'Retry meeting details' }));
+    expect(dialog.getByRole('button', { name: 'Save without notifying' })).toBeDisabled();
+    expect(feedback).toHaveTextContent('Loading the saved meeting details.');
+    expect(dialog.getByRole('button', { name: 'Remove added@example.invalid' })).toBeVisible();
+    expect(updateTeamsMeetingSchedule).not.toHaveBeenCalled();
+    expect(createTeamsMeeting).not.toHaveBeenCalled();
+    await act(async () => { release(artifacts as never); });
+    await waitFor(() => expect(dialog.getByRole('button', { name: 'Save without notifying' })).toBeEnabled());
+    expect(dialog.getByRole('button', { name: 'Remove added@example.invalid' })).toBeVisible();
+    expect(dialog.queryByRole('button', { name: 'Retry meeting details' })).not.toBeInTheDocument();
+  });
+
+  it('shows the save preparation and its failure beside Save while retaining the edit for retry', async () => {
+    window.localStorage.setItem('curriculumTeamsAutoSync', 'off');
+    let reject!: (reason: Error) => void;
+    updateTeamsMeetingSchedule.mockImplementationOnce(() => new Promise((_resolve, rejectPromise) => { reject = rejectPromise; }));
+    await renderPage();
+    await screen.findByText('Data Foundations');
+    await userEvent.click(within(rowFor('Data Foundations')).getByRole('button', { name: 'Detail' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const attendees = await dialog.findByRole('combobox', { name: 'Attendees' });
+    fireEvent.change(attendees, { target: { value: 'added@example.invalid' } });
+    fireEvent.keyDown(attendees, { key: 'Enter' });
+    const save = dialog.getByRole('button', { name: 'Save without notifying' });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
+    expect(dialog.getByRole('status', { name: 'Teams save status' })).toHaveTextContent('Checking the saved meeting before saving your changes.');
+    expect(save).toBeDisabled();
+    await act(async () => { reject(new Error('The saved calendar could not be verified. Retry.')); });
+    const feedback = dialog.getByRole('status', { name: 'Teams save status' });
+    expect(feedback).toHaveTextContent('The saved calendar could not be verified. Retry.');
+    expect(save).toHaveAccessibleDescription('The saved calendar could not be verified. Retry.');
+    expect(save).toBeEnabled();
+    expect(dialog.getByRole('button', { name: 'Remove added@example.invalid' })).toBeVisible();
+    await userEvent.click(save);
+    await waitFor(() => expect(updateTeamsMeetingSchedule).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(save).toBeDisabled());
+    expect(dialog.queryByRole('status', { name: 'Teams save status' })).not.toBeInTheDocument();
   });
 
   it('checks future calendars for cancellation without creating or updating Microsoft meetings', async () => {
@@ -949,6 +1077,38 @@ describe('Teams Meetings page', () => {
     expect(updateTeamsMeetingSchedule).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['Co-organizers', 'Save without notifying'], ['Presenters', 'Save without notifying'], ['Co-organizers', 'Update Teams calendar'],
+  ])('keeps the editor recoverable when selecting %s exceeds the combined role limit via %s', async (role, action) => {
+    window.localStorage.setItem('curriculumTeamsAutoSync', 'off');
+    fetchCurriculumTeamsMeetingSummaries.mockResolvedValue(summaries.map(summary => summary.moduleCatalogueId === 'MOD-1'
+      ? { ...summary, meetingType: 'linked-external', calendarManagement: 'external' as const } : summary));
+    const coOrganizers = Array.from({ length: 9 }, (_, index) => `co${index}@example.invalid`);
+    vi.mocked(readImportedMeetingEditor).mockResolvedValue({ status: 'editable', message: 'Verified', sourceToken: 'SOURCE-1',
+      organizer: 'tutor@example.com', attendees: ['learner@example.com', 'presenter@example.invalid', ...coOrganizers],
+      presenters: ['presenter@example.invalid'], coOrganizers, rolesEditable: true });
+    vi.mocked(searchEntraPeople).mockResolvedValue({ people: [{ id: 'staff-1', name: 'Staff Example', email: 'staff@example.invalid' }], hasMore: false });
+    await renderPage();
+    await screen.findByText('Data Foundations');
+    await userEvent.click(within(rowFor('Data Foundations')).getByRole('button', { name: 'Detail' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const input = dialog.getByRole('combobox', { name: role });
+    await waitFor(() => expect(input).toBeEnabled());
+    await userEvent.type(input, 'Staff');
+    await userEvent.click(await dialog.findByRole('option', { name: /Staff Example/ }));
+    expect(dialog.getByRole('button', { name: 'Remove staff@example.invalid' })).toBeVisible();
+    await userEvent.click(dialog.getByRole('button', { name: action }));
+    if (action === 'Update Teams calendar') await userEvent.click(dialog.getByRole('button', { name: 'Confirm update' }));
+    const errorScope = action === 'Update Teams calendar' ? screen : within(dialog.getByRole('status', { name: 'Teams save status' }));
+    expect(await errorScope.findByText(/Teams supports up to 10 co-organizers/)).toBeVisible();
+    expect(updateTeamsMeetingSchedule).not.toHaveBeenCalled();
+    expect(createTeamsMeeting).not.toHaveBeenCalled();
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove staff@example.invalid' }));
+    fireEvent.change(input, { target: { value: coOrganizers[0] } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(dialog.getByRole('combobox', { name: role })).toBeEnabled();
+  });
+
   it('loads Teams co-organizers into their role field and preserves them when promoting an invited person', async () => {
     window.localStorage.setItem('curriculumTeamsAutoSync', 'off');
     fetchCurriculumTeamsMeetingSummaries.mockResolvedValue(summaries.map(summary => summary.moduleCatalogueId === 'MOD-1'
@@ -973,6 +1133,142 @@ describe('Teams Meetings page', () => {
     }), expect.anything()));
     expect(createTeamsMeeting).not.toHaveBeenCalled();
     expect(finishTeamsUpdate).not.toHaveBeenCalled();
+  });
+
+  it('refreshes people and roles changed in Teams without writing a meeting or moving dates', async () => {
+    window.localStorage.setItem('curriculumTeamsAutoSync', 'off');
+    fetchCurriculumTeamsMeetingSummaries.mockResolvedValue(summaries.map(summary => summary.moduleCatalogueId === 'MOD-1'
+      ? { ...summary, meetingType: 'linked-external', calendarManagement: 'external' as const } : summary));
+    vi.mocked(readImportedMeetingEditor).mockResolvedValueOnce({ status: 'editable', message: 'Verified', sourceToken: 'SOURCE-1',
+      organizer: 'tutor@example.com', attendees: ['learner@example.com', 'old.co@example.invalid'],
+      presenters: [], coOrganizers: ['old.co@example.invalid'], rolesEditable: true });
+    await renderPage();
+    await screen.findByText('Data Foundations');
+    await userEvent.click(within(rowFor('Data Foundations')).getByRole('button', { name: 'Detail' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await dialog.findByRole('button', { name: 'Remove old.co@example.invalid' });
+    vi.mocked(readImportedMeetingEditor).mockResolvedValueOnce({ status: 'editable', message: 'Verified', sourceToken: 'SOURCE-2',
+      organizer: 'tutor@example.com', attendees: ['learner@example.com', 'new.co@example.invalid', 'new.learner@example.invalid'],
+      presenters: [], coOrganizers: ['new.co@example.invalid'], rolesEditable: true,
+      options: { recordAutomatically: true, allowTranscription: true, lobbyBypassSettings: { scope: 'everyone' }, meetingSpokenLanguageTag: 'ar-EG' } });
+    await userEvent.click(dialog.getByRole('button', { name: 'Sync people and roles from Teams' }));
+    expect(await dialog.findByRole('button', { name: 'Remove new.co@example.invalid' })).toBeVisible();
+    expect(dialog.queryByRole('button', { name: 'Remove old.co@example.invalid' })).not.toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Remove new.learner@example.invalid' })).toBeVisible();
+    expect(dialog.getByRole('button', { name: 'Save without notifying' })).toBeDisabled();
+    expect(dialog.getByText('Record and transcribe')).toBeVisible();
+    expect(readImportedMeetingEditor).toHaveBeenCalledTimes(2);
+    expect(updateTeamsMeetingSchedule).not.toHaveBeenCalled();
+    expect(createTeamsMeeting).not.toHaveBeenCalled();
+    expect(finishTeamsUpdate).not.toHaveBeenCalled();
+  });
+
+  it('refreshes an LMS-created meeting and uses its verified people as the next save baseline', async () => {
+    window.localStorage.setItem('curriculumTeamsAutoSync', 'off');
+    vi.mocked(refreshTeamsPeople).mockResolvedValue({ organizerEmail: 'tutor@example.com', attendees: 'from.teams@example.invalid',
+      presenters: '', coOrganizers: 'co.from.teams@example.invalid' });
+    await renderPage();
+    await screen.findByText('Data Foundations');
+    await userEvent.click(within(rowFor('Data Foundations')).getByRole('button', { name: 'Detail' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await waitFor(() => expect(dialog.getByRole('button', { name: 'Sync people and roles from Teams' })).toBeEnabled());
+    await userEvent.click(dialog.getByRole('button', { name: 'Sync people and roles from Teams' }));
+    expect(await dialog.findByRole('button', { name: 'Remove co.from.teams@example.invalid' })).toBeVisible();
+    expect(dialog.getByRole('button', { name: 'Remove from.teams@example.invalid' })).toBeVisible();
+    expect(updateTeamsMeetingSchedule).not.toHaveBeenCalled();
+    expect(refreshTeamsPeople).toHaveBeenCalledExactlyOnceWith('LIVE-1');
+    const attendees = dialog.getByRole('combobox', { name: 'Attendees' });
+    fireEvent.change(attendees, { target: { value: 'added@example.invalid' } });
+    fireEvent.keyDown(attendees, { key: 'Enter' });
+    await userEvent.click(dialog.getByRole('button', { name: 'Save without notifying' }));
+    await waitFor(() => expect(updateTeamsMeetingSchedule).toHaveBeenCalledWith('LIVE-1', expect.objectContaining({
+      attendees: ['from.teams@example.invalid', 'added@example.invalid'], invitationsOnly: true,
+    }), expect.anything()));
+    expect((updateTeamsMeetingSchedule.mock.calls[0] as unknown[])[1]).not.toHaveProperty('coOrganizers');
+    expect(createTeamsMeeting).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('reads automatic worker roles without overwriting unsaved edits (dirty: %s)', async dirty => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try {
+      window.localStorage.setItem('curriculumTeamsAutoSync', 'off');
+      await renderPage();
+      await screen.findByText('Data Foundations');
+      await userEvent.click(within(rowFor('Data Foundations')).getByRole('button', { name: 'Detail' }));
+      const dialog = within(await screen.findByRole('dialog'));
+      await waitFor(() => expect(readTeamsPeopleState).toHaveBeenCalled());
+      if (dirty) {
+        const attendees = dialog.getByRole('combobox', { name: 'Attendees' });
+        fireEvent.change(attendees, { target: { value: 'unsaved@example.invalid' } });
+        fireEvent.keyDown(attendees, { key: 'Enter' });
+      }
+      vi.mocked(readTeamsPeopleState).mockResolvedValue({ form: { organizerEmail: 'tutor@example.com',
+        attendees: 'learner@example.com', presenters: '', coOrganizers: 'worker.co@example.invalid' },
+        syncInfo: { status: 'synced', checkedAt: '2026-11-12T12:00:00Z', message: 'People and roles are synced with Teams.' } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+      if (dirty) {
+        expect(dialog.getByRole('button', { name: 'Remove unsaved@example.invalid' })).toBeVisible();
+        expect(dialog.queryByRole('button', { name: 'Remove worker.co@example.invalid' })).not.toBeInTheDocument();
+      } else {
+        expect(await dialog.findByRole('button', { name: 'Remove worker.co@example.invalid' })).toBeVisible();
+        expect(dialog.getByRole('button', { name: 'Save without notifying' })).toBeDisabled();
+      }
+      expect(refreshTeamsPeople).not.toHaveBeenCalled();
+      expect(updateTeamsMeetingSchedule).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('adds ordinary attendees at the co-organizer limit without changing meeting roles', async () => {
+    const coOrganizers = Array.from({ length: 10 }, (_, index) => `co${index}@example.invalid`);
+    fetchCurriculumTeamsMeetingSummaries.mockResolvedValue(summaries.map(summary => summary.moduleCatalogueId === 'MOD-1'
+      ? { ...summary, coOrganizers, presenters: [] } : summary));
+    await renderPage();
+    await screen.findByText('Data Foundations');
+    await userEvent.click(within(rowFor('Data Foundations')).getByRole('button', { name: 'Detail' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const attendees = dialog.getByRole('combobox', { name: 'Attendees' });
+    fireEvent.change(attendees, { target: { value: 'added@example.invalid' } });
+    fireEvent.keyDown(attendees, { key: 'Enter' });
+    await userEvent.click(dialog.getByRole('button', { name: 'Save without notifying' }));
+    await waitFor(() => expect(updateTeamsMeetingSchedule).toHaveBeenCalledOnce());
+    expect((updateTeamsMeetingSchedule.mock.calls[0] as unknown[])[1]).not.toHaveProperty('coOrganizers');
+    expect((updateTeamsMeetingSchedule.mock.calls[0] as unknown[])[1]).not.toHaveProperty('presenters');
+    expect(createTeamsMeeting).not.toHaveBeenCalled();
+  });
+
+  it('replaces unsaved invitation edits only after refresh is confirmed and succeeds', async () => {
+    window.localStorage.setItem('curriculumTeamsAutoSync', 'off');
+    fetchCurriculumTeamsMeetingSummaries.mockResolvedValue(summaries.map(summary => summary.moduleCatalogueId === 'MOD-1'
+      ? { ...summary, meetingType: 'linked-external', calendarManagement: 'external' as const } : summary));
+    vi.mocked(readImportedMeetingEditor).mockResolvedValue({ status: 'editable', message: 'Verified', sourceToken: 'SOURCE-1',
+      organizer: 'tutor@example.com', attendees: ['learner@example.com'], presenters: [], coOrganizers: [], rolesEditable: true });
+    await renderPage();
+    await screen.findByText('Data Foundations');
+    await userEvent.click(within(rowFor('Data Foundations')).getByRole('button', { name: 'Detail' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const co = dialog.getByRole('combobox', { name: 'Co-organizers' });
+    await waitFor(() => expect(co).toBeEnabled());
+    fireEvent.change(co, { target: { value: 'unsaved@example.invalid' } });
+    fireEvent.keyDown(co, { key: 'Enter' });
+    await userEvent.click(dialog.getByRole('button', { name: 'Sync people and roles from Teams' }));
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    expect(readImportedMeetingEditor).toHaveBeenCalledTimes(1);
+    expect(dialog.getByRole('button', { name: 'Remove unsaved@example.invalid' })).toBeVisible();
+    confirmMock.mockImplementationOnce(async options => { await options.onConfirm(); return true; });
+    vi.mocked(readImportedMeetingEditor).mockRejectedValueOnce(new Error('Microsoft is unavailable. Retry.'));
+    await userEvent.click(dialog.getByRole('button', { name: 'Sync people and roles from Teams' }));
+    expect(await within(dialog.getByRole('status', { name: 'Teams save status' })).findByText('Microsoft is unavailable. Retry.')).toBeVisible();
+    expect(dialog.getByRole('button', { name: 'Save without notifying' })).toHaveAccessibleDescription('Microsoft is unavailable. Retry.');
+    expect(dialog.getByRole('button', { name: 'Remove unsaved@example.invalid' })).toBeVisible();
+    expect(updateTeamsMeetingSchedule).not.toHaveBeenCalled();
+    confirmMock.mockImplementationOnce(async options => { await options.onConfirm(); return true; });
+    vi.mocked(readImportedMeetingEditor).mockResolvedValueOnce({ status: 'editable', message: 'Verified', sourceToken: 'SOURCE-2',
+      organizer: 'tutor@example.com', attendees: ['learner@example.com', 'fresh@example.invalid'],
+      presenters: [], coOrganizers: ['fresh@example.invalid'], rolesEditable: true });
+    await userEvent.click(dialog.getByRole('button', { name: 'Sync people and roles from Teams' }));
+    expect(await dialog.findByRole('button', { name: 'Remove fresh@example.invalid' })).toBeVisible();
+    expect(dialog.queryByRole('button', { name: 'Remove unsaved@example.invalid' })).not.toBeInTheDocument();
+    expect(updateTeamsMeetingSchedule).not.toHaveBeenCalled();
   });
 
   it('blocks unverified meeting roles and recovers their actual lists after retry', async () => {
@@ -1087,7 +1383,8 @@ describe('Teams Meetings page', () => {
     await screen.findByText('Data Foundations');
     await userEvent.click(within(rowFor('Data Foundations')).getByRole('button', { name: 'Detail' }));
     const dialog = within(await screen.findByRole('dialog'));
-    expect(dialog.getByRole('status')).toHaveTextContent(/checking its existing Teams links/);
+    expect(dialog.getByRole('status')).toHaveAccessibleName(/checking its existing Teams links/);
+    expect(dialog.getByRole('status').textContent).toBe('');
     expect(dialog.queryByRole('button', { name: 'Update Teams calendar' })).not.toBeInTheDocument();
     expect(dialog.queryByText('Series linked from Teams')).not.toBeInTheDocument();
     await act(async () => { release({ ...artifacts, series: { ...artifacts.series, meeting_type: 'linked-external' } } as never); });
@@ -1207,7 +1504,8 @@ describe('Teams Meetings page', () => {
     await screen.findByText('Reporting Basics');
     await userEvent.click(within(rowFor('Reporting Basics')).getByRole('button', { name: 'Create Teams meetings calendar' }));
     const dialog = within(await screen.findByRole('dialog'));
-    expect(dialog.getByRole('status')).toHaveTextContent(/checking its existing Teams links/);
+    expect(dialog.getByRole('status')).toHaveAccessibleName(/checking its existing Teams links/);
+    expect(dialog.getByRole('status').textContent).toBe('');
     expect(dialog.queryByRole('button', { name: 'Create' })).not.toBeInTheDocument();
     expect(dialog.queryByRole('combobox', { name: 'Organizer' })).not.toBeInTheDocument();
     await act(async () => { release(savedModule('MOD-3', [linkedComponent(summaries[0].joinUrl)])); });

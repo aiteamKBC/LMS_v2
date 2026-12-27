@@ -1,8 +1,10 @@
+import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AppIcon } from './AppIcon';
 import { SessionAccountCheck } from './SessionAccountCheck';
 import { SessionRecordingPlayer } from './SessionRecordingPlayer';
+import { SessionAttachments } from './SessionAttachments';
 import { SessionSyncStatus } from './SessionSyncStatus';
 import { SessionSyncIssues } from './SessionSyncIssues';
 import { recordingDay } from './recordingDay';
@@ -112,14 +114,25 @@ export function SessionResults({ seriesId, sessionNumber, moduleId, displayTitle
     setUnmatchedOpen(false); setAliasChoices({}); setAliasBusy('');
     setEditingLink(undefined); setCorrectionLearner('');
   }, [seriesId, sessionNumber, moduleId, kind, learnerId]);
+  // A live card can retain its old authored date after a move. Its saved
+  // occurrence supplies the delivery date; standalone recorded events retain
+  // their explicitly selected historical recording day.
+  const sessionRecordingDate = recordingDate && !recordingsOnly
+    ? recordingDay(session?.actualStartsAt || session?.startsAt) || recordingDate
+    : recordingDate;
   const files = session?.artifacts?.filter(file => ((!learner && !preview) || !file.hiddenFromLearners)
-    && (!recordingDate || recordingDay(file.createdAt) === recordingDate)) || [];
+    && (file.type === 'attachment' || !sessionRecordingDate || recordingDay(file.createdAt) === sessionRecordingDate)) || [];
   const recordings = files.filter(file => file.type === 'recording');
   const transcripts = files.filter(file => file.type === 'transcript');
+  const attachments = files.filter(file => file.type === 'attachment');
   const playableTranscripts = session?.artifacts?.filter(file => file.type === 'transcript'
     && ((!learner && !preview) || !file.hiddenFromLearners)) || [];
+  const learnerRecordings = Boolean(learner || preview);
+  const delayed = learnerRecordings && recordings.some(file => file.state === 'failed');
+  const readyParts = recordings.filter(file => file.state === 'ready').length;
+  const availableText = !recordingsOnly && transcripts.some(file => file.state === 'ready' && file.text?.trim());
   const savedSessionReady = !upcoming && session?.reportReady && session.archiveReady !== false
-    && recordings.length > 0 && files.every(file => file.state === 'ready');
+    && recordings.length > 0 && files.filter(file => file.type !== 'attachment').every(file => file.state === 'ready');
   const recordingWatchTotal = recordings.reduce((total, file) => total + (recordingWatchSeconds[file.id] || 0), 0);
   useEffect(() => { onRecordingWatchTimeChange?.(recordingWatchTotal); }, [onRecordingWatchTimeChange, recordingWatchTotal]);
   const matchesSearch = (person: SessionPerson) => `${person.name} ${person.email}`.toLowerCase().includes(query.trim().toLowerCase());
@@ -156,8 +169,23 @@ export function SessionResults({ seriesId, sessionNumber, moduleId, displayTitle
       ? aliasChoices[key]
       : String(person.suggestedLearnerProfileId || '');
   };
+  const existingLinkFor = (person: SessionPerson) => {
+    const ids = person.sourceRecordIds || [];
+    const matches = (session?.linkedIdentities || []).filter(link =>
+      !link.automatic && ids.length > 0 && ids.every(id => link.sourceRecordIds.includes(id)));
+    return matches.length === 1 ? matches[0] : undefined;
+  };
   const linkAlias = async (person: SessionPerson) => {
     const key = identityKey(person);
+    const existing = existingLinkFor(person);
+    if (existing) {
+      setEditingLink(existing);
+      setCorrectionLearner(selectedLearnerId(person) ||
+        (session?.attendanceCandidates?.some(row => row.learnerProfileId === existing.learnerProfileId)
+          ? String(existing.learnerProfileId) : ''));
+      setError('');
+      return;
+    }
     const learnerProfileId = Number(selectedLearnerId(person) || 0);
     if (!learnerProfileId) return;
     setAliasBusy(key); setError(''); setNotice(''); setNoticeKind('identity');
@@ -215,7 +243,7 @@ export function SessionResults({ seriesId, sessionNumber, moduleId, displayTitle
     {session?.archiveReady === false && <p role="status" className="m-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{learner || preview
       ? 'Saved recordings and transcripts are not ready for playback yet. Please contact your tutor.'
       : 'Recording storage needs setup. Saved attendance is available below; synchronization and playback are unavailable until setup is complete.'}</p>}
-    {loading ? <p role="status" className="p-5 text-sm">Loading saved session…</p> : !session ? !error && !saved.error && <p className="p-5 text-sm">This session has not been linked yet.</p> : <>
+    {loading ? <p  className="p-5 text-sm"><LoadingSkeleton label="Loading saved session…" variant="rows" /></p> : !session ? !error && !saved.error && <p className="p-5 text-sm">This session has not been linked yet.</p> : <>
       {learner && !preview && !recordingsOnly && recordedSessionsLearner && !upcoming && !liveAttendanceSatisfied
         && ['recorded', 'awaiting_recording'].includes(session.learningOutcome || '') && <div className="m-4 rounded-xl border bg-background-50 p-4 text-sm" role="status">
           <strong>{session.learningOutcome === 'recorded' ? 'Completed by recording' : 'Awaiting recording'}</strong>
@@ -237,13 +265,27 @@ export function SessionResults({ seriesId, sessionNumber, moduleId, displayTitle
       </div>
       <div className="p-5" role="tabpanel">
         {tab === 'recordings' && <div className="space-y-5">{!recordings.length && <p className="text-sm text-foreground-500">{upcoming ? 'Recordings will appear here if this session is recorded.' : 'No recording is saved for this session. Check the session date; other sessions may have recordings. New saved results appear automatically.'}</p>}
+          {delayed && <section role="status" className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+            <h3 className="font-semibold">{readyParts > 0
+              ? `${readyParts} of ${recordings.length} recording parts available`
+              : 'Your recording is taking longer than expected'}</h3>
+            <p>{readyParts > 0 ? 'You can watch the available parts now. ' : ''}This page will update when the delayed recording is ready.</p>
+            {attachments.some(file => file.state === 'ready') && <p>You can use the session files below in the meantime.</p>}
+            {availableText && <button type="button" className="font-semibold text-primary-800 underline"
+              onClick={() => setTab('transcripts')}>View available transcripts</button>}
+            <p className="text-xs">If this affects a deadline, please contact your tutor.</p>
+          </section>}
           {recordings.map((file, index) => <div key={file.id}><div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-bold">Recording {index + 1}{file.hiddenFromLearners ? ' · Hidden from learners' : ''}</h3>
             {!learner && !preview && <button type="button" disabled={Boolean(visibilityBusy)} onClick={() => void toggleVisibility(file)} className="rounded-lg border px-3 py-2 text-sm font-semibold disabled:opacity-50">{visibilityBusy === file.id ? 'Updating…' : file.hiddenFromLearners ? 'Show to learners' : 'Hide from learners'}</button>}</div>
             {file.state === 'ready' ? <SessionRecordingPlayer seriesId={seriesId} file={file} transcripts={playableTranscripts} learner={learner} label={`Session recording ${index + 1}`} trackWatch={Boolean(learner) && !preview}
               onPlayingChange={onRecordingPlayingChange}
               onWatchTimeChange={seconds => setRecordingWatchSeconds(current => current[file.id] === seconds ? current : { ...current, [file.id]: seconds })} />
-              : <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm">{session.archiveReady === false ? 'Teams has a recording for this session. A saved playback copy is not available yet.' : file.state === 'failed' ? 'Saving this recording needs retry. An administrator can request synchronization.' : 'Recording found. Saving a copy for playback…'}</p>}</div>)}
+              : learnerRecordings && file.state === 'failed'
+                ? <p className="text-sm text-foreground-600">Playback delayed</p>
+                : <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm">{session.archiveReady === false ? 'Teams has a recording for this session. A saved playback copy is not available yet.' : file.state === 'failed' ? 'Saving this recording needs retry. An administrator can request synchronization.' : 'Recording found. Saving a copy for playback…'}</p>}</div>)}
         </div>}
+        {tab === 'recordings' && <SessionAttachments seriesId={seriesId} sessionNumber={sessionNumber} files={attachments} learner={learner}
+          preview={preview} settings={saved.data?.attachmentSettings} onSaved={saved.refresh} />}
         {tab === 'transcripts' && <div className="space-y-4">{!transcripts.length && <p className="text-sm text-foreground-500">{upcoming ? 'Transcripts will appear here if this session is transcribed.' : 'No transcript has been received yet.'}</p>}
           {transcripts.map((file, index) => <div key={file.id} className="rounded-xl border p-4"><div className="mb-3 flex justify-between gap-3"><h3 className="font-semibold">Transcript {index + 1}</h3>
             {file.state === 'ready' && <a className="text-sm font-semibold text-primary-700 underline" href={sessionFileUrl(seriesId, file, learner, true)}>Download TXT</a>}</div>
@@ -267,7 +309,7 @@ export function SessionResults({ seriesId, sessionNumber, moduleId, displayTitle
             </button>
             {unmatchedOpen && <div className="space-y-3 border-t border-amber-200 p-4">
               <p className="text-sm text-amber-900">These Teams identities are not assigned to a learner in this module. Link only an identity you have verified.</p>
-              <p className="text-sm text-amber-900">A guest's full name is matched automatically when it identifies one learner in this module without a conflict. Your reviewed choices are remembered; similar or duplicate names need review.</p>
+              <p className="text-sm text-amber-900">A name or email username part can match a learner automatically when no other learner in this session has a similar part. A Teams Presenter role alone does not prevent matching. Your reviewed choices are remembered; conflicting or duplicate identities need review.</p>
               {!unmatchedPeople.length && <p>No unmatched participants match your search.</p>}
               {unmatchedPeople.map(person => { const key = identityKey(person); return <div key={key} className="grid gap-3 rounded-lg border bg-white p-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-center">
                 <div><p className="font-semibold">{person.name}</p><p className="text-xs text-foreground-500">{person.email || 'Unverified Teams identity'}</p><p className="mt-1 text-xs">{Math.floor(person.seconds / 60)}m {person.seconds % 60}s in Teams</p>
@@ -281,9 +323,9 @@ export function SessionResults({ seriesId, sessionNumber, moduleId, displayTitle
                   </select>
                   {person.suggestedLearnerProfileId && !Object.prototype.hasOwnProperty.call(aliasChoices, key) && <span className="mt-1 block font-normal text-primary-700">Suggested from the Teams name — confirm before linking.</span>}
                 </label>
-                <button type="button" disabled={Boolean(aliasBusy) || !selectedLearnerId(person)}
+                <button type="button" disabled={Boolean(aliasBusy) || (!selectedLearnerId(person) && !existingLinkFor(person))}
                   onClick={() => void linkAlias(person)} className="rounded-lg bg-primary-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
-                  {aliasBusy === key ? 'Linking…' : 'Link identity'}
+                  {aliasBusy === key ? 'Linking…' : existingLinkFor(person) ? 'Review existing link' : 'Link identity'}
                 </button>
               </div>})}
             </div>}

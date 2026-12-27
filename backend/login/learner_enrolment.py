@@ -55,7 +55,7 @@ class EnrolmentError(ValueError):
     """Raised with a message suitable for the console when this cannot be done."""
 
 
-def existing_learner_record(email):
+def existing_learner_record(email, *, identity_only=False):
     """The learner enrolment row for this address, or None.
 
     Matched on the address rather than on the account, because the point of the
@@ -65,7 +65,11 @@ def existing_learner_record(email):
     email = normalize_email(email)
     if not email:
         return None
-    return EnrolmentUser.all_learners.filter(email__iexact=email).first()
+    rows = EnrolmentUser.all_learners.filter(email__iexact=email)
+    if identity_only:
+        # /me only renders the linked learner's route, not their enrolment data.
+        rows = rows.only('id', 'learner_type')
+    return rows.first()
 
 
 def can_add_learner_record(account):

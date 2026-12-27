@@ -26,6 +26,7 @@ from .student_activity_access import student_activity_available
 from .training_plan_dashboard import rows as dict_rows
 from .replaced_teams_attendance import REPLACED_ATTENDANCE_LATERAL_SQL
 from .attendance_assignments import assigned_module_ids as effective_assigned_module_ids
+from .weekly_read_cache import reuse_weekly_read
 
 log = logging.getLogger(__name__)
 ATTENDANCE_SOURCE_FIELDS = ('id', 'username', 'email', 'aptem_id', 'employer_id', 'learner_type',
@@ -211,6 +212,7 @@ def shared_teams_sources(module_ids, *, cursor=None):
     return result
 
 
+@reuse_weekly_read
 def read_native_occurrences(source, *, module_ids=None):
     """Current assigned-module occurrences expected for, or attended by, the learner.
 
@@ -440,9 +442,20 @@ def lecture_register(source, *, module_ids=None, records=None, learner_profile_i
                 if row.get('source') == 'live-register':
                     # Keep Teams/report metadata from the scheduled row while
                     # replacing only the learner outcome saved by Bulk.
+                    saved_report = str(row.get('attendance_report_id') or '').strip()
+                    scheduled_report = str(schedule.get('attendance_report_id') or '').strip()
+                    verified_seconds = (max(0, int(row.get('attended_seconds') or 0))
+                                        if saved_report and (not scheduled_report or saved_report == scheduled_report)
+                                        else 0)
                     projected = {
                         **schedule,
                         'attendance_status': row['attendance_status'],
+                        'resolved_attendance_status': row['attendance_status'],
+                        # The register already resolved this learner's Teams
+                        # identity (including guests/aliases). Keep its evidence;
+                        # the schedule's raw-email lookup cannot replace it.
+                        'attended_seconds': verified_seconds,
+                        'attended': row['attendance_status'] == 'present' and verified_seconds > 180,
                         'source': 'microsoft-teams',
                         'updated_at': _aware(row.get('updated_at')) or schedule.get('updated_at'),
                     }
@@ -683,6 +696,39 @@ def _apply_completed_catchups(rows, learner_id, *, completed=None):
     ]
 
 
+# Explicit, reviewed links from a KBC register module title to the native
+# module whose Teams occurrences record the same deliveries under another
+# name. Only the titles listed here are matched across differing names; every
+# other legacy title keeps the exact-title matching below.
+LEGACY_REGISTER_MODULE_LINKS = {
+    _module_key('Ray | PMP – June 2026'): 'MOD-20260822F0AC1422DF9E',
+}
+
+
+def _apply_register_outcome(row, status):
+    """Show a linked KBC register outcome on its Teams occurrence.
+
+    Staff take attendance in the KBC register (for example, a learner who joined
+    under another account). Its 'present' wins unless Teams already shows
+    present; its 'absent' fills only a Teams row without evidence. A saved
+    Bulk Attendance/resolved outcome is never replaced, and the Teams status is
+    kept as raw_attendance_status, so live-session credit inputs are unchanged.
+    """
+    status = _text(status).lower()
+    current = _text(row.get('effective_attendance_status') or row.get('attendance_status')).lower()
+    if row.get('resolved_attendance_status') or row.get('effective_attendance') is not None:
+        return row
+    if not ((status == 'present' and current in {'absent', 'unmarked', 'pending'})
+            or (status == 'absent' and current in {'unmarked', 'pending'})):
+        return row
+    return {**row,
+            'raw_attendance_status': row.get('raw_attendance_status') or row['attendance_status'],
+            'attendance_status': status,
+            'effective_attendance': 1 if status == 'present' else 0,
+            'effective_attendance_status': status,
+            'final_outcome': status}
+
+
 def _merge_register_duplicates(rows):
     """Suppress only a deterministic legacy mirror; occurrences remain authoritative."""
     # Source evidence may contain stale dates or multiple representations of
@@ -700,29 +746,46 @@ def _merge_register_duplicates(rows):
             unique[key] = row
     rows = list(unique.values())
     teams = {}
+    linked_teams = {}
     for row in rows:
         if row.get('source') == 'microsoft-teams':
             teams.setdefault((row['session_date'], _module_key(row.get('module_title'))), []).append(row)
+            if row.get('module_catalogue_id'):
+                linked_teams.setdefault((row['session_date'], str(row['module_catalogue_id'])), []).append(row)
     candidates = {}
+    linked = set()
     for index, row in enumerate(rows):
         if row.get('source') != 'kbc-attendance':
             continue
         key = _module_key(row.get('module_title'))
         matches = teams.get((row['session_date'], key), []) if key else []
+        if not matches and key in LEGACY_REGISTER_MODULE_LINKS:
+            matches = linked_teams.get((row['session_date'], LEGACY_REGISTER_MODULE_LINKS[key]), [])
+            if matches:
+                linked.add(index)
         if row.get('session_start_time'):
             matches = [target for target in matches if target.get('session_start_time') == row['session_start_time']]
         candidates[index] = matches
-    merged = []
-    for index, original in enumerate(rows):
-        row = dict(original)
-        matches = candidates.get(index, [])
+    suppressed = set()
+    register_outcomes = {}
+    for index, matches in candidates.items():
         if len(matches) == 1:
             target_id = session_key(matches[0])
             competing = sum(any(session_key(target) == target_id for target in options) for options in candidates.values())
             if competing == 1:
-                continue
+                suppressed.add(index)
+                if index in linked:
+                    register_outcomes[target_id] = rows[index].get('attendance_status')
+    merged = []
+    for index, original in enumerate(rows):
+        if index in suppressed:
+            continue
+        row = dict(original)
+        matches = candidates.get(index, [])
         if matches:
             row['legacy_ambiguity'] = [session_key(target) for target in matches]
+        if row.get('source') == 'microsoft-teams' and session_key(row) in register_outcomes:
+            row = _apply_register_outcome(row, register_outcomes[session_key(row)])
         merged.append(row)
     return merged
 
@@ -811,6 +874,7 @@ def read_native_components(source, module_refs=None, *, monthly=False):
                 'teamsLiveSessionId',c.settings_json->'teamsLiveSessionId',
                 'sessionDate',c.settings_json->'sessionDate',
                 'sessionPurpose',c.settings_json->'sessionPurpose',
+                'countsTowardLectureProgress',c.settings_json->'countsTowardLectureProgress',
                 'legacySettings',CASE WHEN jsonb_typeof(c.settings_json->'legacySettings')='object'
                     THEN jsonb_build_object('teamsOccurrenceId',c.settings_json #> '{{legacySettings,teamsOccurrenceId}}')
                     ELSE c.settings_json->'legacySettings' END
@@ -865,8 +929,8 @@ def _component_for(row, components):
     return candidates[0] if len(candidates) == 1 else None
 
 
-# Every live session counts as a two-hour lecture, the same rule the audit uses
-# (audit_api.views.LIVE_SESSION_HOURS), whatever its schedule or source.
+# Attendance views retain the scheduled/session display duration. The separate
+# verified Live Teams activity credit is defined in live_session_progress.
 LIVE_SESSION_MINUTES = 120
 
 
@@ -907,6 +971,7 @@ def build_lectures(register, legacy_meta, legacy_activities, components, kind, l
             'attendanceConfirmed': bool(row.get('attendance_confirmed')),
             'creditedMinutes': row.get('credited_minutes'),
             'status': outcome, 'counted': counted,
+            'countsTowardLectureProgress': True,
             'rawStatus': 'cancelled' if cancelled else (row.get('raw_attendance_status') or row['attendance_status']),
             'effectiveStatus': 'cancelled' if cancelled else (row.get('effective_attendance_status') or row['attendance_status']),
             'rawAttendanceStatus': 'cancelled' if cancelled else (row.get('raw_attendance_status') or row['attendance_status']),
@@ -952,11 +1017,16 @@ def build_lectures(register, legacy_meta, legacy_activities, components, kind, l
             component = _component_for(row, module_activities)
             linked = []
             if component:
+                # Owner-classified non-lecture sessions retain their attendance,
+                # links and activities; only lecture-plan progress excludes them.
+                lecture['countsTowardLectureProgress'] = component['settings'].get('countsTowardLectureProgress') is not False
                 # Weekly Learning names the lecture's authored week. Reuse that
                 # label only after resolving the exact occurrence and module.
                 lecture['title'] = _text(component.get('week_title')) or component['title'] or lecture['title']
                 lecture['contentSummary'] = component['description'] or component['settings'].get('sessionPurpose') or ''
                 lecture['componentHref'] = f"/learner/component/{kind}/{learner_id}/{component['id']}"
+                if component.get('week_id') is not None:
+                    lecture['weekId'] = str(component['week_id'])
                 lecture['ksbs'] = _component_ksbs(component)
                 if lecture['ksbs']:
                     lecture['ksbScope'] = 'lecture'
@@ -989,8 +1059,8 @@ def build_lectures(register, legacy_meta, legacy_activities, components, kind, l
 
 def lecture_totals(lectures):
     from .attendance_rules import canonical_status
-    attended = sum(canonical_status(row['status']) == 'present' and row.get('counted') is not False for row in lectures)
-    absent = sum(row['status'] == 'absent' and row.get('counted') is not False for row in lectures)
+    attended = sum(canonical_status(row.get('liveAttendanceStatus', row['status'])) == 'present' and row.get('counted') is not False for row in lectures)
+    absent = sum(row.get('liveAttendanceStatus', row['status']) == 'absent' and row.get('counted') is not False for row in lectures)
     return {'total': len(lectures), 'attended': attended, 'absent': absent,
             'covered': sum(row['catchupStatus'] == 'completed' for row in lectures),
             'upcoming': sum(row['status'] == 'upcoming' for row in lectures),
@@ -1123,6 +1193,7 @@ def _mark_missed_catchups(lectures, reported):
 
 def read_workspace(source, kind, *, monthly=None, monthly_occurrences=None):
     from .attendance_mode import read_mode
+    from .live_attendance_reporting import delivery_timeline, project_live_attendance
     register = lecture_register(source)
     if monthly is not None:
         register = [row for row in register if row.get('source') == 'microsoft-teams' and row['session_date'].isoformat().startswith(monthly)]
@@ -1155,6 +1226,12 @@ def read_workspace(source, kind, *, monthly=None, monthly_occurrences=None):
         _attach_recovery(lectures, reported)
         _mark_missed_catchups(lectures, reported)
         return {'lectures': lectures}
+    attendance_now = timezone.now()
+    reporting_register = project_live_attendance(register, delivery_timeline(source.id), now=attendance_now)
+    live_outcomes = {f"{session_key(row)}-{row['session_date'].isoformat()}": attendance_outcome(row, attendance_now)
+                     for row in reporting_register}
+    for lecture in lectures:
+        lecture['liveAttendanceStatus'], lecture['counted'] = live_outcomes[lecture['id']]
     # Include every current assignment, even when it has no attendance row yet.
     # Historical/source-only modules remain available through the lecture list.
     assigned_modules = read_assigned_modules(source)
@@ -1224,7 +1301,8 @@ def read_workspace(source, kind, *, monthly=None, monthly_occurrences=None):
         for row in assigned_modules if row.get('id') and row.get('title')
     )
     return {'lectures': lectures, 'totals': lecture_totals(lectures),
-            'summary': _summarize_attendance(register), 'mode': mode, 'timeZone': settings.TIME_ZONE,
+            'summary': _summarize_attendance(reporting_register, now=attendance_now),
+            'mode': mode, 'timeZone': settings.TIME_ZONE,
             'modules': [{'id': key, 'title': title} for key, title in sorted(module_options, key=lambda v: v[1].casefold())],
             'recentActivity': sorted(recent, key=lambda r: r['at'], reverse=True)[:30]}
 

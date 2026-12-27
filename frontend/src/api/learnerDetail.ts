@@ -50,13 +50,32 @@ export interface PreviousLearningCompletion {
   completed: boolean;
 }
 
+export interface LiveSessionLearning {
+  attendance: 'present';
+  attendedSeconds: number | null;
+  attendedAt: string | null;
+  status: 'completed' | 'reflection-required' | 'evidence-required' | 'submission-required' | 'awaiting-review' | 'changes-required';
+  /** Review/reflection work is tracked separately from attendance completion. */
+  requirementsStatus?: LiveSessionLearning['status'];
+}
+
+export interface LiveSessionAccess {
+  /** Recording readiness for time entry; the activity itself remains viewable. */
+  open: boolean;
+  status: 'ready' | 'upcoming' | 'in_progress' | 'awaiting_recording' | 'unlinked' | 'cancelled';
+  message: string;
+}
+
 export interface LearnerComponentEntry {
+  liveSessionAccess?: LiveSessionAccess;
+  liveSessionLearning?: LiveSessionLearning;
   /** Exact owned source activity in a verified course replacement; no new attempt or hours. */
   previousLearning?: PreviousLearningCompletion;
   module: string | null;
   week: string | null;
   component: string;
   expectedOtjh: number | null;
+  optionalVideo?: boolean;
   moduleId?: string | null;             // curriculum.modules.module_catalogue_id (null for legacy id-less modules)
   weekId?: string | null;               // curriculum.weeks.id
   ksbWeightTotal?: number | null;       // summed weight of this component's KSB mappings
@@ -273,12 +292,13 @@ export function fetchLearnerSummary(kind: LearnerKind, id: string, force = false
 }
 
 /** Render a revisit immediately, without a loading-frame flash. */
-export function peekLearnerDetail(kind: LearnerKind, id: string, whileRefreshing = false): LearnerDetail | undefined {
-  return detailResource.peek(`${kind}:${id}`, whileRefreshing ? 5 * 60_000 : 0);
+export function peekLearnerDetail(kind: LearnerKind, id: string, whileRefreshing = false, quizView = false): LearnerDetail | undefined {
+  return (quizView ? quizDetailResource : detailResource).peek(`${kind}:${id}`, whileRefreshing ? 5 * 60_000 : 0);
 }
 
 /** A completed non-quiz, non-video component (podcast/reading/slides/reflection/…). */
 export interface LearnerComponentProgress {
+  completionEligible?: boolean;
   /**
    * The component's off-the-job hours — what this completion put towards the
    * learner's total (see active_users.completed_hours_from_progress). Absent on

@@ -6,6 +6,7 @@ class EngagementApiConfig(AppConfig):
 
     def ready(self):
         from . import review_feedback_signals  # noqa: F401
+        from . import quality_ticket_automation  # noqa: F401
 
         # Records rewards, recognition, events, clubs, points and flash cards in
         # the Audit Trail. Here rather than in system_audit because the models

@@ -128,7 +128,7 @@ export function coachingSessionState(
       'view', 'View meeting');
   }
   if (outcome === 'missed') {
-    if (status === 'in-progress') {
+    if (status === 'in-progress' || session.organizerManaged) {
       return result(date && date < today ? 'past' : 'upcoming', attendance?.absenceReported ? 'Absence reported' : 'Meeting missed',
         'Contact your coach about the next steps for this meeting.', 'view', 'View meeting');
     }

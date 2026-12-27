@@ -1,6 +1,7 @@
 import uuid
 
 from django.db import models
+from django.utils import timezone
 
 
 class Reward(models.Model):
@@ -510,6 +511,7 @@ class FeedbackForm(models.Model):
     TYPE_CHOICES = [
         ('general', 'General'), ('post_lecture', 'Live Sessions Feedback'),
         ('post_event', 'Post-event'), ('event_rsvp', 'Event RSVP'),
+        ('attendee_feedback', 'Online Event Feedback'),
         ('post_mcm_review', 'MCM Feedback'),
         ('post_progress_review', 'Progress Review Feedback'),
         ('post_epa_review', 'EPA Feedback'),
@@ -597,6 +599,27 @@ class FeedbackAssignment(models.Model):
     class Meta:
         managed = False
         db_table = 'Feedback"."feedback_assignments'
+
+
+class FeedbackAssignmentNotice(models.Model):
+    id = models.BigAutoField(primary_key=True)
+    kind = models.CharField(max_length=20)
+    source_id = models.PositiveBigIntegerField()
+    form_id = models.PositiveBigIntegerField()
+    subject_id = models.PositiveBigIntegerField()
+    state = models.CharField(max_length=20, default='pending')
+    attempts = models.PositiveIntegerField(default=0)
+    reason = models.CharField(max_length=40, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    next_attempt_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        managed = False
+        db_table = 'Feedback"."assignment_notices'
+        constraints = [models.UniqueConstraint(
+            fields=['kind', 'source_id', 'form_id', 'subject_id'], name='feedback_assignment_notice_identity',
+        )]
 
 
 class FeedbackDelivery(models.Model):
@@ -748,11 +771,13 @@ class FeedbackEventCampaign(models.Model):
 
 
 class FeedbackEventRecipient(models.Model):
-    """One attendee granted token-scoped access to every open form for an event."""
+    """An event attendee, or a recipient of one independent attendee form."""
 
     INVITE_STATUS_CHOICES = [('pending', 'Pending'), ('sent', 'Sent'), ('failed', 'Failed')]
 
-    event = models.ForeignKey(Event, on_delete=models.PROTECT, related_name='feedback_recipients', db_column='event_id')
+    event = models.ForeignKey(Event, on_delete=models.PROTECT, related_name='feedback_recipients', db_column='event_id', null=True, blank=True)
+    form = models.ForeignKey(FeedbackForm, on_delete=models.PROTECT, related_name='attendee_recipients', db_column='form_id', null=True, blank=True)
+    organization = models.CharField(max_length=255, blank=True, default='')
     attendee_name = models.CharField(max_length=255)
     attendee_email = models.EmailField(max_length=320)
     learner_id = models.CharField(max_length=100, blank=True, default='')
@@ -770,6 +795,21 @@ class FeedbackEventRecipient(models.Model):
     class Meta:
         managed = False
         db_table = 'Feedback"."feedback_event_recipients'
+
+
+class FeedbackAttendeeEmailSetting(models.Model):
+    """Saved invitation copy owned by one Online Event Feedback form."""
+
+    form = models.OneToOneField(FeedbackForm, on_delete=models.CASCADE, primary_key=True,
+                               related_name='attendee_email_setting', db_column='form_id')
+    subject = models.CharField(max_length=255)
+    body = models.TextField()
+    updated_by = models.CharField(max_length=255)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        managed = False
+        db_table = 'Feedback"."attendee_email_settings'
 
 
 class EventEmailTemplate(models.Model):
@@ -890,6 +930,72 @@ class FeedbackResponse(models.Model):
         db_table = 'Feedback"."feedback_responses'
 
 
+class FeedbackQrPublication(models.Model):
+    form_type = models.CharField(max_length=40, primary_key=True)
+    form = models.ForeignKey(FeedbackForm, on_delete=models.CASCADE, related_name='+')
+    revision = models.UUIDField(default=uuid.uuid4)
+    layout = models.JSONField()
+
+    class Meta:
+        managed = False
+        db_table = 'Feedback"."feedback_qr_publications'
+
+
+class FeedbackQrResponse(models.Model):
+    id = models.UUIDField(primary_key=True, editable=False)
+    form_type = models.CharField(max_length=40)
+    email = models.EmailField(max_length=320)
+    layout = models.JSONField()
+    answers = models.JSONField()
+    submitted_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        managed = False
+        db_table = 'Feedback"."feedback_qr_responses'
+
+
+class FeedbackQualityTicket(models.Model):
+    """One durable automation job/link per response; captures future submissions only."""
+
+    response = models.OneToOneField(FeedbackResponse, on_delete=models.PROTECT, primary_key=True,
+                                    related_name='quality_ticket_job', db_column='response_id')
+    ticket_id = models.UUIDField(unique=True)
+    state = models.CharField(max_length=20, default='pending')
+    attempts = models.PositiveIntegerField(default=0)
+    error = models.TextField(blank=True, default='')
+    ticket_data = models.JSONField(default=dict)
+    requested_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    next_attempt_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        managed = False
+        db_table = 'Feedback"."quality_tickets'
+
+
+class FeedbackResponseEmail(models.Model):
+    """Durable outbound correspondence and its independent ticket-close result."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    response = models.ForeignKey(FeedbackResponse, on_delete=models.PROTECT, related_name='emails')
+    recipient_email = models.EmailField(max_length=320)
+    sender_email = models.EmailField(max_length=320)
+    subject = models.CharField(max_length=255)
+    body = models.TextField()
+    actor_account_id = models.BigIntegerField()
+    actor_name = models.CharField(max_length=255)
+    status = models.CharField(max_length=20, default='sending')
+    error = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    ticket_close_status = models.CharField(max_length=20, default='not_required')
+    ticket_close_error = models.TextField(blank=True, default='')
+
+    class Meta:
+        managed = False
+        db_table = 'Feedback"."feedback_response_emails'
+
+
 class FeedbackAnswer(models.Model):
     response = models.ForeignKey(FeedbackResponse, on_delete=models.CASCADE, related_name='answers', db_column='response_id')
     question = models.ForeignKey(FeedbackQuestion, on_delete=models.PROTECT, related_name='answers', db_column='question_id')
@@ -916,3 +1022,21 @@ class FeedbackUpload(models.Model):
     class Meta:
         managed = False
         db_table = 'Feedback"."feedback_uploads'
+
+
+class Satisfaction(models.Model):
+    event_id = models.BigIntegerField(primary_key=True)
+    case_id = models.BigIntegerField()
+    assigned_login_id = models.BigIntegerField()
+    completed_at = models.DateTimeField()
+    via_call = models.BooleanField()
+    rating = models.SmallIntegerField()
+    answers = models.JSONField()
+    reviewed_at = models.DateTimeField(null=True)
+    history = models.JSONField(default=list)
+    version = models.IntegerField(default=1)
+    imported_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        managed = False
+        db_table = 'Feedback"."learner_satisfaction'

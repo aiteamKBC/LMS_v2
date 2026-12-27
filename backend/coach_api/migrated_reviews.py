@@ -139,6 +139,12 @@ def initial_local_status(source_status):
     return status if status in INITIAL_STATUSES else None
 
 
+def bookable_source_status(source_status):
+    """Active Aptem reviews can receive their first LMS booking without losing progress."""
+    status = str(source_status or "").strip().casefold().replace(" ", "-")
+    return status if status in EDITABLE_STATUSES else None
+
+
 def _field_from_source(raw, section_key, path):
     if not isinstance(raw, dict):
         raise ValueError("Aptem field metadata must be an object.")

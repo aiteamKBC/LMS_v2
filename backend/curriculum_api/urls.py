@@ -4,13 +4,16 @@ from coach_api import migrated_template_views
 
 from system_audit import activity as system_activity
 
+from . import calendar_endpoints
 from . import activity, learner_assignments, programme_audit, quality, review_schedule, review_types, reviews, views
 from .archive_index import curriculum_archive_index
 from .record_snapshots import curriculum_record_snapshot
 from .free_course_conversion import convert_free_course
+from . import free_course_authoring
 from .module_live import curriculum_live, curriculum_module_changes
 from .module_collaboration import collaboration_configuration
 from .module_uploads import module_uploaded_files
+from .session_attachments import upload_attachment
 from .web_week_points import week_points
 from . import learner_directory
 from . import learner_directory_details
@@ -27,8 +30,10 @@ from .teams_create_guard import teams_create_status, teams_meeting_collection
 from .teams_create_drafts import teams_create_draft
 from .teams_schedule_delivery import forward_schedule_email, schedule_email
 from .teams_calendar_state import sync_calendar_state
+from .teams_people_refresh import teams_people_refresh
 from .teams_directory import search_teams_directory
 from .bulk_attendance_learners import bulk_attendance_learners
+from .bulk_attendance_cohorts import bulk_attendance_cohorts
 from .bulk_attendance_kbc_history import (
     bulk_attendance_kbc_history,
     bulk_attendance_kbc_recent,
@@ -53,9 +58,12 @@ from .teaching_quality import teaching_review
 from .recordings_transcript_pdf import lecture_transcript
 from .module_hours import module_target
 from .catalogue_activity import catalogue_activity
+from . import delivery_dashboard
 
 
 urlpatterns = [
+    path('curriculum/delivery-dashboard/', delivery_dashboard.overview, name='curriculum-delivery-dashboard'),
+    path('curriculum/delivery-dashboard/sessions/', delivery_dashboard.sessions, name='curriculum-delivery-dashboard-sessions'),
     path('curriculum/modules/<str:module_id>/weeks/<str:week_id>/web-points/', week_points, name='web-week-points'),
     path('curriculum/modules/catalogue-activity/', catalogue_activity, name='module-catalogue-activity'),
     path('curriculum/modules/<str:module_id>/hours-target/', module_target, name='module-hours-target'),
@@ -65,6 +73,7 @@ urlpatterns = [
     path('curriculum/learner-directory/membership/', learner_directory_details.membership),
     path('curriculum/modules/<str:module_id>/collaboration/', collaboration_configuration, name='module-collaboration'),
     path('curriculum/bulk-attendance/learners/', bulk_attendance_learners, name='curriculum-bulk-attendance-learners'),
+    path('curriculum/bulk-attendance/cohorts/', bulk_attendance_cohorts, name='curriculum-bulk-attendance-cohorts'),
     path('curriculum/bulk-attendance/kbc-history/', bulk_attendance_kbc_history, name='curriculum-bulk-attendance-kbc-history'),
     path('curriculum/bulk-attendance/kbc-recent/', bulk_attendance_kbc_recent, name='curriculum-bulk-attendance-kbc-recent'),
     path('curriculum/bulk-attendance/kbc-month-records/', bulk_attendance_kbc_month_records, name='curriculum-bulk-attendance-kbc-month-records'),
@@ -95,6 +104,7 @@ urlpatterns = [
     path('curriculum/session-recordings/', recordings_library.recordings_library, name='curriculum-session-recordings'),
     path('curriculum/session-results/<str:series_id>/sync/', session_results.queue_sync),
     path('curriculum/session-results/<str:series_id>/sessions/<int:session_number>/', session_results.admin_session),
+    path('curriculum/session-results/<str:series_id>/sessions/<int:session_number>/attachments/', upload_attachment),
     path('curriculum/session-results/<str:series_id>/sessions/<int:session_number>/day-results/', recordings_day.lecture_day_results),
     path('curriculum/session-results/<str:series_id>/sessions/<int:session_number>/attendance-alias/', session_results.link_attendance_alias),
     path('curriculum/session-results/<str:series_id>/sessions/<int:session_number>/attendance-correction/', session_attendance_correction),
@@ -141,6 +151,13 @@ urlpatterns = [
     path('curriculum/programmes/tree/', views.curriculum_programme_tree_save, name='curriculum-programme-tree-save'),
     # Before the <identifier> detail route, or 'reorder' reads as a programme id.
     path('curriculum/programmes/reorder/', views.curriculum_programme_reorder, name='curriculum-programmes-reorder'),
+    path('curriculum/free-courses/', free_course_authoring.catalogue, name='free-course-authoring-catalogue'),
+    path('curriculum/free-courses/<str:course_id>/structure/', free_course_authoring.authoring, name='free-course-structure'),
+    path('curriculum/free-courses/<str:course_id>/collaboration/', free_course_authoring.authoring, {'kind': 'collaboration'}, name='free-course-collaboration'),
+    path('curriculum/free-courses/<str:course_id>/weeks/', free_course_authoring.authoring, {'kind': 'week'}, name='free-course-weeks'),
+    path('curriculum/free-courses/<str:course_id>/weeks/<str:item_id>/', free_course_authoring.authoring, {'kind': 'week'}, name='free-course-week'),
+    path('curriculum/free-courses/<str:course_id>/components/', free_course_authoring.authoring, {'kind': 'component'}, name='free-course-components'),
+    path('curriculum/free-courses/<str:course_id>/components/<str:item_id>/', free_course_authoring.authoring, {'kind': 'component'}, name='free-course-component'),
     path('curriculum/free-programmes/<str:programme_id>/modules/', views.curriculum_free_programme_modules, name='curriculum-free-programme-modules'),
     path('curriculum/free-programmes/<str:programme_id>/convert/', views.curriculum_free_programme_convert, name='curriculum-free-programme-convert'),
     path('curriculum/free-programmes/<str:programme_id>/import-module/', views.curriculum_free_programme_import_module, name='curriculum-free-programme-import-module'),
@@ -241,6 +258,7 @@ urlpatterns = [
     path('curriculum/teams-meetings/<str:live_session_id>/schedule-email/', schedule_email, name='curriculum-teams-schedule-email'),
     path('curriculum/teams-meetings/<str:live_session_id>/forward-email/', forward_schedule_email, name='curriculum-teams-forward-email'),
     path('curriculum/teams-meetings/<str:live_session_id>/calendar-state/', sync_calendar_state, name='curriculum-teams-calendar-state'),
+    path('curriculum/teams-meetings/<str:live_session_id>/refresh-people/', teams_people_refresh, name='curriculum-teams-people-refresh'),
     path('curriculum/teams-meetings/<str:live_session_id>/actions/', calendar_action, name='curriculum-teams-calendar-action'),
     path('curriculum/teams-meetings/<str:live_session_id>/compare-attendees/', teams_meeting_attendee_comparison, name='curriculum-teams-compare-attendees'),
     path('curriculum/teams-meetings/<str:live_session_id>/permission-check/', teams_meeting_permission_check, name='curriculum-teams-permission-check'),
@@ -302,6 +320,8 @@ urlpatterns = [
     path('curriculum/sessions/<str:identifier>/', views.curriculum_session_detail, name='curriculum-session-detail'),
     path('curriculum/staffing/', views.curriculum_staffing_collection, name='curriculum-staffing'),
     path('curriculum/staffing/<str:identifier>/', views.curriculum_staffing_detail, name='curriculum-staffing-detail'),
+    path('curriculum/country-calendars/', calendar_endpoints.country_calendars, name='country-calendars'),
+    path('curriculum/country-calendars/sync/', calendar_endpoints.sync_country_calendars, name='country-calendars-sync'),
     path('curriculum/holidays/', views.curriculum_holiday_collection, name='curriculum-holidays'),
     path('curriculum/holidays/<str:identifier>/', views.curriculum_holiday_detail, name='curriculum-holiday-detail'),
     # The GOV.UK half of the calendar on its own, in the feed's own shape

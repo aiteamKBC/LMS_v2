@@ -20,6 +20,7 @@ export interface ReadingWeekHoliday {
 
 /** A closed delivery slot: a curriculum position with no live session in it. */
 export interface HolidayReadingWeekSlot {
+  cause?: string;
   slotNumber: number;
   date: string;
   day?: string;
@@ -83,11 +84,12 @@ export function WeekHolidayNotice({
       <details className="group">
         <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 rounded text-[13px] leading-5 text-foreground-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-300 [&::-webkit-details-marker]:hidden">
           <AppIcon className="ri-calendar-event-line shrink-0 text-base text-primary-600" />
-          <span className="min-w-0 flex-1"><span className="block font-semibold">{holidays.map(holiday => cleanText(holiday.label) || 'Holiday').join(', ') || 'Holiday'}</span><span className="text-[12px] text-foreground-500">Holiday in week plan</span></span>
+          <span className="min-w-0 flex-1"><span className="block font-semibold">{holidays.map(holiday => cleanText(holiday.label) || 'Holiday').join(', ') || 'Holiday'}</span><span className="text-[12px] text-foreground-500">{slot.cause === 'holiday-week' ? 'Holiday week · materials remain available' : 'Holiday in week plan'}</span></span>
           <span className="text-[12px] text-primary-700">Details</span>
           <AppIcon className="ri-arrow-down-s-line shrink-0 transition-transform group-open:rotate-180" />
         </summary>
       <div className="mt-2 space-y-1 border-t border-background-200 pt-2 text-[13px] leading-6">
+      {slot.cause === 'holiday-week' && <p>No live sessions are added automatically this week. You can add materials, other components or a live session manually.</p>}
       <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-semibold text-foreground-700">
         <span>Heads up: this week falls on a holiday</span>
         {!shownAbove && slotDate && (
@@ -242,6 +244,7 @@ export function CompactSchedulePreview({
   formatLabel = (plannedUtc, date) => formatDateLabel(plannedUtc || date),
   showDuration = true,
   showSessionNumbers = true,
+  holidayInvitationsRetained = false,
 }: {
   occurrences: Array<{
     session?: HolidayShiftSessionLike;
@@ -270,6 +273,8 @@ export function CompactSchedulePreview({
   showDuration?: boolean;
   /** Keep the number as a fallback when a caller supplies no session title. */
   showSessionNumbers?: boolean;
+  /** Staff review of saved invitations; the timetable governs teaching exceptions. */
+  holidayInvitationsRetained?: boolean;
 }) {
   // One kind of row. The parked clash rule used to emit two more -- a red
   // `blocked` card on the closed date and a green `replacement` card on the day
@@ -383,7 +388,9 @@ export function CompactSchedulePreview({
                     {entry.holidayNote && (
                       <div className="flex items-start gap-2 border-t border-background-200 bg-background-100 px-3 py-2 text-[13px] leading-6 text-foreground-700">
                         <AppIcon className="ri-calendar-event-line mt-1 shrink-0 text-base text-primary-600"></AppIcon>
-                        <span>Heads up: this session falls on a holiday ({entry.holidayNote}). It runs as planned.</span>
+                        <span>{holidayInvitationsRetained
+                          ? <>Existing invitation on a holiday ({entry.holidayNote}). Follow the published holiday arrangements and any approved teaching exception.</>
+                          : <>Heads up: this session falls on a holiday ({entry.holidayNote}). It runs as planned.</>}</span>
                       </div>
                     )}
                     {entry.extra && (

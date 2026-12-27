@@ -1,14 +1,19 @@
+import { reviewDisplayTitle, reviewDisplayLabel } from '@/lib/reviewDisplay';
+import { LoadingControl, LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { ukOffsetForDate } from '@/lib/timeZones';
-import { canRescheduleReconciledReview, isImportedPersonalSupportPlan } from '../shared/resolvedReviewRows';
+import { canRescheduleReconciledReview, isImportedPersonalSupportPlan, reviewActionMatrix } from '../shared/resolvedReviewRows';
 import ImportedReviewBookingDialog from '../shared/ImportedReviewBookingDialog';
+import { LinkOutlookMeetingDialog } from './components/LinkOutlookMeetingDialog';
+import { ReviewBookingControls } from './components/ReviewBookingControls';
+import { calendarCardKey, isUnlinkedOutlookMeeting, mergeOutlookCalendar, useOutlookCalendar, type OutlookMeeting, type OutlookReviewLinkPurpose } from './outlookCalendar';
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import Swal from 'sweetalert2';
 import 'sweetalert2/dist/sweetalert2.min.css';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { CalendarEventDialog } from '@/components/feature/CalendarEventDialog';
-import { BookingOnlyNotice } from '@/components/feature/BookingOnlyNotice';
 import { CalendarFilterScrollRow } from '@/components/feature/CalendarFilterScrollRow';
+import { BookingOnlyNotice } from '@/components/feature/BookingOnlyNotice';
 import { PageContainer } from '@/components/ui/PageContainer';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Panel } from '@/components/ui/Panel';
@@ -19,13 +24,16 @@ import { isImportedJoin, useImportedMeetingJoin } from '../shared/useImportedMee
 import { coachFetch } from '@/lib/coachFetch';
 import { initialsFor } from '@/lib/format';
 import { roleNavMap } from '@/mocks/navigation';
-import { coachSessionKey, readCoachSessionCache, writeCoachSessionCache } from '@/features/coach/shared/coachSessionCache';
+import { clearCoachSessionCache, coachSessionKey, readCoachSessionCache, writeCoachSessionCache } from '@/features/coach/shared/coachSessionCache';
+import { invalidateLearnerCalendarCache } from '@/api/learnerCalendar';
 import ProgressReviewCompletionModal from '@/pages/coach/shared/ProgressReviewCompletionModal';
 import { reviewInstancePath, reviewInstanceRouteState } from '@/pages/coach/shared/reviewInstanceNavigation';
 import { createLearnerReviewAddition, fetchCoachReviewSlots, fetchLearnerAdditionReviewTemplates, markReviewInstanceInProgressManually, openReviewInstanceForEvent } from '@/api/reviewInstances';
 import type { LearnerAdditionReviewTemplate, LearnerAdditionReasonCode } from '@/api/reviewInstances';
 import {
   buildCoachSourceOptions,
+  coachMeetingTypeKey as getMeetingTypeKey,
+  coachMeetingTypeLabel as meetingTypeLabelForEvent,
   eventMatchesSourceFilter,
   eventSourceLabel,
   filterForScheduleIntent,
@@ -43,6 +51,7 @@ import {
   statusPillClass,
 } from '@/pages/coach/shared/calendarEvents';
 import type { CoachCalendarEvent } from '@/pages/coach/shared/calendarEvents';
+import { COACH_SESSION_MIN_TIME, COACH_SESSION_TIME_HINT, COACH_SUPPORT_INTERVAL_HINT, coachSessionTimeError, coachSupportIntervalError } from '@/pages/coach/shared/bookingHours';
 import {
   ModernDatePicker,
   ModernDurationPicker,
@@ -58,9 +67,7 @@ import { CalendarColorPreferencesDrawer } from './components/CalendarColorPrefer
 import {
   MEETING_TYPE_DEFINITIONS,
   getCalendarStatusKey,
-  getMeetingTypeKey,
   loadCalendarColors,
-  meetingTypeLabelForEvent,
   saveCalendarColors,
   type CalendarColorPreferences,
   type MeetingTypeKey,
@@ -92,9 +99,12 @@ function eventDetailsPath(event: TimetableEvent) {
 /* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
    Types
    â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
-interface TimetableEvent {
+export interface TimetableEvent {
+  outlook?: OutlookMeeting;
   id: string;
   bookingOnly?: boolean;
+  bookingReserved?: boolean;
+  bookingVersion?: string;
   eventKey?: string;
   title: string;
   type: 'coaching' | 'live-session' | 'review' | 'employer-meeting' | 'welfare' | 'admin' | 'personal';
@@ -120,6 +130,7 @@ interface TimetableEvent {
   priority: 'normal' | 'urgent' | 'high';
   status: 'completed' | 'scheduled' | 'in-progress' | 'awaiting-signature' | 'confirmed' | 'pending' | 'cancelled' | 'not-scheduled';
   source?: 'mcr' | 'progress-review' | string;
+  organizerManaged?: boolean;
   reviewSource?: 'aptem' | 'curriculum' | string;
   importedReviewType?: string | null;
   calendarEventKey?: string | null;
@@ -144,6 +155,7 @@ interface TimetableEvent {
   meetingLink?: string;
   graphWebLink?: string;
   syncWarning?: string;
+  syncState?: 'pending' | 'syncing' | 'synced' | 'failed' | 'reconciliation' | 'cancelled';
   reviewResponses?: Record<string, string>;
   reviewCompletedAt?: string | null;
   /** Set on every occurrence produced by a Curriculum Review template --
@@ -193,6 +205,7 @@ interface TimetableSummary extends TimetableSummaryMetrics {
 }
 
 interface TimetableResponse {
+  reviewBookingRevision?: string;
   owner?: {
     name?: string;
     email?: string;
@@ -202,6 +215,12 @@ interface TimetableResponse {
   schedulerQueues?: {
     catchUp?: TimetableEvent[];
   };
+}
+
+interface TimetableLoadError {
+  message: string;
+  cached: boolean;
+  recoverReviewsFor?: string;
 }
 
 interface ScheduleNavigationIntent {
@@ -251,7 +270,7 @@ const EMPTY_SUMMARY: TimetableSummary = {
   },
 };
 const UPCOMING_WINDOW_DAYS = 7;
-const TIMETABLE_LOAD_TIMEOUT_MS = 20000;
+const TIMETABLE_LOAD_TIMEOUT_MS = 30_000;
 const TIMETABLE_LOAD_TIMEOUT_MESSAGE = 'Timetable is taking too long to load. Please refresh or try again.';
 const LEARNER_UNAVAILABLE_MESSAGE = 'This learner is busy at that time. Choose another time.';
 const TEAMS_SYNC_PERMISSION_MESSAGE = 'Saved locally. Microsoft Calendar needs updated permissions before this can sync to Teams.';
@@ -260,11 +279,17 @@ const TEAMS_SYNC_TEMPORARY_MESSAGE = 'Saved locally. Microsoft Calendar sync is 
 const TEAMS_SYNC_LINK_MISSING_MESSAGE = 'The meeting time is saved, but Teams did not return a meeting link. Retry calendar sync after Microsoft access is available.';
 
 async function readApiJson<T>(response: Response): Promise<T> {
-  const data = await response.json().catch(() => ({})) as { detail?: unknown };
+  const data = await response.json().catch(() => ({})) as { detail?: unknown; message?: unknown; error?: unknown };
   if (!response.ok) {
+    // `coach_error` puts the machine code in `error` and the readable reason in
+    // `message`; the bare code must never reach the coach.
     const message = typeof data.detail === 'string' && data.detail.trim()
       ? data.detail
-      : `Request failed with ${response.status}`;
+      : typeof data.message === 'string' && data.message.trim()
+        ? data.message
+        : typeof data.error === 'string' && data.error.trim()
+          ? data.error
+          : `Request failed with ${response.status}`;
     const error = new Error(message) as ApiError;
     error.status = response.status;
     throw error;
@@ -366,6 +391,12 @@ function priorityBadge(p: TimetableEvent['priority']) {
   return 'bg-background-50 text-foreground-500 border-background-200';
 }
 
+const ALL_DAY_SLOT = -1;
+
+function calendarSlot(event: TimetableEvent) {
+  return event.outlook?.allDay ? ALL_DAY_SLOT : Math.floor(event.startHour);
+}
+
 function formatTime(h: number) {
   const hh = Math.floor(h);
   const mm = Math.round((h - hh) * 60);
@@ -461,6 +492,12 @@ function isCoachBookableEvent(event: TimetableEvent) {
 function shouldRenderCalendarEvent(event: TimetableEvent) {
   if (!isCoachBookableEvent(event)) return true;
   return !event.schedulerOnly && Boolean(event.scheduledDate && event.scheduledTime);
+}
+
+function canManageReviewBooking(event: TimetableEvent) {
+  return Boolean(event.bookingVersion && event.learnerId && event.eventKey && !event.bookingOnly && !event.reconciledReview
+    && (event.reviewSource === 'aptem' || (event.reviewInstanceId
+      && !['in-progress', 'awaiting-signature', 'completed'].includes(event.status))));
 }
 
 function formatEventDateLabel(event: TimetableEvent) {
@@ -647,7 +684,7 @@ const SCHEDULABLE_SOURCE_META: Record<SchedulableSource, { description: string; 
     surface: 'from-rose-500/10 via-rose-400/5 to-transparent',
   },
   'student-support': {
-    description: 'Learner support requests waiting for coach approval.',
+    description: 'Learner support sessions and available appointments.',
     icon: 'ri-hand-heart-line',
     accent: 'text-blue-700',
     surface: 'from-blue-500/10 via-blue-400/5 to-transparent',
@@ -666,7 +703,11 @@ function isSchedulableSource(value?: string): value is SchedulableSource {
 
 // Learner-made requests the coach approves by placing them (status not-scheduled).
 function isApprovalRequestSource(source?: string) {
-  return source === 'student-support' || source === 'lms-introduction';
+  return source === 'lms-introduction';
+}
+
+function awaitsBookingApproval(event: TimetableEvent) {
+  return isApprovalRequestSource(event.source) && event.status === 'not-scheduled';
 }
 
 function parseScheduleNavigationIntent(value: unknown): ScheduleNavigationIntent | null {
@@ -765,7 +806,8 @@ function formatCompactDate(value?: string | null) {
 }
 
 function sourceSessionLabel(event: TimetableEvent) {
-  if (!isSchedulableSource(event.source)) return event.title;
+  if (reviewDisplayLabel(event)) return reviewDisplayTitle(event);
+  if (!isSchedulableSource(event.source)) return reviewDisplayTitle(event);
   const baseLabel = eventSourceLabel(event.source);
   if (event.source === 'catch-up') return event.schedulerOnly ? 'New Catch-up Session' : baseLabel;
   return event.sequence ? `${baseLabel} ${event.sequence}` : baseLabel;
@@ -793,8 +835,8 @@ function isSelectableScheduleEvent(event: TimetableEvent) {
 }
 
 function canEditScheduleEvent(event: TimetableEvent | null | undefined): event is TimetableEvent {
-  if (event?.bookingOnly) return false;
-  if (event && isImportedPersonalSupportPlan(event)) return ['not-scheduled', 'scheduled'].includes(event.status);
+  if (event?.bookingOnly || event?.organizerManaged || event?.outlook?.organizerManaged) return false;
+  if (event && isImportedPersonalSupportPlan(event)) return Boolean(reviewActionMatrix(event).schedule);
   if (event?.reviewSource === 'aptem') return canRescheduleReconciledReview(event);
   if (!event || !isSchedulableSource(event.source)) return false;
   return !['completed', 'confirmed', 'in-progress', 'awaiting-signature'].includes(event.status);
@@ -867,6 +909,12 @@ function matchesSearchTerm(event: TimetableEvent, searchTerm: string) {
 /* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
    Page
    â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+function ReviewLinkBadge({ event }: { event: TimetableEvent }) {
+  return isUnlinkedOutlookMeeting(event)
+    ? <span className="inline-flex items-center gap-1 rounded bg-primary-50 px-1.5 py-0.5 text-[10px] font-semibold text-primary-800"><AppIcon className="ri-link-unlink-m" />Not linked</span>
+    : null;
+}
+
 export default function CoachTimetablePage() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -881,6 +929,13 @@ export default function CoachTimetablePage() {
   const [selectedDay, setSelectedDay] = useState(now.getDate());
   const [expandedMonthDays, setExpandedMonthDays] = useState<Set<string>>(() => new Set());
   const [selectedEvent, setSelectedEvent] = useState<TimetableEvent | null>(null);
+  const [calendarRevision, setCalendarRevision] = useState(0);
+  const [loadedReviewRevision, setLoadedReviewRevision] = useState<{ owner: string; value: string }>();
+  const [timetableRetry, setTimetableRetry] = useState(0);
+  const [unlinkedFilterSelected, setOnlyUnlinked] = useState(false);
+  const unlinkedToggle = useRef<HTMLButtonElement>(null);
+  const linkTrigger = useRef<HTMLElement | null>(null);
+  const [linkNotice, setLinkNotice] = useState('');
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [filterStatus, setFilterStatus] = useState<StatusFilter>('all');
   const [filterSource, setFilterSource] = useState<SourceFilter>('all');
@@ -907,6 +962,7 @@ export default function CoachTimetablePage() {
   const [createSessionNotes, setCreateSessionNotes] = useState('');
   const [createSessionBusy, setCreateSessionBusy] = useState(false);
   const [createSessionError, setCreateSessionError] = useState<string | null>(null);
+  const createSessionBookingIntentRef = useRef('');
   // Learner-specific additional Review (Create session -> Review). A
   // dedicated canonical occurrence for ONE learner -- see
   // createLearnerReviewAddition -- never a standalone calendar row.
@@ -920,7 +976,8 @@ export default function CoachTimetablePage() {
   const [createSessionReviewReasonCode, setCreateSessionReviewReasonCode] = useState<LearnerAdditionReasonCode | ''>('');
   const [createSessionReviewReason, setCreateSessionReviewReason] = useState('');
   const [loading, setLoading] = useState(() => !initialCache);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<TimetableLoadError | null>(null);
+  const [reviewRecovery, setReviewRecovery] = useState<{ failure: TimetableLoadError; events?: TimetableEvent[] } | null>(null);
   const [eventActionBusy, setEventActionBusy] = useState(false);
   const [eventActionError, setEventActionError] = useState<string | null>(null);
   const [eventActionNotice, setEventActionNotice] = useState<string | null>(null);
@@ -956,6 +1013,12 @@ export default function CoachTimetablePage() {
   const todayWeekdayLabel = DAYS_OF_WEEK[now.getDay() === 0 ? 6 : now.getDay() - 1].toUpperCase();
   const todayMonthLabel = MONTH_NAMES[todayMonth].slice(0, 3).toUpperCase();
   const coachWorkspaceReadOnly = coach.isViewingAsCoach;
+  const canLinkOutlookMeeting = !coachWorkspaceReadOnly || coach.canChooseCoach;
+
+  useEffect(() => {
+    setSelectedEvent(null);
+    setLinkNotice('');
+  }, [coach.email, coachWorkspaceReadOnly]);
 
   useEffect(() => {
     setCalendarColors(loadCalendarColors(calendarColorOwner));
@@ -1022,21 +1085,24 @@ export default function CoachTimetablePage() {
     } else setLoading(true);
     setError(null);
     if (!coach.email) {
-      setError('Coach access is required to load timetable data.');
+      setError({ message: 'Coach access is required to load the LMS timetable.', cached: false });
       setEvents([]);
       setSchedulerCatchUpEvents([]);
       setSummary(EMPTY_SUMMARY);
       setLoading(false);
       return;
     }
+    let responseStatus: number | undefined;
     try {
-      const response = await coachFetch(API_ENDPOINT, { signal });
-      if (!response.ok) throw new Error(`Request failed with ${response.status}`);
+      const response = await coachFetch(API_ENDPOINT, { signal, headers: { 'X-Review-Booking-Revision': '1' } });
+      responseStatus = response.status;
+      if (!response.ok) throw new Error(`Could not load the LMS timetable (HTTP ${response.status}).`);
 
       const data: TimetableResponse = await response.json();
       if (staleGuard.cancelled) return;
 
-      const nextEvents = data.events || [];
+      if (!Array.isArray(data.events)) throw new Error('The LMS timetable returned an incomplete schedule.');
+      const nextEvents = data.events;
       const nextSummary = data.summary ? normalizeSummary(data.summary, nextEvents) : buildFallbackSummary(nextEvents);
       const nextSchedulerCatchUpEvents = data.schedulerQueues?.catchUp || [];
 
@@ -1044,21 +1110,28 @@ export default function CoachTimetablePage() {
       setEvents(nextEvents);
       setSchedulerCatchUpEvents(nextSchedulerCatchUpEvents);
       setSummary(nextSummary);
+      if (typeof data.reviewBookingRevision === 'string') {
+        setLoadedReviewRevision({ owner: coach.email, value: data.reviewBookingRevision });
+      }
       setSelectedEvent(currentSelectedEvent => {
         if (!currentSelectedEvent) return null;
+        if (currentSelectedEvent.outlook) return currentSelectedEvent;
         return nextEvents.find(event => event.id === currentSelectedEvent.id) || null;
       });
     } catch (err) {
       if (staleGuard.cancelled) return;
       const timedOut = onTimeout();
       if (err instanceof DOMException && err.name === 'AbortError' && !timedOut) return;
+      setError({
+        message: timedOut ? TIMETABLE_LOAD_TIMEOUT_MESSAGE : err instanceof Error ? err.message : 'Could not load the LMS timetable.',
+        cached: Boolean(cached),
+        recoverReviewsFor: !cached && (timedOut || responseStatus === undefined || responseStatus >= 500) ? coach.email : undefined,
+      });
       if (cached) return;
-
-      setError(timedOut ? TIMETABLE_LOAD_TIMEOUT_MESSAGE : err instanceof Error ? err.message : 'Unable to load timetable data');
       setEvents([]);
       setSchedulerCatchUpEvents([]);
       setSummary(EMPTY_SUMMARY);
-      setSelectedEvent(null);
+      setSelectedEvent(current => current?.outlook ? current : null);
     } finally {
       if (!staleGuard.cancelled) setLoading(false);
     }
@@ -1080,7 +1153,28 @@ export default function CoachTimetablePage() {
       window.clearTimeout(timeoutId);
       controller.abort();
     };
-  }, [loadTimetable]);
+  }, [loadTimetable, calendarRevision, timetableRetry]);
+
+  useEffect(() => {
+    if (!error?.recoverReviewsFor || error.recoverReviewsFor !== coach.email) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(TIMETABLE_LOAD_TIMEOUT_MS)]);
+    async function recoverReviewEvents() {
+      try {
+        const response = await coachFetch(API_ENDPOINT + '?include_live_sessions=0&include_scheduler_queues=0', { signal });
+        if (!response.ok) throw new Error('LMS reviews unavailable');
+        const data: TimetableResponse = await response.json();
+        if (data.owner?.email?.trim().toLowerCase() !== coach.email.trim().toLowerCase() || !Array.isArray(data.events)) {
+          throw new Error('Incomplete LMS review timetable');
+        }
+        if (!controller.signal.aborted) setReviewRecovery({ failure: error, events: data.events });
+      } catch {
+        if (!controller.signal.aborted) setReviewRecovery({ failure: error });
+      }
+    }
+    void recoverReviewEvents();
+    return () => controller.abort();
+  }, [coach.email, error]);
 
   useEffect(() => {
     const nextIntent = parseScheduleNavigationIntent((location.state as { scheduleIntent?: unknown } | null)?.scheduleIntent);
@@ -1237,6 +1331,11 @@ export default function CoachTimetablePage() {
     return scheduleEventOptions.find(event => eventIdentity(event) === scheduleModalEventKey) || scheduleEventOptions[0] || null;
   }, [scheduleEventOptions, scheduleModalEventKey]);
   const isReviewSchedule = ['mcr', 'progress-review', 'review'].includes(scheduleModalType);
+  const isSupportSchedule = ['catch-up', 'student-support'].includes(scheduleModalType);
+  const createSessionTimeError = coachSessionTimeError(createSessionType, createSessionTime)
+    || coachSupportIntervalError(createSessionType, createSessionTime);
+  const scheduleSessionTimeError = coachSessionTimeError(scheduleModalType, scheduleModalTime)
+    || coachSupportIntervalError(scheduleModalType, scheduleModalTime);
 
   useEffect(() => {
     setCreateReviewTimes([]);
@@ -1362,10 +1461,54 @@ export default function CoachTimetablePage() {
 
   const monthCells = useMemo(() => getMonthData(viewYear, viewMonth), [viewYear, viewMonth]);
   const weekDates = useMemo(() => getWeekDates(viewYear, viewMonth, selectedDay), [viewYear, viewMonth, selectedDay]);
+  const boundary = (end: boolean) => {
+    if (viewMode === 'week') {
+      const cell = weekDates[end ? 6 : 0];
+      return formatDateInputValue(cell.year, cell.month, cell.day);
+    }
+    return formatDateInputValue(viewYear, viewMonth, viewMode === 'day' ? selectedDay : end ? getDaysInMonth(viewYear, viewMonth) : 1);
+  };
+  const outlookStart = boundary(false), outlookEnd = boundary(true);
+  const outlook = useOutlookCalendar(coach.email || '', outlookStart, outlookEnd, calendarRevision);
+  const evidenceLinksUnavailable = outlook?.evidenceLinksAvailable === false;
+  const onlyUnlinked = unlinkedFilterSelected && !evidenceLinksUnavailable;
+  const upcomingLastDay = new Date(todayYear, todayMonth, todayDay + UPCOMING_WINDOW_DAYS - 1);
+  const upcomingEnd = formatDateInputValue(upcomingLastDay.getFullYear(), upcomingLastDay.getMonth(), upcomingLastDay.getDate());
+  const coversUpcoming = outlookStart <= todayInputValue && outlookEnd >= upcomingEnd;
+  const upcomingOutlook = useOutlookCalendar(coversUpcoming ? '' : coach.email || '', todayInputValue, upcomingEnd, calendarRevision);
+  const upcomingFeed = coversUpcoming ? outlook : upcomingOutlook;
+  const lastRevalidatedFeed = useRef<typeof outlook>(undefined);
+  useEffect(() => {
+    if (!outlook?.reviewBookingRevision || !loadedReviewRevision || loadedReviewRevision.owner !== coach.email
+      || outlook.reviewBookingRevision <= loadedReviewRevision.value
+      || lastRevalidatedFeed.current === outlook) return;
+    lastRevalidatedFeed.current = outlook;
+    setTimetableRetry(value => value + 1);
+    setCreateReviewAvailabilityRevision(value => value + 1);
+    setScheduleReviewAvailabilityRevision(value => value + 1);
+  }, [coach.email, outlook, loadedReviewRevision]);
+  const recovery = error && error.recoverReviewsFor === coach.email && reviewRecovery?.failure === error ? reviewRecovery : null;
+  const calendarLmsEvents = recovery?.events ?? events;
+  const calendarMetadata = useMemo(() => calendarLmsEvents.filter(shouldRenderCalendarEvent), [calendarLmsEvents]);
   const calendarEvents = useMemo(
-    () => events.filter(shouldRenderCalendarEvent),
-    [events],
+    () => mergeOutlookCalendar(calendarMetadata, outlook?.events || [], outlookStart, outlookEnd),
+    [calendarMetadata, outlook, outlookStart, outlookEnd],
   );
+  const bookingsNeedingAttention = useMemo(() => {
+    const shownBookingIds = new Set(calendarEvents.filter(event => event.source !== 'outlook').map(event => event.id));
+    return calendarLmsEvents.filter(event => {
+      if (shownBookingIds.has(event.id)) return false;
+      const needsReconciliation = event.bookingReserved && canManageReviewBooking(event)
+        && (event.syncState === 'failed' || event.syncState === 'reconciliation');
+      return needsReconciliation || awaitsBookingApproval(event);
+    });
+  }, [calendarEvents, calendarLmsEvents]);
+  useEffect(() => {
+    setSelectedEvent(current => {
+      if (!current?.outlook?.eventKey || !outlook || outlook.error) return current;
+      return calendarEvents.find(event => calendarCardKey(event) === calendarCardKey(current)) ?? null;
+    });
+  }, [calendarEvents, outlook]);
   const visibleRangeEvents = useMemo(() => {
     if (viewMode === 'day') {
       return calendarEvents.filter(event => event.dayOfMonth === selectedDay && event.month === viewMonth && event.year === viewYear);
@@ -1387,14 +1530,18 @@ export default function CoachTimetablePage() {
   // Chips come from every loaded event so a Review Type's chip stays put
   // (reading 0) as the coach pages between months -- the same way the fixed
   // chips have always behaved. Counts are over the searched visible range.
-  const reviewTypeLookup = useMemo(() => buildReviewTypeLookup(calendarEvents), [calendarEvents]);
+  const sourceCatalogue = useMemo(() => [
+    ...calendarLmsEvents, ...calendarEvents.filter(event => event.source === 'outlook'),
+  ], [calendarLmsEvents, calendarEvents]);
+  const reviewTypeLookup = useMemo(() => buildReviewTypeLookup(sourceCatalogue), [sourceCatalogue]);
   const sourceFilterOptions = useMemo(
-    () => buildCoachSourceOptions(calendarEvents, searchedVisibleRangeEvents),
-    [calendarEvents, searchedVisibleRangeEvents],
+    () => buildCoachSourceOptions(sourceCatalogue, onlyUnlinked ? searchedVisibleRangeEvents.filter(isUnlinkedOutlookMeeting) : searchedVisibleRangeEvents),
+    [sourceCatalogue, onlyUnlinked, searchedVisibleRangeEvents],
   );
   useEffect(() => {
+    if (loading || error || (coach.email && (!outlook || outlook.error))) return;
     if (!sourceFilterOptions.some(option => option.value === filterSource)) setFilterSource('all');
-  }, [sourceFilterOptions, filterSource]);
+  }, [sourceFilterOptions, filterSource, loading, error, coach.email, outlook]);
 
   const activeMeetingTypeKeys = useMemo<MeetingTypeKey[]>(() => (
     Array.from(new Set(calendarEvents.map(event => getMeetingTypeKey(event))))
@@ -1402,7 +1549,7 @@ export default function CoachTimetablePage() {
 
   const sourceFilterColor = useCallback((source: SourceFilter) => {
     if (source === 'all') return { accent: '#4F2D7F', background: '#F1ECF8' };
-    const matchingEvent = calendarEvents.find(event => eventMatchesSourceFilter(event, source, reviewTypeLookup));
+    const matchingEvent = sourceCatalogue.find(event => eventMatchesSourceFilter(event, source, reviewTypeLookup));
     const key = matchingEvent ? getMeetingTypeKey(matchingEvent) : source === 'live-session'
       ? 'live-session'
       : source === 'catch-up'
@@ -1411,7 +1558,7 @@ export default function CoachTimetablePage() {
           ? 'support'
           : 'other';
     return calendarColors.meetingTypes[key];
-  }, [calendarColors.meetingTypes, calendarEvents, reviewTypeLookup]);
+  }, [calendarColors.meetingTypes, sourceCatalogue, reviewTypeLookup]);
 
   const statusFilterColor = useCallback((status: StatusFilter) => {
     const key = status === 'all'
@@ -1439,37 +1586,36 @@ export default function CoachTimetablePage() {
     return searchedVisibleRangeEvents.filter(event => eventMatchesSourceFilter(event, filterSource, reviewTypeLookup));
   }, [filterSource, searchedVisibleRangeEvents, reviewTypeLookup]);
 
-  const filteredEvents = useMemo(() => sourceFilteredVisibleRangeEvents.filter(event => (
+  const statusAndSourceEvents = useMemo(() => sourceFilteredVisibleRangeEvents.filter(event => (
     filterStatus === 'all' || eventStatusFilter(event) === filterStatus
   )), [filterStatus, sourceFilteredVisibleRangeEvents]);
+  const unlinkedEvents = useMemo(() => statusAndSourceEvents.filter(isUnlinkedOutlookMeeting), [statusAndSourceEvents]);
+  const filteredEvents = onlyUnlinked ? unlinkedEvents : statusAndSourceEvents;
+  const displayHours = useMemo(() => [...new Set([...HOURS, ...filteredEvents.map(calendarSlot)])]
+    .sort((a, b) => a - b), [filteredEvents]);
 
   const selectedDayEvents = useMemo(
     () => filteredEvents.filter(ev => ev.dayOfMonth === selectedDay && ev.month === viewMonth && ev.year === viewYear),
     [filteredEvents, selectedDay, viewMonth, viewYear],
   );
   const upcomingEvents = useMemo(() => {
-    const upcomingWindowEnd = new Date(todayStartTime);
-    upcomingWindowEnd.setDate(upcomingWindowEnd.getDate() + UPCOMING_WINDOW_DAYS);
-    const upcomingWindowEndTime = upcomingWindowEnd.getTime();
-
-    return events
-      .filter(ev => {
-        const evDate = parseEventDate(ev);
-        return (
-          evDate.getTime() >= todayStartTime
-          && evDate.getTime() < upcomingWindowEndTime
-          && ev.status !== 'completed'
-          && ev.status !== 'cancelled'
-        );
-      })
+    const seen = new Set<string>();
+    return mergeOutlookCalendar(calendarMetadata, upcomingFeed?.events || [], todayInputValue, upcomingEnd)
+      .filter(event => event.status !== 'completed' && event.status !== 'cancelled')
       .sort((a, b) => {
         const dateDelta = parseEventDate(a).getTime() - parseEventDate(b).getTime();
         if (dateDelta !== 0) return dateDelta;
         return a.startHour - b.startHour;
+      })
+      .filter(event => {
+        if (seen.has(event.outlook.id)) return false;
+        seen.add(event.outlook.id);
+        return true;
       });
-  }, [events, todayStartTime]);
+  }, [calendarMetadata, upcomingFeed, todayInputValue, upcomingEnd]);
   const statusFilterCounts = Object.fromEntries(STATUS_FILTER_ORDER.map(status => [status, 0])) as Record<StatusFilter, number>;
   sourceFilteredVisibleRangeEvents.forEach(event => {
+    if (onlyUnlinked && !isUnlinkedOutlookMeeting(event)) return;
     statusFilterCounts.all += 1;
     statusFilterCounts[eventStatusFilter(event)] += 1;
   });
@@ -1488,7 +1634,8 @@ export default function CoachTimetablePage() {
     setSelectedDay(Math.min(day, getDaysInMonth(year, month)));
   }, []);
 
-  const focusEventOnCalendar = useCallback((event: TimetableEvent | null) => {
+  const focusEventOnCalendar = useCallback((event: TimetableEvent | null, trigger?: HTMLElement) => {
+    linkTrigger.current = trigger ?? null;
     if (!event) {
       setSelectedEvent(null);
       return;
@@ -1496,6 +1643,17 @@ export default function CoachTimetablePage() {
     setCalendarDate(event.year, event.month, event.dayOfMonth);
     setSelectedEvent(event);
   }, [setCalendarDate]);
+
+  function closeReviewLink(purpose?: OutlookReviewLinkPurpose) {
+    const trigger = linkTrigger.current;
+    setSelectedEvent(null);
+    if (purpose) {
+      setLinkNotice(purpose === 'evidence' ? 'Teams evidence attached to the selected review. Available files will be retrieved automatically.'
+        : 'Outlook meeting linked to the selected review.');
+      setCalendarRevision(value => value + 1);
+    }
+    requestAnimationFrame(() => (trigger?.isConnected && !purpose ? trigger : unlinkedToggle.current)?.focus({ preventScroll: true }));
+  }
 
   const handlePrev = () => {
     if (viewMode === 'month') { if (viewMonth === 0) { setViewMonth(11); setViewYear(viewYear - 1); } else setViewMonth(viewMonth - 1); }
@@ -1560,6 +1718,8 @@ export default function CoachTimetablePage() {
     setCreateSessionReviewTargetDate('');
     setCreateSessionReviewReasonCode('');
     setCreateSessionReviewReason('');
+    createSessionBookingIntentRef.current = globalThis.crypto?.randomUUID?.()
+      ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     setCreateSessionOpen(true);
   }, [coachWorkspaceReadOnly, createSessionLearnerOptions, getDefaultCreateSessionDate, selectedEvent]);
 
@@ -1649,10 +1809,10 @@ export default function CoachTimetablePage() {
     if (!pendingScheduleIntent || loading) return;
 
     setViewMode('month');
-    setFilterStatus('needs-schedule');
+    setFilterStatus('all');
     // A legacy `?source=mcr` deep-link now resolves to whichever Review Type
     // bucket those events landed in -- see filterForScheduleIntent.
-    setFilterSource(filterForScheduleIntent(pendingScheduleIntent.source, calendarEvents));
+    setFilterSource(filterForScheduleIntent(pendingScheduleIntent.source, calendarLmsEvents));
     setSearchTerm('');
     setScheduleModalOpen(false);
     setScheduleModalError(null);
@@ -1686,7 +1846,7 @@ export default function CoachTimetablePage() {
     }
 
     setPendingScheduleIntent(null);
-  }, [focusEventOnCalendar, loading, pendingScheduleIntent, schedulableEvents, setCalendarDate, calendarEvents]);
+  }, [focusEventOnCalendar, loading, pendingScheduleIntent, schedulableEvents, setCalendarDate, calendarLmsEvents]);
 
   useEffect(() => {
     if (!pendingFocusIntent || loading) return;
@@ -1713,6 +1873,10 @@ export default function CoachTimetablePage() {
 
   const handleCreateSession = useCallback(async () => {
     if (!createSessionLearnerId || !createSessionDate || !createSessionTime) return;
+    if (createSessionTimeError) {
+      setCreateSessionError(createSessionTimeError);
+      return;
+    }
 
     setCreateSessionBusy(true);
     setCreateSessionError(null);
@@ -1725,10 +1889,11 @@ export default function CoachTimetablePage() {
         durationMinutes: createSessionDuration,
         timezoneOffsetMinutes: ukOffsetForDate(createSessionDate),
         notes: createSessionNotes,
-      });
+      }, createSessionBookingIntentRef.current);
 
       const createdEvent = data.event as TimetableEvent;
       updateSingleEvent(createdEvent);
+      setCalendarRevision(value => value + 1);
       if (createdEvent.source === 'catch-up') {
         setSchedulerCatchUpEvents(current => {
           const filtered = current.filter(event => event.learnerId !== createdEvent.learnerId);
@@ -1760,6 +1925,7 @@ export default function CoachTimetablePage() {
     createSessionLearnerId,
     createSessionNotes,
     createSessionTime,
+    createSessionTimeError,
     createSessionType,
     focusEventOnCalendar,
     updateSingleEvent,
@@ -1792,6 +1958,7 @@ export default function CoachTimetablePage() {
           { date: createSessionDate, time: createSessionTime, durationMinutes: createSessionDuration },
         );
         updateSingleEvent(scheduledEvent as unknown as TimetableEvent);
+        setCalendarRevision(value => value + 1);
         focusEventOnCalendar(scheduledEvent as unknown as TimetableEvent);
         setEventActionNotice(sanitizeCalendarSyncMessage(warning) || 'Review added and scheduled.');
       } else {
@@ -1833,6 +2000,10 @@ export default function CoachTimetablePage() {
 
   const handleModalScheduleSave = useCallback(async () => {
     if (!selectedScheduleEvent?.eventKey) return;
+    if (scheduleSessionTimeError) {
+      setScheduleModalError(scheduleSessionTimeError);
+      return;
+    }
     if (isReviewSchedule && (scheduleReviewAvailabilityLoading || scheduleReviewAvailabilityError
       || !scheduleReviewTimes.includes(scheduleModalTime))) return;
 
@@ -1855,6 +2026,7 @@ export default function CoachTimetablePage() {
 
       const updatedEvent = data.event as TimetableEvent;
       updateSingleEvent(updatedEvent);
+      setCalendarRevision(value => value + 1);
       setViewMode('day');
       focusEventOnCalendar(updatedEvent);
       setEventActionError(null);
@@ -1874,6 +2046,7 @@ export default function CoachTimetablePage() {
     scheduleModalDate,
     scheduleModalDuration,
     scheduleModalTime,
+    scheduleSessionTimeError,
     isReviewSchedule,
     scheduleReviewAvailabilityError,
     scheduleReviewAvailabilityLoading,
@@ -1987,6 +2160,15 @@ export default function CoachTimetablePage() {
 
   const handleEventAction = useCallback(async (action: 'start' | 'complete' | 'sign' | 'cancel') => {
     if (!selectedEvent?.eventKey) return;
+    if (action === 'cancel') {
+      const confirmation = await Swal.fire({
+        icon: 'warning', title: 'Cancel this meeting?',
+        text: 'This cancels the LMS booking and requests cancellation of its Outlook invitation for all attendees.',
+        showCancelButton: true, confirmButtonText: 'Cancel Meeting', cancelButtonText: 'Keep Meeting',
+        confirmButtonColor: '#b91c1c',
+      });
+      if (!confirmation.isConfirmed) return;
+    }
     if (action === 'complete' && selectedEvent.source === 'progress-review') {
       setEventActionError(null);
       setEventActionNotice(null);
@@ -2010,9 +2192,10 @@ export default function CoachTimetablePage() {
         }),
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || `Request failed with ${response.status}`);
+      if (!response.ok) throw new Error(data.detail || data.message || `Request failed with ${response.status}`);
       const updatedEvent = data.event as TimetableEvent;
       const nextSelectedEvent = updateSingleEvent(updatedEvent);
+      if (action === 'cancel') setCalendarRevision(value => value + 1);
       setEventActionNotice(sanitizeCalendarSyncMessage(data.warning) || null);
       if (action === 'start' && !startUrl && (nextSelectedEvent.meetingLink || nextSelectedEvent.graphWebLink)) {
         navigateMeetingWindow(meetingWindow, nextSelectedEvent.meetingLink || nextSelectedEvent.graphWebLink);
@@ -2041,17 +2224,27 @@ export default function CoachTimetablePage() {
     : pendingFocusIntent
       ? 'focus'
       : 'loading';
-  const showNavigationSkeleton = loading || pendingScheduleIntent !== null || pendingFocusIntent !== null;
+  const outlookUnavailable = coach.email && (!outlook || outlook.error) ? 'Outlook' : '';
+  const lmsDetailsUnavailable = (loading && !initialCache) || (error !== null && !error.cached);
+  const missingSources = [lmsDetailsUnavailable && 'LMS', outlookUnavailable].filter(Boolean).join(' and ');
+  const visibleCount = (count: number, missing = missingSources) => missing ? (count > 0 ? `${count}+` : '—') : String(count);
+  const countDescription = (count: number, missing = missingSources) => missing ? `${count} visible, ${missing} count unavailable` : String(count);
+  const showNavigationSkeleton = (loading && !outlook?.events.length) || pendingScheduleIntent !== null || pendingFocusIntent !== null;
+  const selectedCardKey = selectedEvent && calendarCardKey(selectedEvent);
   const selectedEventMeetingUrl = selectedEvent?.meetingLink || selectedEvent?.graphWebLink || '';
   const selectedEventMeetingHost = formatMeetingLinkHost(selectedEventMeetingUrl);
   const selectedEventMeetingProvider = formatMeetingProviderLabel(selectedEvent, selectedEventMeetingHost);
   const selectedEventNotes = sanitizeEventNotes(selectedEvent?.notes);
   const selectedEventFeedback = sanitizeCalendarSyncMessage(eventActionError || eventActionNotice);
   const selectedEventDetailsPath = selectedEvent ? eventDetailsPath(selectedEvent) : null;
+  const selectedEventBadges = selectedEvent && <>
+    <span className="rounded-full px-2.5 py-1" style={{ backgroundColor: calendarColors.meetingTypes[getMeetingTypeKey(selectedEvent)].background, color: calendarColors.meetingTypes[getMeetingTypeKey(selectedEvent)].accent }}>{meetingTypeLabelForEvent(selectedEvent)}</span>
+    <span className="rounded-full px-2.5 py-1" style={{ backgroundColor: calendarColors.statuses[meetingStatusKey(selectedEvent)].background, color: calendarColors.statuses[meetingStatusKey(selectedEvent)].accent }}>{eventStatusLabel(selectedEvent)}</span>
+    {selectedEvent.priority !== 'normal' && <span className={`rounded-full border px-2.5 py-1 ${priorityBadge(selectedEvent.priority)}`}>{selectedEvent.priority === 'urgent' ? 'Urgent' : 'High'}</span>}
+  </>;
   const selectedScheduleEventNotes = sanitizeEventNotes(selectedScheduleEvent?.notes);
   const scheduleModalFeedback = sanitizeCalendarSyncMessage(scheduleModalError || scheduleModalNotice);
-  const scheduleNeedsApproval = isApprovalRequestSource(selectedScheduleEvent?.source)
-    && selectedScheduleEvent.status === 'not-scheduled';
+  const scheduleNeedsApproval = selectedScheduleEvent && awaitsBookingApproval(selectedScheduleEvent);
   const scheduleModalTitle = scheduleModalCompact
     ? scheduleActionLabel(selectedScheduleEvent)
     : scheduleNeedsApproval ? 'Approve and place session' : 'Schedule session';
@@ -2071,15 +2264,18 @@ export default function CoachTimetablePage() {
   return (
     <WorkspaceShell
       role="coach" roleLabel={coachNav.label} navItems={coachNav.items} workspaceLabel={coachNav.workspaceLabel}
-      pageTitle="Calendar" pageSubtitle="Your coaching schedule, sessions, and meetings - all in one place"
+      pageTitle="Calendar" pageSubtitle="Your Outlook appointments and linked reviews"
       userName={coach.name} userRole="Progress Coach"
     >
       <PageContainer className="coach-calendar-page">
+        {outlook?.error && <p role="alert" className="p-3 text-sm">{outlook.error} <button type="button" className="underline" onClick={() => setCalendarRevision(value => value + 1)}>Retry</button></p>}
+        {evidenceLinksUnavailable && <p role="status" className="p-3 text-sm">Review linking is temporarily unavailable. Outlook appointments are still visible. <button type="button" className="underline" onClick={() => setCalendarRevision(value => value + 1)}>Retry linking</button></p>}
+        {linkNotice && <p role="status" className="p-3 text-sm">{linkNotice}</p>}
 
         <PageHeader
           icon="ri-calendar-2-line"
           title="My Calendar"
-          description="Plan coaching reviews, progress reviews, catch-up sessions, and learner support from one scheduling workspace."
+          description="See your Outlook appointments and open the LMS reviews linked to them."
           className="calendar-page-header"
           decoration={(
             <div className="calendar-hero-art">
@@ -2133,7 +2329,7 @@ export default function CoachTimetablePage() {
             <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
               <div className="flex items-start gap-3">
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary-500 text-white">
-                  <AppIcon className="ri-loader-4-line animate-spin text-lg"></AppIcon>
+                  <LoadingSkeleton />
                 </span>
                 <div>
                   <p className="text-[12px] font-semibold uppercase tracking-[0.18em] text-primary-500">Syncing timetable</p>
@@ -2142,14 +2338,14 @@ export default function CoachTimetablePage() {
                       ? 'Opening the scheduling queue'
                       : navigationSkeletonMode === 'focus'
                         ? 'Opening the selected event'
-                        : 'Loading your coaching calendar'}
+                        : <LoadingSkeleton label="Loading your coaching calendar" variant="text" />}
                   </p>
                   <p className="mt-1 text-[12px] leading-5 text-foreground-500">
                     {navigationSkeletonMode === 'schedule'
                       ? 'Matching the learner and session before showing the calendar.'
                       : navigationSkeletonMode === 'focus'
                         ? 'Preparing the calendar and centering the requested session.'
-                        : 'Preparing sessions, reviews, catch-up, and support events for the current view.'}
+                        : 'Loading Outlook appointments and linked LMS details for the current view.'}
                   </p>
                 </div>
               </div>
@@ -2163,9 +2359,29 @@ export default function CoachTimetablePage() {
         )}
 
         {error && (
-          <div className="rounded-lg border border-red-200/70 bg-red-50 px-4 py-3 text-sm text-red-800">
-            {error}
+          <div role="alert" className="rounded-lg border border-red-200/70 bg-red-50 px-4 py-3 text-sm text-red-800">
+            {error.message} {error.cached ? 'Showing the last loaded LMS timetable.' : recovery?.events
+              ? 'LMS reviews loaded. Some booking details may be unavailable.'
+              : error.recoverReviewsFor && !recovery ? 'Loading LMS reviews separately.'
+              : 'LMS booking details and some source filters are unavailable.'}
+            {coach.email && <button type="button" className="ml-2 font-semibold underline" onClick={() => setTimetableRetry(value => value + 1)}>Retry LMS timetable</button>}
           </div>
+        )}
+
+        {!coachWorkspaceReadOnly && bookingsNeedingAttention.length > 0 && (
+          <section aria-label="LMS bookings needing attention" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+            <h2 className="font-semibold text-amber-950">LMS bookings needing attention</h2>
+            <ul className="mt-1 space-y-1">
+              {bookingsNeedingAttention.map(event => (
+                <li key={event.id}>
+                  <button type="button" className="text-left text-primary-700 underline" aria-haspopup="dialog"
+                    onClick={e => focusEventOnCalendar(event, e.currentTarget)}>
+                    {awaitsBookingApproval(event) ? 'Approve' : 'Manage'} {event.title}{event.learner ? ` · ${event.learner}` : ''}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
 
         <div className="relative">
@@ -2294,6 +2510,13 @@ export default function CoachTimetablePage() {
                 />
               </div>
               <button
+                ref={unlinkedToggle} type="button" aria-pressed={onlyUnlinked} disabled={evidenceLinksUnavailable}
+                onClick={() => setOnlyUnlinked(value => !value)}
+                className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-3 text-[11px] font-bold focus-visible:outline-primary-500 ${onlyUnlinked ? 'border-primary-700 bg-primary-700 text-white' : 'border-primary-200 bg-white text-primary-700 hover:bg-primary-50'}`}>
+                <AppIcon className="ri-link-unlink-m" />Not linked to a review
+                {!evidenceLinksUnavailable && <span aria-label={countDescription(unlinkedEvents.length)}>{visibleCount(unlinkedEvents.length)}</span>}
+              </button>
+              <button
                 type="button"
                 onClick={() => setColorPreferencesOpen(true)}
                 className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border-0 bg-[#F1ECF8] px-2.5 text-[11px] font-bold text-[#4F2D7F] shadow-sm transition hover:bg-[#E8DDF3] focus:outline-none focus:ring-2 focus:ring-[#4F2D7F]/25"
@@ -2314,18 +2537,22 @@ export default function CoachTimetablePage() {
                 {sourceFilterOptions.filter(option => option.value !== 'other').map(option => {
                   const isActive = filterSource === option.value;
                   const sourceColor = sourceFilterColor(option.value);
+                  const missing = option.value === 'all' && !normalizedSearchTerm ? outlookUnavailable : missingSources;
+                  const count = visibleCount(option.count, missing);
+                  const countTitle = countDescription(option.count, missing);
                   return (
                     <button
                       key={`menu-${option.value}`}
                       type="button"
                       onClick={() => setFilterSource(option.value)}
                       aria-pressed={isActive}
-                      title={`${option.longLabel} (${option.count})`}
+                      aria-label={`${option.longLabel}, ${countTitle}`}
+                      title={`${option.longLabel} (${countTitle})`}
                       className={`calendar-filter-pill inline-flex items-center gap-2 rounded-xl border text-[11px] font-semibold transition focus:outline-none focus:ring-2 focus:ring-[#4F2D7F]/20 ${isActive ? 'border-[#C9B9DD] bg-[#F7F3FB] text-[#4F2D7F] shadow-sm' : 'border-slate-200 bg-white text-slate-700 hover:border-[#D8CCE8] hover:bg-slate-50'}`}
                     >
                       <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: isActive ? '#4F2D7F' : sourceColor.accent }} />
                       <span>{option.value === 'all' ? 'All Sources' : option.label}</span>
-                      <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${isActive ? 'bg-[#E8DDF3] text-[#4F2D7F]' : 'bg-slate-100 text-slate-500'}`}>{option.count}</span>
+                      <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${isActive ? 'bg-[#E8DDF3] text-[#4F2D7F]' : 'bg-slate-100 text-slate-500'}`}>{count}</span>
                     </button>
                   );
                 })}
@@ -2341,12 +2568,13 @@ export default function CoachTimetablePage() {
                 {STATUS_FILTER_ORDER.map(status => {
                   const isActive = filterStatus === status;
                   const statusColor = statusFilterColor(status);
+                  const missing = status === 'all' && filterSource === 'all' && !normalizedSearchTerm ? outlookUnavailable : missingSources;
                   return (
                     <button
                       key={status}
                       type="button"
                       onClick={() => setFilterStatus(isActive ? 'all' : status)}
-                      title={`${STATUS_FILTER_LABELS[status]} (${statusFilterCounts[status]})`}
+                      title={`${STATUS_FILTER_LABELS[status]} (${countDescription(statusFilterCounts[status], missing)})`}
                       aria-pressed={isActive}
                       className="calendar-filter-pill inline-flex items-center gap-2 rounded-xl text-[11px] font-bold shadow-sm transition hover:brightness-[0.98] focus:outline-none focus:ring-2 focus:ring-[#4F2D7F]/20"
                       style={{
@@ -2356,7 +2584,7 @@ export default function CoachTimetablePage() {
                     >
                       <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: isActive ? '#FFFFFF' : statusColor.accent }} />
                       <span>{STATUS_FILTER_LABELS[status]}</span>
-                      <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${isActive ? 'bg-white/20 text-white' : 'bg-white/70'}`}>{statusFilterCounts[status]}</span>
+                      <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${isActive ? 'bg-white/20 text-white' : 'bg-white/70'}`}>{visibleCount(statusFilterCounts[status], missing)}</span>
                     </button>
                   );
                 })}
@@ -2369,6 +2597,12 @@ export default function CoachTimetablePage() {
         <div className="calendar-main-grid grid grid-cols-1 gap-5 xl:contents">
           {/* â”€â”€ Calendar Area (2/3) â”€â”€ */}
           <div className="calendar-column space-y-4">
+            {onlyUnlinked && !showNavigationSkeleton && !unlinkedEvents.length && (
+              <p role="status" className="rounded-xl border border-background-200 bg-white px-4 py-3 text-sm text-foreground-600">
+                {missingSources ? 'No unlinked meetings in the calendar data available.' : 'No meetings match the unlinked filter in this period.'}
+                <button type="button" className="ml-2 font-semibold text-primary-700 underline" onClick={() => { setOnlyUnlinked(false); unlinkedToggle.current?.focus(); }}>Clear filter</button>
+              </p>
+            )}
 
             {/* MONTH VIEW */}
             {viewMode === 'month' && (
@@ -2390,7 +2624,9 @@ export default function CoachTimetablePage() {
                         />
                       );
                     }
-                    const eventsForDay = filteredEvents.filter(e => e.dayOfMonth === day && e.month === viewMonth && e.year === viewYear);
+                    const eventsForDay = filteredEvents
+                      .filter(event => event.dayOfMonth === day && event.month === viewMonth && event.year === viewYear)
+                      .sort((a, b) => a.startHour - b.startHour);
                     const dayKey = formatDateInputValue(viewYear, viewMonth, day);
                     const isExpanded = expandedMonthDays.has(dayKey);
                     const dayEventsId = `coach-day-events-${dayKey}`;
@@ -2439,18 +2675,19 @@ export default function CoachTimetablePage() {
                               <button
                                 type="button"
                                 aria-haspopup="dialog"
-                                key={ev.id}
-                                onClick={(e) => { e.stopPropagation(); focusEventOnCalendar(ev); }}
+                                key={calendarCardKey(ev)}
+                                onClick={(e) => { e.stopPropagation(); focusEventOnCalendar(ev, e.currentTarget); }}
                                 className="w-full min-w-0 rounded-lg border border-l-[3px] px-2 py-1.5 text-left text-[11px] font-semibold shadow-sm transition-all duration-150 hover:-translate-y-0.5"
                                 style={{ backgroundColor: meetingType.background, borderColor: `${meetingType.accent}55`, borderLeftColor: meetingType.accent, color: meetingType.accent }}
                                 title={ev.title}
                               >
                                 <div className="flex min-w-0 items-center gap-1.5">
                                   <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: meetingType.accent }}></span>
-                                  <span className="shrink-0 tabular-nums">{formatTime(ev.startHour)}</span>
+                                  <span className="shrink-0 tabular-nums">{ev.outlook.allDay ? 'All day' : formatTime(ev.startHour)}</span>
                                   <span className="truncate leading-tight">{ev.title}</span>
                                   <span className="ml-auto shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-bold leading-none" style={{ backgroundColor: eventStatus.background, color: eventStatus.accent }} title={eventStatusLabel(ev)}>{eventStatusLabel(ev)}</span>
                                 </div>
+                                <ReviewLinkBadge event={ev} />
                                 {(ev.learner || ev.programme) && (
                                   <p className="mt-0.5 truncate text-[10px] font-medium opacity-75">
                                     {ev.learner || ev.programme}
@@ -2516,18 +2753,17 @@ export default function CoachTimetablePage() {
                   })}
                 </div>
                 <div className="overflow-y-auto max-h-[600px]">
-                  {HOURS.map(hour => {
+                  {displayHours.map(hour => {
                     const isCurrentRow = currentHour === hour && weekDates.some(wd => isToday(wd.day, wd.month, wd.year));
                     return (
                       <div key={`h-${hour}`} className={`grid grid-cols-8 border-b border-background-100/50 min-h-[56px] ${isCurrentRow ? 'bg-primary-50/20' : ''}`}>
                         <div className="px-3 py-2 text-right border-r border-background-100/50">
-                          <span className="text-[12px] font-semibold text-foreground-400">{hour.toString().padStart(2, '0')}:00</span>
+                          <span className="text-[12px] font-semibold text-foreground-400">{hour === ALL_DAY_SLOT ? 'All day' : formatTime(hour)}</span>
                         </div>
                         {weekDates.map(wd => {
                           const eventsInSlot = filteredEvents.filter(ev => {
                             if (ev.dayOfMonth !== wd.day || ev.month !== wd.month || ev.year !== wd.year) return false;
-                            const startH = ev.startHour;
-                            return startH >= hour && startH < hour + 1;
+                            return calendarSlot(ev) === hour;
                           });
                           const isSel = wd.day === selectedDay && wd.month === viewMonth && wd.year === viewYear;
                           return (
@@ -2541,19 +2777,20 @@ export default function CoachTimetablePage() {
                                 const eventStatusKey = meetingStatusKey(ev);
                                 const eventStatus = calendarColors.statuses[eventStatusKey];
                                 const duration = ev.endHour - ev.startHour;
-                                const heightPx = Math.max(24, duration * 48);
+                                const heightPx = hour === ALL_DAY_SLOT ? 24 : Math.max(24, duration * 48);
                                 return (
                                   <button type="button" aria-haspopup="dialog"
-                                    key={ev.id}
-                                    onClick={(e) => { e.stopPropagation(); focusEventOnCalendar(ev); }}
+                                    key={calendarCardKey(ev)}
+                                    onClick={(e) => { e.stopPropagation(); focusEventOnCalendar(ev, e.currentTarget); }}
                                     className="mb-0.5 w-full rounded-md border border-l-[3px] px-1.5 py-1 text-left transition-all duration-150 hover:brightness-95"
                                     style={{ backgroundColor: meetingType.background, borderColor: `${meetingType.accent}55`, borderLeftColor: meetingType.accent, minHeight: `${heightPx}px` }}
                                   >
                                     <p className="truncate text-[12px] font-semibold leading-tight" style={{ color: meetingType.accent }}>{ev.title}</p>
                                     <p className="flex items-center gap-1.5 text-[12px] text-foreground-400 truncate">
-                                      <span>{formatTime(ev.startHour)} - {formatTime(ev.endHour)}</span>
+                                      {hour !== ALL_DAY_SLOT && <span>{formatTime(ev.startHour)} - {formatTime(ev.endHour)}</span>}
                                       <span className="rounded-full px-1 py-0.5 text-[9px] font-bold" style={{ backgroundColor: eventStatus.background, color: eventStatus.accent }}>{eventStatusLabel(ev)}</span>
                                     </p>
+                                    <ReviewLinkBadge event={ev} />
                                     {ev.learner && <p className="text-[12px] text-foreground-400 truncate font-medium">{ev.learner}</p>}
                                     {ev.priority !== 'normal' && (
                                       <span className={`text-[12px] px-1 py-0.5 rounded-full border font-semibold ${priorityBadge(ev.priority)}`}>
@@ -2588,16 +2825,13 @@ export default function CoachTimetablePage() {
                   </div>
                 </div>
                 <div className="overflow-y-auto max-h-[600px]">
-                  {HOURS.map(hour => {
-                    const eventsInSlot = selectedDayEvents.filter(ev => {
-                      const startH = ev.startHour;
-                      return startH >= hour && startH < hour + 1;
-                    });
+                  {displayHours.map(hour => {
+                    const eventsInSlot = selectedDayEvents.filter(ev => calendarSlot(ev) === hour);
                     const isCurrentRow = currentHour === hour && isToday(selectedDay, viewMonth, viewYear);
                     return (
                       <div key={`dh-${hour}`} className={`flex items-start border-b border-background-100/50 min-h-[64px] ${isCurrentRow ? 'bg-primary-50/20' : ''}`}>
                         <div className="w-16 shrink-0 px-3 py-3 text-right border-r border-background-100/50">
-                          <span className="text-[12px] font-semibold text-foreground-400">{hour.toString().padStart(2, '0')}:00</span>
+                          <span className="text-[12px] font-semibold text-foreground-400">{hour === ALL_DAY_SLOT ? 'All day' : formatTime(hour)}</span>
                         </div>
                         <div className="flex-1 py-2 px-3 relative">
                           {isCurrentRow && <div className="absolute left-0 top-0 bottom-0 w-0.5 bg-primary-400 rounded-full" />}
@@ -2608,14 +2842,15 @@ export default function CoachTimetablePage() {
                               const eventStatus = calendarColors.statuses[eventStatusKey];
                               return (
                                 <button type="button" aria-haspopup="dialog"
-                                  key={ev.id}
-                                  onClick={() => focusEventOnCalendar(ev)}
-                                  className={`w-full cursor-pointer rounded-lg border border-l-[3px] p-3 text-left transition-smooth hover:shadow-sm hover:brightness-95 ${selectedEvent?.id === ev.id ? 'ring-2 ring-primary-400 ring-offset-1' : ''}`}
+                                  key={calendarCardKey(ev)}
+                                  onClick={e => focusEventOnCalendar(ev, e.currentTarget)}
+                                  className={`w-full cursor-pointer rounded-lg border border-l-[3px] p-3 text-left transition-smooth hover:shadow-sm hover:brightness-95 ${selectedCardKey === calendarCardKey(ev) ? 'ring-2 ring-primary-400 ring-offset-1' : ''}`}
                                   style={{ backgroundColor: meetingType.background, borderColor: `${meetingType.accent}55`, borderLeftColor: meetingType.accent }}
                                 >
                                   <div className="flex items-center justify-between mb-1">
                                     <span className="text-sm font-semibold" style={{ color: meetingType.accent }}>{ev.title}</span>
                                     <div className="flex items-center gap-1.5">
+                                      <ReviewLinkBadge event={ev} />
                                       {ev.priority !== 'normal' && (
                                         <span className={`text-[12px] font-semibold px-1.5 py-0.5 rounded-full border ${priorityBadge(ev.priority)}`}>
                                           {ev.priority === 'urgent' ? 'Urgent' : 'High'}
@@ -2627,7 +2862,7 @@ export default function CoachTimetablePage() {
                                     </div>
                                   </div>
                                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-foreground-500">
-                                    <span><AppIcon className="ri-time-line mr-0.5"></AppIcon>{formatTime(ev.startHour)} - {formatTime(ev.endHour)}</span>
+                                    {hour !== ALL_DAY_SLOT && <span><AppIcon className="ri-time-line mr-0.5"></AppIcon>{formatTime(ev.startHour)} - {formatTime(ev.endHour)}</span>}
                                     {ev.platform && <span><AppIcon className="ri-video-line mr-0.5"></AppIcon>{ev.platform}</span>}
                                     {ev.location && <span><AppIcon className="ri-map-pin-line mr-0.5"></AppIcon>{ev.location}</span>}
                                     {ev.learner && <span className="font-medium text-foreground-600">{ev.learner}</span>}
@@ -2660,7 +2895,7 @@ export default function CoachTimetablePage() {
                   </span>
                   <div>
                     <p className="text-sm font-heading font-bold text-foreground-950">{selectedDayLabel}</p>
-                    <p className="text-[12px] font-medium text-foreground-400">No events scheduled</p>
+                    <p className="text-[12px] font-medium text-foreground-400">{outlookUnavailable ? 'Outlook appointments are unavailable for this day' : onlyUnlinked ? 'No unlinked meetings match this day' : 'No Outlook appointments scheduled'}</p>
                   </div>
                 </div>
                 <button onClick={() => setViewMode('day')} className="inline-flex items-center gap-1.5 text-[12px] font-bold text-primary-600 transition-smooth hover:text-primary-700 cursor-pointer whitespace-nowrap">
@@ -2686,9 +2921,9 @@ export default function CoachTimetablePage() {
                     const eventStatus = calendarColors.statuses[eventStatusKey];
                     return (
                       <button type="button" aria-haspopup="dialog"
-                        key={ev.id}
-                        onClick={() => focusEventOnCalendar(ev)}
-                        className={`flex w-full cursor-pointer items-center gap-3 rounded-lg border border-l-[3px] p-3 text-left transition-smooth hover:-translate-y-0.5 hover:shadow-sm ${selectedEvent?.id === ev.id ? 'ring-2 ring-primary-400 ring-offset-1' : ''}`}
+                        key={calendarCardKey(ev)}
+                        onClick={e => focusEventOnCalendar(ev, e.currentTarget)}
+                        className={`flex w-full cursor-pointer items-center gap-3 rounded-lg border border-l-[3px] p-3 text-left transition-smooth hover:-translate-y-0.5 hover:shadow-sm ${selectedCardKey === calendarCardKey(ev) ? 'ring-2 ring-primary-400 ring-offset-1' : ''}`}
                         style={{ backgroundColor: meetingType.background, borderColor: `${meetingType.accent}55`, borderLeftColor: meetingType.accent }}
                       >
                         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/70" style={{ color: meetingType.accent }}>
@@ -2696,8 +2931,9 @@ export default function CoachTimetablePage() {
                         </div>
                         <div className="flex-1 min-w-0">
                           <p className="text-sm font-bold" style={{ color: meetingType.accent }}>{ev.title}</p>
+                          <ReviewLinkBadge event={ev} />
                           <div className="flex items-center gap-2 mt-0.5 text-[12px] text-foreground-500">
-                            <span>{formatTime(ev.startHour)} - {formatTime(ev.endHour)}</span>
+                            <span>{ev.outlook.allDay ? 'All day' : `${formatTime(ev.startHour)} - ${formatTime(ev.endHour)}`}</span>
                             {ev.learner && <span className="truncate text-foreground-400">· {ev.learner}</span>}
                             {ev.employer && <span className="truncate text-foreground-400">· {ev.employer}</span>}
                           </div>
@@ -2715,15 +2951,29 @@ export default function CoachTimetablePage() {
 
           {/* â”€â”€ Sidebar (1/3) â”€â”€ */}
           <div className="space-y-4">
-            {selectedEvent && !scheduleModalOpen && !createSessionOpen && !progressReviewCompletionEvent && (
+            {isUnlinkedOutlookMeeting(selectedEvent) && coach.email && canLinkOutlookMeeting ? (
+              <LinkOutlookMeetingDialog key={`${coach.email}-${selectedEvent.id}`} coachEmail={coach.email}
+                viewingAsCoach={coachWorkspaceReadOnly}
+                meeting={selectedEvent.outlook} dateLabel={formatEventDateLabel(selectedEvent)}
+                onClose={() => closeReviewLink()} onLinked={closeReviewLink} />
+            ) : selectedEvent?.source === 'outlook' && selectedEvent.outlook && (
+              <CalendarEventDialog title={selectedEvent.title} badges={selectedEventBadges} onClose={() => setSelectedEvent(null)}>
+                <p className="mb-2 text-sm text-foreground-500">From Outlook calendar{selectedEvent.outlook.eventKey ? ' · Linked LMS booking'
+                  : selectedEvent.outlook.evidenceLinked ? ' · Teams evidence linked to a review'
+                  : selectedEvent.outlook.reference ? ' · Not linked to a review' : ''}</p>
+                <p>{formatEventDateLabel(selectedEvent)} · {selectedEvent.outlook.allDay ? 'All day' : selectedEvent.outlook.clock + ' UK time'}</p>
+                {selectedEvent.outlook.meetingLink && !selectedEvent.outlook.cancelled && <a
+                  href={selectedEvent.outlook.meetingLink} target="_blank" rel="noreferrer"
+                  className="my-2 inline-block font-semibold text-primary-700 underline">Join Teams</a>}
+                {isUnlinkedOutlookMeeting(selectedEvent) && !canLinkOutlookMeeting &&
+                  <p className="mt-4 rounded-lg bg-background-50 p-3 text-sm text-foreground-600">You’re viewing this calendar in read-only mode. The assigned coach or a super admin can link this meeting.</p>}
+              </CalendarEventDialog>
+            )}
+            {selectedEvent && selectedEvent.source !== 'outlook' && !scheduleModalOpen && !createSessionOpen && !progressReviewCompletionEvent && (
               <CalendarEventDialog
-                title={selectedEvent.title}
+                title={reviewDisplayTitle(selectedEvent)}
                 onClose={() => { if (!eventActionBusy) setSelectedEvent(null); }}
-                badges={<>
-                  <span className="rounded-full px-2.5 py-1" style={{ backgroundColor: calendarColors.meetingTypes[getMeetingTypeKey(selectedEvent)].background, color: calendarColors.meetingTypes[getMeetingTypeKey(selectedEvent)].accent }}>{meetingTypeLabelForEvent(selectedEvent)}</span>
-                  <span className="rounded-full px-2.5 py-1" style={{ backgroundColor: calendarColors.statuses[meetingStatusKey(selectedEvent)].background, color: calendarColors.statuses[meetingStatusKey(selectedEvent)].accent }}>{eventStatusLabel(selectedEvent)}</span>
-                  {selectedEvent.priority !== 'normal' && <span className={`rounded-full border px-2.5 py-1 ${priorityBadge(selectedEvent.priority)}`}>{selectedEvent.priority === 'urgent' ? 'Urgent' : 'High'}</span>}
-                </>}
+                badges={selectedEventBadges}
                 headerAction={selectedEventDetailsPath && (
                   <button
                     type="button"
@@ -2736,6 +2986,29 @@ export default function CoachTimetablePage() {
                   </button>
                 )}
                 actions={<>
+                  {!coachWorkspaceReadOnly && coach.email && canManageReviewBooking(selectedEvent)
+                    && <ReviewBookingControls key={selectedEvent.bookingVersion} event={selectedEvent} coachEmail={coach.email}
+                      busy={eventActionBusy} onBusy={setEventActionBusy} onSaved={notice => {
+                        clearCoachSessionCache();
+                        invalidateLearnerCalendarCache();
+                        setSelectedEvent(null);
+                        setLinkNotice(notice);
+                        setCalendarRevision(value => value + 1);
+                      }} />}
+                  {selectedEvent.organizerManaged && <p>This meeting is managed by its Outlook organizer. Use the original booking to change its time or cancel.</p>}
+                  {!selectedEvent.organizerManaged && selectedEvent.reviewSource === 'aptem'
+                    && selectedEvent.bookingReserved
+                    && ['synced', 'failed'].includes(selectedEvent.syncState || '') && (
+                      <button
+                        type="button"
+                        onClick={() => { void handleEventAction('cancel'); }}
+                        disabled={eventActionBusy || coachWorkspaceReadOnly}
+                        title={coachWorkspaceReadOnly ? 'Read-only while viewing another coach workspace' : undefined}
+                        className="rounded-lg border border-red-200 bg-white px-3.5 py-2.5 text-[12px] font-bold text-red-700 transition-smooth hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                      >
+                        <AppIcon className="ri-close-circle-line mr-1"></AppIcon>Cancel Meeting
+                      </button>
+                    )}
                   {!isLiveSessionEvent(selectedEvent) && canEditScheduleEvent(selectedEvent) && (
                         <button
                           onClick={() => openScheduleModal(selectedEvent)}
@@ -2750,6 +3023,10 @@ export default function CoachTimetablePage() {
                 </>}
               >
                   {selectedEvent.bookingOnly && <BookingOnlyNotice />}
+                  {selectedEvent.outlook && <p className="mb-2 text-sm text-foreground-500">From Outlook calendar</p>}
+                  {selectedEvent.outlook && selectedEvent.scheduledTime && (selectedEvent.scheduledDate !== selectedEvent.outlook.day
+                    || selectedEvent.scheduledTime.slice(0, 5) !== selectedEvent.outlook.clock || selectedEvent.outlook.cancelled)
+                    && <p role="status" className="mb-3 text-sm">Outlook has updated this meeting. The LMS review currently records {selectedEvent.scheduledDate} at {selectedEvent.scheduledTime.slice(0, 5)} UK time.{selectedEvent.bookingReserved && ' This time stays reserved until the change is confirmed.'}</p>}
                   <div className="mb-4 overflow-hidden rounded-2xl border border-background-200 bg-white">
                     <div className="grid grid-cols-2 gap-2">
                         <EventDetailTile icon="ri-calendar-line" label="Date" value={formatEventDateLabel(selectedEvent)} />
@@ -2878,7 +3155,7 @@ export default function CoachTimetablePage() {
                         <AppIcon className="ri-survey-line"></AppIcon>
                       </span>
                       <div className="flex-1">
-                        <p className="text-xs font-bold text-secondary-900">{selectedEvent.title} form</p>
+                        <p className="text-xs font-bold text-secondary-900">{reviewDisplayTitle(selectedEvent)} form</p>
                         <p className="mt-1 text-[12px] text-secondary-700">{selectedEvent.reviewSource === 'aptem' ? 'Open this migrated review to book its LMS meeting and work on the approved form.' : 'The questions for this review come from Curriculum. Answers save as you go and can be finished later.'}</p>
                       </div>
                       <button
@@ -2887,7 +3164,7 @@ export default function CoachTimetablePage() {
                         disabled={eventActionBusy || reviewFormBusy}
                         className="whitespace-nowrap rounded-lg bg-secondary-600 px-4 py-2.5 text-[12px] font-bold text-white transition hover:bg-secondary-700 disabled:cursor-not-allowed disabled:opacity-60"
                       >
-                        <AppIcon className={`${reviewFormBusy ? 'ri-loader-4-line animate-spin' : 'ri-file-edit-line'} mr-1.5`}></AppIcon>Open form
+                        <AppIcon className={`${reviewFormBusy ? 'ri-loader-4-line animate-spin' : 'ri-file-edit-line'} mr-1.5`}></AppIcon>View form
                       </button>
                     </div>
                   )}
@@ -2974,7 +3251,7 @@ export default function CoachTimetablePage() {
                           </button>
                         )}
                         {/* A row with a reviewTemplateId is (or will be, once opened) linked to a
-                            Curriculum-driven review_instance -- its "Open form" button above is the
+                            Curriculum-driven review_instance -- its "View form" button above is the
                             canonical way to finish and complete it. This legacy button, which posts
                             the hard-coded reviewResponses payload, stays only for rows that are not
                             (yet) linked; the backend applies the same rule (coach_timetable_event_action). */}
@@ -2988,10 +3265,12 @@ export default function CoachTimetablePage() {
                             {selectedEvent.source === 'progress-review' ? 'Open review form' : 'Complete'}
                           </button>
                         )}
-                        {(selectedEvent.status === 'scheduled' || selectedEvent.status === 'in-progress') && (
+                        {!selectedEvent.organizerManaged && selectedEvent.reviewSource !== 'aptem'
+                          && (selectedEvent.status === 'scheduled' || selectedEvent.status === 'in-progress') && (
                           <button
                             onClick={() => handleEventAction('cancel')}
-                            disabled={eventActionBusy}
+                            disabled={eventActionBusy || coachWorkspaceReadOnly}
+                            title={coachWorkspaceReadOnly ? 'Read-only while viewing another coach workspace' : undefined}
                             className="rounded-lg border border-red-200 bg-white px-3.5 py-2.5 text-[12px] font-bold text-red-700 transition-smooth hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer whitespace-nowrap"
                           >
                             <AppIcon className="ri-close-circle-line mr-1"></AppIcon>Cancel
@@ -3023,16 +3302,16 @@ export default function CoachTimetablePage() {
             )}
 
             {/* Upcoming Events */}
-            <div className="overflow-hidden rounded-2xl border border-background-200 bg-white shadow-sm ring-1 ring-black/[0.02]">
+            <section aria-labelledby="upcoming-outlook-events-title" className="overflow-hidden rounded-2xl border border-background-200 bg-white shadow-sm ring-1 ring-black/[0.02]">
               <div className="flex items-center justify-between gap-3 border-b border-background-100 bg-background-50/80 px-4 py-3 md:px-5">
-                <h3 className="flex items-center gap-2 text-sm font-heading font-bold text-foreground-950">
+                <h3 id="upcoming-outlook-events-title" className="flex items-center gap-2 text-sm font-heading font-bold text-foreground-950">
                   <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-600 text-white">
                     <AppIcon className="ri-calendar-todo-line"></AppIcon>
                   </span>
                   Upcoming events
                 </h3>
                 <span className="rounded-full bg-white px-2.5 py-1 text-[12px] font-semibold text-foreground-500 shadow-sm">
-                  {upcomingEvents.length}
+                  {visibleCount(upcomingEvents.length, coach.email && (!upcomingFeed || upcomingFeed.error) ? 'Outlook' : '')}
                 </span>
               </div>
               <div className="grid max-h-[36rem] gap-2 overflow-y-auto p-3 sm:grid-cols-2 md:p-4 xl:grid-cols-3">
@@ -3045,10 +3324,10 @@ export default function CoachTimetablePage() {
                       : meetingTypeLabelForEvent(ev);
                     return (
                       <button
-                        key={ev.id}
-                        onClick={() => focusEventOnCalendar(ev)}
+                        key={calendarCardKey(ev)}
+                        onClick={e => focusEventOnCalendar(ev, e.currentTarget)}
                         className={`group flex w-full items-stretch gap-3 rounded-lg border border-l-[3px] p-2.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:shadow-sm ${
-                          selectedEvent?.id === ev.id
+                          selectedCardKey === calendarCardKey(ev)
                             ? 'border-primary-300 bg-primary-50/60 ring-2 ring-primary-100'
                             : 'border-slate-200 bg-white hover:border-primary-200 hover:bg-primary-50/20'
                         }`}
@@ -3078,7 +3357,7 @@ export default function CoachTimetablePage() {
                           <p className="truncate text-[12px] font-heading font-bold leading-tight text-foreground-950">{ev.title}</p>
                           <p className="mt-1 flex min-w-0 items-center gap-1.5 text-[12px] font-medium text-foreground-500">
                             <AppIcon className="ri-time-line text-foreground-400"></AppIcon>
-                            <span className="shrink-0">{formatTime(ev.startHour)}</span>
+                            <span className="shrink-0">{ev.outlook.allDay ? 'All day' : formatTime(ev.startHour)}</span>
                             {(ev.learner || ev.programme) && (
                               <>
                                 <span className="text-foreground-300">·</span>
@@ -3086,6 +3365,7 @@ export default function CoachTimetablePage() {
                               </>
                             )}
                           </p>
+                          <ReviewLinkBadge event={ev} />
                         </div>
                         <span className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-primary-600 transition-smooth group-hover:bg-primary-50 group-hover:text-primary-700">
                           <AppIcon className="ri-arrow-right-s-line"></AppIcon>
@@ -3093,16 +3373,20 @@ export default function CoachTimetablePage() {
                       </button>
                     );
                   })}
-                {upcomingEvents.length === 0 && (
+                {upcomingFeed?.error && !coversUpcoming && (
+                  <p role="alert" className="col-span-full text-sm">{upcomingFeed.error} <button type="button" className="underline"
+                    onClick={() => setCalendarRevision(value => value + 1)}>Retry</button></p>
+                )}
+                {!upcomingFeed && coach.email && <LoadingSkeleton label="Loading upcoming Outlook appointments" variant="text" />}
+                {upcomingFeed && !upcomingFeed.error && upcomingEvents.length === 0 && (
                   <EmptyState
                     size="sm"
                     icon="ri-calendar-check-line"
-                    title="No upcoming events in the next 7 days"
-                    description="Nothing is scheduled over the next 7 days."
+                    title="No Outlook appointments in the next 7 days"
                   />
                 )}
               </div>
-            </div>
+            </section>
           </div>
         </div>
       </div>
@@ -3297,7 +3581,7 @@ export default function CoachTimetablePage() {
                 <section className="grid gap-3 md:grid-cols-2">
                   <label className="block">
                     <span className="mb-2 block text-[12px] font-semibold uppercase tracking-[0.16em] text-foreground-400">Review</span>
-                    <select
+                    {<LoadingControl loading={(createSessionReviewTemplatesLoading)}><select
                       value={createSessionReviewTemplateId}
                       onChange={event => setCreateSessionReviewTemplateId(event.target.value)}
                       disabled={createSessionReviewTemplatesLoading || !createSessionReviewTemplates.length}
@@ -3313,7 +3597,7 @@ export default function CoachTimetablePage() {
                       {createSessionReviewTemplates.map(template => (
                         <option key={template.id} value={template.id}>{template.name}</option>
                       ))}
-                    </select>
+                    </select></LoadingControl>}
                   </label>
 
                   <label className="block">
@@ -3399,12 +3683,20 @@ export default function CoachTimetablePage() {
                       {!createReviewAvailabilityLoading && !createReviewAvailabilityError && createSessionDate && !createReviewTimes.length && <span role="status" className="mt-1 block text-xs text-foreground-500">No available Review times for this date and duration.</span>}
                     </>
                   ) : (
-                    <input
-                      type="time"
-                      value={createSessionTime}
-                      onChange={event => setCreateSessionTime(event.target.value)}
-                      className="w-full rounded-lg border border-background-200 bg-white px-4 py-2.5 text-sm font-medium text-foreground-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-200"
-                    />
+                    <>
+                      <input
+                        type="time"
+                        min={COACH_SESSION_MIN_TIME}
+                        step={createSessionType === 'student-support' ? 900 : undefined}
+                        value={createSessionTime}
+                        aria-invalid={Boolean(createSessionTimeError)}
+                        aria-describedby="create-session-time-hint"
+                        onChange={event => setCreateSessionTime(event.target.value)}
+                        className="w-full rounded-lg border border-background-200 bg-white px-4 py-2.5 text-sm font-medium text-foreground-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-200"
+                      />
+                      <span id="create-session-time-hint" className="mt-1 block text-xs text-foreground-500">{COACH_SESSION_TIME_HINT}</span>
+                      {createSessionType === 'student-support' && <span className="mt-1 block text-xs text-foreground-500">{COACH_SUPPORT_INTERVAL_HINT}</span>}
+                    </>
                   )}
                 </label>
               </section>
@@ -3487,7 +3779,7 @@ export default function CoachTimetablePage() {
                   <button
                     type="button"
                     onClick={handleCreateSession}
-                    disabled={createSessionBusy || !createSessionLearnerId || !createSessionDate || !createSessionTime}
+                    disabled={createSessionBusy || !createSessionLearnerId || !createSessionDate || !createSessionTime || Boolean(createSessionTimeError)}
                     className="inline-flex items-center gap-2 rounded-lg bg-primary-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-smooth hover:bg-primary-600 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <AppIcon className={`${createSessionBusy ? 'ri-loader-4-line animate-spin' : 'ri-calendar-check-line'} text-base`}></AppIcon>
@@ -3709,7 +4001,11 @@ export default function CoachTimetablePage() {
                           {!scheduleReviewAvailabilityLoading && !scheduleReviewAvailabilityError && scheduleModalDate && !scheduleReviewTimes.length && <p role="status" className="mt-1 text-xs text-foreground-500">No available Review times for this date and duration.</p>}
                         </>
                       ) : (
-                        <ScheduleTimeInput value={scheduleModalTime} onChange={setScheduleModalTime} />
+                        <>
+                          <ScheduleTimeInput value={scheduleModalTime} onChange={setScheduleModalTime} min={isSupportSchedule ? COACH_SESSION_MIN_TIME : undefined} />
+                          {isSupportSchedule && <span className="mt-1 block text-xs text-foreground-500">{COACH_SESSION_TIME_HINT}</span>}
+                          {scheduleModalType === 'student-support' && <span className="mt-1 block text-xs text-foreground-500">{COACH_SUPPORT_INTERVAL_HINT}</span>}
+                        </>
                       )}
                     </label>
 
@@ -3756,7 +4052,7 @@ export default function CoachTimetablePage() {
                   {scheduleModalCompact
                     ? 'This updates the calendar slot and Teams meeting details.'
                     : scheduleNeedsApproval
-                      ? 'Learner support requests become official Teams meetings after coach approval.'
+                      ? 'LMS introduction requests become Teams meetings when scheduled.'
                       : 'This places the session on the coach calendar and updates its Teams meeting details.'}
                 </p>
                 <div className="flex items-center gap-3">
@@ -3771,6 +4067,7 @@ export default function CoachTimetablePage() {
                     type="button"
                     onClick={handleModalScheduleSave}
                     disabled={scheduleModalBusy || !selectedScheduleEvent || !scheduleModalDate || !scheduleModalTime
+                      || Boolean(scheduleSessionTimeError)
                       || (isReviewSchedule && (scheduleReviewAvailabilityLoading || Boolean(scheduleReviewAvailabilityError) || !scheduleReviewTimes.includes(scheduleModalTime)))}
                     className="inline-flex items-center gap-2 rounded-lg bg-primary-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-smooth hover:bg-primary-600 disabled:cursor-not-allowed disabled:opacity-60"
                   >
@@ -3819,7 +4116,10 @@ export default function CoachTimetablePage() {
           updateSingleEvent(updated);
           focusEventOnCalendar(updated);
           setEventActionNotice(notice);
-          if (!options?.keepOpen) setSupportBookingEvent(null);
+          if (!options?.keepOpen) {
+            setSupportBookingEvent(null);
+            setCalendarRevision(value => value + 1);
+          }
         }}
       />}
     </WorkspaceShell>

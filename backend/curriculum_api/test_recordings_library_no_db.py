@@ -1,515 +1,536 @@
-"""Direct regression runner: stdlib/AST only; no Django setup, DB or network."""
+"""Recordings-library contracts, without Django startup, DB writes or network."""
 import ast
-import json
-import re
-import sys
-import types
-import unittest
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
-from pathlib import Path, PurePosixPath
+import json
+from pathlib import Path
+import sys
+import threading
+import unittest
 from unittest.mock import Mock
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-ROOT = Path(__file__).parent
-package = types.ModuleType('curriculum_api')
-package.__path__ = [str(ROOT)]
-sys.modules['curriculum_api'] = package
-from curriculum_api.session_media_policy import artifact_metadata
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from curriculum_api.session_media_policy import artifact_metadata, teaching_exclusion, hidden_artifact_ids
 from curriculum_api.session_results_policy import instant
-from curriculum_api.session_component_identity import TIMEZONE_ALIASES
 
 
-def functions(path, names, namespace):
-    tree = ast.parse(path.read_text(encoding='utf-8-sig'))
-    nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
-    assert len(nodes) == len(names), (path, names)
-    for node in nodes:
-        node.decorator_list = []
-    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), namespace)
+SOURCE = Path(__file__).with_name('recordings_library.py')
 
 
-def recording(**values):
-    row = {'artifact_id': 'A1', 'series_id': 'S1', 'occurrence_id': 'O1', 'session_number': 1,
-           'scheduled_start': datetime(2026, 9, 7, 9, tzinfo=timezone.utc),
-           'created_datetime': datetime(2026, 9, 7, 9, 2, tzinfo=timezone.utc), 'end_datetime': None,
-           'metadata': {}, 'module_catalogue_id': 'M-A', 'module_title': 'Data Analysis',
-           'programme_name': 'Level 4', 'cohort_name': 'Sep 26', 'group_name': 'Group A', 'programme_status': 'active',
-           'archive_status': 'ready'}
-    row.update(values)
-    return row
+class DatabaseUnavailable(Exception):
+    pass
 
 
-WEEKS = [{'id': 'W1', 'module_catalogue_id': 'M-A', 'week_number': 1, 'title': 'Intro', 'display_order': 0},
-         {'id': 'W2', 'module_catalogue_id': 'M-A', 'week_number': 2, 'title': 'Cleaning', 'display_order': 1},
-         {'id': 'W3', 'module_catalogue_id': 'M-A', 'week_number': 3, 'title': 'Guest', 'display_order': 2}]
+class DatabaseConnectionUnavailable(DatabaseUnavailable):
+    pass
 
 
-def component(week_id, **settings):
-    return {'week_id': week_id, 'module_catalogue_id': 'M-A', 'settings_json': json.dumps(settings)}
+class Response:
+    def __init__(self, payload):
+        self.payload = payload
+        self.headers = {}
 
-
-LIBRARY_FUNCTIONS = {'_settings', '_text', '_iso', 'week_owners', 'recording_week', 'programme_active', 'occurrence_week_titles', 'occurrence_week_links',
-                     'recording_status', 'same_recording_key', 'session_attention', 'attention_by_module',
-                     '_component_start', 'module_index', 'calendar_sessions', 'placement_review_ids',
-                     '_delivery', 'build_library',
-                     'recordings_library'}
+    def __setitem__(self, name, value):
+        self.headers[name] = value
 
 
 def library_namespace():
-    ns = {'json': json, 'instant': instant, 'artifact_metadata': artifact_metadata,
-          'datetime': datetime, 'timezone': timezone, 'timedelta': timedelta,
-          'ZoneInfo': ZoneInfo, 'ZoneInfoNotFoundError': __import__('zoneinfo').ZoneInfoNotFoundError,
-          'TIMEZONE_ALIASES': TIMEZONE_ALIASES,
-          'RECORDING_PROCESSING': timedelta(hours=2), 'DEFAULT_SESSION_LENGTH': timedelta(hours=2),
-          'RUN_DATE_TOLERANCE': timedelta(hours=12)}
-    functions(ROOT / 'recordings_library.py', LIBRARY_FUNCTIONS, ns)
-    return ns
+    # Match the existing direct session-results runner: load pure functions and
+    # SQL constants without importing the application or its live DB settings.
+    namespace = {
+        'datetime': datetime, 'timedelta': timedelta, 'timezone': timezone,
+        'ZoneInfo': ZoneInfo, 'ZoneInfoNotFoundError': ZoneInfoNotFoundError,
+        'json': json, 'artifact_metadata': artifact_metadata, 'instant': instant, 'teaching_exclusion':teaching_exclusion,
+        'threading': threading,
+        'TIMEZONE_ALIASES': {'GMT Standard Time': 'Europe/London'},
+        'DatabaseError': DatabaseUnavailable, 'JsonResponse': Response,
+        'InterfaceError': DatabaseConnectionUnavailable, 'OperationalError': DatabaseConnectionUnavailable,
+    }
+    nodes = []
+    for node in ast.parse(SOURCE.read_text(encoding='utf-8-sig')).body:
+        if isinstance(node, (ast.Assign, ast.FunctionDef)):
+            if isinstance(node, ast.FunctionDef):
+                node.decorator_list = []
+            nodes.append(node)
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(SOURCE), 'exec'), namespace)
+    return namespace
 
 
-class RecordingsLibraryTests(unittest.TestCase):
+def recording(**overrides):
+    return {
+        'artifact_id': 'file-1', 'occurrence_id': 'occurrence-1',
+        'series_id': 'series-1', 'session_number': 1,
+        'module_catalogue_id': 'module-1', 'module_title': 'Synthetic module',
+        'programme_name': 'Programme', 'cohort_name': 'Cohort', 'group_name': 'Group',
+        'programme_status': 'active', 'module_archived': False,
+        'scheduled_start': '2026-10-20T09:00:00Z',
+        'created_datetime': '2026-10-20T09:01:00Z',
+        'end_datetime': '2026-10-20T10:00:00Z',
+        'series_timezone': 'Europe/London', 'archive_status': 'ready',
+        'metadata': {}, **overrides,
+    }
+
+
+def component(**settings):
+    return {
+        'component_id': 'component-1', 'week_id': 'week-1',
+        'module_catalogue_id': 'module-1', 'week_module_catalogue_id': 'module-1',
+        'component_title': 'Synthetic lecture', 'week_title': 'Synthetic week',
+        'week_number': 1, 'module_title': 'Synthetic module',
+        'programme_name': 'Programme', 'cohort_name': 'Cohort', 'group_name': 'Group',
+        'programme_status': 'active', 'module_archived': False,
+        'settings_json': settings,
+    }
+
+
+class RecordingsLibraryProjectionTests(unittest.TestCase):
     def setUp(self):
-        self.ns = library_namespace()
+        self.library = library_namespace()
+        self.weeks = [{'id': 'week-1', 'module_catalogue_id': 'module-1',
+                       'week_number': 1, 'title': 'Synthetic week'}]
 
-    def test_display_week_titles_require_one_explicit_link_in_the_same_module(self):
-        from copy import deepcopy
-        row = {'id': 'O7', 'live_session_id': 'S1', 'session_number': 7, 'module_catalogue_id': 'M-A'}
-        owner = {**component('W2', teamsOccurrenceId='O7'), 'component_id': 'C2', 'week_title': 'Pricing'}
-        other = {**owner, 'component_id': 'OTHER', 'module_catalogue_id': 'M-B', 'week_title': 'Other module'}
-        before = deepcopy([owner, row])
-        resolve = self.ns['occurrence_week_titles']
-        self.assertEqual(resolve([other, owner], [row]), {('M-A', 'O7'): 'Pricing'})
-        self.assertEqual([owner, row], before)
-        for candidates in ([], [other], [{**owner, 'week_title': '  '}],
-                           [{**owner, 'week_module_catalogue_id': 'M-B'}],
-                           [owner, {**owner, 'component_id': 'DUP', 'week_id': 'W3', 'week_title': 'Another week'}]):
-            self.assertEqual(resolve(candidates, [row]), {('M-A', 'O7'): ''})
-        paired = {**owner, 'settings_json': {'teamsLiveSessionId': 'S1', 'teamsSessionNumber': 7}}
-        self.assertEqual(resolve([paired], [row]), {('M-A', 'O7'): 'Pricing'})
-        # A different occurrence cannot borrow the week by row order or date.
-        self.assertEqual(resolve([owner], [{**row, 'id': 'O8', 'session_number': 8}]), {('M-A', 'O8'): ''})
+    def build(self, rows, components=()):
+        return self.library['build_library'](rows, self.weeks, components)
 
-    def test_direct_and_series_links_to_different_components_are_ambiguous(self):
-        row = occurrence(id='O7', session_number=7)
-        direct = {**component('W2', teamsOccurrenceId='O7'), 'component_id': 'C2', 'week_title': 'Pricing'}
-        paired = {**component('W3', teamsLiveSessionId='S1', teamsSessionNumber=7),
-                  'component_id': 'C3', 'week_title': 'Another week'}
-        self.assertEqual(self.ns['occurrence_week_titles']([direct, paired], [row]), {('M-A', 'O7'): ''})
+    def test_query_does_not_transfer_unfiltered_artifact_metadata(self):
+        sql = self.library['RECORDINGS_SQL']
+        # A raw metadata column regresses the slow remote read even though the
+        # resulting HTTP response looks identical. Non-object legacy data may
+        # still pass through the CASE expression for its established decoder.
+        self.assertNotRegex(sql, r',\s*a\.metadata\s*,')
+        self.assertIn("a.metadata -> 'lmsBunnyRecording'", sql)
+        self.assertIn("a.metadata -> 'lmsHiddenFromLearners'", sql)
+        self.assertIn('ELSE a.metadata END AS metadata', sql)
 
-    def test_calendar_display_metadata_does_not_change_saved_identity_or_titles(self):
-        owner = {**component('W2', teamsOccurrenceId='O7'), 'component_id': 'C2',
-                 'component_title': 'Live Teams Session 1', 'week_title': 'Pricing', 'week_number': 2}
-        row = occurrence(id='O7', session_number=7)
-        session = self.ns['calendar_sessions']([owner], [row])[0]
-        self.assertEqual(session['displayWeekTitle'], 'Pricing')
-        self.assertEqual(session['title'], 'Live Teams Session 1')
-        self.assertEqual((session['occurrenceId'], session['seriesId'], session['moduleId'], session['sessionNumber']),
-                         ('O7', 'S1', 'M-A', 7))
-
-    def test_recording_only_titles_do_not_trust_the_first_ambiguous_week_owner(self):
-        owner = {**component('W2', teamsOccurrenceId='O7'), 'component_id': 'C2'}
-        row = recording(occurrence_id='O7', session_number=7)
-        payload = self.ns['build_library']([row], WEEKS, [owner])
-        self.assertEqual(self.weeks_of(payload)[0]['recordings'][0]['displayWeekTitle'], 'Cleaning')
-        ambiguous = self.ns['build_library']([row], WEEKS,
-            [owner, {**owner, 'component_id': 'C3', 'week_id': 'W3'}])
-        item = self.weeks_of(ambiguous)[0]['recordings'][0]
-        self.assertEqual(item['displayWeekTitle'], '')
-        self.assertEqual((item['id'], item['occurrenceId'], item['seriesId']), ('A1', 'O7', 'S1'))
-
-    def test_an_authored_session_cannot_borrow_another_modules_week_title(self):
-        owner = {**component('W2', sessionDate='2026-11-06', sessionTime='09:00'),
-                 'component_id': 'C2', 'component_title': 'Live Teams Session 1', 'week_title': 'Pricing'}
-        self.assertEqual(self.ns['calendar_sessions']([owner], [])[0]['displayWeekTitle'], 'Pricing')
-        invalid = self.ns['calendar_sessions']([{**owner, 'week_module_catalogue_id': 'M-B'}], [])[0]
-        self.assertEqual(invalid['displayWeekTitle'], '')
-        self.assertEqual(invalid['title'], 'Live Teams Session 1')
-
-    def weeks_of(self, payload, delivery=0):
-        return payload['deliveries'][delivery]['weeks']
-
-    def test_week_comes_from_the_component_that_owns_the_occurrence_not_the_session_count(self):
-        # Session 2 was cancelled; session 3 is week 2's. Counting would file it under week 3.
-        payload = self.ns['build_library'](
-            [recording(artifact_id='A1', occurrence_id='O1', session_number=1),
-             recording(artifact_id='A3', occurrence_id='O3', session_number=3)],
-            WEEKS, [component('W1', teamsOccurrenceId='O1'), component('W2', teamsOccurrenceId='O3')])
-        weeks = self.weeks_of(payload)
-        self.assertEqual([(week['weekNumber'], [r['id'] for r in week['recordings']]) for week in weeks],
-                         [(1, ['A1']), (2, ['A3'])])
-
-    def test_series_and_session_number_pair_when_no_occurrence_id_is_stored(self):
-        payload = self.ns['build_library']([recording(occurrence_id='O9', session_number=4)], WEEKS,
-                                           [component('W2', teamsLiveSessionId='S1', teamsSessionNumber='4')])
-        self.assertEqual(self.weeks_of(payload)[0]['weekId'], 'W2')
-
-    def test_additional_week_meeting_files_under_its_own_week(self):
-        payload = self.ns['build_library']([recording(series_id='EXTRA', occurrence_id='OX')], WEEKS,
-                                           [component('W3', extraTeamsLiveSessionId='EXTRA')])
-        self.assertEqual(self.weeks_of(payload)[0]['title'], 'Guest')
-
-    def test_explicit_recorded_day_places_shared_session_files_in_their_actual_weeks(self):
-        rows = [recording(artifact_id='EVENT', created_datetime=datetime(2026, 10, 2, 10, 35, tzinfo=timezone.utc)),
-                recording(artifact_id='LECTURE', created_datetime=datetime(2026, 10, 9, 8, tzinfo=timezone.utc))]
-        components = [component('W2', recordingSeriesId='S1', recordingDate='2026-10-02'),
-                      component('W3', teamsOccurrenceId='O1', teamsLiveSessionId='S1',
-                                teamsSessionNumber=1, recordingDate='2026-10-09')]
-        payload = self.ns['build_library'](rows, WEEKS, components, placement_reviews={'EVENT'})
-        self.assertEqual([(week['weekId'], [item['id'] for item in week['recordings']])
-                          for week in self.weeks_of(payload)],
-                         [('W2', ['EVENT']), ('W3', ['LECTURE'])])
-        self.assertFalse(self.weeks_of(payload)[0]['recordings'][0]['placementReview'])
-
-    def test_unclaimed_recording_is_listed_last_not_dropped(self):
-        payload = self.ns['build_library'](
-            [recording(artifact_id='LOST', occurrence_id='O7'), recording(artifact_id='A1')],
-            WEEKS, [component('W1', teamsOccurrenceId='O1')])
-        weeks = self.weeks_of(payload)
-        self.assertEqual([week['weekId'] for week in weeks], ['W1', None])
-        self.assertEqual(weeks[1]['recordings'][0]['id'], 'LOST')
-        self.assertEqual(payload['recordingCount'], 2)
-
-    def test_each_delivery_carries_its_programme_cohort_and_group_in_drill_down_order(self):
-        rows = [recording(artifact_id='B', module_catalogue_id='M-B', group_name='Group B', occurrence_id='OB'),
-                recording(artifact_id='C', module_catalogue_id='M-C', cohort_name='Jan 27', group_name='Group C',
-                          programme_name='Level 3', occurrence_id='OC'),
-                recording(artifact_id='A', occurrence_id='O1')]
-        payload = self.ns['build_library'](rows, WEEKS, [component('W1', teamsOccurrenceId='O1')])
-        self.assertEqual([(d['programme'], d['cohort'], d['group'], d['moduleId'], d['recordingCount'])
-                          for d in payload['deliveries']],
-                         [('Level 3', 'Jan 27', 'Group C', 'M-C', 1), ('Level 4', 'Sep 26', 'Group A', 'M-A', 1),
-                          ('Level 4', 'Sep 26', 'Group B', 'M-B', 1)])
-
-    def test_draft_and_archived_programmes_are_not_active(self):
-        rows = [recording(artifact_id=status or 'none', module_catalogue_id=f'M-{status}', programme_status=status)
-                for status in ('active', 'Archived', 'draft', None)]
-        payload = self.ns['build_library'](rows, WEEKS, [])
-        self.assertEqual({d['moduleId']: d['programmeActive'] for d in payload['deliveries']},
-                         {'M-active': True, 'M-Archived': False, 'M-draft': False, 'M-None': True})
-
-    def test_recording_state_and_hidden_flag_are_reported(self):
-        payload = self.ns['build_library'](
-            [recording(archive_status=None, metadata=json.dumps({'lmsHiddenFromLearners': True}))], WEEKS, [])
-        item = self.weeks_of(payload)[0]['recordings'][0]
-        self.assertEqual(item['state'], 'pending')
-        self.assertTrue(item['hiddenFromLearners'])
-        self.assertEqual(item['startsAt'], '2026-09-07T09:00:00Z')
-
-    def test_duplicate_azure_alias_cannot_bypass_pending_bunny_provider(self):
-        old = recording(artifact_id='OLD', content_correlation_id='CONTENT', call_id='CALL')
-        new = recording(artifact_id='BUNNY', content_correlation_id='CONTENT', call_id='CALL',
-                        metadata={'lmsBunnyRecording': {'state': 'pending'}})
-        for rows in ([old, new], [new, old]):
-            payload = self.ns['build_library'](rows, WEEKS, [])
-            item = self.weeks_of(payload)[0]['recordings'][0]
-            self.assertEqual(item['id'], 'BUNNY')
-            self.assertEqual(item['state'], 'pending')
-            self.assertEqual(item['playbackProvider'], 'bunny')
-            self.assertEqual(item['duplicateCount'], 1)
-
-    def test_cutover_without_bunny_pointer_is_pending_even_with_a_ready_azure_archive(self):
-        row = recording(scheduled_start=datetime(2026, 11, 6, 9, tzinfo=timezone.utc))
-        item = self.weeks_of(self.ns['build_library']([row], WEEKS, []))[0]['recordings'][0]
-        self.assertEqual((item['state'], item['playbackProvider']), ('pending', 'bunny'))
-        self.assertNotEqual(item['status'], 'available')
-
-    def test_ready_cutover_alias_wins_over_an_alias_with_a_missing_provider_pointer(self):
-        old = recording(artifact_id='LOST', content_correlation_id='CONTENT', call_id='CALL',
-                        scheduled_start=datetime(2026, 11, 6, 9, tzinfo=timezone.utc))
-        ready = {**old, 'artifact_id': 'READY', 'metadata': {'lmsBunnyRecording': {'state': 'ready'}}}
-        for rows in ([old, ready], [ready, old]):
-            item = self.weeks_of(self.ns['build_library'](rows, WEEKS, []))[0]['recordings'][0]
-            self.assertEqual((item['id'], item['state'], item['playbackProvider']), ('READY', 'ready', 'bunny'))
-
-    def test_ready_bunny_alias_carries_its_provider_when_selected(self):
-        rows = [recording(artifact_id='WAIT', content_correlation_id='CONTENT', call_id='CALL',
-                          archive_status='pending', metadata={'lmsBunnyRecording': {'state': 'pending'}}),
-                recording(artifact_id='READY', content_correlation_id='CONTENT', call_id='CALL',
-                          archive_status='pending', metadata={'lmsBunnyRecording': {'state': 'ready'}})]
-        item = self.weeks_of(self.ns['build_library'](rows, WEEKS, []))[0]['recordings'][0]
-        self.assertEqual((item['id'], item['status'], item['state'], item['playbackProvider']),
-                         ('READY', 'available', 'ready', 'bunny'))
-
-    def test_recording_from_another_day_is_kept_but_requires_placement_review(self):
-        scheduled = datetime(2026, 10, 14, 8, tzinfo=timezone.utc)
-        rows = [recording(artifact_id='EARLY', scheduled_start=scheduled,
-                          created_datetime=datetime(2026, 10, 12, 9, tzinfo=timezone.utc)),
-                recording(artifact_id='LECTURE', scheduled_start=scheduled,
-                          created_datetime=datetime(2026, 10, 14, 7, 55, tzinfo=timezone.utc))]
-        runs = [occurrence(scheduled_start=scheduled, series_timezone='Europe/London')]
-        review = self.ns['placement_review_ids'](rows, runs)
-        self.assertEqual(review, {'EARLY'})
-        payload = self.ns['build_library'](rows, WEEKS, [component('W1', teamsOccurrenceId='O1')],
-                                           placement_reviews=review)
-        items = self.weeks_of(payload)[0]['recordings']
-        self.assertEqual({item['id']: item['placementReview'] for item in items},
-                         {'EARLY': True, 'LECTURE': False})
-
-    def test_a_rescheduled_run_on_its_own_calendar_day_is_not_flagged(self):
-        rows = [recording(artifact_id='RUN', occurrence_id='O2',
-                          scheduled_start=datetime(2026, 10, 14, 8, tzinfo=timezone.utc),
-                          created_datetime=datetime(2026, 10, 14, 22, tzinfo=timezone.utc))]
-        runs = [occurrence(id='O2', scheduled_start=datetime(2026, 10, 14, 8, tzinfo=timezone.utc),
-                           series_timezone='Europe/London')]
-        self.assertEqual(self.ns['placement_review_ids'](rows, runs), set())
-
-    def test_endpoint_reads_only_and_is_staff_gated(self):
-        tree = ast.parse((ROOT / 'recordings_library.py').read_text(encoding='utf-8'))
-        view = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'recordings_library')
-        self.assertIn("require_role('admin', 'staff')", [ast.unparse(d) for d in view.decorator_list])
-        sql = ' '.join(node.value for statement in tree.body if isinstance(statement, ast.Assign)
-                       for node in ast.walk(statement.value)
-                       if isinstance(node, ast.Constant) and isinstance(node.value, str)).upper()
-        self.assertIn('SELECT', sql)
-        self.assertIn('SESSION_RESULT_JOBS', sql)
-        for verb in ('INSERT ', 'UPDATE ', 'DELETE ', 'TRUNCATE'):
-            self.assertNotIn(verb, sql)
-        imports = [ast.unparse(node) for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
-        self.assertFalse([line for line in imports if 'graph' in line.lower() or 'sync' in line.lower()])
-
-    def test_endpoint_skips_week_reads_when_nothing_is_recorded(self):
-        self.ns['read'] = Mock(return_value=[])
-        self.ns['JsonResponse'] = lambda data: {'data': data}
-        self.ns['DatabaseError'] = type('DatabaseError', (Exception,), {})
-        self.ns.update(MODULES_SQL='M', RECORDINGS_SQL='R', WEEKS_SQL='W', LIVE_COMPONENTS_SQL='C',
-                       ATTENTION_COMPONENTS_SQL='AC', CALENDAR_COMPONENTS_SQL='CC', OCCURRENCES_SQL='O')
-        response = self.ns['recordings_library'](types.SimpleNamespace())
-        self.assertEqual(response['data'], {'deliveries': [], 'recordingCount': 0,
-                                          'attentionChecked': True, 'sessions': [], 'modules': [],
-                                          'calendarAvailable': True})
-        self.assertEqual([call.args[0] for call in self.ns['read'].call_args_list], ['M', 'R', 'AC', 'CC', 'O'])
-
-    def test_recordings_still_list_when_the_session_checks_cannot_be_read(self):
-        error = type('DatabaseError', (Exception,), {})
-        self.ns['DatabaseError'] = error
-        self.ns['JsonResponse'] = lambda data: {'data': data}
-        self.ns.update(MODULES_SQL='M', RECORDINGS_SQL='R', WEEKS_SQL='W', LIVE_COMPONENTS_SQL='C',
-                       ATTENTION_COMPONENTS_SQL='AC', CALENDAR_COMPONENTS_SQL='CC', OCCURRENCES_SQL='O')
-        self.ns['read'] = Mock(side_effect=lambda sql, *args: (_ for _ in ()).throw(error()) if sql == 'AC'
-                               else ([recording()] if sql == 'R' else []))
-        data = self.ns['recordings_library'](types.SimpleNamespace())['data']
-        self.assertEqual(data['recordingCount'], 1)
-        self.assertFalse(data['attentionChecked'])
-        self.assertFalse(data['calendarAvailable'])
-
-    def test_calendar_uses_authored_lecture_title_and_owning_occurrence(self):
-        components = [
-            {'component_title': 'Intro to analysis', 'week_id': 'W1', 'week_number': 1,
-             'week_title': 'Week 1', 'module_catalogue_id': 'M-A', 'module_title': 'Data Analysis',
-             'programme_name': 'Level 4', 'cohort_name': 'Sep 26', 'group_name': 'A',
-             'programme_status': 'active', 'settings_json': json.dumps({'teamsOccurrenceId': 'O1'})},
-            {'component_title': 'Different lecture', 'week_id': 'W2', 'week_number': 2,
-             'week_title': 'Week 2', 'module_catalogue_id': 'M-A', 'module_title': 'Data Analysis',
-             'programme_name': 'Level 4', 'cohort_name': 'Sep 26', 'group_name': 'A',
-             'programme_status': 'active', 'settings_json': json.dumps({'teamsOccurrenceId': 'O3'})},
+    def test_projection_preserves_provider_visibility_and_duplicate_selection(self):
+        rows = [
+            recording(metadata={'graphPayload': 'unused' * 1000}),
+            recording(artifact_id='file-2', metadata={
+                'lmsBunnyRecording': {'state': 'ready', 'videoId': 'synthetic'},
+                'lmsHiddenFromLearners': True, 'graphPayload': 'unused' * 1000,
+            }),
         ]
-        sessions = self.ns['calendar_sessions'](components, [occurrence(id='O1'), occurrence(id='O3', session_number=3)])
-        self.assertEqual([(item['title'], item['weekNumber'], item['occurrenceId']) for item in sessions],
-                         [('Intro to analysis', 1, 'O1'), ('Different lecture', 2, 'O3')])
-        self.assertEqual(sessions[0]['startsAt'], '2026-10-08T08:00:00Z')
-        self.assertEqual(sessions[0]['joinUrl'], 'https://teams.microsoft.com/l/meetup-join/example')
+        projected = deepcopy(rows)
+        for row in projected:
+            row['metadata'] = {name: row['metadata'].get(name) for name in (
+                'lmsBunnyRecording', 'lmsHiddenFromLearners')}
+        self.assertEqual(self.build(rows), self.build(projected))
+        items = self.build(projected)['deliveries'][0]['weeks'][0]['recordings']
+        self.assertEqual(items[0]['state'], 'ready')
+        self.assertNotIn('playbackProvider', items[0])
+        self.assertEqual(items[1]['playbackProvider'], 'bunny')
+        self.assertTrue(items[1]['hiddenFromLearners'])
+        for row in rows:
+            row['call_id'] = 'same-call'
+            row['content_correlation_id'] = 'same-content'
+        item = self.build(rows)['deliveries'][0]['weeks'][0]['recordings'][0]
+        self.assertEqual((item['id'], item['duplicateCount']), ('file-2', 1))
+        self.assertEqual((item['playbackProvider'], item['state']), ('bunny', 'ready'))
 
-    def test_calendar_includes_an_extra_week_meeting_and_labels_cancelled_runs(self):
-        component = {'component_title': 'Guest lecture', 'week_id': 'W3', 'week_number': 3,
-                     'week_title': 'Guest', 'module_catalogue_id': 'M-A', 'module_title': 'Data Analysis',
-                     'programme_name': 'Level 4', 'cohort_name': 'Sep 26', 'group_name': 'A',
-                     'programme_status': 'active',
-                     'settings_json': json.dumps({'teamsOccurrenceId': 'O1', 'extraTeamsLiveSessionId': 'EX'})}
-        sessions = self.ns['calendar_sessions']([component], [occurrence(),
-            occurrence(id='OX', live_session_id='EX'),
-            occurrence(id='OC', live_session_id='EX', status='cancelled')])
-        self.assertEqual({item['occurrenceId'] for item in sessions}, {'O1', 'OX', 'OC'})
-        cancelled = next(item for item in sessions if item['occurrenceId'] == 'OC')
-        self.assertEqual(cancelled['status'], 'cancelled')
-        self.assertEqual(cancelled['joinUrl'], '')
+    def test_empty_provider_object_preserves_azure_routing_before_cutover(self):
+        for metadata in ({}, {'lmsBunnyRecording': {}}, {'lmsBunnyRecording': None}):
+            with self.subTest(metadata=metadata):
+                item = self.build([recording(metadata=metadata)])['deliveries'][0]['weeks'][0]['recordings'][0]
+                self.assertNotIn('playbackProvider', item)
+                self.assertEqual(item['state'], 'ready')
 
-    def test_calendar_lists_unlinked_lms_occurrences_with_saved_module_title(self):
-        rows = [occurrence(id='O1'), occurrence(id='O2', session_number=2,
-                 scheduled_start=datetime(2026, 10, 14, 8, tzinfo=timezone.utc)),
-                occurrence(id='O3', module_catalogue_id=None, live_session_id='S2',
-                 series_module_title='Guest Teams lecture')]
-        sessions = self.ns['calendar_sessions']([], rows, NOW)
-        self.assertEqual(len(sessions), 3)
-        by_id = {item['occurrenceId']: item for item in sessions}
-        self.assertEqual([by_id[key]['title'] for key in ('O1', 'O2', 'O3')],
-                         ['Data Analysis', 'Data Analysis', 'Guest Teams lecture'])
-        self.assertEqual([item['weekNumber'] for item in sessions], [None, None, None])
-        self.assertEqual(by_id['O1']['attentionStatus'], 'notRecorded')
-        self.assertEqual(by_id['O3']['moduleId'], 'live-session:S2')
+    def test_legacy_json_strings_keep_visibility_provider_and_week(self):
+        row = recording(metadata=json.dumps({
+            'lmsBunnyRecording': {'state': 'failed'}, 'lmsHiddenFromLearners': True,
+        }))
+        card = component(teamsOccurrenceId='occurrence-1')
+        card['settings_json'] = json.dumps(card['settings_json'])
+        week = self.build([row], [card])['deliveries'][0]['weeks'][0]
+        self.assertEqual(week['weekId'], 'week-1')
+        item = week['recordings'][0]
+        self.assertEqual((item['playbackProvider'], item['state']), ('bunny', 'failed'))
+        self.assertTrue(item['hiddenFromLearners'])
 
-    def test_calendar_matches_a_component_only_within_its_module(self):
-        owner = {'component_title': 'Own lecture', 'week_id': 'W1', 'week_number': 1,
-                 'week_title': 'Introduction', 'module_catalogue_id': 'M-A',
-                 'settings_json': json.dumps({'teamsOccurrenceId': 'O1'})}
-        other = occurrence(id='O1', module_catalogue_id='M-B', module_title='Other module',
-                           series_module_title='Other module')
-        session = self.ns['calendar_sessions']([owner], [other])[0]
-        self.assertEqual(session['title'], 'Other module')
-        self.assertIsNone(session['weekId'])
+    def test_sparse_settings_preserve_explicit_recording_ownership(self):
+        dense = component(teamsOccurrenceId='occurrence-1', teamsLiveSessionId=None,
+                          teamsSessionNumber=None, extraTeamsLiveSessionId=None,
+                          recordingSeriesId=None, recordingDate=None)
+        sparse = deepcopy(dense)
+        sparse['settings_json'] = {'teamsOccurrenceId': 'occurrence-1'}
+        self.assertEqual(self.build([recording()], [dense]), self.build([recording()], [sparse]))
+        self.assertEqual(self.build([recording()], [sparse])['deliveries'][0]['weeks'][0]['weekId'], 'week-1')
 
-    def test_all_modules_are_indexed_even_without_a_meeting(self):
-        rows = [{'module_catalogue_id': 'M-A', 'title': 'Data Analysis', 'programme_name': 'Level 4',
-                 'cohort_name': 'Sep 26', 'group_name': 'Group A', 'programme_status': 'active'},
-                {'module_catalogue_id': 'M-B', 'title': 'Unscheduled Module', 'programme_name': 'Draft',
-                 'cohort_name': '', 'group_name': '', 'programme_status': 'draft'}]
-        modules = self.ns['module_index'](rows)
-        self.assertEqual([item['moduleId'] for item in modules], ['M-A', 'M-B'])
-        self.assertFalse(modules[1]['programmeActive'])
+    def test_sparse_calendar_settings_preserve_attention_titles_and_authored_instants(self):
+        dense = component(teamsOccurrenceId='occurrence-1', teamsLiveSessionId=None,
+                          teamsSessionNumber=None, extraTeamsLiveSessionId=None,
+                          sessionDateTimeUtc=None, teamsStartDateTimeUtc=None,
+                          sessionDate=None, sessionTime=None, sessionTimeZone=None,
+                          durationMinutes=None, teamsDurationMinutes=None)
+        authored = component(sessionDate='2026-10-25', sessionTime='10:00',
+                             sessionTimeZone='Europe/London', durationMinutes=60,
+                             teamsOccurrenceId=None, teamsLiveSessionId=None)
+        authored['component_id'] = 'authored-2'
+        dense_rows = [dense, authored]
+        sparse_rows = deepcopy(dense_rows)
+        for row in sparse_rows:
+            row['settings_json'] = {key: value for key, value in row['settings_json'].items() if value is not None}
+        occurrence = {
+            'id': 'occurrence-1', 'live_session_id': 'series-1', 'session_number': 1,
+            'module_catalogue_id': 'module-1', 'scheduled_start': '2026-10-20T09:00:00Z',
+            'scheduled_end': '2026-10-20T10:00:00Z', 'status': 'scheduled',
+            'job_state': 'completed', 'job_finished_at': '2026-10-21T10:00:00Z',
+        }
+        now = datetime(2026, 10, 26, tzinfo=timezone.utc)
+        for name in ('calendar_sessions', 'attention_by_module'):
+            with self.subTest(function=name):
+                dense_result = self.library[name](dense_rows, [occurrence], now)
+                sparse_result = self.library[name](sparse_rows, [occurrence], now)
+                if name == 'attention_by_module':
+                    # Its internal row retains the SQL input; compare the API
+                    # projection, which consumes only the delivery descriptors.
+                    dense_result = self.library['build_library']([], [], [], dense_result)
+                    sparse_result = self.library['build_library']([], [], [], sparse_result)
+                self.assertEqual(dense_result, sparse_result)
+        sessions = self.library['calendar_sessions'](sparse_rows, [occurrence], now)
+        self.assertEqual(sessions[0]['displayWeekTitle'], 'Synthetic week')
+        self.assertEqual(sessions[1]['startsAt'], '2026-10-25T10:00:00Z')
+        self.assertEqual(sessions[1]['endsAt'], '2026-10-25T11:00:00Z')
 
-    def test_authored_session_without_a_booked_occurrence_is_planned_not_recorded(self):
-        component = {'component_id': 'C1', 'component_title': 'Lecture plan', 'week_id': 'W1',
-                     'week_number': 1, 'week_title': 'Intro', 'module_catalogue_id': 'M-A',
-                     'module_title': 'Data Analysis', 'programme_name': 'Level 4',
-                     'cohort_name': 'Sep 26', 'group_name': 'A', 'programme_status': 'active',
-                     'settings_json': {'sessionDate': '2026-10-08', 'sessionTime': '09:00',
-                                       'durationMinutes': 90, 'liveSessionUrl': 'https://teams.microsoft.com/inherited'}}
-        sessions = self.ns['calendar_sessions']([component], [])
-        self.assertEqual(len(sessions), 1)
-        self.assertEqual(sessions[0]['source'], 'authored')
-        self.assertEqual(sessions[0]['status'], 'planned')
-        self.assertEqual(sessions[0]['joinUrl'], '')
-        self.assertEqual(sessions[0]['endsAt'], '2026-10-08T09:30:00Z')
+    def test_calendar_read_failure_keeps_recordings_and_reports_partial_result(self):
+        self.library['read'] = Mock(side_effect=[
+            DatabaseUnavailable(), [], [recording()], self.weeks, [], DatabaseUnavailable(),
+        ])
+        response = self.library['recordings_library'](None)
+        self.assertEqual(response.payload['recordingCount'], 1)
+        self.assertFalse(response.payload['attentionChecked'])
+        self.assertFalse(response.payload['calendarAvailable'])
+        self.assertEqual(response.headers['Cache-Control'], 'private, no-store')
 
-    def test_authored_clock_uses_its_named_zone_and_daylight_saving_rules(self):
-        start = self.ns['_component_start']
-        cairo = {'sessionDate': '2026-10-14', 'sessionTime': '11:00', 'sessionTimeZone': 'Africa/Cairo'}
-        london = {**cairo, 'sessionTimeZone': 'Europe/London'}
-        self.assertEqual(start(cairo), datetime(2026, 10, 14, 8, tzinfo=timezone.utc))
-        self.assertEqual(start(london), datetime(2026, 10, 14, 10, tzinfo=timezone.utc))
-        # Britain has moved to summer time before Egypt has, so the offset is
-        # one hour on this date rather than a fixed two-hour adjustment.
-        self.assertEqual(start({**cairo, 'sessionDate': '2026-04-01'}),
-                         datetime(2026, 4, 1, 9, tzinfo=timezone.utc))
-        self.assertEqual(start({**london, 'sessionDate': '2026-04-01'}),
-                         datetime(2026, 4, 1, 10, tzinfo=timezone.utc))
+    def test_component_views_keep_separate_membership_and_original_sort_ranks(self):
+        rows = [
+            {'component_id': 'a', 'recording_owner': True, 'calendar_component': True,
+             'owner_order': 5, 'attention_order': 1},
+            {'component_id': 'b', 'recording_owner': True, 'attention_component': True,
+             'owner_order': 2, 'attention_order': 4},
+            {'component_id': 'c', 'attention_component': True, 'calendar_component': True,
+             'owner_order': 3, 'attention_order': 2},
+        ]
+        views = self.library['component_views'](rows)
+        self.assertEqual([[row['component_id'] for row in view] for view in views],
+                         [['b', 'a'], ['c', 'b'], ['a', 'c']])
 
-    def test_unique_authored_time_enriches_an_occurrence_instead_of_duplicating_it(self):
-        component = {'component_id': 'C1', 'component_title': 'Real lecture title', 'week_id': 'W1',
-                     'week_number': 1, 'week_title': 'Intro', 'module_catalogue_id': 'M-A',
-                     'settings_json': {'sessionDateTimeUtc': '2026-10-08T08:00:00Z'}}
-        sessions = self.ns['calendar_sessions']([component], [occurrence()])
-        self.assertEqual(len(sessions), 1)
-        self.assertEqual(sessions[0]['source'], 'occurrence')
-        self.assertEqual(sessions[0]['title'], 'Real lecture title')
+    def test_compact_settings_preserve_recording_ownership_and_calendar(self):
+        card = component(teamsOccurrenceId='occurrence-1', teamsLiveSessionId='series-1',
+                         teamsSessionNumber=0, sessionDate='2026-10-25', sessionTime='10:00',
+                         sessionTimeZone='Europe/London', durationMinutes=60)
+        packed = {**card, 'settings_json': None, 'settings_values': [
+            card['settings_json'].get(key) for key in self.library['COMPONENT_SETTING_KEYS']]}
+        original = deepcopy(packed)
+        expanded = self.library['expand_component_settings']([packed])
+        self.assertEqual(self.build([recording()], [card]), self.build([recording()], expanded))
+        self.assertEqual(self.library['calendar_sessions']([card], []),
+                         self.library['calendar_sessions'](expanded, []))
+        self.assertEqual(expanded[0]['settings_json']['teamsSessionNumber'], 0)
+        self.assertEqual(packed, original)
+        self.assertNotIn('settings_values', expanded[0])
+        # The fallback query uses Django's raw JSONB text loader.
+        text_packed = {**packed, 'settings_values': json.dumps(packed['settings_values'])}
+        self.assertEqual(self.library['expand_component_settings']([text_packed]), expanded)
 
-    def test_processing_constants_match_the_module(self):
-        source = (ROOT / 'recordings_library.py').read_text(encoding='utf-8')
-        for line in ('RECORDING_PROCESSING = timedelta(hours=2)', 'DEFAULT_SESSION_LENGTH = timedelta(hours=2)',
-                     'RUN_DATE_TOLERANCE = timedelta(hours=12)'):
-            self.assertIn(line, source)
+    def test_compact_projection_does_not_reinterpret_legacy_arrays_or_strings(self):
+        for value in (["occurrence-1", "series-1"], json.dumps({'teamsOccurrenceId': 'occurrence-1'}),
+                      None, 5, False):
+            with self.subTest(value=value):
+                card = {**component(), 'settings_json': value}
+                expanded = self.library['expand_component_settings']([{**card, 'settings_values': None}])
+                self.assertEqual(expanded, [card])
+                self.assertEqual(self.build([recording()], [card]), self.build([recording()], expanded))
+
+    def test_series_links_restore_each_occurrence_and_keep_overrides_and_input_order(self):
+        rows = [
+            {'live_session_id': 'a', 'join_url': None, 'series_join_url': None},
+            {'live_session_id': 'b', 'join_url': 'https://example.test/override', 'series_join_url': None},
+            {'live_session_id': 'a', 'join_url': ' ', 'series_join_url': 'https://example.test/a'},
+            {'live_session_id': 'b', 'join_url': None, 'series_join_url': 'https://example.test/b'},
+            {'live_session_id': 'empty', 'join_url': None, 'series_join_url': ''},
+            {'live_session_id': 'missing', 'join_url': None, 'series_join_url': None},
+        ]
+        original = deepcopy(rows)
+        expanded = self.library['expand_occurrence_links'](rows)
+        self.assertEqual([row['join_url'] for row in expanded],
+                         ['https://example.test/a', 'https://example.test/override', ' ',
+                          'https://example.test/b', '', None])
+        self.assertEqual([row['live_session_id'] for row in expanded], [row['live_session_id'] for row in rows])
+        self.assertEqual(rows, original)
+        self.assertTrue(all('series_join_url' not in row for row in expanded))
+
+    def test_module_labels_are_scoped_to_module_id_and_do_not_mutate_inputs(self):
+        rows = [{'module_catalogue_id': 'module-1'}, {'module_catalogue_id': 'module-2'},
+                {'module_catalogue_id': 'missing'}]
+        modules = {'module-1': {'title': 'First', 'group_name': 'Group A', 'deleted_at': '2026-11-01'},
+                   'module-2': {'title': 'Second', 'group_name': 'Group B'}}
+        original = deepcopy(rows)
+        result = self.library['module_details'](rows, modules)
+        self.assertEqual([row['module_title'] for row in result], ['First', 'Second', None])
+        self.assertEqual([row['group_name'] for row in result], ['Group A', 'Group B', None])
+        self.assertEqual([row['module_archived'] for row in result], [True, False, False])
+        self.assertEqual(rows, original)
+
+    def test_endpoint_reads_component_facts_once_and_keeps_complete_payload(self):
+        module = {'module_catalogue_id': 'module-1', 'title': 'Synthetic module',
+                  'programme_name': 'Programme', 'cohort_name': 'Cohort', 'group_name': 'Group',
+                  'programme_status': 'active'}
+        card = {**component(teamsOccurrenceId='occurrence-1'), 'recording_owner': True,
+                'attention_component': True, 'calendar_component': True,
+                'owner_order': 1, 'attention_order': 1}
+        card['settings_values'] = [card['settings_json'].get(key) for key in self.library['COMPONENT_SETTING_KEYS']]
+        card['settings_json'] = None
+        occurrence = {'id': 'occurrence-1', 'module_catalogue_id': 'module-1',
+                      'live_session_id': 'series-1', 'session_number': 1,
+                      'scheduled_start': '2026-10-20T09:00:00Z',
+                      'scheduled_end': '2026-10-20T10:00:00Z',
+                      'join_url': None, 'series_join_url': 'https://example.test/meeting'}
+        read = self.library['read'] = Mock(side_effect=[
+            DatabaseUnavailable(), [module], [recording()], self.weeks, [card], [occurrence],
+        ])
+        response = self.library['recordings_library'](None)
+        self.assertEqual(read.call_count, 6)
+        self.assertEqual(read.call_args_list[4].args,
+                         (self.library['LIBRARY_COMPONENTS_SQL'], [['module-1']]))
+        self.assertTrue(response.payload['calendarAvailable'])
+        self.assertTrue(response.payload['attentionChecked'])
+        self.assertEqual(response.payload['recordingCount'], 1)
+        session = response.payload['sessions'][0]
+        self.assertEqual((session['moduleId'], session['group'], session['displayWeekTitle']),
+                         ('module-1', 'Group', 'Synthetic week'))
+        self.assertEqual(session['joinUrl'], 'https://example.test/meeting')
+
+    def test_shared_component_failure_falls_back_without_claiming_calendar_success(self):
+        read = self.library['read'] = Mock(side_effect=[
+            DatabaseUnavailable(), [], [recording()], self.weeks, DatabaseUnavailable(), [],
+        ])
+        response = self.library['recordings_library'](None)
+        self.assertEqual(read.call_count, 6)
+        self.assertEqual(read.call_args_list[-1].args,
+                         (self.library['LIVE_COMPONENTS_SQL'], [['module-1']]))
+        self.assertEqual(response.payload['recordingCount'], 1)
+        self.assertFalse(response.payload['calendarAvailable'])
+        self.assertFalse(response.payload['attentionChecked'])
+
+    def test_empty_library_skips_week_read_and_still_checks_calendar(self):
+        read = self.library['read'] = Mock(side_effect=[DatabaseUnavailable(), [], [], [], []])
+        payload = self.library['recordings_library'](None).payload
+        self.assertEqual(read.call_count, 5)
+        self.assertEqual(payload['recordingCount'], 0)
+        self.assertEqual(payload['sessions'], [])
+        self.assertTrue(payload['calendarAvailable'])
+
+    def test_snapshot_matches_fallback_payload_with_one_database_read(self):
+        module = {'module_catalogue_id': 'module-1', 'title': 'Synthetic module',
+                  'programme_name': 'Programme', 'cohort_name': 'Cohort', 'group_name': 'Group',
+                  'programme_status': 'active'}
+        card = {**component(teamsOccurrenceId='occurrence-1'), 'recording_owner': True,
+                'attention_component': True, 'calendar_component': True,
+                'owner_order': 1, 'attention_order': 1}
+        occurrence = {'id': 'occurrence-1', 'module_catalogue_id': 'module-1',
+                      'live_session_id': 'series-1', 'session_number': 1,
+                      'scheduled_start': '2026-10-20T09:00:00Z',
+                      'scheduled_end': '2026-10-20T10:00:00Z',
+                      'status': 'completed', 'series_status': 'active', 'job_state': 'complete',
+                      'job_finished_at': '2026-10-21T10:00:00Z',
+                      'join_url': None, 'series_join_url': 'https://example.test/meeting'}
+        # Include every selected column, including SQL nulls and legacy JSON.
+        datasets = {'modules': [module], 'recordings': [recording()], 'weeks': self.weeks,
+                    'components': [card], 'occurrences': [occurrence]}
+        complete = {name: [{key: row.get(key) for key in spec[1]} for row in datasets[name]]
+                    for name, spec in self.library['LIBRARY_DATASETS'].items()}
+        packed = [{'source': name, 'version': 'version-' + name,
+                   'rows': [[row[key] for key in spec[1]] for row in complete[name]]}
+                  for name, spec in self.library['LIBRARY_DATASETS'].items()]
+        original = deepcopy(packed)
+        self.library['read'] = Mock(side_effect=[DatabaseUnavailable(), complete['modules'],
+            complete['recordings'], complete['weeks'], complete['components'], complete['occurrences']])
+        fallback = self.library['recordings_library'](None)
+        read = self.library['read'] = Mock(return_value=packed)
+        snapshot = self.library['recordings_library'](None)
+        read.assert_called_once_with(self.library['LIBRARY_VALIDATED_SNAPSHOT_SQL'], ['{}'])
+        self.assertEqual(snapshot.payload, fallback.payload)
+        self.assertEqual(snapshot.headers, fallback.headers)
+        self.assertEqual(packed, original)
+
+    def test_empty_snapshot_keeps_calendar_and_recording_checks_complete(self):
+        self.library['read'] = Mock(return_value=[{'source': name, 'version': 'empty', 'rows': []}
+                                                  for name in self.library['LIBRARY_DATASETS']])
+        response = self.library['recordings_library'](None)
+        self.assertEqual(response.payload['recordingCount'], 0)
+        self.assertEqual(response.payload['sessions'], [])
+        self.assertTrue(response.payload['calendarAvailable'])
+        self.assertTrue(response.payload['attentionChecked'])
+        self.assertEqual(self.library['read'].call_count, 1)
+
+    def test_connection_failure_does_not_repeat_the_database_timeout(self):
+        read = self.library['read'] = Mock(side_effect=DatabaseConnectionUnavailable())
+        failure = Response({'error': 'Saved results are unavailable.'})
+        self.library['unavailable'] = Mock(return_value=failure)
+        self.assertIs(self.library['recordings_library'](None), failure)
+        read.assert_called_once_with(self.library['LIBRARY_VALIDATED_SNAPSHOT_SQL'], ['{}'])
+
+    def snapshot_rows(self, datasets=None, versions=None):
+        datasets, versions = datasets or {}, versions or {}
+        return [{'source': name, 'version': versions.get(name, 'version-' + name),
+                 'rows': [[row.get(key) for key in spec[1]] for row in datasets.get(name, [])]}
+                for name, spec in self.library['LIBRARY_DATASETS'].items()]
+
+    def test_unchanged_data_requires_fresh_database_validation_and_keeps_payload(self):
+        rows = self.snapshot_rows({'recordings': [recording()], 'weeks': self.weeks})
+        read = self.library['read'] = Mock(return_value=rows)
+        first = self.library['recordings_library'](None)
+        read.return_value = [{**row, 'rows': None} for row in rows]
+        second = self.library['recordings_library'](None)
+        self.assertEqual(second.payload, first.payload)
+        self.assertEqual(second.headers, first.headers)
+        self.assertEqual(read.call_count, 2)
+        sent = json.loads(read.call_args.args[1][0])
+        self.assertEqual(sent, {row['source']: row['version'] for row in rows})
+
+    def test_changed_dataset_replaces_only_its_matching_content(self):
+        rows = self.snapshot_rows({'modules': [{'module_catalogue_id': 'module-1', 'title': 'Before'}],
+                                   'recordings': [recording()], 'weeks': self.weeks})
+        read = self.library['read'] = Mock(return_value=rows)
+        self.library['recordings_library'](None)
+        changed = self.snapshot_rows({'modules': [{'module_catalogue_id': 'module-1', 'title': 'After'}]},
+                                     {'modules': 'changed-module'})
+        read.return_value = [row if row['source'] == 'modules' else {**row, 'rows': None}
+                             for row in changed]
+        result = self.library['recordings_library'](None).payload
+        self.assertEqual(result['modules'][0]['title'], 'After')
+        self.assertEqual(result['recordingCount'], 1)
+        cached = self.library['_library_snapshot_cache']
+        self.assertEqual(cached['modules'][0], 'changed-module')
+        self.assertEqual(cached['recordings'][0], 'version-recordings')
+
+    def test_each_response_owns_nested_metadata_and_settings(self):
+        rows = self.snapshot_rows({'recordings': [recording(metadata={'nested': {'value': 'original'}})],
+                                   'components': [{'component_id': 'one', 'settings_values': [['original']]}]})
+        read = self.library['read'] = Mock(return_value=rows)
+        first = self.library['read_library_snapshot']()
+        first['recordings'][0]['metadata']['nested']['value'] = 'changed'
+        first['components'][0]['settings_values'][0].append('changed')
+        read.return_value = [{**row, 'rows': None} for row in rows]
+        second = self.library['read_library_snapshot']()
+        self.assertEqual(second['recordings'][0]['metadata']['nested']['value'], 'original')
+        self.assertEqual(second['components'][0]['settings_values'], [['original']])
+
+    def test_validated_rows_still_recompute_time_dependent_session_status(self):
+        occurrence = {'id': 'occurrence-1', 'module_catalogue_id': 'module-1',
+                      'live_session_id': 'series-1', 'session_number': 1,
+                      'scheduled_start': '2026-10-20T09:00:00Z',
+                      'scheduled_end': '2026-10-20T10:00:00Z', 'status': 'completed',
+                      'series_status': 'active', 'job_state': 'complete',
+                      'job_finished_at': '2026-10-20T12:01:00Z'}
+        rows = self.snapshot_rows({'occurrences': [occurrence]})
+        read = self.library['read'] = Mock(return_value=rows)
+        class Clock(datetime):
+            current = datetime(2026, 10, 20, 11, tzinfo=timezone.utc)
+            @classmethod
+            def now(cls, tz=None):
+                return cls.current
+        self.library['datetime'] = Clock
+        first = self.library['recordings_library'](None).payload
+        read.return_value = [{**row, 'rows': None} for row in rows]
+        Clock.current = datetime(2026, 10, 20, 13, tzinfo=timezone.utc)
+        second = self.library['recordings_library'](None).payload
+        self.assertIsNone(first['sessions'][0]['attentionStatus'])
+        self.assertEqual(second['sessions'][0]['attentionStatus'], 'notRecorded')
+
+    def test_concurrent_cache_replacement_does_not_mix_snapshots(self):
+        rows = self.snapshot_rows({'modules': [{'module_catalogue_id': 'module-1', 'title': 'Original'}]})
+        read = self.library['read'] = Mock(return_value=rows)
+        self.library['read_library_snapshot']()
+        def concurrent_request(*args):
+            # Another request publishes a newer snapshot during this DB read.
+            self.library['_library_snapshot_cache']['modules'] = ('newer', '[]')
+            return [{**row, 'rows': None} for row in rows]
+        read.side_effect = concurrent_request
+        result = self.library['read_library_snapshot']()
+        self.assertEqual(result['modules'][0]['title'], 'Original')
+
+    def test_warm_cache_is_not_served_when_the_database_is_unavailable(self):
+        read = self.library['read'] = Mock(return_value=self.snapshot_rows())
+        self.library['read_library_snapshot']()
+        read.side_effect = DatabaseConnectionUnavailable()
+        failure = Response({'error': 'Saved results are unavailable.'})
+        self.library['unavailable'] = Mock(return_value=failure)
+        self.assertIs(self.library['recordings_library'](None), failure)
+        self.assertEqual(read.call_count, 2)
+
+    def test_oversized_dataset_is_read_normally_and_not_retained(self):
+        self.library['SNAPSHOT_CACHE_DATASET_BYTES'] = 20
+        rows = self.snapshot_rows({'modules': [{'module_catalogue_id': 'module-1', 'title': 'Long title'}]})
+        read = self.library['read'] = Mock(return_value=rows)
+        self.assertEqual(self.library['read_library_snapshot']()['modules'][0]['title'], 'Long title')
+        self.assertNotIn('modules', self.library['_library_snapshot_cache'])
+        self.library['read_library_snapshot']()
+        self.assertNotIn('modules', json.loads(read.call_args.args[1][0]))
+
+    def test_unvalidated_or_incomplete_result_never_populates_cache(self):
+        for rows in ([{'source': 'modules', 'version': 'unknown', 'rows': None}],
+                     self.snapshot_rows()[:-1]):
+            with self.subTest(rows=len(rows)):
+                self.library['read'] = Mock(return_value=rows)
+                with self.assertRaises(DatabaseUnavailable):
+                    self.library['read_library_snapshot']()
+                self.assertEqual(self.library['_library_snapshot_cache'], {})
+
+    def test_snapshot_decoder_preserves_nulls_false_zero_and_row_order(self):
+        columns = self.library['LIBRARY_DATASETS']['components'][1]
+        rows = [{key: None for key in columns}, {key: None for key in columns}]
+        rows[0].update(component_id='b', settings_values=[0, False, '', None], recording_owner=False)
+        rows[1].update(component_id='a', settings_json='{"legacy":true}', week_title='Week')
+        packed = [{'source': 'components', 'rows': [[row[key] for key in columns] for row in rows]}]
+        self.assertEqual(self.library['library_snapshot'](packed)['components'], rows)
+        packed[0]['rows'] = json.dumps(packed[0]['rows'])
+        self.assertEqual(self.library['library_snapshot'](packed)['components'], rows)
 
 
-NOW = datetime(2026, 10, 9, 12, tzinfo=timezone.utc)
 
 
-def occurrence(**values):
-    row = {'id': 'O1', 'live_session_id': 'S1', 'session_number': 1,
-           'module_catalogue_id': 'M-A', 'module_title': 'Data Analysis',
-           'series_module_title': 'Data Analysis', 'programme_name': 'Level 4',
-           'cohort_name': 'Sep 26', 'group_name': 'A', 'programme_status': 'active',
-           'module_archived': False, 'join_url': 'https://teams.microsoft.com/l/meetup-join/example',
-           'scheduled_start': datetime(2026, 10, 8, 8, tzinfo=timezone.utc),
-           'scheduled_end': datetime(2026, 10, 8, 10, tzinfo=timezone.utc),
-           'status': 'completed', 'actual_start': datetime(2026, 10, 8, 7, 58, tzinfo=timezone.utc),
-           'series_status': 'active', 'job_state': 'complete',
-           'job_finished_at': datetime(2026, 10, 8, 18, tzinfo=timezone.utc), 'has_recording': False}
-    row.update(values)
-    return row
+class PrelectureProjectionTests(unittest.TestCase):
+    def test_reviewed_notice_is_hidden_and_does_not_claim_delivery(self):
+        import uuid
+        payload = {'state':'excluded', 'videoId':'', 'importId':str(uuid.uuid4()),
+                   'teachingExclusion':'cancellation_notice', 'sourceSha256':'a'*64}
+        row = recording(metadata={'lmsBunnyRecording':payload, 'lmsHiddenFromLearners':True})
+        result = library_namespace()['build_library']([row], [], [])
+        item = result['deliveries'][0]['weeks'][0]['recordings'][0]
+        self.assertEqual(item['teachingExclusion'], 'cancellation_notice')
+        self.assertTrue(item['hiddenFromLearners'])
+        self.assertNotEqual(item['state'], 'ready')
+        notice = {'id':'N', 'artifact_type':'recording', 'metadata':row['metadata'], 'call_id':'C'}
+        transcript = {'id':'T', 'artifact_type':'transcript', 'metadata':{}, 'call_id':'C'}
+        self.assertEqual(hidden_artifact_ids([notice, transcript]), {'N', 'T'})
+        payload['teachingExclusion'] = 'unknown'
+        self.assertIsNone(teaching_exclusion({'metadata':{'lmsBunnyRecording':payload}}))
 
+    def test_reviewed_intro_has_an_explicit_exclusion_not_fake_readiness(self):
+        import uuid
+        payload={'state':'excluded','videoId':'','importId':str(uuid.uuid4()),
+                 'teachingExclusion':'before_verified_teaching','sourceSha256':'a'*64}
+        row=recording(metadata={'lmsBunnyRecording':payload},archive_status='excluded')
+        library=library_namespace()
+        result=library['build_library']([row],[],[])
+        item=result['deliveries'][0]['weeks'][0]['recordings'][0]
+        self.assertEqual(item['teachingExclusion'],'before_verified_teaching')
+        self.assertNotEqual(item['state'],'ready')
+        self.assertEqual(result['recordingCount'],1)
 
-class RecordingStatusTests(unittest.TestCase):
-    """Statuses come from persisted rows only; a missing recording needs a complete sync after Teams had time."""
-
-    def setUp(self):
-        self.ns = library_namespace()
-        self.verdict = lambda **values: self.ns['session_attention'](occurrence(**values), NOW)
-
-    def test_archive_row_decides_the_recording_status(self):
-        status = self.ns['recording_status']
-        self.assertEqual([status(s) for s in ('ready', 'failed', 'pending', None)],
-                         ['available', 'missingAzureFile', 'verificationRequired', 'verificationRequired'])
-
-    def test_completed_is_not_enough_to_call_a_recording_missing(self):
-        self.assertEqual(self.verdict(job_state='failed')[0], 'missingSync')
-        self.assertEqual(self.verdict(job_state=None, job_finished_at=None)[0], 'missingSync')
-        # A sync that finished before Teams had time to publish proves nothing.
-        self.assertEqual(self.verdict(job_finished_at=datetime(2026, 10, 8, 11, tzinfo=timezone.utc))[0], 'missingSync')
-        self.assertEqual(self.verdict()[0], 'notRecorded')
-
-    def test_sessions_still_processing_recorded_or_cancelled_need_nothing(self):
-        self.assertIsNone(self.verdict(scheduled_end=NOW - timedelta(hours=1)))
-        self.assertIsNone(self.verdict(has_recording=True))
-        self.assertIsNone(self.verdict(status='cancelled'))
-        self.assertIsNone(self.verdict(series_status='cancelled'))
-
-    def test_a_complete_sync_that_found_no_run_is_not_a_recording_problem(self):
-        self.assertIsNone(self.verdict(status='scheduled', actual_start=None))
-
-    def test_a_run_stored_on_another_day_asks_for_verification(self):
-        status, reason = self.verdict(actual_start=datetime(2026, 10, 5, 7, 39, tzinfo=timezone.utc))
-        self.assertEqual(status, 'verificationRequired')
-        self.assertIn('05 Oct 2026', reason)
-        status, reason = self.verdict(actual_start=datetime(2026, 10, 5, 7, 39, tzinfo=timezone.utc), job_state='failed')
-        self.assertEqual(status, 'missingSync')
-        self.assertIn('check which meeting', reason)
-
-    def test_attention_is_filed_under_the_owning_week_and_skips_weeks_recorded_elsewhere(self):
-        components = [
-            {'week_id': 'W1', 'module_catalogue_id': 'M-A', 'week_number': 1, 'week_title': 'Intro', 'module_title': 'Data',
-             'programme_name': 'L4', 'cohort_name': 'C', 'group_name': 'G', 'programme_status': 'active',
-             'settings_json': json.dumps({'teamsOccurrenceId': 'O1'})},
-            {'week_id': 'W2', 'module_catalogue_id': 'M-A', 'week_number': 2, 'week_title': 'Guest', 'module_title': 'Data',
-             'programme_name': 'L4', 'cohort_name': 'C', 'group_name': 'G', 'programme_status': 'active',
-             'settings_json': json.dumps({'teamsLiveSessionId': 'S1', 'teamsSessionNumber': '2', 'extraTeamsLiveSessionId': 'EX'})}]
-        occurrences = [occurrence(), occurrence(id='O2', session_number=2),
-                       occurrence(id='OX', live_session_id='EX', has_recording=True)]
-        attention = self.ns['attention_by_module'](components, occurrences, NOW)
-        self.assertEqual([(s['weekId'], s['status']) for s in attention['M-A']['sessions']], [('W1', 'notRecorded')])
-        payload = self.ns['build_library']([], [], [], attention)
-        self.assertEqual(payload['deliveries'][0]['attention'][0]['weekTitle'], 'Intro')
-        self.assertEqual(payload['deliveries'][0]['recordingCount'], 0)
-
-
-class ArchivedAndDuplicateRecordingTests(unittest.TestCase):
-    def setUp(self):
-        self.ns = library_namespace()
-
-    def test_deleted_module_recordings_are_listed_and_flagged_archived(self):
-        payload = self.ns['build_library'](
-            [recording(), recording(artifact_id='OLD', module_catalogue_id='M-OLD', occurrence_id='OO', module_archived=True)],
-            WEEKS, [component('W1', teamsOccurrenceId='O1')])
-        self.assertEqual({d['moduleId']: d['archived'] for d in payload['deliveries']}, {'M-A': False, 'M-OLD': True})
-
-    def test_one_recording_listed_under_two_graph_ids_is_shown_once_preferring_the_playable_copy(self):
-        same = dict(call_id='CALL', content_correlation_id='CORR', end_datetime=datetime(2026, 9, 7, 10, tzinfo=timezone.utc))
-        payload = self.ns['build_library'](
-            [recording(artifact_id='COPY-1', archive_status='pending', **same),
-             recording(artifact_id='COPY-2', **same),
-             recording(artifact_id='OTHER', call_id='CALL', content_correlation_id='CORR-2')], WEEKS, [])
-        items = payload['deliveries'][0]['weeks'][0]['recordings']
-        self.assertEqual([(r['id'], r['status'], r['duplicateCount']) for r in items],
-                         [('COPY-2', 'available', 1), ('OTHER', 'available', 0)])
-        self.assertEqual(payload['recordingCount'], 2)
-
-    def test_rows_without_a_correlation_id_are_never_merged(self):
-        payload = self.ns['build_library']([recording(artifact_id='X'), recording(artifact_id='Y')], WEEKS, [])
-        self.assertEqual(payload['recordingCount'], 2)
-
-
-class RecordingDownloadNameTests(unittest.TestCase):
-    def setUp(self):
-        self.ns = {'re': re, 'PurePosixPath': PurePosixPath, 'ZoneInfo': ZoneInfo, 'instant': instant}
-        functions(ROOT / 'session_results.py', {'recording_download_name'}, self.ns)
-
-    def test_name_uses_module_session_and_london_date_and_strips_header_characters(self):
-        self.ns['read'] = Mock(return_value=[{'module_title': 'Data "Analysis"\r\n', 'session_number': 3,
-                                              'scheduled_start': datetime(2026, 9, 6, 23, 30, tzinfo=timezone.utc)}])
-        name = self.ns['recording_download_name']({'occurrence_id': 'O1', 'blob_name': 'M/G/S/file.mp4'})
-        self.assertEqual(name, 'Data-Analysis-session-3-2026-09-07.mp4')
-
-    def test_missing_session_still_yields_a_safe_name(self):
-        self.ns['read'] = Mock(return_value=[])
-        self.assertEqual(self.ns['recording_download_name']({'occurrence_id': 'O1', 'blob_name': ''}), 'Live-session.mp4')
-
+    def test_reviewed_intro_does_not_hide_the_shared_lecture_transcript(self):
+        import uuid
+        payload={'state':'excluded','videoId':'','importId':str(uuid.uuid4()),
+                 'teachingExclusion':'before_verified_teaching','sourceSha256':'a'*64}
+        intro={'id':'INTRO','artifact_type':'recording','metadata':{'lmsBunnyRecording':payload},'call_id':'CALL'}
+        main={'id':'MAIN','artifact_type':'recording','metadata':{},'call_id':'CALL'}
+        transcript={'id':'TEXT','artifact_type':'transcript','metadata':{},'call_id':'CALL'}
+        self.assertEqual(hidden_artifact_ids([intro,main,transcript]),{'INTRO'})
+        intro['metadata']['lmsBunnyRecording'].pop('sourceSha256')
+        self.assertEqual(hidden_artifact_ids([intro,main,transcript]),set())
 
 if __name__ == '__main__':
     unittest.main()

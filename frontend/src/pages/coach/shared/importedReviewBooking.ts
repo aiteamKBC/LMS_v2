@@ -35,7 +35,7 @@ export async function adoptExistingMigratedMeeting(
     || !data.migratedForm || data.readOnly || data.previewOnly || data.instance.completedAt
     || data.templateSync?.status === 'conflict'
     || !['aptem_mcm', 'aptem_progress_review'].includes(data.template.reviewTypeCode || '')
-    || data.localStatus !== 'not-scheduled'
+    || !['not-scheduled', 'in-progress'].includes(data.localStatus || '')
     || !data.booking?.canAttach || !data.booking.booked || data.booking.conflict
     || data.booking.syncState !== 'synced') return data;
   return adoptMigratedReviewBooking(data.instance.id, options.signal);

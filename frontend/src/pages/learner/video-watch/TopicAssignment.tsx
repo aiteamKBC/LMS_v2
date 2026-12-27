@@ -1,3 +1,4 @@
+import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { loadAssignmentTopicStates, selectAssignmentTopic, type AssignmentTopicState } from '@/api/assignmentTopics';
 import { MONTHLY_STEPS } from '@/api/monthlyAssignment';
@@ -39,6 +40,7 @@ export function TopicAssignment({ topics, ...props }: FormProps & { topics: Assi
   const activeTopic = choices.find(topic => topic.id === opened);
   const activeShown = useMemo(() => activeTopic ? presentTopic(activeTopic) : null, [activeTopic]);
   const readonly = submitted(states.find(state => state.topicId === opened)?.status);
+  const openedDisplaySeconds = readonly ? states.find(state => state.topicId === opened)?.displayElapsedSeconds : undefined;
   const complete = states.some(state => submitted(state.status));
   const chosenLocked = submitted(states.find(state => state.topicId === chosen?.id)?.status);
   const canOpen = (topic: AssignmentTopic) => topicHasContent(topic) || draft?.topicId === topic.id;
@@ -53,7 +55,11 @@ export function TopicAssignment({ topics, ...props }: FormProps & { topics: Assi
       if (old) { setLegacy(true); return; }
       const pending = rows.find(row => row.topicId && !submitted(row.status));
       if (pending) { setSelected(pending.topicId); timer.restore(pending.elapsedSeconds, false); }
-      else timer.restore(Math.max(0, ...rows.map(row => row.elapsedSeconds || 0)), !rows.some(row => submitted(row.status)));
+      else {
+        const corrected = rows.some(row => submitted(row.status) && row.displayElapsedSeconds !== undefined);
+        const seconds = Math.max(0, ...rows.map(row => submitted(row.status) ? row.displayElapsedSeconds ?? row.elapsedSeconds : row.elapsedSeconds));
+        timer.restore(seconds, !rows.some(row => submitted(row.status)), corrected);
+      }
     }).catch(reason => { if (live) { draftLoadFailed.current = true; setError(reason instanceof Error ? reason.message : 'Could not load your topics.'); } })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
@@ -81,7 +87,7 @@ export function TopicAssignment({ topics, ...props }: FormProps & { topics: Assi
     const only = topics.length === 1 ? presentTopic(topics[0]) : null;
     return <AssignmentSubmissionForm {...props} instructionsHtml={only?.instructions} resourceLinks={only?.links} />;
   }
-  if (loading) return <p role="status" className="rounded-xl border bg-white p-6">Loading assignment topics...</p>;
+  if (loading) return <p  className="rounded-xl border bg-white p-6"><LoadingSkeleton label="Loading assignment topics..." variant="rows" /></p>;
   if (draftLoadFailed.current) return <div className="rounded-xl border bg-white p-6"><p role="alert">{error}</p><button type="button" onClick={() => setRetry(value => value + 1)}>Retry</button></div>;
   const clock = [Math.floor(timer.elapsed / 3600), Math.floor(timer.elapsed / 60) % 60, timer.elapsed % 60].map(value => String(value).padStart(2, '0')).join(':');
   return <section className="space-y-3">
@@ -101,7 +107,7 @@ export function TopicAssignment({ topics, ...props }: FormProps & { topics: Assi
         <AssignmentSubmissionForm {...props} key={opened}
           title={props.title}
           assignmentTopicId={opened} elapsedSeconds={timer.elapsed}
-          onRestoreElapsed={seconds => timer.restore(seconds, timer.running)}
+          onRestoreElapsed={seconds => timer.restore(openedDisplaySeconds ?? seconds, timer.running, openedDisplaySeconds !== undefined)}
           onManualDraftSaved={timer.pause}
           onShowInstructions={() => { setOpened(''); timer.pause(); }}
           questionHtml={activeShown.question} questionText={activeShown.question}

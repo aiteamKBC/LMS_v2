@@ -174,8 +174,12 @@ def render_review_pdf(definition, information, *, signature_roles,
         return table
 
     instance = definition['instance']
-    title = definition['template']['name']
+    # New definitions freeze their public label before signing. Legacy signed
+    # definitions keep their original heading when exported again.
+    title = definition['template'].get('displayName') or definition['template']['name']
     story = [paragraph(title, True), Spacer(1, 12)]
+    if definition['template'].get('displayTopic'):
+        story.extend([paragraph(definition['template']['displayTopic']), Spacer(1, 8)])
     start_date, end_date = programme_dates(definition, information)
     info_rows = [
         ('Programme Name', information.get('programme')),

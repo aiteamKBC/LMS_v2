@@ -7,6 +7,8 @@ export interface MonthlyAssignment {
   step: number;
   understood: string;
   gainedSkills: string;
+  /** Scanned file used instead of a written assignment answer. */
+  answerFile?: { id: string; name: string };
   evidence: Array<{ id: string; name: string; url?: string; points: string }>;
   claims: Array<{ code: string; explanation: string; evidenceIds: string[] }>;
   plannedReviewed: boolean;
@@ -46,7 +48,7 @@ export function emptyMonthlyAssignment(codes: string[], month: string): MonthlyA
   };
 }
 
-export interface AssignmentQualityCheck { key: string; label: string; passed: boolean }
+export interface AssignmentQualityCheck { key: string; label: string; passed: boolean; exempt?: boolean }
 
 export async function checkMonthlyAssignment(payload: unknown): Promise<AssignmentQualityCheck[]> {
   const res = await learningFetch('/learner_api/reflection/assignment/check/', {

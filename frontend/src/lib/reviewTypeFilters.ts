@@ -47,13 +47,18 @@ export type ReviewTypeLookup = ReadonlyMap<string, ReviewTypeClassifiedEvent>;
 
 const normalizedTypeName = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
 
+export const SYSTEM_REVIEW_TYPE_IDS = {
+  MCM: 'REVT-MCM',
+  PR: 'REVT-PROGRESS_REVIEW',
+} as const;
+
 const IMPORTED_SYSTEM_REVIEW_TYPES = new Map<string, ReviewTypeClassifiedEvent>([
   ['monthly coaching meeting', {
-    reviewTypeId: 'REVT-MCM', reviewTypeCode: 'mcm',
+    reviewTypeId: SYSTEM_REVIEW_TYPE_IDS.MCM, reviewTypeCode: 'mcm',
     reviewTypeName: 'Monthly Coaching Meeting', reviewTypeIsSystem: true,
   }],
   ['progress review', {
-    reviewTypeId: 'REVT-PROGRESS_REVIEW', reviewTypeCode: 'progress_review',
+    reviewTypeId: SYSTEM_REVIEW_TYPE_IDS.PR, reviewTypeCode: 'progress_review',
     reviewTypeName: 'Progress Review', reviewTypeIsSystem: true,
   }],
 ]);
@@ -158,8 +163,17 @@ export function isReviewFilterKey(value: string): value is ReviewFilterKey {
  * curriculum.review_types' own `order by is_system desc, name asc`, using the
  * `reviewTypeIsSystem` flag the API sends rather than matching type codes.
  */
-export function reviewTypeBuckets(events: ReviewTypeClassifiedEvent[], lookup = buildReviewTypeLookup(events)): ReviewTypeBucket[] {
+export function reviewTypeBuckets(events: ReviewTypeClassifiedEvent[], lookup = buildReviewTypeLookup(events),
+  presentReviewKeys?: ReadonlySet<ReviewFilterKey | null>): ReviewTypeBucket[] {
   const buckets = new Map<ReviewFilterKey, { name: string; isSystem: boolean; id: string; hasNativeType: boolean }>();
+  if (presentReviewKeys?.size) {
+    for (const { reviewTypeId, reviewTypeName } of IMPORTED_SYSTEM_REVIEW_TYPES.values()) {
+      const key = reviewFilterKey(reviewTypeId);
+      if (reviewTypeId && reviewTypeName && presentReviewKeys.has(key)) {
+        buckets.set(key, { id: reviewTypeId, name: reviewTypeName, isSystem: true, hasNativeType: false });
+      }
+    }
+  }
   events.forEach((rawEvent) => {
     const event = reviewClassification(rawEvent, lookup);
     if (!isReviewEvent(event)) return;
@@ -168,7 +182,7 @@ export function reviewTypeBuckets(events: ReviewTypeClassifiedEvent[], lookup = 
     const hasNativeType = Boolean(rawEvent.reviewTypeId);
     // A native type may have been renamed. Prefer its current metadata over
     // the imported alias, independently of the order events arrived in.
-    if (existing && (existing.hasNativeType || !hasNativeType)) return;
+    if (existing && (existing.hasNativeType || !hasNativeType || !event.reviewTypeName?.trim())) return;
     buckets.set(key, {
       id: event.reviewTypeId || '',
       name: event.reviewTypeName || UNCLASSIFIED_REVIEW_LABEL,

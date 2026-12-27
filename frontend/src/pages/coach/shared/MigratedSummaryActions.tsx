@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { fetchMigratedReviewIntelligence, uploadMigratedSummaryTranscript } from '@/api/reviewInstances';
+import { fetchMigratedReviewIntelligence, generateMigratedTeamsSummary, uploadMigratedSummaryTranscript } from '@/api/reviewInstances';
 import type { CoachMeetingArtifactsResponse, MigratedSummaryBinding } from './calendarEvents';
 
 function bindingRevision(instanceId: string, binding: MigratedSummaryBinding) {
@@ -7,15 +7,23 @@ function bindingRevision(instanceId: string, binding: MigratedSummaryBinding) {
     binding.generatedAt, binding.generationError?.requestId]);
 }
 
-export function MigratedSummaryActions({ instanceId, binding, editable, showActions = editable, teamsAvailable, busy, unsaved,
-  onResult, onBusyChange, onGenerationBusyChange, onApplySuggestion }: {
+export function MigratedSummaryActions({ instanceId, binding, editable, showActions = editable, disabledReason = 'Available to the assigned Coach only.', teamsAvailable, automaticTeamsSource = false, answerVersion, reviewRevision, busy, reviewAnswers, allowManualTranscript = false,
+  transcriptValue, summaryAddition = false, onResult, onBusyChange, onGenerationBusyChange, onApplySuggestion, onTranscriptChange }: {
   instanceId: string;
   binding: MigratedSummaryBinding;
   editable: boolean;
   showActions?: boolean;
+  disabledReason?: string;
   teamsAvailable: boolean;
+  automaticTeamsSource?: boolean;
+  answerVersion?: string;
+  reviewRevision?: number;
   busy: boolean;
-  unsaved: boolean;
+  reviewAnswers?: Record<string, unknown>;
+  allowManualTranscript?: boolean;
+  transcriptValue?: string;
+  summaryAddition?: boolean;
+  onTranscriptChange?: (text: string) => void;
   onResult: (result: CoachMeetingArtifactsResponse) => void;
   onBusyChange: (busy: boolean) => void;
   onGenerationBusyChange: (busy: boolean) => void;
@@ -26,6 +34,8 @@ export function MigratedSummaryActions({ instanceId, binding, editable, showActi
   const running = useRef(false);
   const [action, setAction] = useState<'teams' | 'upload' | null>(null);
   const [error, setError] = useState('');
+  const [manualOpen, setManualOpen] = useState(false);
+  const transcript = transcriptValue ?? '';
   const completedRevision = useRef<string | undefined>(undefined);
   const currentRevision = bindingRevision(instanceId, binding);
   // A successful Check Session can update this field from another control.
@@ -37,9 +47,10 @@ export function MigratedSummaryActions({ instanceId, binding, editable, showActi
   const failureMessage = (value?: MigratedSummaryBinding['generationError']) => value
     ? `${value.message} Your saved answer is unchanged. Reference: ${value.requestId}`
     : 'The transcript was processed, but the AI summary could not be generated. You can enter the answer manually.';
-  const disabled = !editable || busy || unsaved || !!action;
-  const generate = async (file?: File) => {
-    if (!editable || disabled || running.current || (!file && !teamsAvailable)) return;
+  const disabled = !editable || busy || !!action;
+  const canGenerateTeams = teamsAvailable || automaticTeamsSource;
+  const generate = async (file?: File, fromPastedTranscript = false) => {
+    if (!editable || disabled || running.current || (!file && !canGenerateTeams)) return;
     setError('');
     if (file && (!/\.(vtt|txt)$/i.test(file.name) || file.size === 0 || file.size > 5 * 1024 * 1024)) {
       setError('Select a non-empty .vtt or .txt transcript no larger than 5 MB.');
@@ -50,11 +61,12 @@ export function MigratedSummaryActions({ instanceId, binding, editable, showActi
     onBusyChange(true);
     onGenerationBusyChange(!file);
     try {
-      // The field button and Check Session share the dedicated migrated route.
-      const result = file ? await uploadMigratedSummaryTranscript(instanceId, file)
-        : await fetchMigratedReviewIntelligence(instanceId, undefined, { refresh: true, generateSummary: true });
+      const result = file ? await uploadMigratedSummaryTranscript(instanceId, file, reviewAnswers)
+        : automaticTeamsSource ? await generateMigratedTeamsSummary(instanceId, answerVersion, reviewRevision, reviewAnswers)
+        : await fetchMigratedReviewIntelligence(instanceId, undefined, { refresh: true, generateSummary: true, reviewAnswers });
       completedRevision.current = result.summaryBinding ? bindingRevision(instanceId, result.summaryBinding) : undefined;
       onResult(result);
+      if (fromPastedTranscript && result.summaryBinding?.suggestionText) onTranscriptChange?.('');
       if ((result.summaryBinding?.generationStatus ?? result.intelligence?.summaryStatus) === 'failed') {
         setError(failureMessage(result.summaryBinding?.generationError ?? result.intelligence?.generationError ?? undefined));
       } else if (result.intelligence?.transcriptStatus === 'available'
@@ -97,10 +109,10 @@ export function MigratedSummaryActions({ instanceId, binding, editable, showActi
                 ? 'Your existing Meeting Summary answer has been kept.' : '';
   return <div className="mb-3 space-y-2 rounded-lg border border-primary-100 bg-primary-50 p-3">
     <span className="text-xs font-bold text-primary-900">AI Meeting Summary</span>
-    <p className="text-xs text-foreground-600">Generate from the linked Teams transcript or upload a .vtt or .txt transcript. You can also type your answer. The saved form answer is used in the completed review and PDF.</p>
+    <p className="text-xs text-foreground-600">Generate from the linked Teams transcript or upload a .vtt or .txt transcript. The transcript is required; available questions and current form answers provide context. Blank answers do not prevent generation. Review the summary before saving.</p>
     {showActions && <>
       <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={disabled || !teamsAvailable} onClick={() => void generate()}
+        <button type="button" disabled={disabled || !canGenerateTeams} onClick={() => void generate()}
           aria-describedby={!editable ? actionHelpId : undefined}
           className="rounded-lg bg-primary-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
           {action === 'teams' ? 'Generating summary...' : 'Generate from Teams'}
@@ -110,6 +122,11 @@ export function MigratedSummaryActions({ instanceId, binding, editable, showActi
           className="rounded-lg border border-primary-300 bg-white px-3 py-2 text-xs font-bold text-primary-700 disabled:opacity-50">
           {action === 'upload' ? 'Uploading transcript and generating summary...' : 'Upload Transcript'}
         </button>
+        {allowManualTranscript && <button type="button" disabled={disabled} onClick={() => setManualOpen(value => !value)}
+          aria-describedby={!editable ? actionHelpId : undefined}
+          aria-expanded={manualOpen} className="rounded-lg border border-primary-300 bg-white px-3 py-2 text-xs font-bold text-primary-700 disabled:opacity-50">
+          Paste Transcript
+        </button>}
         {editable && <input ref={fileInput} type="file" accept=".vtt,.txt,text/vtt,text/plain" className="sr-only"
           aria-label="Select migrated review transcript" disabled={disabled}
           onChange={event => {
@@ -118,11 +135,19 @@ export function MigratedSummaryActions({ instanceId, binding, editable, showActi
             if (file) void generate(file);
           }} />}
       </div>
-      {!editable && <p id={actionHelpId} className="text-xs text-foreground-600">Available to the assigned Coach only.</p>}
-      {editable && !teamsAvailable && <p className="text-xs text-foreground-600">No synced Teams meeting is associated. You can upload a transcript instead.</p>}
-      {editable && unsaved && <p className="text-xs text-foreground-600">Save your draft before generating a summary so your edits are preserved.</p>}
+      {allowManualTranscript && manualOpen && <div className="space-y-2">
+        <label className="block text-xs font-semibold">Transcript text
+          <textarea value={transcript} onChange={event => onTranscriptChange?.(event.target.value)} disabled={disabled}
+            className="mt-2 min-h-40 w-full rounded-lg border border-primary-200 bg-white p-3" />
+        </label>
+        <button type="button" disabled={disabled || !transcript.trim()}
+          onClick={() => void generate(new File([transcript], 'manual-transcript.txt', { type: 'text/plain' }), true)}
+          className="rounded-lg bg-primary-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Generate from pasted transcript</button>
+      </div>}
+      {!editable && <p id={actionHelpId} className="text-xs text-foreground-600">{disabledReason}</p>}
+      {editable && !canGenerateTeams && <p className="text-xs text-foreground-600">No synced Teams meeting is associated. You can upload a transcript instead.</p>}
     </>}
-    {binding.suggestionSource && <p className="text-xs text-primary-800">Latest AI summary generated from {binding.suggestionSource === 'teams' ? 'Teams transcript' : 'uploaded transcript'}.</p>}
+    {binding.suggestionSource && <p className="text-xs text-primary-800">Latest AI summary generated from {binding.suggestionSource === 'teams' ? 'Teams transcript' : binding.suggestionSource === 'quality_transcript' ? 'saved Quality transcript' : 'uploaded transcript'}.</p>}
     {binding.provisional && <p role="status" className="text-xs text-amber-800">Provisional AI summary: the saved Teams transcript may be partial. Review and edit the answer before saving.</p>}
     {binding.transcriptTruncated && <p role="status" className="text-xs text-amber-800">The transcript exceeded the AI input limit. The summary covers only its initial portion; review it against the full transcript.</p>}
     {error ? <p role="alert" className="text-xs text-red-700">{error}</p> : message && <p
@@ -133,10 +158,10 @@ export function MigratedSummaryActions({ instanceId, binding, editable, showActi
       <summary className="cursor-pointer font-semibold">View latest AI suggestion</summary>
       <p className="my-2">Review the suggestion. Your current answer has been kept.</p>
       <textarea readOnly aria-label="Latest AI suggestion" value={binding.suggestionText} className="min-h-40 w-full rounded border bg-white p-2" />
-      {binding.replacementAvailable && !binding.summaryTooLong && <button type="button"
-        className="mt-2 rounded-lg border border-primary-300 bg-white px-3 py-2 text-xs font-bold text-primary-700"
+      {binding.replacementAvailable && !binding.summaryTooLong && <button type="button" disabled={disabled}
+        className="mt-2 rounded-lg border border-primary-300 bg-white px-3 py-2 text-xs font-bold text-primary-700 disabled:opacity-50"
         onClick={() => onApplySuggestion(binding.suggestionText!)}>
-        Replace answer with updated summary
+        {summaryAddition ? 'Use in summary addition' : 'Replace answer with updated summary'}
       </button>}
     </details>}
   </div>;

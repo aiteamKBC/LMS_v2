@@ -8,8 +8,19 @@ import { ToastContainer } from '@/components/feature/ToastContainer';
 import { AppRoutes } from '@/router';
 import { ThemeProvider } from '@/hooks/useTheme';
 import { AnnouncementBanner } from '@/components/feature/AnnouncementBanner';
+import { lazy, Suspense } from 'react';
+
+const MonthlyLearnerUnsubscribePage = lazy(() => import('@/pages/monthly-learner-unsubscribe/page'));
 
 export default function App() {
+  // This emailed public page must render even when the LMS session service is
+  // unavailable. It has no account data and submits only through its own API.
+  if (window.location.pathname === '/unsubscribe/monthly-learner-resources') {
+    return <Suspense fallback={<main aria-busy="true">Opening your email preferences…</main>}>
+      <MonthlyLearnerUnsubscribePage />
+    </Suspense>;
+  }
+
   return (
     <ThemeProvider>
       <AnnouncementBanner />

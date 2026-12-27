@@ -1,0 +1,4 @@
+/* The shared quality layout owns chrome and content spacing. */
+.shell { display: flex; height: 100dvh; overflow: hidden; }
+.shell > :global(.workspace-content) { margin: 0; margin-left: var(--kbc-sidebar-offset, 0px); }
+.body { min-width: 0; min-height: 0; flex: 1; }

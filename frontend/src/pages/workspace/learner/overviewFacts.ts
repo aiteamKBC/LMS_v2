@@ -11,7 +11,9 @@ export function overviewModulesForDisplay(facts: OverviewModule[]): OverviewModu
     const module = { ...fact, activities: { ...fact.activities } };
     const dates = [fact.dateBounds?.first, fact.dateBounds?.last].filter((value): value is string => !!value);
     for (const activity of fact.duplicates || []) {
-      if (seen.has(activity.key)) { module.activities.total -= 1; module.activities.completed -= Number(activity.completed); }
+      if (seen.has(activity.key)) {
+        if (!fact.activityProgress) { module.activities.total -= 1; module.activities.completed -= Number(activity.completed); }
+      }
       else { seen.add(activity.key); if (activity.date) dates.push(activity.date); }
     }
     if (fact.dateBounds) {

@@ -1,8 +1,11 @@
 """Synthetic video journal and timed transcripts; all provider calls mocked."""
 from unittest.mock import Mock, patch
+from datetime import timedelta
 import base64
+import os
 
 from django.test import TestCase
+from django.utils import timezone
 
 from . import session_captions as captions
 from .caption_tracks import recording_captions, webvtt
@@ -44,6 +47,23 @@ class SessionCaptionTests(TestCase):
         self.client.create.assert_not_called()
         self.client.upload.assert_not_called()
 
+    def test_caption_writes_use_materialized_keyset_pages_not_a_named_cursor(self):
+        from django.db.models.query import QuerySet
+        recordings=[self.recording]
+        assets=[]
+        for index in range(captions.CAPTION_PAGE_SIZE+2):
+            identity=f'PART-{index}'
+            recordings.append({**self.recording,'id':identity,'graph_artifact_id':identity})
+            assets.append(CurriculumVideoImport(target_kind='live_session',target_id='S',component_id=identity,
+                fingerprint=f'synthetic-caption-part-{index}',title='Synthetic lecture part',video_id=VIDEO,status='ready',
+                scope={'series_id':'S','occurrence_id':'O','graph_artifact_id':identity}))
+        CurriculumVideoImport.objects.bulk_create(assets)
+        with patch.object(QuerySet,'iterator',side_effect=AssertionError('Named cursor forbidden')), \
+             patch.object(captions,'recording_captions',return_value='WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nSynthetic\n'):
+            captions.sync_series_captions('S',[*recordings,self.transcript])
+        self.assertEqual(self.client.caption.call_count,len(recordings))
+        self.assertEqual(CurriculumVideoImport.objects.filter(scope__lmsEnglishCaptions__state='ready').count(),len(recordings))
+
     def test_late_transcript_can_arrive_after_ready_video(self):
         self.transcript['metadata'] = {}
         self.assertEqual(self.sync()['state'], 'waiting')
@@ -51,6 +71,20 @@ class SessionCaptionTests(TestCase):
         self.transcript['metadata'] = {'lmsTranscriptTimeline': {'version': 1, 'cues': [
             {'start': 0, 'end': 1, 'text': 'Late words'}]}}
         self.assertEqual(self.sync()['state'], 'ready')
+
+    def test_old_missing_source_waits_without_delaying_new_saved_text(self):
+        now=timezone.now()
+        CurriculumVideoImport.objects.filter(pk=self.asset.pk).update(created_at=now-timedelta(days=2))
+        self.asset.refresh_from_db()
+        self.transcript['metadata']={}
+        with patch.object(captions.timezone,'now',return_value=now):
+            waiting=self.sync()
+            self.assertEqual(waiting['retryAfter'],now.timestamp()+21600)
+            self.client.caption.assert_not_called()
+            self.transcript['metadata']={'lmsTranscriptTimeline':{'version':1,'cues':[
+                {'start':0,'end':1,'text':'Arrived from Microsoft'}]}}
+            self.assertEqual(self.sync()['state'],'ready')
+        self.client.caption.assert_called_once()
 
     def test_pending_matching_part_does_not_publish_partial_caption(self):
         pending = {**self.transcript, 'id': 'PENDING', 'metadata': {}}
@@ -98,6 +132,7 @@ class SessionCaptionTests(TestCase):
         command = worker.Command()
         command.stdout = Mock()
         with patch.object(worker, 'connections', {'default': connection}), \
+                patch.object(worker, 'archive_runtime_preflight', return_value='synthetic:instance:1:s3'), \
                 patch.object(worker.transaction, 'atomic', return_value=nullcontext()), \
                 patch.object(captions, 'sync_pending_captions') as pending:
             command.handle(provision_container=False, scheduled=False, live_session_ids=['S'], limit=2)
@@ -144,6 +179,27 @@ class SessionCaptionTests(TestCase):
     def test_existing_manual_english_captions_are_retained(self):
         self.client.video.return_value = {'guid': VIDEO, 'captions': [{'srclang': 'en', 'label': 'Reviewed English'}]}
         self.assertEqual(self.sync()['state'], 'retained')
+        self.client.caption.assert_not_called()
+
+    def test_shared_tutor_projection_does_not_overwrite_the_original_coach_caption_track(self):
+        from . import shared_recordings as shared
+        identity = {'drive': 'drive', 'item': 'item', 'version': 'v1', 'size': 1000000}
+        original = CurriculumVideoImport.objects.create(target_kind='coach_recording', target_id='coach-occurrence',
+            component_id='original', fingerprint='synthetic-caption-owner', title='Synthetic original', status='ready',
+            source_url='https://graph.microsoft.com/synthetic', source_at_start='https://graph.microsoft.com/synthetic',
+            library_id='999001', collection_id='collection', video_id=VIDEO,
+            scope={'owner_email': 'coach@example.invalid', 'event_key': 'coach-occurrence',
+                   'direct_source': identity, 'captions_state': 'ready'})
+        self.asset.library_id = '999002'; self.asset.video_id = ''
+        self.asset.source_url = self.asset.source_at_start = original.source_url
+        self.asset.save()
+        with patch.dict(os.environ, {'BUNNY_LIVE_STREAM_LIBRARY_ID': '999002', 'BUNNY_COACH_STREAM_LIBRARY_ID': '999001'}):
+            shared.claim(self.asset, identity)
+            self.asset.library_id, self.asset.video_id, self.asset.collection_id = original.library_id, VIDEO, 'collection'
+            self.asset.save(update_fields=['library_id', 'video_id', 'collection_id'])
+            receipt = self.sync()
+        self.assertEqual(receipt['state'], 'retained')
+        self.assertEqual(receipt['sourceImportId'], str(original.pk))
         self.client.caption.assert_not_called()
 
     def test_live_lease_prevents_second_claim_and_stale_receipt_cannot_win(self):

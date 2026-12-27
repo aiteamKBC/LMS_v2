@@ -15,7 +15,7 @@ import types
 import unittest
 from collections import defaultdict
 from contextlib import contextmanager, nullcontext
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -25,16 +25,17 @@ package.__path__ = [str(ROOT)]
 sys.modules['curriculum_api'] = package
 from curriculum_api.session_results_policy import (attendance_display_name, attendance_name_key, attendance_seconds, evidence_seconds, session_roster,
     attendance_csv, archive_prefix, transcript_text, instant, session_runs)
-from curriculum_api.attendance_link_policy import apply_reviewed_identities, identity_key, link_specs, record_key, unmatched_roster, attendance_bot
+from curriculum_api.attendance_link_policy import apply_reviewed_identities, identity_key, link_specs, record_key, unmatched_roster, attendance_bot, series_identity_emails
 from curriculum_api.session_graph import collection
 from curriculum_api.session_transfer_progress import byte_count
 from curriculum_api.session_media_policy import (hidden_artifact_ids, recordings_for_transcript,
-    recording_transcript_links, transcript_timing_ready, artifact_metadata)
+    recording_transcript_links, transcript_timing_ready, artifact_metadata, active_artifacts)
 
 
 def functions(path, names, namespace):
     tree = ast.parse(path.read_text(encoding='utf-8-sig'))
-    nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
+    nodes = [node for node in tree.body
+             if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in names]
     assert len(nodes) == len(names), (path, names)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), namespace)
 
@@ -378,6 +379,9 @@ class RegisterTests(unittest.TestCase):
     class Query(list):
         def using(self, *_args): return self
         def filter(self, *_args, **kwargs):
+            if kwargs.get('email_normalized__in') is not None:
+                allowed = set(kwargs['email_normalized__in'])
+                return type(self)(row for row in self if row.email.strip().casefold() in allowed)
             if kwargs.get('actual_end__isnull') is False:
                 return type(self)(row for row in self if row.actual_end is not None)
             if kwargs.get('pk__in') is not None:
@@ -390,21 +394,21 @@ class RegisterTests(unittest.TestCase):
         def values(self, *fields):
             # ORM subqueries now project module/series keys before roster reads.
             return [dict(zip(fields, row)) for row in self.values_list(*fields)]
-        def values_list(self, *fields, **_kwargs):
+        def values_list(self, *fields, **kwargs):
             def value(row, field):
                 for part in field.split('__'):
                     row = getattr(row, part)
                 return row
-            return [tuple(value(row, field) for field in fields) for row in self]
+            return [value(row, fields[0]) if kwargs.get('flat') else tuple(value(row, field) for field in fields) for row in self]
 
     class Q:
         def __init__(self, **kwargs): pass
         def __or__(self, other): return self
 
     def roster(self, records, *, assigned=True, invited=True, launched=False, complete=True, stored_attendees=None, recovery_guest=False,
-               display_name='Example Learner'):
+               display_name='Example Learner', role='attendee', protected=(), identity_rules=()):
         learner = types.SimpleNamespace(id=13, enrolment_id=7, full_name='Example Learner', email='a@example.invalid', coach_name='Coach')
-        session = types.SimpleNamespace(id='S', module_catalogue_id='M', module_title='Module', attendees=['a@example.invalid'] if invited else [])
+        session = types.SimpleNamespace(id='S', module_catalogue_id='M', module_title='Module', attendees=['a@example.invalid'] if invited else [], presenters=list(protected))
         if stored_attendees is not None:
             session.attendees = stored_attendees
         start, end = instant('2026-09-16T09:00Z'), instant('2026-09-16T10:00Z')
@@ -425,7 +429,8 @@ class RegisterTests(unittest.TestCase):
             'projection_operation': lambda name: nullcontext(),
             'datetime_timezone': timezone, 'parse_datetime': instant, 'Q': self.Q,
             '_attendance_alias_rows': lambda *_args: [],
-            'identity_rules': lambda *_args: [], 'apply_reviewed_identities': apply_reviewed_identities,
+            'identity_rules': lambda *_args: list(identity_rules), 'apply_reviewed_identities': apply_reviewed_identities,
+            'series_identity_emails': series_identity_emails,
             '_attendance_identity_link_rows': lambda *_args: [], 'attendance_name_key': attendance_name_key,
             '_replaced_attendance_sources': lambda *_args: {},
             'attendance_display_name': attendance_display_name,
@@ -439,7 +444,7 @@ class RegisterTests(unittest.TestCase):
              'LiveSessionOccurrence': types.SimpleNamespace(objects=self.Query(occurrences)),
              'LiveSessionAttendanceAlias': types.SimpleNamespace(objects=self.Query([])),
              'LiveSessionAttendance': types.SimpleNamespace(objects=self.Query([types.SimpleNamespace(id=f'ROW-{i}', occurrence_id='O1', graph_record_id=str(i),
-                display_name=display_name, email=email, role='attendee', raw_data={}, intervals=intervals, total_attendance_seconds=0) for i, (email, intervals) in enumerate(records)])),
+                display_name=display_name, email=email, role=role, raw_data={}, intervals=intervals, total_attendance_seconds=0) for i, (email, intervals) in enumerate(records)])),
             'ModuleAuthoringModule': types.SimpleNamespace(objects=self.Query([types.SimpleNamespace(module_catalogue_id='M', group_id='G', group_name='Group')]))}
         functions(ROOT.parent / 'learner_api/teams_attendance.py', {'_email', '_canonical_attendance_email', '_assigned_learner_emails_by_module',
             '_module_expected_emails', '_unique_exact_name_email', '_local_datetime', '_graph_datetime', '_attendance_interval_bounds',
@@ -459,6 +464,30 @@ class RegisterTests(unittest.TestCase):
         self.assertEqual(rows[0]['attendance_status'], 'present')
         self.assertEqual((rows[0]['learner_profile_id'], rows[0]['enrolment_id']), (13, 7))
         self.assertEqual(rows[1]['attendance_status'], 'absent')
+
+    def test_different_email_presenter_uses_same_unique_part_policy_in_reporting(self):
+        rows = self.roster([('other@another.invalid', [visit('00:00', '03:01')])],
+                           display_name='Learner', role='Presenter')
+        self.assertEqual([row['attendance_status'] for row in rows], ['present', 'absent'])
+        self.assertEqual(rows[0]['attended_seconds'], 181)
+
+    def test_explicit_meeting_presenter_is_not_guessed_onto_learner(self):
+        rows = self.roster([('staff@another.invalid', [visit('00:00', '03:01')])],
+                           display_name='Learner', role='Presenter', protected=['staff@another.invalid'])
+        self.assertEqual([row['attendance_status'] for row in rows], ['absent', 'absent'])
+
+    def test_reporting_resolves_stale_reviewed_email_to_the_same_profile(self):
+        for source_email in ('a@example.invalid', 'personal@example.invalid'):
+            with self.subTest(source_email=source_email):
+                rows = self.roster([(source_email, [visit('00:00', '03:01')])], identity_rules=[{
+                    'module_catalogue_id': 'M', 'identity_kind': 'email',
+                    'identity_value': source_email, 'learner_profile_id': 13,
+                    'canonical_email': 'old@example.invalid', 'active': True, 'revision': 1,
+                }])
+                self.assertEqual([row['attendance_status'] for row in rows], ['present', 'absent'])
+                self.assertEqual([row['attended_seconds'] for row in rows], [181, 0])
+                self.assertEqual(rows[0]['learner_profile_id'], 13)
+                self.assertEqual(rows[0]['learner_email'], 'a@example.invalid')
 
     def test_stored_json_invitees_keep_verified_attendance_and_ignore_invalid_entries(self):
         rows = self.roster([('a@example.invalid', [visit('00:00', '03:01')])],
@@ -565,12 +594,14 @@ class EndpointTests(unittest.TestCase):
             'session_runs': session_runs, 'evidence_seconds': evidence_seconds, 'attendance_name_key': attendance_name_key,
             'attendance_display_name': attendance_display_name,
             'apply_reviewed_identities': apply_reviewed_identities, 'identity_key': identity_key,
+            'series_identity_emails': series_identity_emails,
             'record_key': record_key, 'link_specs': link_specs, 'unmatched_roster': unmatched_roster, 'attendance_bot': attendance_bot,
             'identity_rules': Mock(return_value=[]),
             'effective_module_register_rows': Mock(return_value=[]),
             'known_learner_emails': Mock(return_value=set()),
             'hidden_artifact_ids': hidden_artifact_ids, 'recording_transcript_links': recording_transcript_links,
             'transcript_timing_ready': transcript_timing_ready, 'artifact_metadata': artifact_metadata,
+            'active_artifacts': active_artifacts,
             'timezone': types.SimpleNamespace(now=lambda: datetime(2026, 9, 16, 12, tzinfo=timezone.utc))}
         functions(ROOT.parent / 'login/permissions.py', {'require_role', '_learner_progress_gate', 'learner_self_or_staff'}, self.ns)
         functions(ROOT / 'session_results.py', {'json_value', 'merge_session_register_rows', 'replaced_module_register_rows', 'result_rows', 'admin_session', 'learner_results', 'learner_content',
@@ -764,6 +795,22 @@ class EndpointTests(unittest.TestCase):
         self.assertNotIn('raw_data', json.dumps(rows, default=str))
         self.assertEqual(self.ns['read'].call_args_list[0].args[1], ['S', 1])
 
+    def test_retained_wrong_week_transcript_is_not_in_current_staff_or_learner_results(self):
+        occurrence = {'id': 'O', 'session_number': 1, 'status': 'completed', 'attendance_report_id': 'R',
+            'actual_end': '2026-09-16T10:00Z', 'scheduled_start': '2026-09-16T09:00Z', 'scheduled_end': '2026-09-16T10:00Z'}
+        artifact = {'id': 'CURRENT', 'occurrence_id': 'O', 'artifact_type': 'transcript',
+            'created_datetime': '2026-09-16T09:00Z', 'end_datetime': '2026-09-16T10:00Z',
+            'archive_status': 'ready', 'transcript_text': 'Synthetic current transcript', 'metadata': {}}
+        retired = {**artifact, 'id': 'OLD-COPY', 'transcript_text': 'Synthetic other-week transcript',
+            'metadata': {'lmsRetainedDuplicate': {'version': 1, 'targetOccurrenceId': 'OTHER-WEEK'}}}
+        self.ns['attendance_alias_rows'] = Mock(return_value=[])
+        self.ns['apply_recovery'] = lambda rows: None
+        for email in (None, 'learner@example.invalid'):
+            self.ns['read'].side_effect = [[occurrence], [], [], [retired, artifact]]
+            rows = self.ns['result_rows']({'id': 'S', 'attendees': []}, session_number=1, email=email)
+            self.assertEqual([row['id'] for row in rows[0]['artifacts']], ['CURRENT'])
+            self.assertNotIn('other-week transcript', json.dumps(rows, default=str))
+
     def test_staff_register_contains_only_module_learners(self):
         self.ns['apply_recovery'] = lambda rows: None
         self.ns['read'].side_effect = [[{
@@ -855,6 +902,73 @@ class EndpointTests(unittest.TestCase):
                                  [('member@example.invalid', 1, 7200)])
                 self.assertEqual(records[0]['total_attendance_seconds'], seconds)
                 self.assertEqual(len(records), 6)  # Hidden rows remain in the original evidence.
+
+    def test_saved_identity_follows_profile_email_and_replaces_stale_absence(self):
+        self.ns['apply_recovery'] = lambda rows: None
+        self.ns['attendance_alias_rows'] = Mock(return_value=[])
+        occurrence = {'id': 'O', 'session_number': 1, 'status': 'completed',
+                      'attendance_report_id': 'R', 'actual_end': '2026-10-07T12:00Z',
+                      'scheduled_start': '2026-10-07T10:00Z', 'scheduled_end': '2026-10-07T12:00Z'}
+        source = {'id': 'A', 'occurrence_id': 'O', 'email': 'current@example.invalid',
+                  'display_name': 'Example', 'total_attendance_seconds': 7090, 'intervals': []}
+        rule = {'identity_kind': 'email', 'identity_value': source['email'],
+                'learner_profile_id': 7, 'canonical_email': 'old@example.invalid',
+                'display_name': 'Example', 'active': True, 'revision': 1}
+        register = [{'occurrence_id': 'O', 'learner_profile_id': 7,
+                     'learner_email': source['email'], 'learner_name': 'Example Learner',
+                     'attendance_status': 'absent', 'attended_seconds': 0}]
+        original = copy.deepcopy((source, rule, register))
+        self.ns['identity_rules'].return_value = [rule]
+        self.ns['known_learner_emails'].return_value = {source['email']}
+        self.ns['read'].side_effect = [[occurrence], [source], register, []]
+        result = self.ns['result_rows']({'id': 'S', 'module_catalogue_id': 'M'})[0]
+        self.assertEqual(result['unmatchedAttendance'], [])
+        self.assertEqual(result['attendance'][0]['email'], source['email'])
+        self.assertEqual(result['attendance'][0]['seconds'], 7090)
+        self.assertEqual(result['attendance'][0]['attendance'], 1)
+        self.assertEqual(result['linkedIdentities'][0]['learnerName'], 'Example Learner')
+        self.assertEqual(result['linkedIdentities'][0]['aliasEmail'], source['email'])
+        self.assertEqual(result['linkedIdentities'][0]['revision'], 1)
+        self.assertEqual((source, rule, register), original)
+        self.cursor.execute.assert_not_called()
+
+    def test_unmatched_saved_link_preserves_source_identity_and_corrected_link_restores_presence(self):
+        self.ns['apply_recovery'] = lambda rows: None
+        self.ns['attendance_alias_rows'] = Mock(return_value=[])
+        occurrence = {'id': 'O', 'session_number': 1, 'status': 'completed',
+                      'attendance_report_id': 'R', 'actual_end': '2026-10-07T12:00Z',
+                      'scheduled_start': '2026-10-07T10:00Z', 'scheduled_end': '2026-10-07T12:00Z'}
+        register = [{'occurrence_id': 'O', 'learner_profile_id': 8,
+                     'learner_email': 'current@example.invalid', 'learner_name': 'Example Learner',
+                     'attendance_status': 'absent', 'attended_seconds': 0}]
+        for source_email in ('', 'personal@example.invalid'):
+            with self.subTest(source_email=source_email):
+                source = {'id': 'A', 'occurrence_id': 'O', 'email': source_email,
+                          'display_name': 'Example Guest', 'total_attendance_seconds': 7090, 'intervals': []}
+                original = copy.deepcopy(source)
+                rule = {'module_catalogue_id': 'M', 'identity_kind': 'email' if source_email else 'guest_name',
+                        'identity_value': source_email or 'example guest', 'learner_profile_id': 7,
+                        'canonical_email': 'old@example.invalid', 'display_name': 'Example Guest',
+                        'active': True, 'revision': 1}
+                self.ns['identity_rules'].return_value = [rule]
+                self.ns['read'].side_effect = [[occurrence], [source], register, []]
+                result = self.ns['result_rows']({'id': 'S', 'module_catalogue_id': 'M'})[0]
+                self.assertEqual(len(result['unmatchedAttendance']), 1)
+                person = result['unmatchedAttendance'][0]
+                self.assertEqual(person['email'], source_email)
+                self.assertEqual(person['seconds'], 7090)
+                self.assertEqual(person['sourceRecordIds'], ['A'])
+                self.assertEqual(result['linkedIdentities'][0]['sourceRecordIds'], ['A'])
+                self.assertEqual(result['attendance'][0]['seconds'], 0)
+                self.assertEqual(source, original)
+                self.ns['identity_rules'].return_value = [{**rule, 'learner_profile_id': 8,
+                    'canonical_email': 'current@example.invalid', 'revision': 2}]
+                self.ns['read'].side_effect = [[occurrence], [source], register, []]
+                corrected = self.ns['result_rows']({'id': 'S', 'module_catalogue_id': 'M'})[0]
+                self.assertEqual(corrected['unmatchedAttendance'], [])
+                self.assertEqual(corrected['attendance'][0]['seconds'], 7090)
+                self.assertEqual(corrected['attendance'][0]['attendance'], 1)
+                self.assertEqual(source, original)
 
     def test_known_module_member_requiring_identity_review_stays_visible(self):
         self.ns['apply_recovery'] = lambda rows: None
@@ -1045,7 +1159,7 @@ class EndpointTests(unittest.TestCase):
         own = self.ns['result_rows']({'id': 'S'}, session_number=1, email='learner@example.invalid', identity=True)
         self.assertNotIn('identityCheck', own[0])
 
-    def test_staff_sees_unknown_attendee_separately_from_module_roster(self):
+    def test_different_account_with_unique_name_now_matches_module_learner(self):
         self.ns['apply_recovery'] = lambda rows: None
         self.ns['read'].side_effect = [[{
             'id': 'O', 'session_number': 1, 'status': 'completed', 'attendance_report_id': 'R',
@@ -1063,8 +1177,12 @@ class EndpointTests(unittest.TestCase):
         rows = self.ns['result_rows']({'id': 'S', 'module_catalogue_id': 'M'}, session_number=1)
 
         self.assertEqual([person['email'] for person in rows[0]['attendance']], ['learner@example.invalid'])
-        self.assertEqual([person['email'] for person in rows[0]['unmatchedAttendance']], ['other@example.invalid'])
-        self.assertEqual(rows[0]['unmatchedAttendance'][0]['suggestedLearnerProfileId'], 7)
+        # Approved expansion: a different email no longer blocks unique name evidence.
+        self.assertEqual(rows[0]['unmatchedAttendance'], [])
+        self.assertEqual(rows[0]['attendance'][0]['status'], 'present')
+        self.assertEqual(rows[0]['attendance'][0]['seconds'], 600)
+        self.assertTrue(rows[0]['linkedIdentities'][0]['automatic'])
+        self.assertEqual(rows[0]['linkedIdentities'][0]['identityKind'], 'email')
         self.assertEqual(rows[0]['attendanceCandidates'][0]['learnerProfileId'], 7)
 
     def test_launch_expectations_are_scoped_to_the_clicked_occurrence(self):
@@ -1540,6 +1658,39 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
         self.ns['result_rows'].assert_not_called()
 
+    def test_recorded_learner_session_details_preserve_pre_conversion_live_absence(self):
+        learner = types.SimpleNamespace(id=7, email='a@example.invalid')
+        self.ns['learner_series'] = Mock(return_value=(learner, {'id': 'S'}))
+        before = {'id': 'BEFORE', 'startsAt': '2026-10-06T08:00:00Z', 'endsAt': '2026-10-06T10:00:00Z',
+                  'attendance': [{'status': 'absent', 'rawStatus': 'absent'}]}
+        after = {**before, 'id': 'AFTER', 'startsAt': '2026-10-13T08:00:00Z', 'endsAt': '2026-10-13T10:00:00Z'}
+        self.ns['result_rows'] = Mock(return_value=[copy.deepcopy(before), copy.deepcopy(after)])
+        history = types.ModuleType('learner_api.live_attendance_reporting')
+        timeline = ('live', [(datetime(2026, 10, 7, tzinfo=timezone.utc), 'lazy')])
+        history.delivery_timeline = Mock(return_value=timeline)
+        pure = {'datetime': datetime, 'time': time, 'utc': timezone,
+                'timezone': types.SimpleNamespace(is_naive=lambda value: value.tzinfo is None)}
+        functions(ROOT.parent / 'learner_api/live_attendance_reporting.py', {'delivery_mode_for_session'}, pure)
+        history.delivery_mode_for_session = pure['delivery_mode_for_session']
+        recorded = types.ModuleType('learner_api.recorded_attendance')
+        recorded.saved_delivery_mode = Mock(return_value='lazy')
+        recorded.apply_recorded_attendance = Mock(side_effect=lambda rows, *_args, **_kwargs:
+            [{**rows[0], 'attendance_basis': 'awaiting_recording'}])
+        rules = types.ModuleType('learner_api.attendance_rules')
+        rules.attendance_outcome = Mock(return_value=('absent', True))
+        with patch.dict(sys.modules, {'learner_api.recorded_attendance': recorded,
+                                     'learner_api.live_attendance_reporting': history,
+                                     'learner_api.attendance_rules': rules}):
+            response = self.ns['learner_results'](self.req('learner'), kind='commercial', learner_id=7,
+                                                   series_id='S', session_number=1)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['sessions'][0], {**before, 'attendanceMode': 'live'})
+        self.assertEqual(response['sessions'][1]['attendanceMode'], 'lazy')
+        self.assertEqual(response['sessions'][1]['learningOutcome'], 'awaiting_recording')
+        history.delivery_timeline.assert_called_once_with(7)
+        recorded.apply_recorded_attendance.assert_called_once()
+        self.assertEqual(recorded.apply_recorded_attendance.call_args.args[0][0]['session_id'], 'AFTER')
+
     def test_booked_additional_join_cannot_open_a_different_session(self):
         self.ns['learner_series'] = Mock(return_value=(object(), {
             'id': 'S', 'linked_session_numbers': {1}, 'additional_meeting_access': True}))
@@ -1774,7 +1925,7 @@ class ArchiveWorkerTests(unittest.TestCase):
                   'saved_name': 'existing/module/session/recording.mp4' if exists else None}]]),
             'storage_client': lambda: client, 'CONTAINER': 'session-recordings', 'archive_prefix': archive_prefix,
             'transcript_text': transcript_text, 'transcript_timing_ready': lambda artifact: timed,
-            'artifact_metadata': artifact_metadata,
+            'artifact_metadata': artifact_metadata, 'active_artifacts': active_artifacts,
             'save_transcript_timing': Mock(), 'TransferProgress': Mock(), 'byte_count': byte_count,
             'save_archive': Mock(), 'tempfile': tempfile, 'sleep': Mock(),
             'copy_matched_recording': Mock(return_value=False),
@@ -1794,7 +1945,7 @@ class ArchiveWorkerTests(unittest.TestCase):
         reporter.update.side_effect = lambda phase, *args, **kwargs: setattr(reporter, 'phase', phase)
         if cloud_error:
             self.ns['copy_matched_recording'].side_effect = cloud_error
-        functions(ROOT / 'session_archive.py', {'archive_series'}, self.ns)
+        functions(ROOT / 'session_archive.py', {'ArchiveResult', 'archive_series'}, self.ns)
         return self.ns['archive_series']('S', lease_id='owned-lease', artifact_ids=artifact_ids), blob
 
     def test_targeted_recovery_skips_other_artifacts_and_attendance_exports(self):
@@ -1803,6 +1954,48 @@ class ArchiveWorkerTests(unittest.TestCase):
         blob.exists.assert_not_called()
         self.storage.upload_blob.assert_not_called()
         self.ns['save_archive'].assert_not_called()
+
+    def attendance_archive(self, *, failure=None, original_failure=False, malformed=False):
+        self.archive(state='ready')
+        client = Mock()
+        csv_blob, original_blob = Mock(), Mock()
+        client.get_blob_client.side_effect = [csv_blob, original_blob]
+        if failure:
+            (original_blob if original_failure else csv_blob).upload_blob.side_effect = failure
+        self.ns.update(storage_client=lambda: client, json=json, attendance_csv=attendance_csv,
+                       result_rows=lambda series: [{'id': 'O', 'reportReady': True, 'sessionNumber': 1,
+                           'attendance': [{'name': 'Learner', 'email': 'learner@example.invalid', **({} if malformed else {'seconds': 200})}]}])
+        self.ns['read'].side_effect = [[{'id': 'S', 'module_catalogue_id': 'M'}],
+                                      [{'group_id': 'G'}], [{'id': 'O', 'session_number': 1}], [],
+                                      [{'raw_data': {'duration': 200}}]]
+        return self.ns['archive_series']('S'), csv_blob, original_blob
+
+    def test_attendance_archives_keep_the_csv_and_original_teams_evidence(self):
+        errors, csv_blob, original_blob = self.attendance_archive()
+        self.assertEqual(errors, [])
+        self.assertIn(b'learner@example.invalid', csv_blob.upload_blob.call_args.args[0])
+        self.assertEqual(json.loads(original_blob.upload_blob.call_args.args[0]), [{'raw_data': {'duration': 200}}])
+        self.assertEqual(csv_blob.upload_blob.call_args.kwargs, {'overwrite': True})
+        self.assertEqual(original_blob.upload_blob.call_args.kwargs, {'overwrite': True})
+
+    def test_attendance_failure_reports_the_storage_stage_without_private_error_text(self):
+        for original in (False, True):
+            with self.subTest(original=original):
+                failure = self.http_error('private credentials https://private.invalid?token=secret')
+                failure.status_code = 403
+                errors, csv_blob, original_blob = self.attendance_archive(failure=failure, original_failure=original)
+                phase = 'uploading_original' if original else 'uploading_csv'
+                self.assertIn(f'during {phase} (HttpResponseError, HTTP 403)', errors[0])
+                self.assertNotIn('private', errors[0])
+                self.assertNotIn('token', str(self.ns['log'].warning.call_args))
+                if not original:
+                    original_blob.upload_blob.assert_not_called()
+
+    def test_attendance_export_failure_is_not_misreported_as_an_upload_failure(self):
+        errors, csv_blob, original_blob = self.attendance_archive(malformed=True)
+        self.assertIn('during exporting (KeyError)', errors[0])
+        csv_blob.upload_blob.assert_not_called()
+        original_blob.upload_blob.assert_not_called()
 
     def test_ready_recording_does_not_redownload_or_reupload(self):
         errors, blob = self.archive(state='ready')
@@ -2037,16 +2230,30 @@ class ArchiveWorkerTests(unittest.TestCase):
         self.assertEqual(self.ns['save_archive'].call_args.kwargs['text'], 'Speaker: Hello')
         blob.upload_blob.assert_called_once_with(b'Speaker: Hello', overwrite=True)
 
+    def test_rejected_microsoft_transcript_stays_retryable_and_a_later_download_restores_text(self):
+        errors, _ = self.archive(exists=False, kind='transcript', http_status=400)
+        self.assertEqual(len(errors), 1)
+        self.assertIn('HTTP 400', errors[0])
+        self.assertEqual(self.ns['save_archive'].call_args.kwargs['state'], 'failed')
+        self.storage.upload_blob.assert_not_called()
+        self.assertNotIn('synthetic private response', errors[0])
+        errors, _ = self.archive(state='failed', exists=False, kind='transcript')
+        self.assertEqual(errors, [])
+        self.assertEqual(self.ns['save_archive'].call_args.kwargs['text'], 'Speaker: Hello')
+        self.assertNotIn('state', self.ns['save_archive'].call_args.kwargs)
+
     def worker(self, *, queued=True, partial=False):
         cursor = Mock(); cursor.__enter__ = Mock(return_value=cursor); cursor.__exit__ = Mock(return_value=False)
         cursor.fetchone.side_effect = [('S', True), None] if queued else [None]
         self.views.curriculum_teams_meeting_artifacts = Mock(return_value=Response(json.dumps({'errors': ['partial'] if partial else []}), 207 if partial else 200))
         ns = {'BaseCommand': object, 'CommandError': RuntimeError, 'json': json, 'uuid': uuid, 'logging': logging,
             're': re,
+            'archive_runtime_preflight': Mock(return_value='synthetic:instance:1:s3'),
             'connections': {'default': types.SimpleNamespace(cursor=lambda: cursor)},
             'transaction': types.SimpleNamespace(atomic=nullcontext), 'archive_series': Mock(return_value=[]),
             'reconcile_component_links': Mock(return_value=0),
             'sync_post_lecture_feedback': Mock(),
+            'sync_unmatched_attendance': Mock(),
             'RequestFactory': lambda: types.SimpleNamespace(post=lambda path: types.SimpleNamespace())}
         tree = ast.parse((ROOT / 'management/commands/process_session_results.py').read_text(encoding='utf-8'))
         node = next(n for n in tree.body if isinstance(n, ast.ClassDef))
@@ -2059,6 +2266,20 @@ class ArchiveWorkerTests(unittest.TestCase):
         command.handle(limit=2, scheduled=False, provision_container=False)
         self.views.curriculum_teams_meeting_artifacts.assert_not_called()
         ns['archive_series'].assert_not_called()
+
+    def test_worker_failure_logs_origin_and_lease_without_private_exception_text(self):
+        command, ns, cursor = self.worker()
+        self.views.curriculum_teams_meeting_artifacts.side_effect = RuntimeError('private-token@example.invalid')
+        with self.assertLogs(level='INFO')as logs, self.assertRaisesRegex(RuntimeError,'Some session jobs need retry'):
+            command.handle(limit=1,scheduled=False,provision_container=False)
+        output='\n'.join(logs.output)
+        self.assertIn('runtime=synthetic:instance:1:s3',output)
+        self.assertIn('phase=graph_sync error_type=RuntimeError',output)
+        self.assertIn('lease=',output)
+        self.assertNotIn('private-token',output)
+        finish=next(call for call in cursor.execute.call_args_list if 'finished_at=now()'in call.args[0])
+        self.assertEqual(finish.args[1][0],'failed')
+        self.assertNotIn('private-token',str(finish.args[1]))
 
     def test_worker_claims_with_lock_and_finishes_only_owned_lease(self):
         command, ns, cursor = self.worker()
@@ -2074,6 +2295,7 @@ class ArchiveWorkerTests(unittest.TestCase):
         self.assertTrue(self.views.curriculum_teams_meeting_artifacts.call_args.args[0].session_result_force)
         ns['archive_series'].assert_called_once_with('S', lease_id=queries[1].args[1][0])
         ns['reconcile_component_links'].assert_called_once_with('S')
+        ns['sync_unmatched_attendance'].assert_called_once_with('S')
 
     def test_targeted_worker_limits_both_queued_and_expired_jobs_to_requested_series(self):
         command, ns, cursor = self.worker()
@@ -2116,7 +2338,7 @@ class ArchiveWorkerTests(unittest.TestCase):
         self.assertIn("OR (session_result_jobs.attempts>=8", requeue)
         self.assertIn("session_result_jobs.finished_at < now()-interval '6 hours'", requeue)
         self.assertIn("session_result_jobs.finished_at < now()-interval '1 hour'", requeue)
-        self.assertIn("pending_artifact.artifact_type='recording'", requeue)
+        self.assertIn("pending_artifact.artifact_type IN ('recording','transcript')", requeue)
         self.assertIn("coalesce(pending_archive.status,'')<>'ready'", requeue)
         self.assertIn('later.live_session_id=session_result_jobs.live_session_id', requeue)
         self.assertIn("later.status NOT IN ('cancelled','deleted','superseded')", requeue)

@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { RefreshCw, X } from 'lucide-react';
@@ -38,7 +39,7 @@ export default function SyncReviewDrawer({ data, issues, bookings, pending, busy
     <aside ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId} className="absolute inset-y-0 right-0 flex w-full max-w-[520px] flex-col border-l border-background-200 bg-white shadow-2xl">
       <header className="flex items-start justify-between gap-3 border-b border-background-200 p-5">
         <div><h2 id={titleId} className="text-base font-bold">Sync & booking details</h2><p className="mt-1 text-xs text-foreground-500">Calendar availability and LMS booking comparison</p></div>
-        <button ref={closeButton} type="button" aria-label="Close sync details" className="rounded-md p-1.5 text-foreground-500 hover:bg-background-100" onClick={onClose}><X size={18} /></button>
+        <RecordingButton variant="icon" ref={closeButton} type="button" aria-label="Close sync details" className="rounded-md p-1.5 text-foreground-500 hover:bg-background-100" onClick={onClose}><X size={18} /></RecordingButton>
       </header>
       <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-5 scrollbar-slim">
         <section aria-label="Calendar availability" className="rounded-xl border border-background-200 p-4">
@@ -57,7 +58,7 @@ export default function SyncReviewDrawer({ data, issues, bookings, pending, busy
             <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-semibold">{item.coachEmail ? coachName(item.coachEmail) : 'Calendar check'}</p>
               <span className={`rounded-full px-2 py-1 text-[10px] font-medium ${item.retryable === false ? 'bg-amber-50 text-amber-900' : 'bg-background-100 text-foreground-600'}`}>{item.retryable === false ? 'Account action required' : 'Temporary check failure'}</span></div>
             <p className="mt-2 text-xs leading-5 text-foreground-600">{calendarErrorLabel(item.code)}</p>
-            {item.coachEmail && <button type="button" className={`${action} mt-3`} onClick={() => onViewCoach(item.coachEmail)} aria-label={`View calendar for ${coachName(item.coachEmail)}`}>View coach calendar</button>}
+            {item.coachEmail && <RecordingButton type="button" className={`${action} mt-3`} onClick={() => onViewCoach(item.coachEmail)} aria-label={`View calendar for ${coachName(item.coachEmail)}`}>View coach calendar</RecordingButton>}
           </li>)}</ul>
           {issues.some(item => item.retryable === false) && <p className="mt-3 text-xs leading-5 text-foreground-500">Account failures pause automatic retries for up to 24 hours. After correcting the saved account, mailbox or app access, recheck calendars.</p>}
         </section>
@@ -71,7 +72,7 @@ export default function SyncReviewDrawer({ data, issues, bookings, pending, busy
           </li>)}</ul>
         </section>
       </div>
-      <footer className="flex items-center justify-between gap-3 border-t border-background-200 p-4"><p className="text-xs text-foreground-500">Times in {data.timeZone}</p><button type="button" className={`${action} inline-flex items-center gap-2`} disabled={busy} onClick={onRefresh}><RefreshCw size={14} aria-hidden="true" />Recheck calendars</button></footer>
+      <footer className="flex items-center justify-between gap-3 border-t border-background-200 p-4"><p className="text-xs text-foreground-500">Times in {data.timeZone}</p><RecordingButton type="button" className={`${action} inline-flex items-center gap-2`} disabled={busy} onClick={onRefresh}><RefreshCw size={14} aria-hidden="true" />Recheck calendars</RecordingButton></footer>
     </aside>
   </div>, document.body);
 }

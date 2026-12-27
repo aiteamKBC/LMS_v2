@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
+import { useEmbeddedVideoPlayback } from './embeddedVideoPlayback';
 
 /* ═══════════════════════════════════════════════════════
    VIDEO PLAYER — renders the right player for a URL and
    reports real playback progress (duration, currentTime,
    ended) upward. Supports:
      - YouTube  (via the IFrame Player API — real duration/time/end)
-     - Vimeo    (plain iframe; no progress events -> onUnsupported)
+     - Vimeo, Bunny Stream and other embeds (iframe; playback
+       events over postMessage, else -> onUnsupported)
      - direct file .mp4/.webm/... (HTML5 <video> — native events)
    ═══════════════════════════════════════════════════════ */
 
@@ -214,10 +216,20 @@ export function VideoPlayer({
     };
   }, [parsed.kind, parsed.youTubeId]);
 
-  // ── Vimeo / unknown: plain iframe, no progress events ──
+  // ── Vimeo / Bunny / unknown embeds: playback events over postMessage ──
+  const embedFrame = useRef<HTMLIFrameElement | null>(null);
+  const embed = useEmbeddedVideoPlayback(embedFrame, parsed.src, parsed.kind === 'vimeo', {
+    onDuration: seconds => cbRef.current.onDuration?.(seconds),
+    onProgress: seconds => cbRef.current.onProgress?.(seconds),
+    onPlayingChange: playing => cbRef.current.onPlayingChange?.(playing),
+    onEnded: () => cbRef.current.onEnded?.(),
+    onUnsupported: () => cbRef.current.onUnsupported?.(),
+  });
+
+  // The Drive preview page has no playback API, so it cannot report time.
   useEffect(() => {
-    if (parsed.kind === 'vimeo' || useProviderPreview) cbRef.current.onUnsupported?.();
-  }, [parsed.kind, useProviderPreview]);
+    if (useProviderPreview) cbRef.current.onUnsupported?.();
+  }, [useProviderPreview]);
 
   if (parsed.kind === 'youtube') {
     return <div ref={mountRef} className="absolute inset-0 w-full h-full [&>div]:w-full [&>div]:h-full" />;
@@ -272,10 +284,12 @@ export function VideoPlayer({
     );
   }
 
-  // Vimeo / unknown — plain embed (progress tracked via onUnsupported fallback).
+  // Vimeo / Bunny / unknown — embed reporting playback over postMessage.
   return (
     <iframe
+      ref={embedFrame}
       src={parsed.src}
+      onLoad={embed.onFrameLoad}
       title={title}
       className="absolute inset-0 w-full h-full"
       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"

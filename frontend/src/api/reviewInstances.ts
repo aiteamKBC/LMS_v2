@@ -8,6 +8,7 @@ import type { BookingCalendarRules } from './learnerCalendar';
  * coach form is never hard-coded per Review type.
  */
 import { coachFetch } from '@/lib/coachFetch';
+import { coachViewAs } from '@/lib/coachViewAs';
 import { saveReviewPdfResponse } from './reviewPdf';
 import type { CoachMeetingArtifactsResponse, CoachMeetingSummary, CoachMeetingSummaryPayload } from '@/pages/coach/shared/calendarEvents';
 
@@ -39,6 +40,12 @@ export interface ReviewFieldDefinition {
   answeredAt?: string | null;
   yesFields?: ReviewFieldDefinition[];
   noFields?: ReviewFieldDefinition[];
+}
+
+export interface ReviewSummaryAddendum {
+  text: string;
+  savedAt: string;
+  savedBy: string;
 }
 
 export interface ReviewSectionDefinition {
@@ -111,6 +118,15 @@ export interface ReviewProgressSnapshot {
   weeksElapsed: number | null;
   programmeTimeline?: { startDate: string; asOfDate: string; gatewayDate: string | null; endDate: string | null } | null;
   programmeProgress: ReviewProgressMetric;
+  /** Frozen main-activity target for the coach form only. Historical snapshots
+   * without this field retain their original target in every view. */
+  coachProgrammeTarget?: Pick<ReviewProgressMetric,
+    'expected' | 'planned' | 'expectedPercent' | 'variancePercent' | 'varianceDirection'> & { formulaVersion: string };
+  /** Frozen Main-only actual/target population for the coach form. Older
+   * snapshots omit this additive field and retain their original display. */
+  coachProgrammeProgress?: ReviewProgressMetric;
+  /** Required-badge activities and their scheduled deadlines, frozen on Calculate. */
+  requiredProgrammeProgress?: ReviewProgressMetric & { formulaVersion: string; unresolvedActivities: number };
   offTheJobHours: ReviewProgressMetric;
   /** Additive and optional so signed snapshots from before this contract keep
    * rendering without being reinterpreted. */
@@ -159,9 +175,36 @@ export interface PreviousReviewSession {
   transcriptText: string;
   transcriptAvailable: boolean;
   transcriptTruncated: boolean;
+  planningTargets?: McmTarget[];
 }
 
+export interface McmTarget {
+  id: string;
+  focus: string;
+  evidence: string;
+  dueAt: string | null;
+  /** Calendar month for imported Aptem MCM targets (YYYY-MM). */
+  dueMonth?: string;
+  /** Local editor value retained until a valid UK time can be converted. */
+  dueLocal?: string;
+}
+
+export type McmTargetOutcome = 'achieved' | 'partial' | 'not-achieved' | 'not-reviewed';
+
+export interface McmPlanning {
+  targets: McmTarget[];
+  legacyTargets: McmTarget[];
+  previousInstanceId: string | null;
+  previousTargets: McmTarget[];
+  previousOutcomes: Record<string, McmTargetOutcome>;
+}
+
+export const MCM_TARGETS_KEY = '__mcm_agreed_targets_v1__';
+export const MCM_OUTCOMES_KEY = '__mcm_previous_target_outcomes_v1__';
+
 export interface ReviewInstanceFormDefinition {
+  mcmPlanning?: McmPlanning;
+  reviewPlanning?: McmPlanning;
   /** Historical adapters can reuse the Review Workspace without enabling writes. */
   readOnly?: boolean;
   source?: 'curriculum' | 'aptem' | string;
@@ -195,6 +238,16 @@ export interface ReviewInstanceFormDefinition {
   progressVersion?: string;
   canCalculateProgress?: boolean;
   summaryBinding?: CoachMeetingArtifactsResponse['summaryBinding'];
+  progressReviewCompletion?: {
+    enabled: boolean;
+    summaryFieldId: string;
+    stage: 'preparing' | 'awaiting-signatures' | 'completed';
+    summarySavedAt?: string | null;
+    summarySavedBy?: string | null;
+    signatureNotice: string;
+    canAddSummary?: boolean;
+    addendum?: ReviewSummaryAddendum | null;
+  } | null;
   /** Approved template rendered for admin view-as without an LMS overlay. */
   previewOnly?: boolean;
   noApprovedMigratedTemplate?: boolean;
@@ -202,6 +255,7 @@ export interface ReviewInstanceFormDefinition {
   canInitialize?: boolean;
   /** Server eligibility for the assigned coach's correction workflow. */
   canReopen?: boolean;
+  canCancelMeeting?: boolean;
   sourceStatus?: string;
   localStatus?: string | null;
   bookingCalendar?: BookingCalendarRules;
@@ -234,6 +288,10 @@ export interface ReviewInstanceFormDefinition {
   /** MCM coach surface only. Omitted for Progress Reviews and unmapped legacy
    * instances. The formal answer is still attached to the field in sections. */
   meetingSummarySource?: ReviewMeetingSummarySource;
+  /** The coach's MCM mark copied to that month's Monthly Log. */
+  coachMonthlyLog?: { status: 'synced' | 'already-synced' | 'pending' | 'failed' | 'skipped'; month?: string; message?: string };
+  /** Server-resolved Monthly Log owner and target month for the coach's MCM review. */
+  monthlyLogPreview?: { learnerId: number; month: string };
   instance: {
     id: string;
     reviewTemplateId: string;
@@ -249,6 +307,9 @@ export interface ReviewInstanceFormDefinition {
     id: string;
     name: string;
     reviewTypeCode?: string;
+    /** Stable family for display, including imported Skills Radar reviews. */
+    reviewFamily?: string | null;
+    topic?: string | null;
     signatures: Record<ReviewParticipantRole, boolean>;
     visibleTo: Record<ReviewParticipantRole, boolean>;
     recurrence: { interval: number; unit: string };
@@ -291,10 +352,38 @@ async function readJsonResponse<T>(response: Response): Promise<T> {
 const instanceUrl = (instanceId: string) => `/coach_api/coach/reviews/${encodeURIComponent(instanceId)}`;
 const migratedUrl = (instanceId: string) => `/coach_api/migrated-reviews/${encodeURIComponent(instanceId)}`;
 
+export async function fetchNextMcmSelection(instanceId: string, signal?: AbortSignal) {
+  return readJsonResponse<{ reviewKey: string | null }>(await coachFetch(`${instanceUrl(instanceId)}/next-mcm`, {
+    signal, cache: 'no-store',
+  }));
+}
+
+export async function saveNextMcmSelection(instanceId: string, reviewKey: string, expectedReviewKey: string | null) {
+  return readJsonResponse<{ reviewKey: string }>(await coachFetch(`${instanceUrl(instanceId)}/next-mcm`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reviewKey, expectedReviewKey }),
+  }));
+}
+
+export async function saveProgressReviewSummary(instanceId: string, summary: string, answerVersion?: string, reviewRevision?: number) {
+  return readJsonResponse<ReviewInstanceFormDefinition>(await coachFetch(`${migratedUrl(instanceId)}/summary/finalise`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ summary, answerVersion, reviewRevision }),
+  }));
+}
+
+export async function generateMigratedTeamsSummary(instanceId: string, answerVersion?: string, reviewRevision?: number,
+  reviewAnswers?: Record<string, unknown>) {
+  return readJsonResponse<CoachMeetingArtifactsResponse>(await coachFetch(`${migratedUrl(instanceId)}/summary/from-teams`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ generateSummary: true, answerVersion, reviewRevision, reviewAnswers }),
+  }));
+}
+
 export async function fetchMigratedReviewIntelligence(
   instanceId: string,
   signal?: AbortSignal,
-  options: { refresh?: boolean; generateSummary?: boolean } = {},
+  options: { refresh?: boolean; generateSummary?: boolean; reviewAnswers?: Record<string, unknown> } = {},
 ): Promise<CoachMeetingArtifactsResponse> {
   const path = options.refresh ? 'check-session' : 'intelligence';
   return readJsonResponse<CoachMeetingArtifactsResponse>(await coachFetch(`${migratedUrl(instanceId)}/${path}`, {
@@ -302,7 +391,7 @@ export async function fetchMigratedReviewIntelligence(
     ...(options.refresh ? { method: 'POST' } : {}),
     ...(options.refresh && options.generateSummary ? {
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ generateSummary: true }),
+      body: JSON.stringify({ generateSummary: true, ...(options.reviewAnswers !== undefined ? { reviewAnswers: options.reviewAnswers } : {}) }),
     } : {}),
   }));
 }
@@ -320,9 +409,10 @@ export async function saveMigratedMeetingSummary(instanceId: string, summary: Co
   );
 }
 
-export async function uploadMigratedSummaryTranscript(instanceId: string, transcript: File): Promise<CoachMeetingArtifactsResponse> {
+export async function uploadMigratedSummaryTranscript(instanceId: string, transcript: File, reviewAnswers?: Record<string, unknown>): Promise<CoachMeetingArtifactsResponse> {
   const body = new FormData();
   body.append('transcript', transcript);
+  if (reviewAnswers !== undefined) body.append('reviewAnswers', JSON.stringify(reviewAnswers));
   return readJsonResponse<CoachMeetingArtifactsResponse>(await coachFetch(`${migratedUrl(instanceId)}/summary/from-upload`, {
     method: 'POST', body,
   }));
@@ -331,6 +421,7 @@ export async function uploadMigratedSummaryTranscript(instanceId: string, transc
 export interface MigratedAnswerWrite {
   answerVersion?: string;
   editedFields?: string[];
+  reviewPlanning?: { targets: McmTarget[]; previousOutcomes?: { previousInstanceId: string | null; statuses: Record<string, McmTargetOutcome> } };
 }
 
 export async function submitMigratedReview(instanceId: string, answers: Record<string, unknown>, version?: MigratedAnswerWrite) {
@@ -342,6 +433,14 @@ export async function submitMigratedReview(instanceId: string, answers: Record<s
 export async function signMigratedReviewAsCoach(instanceId: string, signature: string, reviewRevision?: number) {
   return readJsonResponse<ReviewInstanceFormDefinition>(await coachFetch(`${migratedUrl(instanceId)}/coach-sign`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ signature, reviewRevision }),
+  }));
+}
+
+export async function retryCoachMonthlyLogSignature(instanceId: string, migrated: boolean) {
+  const path = migrated ? `${migratedUrl(instanceId)}/coach-sign` : `${instanceUrl(instanceId)}/signatures`;
+  return readJsonResponse<ReviewInstanceFormDefinition>(await coachFetch(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(migrated ? { retryMonthlyLogSignature: true } : { role: 'advisor', retryMonthlyLogSignature: true }),
   }));
 }
 
@@ -367,14 +466,14 @@ export async function downloadReviewInstancePdf(instanceId: string): Promise<voi
  * both ends of the window -- the learner's own programme start date and its
  * own clock -- so no date is sent from here.
  */
-export async function calculateReviewInstanceProgress(instanceId: string) {
-  const response = await coachFetch(`${instanceUrl(instanceId)}/progress`, { method: 'POST' });
+export async function calculateReviewInstanceProgress(instanceId: string, signal?: AbortSignal) {
+  const response = await coachFetch(`${instanceUrl(instanceId)}/progress`, { method: 'POST', signal });
   return readJsonResponse<ReviewInstanceFormDefinition>(response);
 }
 
-export async function calculateMigratedReviewProgress(instanceId: string, progressVersion: string) {
+export async function calculateMigratedReviewProgress(instanceId: string, progressVersion: string, signal?: AbortSignal) {
   return readJsonResponse<ReviewInstanceFormDefinition>(await coachFetch(`${migratedUrl(instanceId)}/progress`, {
-    method: 'POST',
+    method: 'POST', signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ progressVersion }),
   }));
@@ -397,6 +496,21 @@ export async function openReviewInstanceForEvent(eventKey: string) {
 export async function fetchReviewInstanceForm(instanceId: string, signal?: AbortSignal) {
   const response = await coachFetch(instanceUrl(instanceId), { signal });
   return readJsonResponse<ReviewInstanceFormDefinition>(response);
+}
+
+export interface AutomaticReviewSession {
+  state: 'waiting' | 'checked' | 'failed';
+  poll: boolean;
+  evidenceVersion?: string | null;
+  resources?: Omit<NonNullable<CoachMeetingArtifactsResponse['intelligence']>, 'summaryStatus'> | null;
+  draft?: { text: string; generatedAt: string; truncated: boolean };
+  generationFailed?: boolean;
+}
+
+export async function fetchAutomaticReviewSession(instanceId: string, signal: AbortSignal) {
+  return readJsonResponse<{ session: AutomaticReviewSession | null }>(
+    await coachFetch(`${instanceUrl(instanceId)}/automatic-session`, { signal, cache: 'no-store' }),
+  );
 }
 
 export async function initializeMigratedReview(instanceId: string) {
@@ -460,6 +574,17 @@ export async function rescheduleMigratedReview(
   return readJsonResponse<ReviewInstanceFormDefinition>(response);
 }
 
+export async function cancelMigratedReviewMeeting(instanceId: string) {
+  const response = await coachFetch('/coach_api/coach/timetable/events/action', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ eventKey: instanceId, action: 'cancel' }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.message || data.detail || 'The meeting could not be cancelled.');
+  }
+}
+
 export async function fetchPreviousReviewSession(instanceId: string, signal?: AbortSignal) {
   const response = await coachFetch(`${instanceUrl(instanceId)}/previous`, { signal });
   return readJsonResponse<PreviousReviewSession>(response);
@@ -495,9 +620,10 @@ export async function completeReviewInstance(instanceId: string, answers?: Recor
   return readJsonResponse<ReviewInstanceFormDefinition>(response);
 }
 
-export async function generateReviewMeetingSummary(instanceId: string, transcript?: File) {
-  const body = transcript ? new FormData() : undefined;
+export async function generateReviewMeetingSummary(instanceId: string, transcript?: File, reviewAnswers?: Record<string, unknown>) {
+  const body = transcript || reviewAnswers !== undefined ? new FormData() : undefined;
   if (body && transcript) body.append('transcript', transcript);
+  if (body && reviewAnswers !== undefined) body.append('reviewAnswers', JSON.stringify(reviewAnswers));
   const response = await coachFetch(`${instanceUrl(instanceId)}/meeting-summary`, {
     method: 'POST',
     body,
@@ -643,8 +769,27 @@ export async function fetchCoachReviewSlots(
   learnerId: number | string,
   date: string,
   durationMinutes: number,
-  options: { excludeEventKey?: string; signal?: AbortSignal } = {},
+  options: { excludeEventKey?: string; signal?: AbortSignal; onCalendarConflict?: (count: number) => void; onBookingReleased?: (eventKeys: string[]) => void } = {},
 ): Promise<string[]> {
+  // Admin view-as is read-only on the server; its availability view must stay
+  // usable without submitting the coach-only reconciliation write.
+  if (!coachViewAs()) {
+    const syncResponse = await coachFetch('/coach_api/coach/reviews/outlook-reconcile', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date }), signal: options.signal,
+    });
+    const sync = await readJsonResponse<{
+      needsReview?: number; releasedEventKeys?: string[]; unverified?: boolean; message?: string;
+    }>(syncResponse);
+    // An unfinished Outlook check is reported in the body rather than as a
+    // server error, so a healthy release is not recorded as serving 5xx.
+    // Booking still stops here until the check succeeds.
+    if (sync.unverified) {
+      throw new Error(sync.message || 'Could not verify the Review bookings with Outlook. Retry.');
+    }
+    options.onCalendarConflict?.(sync.needsReview ?? 0);
+    options.onBookingReleased?.(sync.releasedEventKeys ?? []);
+  }
   const query = new URLSearchParams({ learnerId: String(learnerId), date, durationMinutes: String(durationMinutes) });
   if (options.excludeEventKey) query.set('excludeEventKey', options.excludeEventKey);
   const response = await coachFetch(`/coach_api/coach/reviews/availability?${query}`, { signal: options.signal });

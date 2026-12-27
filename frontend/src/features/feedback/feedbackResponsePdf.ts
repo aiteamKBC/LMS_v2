@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 
 import type { FeedbackAnswerValue, FeedbackQuestion, FeedbackResponse } from '@/api/feedback';
+import { feedbackRespondentLabel } from './feedbackRespondentLabel';
 
 const PAGE_WIDTH = 210;
 const PAGE_HEIGHT = 297;
@@ -117,7 +118,7 @@ export async function buildFeedbackResponsePdf(response: FeedbackResponse) {
   y = 43;
 
   const details: Array<[string, string]> = [
-    [response.formType === 'post_progress_review_employer' ? 'Employer' : 'Learner', response.learnerName || 'Not recorded'],
+    [feedbackRespondentLabel(response), response.learnerName || 'Not recorded'],
     ['Form', response.formTitle || 'Feedback form'],
     ['Submitted', formatDate(response.submittedAt)],
     ['Programme', response.programme || 'Not recorded'],

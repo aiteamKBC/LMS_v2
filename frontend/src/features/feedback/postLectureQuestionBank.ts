@@ -21,6 +21,7 @@ export const QUESTION_BANK_ANSWER_TYPES = [
 ] as const;
 
 export function questionBankAnswerLabel(question: FeedbackQuestion) {
+  if (question.type === 'yes_no_link') return 'Yes / No with Link';
   const value = question.type === 'rating' && question.config.display === 'stars' ? 'stars' : question.type;
   return QUESTION_BANK_ANSWER_TYPES.find(type => type.value === value)?.label || question.type;
 }

@@ -1,0 +1,650 @@
+:global(.dashboard-theme .workspace-main .programmes-page).page {
+  position: relative;
+  isolation: isolate;
+  background: linear-gradient(145deg, #faf8fd, #f5f1fa 55%, #faf8fb) !important;
+}
+.hero {
+  overflow: hidden;
+  border: 1px solid #ded4eb;
+  border-radius: 16px;
+  background: linear-gradient(112deg, #ffffffc9, #faf7ffed 64%, #f0eaf8e8);
+  box-shadow: 0 5px 24px -18px #8352b647;
+}
+.heroBody { padding: 24px 26px; }
+.heroContent { display: flex; align-items: center; gap: 18px; }
+.heroIcon {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border: 1px solid #e3d7f0;
+  border-radius: 16px;
+  background: #f1eafa;
+  color: #7541b6;
+}
+.heroCopy { min-width: 0; flex: 1; }
+.eyebrow { color: #8e6ca9; font-size: 10px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; }
+.heroTitle { margin-top: 5px; color: #4c2675; font-size: 24px; font-weight: 700; line-height: 1.3; }
+.heroDescription { max-width: 650px; margin-top: 6px; color: #71627d; font-size: 13px; line-height: 1.6; }
+.heroSummary { margin-top: 6px; color: #806b90; font-size: 12px; font-weight: 600; }
+.heroActions { display: flex; flex-wrap: wrap; gap: 8px; }
+.primaryAction, .secondaryAction {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid #ded1eb;
+  border-radius: 12px;
+  background: #fff;
+  color: #63349b;
+  font-size: 12px;
+  font-weight: 700;
+  transition: background .2s, box-shadow .2s;
+}
+.primaryAction { border-color: #5a2b8d; background: #6836a2; color: #fff; box-shadow: 0 5px 14px -8px #67349b; }
+.primaryAction:hover { background: #542781; }
+.secondaryAction:hover { background: #f4eafa; }
+.primaryAction:focus-visible, .secondaryAction:focus-visible { outline: 3px solid #bd92ec; outline-offset: 3px; }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.stat {
+  min-width: 0;
+  padding: 17px 20px;
+  border: 1px solid #ddcfec;
+  border-radius: 16px;
+  background: linear-gradient(155deg, #fff 40%, #f8f4ffed);
+  box-shadow: 0 5px 22px -17px #7042b657, inset 0 1px 0 #fff;
+}
+.statHeading { display: flex; align-items: center; gap: 8px; color: #756184; }
+.statHeading svg, .statHeading i { color: #7541b6; }
+.statValue { margin-top: 7px; color: #4e2676; font-size: 27px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.statDetail { margin-top: 5px; color: #756a7f; font-size: 11px; font-weight: 600; line-height: 1.5; }
+:global(.dashboard-theme .workspace-main) .page :global(.programmes-search-panel) {
+  border-color: #e3d9ec !important;
+  background: #ffffffed !important;
+  box-shadow: 0 3px 12px -11px #47205b40 !important;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programmes-card.programme-color-card) {
+  border-color: #e7dfed !important;
+  background: #ffffffed !important;
+  box-shadow: 0 3px 12px -11px #47205b40 !important;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programmes-card.programme-color-card:hover) {
+  border-color: #ae8acb !important;
+  box-shadow: 0 8px 24px -16px #7042b6 !important;
+}
+/* Keep the programme cards and their controls visually consistent. */
+.standardDetails > span { border-radius: 8px; }
+:global(.dashboard-theme .workspace-main) .page :global(.programmes-card.programme-color-card) {
+  border-radius: 12px;
+  padding: 20px;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-button) {
+  margin-bottom: 14px;
+  padding: 10px;
+  border-radius: 8px;
+  box-shadow: none;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics) {
+  gap: 8px;
+  padding: 12px;
+  border-radius: 8px;
+  border-color: #ece6f1 !important;
+  background: #faf8fc !important;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metric) {
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px #ece6f1 !important;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .progress {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #ece6f1;
+  border-radius: 8px;
+  background: #fff;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .progress:hover {
+  border-color: #d7c7e8;
+  background: #fdfbff;
+}
+.progressHeading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .progressLabel {
+  color: #665874 !important;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .progressDetail {
+  color: #766882 !important;
+  font-size: 11px;
+  font-weight: 600;
+}
+.progressRow { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.progressTrack { flex: 1; min-width: 0; height: 8px; overflow: hidden; border-radius: 4px; background: #eee9f3; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .progressStatus {
+  flex-shrink: 0;
+  color: #665874 !important;
+  font-size: 11px;
+  font-weight: 600;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics [role="group"] > button) {
+  justify-content: center;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics [role="group"] > button:has(> span)::after) {
+  content: '';
+  width: 1em;
+  flex: 0 0 1em;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics [role="group"] > button > svg) {
+  width: 1em;
+  flex: 0 0 1em;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-action-button) {
+  min-height: 34px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  box-shadow: none;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-card-icon),
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-icon) {
+  border-radius: 8px;
+  box-shadow: none;
+}
+@media (min-width: 640px) {
+  :global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  :global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics > .sm\:col-span-5) {
+    grid-column: span 4 / span 4;
+  }
+}
+@media (max-width: 1199px) {
+  .heroContent { flex-wrap: wrap; }
+  .heroActions { width: 100%; padding-left: 70px; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+}
+@media (max-width: 640px) {
+  .heroBody { padding: 20px; }
+  .heroContent { align-items: flex-start; gap: 12px; }
+  .heroIcon { width: 42px; height: 42px; }
+  .heroCopy { flex-basis: calc(100% - 54px); }
+  .heroTitle { font-size: 20px; }
+  .heroActions { padding-left: 0; }
+  .heroActions button { flex: 1 1 auto; }
+  .stat { padding: 14px; }
+  .statValue { font-size: 23px; }
+}
+
+/* Programme workspace: keep these overrides local to this page, including the
+   shared learner-count controls rendered inside its cards. */
+:global(.dashboard-theme .workspace-main .programmes-page).page {
+  background: #f7f7fa !important;
+}
+.hero { border-color: #e5e2e9; border-radius: 12px; background: #fff; box-shadow: none; }
+.heroBody { padding: 20px 24px; }
+.heroContent { gap: 16px; }
+.heroIcon { width: 44px; height: 44px; border-radius: 10px; background: #f4effa; }
+.eyebrow { color: #6d5c7d; font-size: 11px; letter-spacing: .06em; }
+.heroTitle { margin-top: 2px; color: #2c2435; font-size: 22px; font-weight: 650; }
+.heroDescription { margin-top: 4px; color: #625b69; font-size: 13px; line-height: 1.5; }
+.heroSummary { color: #6f6776; font-weight: 500; }
+.primaryAction, .secondaryAction { min-height: 40px; border-radius: 8px; font-size: 13px; box-shadow: none; }
+.stats { gap: 12px; }
+.stat { padding: 16px 20px; border-color: #e5e2e9; border-radius: 12px; background: #fff; box-shadow: none; }
+.statHeading { color: #625b69; }
+.statHeading span { font-size: 12px; letter-spacing: 0; text-transform: none; }
+.statValue { margin-top: 6px; color: #30243c; font-size: 28px; }
+.statDetail { color: #625b69; font-size: 12px; font-weight: 500; }
+.programmeName { color: #26212c; font-size: 16px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+.sourceTitle { overflow-wrap: anywhere; }
+.description { margin: 0 0 14px; color: #625b69; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.warning { border-color: #e8c97e; background: #fffbef; }
+.warning > div:first-child > span { box-shadow: none; }
+.pagination { border-color: #e5e2e9; border-radius: 12px; box-shadow: none; }
+.pagination button { min-height: 40px; }
+.pagination button[aria-current="page"] { box-shadow: none; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .menuTrigger {
+  display: inline-flex; min-height: 36px; align-items: center; justify-content: center; gap: 6px;
+  padding: 7px 12px; border: 1px solid #dcd6e2; border-radius: 8px;
+  background: #fff; color: #4b3a5c !important; font-size: 12px; font-weight: 650;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .menuTrigger:hover { background: #f5f1f8; }
+.actionMenu {
+  z-index: 100; width: 208px; max-width: calc(100vw - 16px); overflow-y: auto;
+  padding: 4px; border: 1px solid #e5e2e9; border-radius: 10px; background: #fff;
+  box-shadow: 0 10px 28px rgb(35 24 45 / 16%);
+}
+.menuItem {
+  display: flex; width: 100%; min-height: 40px; align-items: center; gap: 10px; padding: 8px 10px;
+  border-radius: 6px; color: #302a36; text-align: left; font-size: 13px; font-weight: 600;
+}
+.menuItem:hover, .menuItem:focus-visible { background: #f4f0f8; outline: none; }
+.menuItem:focus-visible { box-shadow: inset 0 0 0 2px #7541b6; }
+.menuItem:disabled { cursor: not-allowed; opacity: .55; }
+.menuDestructive { color: #b42318; }
+
+:global(.dashboard-theme .workspace-main) .page :global(.programmes-search-panel) {
+  border-color: #e5e2e9 !important; border-radius: 12px; background: #fff !important; box-shadow: none !important;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programmes-card.programme-color-card) {
+  padding: 20px; border-color: #ddcfec !important; border-radius: var(--lms-radius, 16px);
+  background: linear-gradient(155deg, #fff 40%, #f8f4ffed) !important;
+  box-shadow: 0 5px 22px -17px #7042b657, inset 0 1px 0 #fff !important;
+  transform: none; transition: border-color .2s, box-shadow .2s;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programmes-card.programme-color-card:hover) {
+  transform: none; border-color: #7541b6 !important; box-shadow: 0 6px 28px -17px #7541b6 !important;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-card-accent) {
+  opacity: 0; transition: opacity .18s ease;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card:hover .programme-card-accent),
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card:focus-within .programme-card-accent) {
+  opacity: 1;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-button) {
+  padding: 12px; border-radius: 8px; margin-bottom: 12px;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-button p) {
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.4;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-label) { font-size: 11px; letter-spacing: 0; text-transform: none; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-button p:last-child) { font-size: 12px; font-weight: 500; }
+.standardDetails {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 6px 20px;
+  margin-bottom: 14px;
+}
+:global(.dashboard-theme .workspace-main) .page .standardDetails > span {
+  min-width: 0; align-items: baseline; gap: 8px; padding: 0;
+  border: 0 !important; border-radius: 0; background: transparent !important; box-shadow: none !important;
+  color: #554b60; font-size: 12px; font-weight: 500; line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+:global(.dashboard-theme .workspace-main) .page .standardDetails > span::before {
+  content: '•'; flex: none; color: #8b73a4;
+}
+:global(.dashboard-theme .workspace-main) .page .standardDetails > span > svg { display: none; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics) {
+  gap: 4px 8px; padding: 12px 0; border: 0; border-top: 1px solid #eeeaf1; border-bottom: 1px solid #eeeaf1;
+  border-radius: 0; background: transparent !important;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metric) {
+  padding: 6px 8px; background: transparent; box-shadow: none !important;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metric p:first-child),
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics > div > p:first-child) {
+  color: #625b69; font-size: 11px; letter-spacing: 0; text-transform: none;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metric p:last-child) {
+  color: #292330; font-size: 18px; font-variant-numeric: tabular-nums;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics [role="group"]) { justify-content: flex-start; gap: 6px; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics [role="group"] > button) {
+  min-height: 32px; padding: 4px 8px; color: #292330 !important; font-size: 11px; font-weight: 600;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics [role="group"] > button:has(> span)::after) {
+  content: attr(title); width: auto; flex: initial;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics [role="group"] > button:has(> span) > span) { display: none; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .progress { padding: 10px 8px; border: 0; background: #f8f7fa; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .progressLabel { font-size: 12px; letter-spacing: 0; text-transform: none; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .progressDetail,
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .progressStatus { font-size: 12px; }
+.progressTrack { height: 6px; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-action-button) {
+  min-height: 36px; padding: 7px 10px; border-radius: 8px; font-size: 12px; box-shadow: none;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-action-learners) {
+  border-color: #dcd6e2; background: #fff; color: #554b60;
+}
+:global(.dashboard-theme .workspace-main) .page :global(button:focus-visible),
+:global(.dashboard-theme .workspace-main) .page :global(input:focus-visible),
+:global(.dashboard-theme .workspace-main) .page :global(article:focus-visible) { outline: 2px solid #7541b6; outline-offset: 2px; }
+@media (max-width: 640px) {
+  .heroBody { padding: 16px; }
+  .heroTitle { font-size: 20px; }
+  .stat { padding: 14px; }
+  .statValue { font-size: 24px; }
+  :global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-action-button) { white-space: normal; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :global(.dashboard-theme .workspace-main) .page :global(*) { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+}
+
+/* Programme cards: wider editorial layout, scoped to this workspace. */
+:global(.dashboard-theme .workspace-main) .page :global(.programmes-card.programme-color-card) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas: 'header actions' 'facts facts' 'structure source' 'learners progress' 'description description';
+  align-content: start;
+  gap: 18px 28px;
+  padding: 28px 32px;
+  border-color: #e0e6ef !important;
+  background: #fff !important;
+  box-shadow: 0 3px 12px rgb(31 48 73 / 7%) !important;
+  color: #12213b;
+}
+.cardHeader { grid-area: header; margin: 0; }
+.programmeName { color: #101d35; font-size: 21px; font-weight: 700; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-card-icon) {
+  width: 46px; height: 46px; border-radius: 12px; background: #eef1ff !important; color: #5145e8 !important;
+}
+.cardActions { grid-area: actions; align-self: start; justify-self: end; margin: 0; padding: 0; border: 0; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-action-open) {
+  min-height: 40px; padding: 9px 17px; background: #4f46e5; color: #fff;
+}
+:global(.dashboard-theme .workspace-main) .page .standardDetails {
+  grid-area: facts; display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 12px; margin: 0; padding: 16px 20px; border: 1px solid #edf1f6; border-radius: 14px; background: #f6f8fb;
+}
+:global(.dashboard-theme .workspace-main) .page .standardDetails > span {
+  display: flex; flex-direction: column; gap: 3px; padding: 0 12px 0 0;
+  color: #12213b; font-size: 15px; font-weight: 700;
+}
+:global(.dashboard-theme .workspace-main) .page .standardDetails > span::before {
+  content: attr(title); color: #637a98; font-size: 12px; font-weight: 500;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-button) {
+  grid-area: source; align-self: start; margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-label) {
+  color: #617a9a !important; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-icon) { display: none; }
+:global(.dashboard-theme .workspace-main) .page .sourceTitle { color: #10203a; font-size: 16px; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics) { display: contents; }
+.structure { grid-area: structure; min-width: 0; }
+.sectionLabel { margin-bottom: 10px; color: #617a9a; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.structureCounts { display: flex; flex-wrap: wrap; gap: 8px; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metric) {
+  display: inline-flex; width: auto; align-items: baseline; gap: 5px; padding: 6px 10px;
+  border: 1px solid #dce4ee; border-radius: 7px; background: #f7f9fc; box-shadow: none !important;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metric p:first-child) { order: 2; color: #536b89; font-size: 12px; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metric p:last-child) { margin: 0; color: #10203a; font-size: 13px; }
+.learners { grid-area: learners; min-width: 0; padding: 0; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .progress {
+  grid-area: progress; align-self: start; padding: 0; background: transparent; border: 0;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .progressLabel,
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .progressDetail,
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .progressStatus { color: #536b89 !important; }
+.description { grid-area: description; margin: 0; }
+@media (max-width: 767px) {
+  :global(.dashboard-theme .workspace-main) .page :global(.programmes-card.programme-color-card) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'header' 'actions' 'facts' 'structure' 'learners' 'source' 'progress' 'description';
+    gap: 16px; padding: 20px;
+  }
+  .cardActions { justify-self: stretch; }
+  :global(.dashboard-theme .workspace-main) .page .standardDetails { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 14px; }
+}
+
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics) > .learners { grid-area: learners; }
+
+.cardContainer { container-type: inline-size; min-width: 0; }
+@container (max-width: 700px) {
+  :global(.dashboard-theme .workspace-main) .page :global(.programmes-card.programme-color-card) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'header' 'actions' 'facts' 'structure' 'learners' 'source' 'progress' 'description';
+    gap: 16px; padding: 20px;
+  }
+  .cardActions { justify-self: stretch; }
+  :global(.dashboard-theme .workspace-main) .page .standardDetails { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 14px; }
+}
+
+/* Programme cards: reference layout, with the existing programme actions and data. */
+:global(.dashboard-theme .workspace-main) .page :global(.programmes-card.programme-color-card) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'header' 'source' 'facts' 'structure' 'learners' 'progress' 'description' 'actions';
+  gap: 22px; padding: 0; border-color: #ddd7ee !important; border-radius: 12px;
+  background: #fff !important; overflow: hidden;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-card-accent) {
+  z-index: 1; height: 4px; opacity: 1; background: #6531c5;
+}
+.cardHeader {
+  margin: 0; padding: 30px 28px; align-items: center;
+  border-bottom: 1px solid #ddd7ee; background: #eee8ff;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-card-icon) {
+  width: 54px; height: 54px; border-radius: 15px; background: #6330c2 !important; color: #fff !important;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-card-icon svg) { width: 24px; height: 24px; }
+.programmeName { color: #10213e; font-size: 23px; font-weight: 700; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-button) {
+  margin: 4px 28px 0; width: auto; padding: 18px; border: 1px solid #e3d7ee;
+  border-radius: 10px; background: #faf2fc; box-shadow: none;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-missing) { background: #fffbeb; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-icon) {
+  display: flex; width: 42px; height: 42px; margin-right: 6px; border-radius: 10px;
+  background: #eee7ff; color: #6531c5;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-label) { color: #6531c5 !important; font-size: 10px; }
+:global(.dashboard-theme .workspace-main) .page .sourceTitle { color: #10213e; font-size: 16px; }
+:global(.dashboard-theme .workspace-main) .page .standardDetails {
+  grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0 28px;
+  padding: 0; border: 0; background: transparent;
+}
+:global(.dashboard-theme .workspace-main) .page .standardDetails > span {
+  min-height: 96px; gap: 8px; padding: 14px 12px; border-radius: 8px;
+  background: #eee8ff !important; color: #423087; font-size: 15px;
+}
+:global(.dashboard-theme .workspace-main) .page .standardDetails > span:nth-child(4n + 2) { background: #e2f0ff !important; color: #005a9e; }
+:global(.dashboard-theme .workspace-main) .page .standardDetails > span:nth-child(4n + 3) { background: #fff0d0 !important; color: #854300; }
+:global(.dashboard-theme .workspace-main) .page .standardDetails > span:nth-child(4n) { background: #e4f7eb !important; color: #006c45; }
+:global(.dashboard-theme .workspace-main) .page .standardDetails > span::before { color: #42516a; font-size: 11px; }
+.structure, .learners { margin: 0 28px; padding: 22px 0 0; border-top: 1px solid #e0dceb; }
+.sectionLabel { margin-bottom: 14px; color: #10213e; font-size: 13px; letter-spacing: 0; text-transform: none; }
+.structureCounts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metric) {
+  width: 100%; min-height: 64px; justify-content: center; padding: 10px 6px;
+  border: 0; border-radius: 8px; background: #eee8ff; color: #6531c5;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metric:nth-child(2)) { background: #e2f0ff; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metric:nth-child(3)) { background: #e4f7eb; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metric:nth-child(4)) { background: #fff0d0; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metric p:last-child) { font-size: 20px; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics) > .learners { grid-area: learners; padding: 22px 0 0; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics) > .learners > p { margin-bottom: 12px; color: #10213e; font-size: 13px; font-weight: 700; text-transform: none; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .progress {
+  grid-area: progress; width: auto; margin: 0 28px; padding: 20px;
+  border: 1px solid #f0cce5; border-radius: 10px; background: #eee8ff;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .progressLabel { color: #10213e !important; font-size: 13px; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .progressDetail { color: #6531c5 !important; }
+.progressTrack { background: #efcddd; }
+.description { margin: 0 28px; }
+.cardActions { justify-self: stretch; align-self: end; margin: 0; padding: 20px 28px; border-top: 1px solid #e0dceb; background: #fbf3fa; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-action-open) { min-height: 42px; background: #6531c5; }
+@container (max-width: 700px) {
+  :global(.dashboard-theme .workspace-main) .page :global(.programmes-card.programme-color-card) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'header' 'source' 'facts' 'structure' 'learners' 'progress' 'description' 'actions';
+    gap: 18px; padding: 0;
+  }
+  :global(.dashboard-theme .workspace-main) .page .standardDetails { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0 20px; padding: 0; }
+  .cardHeader { padding: 24px 20px; }
+  :global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-button) { margin: 4px 20px 0; }
+  .structure, .learners { margin-right: 20px; margin-left: 20px; }
+  .structureCounts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .progress { margin: 0 20px; }
+  .description { margin: 0 20px; }
+  .cardActions { padding: 18px 20px; }
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics) > .progress { grid-area: progress; }
+
+/* Compact card text while keeping longer programme data readable. */
+:global(.dashboard-theme .workspace-main) .page .standardDetails > span::before { content: attr(data-label); }
+@container (max-width: 700px) {
+  .cardHeader { padding: 18px 16px; }
+  :global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-card-icon) { width: 42px; height: 42px; border-radius: 12px; }
+  .programmeName { font-size: 17px; line-height: 1.25; }
+  :global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-button) { margin: 2px 16px 0; padding: 12px; }
+  :global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-icon) { width: 34px; height: 34px; margin-right: 0; }
+  :global(.dashboard-theme .workspace-main) .page .sourceTitle { font-size: 13px; line-height: 1.3; }
+  :global(.dashboard-theme .workspace-main) .page .standardDetails { margin: 0 16px; gap: 6px; }
+  :global(.dashboard-theme .workspace-main) .page .standardDetails > span { min-height: 76px; gap: 5px; padding: 10px; font-size: 12px; line-height: 1.3; }
+  :global(.dashboard-theme .workspace-main) .page .standardDetails > span::before { font-size: 10px; }
+  .structure, .learners { margin-right: 16px; margin-left: 16px; padding-top: 16px; }
+  :global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics) > .learners { padding-top: 16px; }
+  .structureCounts { gap: 6px; }
+  :global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metric) { min-height: 48px; gap: 4px; }
+  :global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metric p:first-child) { font-size: 11px; }
+  :global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metric p:last-child) { font-size: 16px; }
+  :global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .progress { margin: 0 16px; padding: 14px; }
+  .description { margin: 0 16px; }
+  .cardActions { padding: 14px 16px; }
+}
+
+/* Match the Delivery workspace cards while retaining programme details and actions. */
+:global(.dashboard-theme .workspace-main) .page :global(.programmes-card.programme-color-card) {
+  isolation: isolate; gap: 16px; padding: 20px; border: 1px solid #e7dfed !important;
+  border-radius: var(--lms-radius, 16px); background: #ffffffed !important;
+  box-shadow: 0 3px 12px -11px #47205b40 !important;
+  transition: border-color .2s, box-shadow .2s, transform .2s;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programmes-card.programme-color-card:hover) {
+  border-color: #7541b6 !important;
+  box-shadow: 0 0 0 1px #7541b625, 0 0 20px -7px #7541b625, 0 10px 22px -18px #7541b6 !important;
+  transform: translateY(-2px);
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-card-accent) { opacity: 0; }
+.cardHeader { margin: 0; padding: 0; border: 0; background: transparent; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-card-icon) {
+  width: 42px; height: 42px; border: 1px solid #e2d4f3; border-radius: var(--lms-radius, 16px);
+  background: #f3ecfb !important; color: #7541b6 !important; box-shadow: 0 3px 8px -5px #7541b6;
+}
+.programmeName { color: #2d2237; font-size: 15px; line-height: 1.4; letter-spacing: -.015em; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-button) {
+  margin: 0; padding: 12px; border: 1px solid #e9e1ef; border-radius: 10px; background: #fcfafd;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-button.programme-source-missing) { background: #fffbeb; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-icon) {
+  width: 34px; height: 34px; margin: 0; border: 1px solid #e2d4f3; border-radius: 10px; background: #f3ecfb; color: #7541b6;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-label) { color: #7541b6 !important; }
+:global(.dashboard-theme .workspace-main) .page .sourceTitle { color: #2d2237; font-size: 13px; }
+:global(.dashboard-theme .workspace-main) .page .standardDetails { margin: 0; padding: 0; gap: 6px; }
+:global(.dashboard-theme .workspace-main) .page .standardDetails > span,
+:global(.dashboard-theme .workspace-main) .page .standardDetails > span:nth-child(n) {
+  min-height: 0; padding: 9px; border: 1px solid #eee8f2 !important; border-radius: 8px;
+  background: #fcfafd !important; color: #45374f; font-size: 12px;
+}
+.structure, .learners { margin: 0; padding: 14px 0 0; border-color: #eee8f2; }
+.sectionLabel { margin-bottom: 10px; color: #62556f; font-size: 12px; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics) > .learners { padding-top: 14px; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metric),
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metric:nth-child(n)) {
+  min-height: 42px; background: #f7f3fa; color: #7541b6;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metric p:last-child) { color: #4e2676; font-size: 16px; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .progress {
+  margin: 0; padding: 12px; border: 1px solid #eee8f2; background: #fcfafd;
+}
+.progressTrack { background: #eee8f2; }
+.description { margin: 0; color: #756a7f; font-size: 12.5px; line-height: 1.65; }
+.cardActions { margin: 0; padding: 14px 0 0; border-color: #eee8f2; background: transparent; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-action-open) { background: #6836a2; }
+@container (max-width: 700px) {
+  :global(.dashboard-theme .workspace-main) .page :global(.programmes-card.programme-color-card) { padding: 20px; }
+  .cardHeader { padding: 0; }
+  :global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programme-source-button),
+  :global(.dashboard-theme .workspace-main) .page .standardDetails,
+  :global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .progress { margin: 0; }
+  .structure, .learners, .description { margin: 0; }
+  .cardActions { padding: 14px 0 0; }
+}
+
+/* Show standard details as a readable list rather than separate tiles. */
+:global(.dashboard-theme .workspace-main) .page .standardDetails {
+  grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 12px; align-items: start;
+}
+:global(.dashboard-theme .workspace-main) .page .standardDetails > span:nth-child(n) {
+  display: block; min-height: 0; padding: 0 0 0 12px; border: 0 !important;
+  border-radius: 0; background: transparent !important; color: #45374f;
+  font-size: 12px; font-weight: 500; line-height: 1.5; text-indent: -12px;
+}
+:global(.dashboard-theme .workspace-main) .page .standardDetails > span::before {
+  content: '•  ' attr(data-label) ': '; color: #756a7f; font-size: 12px; font-weight: 600;
+}
+@container (max-width: 280px) {
+  :global(.dashboard-theme .workspace-main) .page .standardDetails { grid-template-columns: minmax(0, 1fr); }
+}
+
+.learnerStatusScroll {
+  max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 3px 2px 6px;
+  scrollbar-width: none; cursor: grab;
+}
+.learnerStatusScroll:active { cursor: grabbing; }
+
+/* Separate the programme overview from the white structure and metrics area. */
+:global(.dashboard-theme .workspace-main) .page :global(.programmes-card.programme-color-card) {
+  grid-template-areas: 'overview' 'structure' 'learners' 'progress' 'description' 'actions';
+  background: #fff !important; box-shadow: none !important;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programmes-card.programme-color-card:hover) {
+  box-shadow: none !important;
+}
+.programmeOverview {
+  grid-area: overview; min-width: 0; display: flex; flex-direction: column; gap: 14px;
+  margin: -20px -20px -16px; padding: 20px 20px 36px; background: #eee7f6;
+}
+.programmeOverview .cardHeader {
+  padding: 12px; border: 1px solid #d9c9ea; border-radius: 12px; background: #fff;
+}
+.cardHeaderActions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; max-width: 45%; }
+.ksbCounts {
+  padding: 3px 7px; border: 1px solid #ded2ec; border-radius: 8px;
+  background: #f3ecfa; color: #56318a; font-size: 11px; font-weight: 700;
+  line-height: 1.4; text-align: left;
+}
+:global(.dashboard-theme .workspace-main .programmes-page .programme-color-card) .ksbCounts { color: #56318a !important; }
+.ksbCounts:hover { background: #e9def5; }
+.ksbCounts:focus-visible { outline: 2px solid #7541b6; outline-offset: 2px; }
+:global(.dashboard-theme .workspace-main .programmes-page .programme-color-card) .programmeOverview :global(.programme-source-button:is(.programme-source-applied, .programme-source-missing)),
+:global(.dashboard-theme .workspace-main .programmes-page .programme-color-card) .programmeOverview :global(.programme-source-button:is(.programme-source-applied, .programme-source-missing):hover) {
+  padding: 0; border: 0; border-radius: 0; background: transparent !important; box-shadow: none !important;
+}
+:global(.dashboard-theme .workspace-main .programmes-page .programme-color-card) .programmeOverview :global(.programme-source-icon.programme-source-applied) {
+  background: #6836a2 !important; box-shadow: none !important;
+}
+:global(.dashboard-theme .workspace-main) .page .programmeOverview :global(.programme-source-button:focus-visible) {
+  outline: 2px solid #7541b6; outline-offset: 4px; border-radius: 4px;
+}
+.learnerStatusScroll:focus-visible { outline: 2px solid #7541b6; outline-offset: 2px; border-radius: 6px; }
+.learnerStatusScroll::-webkit-scrollbar { display: none; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics) .learnerStatusScroll [role="group"] {
+  flex-wrap: nowrap; width: max-content; max-width: none;
+}
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics) .learnerStatusScroll [role="group"] > button {
+  flex: 0 0 auto; padding: 4px 6px; border: 0 !important;
+  background: transparent !important; box-shadow: none !important; white-space: nowrap;
+}
+:global(.dashboard-theme .workspace-main) .page .structureCounts :global(.programmes-metric + .programmes-metric) {
+  border-inline-start: 1px solid #e3dce9 !important; border-radius: 8px;
+}
+@container (max-width: 700px) {
+  :global(.dashboard-theme .workspace-main) .page .structureCounts :global(.programmes-metric:nth-child(odd)) {
+    border-inline-start: 0 !important;
+  }
+}
+
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .structureCounts :global(.programmes-metric:hover),
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card) .structureCounts :global(.programmes-metric:focus-visible) {
+  border-radius: 8px; background: #eee8f8;
+}
+
+/* Keep status labels readable while giving each status a distinct icon colour. */
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics) .learnerStatusScroll [role="group"] > button > svg { color: #7541b6; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics) .learnerStatusScroll [role="group"] > button[title^="Active:"] > svg { color: #087b55; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics) .learnerStatusScroll [role="group"] > button[title^="Withdrawn:"] > svg { color: #c23b3b; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics) .learnerStatusScroll [role="group"] > button[class~="text-amber-800"] > svg { color: #a56208; }
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics) .learnerStatusScroll [role="group"] > button[title^="Onboarding:"] > svg,
+:global(.dashboard-theme .workspace-main) .page :global(.programme-color-card .programmes-metrics) .learnerStatusScroll [role="group"] > button[class~="text-sky-700"] > svg { color: #1672a5; }

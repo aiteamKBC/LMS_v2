@@ -6,8 +6,9 @@ from . import inclusion_sso
 from . import support_sso
 from . import coach_directory
 from . import lms_introduction
+from . import monthly_learner_unsubscribe
 
-from . import admin_evidence, advanced_admin, announcements, advanced_admin_assignment_uploads, access_requests, microsoft_sso, platform_admin, saved_signature, views
+from . import admin_certificates, admin_evidence, advanced_admin, announcements, advanced_admin_assignment_uploads, access_requests, microsoft_sso, platform_admin, saved_signature, views
 from old_otjh.entry import entry_status
 from curriculum_api.module_hours import own_access as module_hours_own_access, account_access as module_hours_account_access
 
@@ -71,6 +72,7 @@ urlpatterns = [
     path("inclusion/authorize/", inclusion_sso.authorize, name="inclusion-authorize"),
     path('public/coaches/<slug:slug>/', coach_directory.public_coach, name='public-coach-booking'),
     path('public/lms-introduction/', lms_introduction.public_request, name='public-lms-introduction'),
+    path('public/monthly-learner-resources/unsubscribe/', monthly_learner_unsubscribe.confirm, name='public-monthly-learner-unsubscribe'),
     path('admin/coach-directory/', coach_directory.directory, name='admin-coach-directory'),
     path('admin/coach-directory/<int:pk>/', coach_directory.directory, name='admin-coach-directory-item'),
     path("safeguarding/authorize/", safeguarding_sso.authorize, name="safeguarding-authorize"),
@@ -169,4 +171,6 @@ urlpatterns = [
         name="admin-evidence-report-form-save",
     ),
     path("admin/certificate-template/", platform_admin.certificate_template, name="admin-certificate-template"),
+    path("admin/issued-certificates/", admin_certificates.issued_certificates, name="admin-issued-certificates"),
+    path("admin/issued-certificates/<int:certificate_id>/", admin_certificates.issued_certificate, name="admin-issued-certificate"),
 ]

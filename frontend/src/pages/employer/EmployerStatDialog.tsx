@@ -8,6 +8,7 @@ export interface StatDialogRow {
   primary: string;
   secondary?: string;
   meta?: string;
+  details?: ReactNode;
   /** Row actions, where the record has any (a review's join and detail links). */
   action?: ReactNode;
 }
@@ -55,7 +56,7 @@ export function EmployerStatDialog({ title, caption, rows, emptyMessage, onClose
       </header>
       {rows.length
         ? <ul className={styles.statDialogList}>{rows.map(row => <li key={row.id}>
-          <span className={styles.statDialogRow}><strong>{row.primary}</strong>{row.secondary && <small>{row.secondary}</small>}</span>
+          <div className={styles.statDialogRow}><strong>{row.primary}</strong>{row.secondary && <small>{row.secondary}</small>}{row.details}</div>
           <span className={styles.statDialogSide}>
             {row.meta && <span className={styles.statDialogMeta}>{row.meta}</span>}
             {row.action}

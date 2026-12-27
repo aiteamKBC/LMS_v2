@@ -37,6 +37,8 @@ def counts_as_actual(record):
 
 def is_time_estimated(record):
     """Return whether a reporting allocation is provisional and needs approval."""
+    if record.get('actual_basis') == 'live_attendance_credit' and record.get('attendance_occurrence_id'):
+        return False
     if record.get('reporting_estimated') is True or record.get('actual_estimated') is True:
         return True
     payload = source_payload_metadata(record.get('source_payload'))
@@ -158,6 +160,9 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
     It never restricts the learner-wide reconciliation population by month.
     """
     from learner_api.projection_performance import projection_stage
+    from learner_api.catalogue_fact_encoding import (
+        PROGRESS_FIELDS, SOURCE_FIELDS, JOURNAL_FIELDS, HISTORICAL_FIELDS, fact_sql, restore_fact,
+    )
 
     # My Learning needs lineage/completion and canonical seconds, never KSB
     # metrics or reporting-history bodies. Presence of segments still gates
@@ -206,7 +211,7 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
                 THEN jsonb_build_object('retakeTimeChoice',progress.source_payload->'retakeTimeChoice','original_source_ref',progress.source_payload->'original_source_ref')
                 ELSE progress.source_payload END AS source_payload,
                 progress.feed_kind,to_jsonb(progress)->'actual_basis' AS actual_basis"""
-            payload = 'to_jsonb(p)'
+            payload = fact_sql([(field, f'p.{field}') for field in PROGRESS_FIELDS], compact=True)
         elif training_summary or monthly_summary:
             columns += ",progress.source_payload,progress.feed_kind,to_jsonb(progress)->'actual_basis' AS actual_basis"
         else:
@@ -215,6 +220,10 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
     historical_payload = ("jsonb_build_object('source_system',h.source_system,"
         "'source_course_ref',h.source_course_ref,'source_activity_id',h.source_activity_id)"
         if training_summary else 'to_jsonb(h)')
+    if catalogue_summary:
+        historical_payload = fact_sql(HISTORICAL_FIELDS, compact=True)
+    source_payload = fact_sql(SOURCE_FIELDS, compact=catalogue_summary)
+    journal_payload = fact_sql(JOURNAL_FIELDS, compact=catalogue_summary)
     ksb_cte = '' if catalogue_summary else f''', progress_ksbs AS (
         SELECT k.progress_id,jsonb_agg(k.ksb_code ORDER BY k.position) AS payload
         FROM "Learner".learner_progress_ksbs k
@@ -233,15 +242,7 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
             JOIN canonical p ON p.id=s.progress_id AND p.learner_id=s.learner_id
             GROUP BY s.progress_id
         ), activity_sources AS (
-            SELECT s.canonical_progress_id AS progress_id,jsonb_agg(jsonb_build_object(
-                'source_id',s.id,'source_system',s.source_system,'source_activity_id',s.source_activity_id,
-                'completed',s.completed,
-                'source_course_ref',c.source_course_ref,'source_course_id',c.id,
-                'course_title',c.source_course_title,'catalogue_id',a.id,
-                'component_ref',coalesce(nullif(s.curriculum_component_ref,''),a.curriculum_component_ref),
-                'module_ref',c.curriculum_module_ref,'group_ref',c.curriculum_group_ref,
-                'activity_status',s.activity_status,
-                'source_activity_kind',a.source_activity_kind) ORDER BY s.id) AS payload
+            SELECT s.canonical_progress_id AS progress_id,jsonb_agg({source_payload} ORDER BY s.id) AS payload
             FROM "Learner".learner_activity_sources s
             JOIN canonical p ON s.canonical_progress_id=p.id AND s.learner_id=p.learner_id
             LEFT JOIN curriculum.source_activities a ON a.id=s.source_catalog_activity_id AND a.deleted_at IS NULL
@@ -249,9 +250,7 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
             WHERE s.deleted_at IS NULL
             GROUP BY s.canonical_progress_id
         ), journal_routes AS (
-            SELECT j.progress_id,jsonb_agg(jsonb_build_object(
-                'group_id',j.group_id,'activity_id',j.activity_id,'source_ref',j.source_ref,
-                'source_system',s.source_system,'month',j.month,'activity_date',j.activity_date) ORDER BY j.id) AS payload,
+            SELECT j.progress_id,jsonb_agg({journal_payload} ORDER BY j.id) AS payload,
                 sum(j.planned_hours) AS planned
             FROM "Learner".learner_journal_rows j
             JOIN canonical p ON j.progress_id=p.id AND j.canonical_learner_id=p.learner_id
@@ -286,9 +285,16 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
     journal_enabled = journal_sources.enabled()
     loaded = []
     for record in records:
-        item = {**decoded(record['payload'], {}), **{
+        facts = decoded(record['payload'], {})
+        if catalogue_summary:
+            facts = restore_fact(facts, PROGRESS_FIELDS)
+        item = {**facts, **{
             field: decoded(record.get(field), [])
             for field in ('ksbs', 'segments', 'sources', 'journal_routes', 'historical_components')}}
+        if catalogue_summary:
+            for field, schema in (('sources', SOURCE_FIELDS), ('journal_routes', JOURNAL_FIELDS),
+                                  ('historical_components', HISTORICAL_FIELDS)):
+                item[field] = [restore_fact(value, [name for name, _ in schema]) for value in item[field]]
         if journal_enabled and record.get('journal_planned_hours') is not None:
             item['expected_otjh'] = float(record['journal_planned_hours'])
             item['journal_planned_hours'] = float(record['journal_planned_hours'])
@@ -311,6 +317,13 @@ def entries_for(owner, *, overview_only=False, entry_ids=None, lineage_only=Fals
                 record['completed'] = counts_as_completed(record)
     if transfer_state is not None:
         result = frozen_records(result, transfer_state, entry_ids=entry_ids)
+    if entry_ids is None:
+        from learner_api.attendance_otjh import apply
+        # A transfer freezes its historical records, not this learner's new
+        # attendance. Keep both in the shared ledger so every hours view agrees.
+        result = apply(owner, result, query, **({'preserved_record_ids': [
+            record['id'] for record in transfer_state.get('records', [])
+        ]} if transfer_state is not None else {}))
     return result
 
 
@@ -356,7 +369,8 @@ def weekly_hour_records(owner):
     projected = project_current(records, markings)
     projected = merge_attempts(projected, subject_attempt_rows(owner, timed_only=True))
     projected.extend(extra_activity_hour_records([owner])[owner['id']])
-    return progress_records_with_completion(records, projected)
+    from learner_api.attendance_otjh import apply
+    return apply(owner, progress_records_with_completion(records, projected), query)
 
 
 def progress_records_with_completion(records, current):
@@ -425,6 +439,8 @@ def allocations(entry):
     """
     if entry.get('completion_only'):
         return []
+    if entry.get('attendance_occurrence_id') or entry.get('attendance_row'):
+        return [entry]
     if entry.get('retake_timing_applied'):
         return [entry]
     submitted = completion_reporting_instant(entry.get('submitted_at'))
@@ -510,18 +526,41 @@ def input_activity_date(entry):
     return value if parsed.strftime('%Y-%m-%d') == value and value[:7] == entry.get('reporting_month') else None
 
 
+def assignment_activity_date(entry):
+    """Use the saved assignment date for display without moving its hours."""
+    category = str(entry.get('component_type') or entry.get('kind') or '').strip().casefold()
+    if category != 'assignment':
+        return None
+    value = source_payload_metadata(entry.get('source_payload')).get('activity_date')
+    if not isinstance(value, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', value):
+        return None
+    try:
+        datetime.strptime(value, '%Y-%m-%d')
+    except ValueError:
+        return None
+    return value
+
+
 def rows_for(owner, records=None):
+    records = list(records if records is not None else entries_for(owner))
+    recovered_titles = {}
+    if any(record.get('component_type') == 'old_lms_recovered' for record in records):
+        from .recovered_activity_content import titles
+        recovered_titles = titles(owner, records)
     result = []
     # Untimed completions belong in the activity log for review. They still
     # contribute no allocations/hours to metrics or the monthly charts.
-    for entry in (part for record in (records if records is not None else entries_for(owner))
+    for entry in (part for record in records
                   for part in ([record] if record.get('completion_only') else allocations(record))):
+        if entry.get('attendance_row'):
+            result.append(dict(entry['attendance_row']))
+            continue
         source = source_payload_metadata(entry.get('source_payload'))
         at = local_instant(entry.get('reporting_started_at') or entry.get('reporting_ended_at'))
         ref = f"canonical:{entry['id']}"
         if entry.get('segment_id') is not None:
             ref += f":segment:{entry['segment_id']}"
-        item = row(ref, at, entry.get('component_title'),
+        item = row(ref, at, recovered_titles.get(str(entry['id'])) or entry.get('component_title'),
                    (entry.get('component_type') or entry.get('kind') or 'Learning').replace('_', ' ').title(),
                    hours=number(entry.get('actual_seconds')) / 3600,
                    planned=entry.get('expected_otjh') if entry.get('expected_otjh') is not None else source.get('planned_hours'),
@@ -537,6 +576,9 @@ def rows_for(owner, records=None):
             item['activity_date'] = declared_date
         if entry.get('completion_reporting_date'):
             item['activity_date'] = entry['completion_reporting_date']
+        saved_assignment_date = assignment_activity_date(entry)
+        if saved_assignment_date:
+            item['activity_date'] = saved_assignment_date
         # Translate the historical system label for display without rewriting the ledger.
         if timestamp_label == '\u062a\u0642\u062f\u064a\u0631\u064a \u2014 \u064a\u062d\u062a\u0627\u062c \u0627\u0639\u062a\u0645\u0627\u062f':
             timestamp_label = 'Estimated — approval required'
@@ -549,10 +591,13 @@ def rows_for(owner, records=None):
                     actual_status_label='Estimated — approval required' if is_time_estimated(entry)
                     else ('Accepted' if entry.get('accepted') is True else 'Not accepted'),
                     progress_id=entry['id'])
+        if entry.get('attendance_occurrence_id'):
+            item['attendance_occurrence_id'] = entry['attendance_occurrence_id']
         result.append(item)
     by_id = {}
     for item in result:
-        by_id.setdefault(item['progress_id'], []).append(item)
+        if item.get('progress_id') is not None:
+            by_id.setdefault(item['progress_id'], []).append(item)
     documents = query('''SELECT id,progress_id,display_name,content_type
         FROM "Learner".learner_activity_documents
         WHERE learner_id=%s AND deleted_at IS NULL ORDER BY id''', [owner['id']])
@@ -651,7 +696,7 @@ def content_row(owner, month, row_id):
                  if r['id'] == row_id and str(r.get('reporting_month')) == month), None)
     if item is None:
         raise ServiceError('Activity not found.', 'not_found', 404)
-    record = next(r for r in records if r['id'] == item['progress_id'])
+    record = next(r for r in records if r['id'] == item.get('progress_id', item.get('source_ref')))
     return item, record
 
 
@@ -665,6 +710,11 @@ def material_parts(item, owner, record=None):
                        if str(r['id']) == str(item.get('progress_id'))), None)
     if record is None:
         return []
+    if record.get('component_type') == 'old_lms_recovered':
+        from .recovered_activity_content import material_parts as recovered_parts
+        restored = recovered_parts(item, owner, record)
+        if restored:
+            return restored
     catalogue = query('''SELECT a.source_activity_id,a.source_activity_title,a.source_activity_type,
         a.source_section_title,a.source_position AS position,a.curriculum_component_ref,
         c.source_course_ref,c.source_course_title,c.curriculum_module_ref,
@@ -865,6 +915,10 @@ def source_quiz_parts(item, owner, record):
 def content(item, owner=None, record=None):
     if owner is not None and record is None:
         record = next((r for r in entries_for(owner) if str(r['id']) == str(item.get('progress_id'))), None)
+    if record is not None and record.get('attendance_row'):
+        return {'id': item['id'], 'parts': [{'id': item['id'], 'title': item['title'],
+            'category': item['category'], 'url': None, 'quiz': None,
+            'html': f"<p>{escape(item.get('completion_note') or 'Verified live attendance.')}</p>"}]}
     if record is not None and record.get('completion_only'):
         # These owned attempt projections have no numeric progress ID. Do not
         # send their synthetic IDs to the historical-progress SQL readers.
@@ -1300,7 +1354,8 @@ def metrics_from_records(records, monthly_targets, *, include_ksb_points=False):
     # A configured review allowance contributes hours, not a taught activity
     # or a KSB achievement. Keep programme completion denominators unchanged.
     records = list(records)
-    counted = [item for item in records if item.get('kind') != 'migrated_review' and not item.get('hours_only')]
+    counted = [item for item in records if item.get('kind') not in {'migrated_review', 'native_review'}
+               and not item.get('hours_only')]
     accepted = [item for item in records if item.get('accepted') is True]
     completed = [item for item in counted if counts_as_completed(
         item, include_source_evidence='completed' in item)]
@@ -1309,7 +1364,7 @@ def metrics_from_records(records, monthly_targets, *, include_ksb_points=False):
     for item in counted:
         for code in set(item.get('ksbs') or []):
             counts = codes.setdefault(code, [0, 0])
-            counts[0] += item.get('accepted') is True
+            counts[0] += item.get('ksb_evidence_accepted', item.get('accepted')) is True
             counts[1] += 1
     actual = round(sum(recorded_seconds(item) for item in accepted) / 3600, 4)
     from learner_api import journal_sources
@@ -1330,29 +1385,31 @@ def metrics_from_records(records, monthly_targets, *, include_ksb_points=False):
         result['ksb']['points'] = [
             {'activityId': str(item['id']), 'code': code,
              **ksb_point_definition(item, code),
-             'completed': item.get('accepted') is True,
+             'completed': item.get('ksb_evidence_accepted', item.get('accepted')) is True,
              'title': item.get('component_title') or None,
              'type': item.get('component_type') or item.get('kind') or None,
              'module': item.get('module_title') or None,
              'status': item.get('activity_status') or None,
              'source': item.get('source_system') or None,
              'completedAt': (item.get('submitted_at') or item.get('reporting_ended_at'))
-                 if item.get('accepted') is True else None,
+                 if item.get('ksb_evidence_accepted', item.get('accepted')) is True else None,
              'componentId': item.get('component_ref') or None}
             for item in counted for code in sorted(set(item.get('ksbs') or []))
         ]
     return result
 
 
-def metrics(learner_id, *, owner=None):
+def metrics(learner_id, *, owner=None, records=None):
     """Return verified canonical dashboard metrics for one learner.
 
     ``owner`` is this learner's already-verified ``require_profile`` row.
+    ``records`` may reuse that owner's ledger in the same request/perspective.
     """
     owner = require_profile(learner_id) if owner is None else owner
     from learner_api import journal_sources
     # Only counts and hours leave here, so raw evidence bodies are not loaded.
-    result = metrics_from_records(entries_for(owner, lineage_only=True), targets_for(owner))
+    records = entries_for(owner, lineage_only=True) if records is None else records
+    result = metrics_from_records(records, targets_for(owner))
     if journal_sources.enabled():
         planned = programme_planned_hours(learner_id, owner=owner)
         result['otjh']['planned'] = planned
@@ -1406,8 +1463,19 @@ def otjh_summary_bulk(learner_ids):
         WHERE learner_id=ANY(%s) AND deleted_at IS NULL AND accepted IS TRUE
         GROUP BY learner_id''', [profile_ids]):
         records[int(item['learner_id'])].append({**item, 'accepted': True})
-    for profile_id, pending in pending_hour_records(owners.values()).items():
+    pending_by_owner = pending_hour_records(owners.values())
+    for profile_id, pending in pending_by_owner.items():
         records[profile_id].extend(pending)
+    from learner_api.attendance_otjh import read_bulk, aggregate_delta
+    attendance = read_bulk([owner for owner in owners.values() if int(owner['id']) not in projected_profiles], query)
+    for profile_id, facts in attendance.items():
+        if profile_id in projected_profiles:
+            continue
+        delta = aggregate_delta(facts, pending_by_owner.get(profile_id, []))
+        if delta:
+            # This total already contains the replaced saved/pending allocation.
+            total = sum(recorded_seconds(record) for record in records[profile_id] if counts_as_actual(record))
+            records[profile_id] = [{'actual_seconds': max(0, total + delta), 'accepted': True}]
     targets = {profile_id: {} for profile_id in profile_ids}
     for item in query('''SELECT DISTINCT ON (t.learner_id,t.report_month)
         t.learner_id,t.report_month,t.target_hours
@@ -1551,6 +1619,8 @@ def metrics_bulk(learner_ids, *, learner_workspace=False, include_ksb_points=Fal
                 record['historical_components'].append(decoded(item['payload'], {}))
 
     current_by_enrolment = current_records_bulk(valid_owners.values(), records_by_learner)
+    from learner_api.attendance_otjh import read_bulk, projection
+    attendance = read_bulk(valid_owners.values(), query, now=as_of)
     target_rows = query('''SELECT DISTINCT ON (t.learner_id,t.report_month)
         t.learner_id,t.report_month,t.target_hours
         FROM "Learner".learner_monthly_targets t
@@ -1581,6 +1651,8 @@ def metrics_bulk(learner_ids, *, learner_workspace=False, include_ksb_points=Fal
                     for source in record.get('sources') or [])
         if owner.get('progress_transfer_active'):
             records = entries_for(owner, lineage_only=True)
+        else:
+            records = projection(records, attendance[int(owner['id'])])
         if as_of is not None:
             from .progress_cutoff import records_as_of
             records = records_as_of(records, as_of)

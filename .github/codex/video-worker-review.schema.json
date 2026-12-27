@@ -1,0 +1,8 @@
+{
+  "type":"object","additionalProperties":false,
+  "properties":{
+    "base_commit":{"type":"string"},"head_commit":{"type":"string"},
+    "findings":{"type":"array","items":{"type":"string"}}
+  },
+  "required":["base_commit","head_commit","findings"]
+}

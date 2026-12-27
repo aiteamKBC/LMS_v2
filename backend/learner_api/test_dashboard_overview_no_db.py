@@ -9,8 +9,100 @@ from django.utils import timezone as django_timezone
 from . import dashboard_overview as overview
 
 
-class OverviewAttendanceTests(SimpleTestCase):
+class LectureProgressClassificationTests(SimpleTestCase):
+    def test_non_lecture_classification_keeps_attendance_and_links(self):
+        from .attendance_lectures import build_lectures
+        row = {'session_id': 'occurrence-1', 'source': 'microsoft-teams', 'module_catalogue_id': 'M1',
+               'module_title': 'Module', 'session_date': date(2020, 1, 1), 'session_start_time': None,
+               'session_end_time': None, 'session_title': 'Session', 'attendance_status': 'present',
+               'learner_id': 101, 'updated_at': None, 'live_session_id': 'live-1', 'session_number': 1}
+        component = {'id': 'component-1', 'module_catalogue_id': 'M1', 'week_id': 'week-1',
+                     'week_title': 'Additional session', 'type': 'live_session', 'title': 'Live session',
+                     'description': '', 'ksb_mappings': [], 'mapped_ksbs': [], 'completed': False,
+                     'settings': {'teamsOccurrenceId': 'occurrence-1'}}
+        included = build_lectures([row], {}, [], [component], 'commercial', 101)[0]
+        excluded_component = {**component, 'settings': {**component['settings'], 'countsTowardLectureProgress': False}}
+        excluded = build_lectures([row], {}, [], [excluded_component], 'commercial', 101)[0]
+        self.assertTrue(included['countsTowardLectureProgress'])
+        self.assertFalse(excluded['countsTowardLectureProgress'])
+        self.assertEqual({k: v for k, v in included.items() if k != 'countsTowardLectureProgress'},
+                         {k: v for k, v in excluded.items() if k != 'countsTowardLectureProgress'})
+        self.assertEqual(excluded['status'], 'present')
+        self.assertTrue(excluded['counted'])
+        self.assertIn('/component-1', excluded['componentHref'])
+        # A classification belongs to the exact occurrence and module only.
+        other = {**row, 'session_id': 'occurrence-2'}
+        self.assertTrue(build_lectures([other], {}, [], [excluded_component], 'commercial', 101)[0]['countsTowardLectureProgress'])
+
+    def test_component_reader_retains_explicit_false_in_the_compact_settings(self):
+        from . import attendance_lectures as lectures
+        cursor = MagicMock()
+        cursor.__enter__.return_value = cursor
+        cursor.fetchall.return_value = [('M1',)]
+        component = {'id': 'component-1', 'settings_json': {'countsTowardLectureProgress': False}}
+        with patch.object(lectures, 'connections', {'enrolment': SimpleNamespace(cursor=lambda: cursor)}), \
+             patch.object(lectures, 'effective_assigned_module_ids', return_value=['M1']), \
+             patch.object(lectures, 'dict_rows', return_value=[component]), \
+             patch.object(lectures, '_direct_progress_records', return_value=[]):
+            components, _ = lectures.read_native_components(SimpleNamespace(id=101), ['M1'])
+        self.assertFalse(components[0]['settings']['countsTowardLectureProgress'])
+        self.assertIn("'countsTowardLectureProgress',c.settings_json->'countsTowardLectureProgress'", cursor.execute.call_args.args[0])
+
+
+class HistoricalAssignmentCountTests(SimpleTestCase):
+    """Execute the count/union against synthetic in-memory tables, never Django databases."""
+
+    def count(self, kind='commercial', learner_id=101, registry=True, rows=()):
+        import sqlite3
+        from contextlib import contextmanager
+        from . import employer_performance, legacy_assignments
+
+        database = sqlite3.connect(':memory:')
+        self.addCleanup(database.close)
+        database.create_function('to_regclass', 1, lambda _: 'visibility' if registry else None)
+        for table in ('classified', 'restored'):
+            database.execute(f'CREATE TABLE {table} (evidence_id INTEGER, learner_kind TEXT, learner_id TEXT)')
+        database.executemany('INSERT INTO classified VALUES (?, ?, ?)', rows)
+        database.executemany('INSERT INTO restored VALUES (?, ?, ?)', [
+            (7, 'commercial', '101'), (8, 'commercial', '101'), (9, 'commercial', '102'),
+            (10, 'apprenticeship', '101')])
+
+        @contextmanager
+        def cursor():
+            yield database.cursor()
+
+        def query(table):
+            return f'SELECT evidence_id FROM {table} WHERE learner_kind=? AND learner_id=? AND ?=?'
+
+        with patch.object(employer_performance, 'connections', {'enrolment': SimpleNamespace(cursor=cursor)}), \
+             patch.object(legacy_assignments, 'CLASSIFIED_SQL', query('classified')), \
+             patch.object(legacy_assignments, 'RESTORED_SQL', query('restored')):
+            return employer_performance.legacy_assignment_count(kind, learner_id)
+
+    def test_classified_and_restored_overlap_is_counted_once_with_learner_and_kind_scope(self):
+        self.assertEqual(self.count(rows=[(7, 'commercial', '101'), (11, 'commercial', '101'),
+                                          (12, 'commercial', '102'), (13, 'apprenticeship', '101')]), 3)
+        self.assertEqual(self.count(kind='apprenticeship', rows=[(14, 'apprenticeship', '101')]), 2)
+
+    def test_optional_registry_absence_keeps_classified_assignments(self):
+        self.assertEqual(self.count(registry=False, rows=[(7, 'commercial', '101')]), 1)
+
+    def test_empty_and_different_learner_are_not_invented_submissions(self):
+        self.assertEqual(self.count(registry=False), 0)
+        self.assertEqual(self.count(learner_id=999), 0)
+
+
+class LiveDeliveryFixture(SimpleTestCase):
     def setUp(self):
+        super().setUp()
+        # These synthetic learners have always used live delivery. The timeline
+        # reader is a database boundary; keep its real projection logic in use.
+        self.enterContext(patch.object(overview, 'delivery_timeline', return_value=('live', [])))
+
+
+class OverviewAttendanceTests(LiveDeliveryFixture):
+    def setUp(self):
+        super().setUp()
         self.now = datetime(2026, 10, 20, 12, tzinfo=timezone.utc)
         self.source = SimpleNamespace(id=265, pk=265, aptem_id=1001,
                                       username='Synthetic learner', email='learner@example.test')
@@ -121,8 +213,107 @@ class OverviewAttendanceTests(SimpleTestCase):
         self.assertNotIn('FOR UPDATE', sql)
 
 
-class OverviewModuleAttendanceTests(SimpleTestCase):
+class OverviewSharedDeliveryRegisterTests(LiveDeliveryFixture):
     def setUp(self):
+        super().setUp()
+        import sqlite3
+        from contextlib import contextmanager
+        from coach_api import bulk_register
+
+        self.now = datetime(2026, 10, 20, 12, tzinfo=timezone.utc)
+        self.source = SimpleNamespace(id=265, pk=265)
+        self.profile = SimpleNamespace(pk=17, enrolment_id=265)
+        self.enterContext(django_timezone.override('Europe/London'))
+        self.enterContext(patch('learner_api.attendance.kbc_attendance_rows', return_value=[]))
+        self.db = sqlite3.connect(':memory:', detect_types=sqlite3.PARSE_DECLTYPES)
+        self.addCleanup(self.db.close)
+        self.db.create_function('btrim', 1, lambda value: value.strip() if value else value)
+        self.db.execute("ATTACH DATABASE ':memory:' AS curriculum")
+        self.db.executescript('''
+            CREATE TABLE curriculum.modules (module_catalogue_id TEXT, title TEXT,
+                deleted_at TEXT, is_programme_deleted BOOLEAN);
+            CREATE TABLE curriculum.live_sessions (id TEXT, module_catalogue_id TEXT, status TEXT);
+            CREATE TABLE curriculum.live_session_occurrences (id TEXT, live_session_id TEXT,
+                scheduled_start TIMESTAMP, scheduled_end TIMESTAMP, session_number INTEGER, status TEXT);
+            CREATE TABLE curriculum.live_session_learner_attendance (
+                learner_profile_id INTEGER, occurrence_id TEXT, live_session_id TEXT,
+                module_catalogue_id TEXT, attendance_status TEXT, updated_at TIMESTAMP,
+                attendance_basis TEXT, teams_attendance_status TEXT, attended_seconds INTEGER,
+                attendance_report_id TEXT);
+        ''')
+        self.db.executemany('INSERT INTO curriculum.modules VALUES (?, ?, NULL, 0)',
+                            [('OWNER', 'Source meeting'), ('M1', 'Shared delivery'), ('M2', 'Other delivery')])
+        self.db.execute("INSERT INTO curriculum.live_sessions VALUES ('series', 'OWNER', 'active')")
+        for index in range(8):
+            ref = f'occ-{index}'
+            self.db.execute('INSERT INTO curriculum.live_session_occurrences VALUES (?, ?, ?, ?, ?, ?)',
+                            [ref, 'series', datetime(2026, 10, index + 1, 10),
+                             datetime(2026, 10, index + 1, 12), index + 1, 'completed'])
+            self.save(17, ref, 'M1', 'present' if index < 6 else 'absent')
+        # Same occurrence, distinct delivery and learner: neither can replace M1.
+        self.save(17, 'occ-0', 'M2', 'absent')
+        self.save(999, 'occ-0', 'M1', 'absent')
+        self.save(17, 'occ-0', 'OWNER', 'present')
+
+        @contextmanager
+        def cursor():
+            raw = self.db.cursor()
+            class RegisterCursor:
+                @property
+                def description(self):
+                    return raw.description
+
+                def execute(self, sql, params):
+                    # Execute the production join/filter on isolated SQLite.
+                    ids, = params
+                    sql = sql.replace('=ANY(%s)', ' IN (' + ','.join('?' for _ in ids) + ')')
+                    raw.execute(sql, ids)
+
+                def fetchall(self):
+                    return raw.fetchall()
+            try:
+                yield RegisterCursor()
+            finally:
+                raw.close()
+        self.enterContext(patch.object(bulk_register, 'connections',
+                                      {'enrolment': SimpleNamespace(cursor=cursor)}))
+
+    def save(self, profile, occurrence, module, status, series='series'):
+        self.db.execute('INSERT INTO curriculum.live_session_learner_attendance VALUES '
+                        '(?, ?, ?, ?, ?, NULL, ?, ?, 0, ?)',
+                        [profile, occurrence, series, module, status, 'teams', status, 'saved-report'])
+
+    def test_overview_reads_shared_saved_outcomes_without_transferring_other_owners(self):
+        for kind in ('commercial', 'apprenticeship'):
+            with self.subTest(kind=kind):
+                self.source.learner_type = kind
+                register = overview.saved_attendance_rows(self.source, self.profile, now=self.now)
+                modules = [{'id': 'current:M1', 'moduleId': 'M1', 'title': 'Shared delivery', 'detail': {}},
+                           {'id': 'current:M2', 'moduleId': 'M2', 'title': 'Other delivery', 'detail': {}}]
+                self.assertEqual(overview.module_attendance_to_date(modules, register, now=self.now),
+                                 {'current:M1': {'attended': 6, 'total': 8},
+                                  'current:M2': {'attended': 0, 'total': 1}})
+                self.assertEqual(overview.attendance_to_date(self.source, self.profile,
+                    now=self.now, register=register), {'present': 7, 'sessions': 10, 'attendanceRate': 70})
+
+    def test_coach_default_keeps_existing_native_module_scope(self):
+        from coach_api.bulk_register import register_rows
+        rows = register_rows([SimpleNamespace(id=17, _caseload_source=self.source)])['17']
+        self.assertEqual([(row['module_catalogue_id'], row['attendance_status']) for row in rows],
+                         [('OWNER', 'present')])
+
+    def test_shared_reader_excludes_cancelled_deleted_or_mismatched_occurrences(self):
+        self.db.execute("UPDATE curriculum.live_session_occurrences SET status='cancelled' WHERE id='occ-0'")
+        self.db.execute("UPDATE curriculum.modules SET deleted_at='deleted' WHERE module_catalogue_id='M2'")
+        self.save(17, 'occ-1', 'M1', 'present', series='wrong-series')
+        register = overview.saved_attendance_rows(self.source, self.profile, now=self.now)
+        self.assertEqual(overview.attendance_to_date(self.source, self.profile, now=self.now, register=register),
+                         {'present': 5, 'sessions': 7, 'attendanceRate': 71})
+
+
+class OverviewModuleAttendanceTests(LiveDeliveryFixture):
+    def setUp(self):
+        super().setUp()
         self.now = datetime(2026, 10, 20, 12, tzinfo=timezone.utc)
         self.source = SimpleNamespace(id=265, pk=265)
         self.profile = SimpleNamespace(pk=17, enrolment_id=265)
@@ -255,7 +446,7 @@ class OverviewModuleAttendanceTests(SimpleTestCase):
                                   'current:M1': {'attended': 1, 'total': 2}})
 
 
-class OverviewProjectionTests(SimpleTestCase):
+class OverviewProjectionTests(LiveDeliveryFixture):
     def test_target_to_date_reuses_verified_owner_without_replacing_canonical_rule(self):
         from . import dashboard_metrics
         source = SimpleNamespace(pk=265)
@@ -397,6 +588,7 @@ class OverviewProjectionTests(SimpleTestCase):
         self.assertNotIn('points', result['metrics']['ksb'])
         self.assertEqual(result['attendance'], {'present': 3, 'sessions': 4, 'attendanceRate': 75})
         self.assertEqual(result['modules'][0]['attendance'], {'attended': 3, 'total': 4})
+        self.assertEqual(result['modules'][0]['moduleId'], 'M1')
         old_attendance.assert_called_once_with(source)
         live_attendance.assert_called_once()
         self.assertEqual(live_attendance.call_args.args[0][0].id, 17)
@@ -424,14 +616,14 @@ class OverviewProjectionTests(SimpleTestCase):
     def test_planned_hours_reuses_resolved_plan_ids_and_keeps_authored_sum(self):
         schedule = overview.schedule
         cursor = MagicMock()
-        cursor.fetchone.return_value = ('576.125',)
         cursor.__enter__.return_value = cursor
-        with patch.object(schedule, 'connections', {'enrolment': SimpleNamespace(cursor=lambda: cursor)}), \
-             patch.object(schedule, 'plan_module_ids') as resolve:
-            self.assertEqual(schedule.plan_planned_hours(object(), {'id': 17}, ids=['M1', 'M2']), 576.12)
+        with patch.object(schedule, 'connections', {'enrolment': SimpleNamespace(vendor='sqlite', cursor=lambda: cursor)}), \
+             patch.object(schedule, 'plan_module_ids') as resolve, \
+             patch.object(schedule, 'rows', return_value=[{'total_otjh': 576.125}]):
+            self.assertEqual(schedule.plan_planned_hours(object(), {'id': 17, 'learner_type': 'commercial'}, ids=['M1', 'M2']), 576.12)
             resolve.assert_not_called()
             sql, params = cursor.execute.call_args.args
-            self.assertIn('sum(total_otjh)', sql)
+            self.assertIn('weeks_number', sql)
             self.assertEqual(params, [['M1', 'M2']])
             cursor.execute.reset_mock()
             self.assertIsNone(schedule.plan_planned_hours(object(), {'id': 17}, ids=[]))

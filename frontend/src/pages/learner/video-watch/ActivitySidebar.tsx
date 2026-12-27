@@ -11,7 +11,7 @@ import { PointActivityRows } from './PointActivityRows';
 import { uniqueWeekActivities } from '@/utils/uniqueWeekActivities';
 import { useWebPointPlan } from '@/hooks/useWebPointPlan';
 import { ActivityPlanDetails } from './ActivityPlanDetails';
-import { allocatedActivityHours, requiredActivityRows } from '@/utils/activityPlan';
+import { isRequiredActivity, requiredActivityRows } from '@/utils/activityPlan';
 import {
   isNavigableComponent,
   toggleExpandedWeek,
@@ -164,11 +164,11 @@ export function ActivitySidebar({
   // straight into one of its activities; it now opens under the row it belongs
   // to and whatever is on screen stays there.
   const [expandedWeek, setExpandedWeek] = useState<string | null>(null);
-  const hasAllocatedHours = [...weekComponents, ...weeks.flatMap(week => week.components)]
-    .some(component => allocatedActivityHours(component.expectedOtjh) != null);
+  const hasRequiredActivities = [...weekComponents, ...weeks.flatMap(week => week.components)]
+    .some(isRequiredActivity);
   const filterScope = JSON.stringify([kind, id, [...moduleIds].sort(), moduleTitle]);
   const [filter, setFilter] = useState({ scope: filterScope, requiredOnly: false });
-  const requiredOnly = hasAllocatedHours && filter.scope === filterScope && filter.requiredOnly;
+  const requiredOnly = hasRequiredActivities && filter.scope === filterScope && filter.requiredOnly;
   const setRequiredOnly = (value: boolean) => setFilter({ scope: filterScope, requiredOnly: value });
 
   // Moving to another activity collapses the list: what was expanded belonged
@@ -179,12 +179,20 @@ export function ActivitySidebar({
 
   const weekDoneCount = weekComponents.filter((c) => isComponentComplete(c, completedIds)).length;
   const activeWeekIndex = weeks.findIndex((w) => w.active);
-  const currentWeekLabel = currentWeekKey !== undefined || activeWeekIndex < 0 ? weekTitle : weekDisplayLabel(weeks, activeWeekIndex);
+  // Catalogue browsers already supply week labels, including month-only history.
+  const displayWeekLabel = (index: number) => weekDisplayLabel(weeks, index, currentWeekKey === undefined);
+  const currentWeekLabel = currentWeekKey !== undefined || activeWeekIndex < 0 ? weekTitle : displayWeekLabel(activeWeekIndex);
   const isCurrentWeek = (week: SidebarWeek) => currentWeekKey === undefined ? week.active : week.key === currentWeekKey;
   const weekHeading = currentWeekKey === null ? 'Week activities'
     : 'Current week';
   const contentAvailableFor = canOpen || hasComponentContent;
   const openableFor = canOpen || ((c: JourneyComponent) => hasComponentContent(c) && isNavigableComponent(c));
+  const londonMasterclasses = weeks.flatMap((week, index) => {
+    if (!/\blondon\b.*\bmaster\s*class\b/i.test(week.week.replace(/\s+/g, ' '))) return [];
+    const available = week.components.filter(openableFor);
+    const recording = available.find(component => component.type === 'video') || available[0];
+    return recording ? [{ week, index, recording }] : [];
+  });
   const hasUnavailableContent = weekComponents.some((c) => !contentAvailableFor(c));
   const deliveryRanges = sidebarWeekRanges(weeks, plannedModule?.curriculumSlots);
   const rangeLabel = (index: number) => {
@@ -222,6 +230,24 @@ export function ActivitySidebar({
   return (
     <aside aria-label="Module activities" tabIndex={scrollWithinViewport ? 0 : undefined}
       className={`min-w-0 space-y-4 lg:sticky lg:top-4 ${scrollWithinViewport ? 'lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:pr-1' : ''}`}>
+      {londonMasterclasses.length > 0 && <section aria-label="London Master Class" className="rounded-xl border border-primary-200 bg-primary-50 px-4 py-3 shadow-sm">
+        <h3 className="text-sm font-bold text-primary-900">London Master Class</h3>
+        <p className="mt-1 text-xs text-primary-700">Recordings and slides in this module.</p>
+        <div className="mt-3 space-y-2">
+          {londonMasterclasses.map(({ week, index, recording }) => <button
+            key={week.weekId || week.key || `${index}:${week.week}`}
+            type="button"
+            aria-label={`Open ${displayWeekLabel(index)}`}
+            aria-disabled={!accessOpen || undefined}
+            onClick={() => accessOpen ? navigate(routeFor(recording, week.week)) : onAccessBlocked?.()}
+            className="flex min-h-11 w-full items-center gap-2 rounded-lg border border-primary-200 bg-white px-3 py-2 text-left text-primary-800 transition-colors hover:bg-primary-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+          >
+            <AppIcon className="ri-play-circle-line text-lg" />
+            <span className="min-w-0 flex-1"><span className="block text-xs font-semibold">{week.week}</span><span className="block text-[11px]">Open recordings and slides</span></span>
+            <AppIcon className="ri-arrow-right-line" />
+          </button>)}
+        </div>
+      </section>}
       {webPoints.error && <p role="status" className="text-xs text-amber-800">Point grouping could not load. Activities are shown below. <button type="button" onClick={webPoints.refresh} className="underline">Retry Points</button></p>}
       {legendItems.length > 0 && <section aria-label="Activity type key" className="rounded-xl border border-primary-100 bg-white px-4 py-3 shadow-sm">
         <p className="text-[10px] font-bold uppercase tracking-wider text-primary-900">Activity types</p>
@@ -245,7 +271,7 @@ export function ActivitySidebar({
           </p>
           {hasUnavailableContent && <p className="mt-2 text-[11px] leading-4 text-foreground-500">Locked activities have no learning content available yet.</p>}
           <HolidayNoteHint note={currentWeekNote} className="mt-2" />
-          {hasAllocatedHours && <div className="mt-3">
+          {hasRequiredActivities && <div className="mt-3">
             <div role="group" aria-label="Activity filter" className="flex flex-wrap gap-1 rounded-lg border border-emerald-200 bg-white p-1">
               {[false, true].map(value => <button key={String(value)} type="button" aria-pressed={requiredOnly === value}
                 onClick={() => setRequiredOnly(value)}
@@ -256,7 +282,11 @@ export function ActivitySidebar({
             {requiredOnly && <p role="status" className="mt-2 text-xs leading-5 text-foreground-600">Showing required activities and related quizzes. Your open activity stays visible.</p>}
           </div>}
         </div>
-        <ul className="divide-y divide-emerald-100">
+        <ul
+          aria-label={`${currentWeekLabel || 'This week'} activities`}
+          tabIndex={0}
+          className="max-h-[min(60vh,32rem)] overflow-y-auto overscroll-y-contain divide-y divide-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500"
+        >
           {requiredOnly && !shownWeekComponents.length && <li className="px-4 py-3 text-xs text-foreground-600">No required activities in this week. <button type="button" onClick={() => setRequiredOnly(false)} className="min-h-11 font-semibold text-primary-800 underline">Show all activities</button></li>}
           <PointActivityRows components={shownWeekComponents} plan={webPoints.data} current={isCurrentRow} pointIdentityFor={pointIdentityFor} renderRow={(c, sessionPart) => {
             const cm = sidebarActivityMeta(c);
@@ -300,6 +330,7 @@ export function ActivitySidebar({
                       {sessionPart === 'live' ? 'Open live session' : sessionPart === 'recording' ? (contentAvailable ? 'Open recording' : 'Awaiting recording') : cm.detail || cm.label}
                     </span>
                     <ActivityPlanDetails hours={c.expectedOtjh} componentType={c.type}
+                      optionalVideo={c.optionalVideo}
                       kind={attendanceLearner?.kind ?? kind} learnerId={attendanceLearner?.id ?? id} />
                     {completionTime && (
                       <span className="mt-0.5 flex items-center gap-1 font-mono text-[10px] font-semibold tabular-nums text-emerald-700" title="Time taken">
@@ -354,7 +385,7 @@ export function ActivitySidebar({
                   {monthHeadings[index] && <h3 className="border-b border-primary-100 bg-primary-50/80 px-4 py-2 text-[11px] font-bold uppercase tracking-wide text-primary-800">{monthHeadings[index]}</h3>}
                   <button
                     disabled={!viewable}
-                    aria-label={`${weekDisplayLabel(weeks, index)}, ${w.count} components${isCurrentWeek(w) ? ', Current' : weekComplete ? ', Done' : ''}`}
+                    aria-label={`${displayWeekLabel(index)}, ${w.count} components${isCurrentWeek(w) ? ', Current' : weekComplete ? ', Done' : ''}`}
                     aria-expanded={viewable ? expanded : undefined}
                     aria-current={onSelectWeek && w.active ? 'step' : undefined}
                     onClick={() => {
@@ -380,7 +411,7 @@ export function ActivitySidebar({
                       <span className={`block text-[13px] font-semibold leading-snug truncate ${
                         weekComplete ? 'text-emerald-900' : w.active ? 'text-primary-900' : 'text-primary-800'
                       }`}>
-                        {weekDisplayLabel(weeks, index)}
+                        {displayWeekLabel(index)}
                       </span>
                       <span className={`block text-[10px] ${weekComplete ? 'text-emerald-700' : 'text-foreground-400'}`}>
                         {dateLabel(w, index) && <span className="mb-1 block text-foreground-500">{dateLabel(w, index)}</span>}
@@ -444,6 +475,7 @@ export function ActivitySidebar({
                                   {sessionPart === 'live' ? 'Open live session' : sessionPart === 'recording' ? (openable ? 'Open recording' : 'Awaiting recording') : rowMeta.detail || rowMeta.label}
                                 </span>
                                 <ActivityPlanDetails hours={row.component.expectedOtjh} componentType={row.component.type}
+                                  optionalVideo={row.component.optionalVideo}
                                   kind={attendanceLearner?.kind ?? kind} learnerId={attendanceLearner?.id ?? id} />
                               </span>
                               {row.complete ? (

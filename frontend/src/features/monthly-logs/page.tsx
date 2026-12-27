@@ -176,7 +176,7 @@ export function MonthlyLog({ id, month, summary, base, perspective, workflow, em
     && (perspective === 'coach' ? !coachViewAs() : canActAsStudent);
   const index = summary.months.findIndex(m => m.month === month);
   const previous = summary.months[index - 1], next = summary.months[index + 1];
-  const signatureRows = embedded
+  const signatureRows = embedded && perspective === 'learner'
     ? [{ role: 'Learner', signature: data.student_signature, own: false }]
     : [{ role: 'Learner', signature: data.student_signature, own: canActAsStudent }, { role: 'Coach', signature: data.coach_signature, own: !canActAsStudent && perspective === 'coach' }];
   return <div className={`${design.reportPage} ${journal.page}`}>
@@ -201,27 +201,27 @@ export function MonthlyLog({ id, month, summary, base, perspective, workflow, em
     {correctionRow && <ManualTimeCorrectionDialog key={`${id}:${month}:${correctionRow.id}`} row={correctionRow} canSave={canCorrectTime} onClose={() => setCorrectionRow(null)}
       onSave={input => correctLogManualTime(id, month, correctionRow.manual_time!.progress_id, input, summary.csrf_token, perspective)}
       onSaved={updated => { if (activeCorrectionScope.current !== correctionScope) return; setCorrectedDetail(updated); setCorrectionRow(null); setMessage('Manual time corrected. This entry and its totals have been updated.'); void client.invalidateQueries({ queryKey: ['monthly-logs'] }); }} />}
-    <section className={`${journal.card} ${journal.signoff}`} aria-label={embedded ? 'Learner monthly sign-off' : 'Monthly sign-off'}>
-      <div className={journal.sectionHeading}><div><h2 className="font-heading">{embedded ? 'Learner sign-off' : 'Report sign-off'}</h2><p>{data.is_open ? 'This month is still updating. Signatures become available after month-end.' : embedded ? 'The learner signature is captured on the Monthly Coaching Meeting.' : 'Your learner and coach signatures for this month’s record.'}</p></div></div>
+    <section className={`${journal.card} ${journal.signoff}`} aria-label={embedded && perspective === 'learner' ? 'Learner monthly sign-off' : 'Monthly sign-off'}>
+      <div className={journal.sectionHeading}><div><h2 className="font-heading">{embedded && perspective === 'learner' ? 'Learner sign-off' : 'Report sign-off'}</h2><p>{data.is_open && !mcmWorkflow ? 'This month is still updating. Signatures become available after month-end.' : embedded && perspective === 'learner' ? 'The learner signature is captured on the Monthly Coaching Meeting.' : mcmWorkflow ? 'MCM signatures can be copied here while this month is still updating.' : 'Your learner and coach signatures for this month’s record.'}</p></div></div>
       <div className={journal.signoffBody}><div className={reportStyles.reportTableWrap}><table className={reportStyles.signTable} aria-label="Report sign-off">
         <thead><tr>{['Role', 'Signature', 'Print name', 'Date', 'Status'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
         <tbody>{signatureRows.map(item => <tr key={item.role}>
           <td data-label="Role">{item.role}{item.own && <span className={journal.ownLabel}>{canActAsStudent && !student ? '(admin on behalf)' : '(you)'}</span>}</td>
           <td className={reportStyles.signatureCell} data-label="Signature">{item.signature ? <img src={item.signature.url} alt={`${item.role} signature`} className={`${design.signatureImage} ${journal.signatureImage}`} />
-            : item.own && !readOnly ? <SignatureCapture key={captureVersion} name={auth.account?.displayName || ''} busy={signing.isPending} dialogRole={canActAsStudent ? 'learner' : 'coach'}
+              : item.own && !readOnly ? <SignatureCapture key={captureVersion} name={auth.account?.displayName || ''} busy={signing.isPending} dialogRole={canActAsStudent ? 'learner' : 'coach'}
               saveError={signing.error?.message} importSignature={canActAsStudent && !student ? undefined : previousMonthSignature(summary.months, month, student ? 'learner' : 'coach')}
               confirmationText="I have reviewed this month's activities and confirm this is my signature."
               onDraftStart={() => { draftDigest.current ??= data.snapshot_digest; }} onDraftReset={() => { draftDigest.current = null; signing.reset(); }}
-              onSave={(blob, capture) => signing.mutate({ blob, capture })} /> : <span>{data.is_open ? 'Available after month-end' : 'Awaiting signature'}</span>}</td>
+              onSave={(blob, capture) => signing.mutate({ blob, capture })} /> : <span>{data.is_open && !mcmWorkflow ? 'Available after month-end' : 'Awaiting signature'}</span>}</td>
           <td data-label="Print name">{item.signature?.signer_name || '—'}</td><td data-label="Date">{displayDate(item.signature?.signed_at)}</td>
-          <td data-label="Status"><RecordBadge tone={item.signature ? 'positive' : 'pending'}>{item.signature ? 'Signed' : data.is_open ? 'Month in progress' : 'Awaiting signature'}</RecordBadge></td>
+          <td data-label="Status"><RecordBadge tone={item.signature ? 'positive' : 'pending'}>{item.signature ? 'Signed' : data.is_open && !mcmWorkflow ? 'Month in progress' : 'Awaiting signature'}</RecordBadge></td>
         </tr>)}</tbody>
       </table></div></div>
       <div className={`${journal.signoffFooter} space-y-3`}>
         {data.locked && !observer && auth.account?.role === 'admin' && perspective === 'learner' && <button className={journal.secondaryButton} disabled={unlocking.isPending} onClick={() => unlocking.mutate()}><AppIcon className="ri-lock-unlock-line" />{unlocking.isPending ? 'Unlockingâ€¦' : 'Unlock monthly log'}</button>}
         {data.locked && <p className={journal.signingNote}><AppIcon className="ri-lock-line" /> This record is locked after both signatures were saved.</p>}
         {canActAsStudent && !readOnly && data.source === 'legacy' && data.can_complete && <button className={journal.primaryButton} disabled={completion.isPending} onClick={() => completion.mutate()}>Complete month</button>}
-        <p className={journal.signingNote}>{data.is_open ? 'Activities recorded this month appear here automatically. Signing opens after the month ends.' : mcmWorkflow ? 'This learner log is linked to the Monthly Coaching Meeting. The learner signs the MCM once and the signature appears here automatically.' : readOnly ? 'You are viewing this learner’s record. Each person signs from their own account.' : 'Each person signs from their own account. Saved signatures are retained.'}</p>
+        <p className={journal.signingNote}>{data.is_open && !mcmWorkflow ? 'Activities recorded this month appear here automatically. Signing opens after the month ends.' : mcmWorkflow ? 'This log is linked to the Monthly Coaching Meeting. MCM signatures appear here automatically when copied successfully.' : readOnly ? 'You are viewing this learner’s record. Each person signs from their own account.' : 'Each person signs from their own account. Saved signatures are retained.'}</p>
         {signing.error && <p role="alert" className="text-red-700">{signing.error.message}</p>}
         {completion.error && <p role="alert" className="text-red-700">{completion.error.message}</p>}
         {unlocking.error && <p role="alert" className="text-red-700">{unlocking.error.message}</p>}

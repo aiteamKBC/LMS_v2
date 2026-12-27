@@ -15,10 +15,29 @@ from django.utils import timezone
 from .bunny_stream import BunnyStream, VideoImportError
 from .caption_tracks import recording_captions
 from .models import CurriculumVideoImport
+from .session_results_policy import instant
 
 log = logging.getLogger(__name__)
 LABEL = 'English (LMS transcript)'
 JOURNAL = 'lmsEnglishCaptions'
+CAPTION_PAGE_SIZE = 50
+
+
+def _ready_assets(series_id):
+    """Materialize bounded pages before writing caption receipts or doing HTTP.
+
+    A named cursor cannot survive changing transactions through a transaction
+    pooler. Keyset pages also keep memory bounded for multi-part lectures.
+    """
+    assets = CurriculumVideoImport.objects.filter(
+        target_kind='live_session', target_id=series_id, status='ready').order_by('pk')
+    after = None
+    while True:
+        page = list((assets.filter(pk__gt=after) if after is not None else assets)[:CAPTION_PAGE_SIZE])
+        if not page:
+            return
+        yield from page
+        after = page[-1].pk
 
 
 def _waiting(asset_id, video_id):
@@ -29,8 +48,12 @@ def _waiting(asset_id, video_id):
         if (asset.status != 'ready' or asset.video_id != video_id
                 or previous.get('state') in ('ready', 'retained') or previous.get('retryAfter', 0) > now):
             return
+        # New text remains prompt; old missing sources do not rotate forever
+        # every five minutes. A newly archived transcript can still claim work.
+        created = instant(asset.created_at)
+        delay = 21600 if created and now - created.timestamp() >= 86400 else 300
         asset.scope = {**asset.scope, JOURNAL: {'state': 'waiting', 'videoId': video_id,
-            'libraryId': asset.library_id, 'retryAfter': now + 300, 'updatedAt': timezone.now().isoformat()}}
+            'libraryId': asset.library_id, 'retryAfter': now + delay, 'updatedAt': timezone.now().isoformat()}}
         asset.save(update_fields=['scope', 'updated_at'])
 
 
@@ -109,8 +132,7 @@ def sync_series_captions(series_id, artifacts):
     recordings = {row['id']: row for row in artifacts if row.get('artifact_type') == 'recording'}
     if not recordings or not any(row.get('artifact_type') == 'transcript' for row in artifacts):
         return
-    assets = CurriculumVideoImport.objects.filter(target_kind='live_session', target_id=series_id, status='ready')
-    for asset in assets.iterator():
+    for asset in _ready_assets(series_id):
         recording = recordings.get(asset.component_id)
         if (not recording or asset.scope.get('series_id') != series_id
                 or asset.scope.get('occurrence_id') != recording.get('occurrence_id')
@@ -127,6 +149,14 @@ def sync_series_captions(series_id, artifacts):
             continue
         current, claim = claimed
         try:
+            from .shared_recordings import is_reference, reference_owner
+            if is_reference(current):
+                owner = reference_owner(current)
+                available = (owner.scope.get('captions_state') == 'ready'
+                    or owner.scope.get(JOURNAL, {}).get('state') in ('ready', 'retained'))
+                claim = {**claim, 'sourceImportId': str(owner.pk)}
+                _finish(current.pk, claim, 'retained' if available else 'failed')
+                continue  # One provider track, authored only by its original.
             client = BunnyStream(current.library_id)
             remote = client.video(current.video_id, timeout=(3, 8))
             if remote.get('guid') != current.video_id:

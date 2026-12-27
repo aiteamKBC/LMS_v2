@@ -1,0 +1,139 @@
+@import '../../pages/curriculum/recordings/recordings-font.css';
+
+/* Registered before the workspace themes. Only opted-in recording actions use
+   these important declarations, including actions rendered in body portals. */
+@layer recording-controls {
+  [data-recording-button] {
+    font-family: 'Recordings Roboto', Roboto, system-ui, sans-serif !important;
+    --recording-button-bg: #fff;
+    --recording-button-border: #d9caed;
+    --recording-button-text: #60268a;
+    --recording-button-hover: #f2eafa;
+    --recording-button-active: #e8d9f5;
+    --recording-button-focus: #8b41b5;
+  }
+
+  [data-recording-button]:not([data-recording-button='surface']) {
+    display: inline-flex;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 8px !important;
+    min-height: 36px !important;
+    height: auto !important;
+    max-width: 100%;
+    padding: 8px 14px !important;
+    border: 1px solid var(--recording-button-border) !important;
+    border-radius: 999px !important;
+    background: var(--recording-button-bg) !important;
+    color: var(--recording-button-text) !important;
+    box-shadow: none !important;
+    font-size: 12px !important;
+    font-weight: 600 !important;
+    line-height: 18px !important;
+    letter-spacing: normal !important;
+    text-align: center !important;
+    text-decoration: none !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  }
+
+  [data-recording-button]:not([data-recording-button='surface']) > :is(svg, i) {
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    font-size: 16px !important;
+    line-height: 16px;
+  }
+
+  [data-recording-button]:not([data-recording-button='surface']):hover:not(:disabled):not([aria-disabled='true']) {
+    background: var(--recording-button-hover) !important;
+  }
+  [data-recording-button]:not([data-recording-button='surface']):active:not(:disabled):not([aria-disabled='true']) {
+    background: var(--recording-button-active) !important;
+  }
+  [data-recording-button]:focus-visible {
+    outline: 2px solid var(--recording-button-focus, #8b41b5) !important;
+    outline-offset: 3px !important;
+  }
+  [data-recording-button]:is(:disabled, [aria-disabled='true']) {
+    opacity: .5 !important;
+    cursor: not-allowed !important;
+  }
+
+  [data-recording-button='primary'],
+  [data-recording-button='secondary']:is([aria-pressed='true'], [aria-selected='true'], [aria-current='page'], [aria-current='step']) {
+    --recording-button-bg: #7624a8;
+    --recording-button-border: #7624a8;
+    --recording-button-text: #fff;
+    --recording-button-hover: #63208e;
+    --recording-button-active: #501873;
+  }
+
+  [data-recording-button='banner'], [data-recording-button='banner-icon'] {
+    --recording-button-bg: #35124bbd;
+    --recording-button-border: #ffffffa3;
+    --recording-button-text: #fff;
+    --recording-button-hover: #5e207ee8;
+    --recording-button-active: #46165f;
+    --recording-button-focus: #f5d26d;
+  }
+
+  [data-recording-button='danger'], [data-recording-button='danger-icon'] {
+    --recording-button-bg: #fff1f2;
+    --recording-button-border: #fecdd3;
+    --recording-button-text: #be123c;
+    --recording-button-hover: #ffe4e6;
+    --recording-button-active: #fecdd3;
+  }
+  [data-recording-button='warning'] {
+    --recording-button-bg: #fff7ed;
+    --recording-button-border: #fed7aa;
+    --recording-button-text: #9a3412;
+    --recording-button-hover: #ffedd5;
+    --recording-button-active: #fed7aa;
+  }
+  [data-recording-button='success'] {
+    --recording-button-bg: #f0fdf4;
+    --recording-button-border: #bbf7d0;
+    --recording-button-text: #166534;
+    --recording-button-hover: #dcfce7;
+    --recording-button-active: #bbf7d0;
+  }
+
+  [data-recording-button]:is([data-recording-button='icon'], [data-recording-button='banner-icon'], [data-recording-button='danger-icon']) {
+    flex: 0 0 36px !important;
+    width: 36px !important;
+    height: 36px !important;
+    padding: 0 !important;
+  }
+
+  /* RAG answers retain the meaningful colors supplied by their form. */
+  [data-recording-button='rating'] {
+    background: revert-layer !important;
+    border-color: revert-layer !important;
+    color: revert-layer !important;
+  }
+  [data-recording-button='rating']:is(:hover, :active):not(:disabled) { background: revert-layer !important; }
+
+  [data-theme='dark'] [data-recording-button]:is([data-recording-button='secondary'], [data-recording-button='icon']) {
+    --recording-button-bg: #26344c;
+    --recording-button-border: #57647a;
+    --recording-button-text: #ead5ff;
+    --recording-button-hover: #354460;
+    --recording-button-active: #435472;
+    --recording-button-focus: #ddb4ff;
+  }
+  [data-theme='dark'] [data-recording-button='secondary']:is([aria-pressed='true'], [aria-selected='true'], [aria-current='page'], [aria-current='step']) {
+    --recording-button-bg: #7624a8;
+    --recording-button-border: #b777dd;
+    --recording-button-text: #fff;
+    --recording-button-hover: #63208e;
+    --recording-button-active: #501873;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    [data-recording-button] { transition: none !important; }
+  }
+}

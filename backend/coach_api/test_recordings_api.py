@@ -288,6 +288,25 @@ class CoachingRecordingsApiTests(SimpleTestCase):
             self.assertEqual(api.coaching_recording_content(request).status_code, 409)
         deliver.assert_not_called()
 
+    def test_bunny_manifest_keeps_occurrence_authorization_and_never_proxies_video(self):
+        context = api.calendar_context(OWNER, 'external', '2026-11-26T09:00:00Z', '2026-11-26T10:00:00Z')
+        artifact = {'graph_artifact_id': 'file', 'created_datetime': context['start'], 'end_datetime': context['end']}
+        job = SimpleNamespace(context=context, result={'artifacts': [artifact]})
+        self.source_details.return_value = job
+        manifest = {'kind': 'bunny', 'url': 'https://iframe.mediadelivery.net/embed/999001/synthetic'}
+        with patch('coach_api.recordings_bunny.playback', return_value=manifest) as player, \
+                patch('coach_api.recordings_transport.recording_response') as deliver:
+            request = self.factory.get('/recording', {'reference': api.calendar_reference(context), 'recordingId': 'file', 'format': 'playback'})
+            response = api.coaching_recording_content(request)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(json.loads(response.content), manifest)
+            self.assertEqual(response['Cache-Control'], 'private, no-store')
+            self.staff.email = OTHER
+            self.assertEqual(api.coaching_recording_content(request).status_code, 404)
+            player.assert_called_once_with(job, artifact)
+            deliver.assert_not_called()
+        self.graph.assert_not_called()
+
     def test_source_details_are_reviewable_without_any_azure_dependency(self):
         context = api.calendar_context(OWNER, 'external', '2026-10-20T09:00:00Z', '2026-10-20T10:00:00Z')
         self.source_details.return_value = SimpleNamespace(error_code='', result={'artifacts': [
@@ -828,6 +847,25 @@ class CoachingRecordingsApiTests(SimpleTestCase):
         self.assertEqual(data['errors'][0]['code'], 'calendar_incomplete')
         self.assertEqual(data['lmsOnly'], [])
 
+    def test_partial_background_calendar_does_not_claim_a_booking_is_missing(self):
+        self.staff.access = 'curriculum'
+        booking = {'event_key': 'mcr:1:1', 'owner_email': OWNER, 'learner_id': 1,
+                   'event_type': 'mcr', 'graph_event_id': 'not-returned', 'meeting_link': '',
+                   'scheduled_date': date(2026, 10, 20), 'scheduled_time': time(15),
+                   'duration_minutes': 60, 'status': 'scheduled', 'sync_state': 'synced'}
+        snapshot = {'events': [meeting()], 'pending': False, 'syncedAt': '2026-10-20T10:00:00Z',
+                    'error': {'code': 'calendar_incomplete', 'retryable': True}}
+        with patch.object(api, '_bookings_many', return_value={OWNER: [booking]}), \
+                patch.object(api, 'calendar_snapshots', return_value=[snapshot]):
+            response, data = self.get(background='1', coachEmail=OWNER)
+            self.assertEqual(response.status_code, 207)
+            self.assertEqual(data['errors'][0]['code'], 'calendar_incomplete')
+            self.assertEqual(len(data['meetings']), 1)
+            self.assertEqual(data['lmsOnly'], [])
+            snapshot['error'] = None
+            _, recovered = self.get(background='1', coachEmail=OWNER)
+            self.assertEqual([r['eventKey'] for r in recovered['lmsOnly']], [booking['event_key']])
+
     def test_database_failure_is_not_empty_success_or_external_fetch(self):
         self.learners.side_effect = DatabaseError('private connection string')
         response, data = self.get()
@@ -1128,9 +1166,23 @@ class CoachingArchiveInventoryTests(SimpleTestCase):
 
 
 class CoachingRecordingsQueriesTests(SimpleTestCase):
+    def test_explicit_test_accounts_are_excluded_but_inactive_history_is_preserved(self):
+        rows = [SimpleNamespace(id=1, email=OWNER, username='Coach', access='coach', access_extra='', status='FullUser'),
+                SimpleNamespace(id=2, email=OTHER, username='Archived coach', access='coach', access_extra='', status='archived'),
+                SimpleNamespace(id=3, email='test@example.invalid', username='Test coach', access='coach', access_extra='', status='FullUser')]
+        with patch('curriculum_api.recording_identities.policy', return_value={'excluded_staff_ids':[3]}), \
+                patch.object(api.StaffUser.objects, 'only') as staff, \
+                patch('login.models.LoginAccount.objects') as accounts:
+            staff.return_value.order_by.return_value = rows
+            accounts.filter.return_value.values_list.return_value = []
+            self.assertEqual({row['email'] for row in api._coaches()}, {OWNER,OTHER})
+            self.assertEqual([row['email'] for row in api._coaches(active_only=True)], [OWNER])
+            accounts.filter.return_value.values_list.return_value = [1]
+            self.assertEqual(api._coaches(active_only=True), [])
+
     def test_coach_directory_respects_secondary_grants_and_normalises_email(self):
-        rows = [SimpleNamespace(email=' COACH@example.invalid ', username='Coach', access='tutor', access_extra='coach'),
-                SimpleNamespace(email=OTHER, username='Other', access='curriculum', access_extra='')]
+        rows = [SimpleNamespace(id=1, email=' COACH@example.invalid ', username='Coach', access='tutor', access_extra='coach', status='FullUser'),
+                SimpleNamespace(id=2, email=OTHER, username='Other', access='curriculum', access_extra='', status='FullUser')]
         with patch.object(api.StaffUser.objects, 'only') as query:
             query.return_value.order_by.return_value = rows
             self.assertEqual(api._coaches(), [{'email': OWNER, 'name': 'Coach'}])

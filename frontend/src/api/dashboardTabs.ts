@@ -4,10 +4,23 @@ import { peekLearnerJson, readLearnerJson } from './learnerRead';
 type Count = { completed: number | null; total: number | null; percent: number | null };
 export type OverviewModule = {
   id: string; title: string; start: string; end: string;
+  /** Verified catalogue link; historical subject ids are not attendance module ids. */
+  moduleId?: string | null;
   activities: { completed: number; total: number };
+  /** Employer-only My Learning counts, already deduplicated by the catalogue. */
+  activityProgress?: { completed: number; total: number; percent: number };
+  /** Opt-in employer summary; counts handed-in assignments independently of marking. */
+  assignments?: { submitted: number; total: number;
+    /** Aptem plan components shared by assigned deliveries of the same topic. */
+    subject?: { key: string; submitted: number; total: number } };
   attendance: { attended: number; total: number } | null;
   hours: { actual: number | null; planned: number | null };
+  /** Opt-in employer summary; the same actual and planned hours as My Learning. */
+  hoursProgress?: { actual: number | null; planned: number | null } | null;
+  employerSessionPlannedHours?: number | null;
   ksb: { completed: number; total: number } | null;
+  /** Employer-only diagnostics; mapped points are not a full required total. */
+  ksbMapping?: { missingActivities: number; mappedCompleted: number; mappedTotal: number };
   deliveryEnd?: string;
   duplicates?: Array<{ key: string; completed: boolean; date: string }>;
   dateBounds?: { startFixed: boolean; endFixed: boolean; first: string; last: string };
@@ -15,6 +28,9 @@ export type OverviewModule = {
 export type DashboardOverviewPayload = {
   metrics: { ksb: Count; otjh: { actual: number | null; targetToDate: number | null } };
   attendance: { present: number; sessions: number; attendanceRate?: number } | null;
+  attendanceUnavailable?: 'delivery-history';
+  /** Employer-only historical submissions across all modules; no assigned denominator. */
+  legacyAssignments?: { submitted: number };
   reviews: Count;
   modules: OverviewModule[];
   programme: Array<{ id: string; title: string; percent: number | null }>;

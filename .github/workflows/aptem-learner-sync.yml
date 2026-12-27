@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   reconcile:
-    name: Reconcile existing LMS learners
+    name: Mirror Aptem statuses for existing LMS learners
     if: github.ref == 'refs/heads/main' && github.repository == 'aiteamKBC/LMS_v2'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -24,8 +24,8 @@ jobs:
       APTEM_SYNC_EXPECTED_DATABASE: ${{ vars.APTEM_SYNC_EXPECTED_DATABASE }}
       APTEM_SYNC_EXPECTED_BRANCH: ${{ vars.APTEM_SYNC_EXPECTED_BRANCH }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
           cache: pip
@@ -34,5 +34,7 @@ jobs:
         run: python -m unittest discover -s .github/ci -p test_aptem_learner_sync.py
       - name: Install the existing backend dependencies
         run: python -m pip install -r backend/requirements.txt
-      - name: Verify the database and reconcile names, statuses and programme dates
+      - name: Verify status-only synchronization without external services
+        run: python .github/ci/aptem_status_checks.py
+      - name: Verify the database and mirror programme statuses only
         run: python .github/ci/aptem_learner_sync.py

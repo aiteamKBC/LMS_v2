@@ -42,6 +42,13 @@ class EvidenceRetentionTests(SimpleTestCase):
         self.assertTrue(retained_by_submission([self.row('rejected', payload)], 'presentation', 'slides.pptx', 'COMP-1'))
         self.assertFalse(retained_by_submission([self.row('rejected', names=['same.pdf'], activity='COMP-2')], 'new', 'same.pdf', 'COMP-1'))
 
+    def test_submitted_answer_file_is_retained_across_revision_drafts(self):
+        submitted = {'monthlyAssignment': {'answerFile': {'id': 'answer-1', 'name': 'Answer.pdf'}}}
+        self.assertTrue(retained_by_submission([self.row('submitted_for_tutor_review', submitted)], 'answer-1', 'Answer.pdf', 'COMP-1'))
+        draft = {'assignmentAttemptHistory': [{'status': 'rejected', 'content': submitted}]}
+        self.assertTrue(retained_by_submission([self.row(payload=draft)], 'answer-1', 'Answer.pdf', 'COMP-1'))
+        self.assertFalse(retained_by_submission([self.row(payload=draft)], 'answer-2', 'Other.pdf', 'COMP-1'))
+
     def test_malformed_history_and_unavailable_storage_fail_closed(self):
         self.assertFalse(evidence._can_delete_evidence('draft', None, 'file', 'file.pdf', 'COMP-1'))
         self.assertFalse(evidence._can_delete_evidence('draft', [self.row(payload={'assignmentAttemptHistory': 'bad'})], 'file', 'file.pdf', 'COMP-1'))

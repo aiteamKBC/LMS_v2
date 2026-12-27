@@ -54,8 +54,8 @@ EMPTY_CALENDAR = BankHolidayCalendar({}, set())
 def load_calendar(cursor, years=None) -> BankHolidayCalendar:
     """Read the cached calendar. A missing table reads as "unavailable" rather
     than crashing the scan — every affected row then carries a blocking finding."""
-    conditions = []
-    params: list = []
+    conditions = ['division = %s']
+    params: list = ['england-and-wales']
     if years:
         conditions.append("extract(year from holiday_date) = any(%s)")
         params.append([int(year) for year in years])

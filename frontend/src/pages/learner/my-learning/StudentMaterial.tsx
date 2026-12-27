@@ -1,5 +1,7 @@
+import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { LearnerLoadError } from '@/components/feature/LearnerLoadError';
+import { LearnerReadError } from '@/api/learnerRead';
 import DOMPurify from 'dompurify';
 import { VideoPlayer, parseVideoUrl } from '@/components/feature/VideoPlayer';
 import { SlideDeckViewer } from '@/components/feature/SlideDeckViewer';
@@ -98,7 +100,7 @@ export function Media({ value, kind, title, fileName, canEmbed = true, onEnded, 
   // Preserve private Vimeo access parameters already handled by previewUrl.
   if (providerVideo && parsedVideo.kind === 'vimeo') parsedVideo.src = providerUrl;
   if (!spotify && (kind === 'video' || providerVideo)) return <section className="space-y-2"><div className="relative aspect-video overflow-hidden rounded-xl bg-black"><VideoPlayer parsed={storedFile ? { kind: 'file', src: fileUrl } : parsedVideo} title={title} onEnded={onEnded} onPlayingChange={onPlayingChange} onUnsupported={onUnsupported} /></div>{original}</section>;
-  if (kind === 'pdf') return <section className="space-y-2"><Suspense fallback={<p role="status">Loading file preview…</p>}><AttachmentPreview url={fileUrl} title={title} fileName={fileName || 'document.pdf'} /></Suspense>{original}</section>;
+  if (kind === 'pdf') return <section className="space-y-2"><Suspense fallback={<p ><LoadingSkeleton label="Loading file preview…" variant="rows" /></p>}><AttachmentPreview url={fileUrl} title={title} fileName={fileName || 'document.pdf'} /></Suspense>{original}</section>;
   if (kind === 'audio' && !spotify) {
     const drive = url.href.match(/drive\.google\.com\/(?:file\/d\/|(?:open|uc)\?[^#]*id=)([\w-]{10,})/);
     return <section className="space-y-2"><audio controls src={drive ? `/learner_api/media/google-drive/${drive[1]}/` : fileUrl}
@@ -114,9 +116,9 @@ export function Media({ value, kind, title, fileName, canEmbed = true, onEnded, 
       preview.searchParams.set('preview', '1');
       return <section className="space-y-2"><iframe title={title} src={preview.href} className="h-[65vh] min-h-[320px] w-full rounded-xl border bg-white" allowFullScreen />{original}</section>;
     }
-    return <section className="space-y-2"><Suspense fallback={<p role="status">Loading file preview…</p>}><AttachmentPreview url={fileUrl} title={title} fileName={fileName} /></Suspense>{original}</section>;
+    return <section className="space-y-2"><Suspense fallback={<p ><LoadingSkeleton label="Loading file preview…" variant="rows" /></p>}><AttachmentPreview url={fileUrl} title={title} fileName={fileName} /></Suspense>{original}</section>;
   }
-  if (url.origin === window.location.origin && /\.(docx|xlsx?|csv|txt|md|rtf|pdf|pptx|ppsx|pptm|ppsm)$/i.test(url.pathname)) return <section className="space-y-2"><Suspense fallback={<p role="status">Loading file preview…</p>}><AttachmentPreview url={url.href} title={title} /></Suspense>{original}</section>;
+  if (url.origin === window.location.origin && /\.(docx|xlsx?|csv|txt|md|rtf|pdf|pptx|ppsx|pptm|ppsm)$/i.test(url.pathname)) return <section className="space-y-2"><Suspense fallback={<p ><LoadingSkeleton label="Loading file preview…" variant="rows" /></p>}><AttachmentPreview url={url.href} title={title} /></Suspense>{original}</section>;
   let src = providerUrl;
   if (url.hostname === 'drive.google.com') src = src.replace(/\/view(?:\?.*)?$/, '/preview');
   else if (/\.(pdf|pptx|ppsx|pptm|docx?|xlsx?)$/i.test(url.pathname) || /docs\.google\.com/.test(url.hostname)) {
@@ -133,6 +135,7 @@ type StudentMaterialProps = {
   kind: string; learnerId: string; groupId: number; activityId: number; completed?: boolean;
   onProgress?: (result: SubjectAttemptResult) => void; readOnly?: boolean; baseUrl?: string; reviewQuiz?: boolean; catalogueQuiz?: boolean;
   readingOnly?: boolean; active?: boolean; allowCompletionDate?: boolean;
+  onQuizOnlyChange?: (value: boolean) => void;
 };
 
 export function StudentMaterial(props: StudentMaterialProps) {
@@ -143,9 +146,10 @@ export function StudentMaterial(props: StudentMaterialProps) {
   return <StudentMaterialContent key={identity} {...props} />;
 }
 
-function StudentMaterialContent({ kind, learnerId, groupId, activityId, completed = false, onProgress, readOnly = false, baseUrl, reviewQuiz = false, catalogueQuiz = false, readingOnly = false, active = true, allowCompletionDate = false }: StudentMaterialProps) {
+function StudentMaterialContent({ kind, learnerId, groupId, activityId, completed = false, onProgress, readOnly = false, baseUrl, reviewQuiz = false, catalogueQuiz = false, readingOnly = false, onQuizOnlyChange, active = true, allowCompletionDate = false }: StudentMaterialProps) {
   const [data, setData] = useState<SubjectMaterial | null>(null);
   const [error, setError] = useState('');
+  const [quizOnly, setQuizOnly] = useState(false);
   const [retry, setRetry] = useState(0);
   const [busy, setBusy] = useState(false);
   const [correction, setCorrection] = useState<{ reason: WorkingRuleReason | ''; holidayName: string } | null>(null);
@@ -185,10 +189,22 @@ function StudentMaterialContent({ kind, learnerId, groupId, activityId, complete
     setData(null); setError(''); setResult(''); setSavedResult(null); setCorrection(null); setBusy(false);
     playingMedia.current.clear();
     void subjectRequest<SubjectMaterial>(materialUrl, { signal: controller.signal })
-      .then((payload) => { if (!controller.signal.aborted) setData(payload); })
-      .catch((failure: unknown) => { if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Could not load material.'); });
+      .then((payload) => {
+        if (controller.signal.aborted) return;
+        setData(payload);
+        setQuizOnly(false);
+        onQuizOnlyChange?.(false);
+      })
+      .catch((failure: unknown) => {
+        if (controller.signal.aborted) return;
+        const missing = readingOnly && failure instanceof LearnerReadError
+          && failure.status === 404 && failure.code === 'quiz_without_reading';
+        setQuizOnly(missing);
+        onQuizOnlyChange?.(missing);
+        setError(failure instanceof Error ? failure.message : 'Could not load material.');
+      });
     return () => controller.abort();
-  }, [materialUrl, retry]);
+  }, [materialUrl, retry, readingOnly, onQuizOnlyChange]);
   const post = <T,>(url: string, body: unknown) => subjectRequest<T>(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': data?.csrf_token || '' }, body: JSON.stringify(body) });
   const [retakeTimeOpen, setRetakeTimeOpen] = useState(false);
   const start = () => {
@@ -279,8 +295,12 @@ function StudentMaterialContent({ kind, learnerId, groupId, activityId, complete
     }
     finally { requestPending.current = false; if (mounted.current && currentIdentity.current === timerKey) setBusy(false); }
   };
+  if (!data && error && quizOnly) return <div className="space-y-2 text-sm text-foreground-600">
+    <p role="status">No separate reading is attached to this quiz.</p>
+    <button type="button" className="font-semibold text-primary-800 underline" onClick={() => setRetry(v => v + 1)}>Check for reading again</button>
+  </div>;
   if (!data && error) return <LearnerLoadError title="Could not load this learning activity" error={error} onRetry={() => setRetry((v) => v + 1)} />;
-  if (!data) return <p role="status" className="p-5">Loading activity…</p>;
+  if (!data) return <p  className="p-5"><LoadingSkeleton label="Loading activity…" variant="rows" /></p>;
   const quiz = data.quiz;
   const displayedAnswers = attemptId ? answers : previousSelections(data);
   const reviewing = !attemptId && (data.history.length > 0 || data.historical.answers.length > 0);

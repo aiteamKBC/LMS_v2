@@ -56,6 +56,28 @@ snapshot yet is still built once on their first visit.
 - Verify: log lines `coach_dashboard_snapshot_schedule refreshed=N skipped=N failed=N`,
   and each snapshot's `refreshed_at` in `Coach.coach_dashboard_snapshot` moving forward hourly.
 
+## Monthly Coach Effectiveness email
+
+On the 25th of each month, at or shortly after 09:00 Europe/London, each active
+Coach receives an individual email. Tina Wright, Mohamed Elmasry and Ella are
+resolved from the staff directory and CC'd on each message. The summary and
+attached PDF count completed coaching Quality reviews from the first of the
+month through 09:00 on the 25th. Coaches with no reviews receive a zero report.
+The inline improvement/decline chart shows the six calendar months ending with
+that month. Only rated criteria are included; no learner or evidence content is
+loaded for these messages.
+
+Before enabling a release, apply `coaching_quality_v6.sql` through
+`manage.py apply_coaching_quality_schema --schema-version 6 --apply` with the
+verified `--expected-project` and `--expected-branch` values. The send claim is
+unique per coach and month. A provider timeout or rejected send remains
+`uncertain` and is **not** automatically resent; check the sender's Sent Items
+and the `lms_quality.monthly_effectiveness_email` row before any manual action.
+The scheduler starts inside the HTTP serving worker, is off in test branches and
+under DEBUG by default, and can be disabled with
+`COACH_EFFECTIVENESS_EMAIL_SCHEDULE=false`. Verify the mail transport and the
+three staff directory addresses before the first live 25th.
+
 ## Scheduled Teams artifact sync
 
 Until a durable queue exists, Microsoft Teams artifact collection is driven by

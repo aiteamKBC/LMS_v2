@@ -1,0 +1,20 @@
+.card { display:flex; align-items:center; gap:18px; padding:22px 24px; margin-bottom:20px; border:1px solid #e8d7ab; border-left:4px solid #c39a3c; border-radius:16px; background:linear-gradient(110deg,#fffcf4,#fff); box-shadow:0 3px 14px rgb(55 38 103 / 4%); }
+.icon { display:grid; place-items:center; flex:0 0 52px; height:52px; border-radius:14px; background:#fbefcd; color:#936b1a; font-size:25px; }
+.copy { flex:1; min-width:0; }
+.titleRow { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.titleRow h2 { margin:0; font-size:17px; font-weight:750; color:#312044; }
+.badge { padding:4px 9px; border-radius:20px; background:#f7eac3; color:#785314; font-size:11px; font-weight:700; white-space:nowrap; }
+.copy p { margin:6px 0 0; color:#72657c; font-size:13px; line-height:1.5; }
+.detail { margin-top:6px; color:#806025; font-size:12px; }
+.detail:empty { display:none; }
+.detail button { padding:0!important; height:auto!important; background:none; border:0; color:#60328c; text-decoration:underline; }
+.action { display:inline-flex; align-items:center; justify-content:center; gap:10px; flex-shrink:0; border-radius:10px; padding:12px 17px; color:#fff; background:#60328c; font-size:13px; font-weight:700; text-decoration:none; box-shadow:0 3px 8px #60328c20; }
+.action:hover { background:#4a246f; }
+.action:focus-visible,.detail button:focus-visible { outline:3px solid #ad8ccd; outline-offset:3px; }
+.card[data-clear] { border-color:#cde6dc; border-left-color:#4c9b7b; background:linear-gradient(110deg,#f4fbf7,#fff); }
+.card[data-clear] .icon,.card[data-clear] .badge { color:#267354; background:#e2f3ea; }
+:global(html[data-theme="dark"]) .card { background:#261f32; border-color:#635235; }
+:global(html[data-theme="dark"]) .titleRow h2 { color:#f2eafa; }
+:global(html[data-theme="dark"]) .copy p { color:#c5b8d0; }
+:global(html[data-theme="dark"]) .detail { color:#e2c68f; }
+@media(max-width:700px) { .card { flex-wrap:wrap; gap:14px; padding:18px; } .icon { flex-basis:42px; height:42px; font-size:22px; } .copy { flex-basis:calc(100% - 56px); } .action { width:100%; } }

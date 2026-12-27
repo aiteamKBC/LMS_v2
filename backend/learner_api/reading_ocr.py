@@ -35,7 +35,7 @@ def _transcribe(image_bytes):
 
     with OpenAI(api_key=settings.OPENAI_API_KEY, timeout=45, max_retries=0) as client:
         response = client.responses.create(
-            model=getattr(settings, 'OPENAI_MODEL', 'gpt-4.1-mini'),
+            model=getattr(settings, 'OPENAI_MODEL', 'gpt-6.1-terra'),
             store=False,
             instructions=(
                 'Transcribe the visible text on this reading page in its original language. '

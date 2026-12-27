@@ -3,15 +3,43 @@
 The calendar owns the appointment; source reviews and form answers are never
 written here. Keep the existing imported event key and Graph update/retry path.
 """
+from datetime import datetime
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 
 from .models import CoachCalendarEvent, ImportedReviewInstance
 from .migrated_reviews import initial_local_status
 from .review_sources import booking_for_imported_review, ReviewIdentityConflict
+from learner_api.aptem_review_visibility import ABSENT
 
 
 def is_personal_support_plan(review_type):
     return str(review_type or "").strip().casefold() == "personal support plan"
+
+
+def _active_support_status(status):
+    return bool(initial_local_status(status) or
+                str(status or "").strip().casefold().replace(" ", "-") == "in-progress")
+
+
+def _future_unstarted_meeting(record):
+    if not record or record.status != CoachCalendarEvent.STATUS_SCHEDULED:
+        return False
+    if (not record.scheduled_date or not record.scheduled_time
+            or record.review_completed_at or record.manager_signed_at):
+        return False
+    start = datetime.combine(record.scheduled_date, record.scheduled_time,
+                             ZoneInfo("Europe/London"))
+    return start > timezone.now()
+
+
+def _released_placeholder(record):
+    return bool(record and record.status == CoachCalendarEvent.STATUS_NOT_SCHEDULED
+                and record.sync_state == CoachCalendarEvent.SYNC_CANCELLED
+                and not record.scheduled_date and not record.scheduled_time)
 
 
 def booking_state(owner, learner, review, overlay=None, *, preview_only=False, lock=False):
@@ -26,19 +54,25 @@ def booking_state(owner, learner, review, overlay=None, *, preview_only=False, l
                  and record.learner_id == learner.id and record.event_type == "progress-review"
                  and not record.review_instance_id and not record.review_template_id)
     conflict = conflict or bool(record and not valid)
-    active = bool(is_personal_support_plan(review.get("type"))
-                  and initial_local_status(review.get("status")) and not review.get("completedDate")
-                  and (not overlay or (initial_local_status(overlay.status) and not overlay.completed_at)))
+    active = bool(review.get("modernVisibility") != ABSENT
+                  and is_personal_support_plan(review.get("type"))
+                  and _active_support_status(review.get("status")) and not review.get("completedDate")
+                  and (not overlay or (_active_support_status(overlay.status) and not overlay.completed_at)))
     verified = bool(valid and record.graph_event_id and v.calendar_record_has_launch_url(record)
                     and record.sync_state == CoachCalendarEvent.SYNC_SYNCED)
+    existing_meeting = bool(valid and record.graph_event_id
+                            and record.sync_state != CoachCalendarEvent.SYNC_CANCELLED)
+    # The Aptem plan can be in progress while its future appointment has not
+    # started. Plan status must not lock that appointment's Schedule/Reschedule.
     mutable = bool(active and not preview_only and not conflict
-                   and (not record or (record.status == CoachCalendarEvent.STATUS_SCHEDULED
+                   and (not record or _released_placeholder(record)
+                        or (record.status == CoachCalendarEvent.STATUS_SCHEDULED
                         and record.sync_state in {CoachCalendarEvent.SYNC_PENDING,
                                                   CoachCalendarEvent.SYNC_SYNCED,
-                                                  CoachCalendarEvent.SYNC_FAILED})))
-    existing_meeting = bool(valid and record.graph_event_id)
+                                                  CoachCalendarEvent.SYNC_FAILED}
+                        and (not existing_meeting or _future_unstarted_meeting(record)))))
     status = (overlay.status if overlay else review.get("status")) or "not-scheduled"
-    if verified and active:
+    if verified and active and str(status).strip().casefold().replace(" ", "-") != "in-progress":
         status = record.status
     from .booking_reservations import review_occupies_slot
     return record, {
@@ -169,6 +203,7 @@ def book(request, instance_id, definition):
             current = v._imported_review_definition(owner, instance_id)
             if (not current or current["instance"]["learnerId"] != learner_id
                     or current["historicalReview"]["id"] != review["id"]
+                    or current["historicalReview"].get("modernVisibility") == ABSENT
                     or not is_personal_support_plan(current["historicalReview"].get("type"))):
                 return fail("The imported review association changed. Reload it.")
             record, state = booking_state(owner, learner, current["historicalReview"], overlay, lock=True)
@@ -178,11 +213,20 @@ def book(request, instance_id, definition):
             if not state[permission]:
                 if not rescheduling and state["canReschedule"] and state["booked"] and slot == desired:
                     return v.JsonResponse(current)
-                return fail("Only an unstarted Personal Support Plan can be booked or rescheduled.")
+                return fail("This Personal Support Plan meeting cannot be booked or rescheduled in its current state.")
+            pending_previous = getattr(record, "pending_previous_date", None) if record else None
+            if rescheduling and pending_previous and slot != desired:
+                return fail("The previous meeting change is still awaiting Microsoft confirmation. Retry that time first.")
             if record and ((rescheduling and slot != previous and slot != desired)
-                           or (not rescheduling and slot != desired)):
+                           or (not rescheduling and slot != desired and not _released_placeholder(record))):
                 return fail("This booking was changed by another request. Reload before scheduling.")
             if record and slot == desired and state["booked"]:
+                if pending_previous:
+                    record.pending_previous_date = None
+                    record.pending_previous_time = None
+                    record.pending_previous_duration_minutes = None
+                    record.save(update_fields=["pending_previous_date", "pending_previous_time",
+                                               "pending_previous_duration_minutes", "updated_at"])
                 return v.JsonResponse(current)
             base_event, owner_name = v.find_generated_timetable_event(owner, instance_id)
             if (not base_event or base_event.get("reviewSource") != "aptem"
@@ -203,6 +247,24 @@ def book(request, instance_id, definition):
                     scheduled_date=scheduled_date, scheduled_time=scheduled_time,
                     duration_minutes=duration, status=CoachCalendarEvent.STATUS_SCHEDULED,
                 )
+            elif not rescheduling and _released_placeholder(record):
+                # A verified external cancellation retires the prior Graph
+                # transaction. The replacement must have a fresh POST identity.
+                record.operation_id = uuid4()
+                record.status = CoachCalendarEvent.STATUS_SCHEDULED
+                record.graph_event_id = ""
+                record.graph_immutable_event_id = ""
+                record.graph_organizer_email = ""
+                record.graph_web_link = ""
+                record.meeting_link = ""
+                record.meeting_provider = ""
+                record.save(update_fields=["operation_id", "status", "graph_event_id",
+                    "graph_immutable_event_id", "graph_organizer_email", "graph_web_link",
+                    "meeting_link", "meeting_provider", "updated_at"])
+            if rescheduling and record and slot != desired:
+                record.pending_previous_date = record.scheduled_date
+                record.pending_previous_time = record.scheduled_time
+                record.pending_previous_duration_minutes = record.duration_minutes
             record.scheduled_date, record.scheduled_time, record.duration_minutes = desired
             record = v.persist_calendar_sync_reservation(record, review_event=base_event)
     except IntegrityError:
@@ -224,4 +286,16 @@ def book(request, instance_id, definition):
     if warning or record.sync_state != CoachCalendarEvent.SYNC_SYNCED or not record.graph_event_id or not v.calendar_record_has_launch_url(record):
         return fail("Teams could not confirm the booking. Reload and retry with the same details.",
                     code="GRAPH_UPDATE_FAILED" if rescheduling else "GRAPH_CREATE_FAILED", status=502)
+    if rescheduling:
+        # The former LMS slot stays occupied on every failed or uncertain Graph
+        # outcome. Release it only after the durable sync is confirmed.
+        released = CoachCalendarEvent.objects.filter(
+            pk=record.pk, owner_email__iexact=owner, learner_id=learner_id,
+            scheduled_date=scheduled_date, scheduled_time=scheduled_time,
+            duration_minutes=duration, sync_state=CoachCalendarEvent.SYNC_SYNCED,
+            graph_event_id=record.graph_event_id,
+        ).update(pending_previous_date=None, pending_previous_time=None,
+                 pending_previous_duration_minutes=None)
+        if not released:
+            return fail("The meeting moved in Microsoft, but LMS could not confirm the released time. Reload before booking again.")
     return v.JsonResponse(v._imported_review_definition(owner, instance_id))

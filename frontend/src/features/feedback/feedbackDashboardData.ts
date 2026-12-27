@@ -1,6 +1,7 @@
 import type { FeedbackClassificationReport, FeedbackQuestionMetric } from '@/api/feedback';
 
 export const FEEDBACK_TYPE_LABELS = {
+  attendee_feedback: 'Online Event Feedback',
   post_lecture: 'Live Sessions Feedback', mid_module: 'Wellbeing', end_module: 'End-module Feedback',
   post_mcm_review: 'MCM Feedback', post_progress_review: 'Progress Review Feedback', post_event: 'Event Feedback',
   post_progress_review_employer: 'Progress Review – Employer Feedback',
@@ -19,6 +20,14 @@ export function dashboardPeriod(today: string, weeks: number) {
   const first = new Date(`${today}T12:00:00Z`);
   first.setUTCDate(first.getUTCDate() - weeks * 7 + 1);
   return { submittedFrom: first.toISOString().slice(0, 10), submittedTo: today };
+}
+
+export function qualityDashboardFeedbackTypeEntries(forms?: readonly { formType: string }[]) {
+  if (!forms) return Object.entries(FEEDBACK_TYPE_LABELS);
+  const labels: Record<string, string> = FEEDBACK_TYPE_LABELS;
+  return [...new Set(forms.map(form => form.formType))]
+    .map(type => [type, labels[type] ?? type.replace(/_/g, ' ')] as const)
+    .sort((a, b) => a[1].localeCompare(b[1]));
 }
 
 export function weeklyClassifications(report: FeedbackClassificationReport) {

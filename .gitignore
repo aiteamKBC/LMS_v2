@@ -257,6 +257,7 @@ $RECYCLE.BIN/
 
 # Manual QA / browser-driving scratch harness
 /.qa-tmp/
+/backend/.qa-tmp/
 
 # Ad-hoc UI verification screenshots & recordings.
 # Anchored to the frontend root so /frontend/public assets stay tracked.
@@ -315,7 +316,6 @@ $RECYCLE.BIN/
 !/.easignore
 !/AGENTS.md
 !/README.md
-!/AI_marking_prompt.MD
 !/backend/
 !/frontend/
 !/mobile/

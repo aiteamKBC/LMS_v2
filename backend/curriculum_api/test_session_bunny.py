@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from django.test import TestCase
 
 from . import session_bunny, video_imports
-from .bunny_stream import VideoImportError
+from .bunny_stream import MissingProgrammeCollection, VideoImportError
 from .models import CurriculumVideoImport
 from .session_bunny_policy import bunny_recording, recording_uses_bunny, signed_embed
 from .session_recording_source import RecordingRedirect, download_recording, resolve_recording_download
@@ -30,7 +30,7 @@ class SessionBunnyTests(TestCase):
         self.read = self.components.start(); self.addCleanup(self.components.stop)
         self.owner = patch('curriculum_api.views.teams_online_meeting_owner_id', return_value='OWNER')
         self.owner.start(); self.addCleanup(self.owner.stop)
-        self.environment = patch.dict(os.environ, BUNNY_STREAM_ENABLED='true')
+        self.environment = patch.dict(os.environ, BUNNY_STREAM_ENABLED='true', BUNNY_LIVE_STREAM_LIBRARY_ID='798153')
         self.environment.start(); self.addCleanup(self.environment.stop)
 
     def asset(self):
@@ -107,6 +107,43 @@ class SessionBunnyTests(TestCase):
         enqueue.assert_called_once()
         process.assert_called_once_with('IMPORT', session_lease_id=None)
 
+    @patch.dict(os.environ, TUTOR_VIDEO_DISPATCH_ENABLED='true')
+    def test_archive_revisit_keeps_a_held_failure_until_the_job_is_repaired(self):
+        from .session_archive import archive_series
+        from .tutor_video_jobs import JOB_KIND, JOURNAL_STATUS
+        from .tutor_video_policy import VERSION, binding
+
+        asset = self.asset()
+        digest = binding(asset)
+        asset.scope.update(tutor_video_version=VERSION, tutor_video_binding=digest,
+                           recording_retry={'failures': 3})
+        asset.status, asset.error = 'failed', 'Review required.'
+        asset.save()
+        job = CurriculumVideoImport.objects.create(
+            target_kind=JOB_KIND, target_id=str(asset.pk), component_id=asset.component_id,
+            status=JOURNAL_STATUS, fingerprint='a' * 64, title='Example review',
+            scope={'state': 'review_required', 'reason': 'shared_content_not_confirmed', 'binding': digest})
+        with patch('curriculum_api.session_archive.read', side_effect=[
+                [self.series], [self.module], [self.occurrence], [self.artifact]]), \
+             patch.object(session_bunny, 'transfer_recording') as transfer:
+            errors = archive_series('S', artifact_ids=['A'])
+            transfer.assert_not_called()
+            asset.refresh_from_db()
+            self.assertEqual((asset.status, asset.error), ('failed', 'Review required.'))
+            self.assertEqual(errors, ['Review required.'])
+            self.assertIsNone(asset.lease_until)
+            self.assertEqual(asset.scope['recording_retry'], {'failures': 3})
+
+            # A rediscovery may have queued the parent before the review was recorded.
+            asset.status, asset.error = 'queued', ''
+            asset.save()
+            video_imports.process(asset.pk)
+            transfer.assert_not_called()
+            job.scope.update(state='waiting', reason='')
+            job.save()
+            video_imports.process(asset.pk)
+            transfer.assert_called_once()
+
     def test_queue_failure_remains_visible_without_using_azure(self):
         from .session_archive import archive_series
         with patch('curriculum_api.session_archive.read', side_effect=[
@@ -114,6 +151,43 @@ class SessionBunnyTests(TestCase):
              patch('curriculum_api.session_archive.storage_client', side_effect=AssertionError('Azure forbidden')), \
              patch.object(session_bunny, 'enqueue_recording', side_effect=VideoImportError('Bunny is disabled.')):
             self.assertEqual(archive_series('S', artifact_ids=['A']), ['Bunny is disabled.'])
+
+    def test_processing_recordings_wait_without_becoming_archive_errors(self):
+        from .session_archive import archive_series
+        for state in ('queued', 'processing', 'uploading'):
+            with self.subTest(state=state), \
+                 patch('curriculum_api.session_archive.read', side_effect=[
+                     [self.series], [self.module], [self.occurrence], [self.artifact]]), \
+                 patch.object(session_bunny, 'enqueue_recording', return_value=Mock(pk='IMPORT')), \
+                 patch.object(video_imports, 'process', return_value=Mock(status=state, error='', scope={})), \
+                 patch('curriculum_api.session_archive.storage_client', side_effect=AssertionError('No new upload')):
+                result = archive_series('S', artifact_ids=['A'])
+            self.assertEqual(result, [])
+            self.assertEqual(result.pending_recordings, ['A'])
+
+    def test_waiting_recording_does_not_hide_another_recordings_failure(self):
+        from .session_archive import archive_series
+        other = {**self.artifact, 'id': 'B', 'graph_artifact_id': 'OTHER'}
+        with patch('curriculum_api.session_archive.read', side_effect=[
+                [self.series], [self.module], [self.occurrence], [self.artifact, other]]), \
+             patch.object(session_bunny, 'enqueue_recording', return_value=Mock(pk='IMPORT')), \
+             patch.object(video_imports, 'process', side_effect=[
+                 Mock(status='processing', error='', scope={}),
+                 Mock(status='failed', error='The prepared video needs review.', scope={})]):
+            result = archive_series('S', artifact_ids=['A', 'B'])
+        self.assertEqual(result, ['The prepared video needs review.'])
+        self.assertEqual(result.pending_recordings, ['A'])
+
+    def test_processing_with_a_saved_error_still_requires_attention(self):
+        from .session_archive import archive_series
+        with patch('curriculum_api.session_archive.read', side_effect=[
+                [self.series], [self.module], [self.occurrence], [self.artifact]]), \
+             patch.object(session_bunny, 'enqueue_recording', return_value=Mock(pk='IMPORT')), \
+             patch.object(video_imports, 'process', return_value=Mock(
+                 status='processing', error='The saved source needs review.', scope={})):
+            result = archive_series('S', artifact_ids=['A'])
+        self.assertEqual(result, ['The saved source needs review.'])
+        self.assertEqual(result.pending_recordings, [])
 
     def test_existing_worker_attaches_captions_after_video_processing_without_changing_its_endpoint(self):
         from .session_archive import archive_series
@@ -147,6 +221,7 @@ class SessionBunnyTests(TestCase):
 
     def bunny_client(self, statuses):
         client = Mock()
+        client.library_id = '798153'
         client.collection.return_value = 'COLLECTION'
         client.find_import.return_value = None
         client.create.return_value = {'guid': VIDEO}
@@ -162,6 +237,20 @@ class SessionBunnyTests(TestCase):
         download.assert_called_once()
         client.upload.assert_called_once()
         self.assertEqual(client.upload.call_args.args[0], VIDEO)
+        publish.assert_called_once()
+
+    def test_new_module_recording_provisions_bunny_without_manual_collection_setup(self):
+        self.pending = self.asset()
+        client = self.bunny_client([4])
+        client.collection.side_effect = MissingProgrammeCollection('No collection yet')
+        client.create_programme_collection.return_value = 'NEW-COLLECTION'
+        result, download, publish = self.transfer(client)
+        self.assertEqual((result.status, result.collection_id, result.video_id), ('ready', 'NEW-COLLECTION', VIDEO))
+        self.assertEqual(result.scope['occurrence_id'], self.occurrence['id'])
+        from .bunny_module_collections import collection_name
+        client.create_programme_collection.assert_called_once_with('LMS-MODULE:M', collection_name('M', 'Example module'))
+        self.assertEqual(client.create.call_args.args[2], 'NEW-COLLECTION')
+        download.assert_called_once()
         publish.assert_called_once()
 
     def test_source_403_never_creates_empty_bunny_video_and_remains_retryable(self):
@@ -181,6 +270,45 @@ class SessionBunnyTests(TestCase):
         result, download, _ = self.transfer(client)
         self.assertEqual(result.status, 'ready')
         download.assert_not_called(); client.create.assert_not_called(); client.upload.assert_not_called()
+
+    def test_empty_failed_upload_gets_one_replacement_without_losing_import_identity(self):
+        replacement = 'd1d2d3d4-1234-5678-abcd-123456789abc'
+        self.pending = self.asset()
+        original_id = self.pending.pk
+        self.pending.video_id, self.pending.status = VIDEO, 'failed'
+        self.pending.scope['bunny_fetch_requested_at'] = 1
+        self.pending.save()
+        client = self.bunny_client([])
+        client.video.side_effect = [
+            {'guid': VIDEO, 'status': 6, 'storageSize': 0, 'length': 0},
+            {'guid': replacement, 'status': 4},
+        ]
+        client.create.return_value = {'guid': replacement}
+        result, download, publish = self.transfer(client)
+        self.assertEqual((result.pk, result.status, result.video_id), (original_id, 'ready', replacement))
+        self.assertEqual(result.scope['interrupted_upload_ids'], [VIDEO])
+        self.assertNotIn('bunny_fetch_requested_at', result.scope)
+        self.assertEqual(result.scope['artifact_id'], 'A')
+        client.find_import.assert_called_with(original_id, exclude_video_ids=[VIDEO])
+        client.create.assert_called_once()
+        client.upload.assert_called_once()
+        self.assertEqual(client.upload.call_args.args[0], replacement)
+        download.assert_called_once()
+        publish.assert_called_once()
+
+    def test_failed_video_with_existing_media_is_never_replaced(self):
+        self.pending = self.asset()
+        self.pending.video_id = VIDEO
+        self.pending.save()
+        client = self.bunny_client([])
+        client.video.side_effect = [
+            {'guid': VIDEO, 'status': 6, 'storageSize': 100, 'length': 20},
+            {'guid': VIDEO, 'status': 4},
+        ]
+        result, _, _ = self.transfer(client)
+        self.assertEqual(result.video_id, VIDEO)
+        self.assertNotIn('interrupted_upload_ids', result.scope)
+        client.create.assert_not_called()
 
     def test_bunny_fetch_reads_sharepoint_directly_without_downloading_video_in_worker(self):
         self.pending = self.asset()
@@ -257,6 +385,7 @@ class SessionBunnyTests(TestCase):
         with patch.dict(os.environ, BUNNY_STREAM_TOKEN_KEY='synthetic-playback-key'):
             url = signed_embed('798153', VIDEO, now=100)
         self.assertIn('expires=14500', url)
+        self.assertTrue(url.startswith(f'https://iframe.mediadelivery.net/embed/798153/{VIDEO}?'))
         self.assertNotIn('synthetic-playback-key', url)
         with patch.dict(os.environ, BUNNY_STREAM_TOKEN_KEY=''):
             with self.assertRaisesRegex(VideoImportError, 'security key'):
@@ -273,8 +402,11 @@ class SessionBunnyTests(TestCase):
             client.return_value.request.return_value = {'originalUrl': 'https://example.b-cdn.net/video/original'}
             result = session_bunny.recording_player(row, download=True, referrer='https://lms.example.invalid/')
         self.assertEqual(result, 'https://example.b-cdn.net/video/original')
-        self.assertEqual(client.return_value.request.call_args.kwargs['headers'],
-                         {'Referer': 'https://lms.example.invalid/'})
+        sent = client.return_value.request.call_args.kwargs
+        self.assertTrue(sent['headers']['Referer'].startswith(
+            f'https://iframe.mediadelivery.net/embed/798153/{VIDEO}?'))
+        self.assertIn('token=' + sent['params']['token'], sent['headers']['Referer'])
+        self.assertIn('expires=' + sent['params']['expires'], sent['headers']['Referer'])
 
     def test_staff_download_expands_bunny_mp4_prefix_and_preserves_signed_query(self):
         row = {'metadata': {'lmsBunnyRecording': {'state': 'ready', 'libraryId': '798153', 'videoId': VIDEO}}}
@@ -295,6 +427,16 @@ class SessionBunnyTests(TestCase):
             with self.assertRaisesRegex(VideoImportError, 'not available'):
                 session_bunny.recording_player(row, download=True)
 
+    def test_protected_playback_without_mp4_download_does_not_return_a_forbidden_url(self):
+        row = {'metadata': {'lmsBunnyRecording': {'state': 'ready', 'libraryId': '798153', 'videoId': VIDEO}}}
+        with patch.dict(os.environ, BUNNY_STREAM_TOKEN_KEY='synthetic-playback-key'), \
+             patch.object(session_bunny, 'BunnyStream') as client:
+            client.return_value.request.return_value = {'fallbackUrl': 'https://example.b-cdn.net/video/play_',
+                'enableMP4Fallback': False, 'enableDRM': True,
+                'video': {'hasMP4Fallback': True, 'availableResolutions': '1080p'}}
+            with self.assertRaisesRegex(VideoImportError, 'staff original-file download'):
+                session_bunny.recording_player(row, download=True)
+
     def test_projection_refuses_an_import_whose_original_artifact_no_longer_matches(self):
         asset = self.asset()
         cursor = Mock()
@@ -313,6 +455,31 @@ class SessionBunnyTests(TestCase):
 
 
 class RecordingSourceTests(TestCase):
+    def test_throttled_range_releases_the_task_and_preserves_provider_cooldown(self):
+        from urllib.error import HTTPError
+        failure=HTTPError('https://graph.microsoft.com/private',429,'private body',{'Retry-After':'7200'},io.BytesIO(b'private body'))
+        opener=Mock();opener.open.side_effect=failure
+        with patch('curriculum_api.session_recording_source.build_opener',return_value=opener), \
+                patch('curriculum_api.session_recording_source.sleep') as sleep:
+            with self.assertRaises(VideoImportError) as caught:
+                with download_recording('https://graph.microsoft.com/content','synthetic'):
+                    self.fail('Throttled content cannot be published')
+        self.assertEqual(caught.exception.status_code,429)
+        self.assertEqual(caught.exception.retry_after,7200)
+        self.assertNotIn('private',str(caught.exception))
+        self.assertTrue(failure.fp.closed)
+        opener.open.assert_called_once();sleep.assert_not_called()
+
+    def test_source_access_failure_retains_its_status_without_retrying(self):
+        from urllib.error import HTTPError
+        opener=Mock();opener.open.side_effect=HTTPError('https://graph.microsoft.com/private',403,'private',{},None)
+        with patch('curriculum_api.session_recording_source.build_opener',return_value=opener):
+            with self.assertRaises(VideoImportError) as caught:
+                resolve_recording_download('https://graph.microsoft.com/content','synthetic')
+        self.assertEqual(caught.exception.status_code,403)
+        self.assertNotIn('private',str(caught.exception))
+        opener.open.assert_called_once()
+
     def test_sharepoint_resolution_reads_only_header_and_keeps_url_out_of_durable_state(self):
         response = Mock(status=206, headers={'Content-Type': 'video/mp4'})
         response.geturl.return_value = 'https://tenant.sharepoint.com/short-lived-video'

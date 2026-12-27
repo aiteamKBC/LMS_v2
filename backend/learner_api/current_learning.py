@@ -318,7 +318,7 @@ def subject_attempt_rows(owner, *, timed_only=False):
         GROUP BY group_id,activity_id,coalesce(definition->>'catalogue_kind','material')''', [owner['enrolment_id'], owner['aptem_id']])
 
 
-def current_records_bulk(owners, records_by_learner_id):
+def current_records_bulk(owners, records_by_learner_id, *, read=None):
     """Project current saves for many canonical learners in bounded queries.
 
     ``current_records`` is intentionally convenient for a single learner page,
@@ -326,6 +326,7 @@ def current_records_bulk(owners, records_by_learner_id):
     attempt lookups once per learner.  This is the same projection with the
     shared reads performed once and partitioned by stable enrolment identity.
     """
+    read = read or query
     owners_by_enrolment = {
         int(owner['enrolment_id']): owner
         for owner in (owners or [])
@@ -340,7 +341,7 @@ def current_records_bulk(owners, records_by_learner_id):
     ]
     placeholders = ','.join(['(%s,%s)'] * len(identity_pairs))
     params = [value for pair in identity_pairs for value in pair]
-    submissions = query(f'''SELECT learner_id,learner_kind,id,component_ref,progress_entry_id,
+    submissions = read(f'''SELECT learner_id,learner_kind,id,component_ref,progress_entry_id,
         status,actual_time_hours,submitted_at,activity_type,activity_title,module_title,ksb_codes,
         full_submission #>> '{{monthlyAssignment,month}}' AS activity_month,
         full_submission->>'submissionOrigin' = 'imported_legacy' AS imported
@@ -378,13 +379,13 @@ def current_records_bulk(owners, records_by_learner_id):
     if not attempt_pairs:
         return projected
 
-    relation = query('SELECT to_regclass(%s) AS name', ['"Learner".subject_activity_attempts'])
+    relation = read('SELECT to_regclass(%s) AS name', ['"Learner".subject_activity_attempts'])
     if not relation or not relation[0].get('name'):
         return projected
 
     placeholders = ','.join(['(%s,%s)'] * len(attempt_pairs))
     params = [value for pair in attempt_pairs for value in pair]
-    attempts = query(f'''SELECT enrolment_id,aptem_id,group_id,activity_id,
+    attempts = read(f'''SELECT enrolment_id,aptem_id,group_id,activity_id,
         coalesce(definition->>'catalogue_kind','material') AS catalogue_kind,
         bool_or(completed) AS completed,max(score_percent) AS best_percent,
         max(submitted_at) AS submitted_at,max(definition->>'title') AS title,

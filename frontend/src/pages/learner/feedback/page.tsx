@@ -1,7 +1,9 @@
+import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import { feedbackApi, type FeedbackFormType, type LearnerFeedbackListItem, type LearnerFeedbackStatus } from '@/api/feedback';
+import { learnerFeedbackFormPath } from '@/lib/assignedFeedback';
 import { ThemedSelect, type ThemedSelectOption } from '@/components/feature/ThemedSelect';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { useAuth } from "@/hooks/useAuth";
@@ -9,7 +11,7 @@ import { useResolvedLearner } from '@/hooks/useMyLearner';
 import { LEARNER_FEEDBACK_ENABLED } from '@/lib/featureFlags';
 import { roleNavMap } from '@/mocks/navigation';
 
-type FeedbackCategory = 'mid-module' | 'end-module' | 'lecture' | 'mcm' | 'progress-review' | 'epa' | 'event' | 'general';
+type FeedbackCategory = 'mid-module' | 'end-module' | 'lecture' | 'mcm' | 'progress-review' | 'epa' | 'event' | 'attendee' | 'general';
 type CategoryFilter = 'all' | FeedbackCategory;
 type StatusFilter = 'all' | LearnerFeedbackStatus;
 
@@ -30,6 +32,7 @@ const CATEGORIES: FeedbackCategoryConfig[] = [
   { id: 'progress-review', title: 'Progress Review Feedback', shortTitle: 'Progress review', icon: 'ri-line-chart-line', tone: 'bg-amber-100 text-amber-700 ring-amber-200', bar: 'bg-amber-500' },
   { id: 'epa', title: 'EPA Feedback', shortTitle: 'EPA', icon: 'ri-award-line', tone: 'bg-rose-100 text-rose-700 ring-rose-200', bar: 'bg-rose-500' },
   { id: 'event', title: 'Event Feedback', shortTitle: 'Event', icon: 'ri-calendar-event-line', tone: 'bg-blue-100 text-blue-700 ring-blue-200', bar: 'bg-blue-500' },
+  { id: 'attendee', title: 'Online Event Feedback', shortTitle: 'Online Event', icon: 'ri-team-line', tone: 'bg-cyan-100 text-cyan-700 ring-cyan-200', bar: 'bg-cyan-500' },
   { id: 'general', title: 'General Feedback', shortTitle: 'General', icon: 'ri-survey-line', tone: 'bg-emerald-100 text-emerald-700 ring-emerald-200', bar: 'bg-emerald-500' },
 ];
 
@@ -118,9 +121,7 @@ export default function LearnerFeedbackPage() {
   }
 
   function openForm(form: LearnerFeedbackListItem) {
-    const path = form.reviewDeliveryId
-      ? `/learner/feedback/review/${form.reviewDeliveryId}`
-      : form.deliveryId ? `/learner/feedback/delivery/${form.deliveryId}` : `/learner/feedback/${form.id}`;
+    const path = learnerFeedbackFormPath(form);
     const query = contextSearch(activeCategory?.id, form.eventRecipientId);
     navigate(`${path}${query ? `?${query}` : ''}`);
   }
@@ -152,7 +153,7 @@ function FeedbackHero({ pendingCount }: { pendingCount: number }) {
 function ActionNeeded({ forms, loading, onOpen }: { forms: LearnerFeedbackListItem[]; loading: boolean; onOpen: (form: LearnerFeedbackListItem) => void }) {
   return <section aria-labelledby="action-needed-title" className="overflow-hidden rounded-2xl border border-rose-100 bg-white shadow-sm">
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rose-100 bg-gradient-to-r from-rose-50 to-white px-5 py-4"><div className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-100 text-lg text-rose-600"><i className="ri-alarm-warning-line" /></span><div><div className="flex items-center gap-2"><h2 id="action-needed-title" className="font-heading text-base font-bold text-foreground-900">Action needed</h2>{!loading && forms.length > 0 && <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[10px] font-bold text-white">{forms.length}</span>}</div><p className="mt-0.5 text-xs text-foreground-500">Feedback requests waiting for your response.</p></div></div><a href="#all-feedback" className="text-xs font-semibold text-primary-700 hover:text-primary-800">View all feedback <i className="ri-arrow-right-line ml-1" /></a></div>
-    {loading ? <div className="p-8 text-center text-sm text-foreground-400">Loading feedback…</div> : forms.length ? <div className="divide-y divide-foreground-100">{forms.slice(0, 3).map(form => <ActionRow key={formKey(form)} form={form} onOpen={onOpen} />)}</div> : <div className="flex items-center gap-3 p-6"><span className="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-100 text-xl text-emerald-700"><i className="ri-check-line" /></span><div><p className="text-sm font-semibold text-foreground-800">You’re all caught up</p><p className="mt-0.5 text-xs text-foreground-500">There are no feedback requests waiting for you.</p></div></div>}
+    {loading ? <div className="p-8 text-center text-sm text-foreground-400"><LoadingSkeleton label="Loading feedback…" variant="rows" /></div> : forms.length ? <div className="divide-y divide-foreground-100">{forms.slice(0, 3).map(form => <ActionRow key={formKey(form)} form={form} onOpen={onOpen} />)}</div> : <div className="flex items-center gap-3 p-6"><span className="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-100 text-xl text-emerald-700"><i className="ri-check-line" /></span><div><p className="text-sm font-semibold text-foreground-800">You’re all caught up</p><p className="mt-0.5 text-xs text-foreground-500">There are no feedback requests waiting for you.</p></div></div>}
   </section>;
 }
 
@@ -193,7 +194,7 @@ function AllFeedback({ categories, activeCategory, forms, loading, search, statu
       <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(220px,1fr)_220px_170px]"><label className="relative block sm:col-span-2 lg:col-span-1"><span className="sr-only">Search feedback</span><i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-foreground-400" /><input value={search} onChange={event => onSearchChange(event.target.value)} placeholder="Search feedback…" className="h-10 w-full rounded-lg border border-foreground-200 bg-background-50 pl-9 pr-3 text-sm text-foreground-800 outline-none transition placeholder:text-foreground-400 focus:border-primary-400 focus:ring-2 focus:ring-primary-100" /></label><ThemedSelect<CategoryFilter> value={activeCategory?.id || 'all'} options={categoryOptions} onChange={value => onCategoryChange(value === 'all' ? undefined : value)} buttonClassName="bg-background-50 shadow-none" /><ThemedSelect<StatusFilter> value={statusFilter} options={statusOptions} onChange={onStatusChange} buttonClassName="bg-background-50 shadow-none" /></div>
     </div>
     <div className="hidden grid-cols-[minmax(180px,1.1fr)_minmax(220px,1.6fr)_120px_110px] gap-4 bg-[#AEB8C5] px-5 py-3 text-[10px] font-bold uppercase tracking-wide text-white md:grid"><span>Feedback type</span><span>Related to / event info</span><span>Status</span><span className="text-center">Action</span></div>
-    {loading ? <div className="p-10 text-center text-sm text-foreground-400">Loading feedback…</div> : forms.length ? <div className="divide-y divide-foreground-100">{forms.map(form => <FeedbackRow key={formKey(form)} form={form} onOpen={onOpen} />)}</div> : <EmptyFeedback filtered={Boolean(search || activeCategory || statusFilter !== 'all')} />}
+    {loading ? <div className="p-10 text-center text-sm text-foreground-400"><LoadingSkeleton label="Loading feedback…" variant="rows" /></div> : forms.length ? <div className="divide-y divide-foreground-100">{forms.map(form => <FeedbackRow key={formKey(form)} form={form} onOpen={onOpen} />)}</div> : <EmptyFeedback filtered={Boolean(search || activeCategory || statusFilter !== 'all')} />}
   </section>;
 }
 
@@ -229,6 +230,7 @@ function categoryFor(form: LearnerFeedbackListItem): FeedbackCategory {
   if (type === 'post_progress_review') return 'progress-review';
   if (type === 'post_epa_review') return 'epa';
   if (type === 'post_event') return 'event';
+  if (type === 'attendee_feedback') return 'attendee';
   return 'general';
 }
 

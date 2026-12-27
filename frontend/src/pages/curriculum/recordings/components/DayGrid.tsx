@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import LectureAttendance from './LectureAttendance';
 import type { Lecture } from '../types';
 import { STATUS_META, formatFullDate, formatTimeRange, lectureOverallStatus, lectureStatusSummary } from '../utils';
@@ -25,10 +26,10 @@ export default function DayGrid({ timeZone = 'Europe/London', date, lectures, se
         <p className="mt-2 text-sm text-foreground-600">{filtered
           ? 'There are sessions on this day, but none match the current search or filters.'
           : `Nothing is timetabled for ${formatFullDate(date)}.`}</p>
-        <button type="button" onClick={filtered ? onClearFilters : onFindNextLectureDay}
+        <RecordingButton variant="primary" type="button" onClick={filtered ? onClearFilters : onFindNextLectureDay}
           className="mt-4 rounded-md bg-primary-600 px-4 py-2 text-sm font-semibold text-white">
           {filtered ? 'Clear search and filters' : 'Find next lecture day'}
-        </button>
+        </RecordingButton>
       </div>
     </div>;
   }
@@ -49,7 +50,7 @@ export default function DayGrid({ timeZone = 'Europe/London', date, lectures, se
           {events.map(lecture => {
             const status = lectureOverallStatus(lecture);
             const meta = STATUS_META[status];
-            return <article key={lecture.id} className="overflow-hidden rounded-lg border border-background-200"><button type="button" aria-pressed={lecture.id === selectedLectureId}
+            return <article key={lecture.id} className="overflow-hidden rounded-lg border border-background-200"><RecordingButton variant="surface" type="button" aria-pressed={lecture.id === selectedLectureId}
               onClick={() => onSelectLecture(lecture)}
               className={`w-full min-w-0 border-l-4 bg-background-50 px-3 py-2 text-left transition-colors hover:bg-primary-50 ${meta.borderLeft} ${lecture.id === selectedLectureId ? 'ring-2 ring-primary-300' : ''}`}>
               <span className="flex min-w-0 flex-wrap items-start justify-between gap-x-3 gap-y-1">
@@ -62,7 +63,7 @@ export default function DayGrid({ timeZone = 'Europe/London', date, lectures, se
                 <span className={`h-2 w-2 shrink-0 rounded-full ${meta.dotClass}`} />{lectureStatusSummary(lecture)}
               </span>
               </span>
-            </button><LectureAttendance key={lecture.id} lecture={lecture} timeZone={timeZone} /></article>;
+            </RecordingButton><LectureAttendance key={lecture.id} lecture={lecture} timeZone={timeZone} /></article>;
           })}
         </div>
       </section>)}

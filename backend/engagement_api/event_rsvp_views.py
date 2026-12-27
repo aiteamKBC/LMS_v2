@@ -1,6 +1,7 @@
 """Staff campaign and public token endpoints for event RSVP."""
 from __future__ import annotations
 
+from datetime import timedelta
 from io import BytesIO
 import logging
 from pathlib import PurePath
@@ -9,16 +10,19 @@ import uuid
 from azure.core.exceptions import AzureError, ResourceExistsError, ResourceNotFoundError
 from azure.storage.blob import ContentSettings
 from django.conf import settings
+from django.core import signing
 from django.db import DatabaseError, transaction
+from django.db.models import Q
 from django.http import HttpResponse, JsonResponse
 from django.middleware.csrf import get_token
 from django.utils import timezone
 
 from learner_api import evidence_storage
 from learner_api.profile_photo import normalize_photo
+from login.sessions import authenticate_request
 
 from .event_rsvp import configure_campaign, recipient_for_token, reset_failed_recipients, save_rsvp, send_invitations
-from .feedback import _answer_empty, _iso, _section_dict, _valid_answer
+from .feedback import _answer_empty, _iso, _learner_feedback_disabled, _learner_feedback_lecture_only, _section_dict, _valid_answer
 from .helpers import json_body, json_error
 from .models import (
     Event, EventRsvpCampaign, EventRsvpRecipient, FeedbackAnswer, FeedbackQuestion, FeedbackResponse, FeedbackUpload,
@@ -105,6 +109,71 @@ def campaign(request, event_id):
     })
 
 
+_SESSION_RSVP_PREFIX = 'session-rsvp.'
+_SESSION_RSVP_SALT = 'engagement.rsvp_assigned.v1'
+_SESSION_RSVP_TTL = timedelta(days=1)
+
+
+def _assigned_rsvp_recipients(learner_id):
+    now = timezone.now()
+    return EventRsvpRecipient.objects.select_related('campaign__event', 'campaign__form').filter(
+        learner_id=str(learner_id), revoked_at__isnull=True,
+        invite_status='sent', invitation_sent_at__isnull=False, token_hash__isnull=False, token_expires_at__gt=now,
+        campaign__status='open', campaign__form__form_type='event_rsvp', campaign__form__status='published',
+    ).filter(Q(campaign__form__start_date__isnull=True) | Q(campaign__form__start_date__lte=now))
+
+
+def _uses_session_token(token):
+    return isinstance(token, str) and token.startswith(_SESSION_RSVP_PREFIX)
+
+
+def _request_recipient(request, token, *, lock=False):
+    if not _uses_session_token(token):
+        return recipient_for_token(token)
+    account = authenticate_request(request)
+    if (account is None or account.role != 'learner' or account.subject_type != 'learner'
+            or _learner_feedback_disabled(request) or _learner_feedback_lecture_only(request)
+            or len(token) > 1024):
+        return None
+    try:
+        data = signing.loads(token[len(_SESSION_RSVP_PREFIX):], salt=_SESSION_RSVP_SALT, max_age=_SESSION_RSVP_TTL)
+    except (signing.BadSignature, ValueError, TypeError):
+        return None
+    if (not isinstance(data, dict) or type(data.get('recipient')) is not int
+            or type(data.get('form')) is not int):
+        return None
+    if lock:
+        recipient_locked = EventRsvpRecipient.objects.select_for_update().filter(
+            pk=data['recipient'], learner_id=str(account.subject_id),
+        ).exists()
+        if not recipient_locked:
+            return None
+    return _assigned_rsvp_recipients(account.subject_id).filter(
+        pk=data['recipient'], campaign__form_id=data['form'],
+    ).first()
+
+
+def latest_assigned(request):
+    """Open a learner's current invitation without changing or sending the original link."""
+    if request.method != 'GET':
+        return json_error('Method not allowed.', status=405)
+    account = authenticate_request(request)
+    if account is None:
+        return json_error('Authentication required.', status=401)
+    if account.role != 'learner' or account.subject_type != 'learner':
+        return json_error('A learner account is required.', status=403)
+    token = None
+    if not (_learner_feedback_disabled(request) or _learner_feedback_lecture_only(request)):
+        recipient = _assigned_rsvp_recipients(account.subject_id).order_by('-created_at', '-pk').first()
+        if recipient:
+            token = _SESSION_RSVP_PREFIX + signing.dumps({
+                'recipient': recipient.pk, 'form': recipient.campaign.form_id,
+            }, salt=_SESSION_RSVP_SALT)
+    response = JsonResponse({'token': token})
+    response['Cache-Control'] = 'private, no-store'
+    return response
+
+
 def _public_form(recipient):
     form = recipient.campaign.form
     response = FeedbackResponse.objects.filter(
@@ -127,7 +196,7 @@ def _public_form(recipient):
 def public_access(request):
     payload = json_body(request) or {} if request.method == 'POST' else {}
     token = request.GET.get('token', '') if request.method == 'GET' else payload.get('token', '')
-    recipient = recipient_for_token(token)
+    recipient = _request_recipient(request, token)
     if recipient is None:
         return json_error('This RSVP link is invalid or has expired.', status=404)
     if request.method == 'GET' or payload.get('action') == 'read':
@@ -173,9 +242,14 @@ def public_access(request):
         with transaction.atomic():
             # Serialize repeated/double-clicked responses for this recipient so
             # booking counts remain idempotent under concurrent submissions.
-            recipient = EventRsvpRecipient.objects.select_for_update().select_related(
-                'campaign__event', 'campaign__form',
-            ).get(pk=recipient.pk)
+            if _uses_session_token(token):
+                recipient = _request_recipient(request, token, lock=True)
+                if recipient is None:
+                    return json_error('This RSVP link is invalid or has expired.', status=404)
+            else:
+                recipient = EventRsvpRecipient.objects.select_for_update().select_related(
+                    'campaign__event', 'campaign__form',
+                ).get(pk=recipient.pk)
             save_rsvp(recipient, payload.get('rsvpStatus'))
             response, _ = FeedbackResponse.objects.get_or_create(
                 form=form, rsvp_recipient=recipient,
@@ -203,7 +277,7 @@ def public_photo_upload(request):
     """Upload a private photo to the response identified by an active RSVP token."""
     if request.method != 'POST':
         return json_error('Method not allowed.', status=405)
-    recipient = recipient_for_token(request.POST.get('token', ''))
+    recipient = _request_recipient(request, request.POST.get('token', ''))
     if recipient is None:
         return json_error('This RSVP link is invalid or has expired.', status=404)
     try:
@@ -283,7 +357,7 @@ def public_photo_remove(request):
     if request.method != 'POST':
         return json_error('Method not allowed.', status=405)
     payload = json_body(request) or {}
-    recipient = recipient_for_token(payload.get('token', ''))
+    recipient = _request_recipient(request, payload.get('token', ''))
     if recipient is None:
         return json_error('This RSVP link is invalid or has expired.', status=404)
     try:
@@ -322,8 +396,11 @@ def public_photo_content(request, upload_id):
     except FeedbackUpload.DoesNotExist:
         return json_error('Photo not found.', status=404)
     linked_recipient = upload.response.rsvp_recipient
-    token_recipient = recipient_for_token(request.headers.get('X-Event-Response-Token', ''))
+    token = request.headers.get('X-Event-Response-Token', '')
+    token_recipient = _request_recipient(request, token)
     if linked_recipient is None or token_recipient is None or token_recipient.pk != linked_recipient.pk:
+        return json_error('Photo not found.', status=404)
+    if _uses_session_token(token) and upload.response.form_id != token_recipient.campaign.form_id:
         return json_error('Photo not found.', status=404)
     if not evidence_storage.azure_configured():
         return json_error('Photo storage is not configured.', status=503)

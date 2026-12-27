@@ -21,6 +21,50 @@ beforeEach(() => { vi.clearAllMocks(); vi.stubGlobal('fetch', fetchMock); fetchM
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('Saved session results', () => {
+  it('keeps a bound live recording visible when the card still carries an old date', async () => {
+    fetchMock.mockImplementation(() => ok({ sessions: [{ ...session, artifacts: [
+      { id: 'correct-lecture', type: 'recording', state: 'ready', createdAt: '2026-09-01T09:05:00Z' },
+      { id: 'other-day', type: 'recording', state: 'ready', createdAt: '2026-09-08T09:05:00Z' },
+    ] }] }));
+    render(<MemoryRouter><SessionResults seriesId="S1" sessionNumber={1}
+      recordingDate="2026-09-08" learner={{ kind: 'commercial', id: '7' }} /></MemoryRouter>);
+    await screen.findByLabelText('Session recording 1');
+    expect([...document.querySelectorAll('video')].map(video => video.getAttribute('src')))
+      .toEqual([expect.stringContaining('correct-lecture')]);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/S1/sessions/1/'))).toBe(true);
+  });
+
+  it('keeps the actual delivered recording when its scheduled date later differs', async () => {
+    fetchMock.mockImplementation(() => ok({ sessions: [{ ...session,
+      actualStartsAt: '2026-08-31T09:00:00Z', artifacts: [
+        { id: 'delivered', type: 'recording', state: 'ready', createdAt: '2026-08-31T09:05:00Z' },
+      ] }] }));
+    render(<MemoryRouter><SessionResults seriesId="S1" sessionNumber={1}
+      recordingDate="2026-09-01" learner={{ kind: 'apprenticeship', id: '7' }} /></MemoryRouter>);
+    await screen.findByLabelText('Session recording 1');
+    expect(document.querySelector('video')).toHaveAttribute('src', expect.stringContaining('delivered'));
+  });
+
+  it('shows occurrence attachments below a dated recording even when uploaded on a different day', async () => {
+    fetchMock.mockImplementation(() => ok({ sessions: [{ ...session, artifacts: [
+      { ...session.artifacts[0], createdAt: '2026-09-01T09:30:00Z' },
+      { id: 'FILE-1', type: 'attachment', state: 'ready', fileName: 'Lesson.pdf', createdAt: '2026-09-03T10:00:00Z' },
+    ] }] }));
+    render(<MemoryRouter><SessionResults seriesId="S1" sessionNumber={1} recordingDate="2026-09-01" learner={{ kind: 'commercial', id: '7' }} /></MemoryRouter>);
+    const download = await screen.findByRole('link', { name: 'Download Lesson.pdf' });
+    expect(download).toHaveAttribute('href', '/learner_api/session-results/commercial/7/S1/artifacts/FILE-1/');
+    expect(screen.queryByLabelText('Add session attachment')).not.toBeInTheDocument();
+  });
+
+  it('keeps a saved recording ready when an independent attachment needs retry', async () => {
+    fetchMock.mockImplementation(() => ok({ sessions: [{ ...session, artifacts: [...session.artifacts,
+      { id: 'FILE-1', type: 'attachment', state: 'failed', fileName: 'Lesson.pdf' }] }],
+      job: { live_session_id: 'S1', state: 'failed', last_error: 'Attachment storage needs retry.' } }));
+    render(<MemoryRouter><SessionResults seriesId="S1" sessionNumber={1} /></MemoryRouter>);
+    expect(await screen.findByText('The recording and attendance for this session are saved.')).toBeInTheDocument();
+    expect(screen.getByText('Saving needs retry')).toBeInTheDocument();
+  });
+
   it('accepts a curriculum display label while requesting the original session identity', async () => {
     const saved = { ...session, title: 'Stored module title' };
     fetchMock.mockImplementation(() => ok({ sessions: [saved] }));
@@ -270,6 +314,16 @@ describe('Saved session results', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('shows a retry when a ready native recording fails to load', async () => {
+    render(<MemoryRouter><SessionResults seriesId="S1" sessionNumber={1} /></MemoryRouter>);
+    const video = await screen.findByLabelText('Session recording 1');
+    fireEvent.error(video);
+    expect(screen.getByRole('alert')).toHaveTextContent('This recording could not be loaded.');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry video' }));
+    expect(screen.queryByText('This recording could not be loaded.')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Session recording 1')).not.toBe(video);
+  });
+
   it('learner uses the scoped route and cannot access the attendance roster or export', async () => {
     render(<MemoryRouter><SessionResults seriesId="S1" sessionNumber={1} learner={{ kind: 'commercial', id: '7' }} /></MemoryRouter>);
     await screen.findByText('Your original attendance: Present');
@@ -464,6 +518,41 @@ describe('Saved session results', () => {
     await waitFor(() => expect(coachFetch).toHaveBeenCalledTimes(1));
   });
 
+  it('offers permitted material when a learner recording fails and recovers on a saved refresh', async () => {
+    const failed = { id: 'failed', type: 'recording', state: 'failed' };
+    fetchMock.mockImplementation(() => ok({ sessions: [{ ...session, artifacts: [
+      failed, session.artifacts[1], { id: 'slides', type: 'attachment', state: 'ready', fileName: 'Slides.pdf' },
+    ] }] }));
+    render(<MemoryRouter><SessionResults seriesId="S1" sessionNumber={1} learner={{ kind: 'commercial', id: '7' }} /></MemoryRouter>);
+    expect(await screen.findByText(/taking longer than expected/)).toBeInTheDocument();
+    expect(screen.queryByText(/administrator can request/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Session recording 1')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Download Slides.pdf' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View available transcripts' }));
+    expect(screen.getByText('Speaker: Saved lesson.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'recordings' }));
+    fetchMock.mockImplementation(() => ok({ sessions: [session] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh saved results' }));
+    await screen.findByLabelText('Session recording 1');
+    expect(screen.queryByText(/taking longer than expected/)).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.every(([url]) => !String(url).includes('/sync'))).toBe(true);
+  });
+
+  it('keeps playable parts and hides unavailable and private alternatives', async () => {
+    fetchMock.mockImplementation(() => ok({ sessions: [{ ...session, artifacts: [
+      session.artifacts[0], { id: 'held', type: 'recording', state: 'failed' },
+      { ...session.artifacts[1], hiddenFromLearners: true },
+      { id: 'hidden', type: 'attachment', fileName: 'Hidden.pdf', state: 'ready', hiddenFromLearners: true },
+    ] }] }));
+    render(<MemoryRouter><SessionResults seriesId="S1" sessionNumber={1} learner={{ kind: 'apprenticeship', id: '8' }} /></MemoryRouter>);
+    await screen.findByText('1 of 2 recording parts available');
+    expect(screen.getByLabelText('Session recording 1')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Session recording 2')).not.toBeInTheDocument();
+    expect(screen.queryByText('View available transcripts')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Hidden.pdf/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/session files below/)).not.toBeInTheDocument();
+  });
+
   it('shows a failed archive without attempting playback', async () => {
     fetchMock.mockImplementation(() => ok({ sessions: [{ ...session, artifacts: [{ id: 'A', type: 'recording', state: 'failed' }] }],
       job: { live_session_id: 'S1', state: 'failed', last_error: 'Recording storage needs retry.' } }));
@@ -645,6 +734,44 @@ describe('Module session index', () => {
     { learnerProfileId: 7, name: 'Learner One', email: 'one@example.invalid' },
     { learnerProfileId: 8, name: 'Learner Two', email: 'two@example.invalid' },
   ] };
+
+  it.each(['', 'current@example.invalid'])('reviews an existing source identity (%s) instead of attempting a duplicate link', async email => {
+    const savedLink = { ...linkedSession.linkedIdentities[0], aliasEmail: email,
+      identityKind: email ? 'email' : 'guest_name', identityValue: email || 'example guest' };
+    const unmatched = { email, name: 'Example Guest', seconds: 7090, attendance: null,
+      status: 'review', sourceRecordIds: ['R1'] };
+    fetchMock.mockImplementation(() => ok({ sessions: [{ ...linkedSession,
+      linkedIdentities: [savedLink], unmatchedAttendance: [unmatched] }] }));
+    vi.mocked(coachFetch).mockResolvedValue({ ok: true, json: async () => ({ learnerName: 'Learner Two', recalculation: 'complete' }) } as Response);
+    render(<MemoryRouter><SessionResults seriesId="S1" sessionNumber={1} moduleId="M" /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'attendance' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review unmatched participants (1)' }));
+    expect(screen.getByText('118m 10s in Teams')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Link identity' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(`Match ${email || 'Example Guest'} to learner`), { target: { value: '8' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Review existing link' }));
+    expect(coachFetch).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Correct learner')).toHaveValue('8');
+    fireEvent.click(screen.getByRole('button', { name: 'Save corrected link' }));
+    await waitFor(() => expect(coachFetch).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(vi.mocked(coachFetch).mock.calls[0][1]!.body as string)).toMatchObject({
+      action: 'change', aliasEmail: email, sourceRecordIds: ['R1'], learnerProfileId: 8,
+      expectedLearnerProfileId: 7, expectedRevision: 1,
+      identityKind: savedLink.identityKind, identityValue: savedLink.identityValue,
+    });
+  });
+
+  it('does not reuse a saved link for a different participant with the same name', async () => {
+    fetchMock.mockImplementation(() => ok({ sessions: [{ ...linkedSession, unmatchedAttendance: [{
+      email: '', name: 'Example Guest', seconds: 600, attendance: null, status: 'review', sourceRecordIds: ['R2'],
+    }] }] }));
+    render(<MemoryRouter><SessionResults seriesId="S1" sessionNumber={1} moduleId="M" /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'attendance' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review unmatched participants (1)' }));
+    expect(screen.queryByRole('button', { name: 'Review existing link' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Link identity' })).toBeDisabled();
+    expect(coachFetch).not.toHaveBeenCalled();
+  });
 
   it('lets staff correct a linked identity and refreshes the register', async () => {
     fetchMock.mockImplementation(() => ok({ sessions: [linkedSession] }));

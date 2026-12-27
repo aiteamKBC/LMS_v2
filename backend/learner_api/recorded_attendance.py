@@ -5,8 +5,10 @@ Read-time credit only: retain Teams evidence, and never rewrite absence history.
 from django.utils import timezone
 
 from .attendance_rules import attendance_outcome, INVALID
+from .weekly_read_cache import reuse_weekly_read
 
 
+@reuse_weekly_read
 def saved_delivery_mode(learner_id):
     from django.db import connections
     from .attendance_mode import TABLE, _ready
@@ -28,6 +30,13 @@ def apply_recorded_attendance(rows, source, *, mode=None, kind=None, watched=Non
     if not candidates:
         return rows
     if (mode if mode is not None else saved_delivery_mode(source.id)) != 'lazy':
+        return rows
+    from .live_attendance_reporting import delivery_mode_for_session, delivery_timeline
+    timeline = delivery_timeline(source.id)
+    # Current Recorded delivery does not replace earlier live obligations.
+    # Use the same saved periods and due-time boundary as live reporting.
+    candidates = [row for row in candidates if delivery_mode_for_session(row, timeline) == 'lazy']
+    if not candidates:
         return rows
     def evidence_id(row):
         # Legacy KBC rows have no verified recording occurrence association.

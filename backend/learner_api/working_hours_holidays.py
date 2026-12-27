@@ -22,12 +22,6 @@ def working_hours_holiday_ranges():
             SELECT holiday_date, holiday_date
               FROM curriculum.england_holidays
              WHERE division = %s
-            UNION
-            SELECT start_date, COALESCE(end_date, start_date)
-              FROM curriculum.holidays
-             WHERE is_archived IS NOT TRUE
-               AND start_date IS NOT NULL
-               AND COALESCE(end_date, start_date) >= start_date
             ORDER BY 1, 2
         ''', ['england-and-wales'])
         return [{'start': str(start), 'end': str(end)} for start, end in cursor.fetchall()]

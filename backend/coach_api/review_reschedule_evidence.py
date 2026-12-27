@@ -18,10 +18,13 @@ def validated_manifest(previous, attempt):
     if manifest in ({}, None):
         return None  # Native and archives written before this feature.
     if (not isinstance(manifest, dict) or manifest.get('schemaVersion') != 1
-            or manifest.get('source') != 'aptem'
             or manifest.get('bookingFingerprint') != attempt.booking_fingerprint
             or attempt.booking_fingerprint != booking_fingerprint(previous)):
         raise EvidenceConflict('Invalid archived evidence scope.')
+    if manifest.get('source') == 'appointment' and set(manifest) == {'source', 'schemaVersion', 'provider', 'bookingFingerprint'}:
+        return None  # Use the original slot / call reader for an appointment without saved evidence IDs.
+    if manifest.get('source') != 'aptem':
+        raise EvidenceConflict('Invalid archived evidence source.')
     for key, fields in [('reports', ('id', 'meetingId')), ('artifacts', ('id', 'meetingId', 'type'))]:
         rows = manifest.get(key)
         if not isinstance(rows, list) or any(

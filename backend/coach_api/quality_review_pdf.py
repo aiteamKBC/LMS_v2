@@ -37,7 +37,7 @@ def _render(review, images, attachments=()):
         return render(review, images, attachments)
     _fonts()
     definition=definition_for(review)
-    data=clean_answers(review['form'],'completed',definition)
+    data=clean_answers(review['form'],'completed',definition,enforce_completion_details=False)
     output=BytesIO()
     doc=SimpleDocTemplate(output,pagesize=A4,leftMargin=15*mm,rightMargin=15*mm,
       topMargin=19*mm,bottomMargin=17*mm,title=definition['title'],author='Kent Business College')

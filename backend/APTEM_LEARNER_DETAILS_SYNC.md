@@ -30,6 +30,79 @@ delivery records or the enrolment/account names.
 
 ## Update policy
 
+### Scheduled status-only mode (29 November 2026)
+
+The updated scheduled runner selects `--status-only`. Release verification
+requires the merged-main CI/CD run and a successful synchronization report;
+the local checks below do not establish deployment. For every unambiguously linked
+existing LMS learner, every supported Aptem status replaces the local programme
+status, including Active, Onboarding, ReadyToEnrol, NonStarter and UnderReview.
+The existing status labels are retained (`OnBreak` becomes `On break`,
+`ReadyToEnrol` becomes `Ready to enrol`). Local lifecycle protection in the
+default details mode does not apply to this explicitly selected mode.
+
+Only `enrolment."Created_users"."Programme_status"` and, when an existing linked
+profile exists, `"Learner".learners.programme_status` / `lifecycle_status` change.
+The profile timestamp and existing audit/cache bookkeeping accompany actual
+changes. Names, dates, Aptem IDs, learner types, plans, hours, history, login
+accounts and invitations are not changed. No missing learner/profile is created.
+Missing or unsupported statuses and ambiguous identities remain visible review
+results; absent source rows retain their local status.
+
+For the full local registration population, the reporting table is
+`enrolment."Created_users"`, keyed by `id`, with study status in
+`"Programme_status"`. `" Status"` (including its leading space) is account
+status, not programme status. The permanent delivery profile is
+`"Learner".learners`, joined using `learners.enrolment_id = Created_users.id`.
+Neither table's primary key is an Aptem ID. The external bridge is `aptem_id`;
+a single existing profile can supply it only when the enrolment value is absent.
+Unlinked local learners remain in the reporting table but are not synchronized.
+
+This mode does not replace the separate LMS progression/signature workflows.
+Those workflows can subsequently change a local status under their existing
+rules; the next status-only cycle reapplies the imported Aptem status.
+
+The `Aptem status synchronization checks` workflow runs the target-safety
+regressions and the 15 status-only feature tests on affected pull requests and
+main updates. The scheduled synchronization runs those same feature checks
+before its live apply step. `.github/ci/aptem_status_checks.py` verifies that all
+database aliases are in-memory SQLite, uses only process-local caches and denies
+external network connections. It does not provision a test database or contact
+Aptem, Teams or email services.
+
+Validation of this follow-up:
+
+- `backend\.venv\Scripts\python.exe -m unittest discover -s .github/ci -p test_aptem_learner_sync.py -v`:
+  **8 passed**, including the explicit `--status-only` scheduled invocation.
+- `backend\.venv\Scripts\python.exe .github/ci/aptem_status_checks.py`:
+  **15 passed** using the exact isolated runner wired into CI and scheduled sync.
+- `backend\.venv\Scripts\python.exe .qa-tmp/aptem-status-only-20261129/run-feature-tests.py`:
+  **99 tests, 98 passed, 1 failed**. This includes 15 new status-only tests and
+  existing detail, identity, status, scheduling, date and coach visibility checks.
+  Every database alias was verified as in-memory SQLite; cache was process-local
+  and external network connections were denied. The test runner was
+  `django.test.runner.DiscoverRunner`, not the production schema-provisioning runner.
+- The failing existing test is
+  `learner_api.tests_learner_date_sync.LearnerDateSyncTests.test_activation_copies_header_dates_into_new_profile`.
+  It expects `replace_free_courses(profile, [])`, while the current activation
+  code calls `replace_free_courses(profile, [], plan=[])`.
+  `backend\.venv\Scripts\python.exe .qa-tmp/aptem-status-only-20261129/run-feature-tests.py --baseline-date-check`
+  reproduces the same failure with both changed reconciliation modules loaded
+  from `HEAD` in memory. No existing test or unrelated activation code was changed.
+- A separate read-only, repeatable-read preview verified the actual database and
+  branch against the scheduled target before querying. It counted 728 local
+  records: 630 with trusted identities, 621 present in the imported sources,
+  three needing status updates, 618 unchanged, nine missing source records and
+  98 without a trusted Aptem identity. Only the three status fields above were
+  planned. No live database write, account change or import was performed.
+- Teams baseline / expanded Teams checks: **NOT REQUIRED**; no listed Teams file
+  or function/type/API used by one was changed. Live Teams: **NOT RUN**.
+- PostgreSQL write-path execution was **NOT RUN** for this follow-up. The new
+  cases use test doubles and the live preview is read-only; neither is evidence
+  that a production apply or scheduled run has succeeded.
+
+### Default details mode
+
 `learner_api.aptem_learner_sync` plans only changes to:
 
 - `Created_users.Username` and `Programme_status`;
@@ -98,6 +171,13 @@ Verify the actual database/branch first. No `.env` changes are required by this
 implementation.
 
 ```powershell
+# Compare/apply only statuses, treating Aptem as the status authority.
+python manage.py sync_aptem_learner_details --all --status-only
+python manage.py sync_aptem_learner_details --apply --all --status-only
+
+# The equivalent supervised status-only worker.
+python manage.py sync_aptem_learner_details --apply --all --status-only --watch --interval-seconds 900
+
 # Compare all locally existing linked learners; no writes.
 python manage.py sync_aptem_learner_details --all
 
@@ -142,7 +222,7 @@ verifies the actual database and Neon branch through a read-only connection.
 The command receives that same connection for both application aliases.
 No application server, Aptem activity import or other scheduler is started.
 
-The runner preserves the command's default behavior. A committed cycle whose
+The runner selects the command's status-only behavior. A committed cycle whose
 only review reason is `missing_source` is labelled **source-review**, emits a
 visible warning and records the unresolved count in the job summary. This is
 operational completion with a partial data result, not a claim that every local

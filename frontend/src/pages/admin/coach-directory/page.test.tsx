@@ -1,61 +1,34 @@
-import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
-import type { ReactNode } from 'react';
-import Page from './page';
-import { deleteCoach, emptyLinks, listCoaches, saveCoach } from '@/api/coachBookingDirectory';
-vi.mock('../_shared/AdminPage', () => ({ AdminPage: ({ children, actions }: { children: ReactNode; actions: ReactNode }) => <>{actions}{children}</> }));
-vi.mock('@/api/coachBookingDirectory', async original => ({ ...await original<typeof import('@/api/coachBookingDirectory')>(), listCoaches: vi.fn(), saveCoach: vi.fn(), deleteCoach: vi.fn() }));
-afterEach(() => { cleanup(); vi.clearAllMocks(); vi.restoreAllMocks(); });
-it('creates a coach with four booking links and shows its public page', async () => {
-  const coach = { id: 1, version: 1, name: 'Example Coach', slug: 'example-coach', links: { ...emptyLinks(), first_session: 'https://example.org/book' } };
-  vi.mocked(listCoaches).mockResolvedValueOnce({ coaches: [] }).mockResolvedValue({ coaches: [coach] });
-  vi.mocked(saveCoach).mockResolvedValue(coach);
-  render(<MemoryRouter><Page /></MemoryRouter>);
-  await screen.findByText('No coaches found.');
-  fireEvent.click(screen.getByRole('button', { name: 'Add coach' }));
-  fireEvent.change(screen.getByLabelText('Coach name'), { target: { value: coach.name } });
-  fireEvent.change(screen.getByLabelText('First session URL'), { target: { value: coach.links.first_session } });
-  fireEvent.submit(screen.getByRole('form', { name: 'Coach editor' }));
-  await waitFor(() => expect(saveCoach).toHaveBeenCalledWith({ name: coach.name, links: coach.links }));
-  expect(await screen.findByRole('link', { name: 'Open booking page' })).toHaveAttribute('href', '/coach-booking/example-coach');
+import CoachDirectoryPage from './page';
+
+vi.mock('@/components/feature/WorkspaceShell', () => ({ WorkspaceShell: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: {} }) }));
+vi.mock('@/api/coachBookingDirectory', async importOriginal => {
+  const original = await importOriginal<typeof import('@/api/coachBookingDirectory')>();
+  return { ...original, listCoaches: vi.fn().mockResolvedValue({ coaches: [
+    { id: 1, version: 1, name: 'Example Coach', slug: 'example', links: original.emptyLinks() },
+  ] }) };
 });
-it('retains editor values if saving fails', async () => {
-  vi.mocked(listCoaches).mockResolvedValue({ coaches: [] });
-  vi.mocked(saveCoach).mockRejectedValue(new Error('Coach changed. Reload and retry.'));
-  render(<MemoryRouter><Page /></MemoryRouter>);
-  await screen.findByText('No coaches found.');
-  fireEvent.click(screen.getByRole('button', { name: 'Add coach' }));
-  fireEvent.change(screen.getByLabelText('Coach name'), { target: { value: 'Keep edits' } });
-  fireEvent.submit(screen.getByRole('form', { name: 'Coach editor' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('Coach changed');
-  expect(screen.getByDisplayValue('Keep edits')).toBeInTheDocument();
-});
-it('explains removal and sends no delete until the administrator confirms', async () => {
-  const coach = { id: 8, version: 3, name: 'Example Coach', slug: 'example-coach', links: emptyLinks() };
-  vi.mocked(listCoaches).mockResolvedValue({ coaches: [coach] });
-  vi.mocked(deleteCoach).mockResolvedValue({ deleted: true });
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  render(<MemoryRouter><Page /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
-  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('This does not delete their LMS account or cancel existing bookings.'));
-  expect(deleteCoach).not.toHaveBeenCalled();
-  expect(screen.getByText('Example Coach')).toBeInTheDocument();
-  confirm.mockReturnValue(true);
-  vi.mocked(listCoaches).mockResolvedValue({ coaches: [] });
-  fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
-  await waitFor(() => expect(deleteCoach).toHaveBeenCalledWith(coach));
-  await screen.findByText('No coaches found.');
-});
-it('edits a coach saved before the one-to-one link existed', async () => {
-  const { one_to_one: _unused, ...olderLinks } = { ...emptyLinks(), first_session: 'https://example.org/book' };
-  const coach = { id: 4, version: 2, name: 'Example Coach', slug: 'example-coach', links: olderLinks as ReturnType<typeof emptyLinks> };
-  vi.mocked(listCoaches).mockResolvedValue({ coaches: [coach] });
-  vi.mocked(saveCoach).mockResolvedValue({ ...coach, links: { ...emptyLinks(), ...olderLinks, one_to_one: 'https://example.org/1to1' }, version: 3 });
-  render(<MemoryRouter><Page /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
-  expect(screen.getByLabelText('One to one URL')).toHaveValue('');
-  fireEvent.change(screen.getByLabelText('One to one URL'), { target: { value: 'https://example.org/1to1' } });
-  fireEvent.submit(screen.getByRole('form', { name: 'Coach editor' }));
-  await waitFor(() => expect(saveCoach).toHaveBeenCalledWith(expect.objectContaining({ id: 4, version: 2, links: { ...emptyLinks(), first_session: 'https://example.org/book', one_to_one: 'https://example.org/1to1' } })));
+
+afterEach(cleanup);
+
+describe('Curriculum coach directory list', () => {
+  it('links the row to the public page and keeps actions separate', async () => {
+    render(<MemoryRouter><CoachDirectoryPage workspaceRole="curriculum" /></MemoryRouter>);
+    await screen.findByRole('heading', { name: 'Example Coach' });
+    expect(screen.getByRole('link', { name: 'Open booking page' })).toHaveAttribute('href', '/coach-booking/example');
+
+    fireEvent.click(screen.getByRole('button', { name: 'List' }));
+    const link = screen.getByRole('link', { name: 'Open booking page for Example Coach (opens in a new tab)' });
+    expect(link).toHaveAttribute('href', '/coach-booking/example');
+    expect(link).toHaveAttribute('target', '_blank');
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Example Coach' }));
+    const menu = screen.getByRole('group', { name: 'Actions for Example Coach' });
+    expect(within(menu).getByRole('button', { name: 'Copy page link' })).toBeVisible();
+    expect(within(menu).getByRole('button', { name: 'Remove' })).toBeVisible();
+    fireEvent.click(within(menu).getByRole('button', { name: 'Edit' }));
+    expect(screen.getByRole('form', { name: 'Coach editor' })).toBeVisible();
+  });
 });

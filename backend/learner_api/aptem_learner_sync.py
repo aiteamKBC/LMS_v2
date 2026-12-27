@@ -1,8 +1,9 @@
 """Plan identity/status updates without rebuilding a learner's delivery record.
 
 The imported Aptem row is evidence only for the fields it actually supplies.
-Missing rows/statuses never mean withdrawal, and Aptem Active never bypasses
-the LMS invitation, compliance or deliberate local lifecycle decisions.
+Missing rows/statuses never mean withdrawal. The default details mode preserves
+local lifecycle decisions; status-only mode mirrors every supported Aptem state
+without changing names, dates, plans or login security.
 """
 
 import re
@@ -114,7 +115,7 @@ def imported_status(value):
     return None
 
 
-def plan_update(source, enrolment, profile=None, account=None):
+def plan_update(source, enrolment, profile=None, account=None, *, status_only=False):
     """Return only changed, permitted fields and explicit review reasons."""
     result = {"enrolment": {}, "profile": {}, "account": {}, "review": [], "preserved": []}
     if profile is not None and profile.enrolment_id != enrolment.pk:
@@ -135,18 +136,19 @@ def plan_update(source, enrolment, profile=None, account=None):
         result["review"].append("account_identity_mismatch")
         return result
 
-    _plan_dates(source, enrolment, profile, result)
+    if not status_only:
+        _plan_dates(source, enrolment, profile, result)
 
-    name = text(source.get("full_name"))
-    if name:
-        if enrolment.username != name:
-            result["enrolment"]["username"] = name
-        if profile is not None and profile.full_name != name:
-            result["profile"]["full_name"] = name
-        if account is not None and account.display_name != name:
-            result["account"]["display_name"] = name
-    else:
-        result["review"].append("missing_name")
+        name = text(source.get("full_name"))
+        if name:
+            if enrolment.username != name:
+                result["enrolment"]["username"] = name
+            if profile is not None and profile.full_name != name:
+                result["profile"]["full_name"] = name
+            if account is not None and account.display_name != name:
+                result["account"]["display_name"] = name
+        else:
+            result["review"].append("missing_name")
 
     status = imported_status(source.get("programme_status"))
     if status is None:
@@ -156,9 +158,9 @@ def plan_update(source, enrolment, profile=None, account=None):
         return result
 
     local = text(enrolment.programme_status)
-    # Withdrawal already takes precedence in learner_api.aptem_status. A break
-    # must not reopen a locally withdrawn, completed, EPA or non-starter record.
-    if status == "Withdrawn":
+    # Status-only mode uses Aptem as the status authority. The default details
+    # mode retains the existing local lifecycle rules below.
+    if status_only or status == "Withdrawn":
         target = status
     elif status == "On break" and status_key(local) not in {
         "withdrawn", "completed", "enteredepa", "epa", "nonstarter",

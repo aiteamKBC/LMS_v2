@@ -14,6 +14,15 @@ CURRICULUM_WARM_SERVICES = frozenset({'', 'curriculum-api', 'night-api'})
 _WEB_SERVERS = ('uvicorn', 'gunicorn', 'daphne', 'hypercorn')
 
 
+def _is_lms_server(argv):
+    """The container's web server, `python -m config.serve` (config/serve.py).
+
+    Its workers inherit argv[0] = .../config/serve.py, which names no server.
+    """
+    first = (argv[0] if argv else '').replace('\\', '/').lower()
+    return first.endswith('config/serve.py') or (len(argv) > 2 and argv[1:3] == ['-m', 'config.serve'])
+
+
 def serves_curriculum_pages(argv=None, environ=None):
     """Whether this process is a web worker of a service with curriculum pages.
 
@@ -27,6 +36,8 @@ def serves_curriculum_pages(argv=None, environ=None):
     command = argv[1] if len(argv) > 1 else ''
     if program == 'manage.py' or program.startswith('django-admin'):
         web = command == 'runserver' and environ.get('RUN_MAIN') == 'true'
+    elif _is_lms_server(argv):
+        web = True
     else:
         web = any(server in program or server in ' '.join(argv[:2]).lower() for server in _WEB_SERVERS)
     if not web:
@@ -52,6 +63,10 @@ class CurriculumApiConfig(AppConfig):
         never reads; `migrate` must not read tables it is altering, and `test`
         has its own reason (see CURRICULUM_WARM in config/settings.py).
         """
+        from django.db.models.signals import post_save
+        from .session_deadlines import media_saved
+        post_save.connect(media_saved, sender='curriculum_api.CurriculumVideoImport',
+                          dispatch_uid='curriculum.media_saved')
         from .read_model import register_curriculum_home_read_model
         register_curriculum_home_read_model()
 

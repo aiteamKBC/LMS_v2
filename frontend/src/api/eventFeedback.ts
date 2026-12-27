@@ -49,6 +49,7 @@ export interface PublicEventForm {
 }
 
 export interface PublicEventFeedback {
+  formType?: 'attendee_feedback';
   event: { id: number; title: string; date: string; location: string };
   recipient: { name: string };
   forms: PublicEventForm[];

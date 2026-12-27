@@ -19,7 +19,18 @@ export const recordingLabels: Record<RecordingState, string> = {
 
 export function recordingLabel(media: CoachingMedia): string {
   if (media.readyCount > 0) return recordingLabels.ready;
-  if (media.check?.state === 'failed') return recordingLabels.failed;
+  if (media.check?.state === 'failed') {
+    const errors: Record<string, string> = {
+      evidence_occurrence_changed: 'Calendar entry moved or cancelled; the original recording could not be verified',
+      evidence_external_tenant: 'Meeting belongs to another Microsoft organisation; its owner must provide access',
+      evidence_meeting_unresolved: 'Microsoft could not find this Teams meeting; recording availability is unverified',
+      evidence_access_denied: 'Microsoft denied recording access; an administrator needs to check permissions',
+      evidence_throttled: 'Microsoft temporarily limited requests; the recording check will retry automatically',
+      evidence_timeout: 'Microsoft took too long to respond; the recording check will retry automatically',
+      access_revoked: 'Automatic recording checks are unavailable for this coach account',
+    };
+    return errors[media.check.errorCode ?? ''] ?? recordingLabels.failed;
+  }
   if (media.check?.state === 'complete' && !media.recordings.length) {
     return media.check.reason === 'no-teams-link' ? 'No Teams link on this calendar entry' : 'No recording returned at last check';
   }
@@ -39,6 +50,7 @@ export function hiddenReadyReasons(meetings: CoachingMeeting[], now: number): [s
 
 export function calendarErrorLabel(code: string) {
   const labels: Record<string, string> = {
+    access_revoked: 'This coach account is inactive or no longer enabled for recording checks. Saved recordings remain available.',
     calendar_mailbox_unavailable: 'Microsoft reports no calendar mailbox available through its API. Check this coach account and mailbox setup.',
     calendar_not_found: 'Microsoft could not find a calendar for this coach account. Check the saved coach email and Microsoft account.',
     calendar_request_rejected: 'Microsoft could not read this calendar. Check the saved coach account and calendar setup.',
@@ -51,7 +63,7 @@ export function calendarErrorLabel(code: string) {
   return labels[code] ?? 'Calendar unavailable. Retry to check again.';
 }
 
-export type MeetingFilter = 'ready' | 'attention' | 'ended' | 'upcoming' | 'in-progress' | 'cancelled' | 'all';
+export type MeetingFilter = 'ready' | 'recordings' | 'attention' | 'ended' | 'upcoming' | 'in-progress' | 'cancelled' | 'all';
 export type MatchFilter = 'all' | 'matched' | 'review';
 const dateFormatters = new Map<string, Intl.DateTimeFormat>();
 export function meetingDate(startsAt: string, timeZone: string) {
@@ -77,6 +89,7 @@ export function hasPlayableRecording(meeting: CoachingMeeting, now: number): boo
 export function filterMeetings(meetings: CoachingMeeting[], phase: MeetingFilter, match: MatchFilter, family: string, now: number) {
   return meetings.filter(row => (phase === 'all'
     || (phase === 'ready' ? meetingPhase(row, now) === 'ended' || hasPlayableRecording(row, now)
+      : phase === 'recordings' ? hasPlayableRecording(row, now)
       : phase === 'attention' ? meetingPhase(row, now) !== 'cancelled' && (row.match !== 'matched' || (meetingPhase(row, now) === 'ended' && !row.media.readyCount))
         : phase === 'cancelled' ? meetingPhase(row, now) === 'cancelled' || Boolean(row.cancellationSources?.length) : meetingPhase(row, now) === phase))
     && (match === 'all' || (match === 'matched' ? row.match === 'matched' : row.match !== 'matched'))

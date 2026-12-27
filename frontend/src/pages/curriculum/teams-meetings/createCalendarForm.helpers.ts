@@ -1,6 +1,7 @@
 import { formatCalendarDateTime, getCalendarTimeZone, parseUtcInstant, zonedNaiveToUtcIso, type TeamsMeetingInput } from '../module-builder/moduleAuthoringData';
 import { emailList } from "../module-builder/EmailChipsInput.helpers";
 import { cleanText } from '../shared/entities/model';
+import type { CurriculumModule } from '@/lib/curriculumApi';
 import { calendarInputError, normalizedClock, clockLabel } from './calendarTime';
 
 
@@ -150,6 +151,8 @@ export function teamsGapNote(plannedUtc: string, teamsUtc: string, hasCalendar: 
  * copy of that page.
  */
 export interface TeamsSchedulePreviewRow {
+  scheduleMode?: 'group' | 'custom';
+  weeklySchedule?: CurriculumModule['weeklySchedule'];
   timeZone?: string;
   name: string;
   sessions: TeamsPlannedSession[];
@@ -247,6 +250,7 @@ export function emptyTeamsCalendarForm(): TeamsCalendarForm {
 /** The module a calendar is being created for: its identity and its dates. */
 export interface TeamsCalendarTarget extends TeamsSchedulePreviewRow {
   catalogueId: string;
+  module?: Pick<CurriculumModule, 'weekBoundaryMode' | 'weekStructure' | 'deliveryWeeks' | 'weeks'>;
 }
 
 
@@ -284,6 +288,8 @@ export function buildTeamsCalendarInput(row: TeamsCalendarTarget, form: TeamsCal
     presenters: emailList(form.presenters),
     coOrganizers: presenterCoOrganizers(form.presenters, form.coOrganizers, form.organizerEmail),
     moduleCatalogueId: row.catalogueId,
+    ...(row.module?.weekBoundaryMode === 'calendar' ? { reviewSessionLimit:
+      Math.max(52, Math.min(104, Number(row.module.weekStructure?.length || row.module.deliveryWeeks || row.module.weeks) || 0) * 7) } : {}),
     moduleTitle: meetingTitle,
     localStartDateTime: sessionNaiveLocal(row.sessions[0]),
     startDateTimeUtc: occurrences[0].startDateTimeUtc,
@@ -315,6 +321,17 @@ export function buildTeamsCalendarInput(row: TeamsCalendarTarget, form: TeamsCal
 export type TeamsUpdateFields = Partial<Pick<TeamsMeetingInput, 'attendees' | 'presenters' | 'coOrganizers' | 'recording' | 'lobbyBypass' | 'spokenLanguage'>>;
 
 
+/** Safe to read while editing: payload validation belongs to the save action. */
+export function teamsAddedPeople(form: TeamsCalendarForm, before: TeamsCalendarForm): string[] {
+  const invited = (value: TeamsCalendarForm) => new Set([value.organizerEmail.trim().toLowerCase(),
+    ...emailList(value.attendees).map(email => email.toLowerCase()),
+    ...emailList(value.presenters).map(email => email.toLowerCase()),
+    ...emailList(value.coOrganizers).map(email => email.toLowerCase())]);
+  const was = invited(before);
+  return [...invited(form)].filter(email => email && !was.has(email));
+}
+
+
 /**
  * What an update form changes on an existing calendar, and who it newly invites.
  *
@@ -336,10 +353,7 @@ export function teamsUpdateChanges(form: TeamsCalendarForm, before: TeamsCalenda
   for (const key of ['recording', 'lobbyBypass', 'spokenLanguage'] as const) {
     if (form[key] !== before[key]) fields[key] = form[key];
   }
-  const invited = (value: TeamsCalendarForm) => new Set([value.organizerEmail.trim().toLowerCase(),
-    ...lower(value.attendees), ...lower(value.presenters), ...lower(value.coOrganizers)]);
-  const was = invited(before);
-  return { fields, addedPeople: [...invited(form)].filter(email => email && !was.has(email)) };
+  return { fields, addedPeople: teamsAddedPeople(form, before) };
 }
 
 

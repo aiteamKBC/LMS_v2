@@ -53,7 +53,7 @@ export function useEmployerDashboard(employerId: string, learners: EmployerLearn
         const key = learnerKey(learner);
         try {
           const result = await fetchEmployerLearnerAttendance(employerId, learner.kind, learner.id, signal);
-          if (!signal.aborted) setAttendance(current => ({ ...current, [key]: { status: 'ready', data: result.attendance } }));
+          if (!signal.aborted) setAttendance(current => ({ ...current, [key]: { status: 'ready', data: result.attendance, unavailable: result.attendanceUnavailable } }));
         } catch {
           if (!signal.aborted) setAttendance(current => ({ ...current, [key]: { status: 'error', error: 'Attendance could not be loaded.' } }));
         }

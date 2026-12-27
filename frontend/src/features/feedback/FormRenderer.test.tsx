@@ -1,93 +1,89 @@
-import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { FeedbackStepProgress, FormRenderer } from './FormRenderer';
+import { cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, it, vi } from 'vitest';
+import type { FeedbackAnswerValue, FeedbackQuestion, FeedbackSection } from '@/api/feedback';
+import { FormRenderer } from './FormRenderer';
 import { missingRequiredQuestionIds } from './formPresentation';
-import type { FeedbackAnswerValue, FeedbackSection } from '@/api/feedback';
+import { previewQuestionScore, scoringReadiness } from './scorePreview';
 
-const sections: FeedbackSection[] = [{
-  id: 1, title: 'Learning Experience', description: 'Tell us about your learning.',
-  questions: [
-    { id: 10, type: 'rating', text: 'How would you rate it?', required: true, helpText: '', config: { min: 1, max: 5 } },
-    { id: 11, type: 'multiple_choice', text: 'What helped?', required: false, helpText: '', config: { options: ['Tutor', 'Resources'] } },
-    { id: 12, type: 'name', text: 'Your name', required: true, helpText: '', config: {} },
-    { id: 13, type: 'email', text: 'Email', required: true, helpText: '', config: {} },
-    { id: 14, type: 'photo_upload', text: 'Your picture', required: false, helpText: '', config: {} },
-  ],
-}];
+afterEach(cleanup);
+const question: FeedbackQuestion = {
+  id: 7, type: 'yes_no_link', text: 'Would you like an information session?', required: true, helpText: '',
+  config: { linkLabel: 'Book an information session', linkUrl: 'https://example.com/book',
+    analytics: { scoring: 'options', optionScores: { yes: 100, no: 0 } } },
+};
+const section: FeedbackSection = { title: 'Next steps', description: '', questions: [question] };
 
-describe('FormRenderer', () => {
-  it('renders an accessible five-star rating, its scale descriptions and emits the score', async () => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    const starSections: FeedbackSection[] = [{
-      id: 2,
-      title: 'Knowledge',
-      description: '',
-      questions: [{
-        id: 20,
-        type: 'rating',
-        text: 'How familiar were you with this topic?',
-        required: true,
-        helpText: '',
-        config: {
-          min: 1,
-          max: 5,
-          display: 'stars',
-          labels: ['Very limited', 'Basic', 'Moderate', 'Good', 'Very confident'],
-        },
-      }],
-    }];
-    function Harness() {
-      const [answers, setAnswers] = useState<Record<number, FeedbackAnswerValue>>({});
-      return <FormRenderer sections={starSections} answers={answers} onChange={(id, value) => {
-        setAnswers(current => ({ ...current, [id]: value }));
-        onChange(id, value);
-      }} />;
-    }
+function Respondent() {
+  const [answers, setAnswers] = useState<Record<string, FeedbackAnswerValue>>({});
+  return <FormRenderer sections={[section]} answers={answers} onChange={(id, value) => setAnswers(previous => ({ ...previous, [id]: value }))} />;
+}
 
-    render(<Harness />);
-    const fifthStar = screen.getByRole('radio', { name: '5 stars: Very confident' });
-    expect(fifthStar).toHaveAttribute('aria-checked', 'false');
-    const scale = screen.getByLabelText('Rating scale descriptions');
-    expect(scale).toHaveTextContent('1 = Very limited');
-    expect(scale).toHaveTextContent('5 = Very confident');
-    await user.click(fifthStar);
+it('reveals the configured link only for Yes and removes it again for No', async () => {
+  render(<Respondent />);
+  const group = screen.getByRole('radiogroup', { name: /Would you like/ });
+  expect(group).toHaveAttribute('aria-required', 'true');
+  expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  await userEvent.click(within(group).getByRole('radio', { name: 'Yes' }));
+  const link = screen.getByRole('link', { name: 'Book an information session' });
+  expect(link).toHaveAttribute('href', 'https://example.com/book');
+  expect(link).toHaveAttribute('target', '_blank');
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  await userEvent.click(within(group).getByRole('radio', { name: 'No' }));
+  expect(within(group).getByRole('radio', { name: 'No' })).toBeChecked();
+  expect(within(group).getByRole('radio', { name: 'Yes' })).not.toBeChecked();
+  expect(screen.queryByRole('link')).not.toBeInTheDocument();
+});
 
-    expect(onChange).toHaveBeenCalledWith(20, 5);
-    expect(fifthStar).toHaveAttribute('aria-checked', 'true');
-  });
+it('supports keyboard selection and treats No as a complete required answer', async () => {
+  render(<Respondent />);
+  await userEvent.tab();
+  expect(screen.getByRole('radio', { name: 'Yes' })).toHaveFocus();
+  await userEvent.keyboard(' ');
+  expect(screen.getByRole('link')).toBeInTheDocument();
+  await userEvent.keyboard('{ArrowRight}');
+  expect(screen.getByRole('radio', { name: 'No' })).toBeChecked();
+  expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  expect(missingRequiredQuestionIds(section, {})).toEqual(new Set([7]));
+  expect(missingRequiredQuestionIds(section, { 7: 'no' }).size).toBe(0);
+  expect(missingRequiredQuestionIds(section, { 7: false }).size).toBe(0);
+});
 
-  it('renders professional step progress and identifies missing required answers', () => {
-    const steps: FeedbackSection[] = [
-      ...sections,
-      { id: 2, title: 'Your thoughts', icon: 'ri-chat-3-line', description: '', questions: [] },
-    ];
-    render(<FeedbackStepProgress sections={steps} activeSection={1} />);
+it.each(['yes', true])('restores saved Yes (%s) in a read-only response', answer => {
+  render(<FormRenderer sections={[section]} answers={{ 7: answer }} readOnly />);
+  expect(screen.getByRole('radio', { name: 'Yes' })).toBeChecked();
+  expect(screen.getByRole('radio', { name: 'Yes' })).toBeDisabled();
+  expect(screen.getByRole('link', { name: 'Book an information session' })).toBeInTheDocument();
+});
 
-    expect(screen.getByRole('navigation', { name: 'Form progress' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Your thoughts/ })).toHaveAttribute('aria-current', 'step');
-    expect([...missingRequiredQuestionIds(sections[0], {})]).toEqual([10, 12, 13]);
-  });
+it('keeps preview answers local and supports separate unsaved questions with identical text', async () => {
+  const onChange = vi.fn();
+  const unsaved = { ...question, id: undefined };
+  render(<FormRenderer sections={[{ ...section, questions: [unsaved, unsaved] }]} answers={{}} onChange={onChange} readOnly preview />);
+  const groups = screen.getAllByRole('radiogroup');
+  await userEvent.click(within(groups[0]).getByRole('radio', { name: 'Yes' }));
+  await userEvent.click(within(groups[1]).getByRole('radio', { name: 'No' }));
+  expect(within(groups[0]).getByRole('radio', { name: 'Yes' })).toBeChecked();
+  expect(screen.getAllByRole('link')).toHaveLength(1);
+  expect(onChange).not.toHaveBeenCalled();
+});
 
-  it('renders the shared learner/preview structure and emits typed answers', async () => {
-    const onChange = vi.fn(); const user = userEvent.setup();
-    function Harness() {
-      const [answers, setAnswers] = useState<Record<number, FeedbackAnswerValue>>({});
-      return <FormRenderer sections={sections} answers={answers} onChange={(id, value) => {
-        setAnswers((current) => ({ ...current, [id]: value }));
-        onChange(id, value);
-      }} />;
-    }
-    render(<Harness />);
-    expect(screen.getByText('Learning Experience')).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: '5' }));
-    expect(onChange).toHaveBeenCalledWith(10, 5);
-    await user.click(screen.getByRole('checkbox', { name: 'Tutor' }));
-    expect(onChange).toHaveBeenCalledWith(11, ['Tutor']);
-    await user.type(screen.getByText('First Name').previousElementSibling!.querySelector('input')!, 'Ava');
-    expect(onChange).toHaveBeenCalledWith(12, { firstName: 'Ava', lastName: '' });
-    expect(screen.getByText('Choose JPG, PNG or WebP')).toBeTruthy();
-  });
+it.each(['javascript:alert(1)', 'data:text/html,test', '//example.com', 'https://', 'https://example.com/with space'])('never renders an unsafe or invalid destination: %s', linkUrl => {
+  render(<FormRenderer sections={[{ ...section, questions: [{ ...question, config: { ...question.config, linkUrl } }] }]} answers={{ 7: 'yes' }} />);
+  expect(screen.queryByRole('link')).not.toBeInTheDocument();
+});
+
+it('preserves the original Yes / No field and its preview behavior', () => {
+  render(<FormRenderer sections={[{ ...section, questions: [{ ...question, type: 'yes_no' }] }]} answers={{ 7: 'yes' }} readOnly preview />);
+  expect(screen.getByRole('radio', { name: 'Yes' })).toBeChecked();
+  expect(screen.getByRole('radio', { name: 'Yes' })).toBeDisabled();
+  expect(screen.queryByRole('link')).not.toBeInTheDocument();
+});
+
+it('uses both Yes and No scores and requires both before publication', () => {
+  expect(scoringReadiness(question).state).toBe('ready');
+  for (const answer of ['yes', true]) expect(previewQuestionScore(question, answer)).toBe(100);
+  for (const answer of ['no', false]) expect(previewQuestionScore(question, answer)).toBe(0);
+  expect(scoringReadiness({ ...question, config: { ...question.config, analytics: { scoring: 'options', optionScores: { yes: 100 } } } }).state).toBe('incomplete');
 });

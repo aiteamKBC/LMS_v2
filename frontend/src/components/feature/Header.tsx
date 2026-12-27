@@ -1,3 +1,4 @@
+import { LoadingLabel } from '@/components/feature/LoadingSkeleton';
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import { createPortal } from 'react-dom';
@@ -12,13 +13,14 @@ import { useTheme } from '@/hooks/useTheme';
 import { BrandLockup } from '@/components/BrandLockup';
 import { WorkspaceSwitcher } from '@/components/feature/WorkspaceSwitcher';
 import { PreviousRecordMenuItem } from '@/features/old-otjh/PreviousRecordMenuItem';
+import { guardUnsavedWork } from '@/lib/unsavedWork';
 import { LEARNER_HEADER_PATTERN_URL } from './learnerShellAssets';
 
 interface HeaderProps {
   accountButtonRef?: RefObject<HTMLButtonElement | null>;
-  pageTitle: string;
+  pageTitle: ReactNode;
   pageIcon?: ReactNode;
-  pageSubtitle?: string;
+  pageSubtitle?: ReactNode;
   headerExtras?: ReactNode;
   onOpenSearch: () => void;
   userName?: string;
@@ -32,6 +34,19 @@ interface HeaderProps {
   personalLearning?: boolean;
   /** The sidebar carries its own Sign out (the learner look), so the floating one would duplicate it. */
   sidebarSignOut?: boolean;
+  /** Supplying an empty array keeps the notification control available. */
+  notifications?: HeaderNotification[];
+  notificationsLoading?: boolean;
+  notificationsError?: string;
+  onNotificationClick?: (notification: HeaderNotification) => void;
+}
+
+export interface HeaderNotification {
+  id: string;
+  title: string;
+  description: string;
+  meta?: string;
+  tone?: 'red' | 'amber' | 'info';
 }
 
 /** "Demo Admin" -> "DA". A single word falls back to its first two letters. */
@@ -174,13 +189,16 @@ export function SignOutConfirmModal({
 }
 
 // Notification sound
-export function Header({ accountButtonRef, pageTitle, pageIcon, pageSubtitle, headerExtras, onOpenSearch, userName = 'Sarah Mitchell', onToggleMobileSidebar, mobileSidebarOpen = false, mobileMenuButtonRef, role, appearance, workspaceLabel, personalLearning = false, sidebarSignOut = false }: HeaderProps) {
+export function Header({ accountButtonRef, pageTitle, pageIcon, pageSubtitle, headerExtras, onOpenSearch, userName = 'Sarah Mitchell', onToggleMobileSidebar, mobileSidebarOpen = false, mobileMenuButtonRef, role, appearance, workspaceLabel, personalLearning = false, sidebarSignOut = false, notifications: notificationItems, notificationsLoading = false, notificationsError = '', onNotificationClick }: HeaderProps) {
+  const notifications = notificationItems ?? [];
+  const notificationsAvailable = !notificationsLoading && !notificationsError;
   const { auth, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   // Profile is the only dropdown left in the header, so the state that used to
   // coordinate six of them is gone along with them — as are the hard-coded
   // notification, task and message lists that fed their badge counts.
   const [profileOpen, setProfileOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [signOutOpen, setSignOutOpen] = useState(false);
   const [accessibilityOpen, setAccessibilityOpen] = useState(false);
   // Sending the reset email is an action with an outcome, so the item reports
@@ -191,6 +209,7 @@ export function Header({ accountButtonRef, pageTitle, pageIcon, pageSubtitle, he
   const [monochrome, setMonochrome] = useState(readMonochromePreference);
 
   const profileRef = useRef<HTMLDivElement>(null);
+  const notificationsRef = useRef<HTMLDivElement>(null);
 
   /** Email this person a password-reset link.
    *
@@ -238,10 +257,20 @@ export function Header({ accountButtonRef, pageTitle, pageIcon, pageSubtitle, he
     function handleClick(e: MouseEvent) {
       const target = e.target as Node;
       if (profileRef.current && !profileRef.current.contains(target)) setProfileOpen(false);
+      if (notificationsRef.current && !notificationsRef.current.contains(target)) setNotificationsOpen(false);
     }
     document.addEventListener('mousedown', handleClick);
     return () => document.removeEventListener('mousedown', handleClick);
   }, []);
+
+  useEffect(() => {
+    if (!notificationsOpen) return;
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setNotificationsOpen(false);
+    }
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [notificationsOpen]);
 
   // Escape closes the menu — it opens from a button, so the keyboard has to be
   // able to get back out of it.
@@ -268,7 +297,7 @@ export function Header({ accountButtonRef, pageTitle, pageIcon, pageSubtitle, he
   return (
     <>
     {/* Every workspace shares the same frame as its icon rail. */}
-    <header data-enrolment-header={usesEnrolmentHeader || undefined} className={`kbc-workspace-topbar workspace-topbar relative mx-2 mb-2 mt-2 flex h-16 shrink-0 items-center gap-2 overflow-visible rounded-[20px] border-b border-foreground-100 bg-background-50 px-2 sm:px-3 md:gap-3 md:px-4 lg:ml-0 lg:mr-3 lg:mt-3 lg:gap-4 lg:px-5 [&_.kbc-workspace-switcher-button]:h-10 [&_.kbc-workspace-switcher-button]:gap-2.5 [&_.kbc-workspace-switcher-button]:px-3 [&_.kbc-workspace-switcher-button]:focus-visible:outline-none [&_.kbc-workspace-switcher-button]:focus-visible:ring-2 [&_.kbc-workspace-switcher-button]:focus-visible:ring-white/80 ${role === 'coach' ? 'z-40' : ''} ${usesLearnerHeader ? 'kbc-learner-header' : ''}`}>
+    <header data-enrolment-header={usesEnrolmentHeader || undefined} className={`kbc-workspace-topbar workspace-topbar relative mx-2 mb-2 mt-2 flex h-16 shrink-0 items-center gap-2 overflow-visible rounded-2xl border-b border-foreground-100 bg-background-50 px-2 sm:px-3 md:gap-3 md:px-4 lg:ml-0 lg:mr-3 lg:mt-3 lg:gap-4 lg:px-5 [&_.kbc-workspace-switcher-button]:h-10 [&_.kbc-workspace-switcher-button]:gap-2.5 [&_.kbc-workspace-switcher-button]:px-3 [&_.kbc-workspace-switcher-button]:focus-visible:outline-none [&_.kbc-workspace-switcher-button]:focus-visible:ring-2 [&_.kbc-workspace-switcher-button]:focus-visible:ring-white/80 ${role === 'coach' ? 'z-40' : ''} ${usesLearnerHeader ? 'kbc-learner-header' : ''}`}>
       {usesLearnerHeader && (
         <div
           aria-hidden="true"
@@ -307,9 +336,9 @@ export function Header({ accountButtonRef, pageTitle, pageIcon, pageSubtitle, he
             {pageIcon ?? <AppIcon className="ri-dashboard-line h-5 w-5" />}
           </span>
           <div className="min-w-0">
-            <p className="kbc-topbar-title truncate font-heading text-[15px] font-bold leading-tight tracking-tight text-foreground-900">{pageTitle}</p>
+            <p className="kbc-topbar-title truncate font-heading text-[15px] font-bold leading-tight tracking-tight text-foreground-900"><LoadingLabel>{pageTitle}</LoadingLabel></p>
             {pageSubtitle && (
-              <p className={`${usesLearnerHeader ? 'hidden sm:block' : ''} kbc-topbar-subtitle mt-1 truncate text-[11.5px] leading-tight text-foreground-400`}>{pageSubtitle}</p>
+              <p className={`${usesLearnerHeader ? 'hidden sm:block' : ''} kbc-topbar-subtitle mt-1 truncate text-[11.5px] leading-tight text-foreground-400`}><LoadingLabel>{pageSubtitle}</LoadingLabel></p>
             )}
           </div>
         </div>
@@ -328,6 +357,50 @@ export function Header({ accountButtonRef, pageTitle, pageIcon, pageSubtitle, he
 
       {/* Profile and its existing account actions. */}
       <div className="flex shrink-0 items-center gap-0.5 lg:border-l lg:border-white/15 lg:pl-4">
+        {notificationItems !== undefined ? (
+          <div className="relative" ref={notificationsRef}>
+            <button
+              type="button"
+              aria-label={`Notifications${notificationsAvailable && notifications.length ? ` (${notifications.length})` : ''}`}
+              aria-haspopup="menu"
+              aria-expanded={notificationsOpen}
+              className={`relative flex h-10 w-10 items-center justify-center rounded-xl text-primary-700 ring-1 transition-smooth focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 ${notificationsOpen ? 'bg-primary-50 ring-primary-200' : 'ring-transparent hover:bg-primary-50/60 hover:ring-primary-100'}`}
+              onClick={() => { setNotificationsOpen(value => !value); setProfileOpen(false); }}
+            >
+              <AppIcon name="ri-notification-3-line" className="text-[18px]" aria-hidden="true" />
+              {notificationsAvailable && notifications.length > 0 && <span className="absolute right-1 top-1 flex min-h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold leading-none text-white ring-2 ring-background-50">{notifications.length > 9 ? '9+' : notifications.length}</span>}
+            </button>
+            {notificationsOpen ? (
+              <div role="menu" aria-label="Notifications" className="absolute right-0 top-full z-50 mt-2 w-[min(23rem,calc(100vw-2rem))] overflow-hidden rounded-2xl bg-background-50 ring-1 ring-foreground-100 shadow-[0_20px_44px_-20px_oklch(var(--foreground-950)/0.32)]">
+                <div className="flex items-center justify-between border-b border-background-200 px-4 py-3">
+                  <p className="text-[13px] font-semibold text-foreground-900">Notifications</p>
+                  {notificationsAvailable && notifications.length > 0 && <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-semibold text-red-700">{notifications.length} red feedback{notifications.length === 1 ? '' : 's'}</span>}
+                </div>
+                <div className="max-h-[min(26rem,70vh)] overflow-y-auto p-2">
+                  {notificationsLoading ? (
+                    <p role="status" className="px-3 py-5 text-center text-xs text-foreground-600">Loading notifications...</p>
+                  ) : notificationsError ? (
+                    <p role="alert" className="px-3 py-5 text-center text-xs text-red-700">{notificationsError}</p>
+                  ) : notifications.length === 0 ? (
+                    <p role="status" className="px-3 py-5 text-center text-xs text-foreground-600">No notifications to show.</p>
+                  ) : notifications.map((notification) => (
+                    <button
+                      key={notification.id}
+                      type="button"
+                      role="menuitem"
+                      className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-3 text-left transition hover:bg-red-50/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-200"
+                      onClick={() => { setNotificationsOpen(false); onNotificationClick?.(notification); }}
+                    >
+                      <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-red-100 text-red-700"><AppIcon name="ri-alert-line" className="text-[14px]" aria-hidden="true" /></span>
+                      <span className="min-w-0 flex-1"><span className="block truncate text-[12px] font-semibold text-foreground-900">{notification.title}</span><span className="mt-0.5 block line-clamp-2 text-[11px] leading-relaxed text-foreground-600">{notification.description}</span>{notification.meta ? <span className="mt-1 block text-[10px] text-foreground-400">{notification.meta}</span> : null}</span>
+                      <i className="ri-arrow-right-s-line mt-1 text-[16px] text-foreground-400" aria-hidden="true" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         <div className="relative" ref={profileRef}>
           <button
             ref={accountButtonRef}
@@ -530,7 +603,10 @@ export function Header({ accountButtonRef, pageTitle, pageIcon, pageSubtitle, he
         displayName={displayName}
         email={email || 'Signed in'}
         onClose={() => setSignOutOpen(false)}
-        onConfirm={() => { setSignOutOpen(false); logout(); }}
+        onConfirm={() => {
+          setSignOutOpen(false);
+          if (!guardUnsavedWork(logout)) logout();
+        }}
       />,
       document.body,
     )}

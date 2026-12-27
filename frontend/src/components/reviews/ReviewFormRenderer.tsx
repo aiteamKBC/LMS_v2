@@ -40,9 +40,12 @@ interface ReviewFormRendererProps {
   respondentRole?: 'participant' | 'employer';
   /** Show a green indicator when a read-only viewer has saved content. */
   showSavedAnswerStatus?: boolean;
+  /** Sections with required planning details outside the template fields. */
+  incompleteSectionIds?: Set<string>;
   openSectionId: string;
   onOpenSectionChange: (sectionId: string) => void;
   renderFieldAddon?: (field: ReviewFieldDefinition) => ReactNode;
+  renderFieldFooter?: (field: ReviewFieldDefinition) => ReactNode;
   renderFieldInput?: (
     field: ReviewFieldDefinition,
     context: {
@@ -118,9 +121,11 @@ export function ReviewFormRenderer({
   fieldReadOnly,
   respondentRole,
   showSavedAnswerStatus = false,
+  incompleteSectionIds,
   openSectionId,
   onOpenSectionChange,
   renderFieldAddon,
+  renderFieldFooter,
   renderFieldInput,
   renderSectionContent,
   variant = 'accordion',
@@ -136,7 +141,7 @@ export function ReviewFormRenderer({
     .map((field, index) => <ReviewFieldControl key={field.id} field={field} index={index}
       answers={answers} onAnswerChange={onAnswerChange} errors={errors} readOnly={readOnly}
       fieldReadOnly={fieldReadOnly} respondentRole={respondentRole}
-      renderFieldAddon={renderFieldAddon} renderFieldInput={renderFieldInput} />);
+      renderFieldAddon={renderFieldAddon} renderFieldFooter={renderFieldFooter} renderFieldInput={renderFieldInput} />);
   const renderContent = (section: ReviewSectionDefinition) => hasSkillsRadar(section)
     ? <SkillsRadarSection section={section} answers={answers} onAnswerChange={onAnswerChange}
       readOnly={readOnly} fieldReadOnly={fieldReadOnly} respondentRole={respondentRole} />
@@ -155,16 +160,17 @@ export function ReviewFormRenderer({
           <ol className="space-y-1.5">
             {enabledSections.map((section, sectionIndex) => {
               const selected = section.id === activeSection.id;
+              const planningIncomplete = Boolean(incompleteSectionIds?.has(section.id));
               const respondentSummary = respondentRole
                 ? computeSectionRespondentSummary(section, answers, respondentRole)
                 : null;
-              const complete = respondentSummary
+              const complete = !planningIncomplete && (respondentSummary
                 ? respondentSummary.count > 0 && respondentSummary.unanswered === 0
                 : hasSkillsRadar(section)
                   ? section.fields.filter(field => (field.configuration.skillsRadar as { role?: string } | undefined)?.role === 'advisor')
                     .every(field => fieldAnswered(field, answers))
-                  : computeMissingRequiredFields([section], answers).size === 0;
-              const savedAnswer = showSavedAnswerStatus && sectionHasAnsweredFields(section, answers);
+                  : computeMissingRequiredFields([section], answers).size === 0);
+              const savedAnswer = !planningIncomplete && showSavedAnswerStatus && sectionHasAnsweredFields(section, answers);
               const pending = Boolean(respondentSummary && respondentSummary.count > 0 && respondentSummary.unanswered > 0);
               const stepNumber = sectionIndex + 1;
               return (
@@ -199,6 +205,7 @@ export function ReviewFormRenderer({
                           {respondentSummary.required ? ` · ${respondentSummary.required} required` : ''}
                         </span>
                       ) : null}
+                      {planningIncomplete ? <span className="mt-1 block text-[11px] font-semibold text-amber-700">Agreed targets incomplete</span> : null}
                     </span>
                   </button>
                 </li>
@@ -266,14 +273,15 @@ export function ReviewFormRenderer({
     <>
       {enabledSections.map((section, sectionIndex) => {
         const open = openSectionId === section.id;
+        const planningIncomplete = Boolean(incompleteSectionIds?.has(section.id));
         const respondentSummary = respondentRole
           ? computeSectionRespondentSummary(section, answers, respondentRole)
           : null;
         const requiredFields = sectionRequiredFields(section);
-        const complete = respondentSummary
+        const complete = !planningIncomplete && (respondentSummary
           ? respondentSummary.count > 0 && respondentSummary.unanswered === 0
-          : requiredFields.every((field) => fieldAnswered(field, answers));
-        const savedAnswer = showSavedAnswerStatus && sectionHasAnsweredFields(section, answers);
+          : requiredFields.every((field) => fieldAnswered(field, answers)));
+        const savedAnswer = !planningIncomplete && showSavedAnswerStatus && sectionHasAnsweredFields(section, answers);
         const pending = Boolean(respondentSummary && respondentSummary.count > 0 && respondentSummary.unanswered > 0);
         return (
           <section id={`review-section-${section.id}`} key={section.id} className={cn('overflow-hidden rounded-2xl border bg-background-50 transition-all', open ? 'border-primary-300 shadow-sm' : respondentSummary?.count ? 'border-primary-300 bg-primary-50/30' : 'border-background-200')}>
@@ -308,6 +316,7 @@ export function ReviewFormRenderer({
               ) : pending ? (
                 <AppIcon className="ri-time-line text-lg text-amber-500"></AppIcon>
               ) : null}
+              {planningIncomplete ? <span className="text-xs font-semibold text-amber-700">Agreed targets incomplete</span> : null}
               <span className={cn('flex h-8 w-8 items-center justify-center rounded-full bg-background-100 text-foreground-500 transition-transform', open && 'rotate-180')}>
                 <AppIcon className="ri-arrow-down-s-line"></AppIcon>
               </span>
@@ -326,7 +335,7 @@ export function ReviewFormRenderer({
 }
 
 function ReviewFieldControl({
-  field, index, answers, onAnswerChange, errors, readOnly, fieldReadOnly, respondentRole, renderFieldAddon, renderFieldInput,
+  field, index, answers, onAnswerChange, errors, readOnly, fieldReadOnly, respondentRole, renderFieldAddon, renderFieldFooter, renderFieldInput,
 }: {
   field: ReviewFieldDefinition;
   index: number;
@@ -337,6 +346,7 @@ function ReviewFieldControl({
   fieldReadOnly?: (field: ReviewFieldDefinition) => boolean;
   respondentRole?: 'participant' | 'employer';
   renderFieldAddon?: (field: ReviewFieldDefinition) => ReactNode;
+  renderFieldFooter?: (field: ReviewFieldDefinition) => ReactNode;
   renderFieldInput?: ReviewFormRendererProps['renderFieldInput'];
 }) {
   const value = answers[field.id];
@@ -417,14 +427,15 @@ function ReviewFieldControl({
       }) ?? (
         <ReviewFieldInput field={field} value={value} onChange={(next) => onAnswerChange(field.id, next)} readOnly={effectiveReadOnly} />
       )}
+      {renderFieldFooter?.(field)}
 
       {field.fieldType === 'boolean_case_block' ? (
         <div className="mt-3 space-y-3 border-l-2 border-primary-100 pl-4">
           {value === 'yes' ? (field.yesFields || []).map((child, childIndex) => (
-            <ReviewFieldControl key={child.id} field={child} index={childIndex} answers={answers} onAnswerChange={onAnswerChange} errors={errors} readOnly={readOnly} fieldReadOnly={fieldReadOnly} respondentRole={respondentRole} renderFieldAddon={renderFieldAddon} renderFieldInput={renderFieldInput} />
+            <ReviewFieldControl key={child.id} field={child} index={childIndex} answers={answers} onAnswerChange={onAnswerChange} errors={errors} readOnly={readOnly} fieldReadOnly={fieldReadOnly} respondentRole={respondentRole} renderFieldAddon={renderFieldAddon} renderFieldFooter={renderFieldFooter} renderFieldInput={renderFieldInput} />
           )) : null}
           {value === 'no' ? (field.noFields || []).map((child, childIndex) => (
-            <ReviewFieldControl key={child.id} field={child} index={childIndex} answers={answers} onAnswerChange={onAnswerChange} errors={errors} readOnly={readOnly} fieldReadOnly={fieldReadOnly} respondentRole={respondentRole} renderFieldAddon={renderFieldAddon} renderFieldInput={renderFieldInput} />
+            <ReviewFieldControl key={child.id} field={child} index={childIndex} answers={answers} onAnswerChange={onAnswerChange} errors={errors} readOnly={readOnly} fieldReadOnly={fieldReadOnly} respondentRole={respondentRole} renderFieldAddon={renderFieldAddon} renderFieldFooter={renderFieldFooter} renderFieldInput={renderFieldInput} />
           )) : null}
         </div>
       ) : null}

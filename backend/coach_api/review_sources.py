@@ -268,6 +268,10 @@ def load_imported_links(events, *, records=None, compact=False):
         When(Q(source_review_id__isnull=False, template_snapshot__sections__0__isnull=False)
              & ~Q(template_snapshot__sections__has_key="0"), then=Value(True)),
         default=Value(False), output_field=BooleanField()))
+    overlay_query = overlay_query.annotate(_corrected_planned=Case(
+        When(meeting_intelligence__administrativeCorrection__displayStatus="not-scheduled",
+             then=Value(True)),
+        default=Value(False), output_field=BooleanField()))
     if compact:
         overlay_query = overlay_query.only('id', 'learner_id', 'source_review_id', 'event_key', 'owner_email', 'status', 'completed_at')
     overlays = list(overlay_query)
@@ -381,6 +385,18 @@ def enrich_imported_events(events):
 
 REVIEW_CYCLE_EVENT_TYPES = {"mcr", "progress-review", "review"}
 
+def _corrected_empty_mcm(event, overlay, record):
+    """Honor an archived, record-scoped correction after Aptem refreshes."""
+    return bool(
+        record is None and overlay is not None
+        and getattr(overlay, "_corrected_planned", False)
+        and str(event.get("learnerId")) == str(overlay.learner_id)
+        and str(event.get("reviewId")) == str(overlay.source_review_id)
+        and event.get("eventKey") == overlay.event_key
+        and overlay.status == "not-scheduled"
+        and overlay.completed_at is None
+    )
+
 
 def _deleted_profile_ids(learner_ids):
     """Which of these generated-slot learner IDs no longer have a profile row.
@@ -421,6 +437,9 @@ def standalone_review_records(records, profiles, aptem_profile_ids, *, linked_ke
     deleted_profile_ids = _deleted_profile_ids(unresolved)
     result = []
     for record in records:
+        # Watching a recording is a learner calendar task, not a coach appointment.
+        if record.event_type == "recorded-recovery":
+            continue
         if record.event_key in linked_keys:
             continue
         if record.event_type in REVIEW_CYCLE_EVENT_TYPES:
@@ -440,16 +459,25 @@ def apply_imported_state(event, record=None, overlay=None, *, compact=False):
     """Pure read adapter. Never changes source evidence or a meeting identity."""
     event = dict(event)
     from learner_api.review_history import _normalise_status
-    from .booking_reservations import review_occupies_slot
-    from .migrated_reviews import has_completed_lms_form
+    from .booking_reservations import booking_version, review_occupies_slot
+    from .migrated_reviews import has_completed_lms_form, review_family
+    from .personal_support_booking import is_personal_support_plan
 
     event["bookingReserved"] = review_occupies_slot(record)
+    event["bookingVersion"] = booking_version(record) if review_family(event.get("importedReviewType")) in {
+        "MCM", "PR", "PR_SKILLS_RADAR", "PSP"
+    } else ""
+    from .outlook_review_links import guest_booking
+    if guest_booking(record):
+        event["organizerManaged"] = True
     source_status = _normalise_status(event.get("sourceStatus") or event.get("status"))
     lms_history = bool(overlay and (
         getattr(overlay, "_has_lms_completion_history", False)
         or (not compact and has_completed_lms_form(overlay))))
     historical = (source_status == "completed" or bool(event.get("sourceCompletedDate"))) and not lms_history
     effective = "completed" if historical else source_status
+    if source_status == "scheduled" and not historical and _corrected_empty_mcm(event, overlay, record):
+        effective = "not-scheduled"
     has_form = bool(overlay and overlay.source_review_id and (
         getattr(overlay, "_has_lms_form", False) or (not compact
         and isinstance(overlay.template_snapshot, dict)
@@ -459,7 +487,12 @@ def apply_imported_state(event, record=None, overlay=None, *, compact=False):
         # Pending/failed sync must not claim a successful external booking.
         verified = bool(record.sync_state == "synced" and record.graph_event_id
                         and (record.meeting_link or record.graph_web_link))
-        if not historical and (verified or record.status in {"completed", "awaiting-signature", "cancelled", "failed"}):
+        # A PSP may have begun in Aptem before its first LMS appointment.
+        # Booking that appointment does not reset the review's progress.
+        started_support = (is_personal_support_plan(event.get("importedReviewType"))
+                           and source_status == "in-progress" and record.status == "scheduled")
+        if (not historical and not started_support
+                and (verified or record.status in {"completed", "awaiting-signature", "cancelled", "failed"})):
             effective = record.status
         event.update({
             "calendarEventId": str(record.pk), "calendarEventKey": record.event_key,
@@ -489,6 +522,11 @@ def apply_imported_state(event, record=None, overlay=None, *, compact=False):
             event["reviewCompletedAt"] = overlay.completed_at.isoformat()
         elif lms_history:
             event["reviewCompletedAt"] = None
+    # Cancelling the appointment does not reset an In Progress form, but the
+    # timetable must no longer present that form as a booked meeting.
+    if (record and record.sync_state == "cancelled" and not historical
+            and effective not in {"completed", "awaiting-signature"}):
+        effective = "not-scheduled"
     event.update({"status": effective, "effectiveLmsStatus": effective, "migratedForm": migrated})
     if migrated:
         event["hasReviewForm"] = True

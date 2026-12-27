@@ -1,6 +1,7 @@
+import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Bell, ChevronDown, CircleHelp, Compass, LogOut, MessageSquare, Settings, UserRound } from 'lucide-react';
+import { ArrowRight, Bell, BookOpen, ChevronDown, CircleHelp, Compass, LogOut, MessageSquare, Settings, UserRound } from 'lucide-react';
 import { useAuth } from "@/hooks/useAuth";
 import { useTheme } from '@/hooks/useTheme';
 import { Modal } from '@/pages/users/components/Modal';
@@ -107,6 +108,11 @@ export function StudentHomeHeader({ name, homeHref, identity, events, loading, e
         </g>
       </svg>
       <div className={styles.headerActions}>
+        <a className={`${styles.headerAction} ${styles.headerResource}`}
+          href="https://library.kentbusinesscollege.net/resources"
+          target="_blank" rel="noopener noreferrer" aria-label="Library (opens in a new tab)">
+          <BookOpen aria-hidden="true"/><span>Library</span>
+        </a>
         <button type="button" className={styles.headerAction} aria-label={unread ? `Notifications, ${unread} new` : 'Notifications'}
           aria-haspopup="dialog" aria-expanded={panel === 'notifications'} onClick={event => openPanel('notifications', event.currentTarget)}>
           <span className={styles.notificationBell}><Bell aria-hidden="true"/>{unread > 0 && <span className={styles.notificationDot} aria-hidden="true"/>}</span>
@@ -151,7 +157,7 @@ export function StudentHomeHeader({ name, homeHref, identity, events, loading, e
             <time dateTime={event.date!}>{new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'Europe/London' }).format(new Date(event.date!))}</time>
           </Link>
         </li>)}</ul>}
-        {loading && <p role="status">Loading notifications…</p>}
+        {loading && <p ><LoadingSkeleton label="Loading notifications…" variant="rows" /></p>}
         {error ? <div role="alert"><p>Some reminders could not be loaded.</p><button className={styles.headerDialogLink} onClick={onRetry}>Try again</button></div>
           : !loading && !notifications.length && <p>You’re all caught up. No upcoming reminders.</p>}
       </div> : panel === 'settings' ? <AccountSettings/> : <div className={styles.headerDialogBody}>

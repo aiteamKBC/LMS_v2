@@ -1,10 +1,14 @@
 from . import working_hours_holidays
 from . import reward_tracking
+from . import employer_contracts
+from . import employer_meetings
 from .coach_availability import coach_available_slots, case_owner_available_slots
 from . import presentation_design
 from . import personal_learning
 from . import learner_import
 from . import monthly_reflection_ai
+from . import voice_answer
+from . import voice_speak
 from .assignment_ai_check import assignment_ai_check
 from . import ksb_generation
 from django.urls import include, path
@@ -23,6 +27,7 @@ from .web_week_points import web_points
 from .rewards_summary import learner_rewards_summary
 from .profile_photo import learner_profile_photo
 from .attendance_lectures import attendance_lectures
+from .lecture_progress import lecture_progress
 from .attendance_confirmation import confirm_attendance
 from .meeting_attendance import meeting_attendance, confirm_meeting_attendance
 from .attendance_mode import attendance_mode, attendance_modes, review_attendance_mode
@@ -39,9 +44,12 @@ from .dashboard_tabs import dashboard_tab
 from .dashboard_training import training_module
 from . import module_progress, extra_activities, absence_reports, apprenticeship_agreement, attendance, calendar, components, curriculum, calendar_connections, employer_portal, employers, evidence, free_courses_view, ilr_document, monthly_assignment, monthly_reports, training_plan_document, written_agreement, learner_detail, learning_plan, lms_schema, media_proxy, module_shift, quizzes, reflection_ai, reflection_submissions, review_form, student_activity, time_tracking, training_plan_view, training_plan_dashboard, videos, views
 from .my_learning import my_learning
+from .employer_review_booking import employer_review_booking
 from . import progress_transfer
 from . import support_tickets
 from . import reading_ocr
+from . import user_archive
+from . import learner_access
 
 from curriculum_api import session_results
 from .session_recovery import link_catchup
@@ -94,6 +102,7 @@ urlpatterns = [
     path('monthly-logs/<int:learner_id>/<str:month>/activities/<int:row_id>/', monthly_logs.content, name='monthly-log-content'),
     path('monthly-logs/<int:learner_id>/<str:month>/activities/<int:row_id>/materials/<int:material_id>/', monthly_logs.canonical_material, name='monthly-log-canonical-material'),
     path('attendance/<str:kind>/<int:learner_id>/lectures/', attendance_lectures, name='attendance-lectures'),
+    path('attendance/<str:kind>/<int:learner_id>/progress/', lecture_progress, name='attendance-progress'),
     path('attendance/<str:kind>/<int:learner_id>/attend/', confirm_attendance, name='confirm-attendance'),
     path('meeting-attendance/<str:kind>/<int:learner_id>/', meeting_attendance, name='meeting-attendance'),
     path('meeting-attendance/<str:kind>/<int:learner_id>/attend/', confirm_meeting_attendance, name='confirm-meeting-attendance'),
@@ -110,6 +119,9 @@ urlpatterns = [
     path("enrolment-users/import/", learner_import.import_students, name="enrolment-users-import"),
     path("enrolment-users/options/", views.enrolment_user_options, name="enrolment-user-options"),
     path("enrolment-users/<int:pk>/", views.enrolment_user_detail, name="enrolment-user-detail"),
+    path("enrolment-users/<int:pk>/archive/", user_archive.archive_user, name="enrolment-user-archive"),
+    path("enrolment-users/<int:pk>/access/", learner_access.change_learner_access, name="enrolment-user-access"),
+    path("enrolment-users/<int:pk>/restore/", user_archive.restore_user, name="enrolment-user-restore"),
     path("enrolment-users/<int:pk>/fields/", views.enrolment_user_fields, name="enrolment-user-fields"),
     path("enrolment-users/<int:pk>/finish/", views.enrolment_user_finish, name="enrolment-user-finish"),
     # The learner's learning plan: their group's modules, editable within the
@@ -177,6 +189,9 @@ urlpatterns = [
     # Declared before "employers/<int:pk>/" is irrelevant (different prefix), but
     # the signature route is declared before the learner route for clarity.
     path("employer-portal/<int:employer_id>/", employer_portal.employer_portal, name="employer-portal"),
+    path("employer-portal/<int:employer_id>/meetings/", employer_meetings.employer_meetings, name="employer-meetings"),
+    path("employer-portal/<int:employer_id>/learner/<str:kind>/<int:learner_id>/contracts/",
+         employer_contracts.employer_learner_contracts, name="employer-learner-contracts"),
     path(
         "employer-portal/<int:employer_id>/documents/",
         employer_portal.employer_portal_documents,
@@ -237,6 +252,10 @@ urlpatterns = [
          employer_portal.employer_dashboard_metrics, name="employer-dashboard-metrics"),
     path("employer-portal/<int:employer_id>/learner/<str:kind>/<int:learner_id>/progress-reviews/",
          employer_portal.employer_portal_progress_reviews, name="employer-progress-reviews"),
+    path("employer-portal/<int:employer_id>/learner/<str:kind>/<int:learner_id>/mcm-timeline/",
+         employer_portal.employer_portal_mcm_timeline, name="employer-mcm-timeline"),
+    path("employer-portal/<int:employer_id>/learner/<str:kind>/<int:learner_id>/progress-reviews/<path:event_key>/booking/",
+         employer_review_booking, name="employer-review-booking"),
     path("employer-portal/<int:employer_id>/learner/<str:kind>/<int:learner_id>/progress-reviews/<path:event_key>/pdf/",
          employer_portal.employer_portal_progress_reviews, {"as_pdf": True}, name="employer-progress-review-pdf"),
     path("employer-portal/<int:employer_id>/learner/<str:kind>/<int:learner_id>/progress-reviews/<path:event_key>/artifacts/",
@@ -329,6 +348,9 @@ urlpatterns = [
     path("components/<str:component_id>/complete/", components.submit_component_progress, name="component-complete"),
     # British-English voice reflection transcription, moderation and learning-scope check
     path("reflection/transcribe/", reflection_ai.transcribe_reflection, name="reflection-transcribe"),
+    # The learner app's hands-free quiz: a short spoken answer as text (one transcription call)
+    path("voice/answer/", voice_answer.transcribe_voice_answer, name="voice-answer"),
+    path("voice/speak/", voice_speak.speak_clips, name="voice-speak"),
     path("reflection/proofread/", reflection_ai.proofread_reflection, name="reflection-proofread"),
     path("reflection/ksb-explanations/", ksb_generation.generate_ksb_explanations, name="ksb-explanations"),
     path("reflection/monthly-reflections/", monthly_reflection_ai.generate_monthly_reflections, name="monthly-reflections"),

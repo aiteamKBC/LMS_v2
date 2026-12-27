@@ -318,6 +318,12 @@ def attendance_rows(learner):
     return monthly_log_attendance.read_rows(owner, now=timezone.now()) if owner else []
 
 
+def additional_attendance(learner, rows):
+    """Canonical projections already include register allocations and captures."""
+    from learner_api.attendance_otjh import additional_rows
+    return additional_rows(rows, attendance_rows(learner))
+
+
 def current_months(learner, signs=(), *, include_open=False, include_future=False, ensure_month=None):
     grouped = defaultdict(list)
     open_month = timezone.localdate().strftime('%Y-%m')
@@ -325,7 +331,8 @@ def current_months(learner, signs=(), *, include_open=False, include_future=Fals
         return month < open_month or (include_open and month == open_month) or (include_future and month > open_month)
 
     if canonical.enabled(learner['id']):
-        for item in [*canonical.activity_rows(learner['id']), *attendance_rows(learner)]:
+        rows = canonical.activity_rows(learner['id'])
+        for item in [*rows, *additional_attendance(learner, rows)]:
             month = item.get('reporting_month')
             if month and allowed_month(month):
                 grouped[month].append(item)
@@ -370,7 +377,8 @@ def summary_data(learner, *, include_open=False, include_future=False, ensure_mo
     if canonical_owner is not None:
         retained = {'months': []}
         records = canonical.entries_for(canonical_owner)
-        attendance = attendance_rows(learner)
+        rows = canonical.rows_for(canonical_owner, records)
+        attendance = additional_attendance(learner, rows)
         signs = canonical.signatures_for(canonical_owner)
         targets = canonical.targets_for(canonical_owner)
         grouped = defaultdict(list)
@@ -381,7 +389,7 @@ def summary_data(learner, *, include_open=False, include_future=False, ensure_mo
                 or (include_open and month == open_month)
                 or (include_future and month > open_month)
             )
-        for item in [*canonical.rows_for(canonical_owner, records), *attendance]:
+        for item in [*rows, *attendance]:
             month = item.get('reporting_month')
             if not month:
                 unallocated.append({key: item.get(key) for key in
@@ -490,12 +498,12 @@ def _canonical_signature_scope(learner, owner):
     return source_learner_id, programme_key
 
 
-def mirror_mcm_learner_signature(learner, month, signature, name):
-    """Copy a learner's MCM signature into that MCM's monthly log.
+def _mirror_mcm_signature(learner, month, signature, name, role):
+    """Copy one MCM signature into its month without replacing an earlier one.
 
     The MCM and monthly-log records live in different parts of the LMS, so the
     copy is deliberately idempotent and never replaces an existing monthly
-    learner signature.  ``include_open=True`` is intentional: an MCM may be
+    signature.  ``include_open=True`` is intentional: an MCM may be
     signed while its reporting month is still in progress, but the ordinary
     monthly-log signing endpoint remains closed until month end.
     """
@@ -503,8 +511,10 @@ def mirror_mcm_learner_signature(learner, month, signature, name):
     # ordinary Monthly Logs view still blocks future months, but this mirror
     # must accept the MCM's own target month so the two signatures stay linked.
     valid_month_key(month)
+    if role not in {'learner', 'coach'}:
+        raise old.ServiceError('Choose a valid MCM signer.')
     if not str(signature or '').startswith('data:image/'):
-        raise old.ServiceError('A valid learner signature is required.')
+        raise old.ServiceError(f'A valid {role} signature is required.')
 
     if not canonical.enabled(learner['id']) and learner.get('aptem_id') and month <= old_repo.CUTOFF:
         return {'status': 'skipped', 'reason': 'legacy_month', 'month': month}
@@ -524,7 +534,7 @@ def mirror_mcm_learner_signature(learner, month, signature, name):
     if report.get('source') != 'lms':
         return {'status': 'skipped', 'reason': 'legacy_month', 'month': month}
 
-    signed_name = str(name or '').strip() or str(learner.get('name') or '').strip() or 'Learner'
+    signed_name = str(name or '').strip() or (str(learner.get('name') or '').strip() if role == 'learner' else '') or role.title()
     capture = json.dumps({
         'url': signature,
         'rows': report.get('rows') or [],
@@ -532,7 +542,8 @@ def mirror_mcm_learner_signature(learner, month, signature, name):
         'capture_method': 'mcm',
     }, default=str)
     snapshot_digest = report.get('snapshot_digest') or old.digest(report.get('rows') or [])
-    source_ref = f'lms-mcm:{learner["id"]}:{month}:{snapshot_digest}'
+    source_prefix = 'lms-mcm' if role == 'learner' else 'lms-mcm-coach'
+    source_ref = f'{source_prefix}:{learner["id"]}:{month}:{snapshot_digest}'
 
     with transaction.atomic(using='enrolment'):
         # The learner row lock serializes this copy with an ordinary monthly
@@ -542,40 +553,60 @@ def mirror_mcm_learner_signature(learner, month, signature, name):
             owner = canonical.profile(learner['id'])
             source_learner_id, programme_key = _canonical_signature_scope(learner, owner)
             existing = old_repo.query('''SELECT id FROM "Learner".learner_monthly_signatures
-                WHERE learner_id=%s AND report_month=%s AND signer_role='learner'
-                  AND review_confirmed IS TRUE LIMIT 1''', [owner['id'], month])
+                WHERE learner_id=%s AND report_month=%s AND signer_role=%s
+                  AND review_confirmed IS TRUE LIMIT 1''', [owner['id'], month, role])
             if existing:
                 return {'status': 'already-synced', 'month': month}
             inserted = old_repo.query('''INSERT INTO "Learner".learner_monthly_signatures
                 (learner_id,report_month,signer_role,signer_name,review_confirmed,
                  signature_url,signature_data,capture_method,signed_at,snapshot_digest,
                  source_system,source_ref,source_learner_id,programme_key)
-                VALUES (%s,%s,'learner',%s,true,%s,%s,'mcm',now(),%s,'lms',%s,%s,%s)
+                 VALUES (%s,%s,%s,%s,true,%s,%s,'mcm',now(),%s,'lms',%s,%s,%s)
                 ON CONFLICT (source_learner_id,programme_key,report_month,signer_role) DO NOTHING
                 RETURNING id''',
-                [owner['id'], month, signed_name, signature, capture, snapshot_digest, source_ref,
+                [owner['id'], month, role, signed_name, signature, capture, snapshot_digest, source_ref,
                  source_learner_id, programme_key])
         else:
             learner_key = f'lms:{learner["id"]}'
             existing = old_repo.query(f'''SELECT id FROM {old_repo.SIGNOFFS}
-                WHERE learner_id=%s AND report_month=%s AND signer_role='learner'
+                WHERE learner_id=%s AND report_month=%s AND signer_role=%s
                   AND audit_version=%s AND review_confirmed IS TRUE LIMIT 1''',
-                [learner_key, month, VERSION])
+                [learner_key, month, role, VERSION])
             if existing:
                 return {'status': 'already-synced', 'month': month}
             inserted = old_repo.query(f'''INSERT INTO {old_repo.SIGNOFFS}
                 (learner_id,programme_key,report_month,signer_role,signer_name,
                  review_confirmed,signature_data,signed_at,snapshot_hash,audit_version)
-                VALUES (%s,%s,%s,'learner',%s,true,%s,now(),%s,%s)
+                VALUES (%s,%s,%s,%s,%s,true,%s,now(),%s,%s)
                 ON CONFLICT (learner_id,programme_key,report_month,signer_role) DO NOTHING
                 RETURNING id''',
-                [learner_key, source_ref, month, signed_name, capture, snapshot_digest, VERSION])
+                [learner_key, source_ref, month, role, signed_name, capture, snapshot_digest, VERSION])
         if not inserted:
-            # An unconfirmed imported row can occupy the unique key. DO NOTHING
-            # preserves that record, but it is not a successful learner sign-off.
-            raise old.ServiceError('The Monthly Log signature was not saved. Please try again from Monthly Logs.')
+            # A concurrent copy/direct sign may have won the unique key. Do not
+            # treat an unconfirmed conflicting row as a successful sign-off.
+            if canonical.enabled(learner['id']):
+                confirmed = old_repo.query('''SELECT id FROM "Learner".learner_monthly_signatures
+                    WHERE learner_id=%s AND report_month=%s AND signer_role=%s
+                      AND review_confirmed IS TRUE LIMIT 1''', [owner['id'], month, role])
+            else:
+                confirmed = old_repo.query(f'''SELECT id FROM {old_repo.SIGNOFFS}
+                    WHERE learner_id=%s AND report_month=%s AND signer_role=%s
+                      AND audit_version=%s AND review_confirmed IS TRUE LIMIT 1''',
+                    [learner_key, month, role, VERSION])
+            if not confirmed:
+                raise old.ServiceError('The Monthly Log signature was not saved. Please try again from Monthly Logs.')
+            return {'status': 'already-synced', 'month': month}
+        lock_if_fully_signed(learner['id'], month)
 
     return {'status': 'synced', 'month': month, 'snapshot_digest': snapshot_digest}
+
+
+def mirror_mcm_learner_signature(learner, month, signature, name):
+    return _mirror_mcm_signature(learner, month, signature, name, 'learner')
+
+
+def mirror_mcm_coach_signature(learner, month, signature, name):
+    return _mirror_mcm_signature(learner, month, signature, name, 'coach')
 
 
 @endpoint('GET')

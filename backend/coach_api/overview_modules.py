@@ -31,7 +31,7 @@ def read_overview_catalogue(context):
         if student_activity_available(context.source.aptem_id) else []
     with connections['enrolment'].cursor() as cur:
         ids, links = plan_module_ids(cur, context.source, owner)
-        cur.execute('''SELECT module_catalogue_id AS id,title,start_date,end_date,total_otjh,sessions_number
+        cur.execute('''SELECT module_catalogue_id AS id,title,start_date,end_date,total_otjh,sessions_number,weeks_number,source_type
             FROM curriculum.modules WHERE module_catalogue_id=ANY(%s) ORDER BY title,module_catalogue_id''', [ids])
         modules = [{**row, 'title': clean_text(row['title']), 'total_otjh': number(row['total_otjh']),
                     'start_date': date_only(row['start_date']), 'end_date': date_only(row['end_date'])}
@@ -40,8 +40,19 @@ def read_overview_catalogue(context):
     for key, row in historical.items():
         if row['curriculum_module_ref']:
             links[key] = {'id': row['curriculum_module_ref'], 'title': row['source_course_title']}
+    from learner_api.planned_module_metadata import with_legacy_targets
+    targets = with_legacy_targets([{'id': key} for key in historical],
+                                 {module['id']: module for module in modules}, links=links)
+    for key in historical:
+        mid = (links.get(key) or {}).get('id')
+        if mid in targets and not any(module['id'] == mid for module in modules):
+            modules.append({**targets[mid], 'title': historical[key]['source_course_title'],
+                            'start_date': date_only(targets[mid].get('start_date')),
+                            'end_date': date_only(targets[mid].get('end_date'))})
     suppressed = {row['curriculum_module_ref'] for row in courses if row['curriculum_module_ref']}
     allowed = {f'current:{mid}' for mid in ids if mid not in suppressed} | set(historical)
+    from learner_api.legacy_planned_hours import project_modules
+    modules = project_modules(modules, owner, links)
     return {'modules': modules, 'moduleLinks': links, 'allowed': allowed}
 
 

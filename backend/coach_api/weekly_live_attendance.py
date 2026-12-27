@@ -1,4 +1,5 @@
 """Read-only bridge from the learner attendance register to Weekly Learning."""
+from collections import defaultdict
 from datetime import timezone
 from zoneinfo import ZoneInfo
 
@@ -11,14 +12,16 @@ LONDON = ZoneInfo('Europe/London')
 def read_weekly_live_evidence(source, owner, schedule_ids, content_ids):
     from learner_api.attendance_lectures import lecture_register
     from learner_api.live_session_progress import read_live_credits
-    register = lecture_register(source, module_ids=schedule_ids, learner_profile_id=owner['id'])
+    from learner_api.attendance_learning import with_learning_requirements
+    register = lecture_register(source, module_ids=schedule_ids, learner_profile_id=owner['id'], credit_projection=True)
     register = [row for row in register if row.get('source') == 'microsoft-teams'
                 and row.get('module_catalogue_id') in schedule_ids]
     credits = read_live_credits(source, module_ids=content_ids, register=register)
+    credits = with_learning_requirements(source, credits)
     dates = {(row['module_catalogue_id'], str(row.get('attendance_source_occurrence_id')
               or row.get('occurrence_id') or row.get('session_id'))): str(row.get('session_date'))
              for row in register}
-    return register, [{**credit, 'sessionDate': dates.get((credit['moduleId'], credit['occurrenceId'])) or credit.get('sessionDate')}
+    return register, [{**credit, 'sessionDate': dates.get((credit['moduleId'], credit.get('occurrenceId'))) or credit.get('sessionDate')}
                       for credit in credits]
 
 
@@ -74,4 +77,44 @@ def add_live_activity_hours(activity_hours, records, credits):
         extra = supplement_module_hours({mid: {'hours': {'actual': 0}}}, records, [credit])
         result[mid]['components'][cid] = round(result[mid]['components'].get(cid, 0)
                                                + extra[mid]['hours']['actual'], 4)
+    return result
+
+
+def attribute_live_activity_records(records, credits):
+    """Attribute an existing allocation to its uniquely resolved live activity.
+
+    The ledger may retain an older or recording-card reference for the same
+    occurrence. Reuse its hours without altering saved evidence or dates.
+    Signed attendance supplements have an occurrence reference but no activity
+    identity. Attribute their captured amount too; never recalculate it.
+    """
+    from learner_api.monthly_log_attendance import SOURCE
+
+    components = defaultdict(set)
+    captured_components = defaultdict(set)
+    for credit in credits:
+        if credit.get('occurrenceId') and credit.get('componentId') and credit.get('hours', 0) > 0:
+            mid, occurrence, cid = str(credit['moduleId']), str(credit['occurrenceId']), str(credit['componentId'])
+            captured_components[f'attendance:{occurrence}'].add((mid, occurrence, cid))
+            if not credit.get('otjhFrozen'):
+                components[(mid, occurrence)].add(cid)
+    result = []
+    for record in records:
+        candidates = components.get((str(record.get('module_ref')), str(record.get('attendance_occurrence_id'))), set())
+        capture = record.get('attendance_row') or {}
+        captured = captured_components.get(capture.get('source_ref'), set())
+        if record.get('actual_basis') == 'live_attendance_credit' and record.get('accepted') is True and len(candidates) == 1:
+            result.append({**record, 'component_ref': next(iter(candidates))})
+        elif (record.get('source_system') == SOURCE and capture.get('source_system') == SOURCE
+              and str(record.get('id')) == capture.get('source_ref')
+              and record.get('accepted') is True and capture.get('accepted') is True
+              and len(captured) == 1):
+            mid, occurrence, cid = next(iter(captured))
+            if record.get('module_ref') and str(record['module_ref']) != mid:
+                result.append(record)
+            else:
+                result.append({**record, 'module_ref': mid, 'component_ref': cid,
+                               'attendance_occurrence_id': occurrence})
+        else:
+            result.append(record)
     return result

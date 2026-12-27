@@ -37,6 +37,8 @@ from .apprenticeship_agreement import (
 from .learning_plan import _saved_modules, learner_group_module_ids, learner_programme_modules
 from .learner_progression import advance_learner
 from .mappers import _s
+from .planned_learning import learner_type, planned_modules
+from .legacy_planned_hours import total_hours as planned_total
 from .models import EnrolmentUser, TrainingPlanDocument
 
 logger = logging.getLogger(__name__)
@@ -75,7 +77,7 @@ def _plan_modules(learner):
         if saved
         else learner_group_module_ids(learner)
     )
-    return [catalogue[i] for i in ids if i in catalogue]
+    return planned_modules([catalogue[i] for i in ids if i in catalogue], learner_type(learner))
 
 
 # How a component's `type` reads in the Method column of the printed plan.
@@ -106,7 +108,8 @@ def _module_breakdown(module_ids):
     The printed Training Plan lists each teaching activity, not just the module
     it belongs to — so the plan table is built from components, grouped by the
     week that delivers them. Off-the-job hours come from each component's
-    expected_otjh, which is what actually sums to the module total.
+    expected_otjh. This activity subtotal stays separate from an imported
+    module's learner-specific weekly target.
     """
     if not module_ids:
         return {}
@@ -163,7 +166,7 @@ def derive_content(learner):
     """Everything the Training Plan states, from the learner's own records."""
     start, end, dates_from = _group_dates(learner)
     modules = _plan_modules(learner)
-    total_hours = round(sum(float(m.get("hours") or 0) for m in modules), 2)
+    total_hours = planned_total(m.get('hours') for m in modules)
     answers = _extended_ilr_answers(learner.pk)
     employer_block = answers.get("employer") if isinstance(answers.get("employer"), dict) else {}
 
@@ -216,7 +219,7 @@ def derive_content(learner):
             "deliveryLead": delivery_lead,
             "plannedDate": _iso(start),
             "plannedEmHours": None,
-            "plannedOtjHours": float(m.get("hours") or 0),
+            "plannedOtjHours": m.get('hours'),
             "groupName": _s(m.get("groupName")),
             "weeks": weeks,
             "componentHours": component_hours,

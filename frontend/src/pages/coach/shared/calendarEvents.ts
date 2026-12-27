@@ -3,12 +3,14 @@ import { coachFetch } from '@/lib/coachFetch';
 import { reviewCategory } from '@/lib/reviewCategory';
 import { withCoachViewAs } from '@/lib/coachViewAs';
 import type { ReviewAttendance } from '@/lib/reviewAttendance';
+import type { ReviewParticipantRole } from '@/api/reviewInstances';
 
 interface CoachCalendarFetchOptions {
   start?: string;
   end?: string;
   includeLiveSessions?: boolean;
   includeSchedulerQueues?: boolean;
+  includeProgressReviewSignoff?: boolean;
 }
 
 function coachTimetableEndpoint(options: CoachCalendarFetchOptions = {}) {
@@ -17,6 +19,7 @@ function coachTimetableEndpoint(options: CoachCalendarFetchOptions = {}) {
   if (options.end) params.set('end', options.end);
   if (options.includeLiveSessions === false) params.set('include_live_sessions', '0');
   if (options.includeSchedulerQueues === false) params.set('include_scheduler_queues', '0');
+  if (options.includeProgressReviewSignoff) params.set('include_progress_review_signoff', '1');
   const query = params.toString();
   return `/coach_api/coach/timetable${query ? `?${query}` : ''}`;
 }
@@ -38,6 +41,8 @@ export interface CoachCalendarEvent {
   reviewAttendance?: ReviewAttendance;
   id: string;
   bookingOnly?: boolean;
+  bookingReserved?: boolean;
+  organizerManaged?: boolean;
   eventKey?: string;
   title: string;
   type: 'coaching' | 'review' | string;
@@ -84,6 +89,7 @@ export interface CoachCalendarEvent {
   syncAttemptCount?: number;
   reviewResponses?: Record<string, string>;
   reviewCompletedAt?: string | null;
+  progressReviewSignoff?: { pendingRoles: ReviewParticipantRole[] };
   reviewSource?: 'aptem' | 'curriculum' | string;
   aptemReviewId?: string | null;
   reviewId?: string;
@@ -246,6 +252,8 @@ export interface CoachMeetingSummaryAction {
   owner?: string;
   dueDate?: string;
   status?: string;
+  /** Brought forward from a previous target the last review left open. */
+  carriedOver?: boolean;
 }
 
 export interface CoachMeetingSummaryPayload {
@@ -255,6 +263,12 @@ export interface CoachMeetingSummaryPayload {
   actions: CoachMeetingSummaryAction[];
   nextSteps: string[];
   support: string[];
+  strengths?: string[];
+  developmentAreas?: string[];
+  agreedTargets?: string[];
+  notAgreed?: string[];
+  /** Present only on the brief schema; absent on stored earlier summaries. */
+  previousTargets?: string[];
 }
 
 export interface CoachMeetingSummary {
@@ -281,7 +295,7 @@ export interface MigratedSummaryBinding {
   suggestionText?: string;
   answerPresent?: boolean;
   answer?: unknown;
-  suggestionSource?: 'teams' | 'uploaded_transcript';
+  suggestionSource?: 'teams' | 'uploaded_transcript' | 'quality_transcript';
   generatedAt?: string;
   generationStatus?: 'ready' | 'failed' | 'unavailable';
   generationAttemptedAt?: string | null;
@@ -336,12 +350,19 @@ export interface CoachMeetingArtifactsResponse {
 async function readJsonResponse<T>(response: Response): Promise<T> {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const message = typeof data.detail === 'string'
+    // `coach_error` returns a machine code in `error` and the human-readable
+    // reason in `message`. Reading `message` first keeps a booking conflict
+    // from surfacing as the bare code `learner_schedule_conflict`.
+    const message = typeof data.detail === 'string' && data.detail.trim()
       ? data.detail
-      : typeof data.error === 'string'
-        ? data.error
-        : `Request failed with ${response.status}`;
-    throw new Error(message);
+      : typeof data.message === 'string' && data.message.trim()
+        ? data.message
+        : typeof data.error === 'string' && data.error.trim()
+          ? data.error
+          : `Request failed with ${response.status}`;
+    const error = new Error(message) as Error & { status?: number };
+    error.status = response.status;
+    throw error;
   }
   return data as T;
 }
@@ -360,7 +381,7 @@ async function sha256Hex(value: string) {
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
-export async function calendarBookingIdempotencyKey(input: CoachCalendarBookingInput) {
+export async function calendarBookingIdempotencyKey(input: CoachCalendarBookingInput, bookingIntentId?: string) {
   const fingerprint = JSON.stringify({
     learnerId: String(input.learnerId),
     sessionType: input.sessionType.trim().toLowerCase(),
@@ -370,15 +391,15 @@ export async function calendarBookingIdempotencyKey(input: CoachCalendarBookingI
     notes: input.notes.trim(),
     absenceReportId: input.absenceReportId || '',
   });
-  return `coach-book:${await sha256Hex(fingerprint)}`;
+  return `coach-book:${await sha256Hex(fingerprint)}${bookingIntentId ? `:${bookingIntentId}` : ''}`;
 }
 
-export async function bookCoachCalendarEvent(input: CoachCalendarBookingInput) {
+export async function bookCoachCalendarEvent(input: CoachCalendarBookingInput, bookingIntentId?: string) {
   const response = await coachFetch(BOOK_ENDPOINT, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'Idempotency-Key': await calendarBookingIdempotencyKey(input),
+      'Idempotency-Key': await calendarBookingIdempotencyKey(input, bookingIntentId),
     },
     body: JSON.stringify(input),
   });

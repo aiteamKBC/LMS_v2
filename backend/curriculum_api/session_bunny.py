@@ -15,12 +15,13 @@ from zoneinfo import ZoneInfo
 
 from django.db import connections, transaction
 
-from .bunny_stream import BunnyStream, VideoImportError, playback_url, video_title
+from .bunny_stream import BunnyStream, VideoImportError, VideoUploadConflict, playback_url, video_title
 from .models import CurriculumVideoImport
 from .session_bunny_policy import BUNNY_CONTAINER, bunny_recording, signed_embed
 from .session_recording_source import download_recording, resolve_recording_download
 from .session_results_policy import instant
 from .session_transfer_progress import TransferProgress
+from .live_recording_routing import new_recording_library
 
 log = logging.getLogger(__name__)
 
@@ -36,13 +37,42 @@ def _transient_bunny_error(failure):
             or any(f'HTTP {status}.' in str(failure) for status in (408, 429, 500, 502, 503, 504)))
 
 
+def _retire_empty_failed_upload(asset, video):
+    """Retain a confirmed empty failed GUID and replace only its upload identity.
+
+    Bunny refuses another PUT to an identity that has already received an
+    interrupted upload. Never replace processing, playable or nonempty media.
+    Save the old GUID before another create so a lost response remains recoverable.
+    """
+    if (not asset.video_id or video.get('guid') != asset.video_id or video.get('status') != 6
+            or video.get('storageSize') != 0 or video.get('length') != 0):
+        return False
+    retired = list(asset.scope.get('interrupted_upload_ids') or [])
+    if len(retired) >= 3:
+        raise VideoImportError('Repeated Bunny uploads failed. Review the saved import before retrying.')
+    if asset.video_id not in retired:
+        retired.append(asset.video_id)
+    asset.scope = {**asset.scope, 'interrupted_upload_ids': retired}
+    asset.scope.pop('bunny_fetch_requested_at', None)
+    asset.video_id = ''
+    asset.save(update_fields=['scope', 'video_id', 'updated_at'])
+    return True
+
+
 def _prepare_and_upload(asset, client, stream):
     """Keep downloaded bytes during transient Bunny failures; reuse the GUID."""
     for attempt in range(3):
         try:
             if not asset.video_id:
-                recovered = _find_import(asset, client) if attempt else None
-                created = recovered or client.create(asset.id, asset.title, asset.collection_id, scope=asset.scope)
+                from .bunny_stream import live_library_id
+                if asset.library_id == live_library_id() and asset.library_id != os.environ.get('BUNNY_STREAM_LIBRARY_ID', '798153'):
+                    from .live_recording_transfer import create_video_once
+                    created = create_video_once(asset, client)
+                else:
+                    recovered = _find_import(asset, client) if attempt or asset.scope.get('interrupted_upload_ids') else None
+                    created = recovered or client.create(asset.id, asset.title, asset.collection_id, scope=asset.scope)
+                if created['guid'] in asset.scope.get('interrupted_upload_ids', []):
+                    raise VideoImportError('Bunny returned a previously failed upload. Review the saved import.')
                 asset.video_id = created['guid']
                 playback_url(asset.library_id, asset.video_id)
                 asset.save(update_fields=['video_id', 'updated_at'])
@@ -56,6 +86,12 @@ def _prepare_and_upload(asset, client, stream):
             stream.seek(0)
             client.upload(asset.video_id, stream)
             return
+        except VideoUploadConflict:
+            remote = client.video(asset.video_id)
+            if remote.get('status') in (1, 2, 3, 4):
+                return  # the accepted upload outlived its response
+            if attempt == 2 or not _retire_empty_failed_upload(asset, remote):
+                raise
         except VideoImportError as failure:
             if not _transient_bunny_error(failure) or attempt == 2:
                 raise
@@ -141,6 +177,8 @@ def enqueue_recording(series, occurrence, artifact, module):
     content_identity = (scope['content_correlation_id'] + '|' + scope['call_id']) if scope['content_correlation_id'] else artifact['id']
     identity = hashlib.sha256(json.dumps([series['id'], occurrence['id'], content_identity,
         scope['programme_id'], scope['cohort_id'], scope['group_id']], separators=(',', ':')).encode()).hexdigest()
+    scope['recording_identity'] = identity
+    existing = CurriculumVideoImport.objects.filter(fingerprint=identity, target_kind='live_session').first()
     if not enabled():
         # Re-publish an already completed copy even if this worker cannot start
         # new transfers. A missing runtime flag must not strand saved playback.
@@ -157,10 +195,18 @@ def enqueue_recording(series, occurrence, artifact, module):
         'id': uuid.uuid5(uuid.NAMESPACE_URL, 'lms-live-recording:' + identity),
         'target_kind': 'live_session', 'target_id': series['id'], 'component_id': artifact['id'],
         'title': title, 'source_url': source, 'source_at_start': source, 'scope': scope,
-        'library_id': os.environ.get('BUNNY_STREAM_LIBRARY_ID', '798153'), 'status': 'queued',
+        # A single-owner cutover changes only new imports. Historical ready or
+        # in-flight identities retain their saved library and player reference.
+        'library_id': existing.library_id if existing else new_recording_library(), 'status': 'queued',
     })
+    if asset.scope.get('live_replacement_import_id'):
+        from .live_recording_migration import replacement_import
+        asset = replacement_import(asset)
     if not created and asset.status == 'failed':
-        CurriculumVideoImport.objects.filter(pk=asset.pk, status='failed').update(status='queued', error='')
+        from .recording_retry import without_held_transfers
+        # Seeing the original in Teams again is not approval to clear its error.
+        failed = CurriculumVideoImport.objects.filter(pk=asset.pk, status='failed', lease_until__isnull=True)
+        without_held_transfers(failed).update(status='queued', error='')
         asset.refresh_from_db()
     return asset
 
@@ -189,10 +235,48 @@ def transfer_recording(asset, *, lease_id=None):
     source = source_identity(row, occurrence, row)
     if source != asset.source_at_start or source != asset.source_url:
         raise VideoImportError('The Microsoft recording identity changed; refresh the session before retrying.')
+    from .tutor_video_jobs import transfer_if_required
+    if transfer_if_required(asset, row, source):
+        return
+    from .shared_recordings import is_reference, use_reference
+    if is_reference(asset):
+        use_reference(asset)
+        return
     client = BunnyStream(asset.library_id)
-    if not asset.collection_id:
-        asset.collection_id = client.collection(asset.scope['programme_id'], asset.scope['programme_name'])
-        asset.save(update_fields=['collection_id', 'updated_at'])
+    from .bunny_stream import live_library_id
+    live_video = None
+    if asset.library_id == live_library_id() and asset.library_id != os.environ.get('BUNNY_STREAM_LIBRARY_ID', '798153'):
+        from .live_recording_routing import require_live_credentials, find_existing_recording, matches_source
+        require_live_credentials()
+        if asset.video_id and (asset.scope.get('verified_peer_recording_identity') or
+                asset.scope.get('adopted_existing_live_video') == asset.video_id):
+            live_video = client.video(asset.video_id)
+            if not matches_source(live_video, asset.scope):
+                raise VideoImportError('The mapped LiveSessions video does not match this recording source.')
+        elif not asset.video_id:
+            live_video = _find_import(asset, client)
+            if live_video:
+                asset.scope.pop('live_video_create_pending', None)
+            if live_video is None and os.environ.get('BUNNY_RECORDING_DIRECT_FETCH_ENABLED', '').lower() not in ('true', '1', 'yes'):
+                live_video = find_existing_recording(client, asset.scope)
+                if live_video:
+                    asset.scope = {**asset.scope, 'adopted_existing_live_video': live_video['guid']}
+            if live_video:
+                asset.video_id = live_video['guid']
+                playback_url(asset.library_id, asset.video_id)
+                asset.save(update_fields=['video_id', 'scope', 'updated_at'])
+        if live_video:
+            if live_video.get('status') in (5, 6):
+                raise VideoImportError('The existing LiveSessions recording needs review; no second copy was uploaded.')
+            client.metadata(asset.video_id, asset.scope, asset.title, existing_tags=live_video.get('metaTags') or [])
+    from .bunny_module_collections import recording_collection
+    recording_collection(asset, client)
+    if live_video and (asset.scope.get('verified_peer_recording_identity') or
+            asset.scope.get('adopted_existing_live_video') == asset.video_id) and live_video.get('status') != 4:
+        # A peer's existing GUID may still be uploading/encoding. Never PUT
+        # bytes into that GUID or create another original while it is pending.
+        asset.status = 'processing'
+        return
     if not asset.video_id:
         recovered = _find_import(asset, client)
         if recovered:
@@ -200,7 +284,34 @@ def transfer_recording(asset, *, lease_id=None):
             playback_url(asset.library_id, asset.video_id)
             asset.save(update_fields=['video_id', 'updated_at'])
             client.metadata(asset.video_id, asset.scope, asset.title)
-    video = client.video(asset.video_id) if asset.video_id else None
+    video = live_video or (client.video(asset.video_id) if asset.video_id else None)
+    if (asset.library_id == live_library_id()
+            and os.environ.get('BUNNY_RECORDING_DIRECT_FETCH_ENABLED', '').lower() in ('true', '1', 'yes')):
+        from .live_recording_routing import uploads_enabled
+        from .recording_direct_fetch import transfer_direct
+        if video is None or video.get('status') in (0, 5, 6):
+            if not uploads_enabled():
+                raise VideoImportError('The original recording uploader cutover is not enabled.')
+            video = transfer_direct(asset, client, source, row)
+        asset.status = 'ready' if video and video.get('status') == 4 else 'processing'
+        if asset.status == 'ready':
+            from .live_recording_migration import verify_live_playback
+            verify_live_playback(asset, client)
+        return
+    if video is not None and _retire_empty_failed_upload(asset, video):
+        video = None
+    if asset.library_id == live_library_id() and asset.library_id != os.environ.get('BUNNY_STREAM_LIBRARY_ID', '798153'):
+        from .live_recording_routing import uploads_enabled
+        if (video is None or video.get('status') in (0, 5, 6)) and not uploads_enabled():
+            raise VideoImportError('LiveSessions original uploads are waiting for the single-uploader cutover; historical playback is retained.')
+        if video is None or video.get('status') in (0, 5, 6):
+            from .live_recording_transfer import transfer_original
+            video = transfer_original(asset, client, source, row, lease_id=lease_id)
+            asset.status = 'ready' if video and video.get('status') == 4 else 'processing'
+            if asset.status == 'ready':
+                from .live_recording_migration import verify_live_playback
+                verify_live_playback(asset, client)
+            return
     if video is None:
         if _queue_remote_fetch(asset, client, source, microsoft_graph_token(), row):
             video = client.video(asset.video_id) if asset.video_id else None
@@ -227,6 +338,9 @@ def transfer_recording(asset, *, lease_id=None):
     if video.get('status') == 5:
         raise VideoImportError('Bunny could not encode this recording. Retry the saved import.')
     asset.status = 'ready' if video.get('status') == 4 else 'processing'
+    if asset.library_id == live_library_id() and asset.library_id != os.environ.get('BUNNY_STREAM_LIBRARY_ID', '798153'):
+        from .live_recording_migration import verify_live_playback
+        verify_live_playback(asset, client)
 
 
 def publish_outcome(asset):
@@ -235,9 +349,36 @@ def publish_outcome(asset):
     Never overwrite an existing Azure reference: old deployed readers can keep
     using it until the reviewed Bunny player is deployed.
     """
+    from .shared_recordings import is_reference, reference_owner
+    reference_owner(asset)
+    from .live_recording_migration import checked_previous, replacement_import
+    previous = checked_previous(asset)
+    if previous is not None and asset.status != 'ready':
+        # A pending/failed migration cannot replace a playable historical ref.
+        asset = previous
+    elif asset.scope.get('live_replacement_import_id'):
+        asset = replacement_import(asset, include_pending=False)
+    from .bunny_stream import live_library_id
+    from .tutor_video_rebuild import is_visual_upgrade
+    if asset.status == 'ready' and (is_reference(asset) or (
+            asset.library_id == live_library_id() and asset.library_id != os.environ.get('BUNNY_STREAM_LIBRARY_ID', '798153'))
+            or is_visual_upgrade(asset)):
+        if (asset.scope.get('live_playback_verified_video_id') != asset.video_id or
+                asset.scope.get('live_playback_verified_library_id') != asset.library_id):
+            raise VideoImportError('LiveSessions playback must be verified before changing the saved player reference.')
     state = 'ready' if asset.status == 'ready' else 'failed' if asset.status == 'failed' else 'pending'
     payload = {'state': state, 'libraryId': asset.library_id, 'videoId': asset.video_id,
                'collectionId': asset.collection_id, 'importId': str(asset.pk)}
+    reviewed = None
+    if asset.scope.get('tutor_part_exclusion'):
+        from .tutor_video_evidence import reviewed_part_exclusion
+        reviewed = reviewed_part_exclusion(asset)
+        marker = asset.scope['tutor_part_exclusion']
+        if (not reviewed or marker.get('binding') != reviewed['binding']
+                or marker.get('source_sha256') != reviewed['source_sha256']):
+            raise VideoImportError('The source review changed before publication.')
+        payload.update(state='excluded', teachingExclusion=reviewed['reason'],
+                       sourceSha256=reviewed['source_sha256'])
     with transaction.atomic(), connections['default'].cursor() as cursor:
         cursor.execute('''UPDATE curriculum.live_session_artifacts a
             SET metadata=jsonb_set(coalesce(a.metadata::jsonb,'{}'::jsonb),'{lmsBunnyRecording}',%s::jsonb),updated_at=now()
@@ -252,15 +393,23 @@ def publish_outcome(asset):
               AND o.status NOT IN ('deleted','cancelled','superseded')
               AND ((a.id=%s AND a.graph_artifact_id=%s) OR
                    (%s<>'' AND a.content_correlation_id=%s AND (a.call_id=%s OR a.call_id='' OR %s='')))
+              AND (%s=false OR a.id=%s)
             RETURNING a.id''',
             [json.dumps(payload), asset.scope['occurrence_id'], asset.target_id, asset.scope['module_id'],
              asset.scope['programme_id'], asset.scope['cohort_id'], asset.scope['group_id'],
              asset.component_id, asset.scope['graph_artifact_id'],
              asset.scope.get('content_correlation_id', ''), asset.scope.get('content_correlation_id', ''),
-             asset.scope.get('call_id', ''), asset.scope.get('call_id', '')])
+             asset.scope.get('call_id', ''), asset.scope.get('call_id', ''),bool(reviewed),asset.component_id])
         artifact_ids = [row[0] for row in cursor.fetchall()]
         if asset.component_id not in artifact_ids:
             raise VideoImportError('The recording changed while Bunny was processing it.')
+        if reviewed and reviewed['reason'] == 'cancellation_notice':
+            cursor.execute("""UPDATE curriculum.live_session_artifacts
+                SET metadata=jsonb_set(metadata::jsonb,'{lmsHiddenFromLearners}','true'::jsonb)
+                WHERE id=%s AND occurrence_id=%s AND artifact_type='recording'""",
+                [asset.component_id, asset.scope['occurrence_id']])
+            if cursor.rowcount != 1:
+                raise VideoImportError('The reviewed cancellation recording changed.')
         for artifact_id in artifact_ids:
             cursor.execute('''INSERT INTO curriculum.session_result_archive
                 (artifact_id,occurrence_id,container,blob_name,status,last_error)
@@ -272,6 +421,12 @@ def publish_outcome(asset):
                 [artifact_id, asset.scope['occurrence_id'], BUNNY_CONTAINER,
                  asset.library_id + '/' + asset.video_id, state, asset.error, BUNNY_CONTAINER,
                  asset.video_id, asset.library_id + '/' + asset.video_id])
+    if reviewed:
+        # A crash before this final import save leaves a retryable processing
+        # row; replaying this projection performs no provider/media operation.
+        asset.status = 'superseded'
+        asset.scope = {**asset.scope, 'tutor_part_exclusion': {
+            **asset.scope['tutor_part_exclusion'], 'published':True}}
 
 
 def recording_player(row, *, download=False, referrer=''):
@@ -283,9 +438,14 @@ def recording_player(row, *, download=False, referrer=''):
         return url
     query = parse_qs(urlsplit(url).query)
     data = BunnyStream(saved['libraryId']).request('GET', f"/videos/{saved['videoId']}/play",
-        headers={'Referer': referrer} if referrer else {},
+        # The protected play-data endpoint validates the signed embed as its
+        # player referrer, just as a real Bunny iframe does. LMS authorization
+        # has already occurred before this server-only request.
+        headers={'Referer': url},
         params={'token': query['token'][0], 'expires': query['expires'][0]})
     source = data.get('originalUrl') or data.get('fallbackUrl') or ''
+    if not data.get('originalUrl') and data.get('enableMP4Fallback') is False:
+        raise VideoImportError('Bunny provides protected playback for this recording. Use the staff original-file download.')
     parsed = urlsplit(source)
     if not data.get('originalUrl') and parsed.path.endswith('/play_'):
         # Play-data returns an MP4 prefix, not a complete downloadable URL.

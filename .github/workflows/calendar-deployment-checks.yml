@@ -1,0 +1,45 @@
+name: Calendar deployment checks
+
+on:
+  pull_request:
+    paths:
+      - '.github/ci/deploy.sh'
+      - '.github/ci/calendar_*.py'
+      - '.github/ci/test_calendar_*.py'
+      - '.github/ci/backend_health_smoke.py'
+      - '.github/ci/test_backend_health_smoke.py'
+      - 'backend/login/views.py'
+      - 'backend/login/test_health_no_db.py'
+      - '.github/ci/deployment_freshness.py'
+      - '.github/ci/test_deployment_freshness.py'
+      - '.github/ci/test_deploy_resilience.py'
+      - '.github/ci/tutor_video_release.py'
+      - '.github/ci/test_tutor_video_release.py'
+      - '.github/workflows/deploy-aws.yml'
+      - '.github/workflows/calendar-deployment-checks.yml'
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  guards:
+    name: Candidate and schema guards (mock AWS)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Test out-of-order deployment protection without GitHub or AWS
+        run: python3 -m unittest discover -s .github/ci -p 'test_deployment_freshness.py' -v
+      - name: Test candidate, migration and rollback ordering without AWS
+        run: python3 -m unittest discover -s .github/ci -p 'test_calendar_*.py' -v
+      - name: Test the post-deploy resiliency check without AWS
+        run: python3 -m unittest discover -s .github/ci -p 'test_deploy_resilience.py' -v
+      - name: Check deployment shell syntax
+        run: bash -n .github/ci/deploy.sh
+      - name: Verify backend readiness checks reject SPA pages and failures
+        run: python3 -m unittest discover -s .github/ci -p 'test_backend_health_smoke.py' -v
+      - name: Verify public auth health contract without database or network
+        working-directory: backend
+        run: python3 -m unittest login.test_health_no_db -v
+      - name: Test Tutors processor release isolation without AWS
+        run: python3 -m unittest discover -s .github/ci -p 'test_tutor_video_release.py' -v

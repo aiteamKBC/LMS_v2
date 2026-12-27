@@ -11,8 +11,10 @@ true, and it is why every module carries its programme through to the plan and
 the picker: the combination is now allowed but never hidden, so whoever assembles
 the plan can see when they have crossed a programme boundary.
 
-Hours come from curriculum.modules.total_otjh (off-the-job hours), summed for
-the plan total so staff can see the commitment while editing.
+Native module hours come from curriculum.modules.total_otjh. Imported module
+targets use the module's weeks and this learner's weekly hours, or six hours
+per session when both module dates and its stored planned hours are absent. The plan total
+shows that learner's commitment while staff edit the assignment.
 
 Each row also shows the module's delivery window (curriculum.modules
 start_date/end_date), set where the module is scheduled in the curriculum tree.
@@ -40,6 +42,7 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 
 from audit_api.last_audit_ledger_views import _connection as _audit_connection
+from curriculum_api.learning_storage import read_sql
 from login.permissions import learner_self_or_staff, staff_only
 
 from .constants import DELIVERY_PROGRAMME_STATUS
@@ -47,6 +50,8 @@ from .learner_progression import advance_learner
 from .mappers import _normalize_free_courses, _s, get_training_plan, stored_training_plan, training_plan_field
 from .models import EnrolmentUser
 from .placement_links import placement_ids
+from .planned_learning import learner_type, planned_modules
+from .legacy_planned_hours import planned_hours, total_hours
 from .projection_performance import projection_call, projection_operation
 
 logger = logging.getLogger(__name__)
@@ -61,7 +66,7 @@ def _rows(sql, params):
     # owned by curriculum_api and migrated on `default`. Not an oversight — see
     # the note in apprenticeship_agreement._group_dates.
     with projection_operation('assignment_query'), connection.cursor() as cursor:
-        cursor.execute(sql, params)
+        cursor.execute(read_sql(sql), params)
         columns = [c[0] for c in cursor.description]
         return [dict(zip(columns, row)) for row in cursor.fetchall()]
 
@@ -108,32 +113,34 @@ def _parse_day(value):
     return None
 
 
-def _module_payload(row):
+def _module_payload(row, owner=None):
     return {
         "moduleId": _s(row.get("module_catalogue_id")),
         "moduleTitle": _s(row.get("title")) or _s(row.get("module_catalogue_id")),
         "groupName": _s(row.get("group_name")),
         "programmeId": _s(row.get("programme_id")),
         "programmeName": _s(row.get("programme_name")),
-        "hours": _hours(row.get("total_otjh")),
+        "hours": (planned_hours('', row, owner) if owner is not None
+                  and row.get('source_type') == 'mba-legacy' else _hours(row.get("total_otjh"))),
         # When this module is delivered, per the curriculum tree. Not editable
         # from the plan — see the module header.
         "startDate": _iso_day(row.get("start_date")),
         "endDate": _iso_day(row.get("end_date")),
         "learnerRosterMode": _s(row.get("learner_roster_mode")) or "inherited",
+        "isFreeCourse": _s(row.get("source_type")) == 'free_course',
     }
 
 
 #: Modules of a deleted programme, and soft-deleted modules, are not offerable.
 _LIVE_MODULE_SQL = """
     SELECT module_catalogue_id, title, group_name, programme_id, programme_name,
-           total_otjh, start_date, end_date, learner_roster_mode
+           total_otjh, weeks_number, sessions_number, start_date, end_date, learner_roster_mode, source_type
     FROM curriculum.modules
     WHERE deleted_at IS NULL AND NOT is_programme_deleted
 """
 
 
-def _programme_modules(programme, programme_id=""):
+def _programme_modules(programme, programme_id="", *, owner=None):
     """Every module on this programme, whichever group teaches it.
 
     ``programme_id``, when the learner's placement holds one, decides alone: a
@@ -148,7 +155,7 @@ def _programme_modules(programme, programme_id=""):
     else:
         return []
     return [
-        _module_payload(r)
+        _module_payload(r, owner)
         for r in _rows(
             _LIVE_MODULE_SQL + f"""
               {where}
@@ -159,19 +166,19 @@ def _programme_modules(programme, programme_id=""):
     ]
 
 
-def _all_modules():
+def _all_modules(*, owner=None):
     """The whole catalogue, every programme.
 
     The picker offers all of it, so the plan is validated against all of it too
     — a module the client could choose has to be a module the server accepts.
     """
     return [
-        _module_payload(r)
+        _module_payload(r, owner)
         for r in _rows(_LIVE_MODULE_SQL + " ORDER BY programme_name, group_name, title", [])
     ]
 
 
-def _modules_by_id(module_ids):
+def _modules_by_id(module_ids, *, owner=None):
     """Live catalogue rows for specific module ids, whatever programme they sit on.
 
     ``_programme_modules`` is scoped to the learner's own programme, so a module
@@ -185,7 +192,7 @@ def _modules_by_id(module_ids):
     if not ids:
         return {}
     rows = _rows(_LIVE_MODULE_SQL + " AND module_catalogue_id = ANY(%s)", [ids])
-    return {m["moduleId"]: m for m in (_module_payload(r) for r in rows) if m["moduleId"]}
+    return {m["moduleId"]: m for m in (_module_payload(r, owner) for r in rows) if m["moduleId"]}
 
 
 def _aptem_subject_modules(learner):
@@ -232,7 +239,7 @@ def _aptem_subject_modules(learner):
         _LIVE_MODULE_SQL + " AND lower(btrim(title)) = ANY(%s)",
         [[t.strip().lower() for t in dict.fromkeys(titles)]],
     )
-    return {m["moduleId"]: m for m in (_module_payload(r) for r in rows) if m["moduleId"]}
+    return {m["moduleId"]: m for m in (_module_payload(r, _hours_owner(learner)) for r in rows) if m["moduleId"]}
 
 
 def _programmes(modules):
@@ -490,7 +497,13 @@ def _group_module_ids(programme, group, source=None, group_id="", cohort="", coh
 
 def learner_programme_modules(learner):
     """`_programme_modules` for one learner, by their placement's programme id."""
-    return _programme_modules(_s(learner.programme), placement_ids(learner)["programme_id"])
+    return _programme_modules(_s(learner.programme), placement_ids(learner)["programme_id"],
+                              owner=_hours_owner(learner))
+
+
+def _hours_owner(learner):
+    return {'start_date': _parse_day(getattr(learner, 'start_date', None)),
+            'programme': _s(learner.programme)}
 
 
 def _cohort_kwargs(learner, ids):
@@ -538,6 +551,7 @@ def _orphan_module(entry):
         "startDate": _iso_day(entry.get("startDate")),
         "endDate": _iso_day(entry.get("endDate")),
         "orphaned": True,
+        "isFreeCourse": entry.get('isFreeCourse') is True,
     }
 
 
@@ -639,18 +653,25 @@ def _meetings(learner):
     return [], "not-eligible" if has_otjh_template else "no-otjh-reviews"
 
 
-def _totals(modules, meetings=None):
+def _totals(modules, meetings=None, *, kind='commercial'):
     """Plan totals. Module hours and meeting hours are reported separately as
     well as combined, so the modal can show each table its own subtotal and
     still print one figure for the whole commitment."""
-    module_hours = round(sum(float(m.get("hours") or 0) for m in modules), 2)
+    core_modules = [module for module in modules if not module.get('isFreeCourse')]
+    free_courses = [module for module in modules if module.get('isFreeCourse')]
+    module_hours = total_hours(m.get('hours') for m in core_modules)
+    free_hours = round(sum(float(m.get('hours') or 0) for m in free_courses), 2)
+    planned_free_hours = round(sum(float(m.get('hours') or 0) for m in planned_modules(free_courses, kind)), 2)
     meeting_hours = round(sum(float(m.get("hours") or 0) for m in (meetings or [])), 2)
     return {
-        "moduleCount": len(modules),
+        "moduleCount": len(core_modules),
         "moduleHours": module_hours,
+        "freeCourseCount": len(free_courses),
+        "freeCourseHours": free_hours,
+        "plannedFreeCourseHours": planned_free_hours,
         "meetingCount": len(meetings or []),
         "meetingHours": meeting_hours,
-        "totalHours": round(module_hours + meeting_hours, 2),
+        "totalHours": total_hours([module_hours, planned_free_hours, meeting_hours]),
     }
 
 
@@ -744,7 +765,7 @@ def sync_learning_plan_mirror(source, *, strict=False):
             # Free courses ride the same mirror: the enrolment source holds them
             # on Created_users."Free_courses", and the coach/learner side reads
             # the relational learner_free_courses table (no hours/KSBs).
-            replace_free_courses(profile, getattr(source, "free_courses", None) or [])
+            replace_free_courses(profile, getattr(source, "free_courses", None) or [], plan=plan)
         EnrolmentUser.all_learners.filter(pk=source.pk).update(
             modules=modules_csv,
             weeks=weeks_csv,
@@ -762,6 +783,7 @@ def sync_learning_plan_mirror(source, *, strict=False):
 
 
 def _serialize(learner):
+    from .free_course_catalogue import builder_free_courses
     programme = _s(learner.programme)
     group = _s(learner.group)
 
@@ -784,7 +806,8 @@ def _serialize(learner):
         # still live modules, so their hours and title come from master rather
         # than from the plan's saved snapshot.
         off_programme = _modules_by_id(
-            _s(m.get("moduleId")) for m in saved if _s(m.get("moduleId")) not in by_id
+            (_s(m.get("moduleId")) for m in saved if _s(m.get("moduleId")) not in by_id),
+            owner=_hours_owner(learner),
         )
         plan = [
             {**(by_id.get(_s(m.get("moduleId")))
@@ -845,7 +868,7 @@ def _serialize(learner):
         ]
 
     chosen = {_s(m.get("moduleId")) for m in plan}
-    everything = _all_modules()
+    everything = _all_modules(owner=_hours_owner(learner))
     learner_programme_id = next(
         (m["programmeId"] for m in catalogue if m["programmeId"]), "",
     )
@@ -862,6 +885,7 @@ def _serialize(learner):
             "cohort": _s(learner.cohort),
             "group": group,
             "programmeStatus": _s(learner.programme_status),
+            "learnerType": learner_type(learner),
         },
         "plan": plan,
         # Free courses assigned to this learner. A pure list of assignment
@@ -869,6 +893,8 @@ def _serialize(learner):
         # deliberately outside `plan`/`preset`/`totals` so they never touch hours
         # or KSBs — see EnrolmentUser.free_courses.
         "freeCourses": learner.free_courses if isinstance(learner.free_courses, list) else [],
+        # Assignment remains in `plan`; apprenticeship targets exclude these hours.
+        "standaloneCourses": builder_free_courses(include_content=False),
         "preset": preset,
         # Anything in the catalogue not already on the plan, whichever programme
         # it belongs to. The picker defaults to the learner's own programme and
@@ -884,7 +910,7 @@ def _serialize(learner):
         "meetings": meetings,
         # Why `meetings` is empty, so the table can say so rather than vanish.
         "meetingsReason": meetings_reason,
-        "totals": _totals(plan, meetings),
+        "totals": _totals(plan, meetings, kind=learner_type(learner)),
     }
 
 
@@ -938,7 +964,7 @@ def learning_plan(request, pk):
 
     programme = _s(learner.programme)
     try:
-        catalogue = {m["moduleId"]: m for m in _all_modules()}
+        catalogue = {m["moduleId"]: m for m in _all_modules(owner=_hours_owner(learner))}
     except DatabaseError as exc:
         logger.exception("learning_plan: catalogue lookup failed")
         return _error(f"Database error: {exc}", 502)

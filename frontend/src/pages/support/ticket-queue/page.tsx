@@ -1,3 +1,4 @@
+import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useState, useEffect, useRef } from 'react';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { roleNavMap } from '@/mocks/navigation';
@@ -75,7 +76,7 @@ export default function SupportTicketQueue() {
       workspaceLabel={supportConfig.workspaceLabel}
     >
       <div className="p-3 md:p-6 space-y-4 md:space-y-6">
-        {loading && <p role="status">Loading tickets...</p>}
+        {loading && <p ><LoadingSkeleton label="Loading tickets..." variant="rows" /></p>}
         {error && <p role="alert">{error}</p>}
         <button disabled={saving} onClick={() => setReload(value => value + 1)}>Refresh tickets</button>
         {!loading && !error && tickets.length === 0 && <p>No support tickets yet.</p>}
@@ -91,6 +92,7 @@ export default function SupportTicketQueue() {
           <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)} className="text-[11px] border border-background-200 rounded-lg px-2.5 py-1.5 bg-background-50 text-foreground-600 cursor-pointer">
             <option value="all">All Status</option>
             <option value="open">Open</option>
+            <option value="pending">Pending</option>
             <option value="in-progress">In Progress</option>
             <option value="closed">Closed</option>
             <option value="resolved">Resolved</option>
@@ -187,6 +189,7 @@ export default function SupportTicketQueue() {
                   <button disabled={saving} onClick={() => save({ action: 'assign' })}>Assign to me</button>
                   <select aria-label="Ticket status" disabled={saving} value={selectedTicket.status}
                     onChange={e => save({ action: 'status', status: e.target.value, expectedStatus: selectedTicket.status })}>
+                    {selectedTicket.status === 'pending' && <option value="pending" disabled>pending</option>}
                     {['open', 'in-progress', 'resolved', 'closed'].map(status => <option key={status} value={status}>{status}</option>)}
                   </select>
                 </div>

@@ -62,11 +62,15 @@ def submission_attempts(payload, status, submitted_at=None, feedback=None, revie
     result = []
     for index, entry in enumerate(rows, 1):
         content = document(entry.get('content'))
+        answer_file = document(document(content.get('monthlyAssignment')).get('answerFile'))
         result.append({
             'number': index, 'status': entry.get('status', ''),
             'submittedAt': entry.get('submittedAt'), 'reviewedAt': entry.get('reviewedAt'),
             'reviewedBy': entry.get('reviewedBy', ''), 'coachFeedback': entry.get('coachFeedback', ''),
-            'answer': content.get('assignmentAnswer') or content.get('learningReflection') or '',
+            'answer': content.get('assignmentAnswer') or (
+                'Uploaded assignment answer: ' + str(answer_file.get('name') or 'File')
+                if answer_file.get('id') else ''
+            ) or content.get('learningReflection') or '',
             'actualTimeHours': content.get('actualTimeHours'),
         })
     return result

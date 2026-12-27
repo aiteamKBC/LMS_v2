@@ -92,6 +92,7 @@ EXCLUDED = (
     '/lecture-feedback',
     # Public coach booking pages have no signed-in account to attribute.
     '/coach-booking/',
+    '/unsubscribe/monthly-learner-resources',
     # The learner content runner. One row per quiz question or video is noise,
     # and the learner's own progress records say it better.
     '/learner/quiz/',
@@ -106,6 +107,9 @@ EXCLUDED = (
 def excluded(path):
     """True when this route is deliberately not recorded anywhere."""
     path = clean_path(path)
+    # Only the public QR entry. The /open route is part of the signed-in LMS.
+    if re.fullmatch(r'/feedback/assigned/[^/]+', path, re.IGNORECASE):
+        return True
     for prefix in EXCLUDED:
         if prefix.endswith('/'):
             if path.startswith(prefix.rstrip('/') + '/'):

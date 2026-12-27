@@ -129,7 +129,7 @@ def render(review, images, attachments=()):
     section_heading = partial(heading, compact=refined)
     detail_grid = partial(details_grid, compact=refined)
     definition = definition_for(review)
-    data = clean_answers(review['form'], 'completed', definition)
+    data = clean_answers(review['form'], 'completed', definition, enforce_completion_details=False)
     output = BytesIO()
     document_type = ReviewDocTemplate if refined else SimpleDocTemplate
     doc = document_type(output, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm,
@@ -156,8 +156,8 @@ def render(review, images, attachments=()):
     story.append(detail_grid([
         ('Coach / tutor observed', review['coach']['name']), ('Observer', review['reviewer']['name']),
         ('Cohort / group' if review.get('scope') == 'teaching' else 'Learner / cohort',
-         ' / '.join(filter(None, [review.get('lecture', {}).get('cohort'), review.get('lecture', {}).get('group')]))
-         if review.get('scope') == 'teaching' else review['learner']['name']), ('Employer', header['employer']),
+         (' / '.join(filter(None, [review.get('lecture', {}).get('cohort'), review.get('lecture', {}).get('group')]))
+          or 'Whole session') if review.get('scope') == 'teaching' else review['learner']['name']), ('Employer', header['employer']),
         ('Programme / standard', header['programme']), ('Activity date', formatted_date(header['activityDate'])),
         ('Start date', formatted_date(header['startDate'])), ('Planned end date', formatted_date(header['endDate'])),
     ]))

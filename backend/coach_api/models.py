@@ -59,10 +59,17 @@ class CoachCalendarEvent(models.Model):
     scheduled_date = models.DateField(null=True, blank=True)
     scheduled_time = models.TimeField(null=True, blank=True)
     duration_minutes = models.PositiveIntegerField(default=60)
+    # Keep the former PSP slot reserved until Microsoft confirms a reschedule.
+    pending_previous_date = models.DateField(null=True, blank=True)
+    pending_previous_time = models.TimeField(null=True, blank=True)
+    pending_previous_duration_minutes = models.PositiveIntegerField(null=True, blank=True)
     status = models.CharField(max_length=32, choices=STATUS_CHOICES, default=STATUS_NOT_SCHEDULED, db_index=True)
     meeting_provider = models.CharField(max_length=64, blank=True)
     meeting_link = models.URLField(max_length=1000, blank=True)
     graph_event_id = models.CharField(max_length=255, blank=True)
+    # Keep the regular ID for existing Teams/recording consumers; this second
+    # ID survives moves within the organizer's mailbox for reconciliation.
+    graph_immutable_event_id = models.CharField(max_length=255, blank=True)
     graph_web_link = models.URLField(max_length=1000, blank=True)
     # Mailbox the Graph event was created on, i.e. its organizer. Learner-booked
     # sessions organize from the learner's mailbox so the owner gets emailed, so
@@ -798,6 +805,23 @@ class CoachingCalendarMeeting(models.Model):
         indexes = [models.Index(fields=['snapshot', 'starts_at', 'ends_at'], name='coach_cal_meeting_window')]
 
 
+class ReviewMeetingEvidenceLink(models.Model):
+    """An exact Outlook occurrence attached to a review without creating a booking."""
+
+    review_key = models.CharField(max_length=255, unique=True)
+    review_instance_id = models.CharField(max_length=128, null=True, blank=True, unique=True)
+    learner_id = models.IntegerField()
+    owner_email = models.EmailField(max_length=320)
+    occurrence_key = models.CharField(max_length=96, unique=True)
+    calendar_key = models.CharField(max_length=96, unique=True)
+    context = models.JSONField()
+    linked_by_admin_id = models.BigIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = _table_name('coach_test_review_meeting_evidence', 'Coach"."review_meeting_evidence')
+
+
 class CoachingCompletionSession(models.Model):
     """Read-only Aptem projection; never marks a source review complete."""
     key = models.CharField(max_length=64, primary_key=True)
@@ -829,6 +853,34 @@ class CoachingCompletionDigest(models.Model):
     class Meta:
         db_table = _table_name('coach_test_completion_digest', 'Coach"."coaching_completion_digest')
         constraints = [models.UniqueConstraint(fields=['owner_email', 'day'], name='coach_completion_digest_once')]
+
+
+class UnmatchedAttendanceNotice(models.Model):
+    """One coach email per completed occurrence, including shared modules."""
+    occurrence_id = models.CharField(max_length=128)
+    series_id = models.CharField(max_length=128)
+    session_number = models.PositiveIntegerField()
+    module_ids = models.JSONField(default=list)
+    coach_email = models.EmailField(max_length=320)
+    state = models.CharField(max_length=16, default='pending')
+    created_at = models.DateTimeField(auto_now_add=True)
+    attempted_at = models.DateTimeField(null=True)
+    sent_at = models.DateTimeField(null=True)
+    error_code = models.CharField(max_length=64, blank=True)
+
+    class Meta:
+        db_table = _table_name('coach_test_unmatched_notice', 'Coach"."unmatched_attendance_notice')
+        constraints = [models.UniqueConstraint(fields=['occurrence_id', 'coach_email'], name='coach_unmatched_notice_once')]
+        indexes = [models.Index(fields=['state', 'created_at'], name='coach_unmatched_pending')]
+
+
+class UnmatchedAttendanceSettings(models.Model):
+    """Rollout boundary: historical sessions never generate automatic emails."""
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1)
+    starts_at = models.DateTimeField()
+
+    class Meta:
+        db_table = _table_name('coach_test_unmatched_settings', 'Coach"."unmatched_attendance_settings')
 
 
 class CoachingCompletionReminder(models.Model):

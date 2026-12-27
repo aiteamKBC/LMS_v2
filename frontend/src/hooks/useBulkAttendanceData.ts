@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { fetchBulkAttendanceLearners, type BulkAttendanceDirectoryLearner } from "@/api/bulkAttendanceLearners";
+import { fetchBulkAttendanceLearners, fetchBulkAttendanceCohorts, type BulkAttendanceDirectoryLearner, type BulkAttendanceCohort } from "@/api/bulkAttendanceLearners";
 import {
   fetchCurriculumOverview,
   fetchCurriculumSessions,
@@ -62,6 +62,7 @@ function toBulkData(
   sessions: CurriculumOverview["sessions"],
   rosters: Map<string, CurriculumProgrammeAssignedLearner[]>,
   directory: BulkAttendanceDirectoryLearner[],
+  historicalCohorts: BulkAttendanceCohort[],
 ) {
   const programmes: Programme[] = (overview?.programmes ?? []).map((programme) => ({
     id: String(programme.id),
@@ -81,18 +82,34 @@ function toBulkData(
       : programmeByName.get(normalizeLabel(name)) || candidate;
   };
 
-  const cohorts: Cohort[] = (overview?.cohorts ?? []).map((cohort) => ({
+  // Bulk's reporting directory includes archived/deleted cohorts which the
+  // authoring overview intentionally excludes. Match by ID, never by name:
+  // the same intake label can belong to several programmes.
+  const cohortRows = new Map<string, CurriculumOverview['cohorts'][number] | BulkAttendanceCohort>(
+    (overview?.cohorts ?? []).map((cohort) => [String(cohort.id), cohort]),
+  );
+  historicalCohorts.forEach((cohort) => cohortRows.set(String(cohort.id), cohort));
+  const cohorts: Cohort[] = [...cohortRows.values()].map((cohort) => ({
     id: String(cohort.id),
     name: cohort.name,
     programmeId: resolveProgrammeId(cohort.programmeId, cohort.programme),
     startDate: asDate(cohort.startDate),
     endDate: asDate(cohort.endDate),
+    historical: 'historical' in cohort ? cohort.historical : cohort.status === 'archived',
   }));
 
   const cohortById = new Map(cohorts.map((cohort) => [cohort.id, cohort]));
-  const cohortByName = new Map(
-    cohorts.map((cohort) => [`${cohort.programmeId}:${normalizeLabel(cohort.name)}`, cohort]),
-  );
+  const cohortsByName = new Map<string, Cohort[]>();
+  cohorts.forEach((cohort) => {
+    const key = `${cohort.programmeId}:${normalizeLabel(cohort.name)}`;
+    cohortsByName.set(key, [...(cohortsByName.get(key) ?? []), cohort]);
+  });
+  const cohortByName = new Map<string, Cohort>();
+  cohortsByName.forEach((matches, key) => {
+    const active = matches.filter((cohort) => !cohort.historical);
+    const candidates = active.length ? active : matches;
+    if (candidates.length === 1) cohortByName.set(key, candidates[0]);
+  });
 
   const resolveCohortId = (rawId: unknown, programmeId: string, name: unknown): string => {
     const candidate = String(rawId ?? "");
@@ -258,7 +275,9 @@ function toBulkData(
       && normalize(item.name) === normalize(learner.group),
     );
     const group = matchingGroups.length === 1 ? matchingGroups[0] : undefined;
-    const cohortId = placement?.cohortId || group?.cohortId || "";
+    const cohortId = placement?.cohortId || (learner.cohort
+      ? cohortByName.get(`${programmeId}:${normalizeLabel(learner.cohort)}`)?.id || ""
+      : group?.cohortId || "");
     return {
       // Keep the KBC key stable; the separate curriculumId retains matches
       // for archive entries saved before the KBC directory became the source.
@@ -270,6 +289,7 @@ function toBulkData(
       lmsEmail: learner.lmsEmail,
       programme: learner.programme,
       group: learner.group,
+      cohort: learner.cohort,
       programmeId,
       cohortId,
       groupId: placement?.groupId || group?.id || "",
@@ -287,6 +307,7 @@ export function useBulkAttendanceData(archiveIds: string[] = []): BulkAttendance
   const [sessions, setSessions] = useState<CurriculumOverview["sessions"]>([]);
   const [rosters, setRosters] = useState<Map<string, CurriculumProgrammeAssignedLearner[]>>(new Map());
   const [directory, setDirectory] = useState<BulkAttendanceDirectoryLearner[]>([]);
+  const [historicalCohorts, setHistoricalCohorts] = useState<BulkAttendanceCohort[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [retryVersion, setRetryVersion] = useState(0);
@@ -313,8 +334,9 @@ export function useBulkAttendanceData(archiveIds: string[] = []): BulkAttendance
       ),
       fetchBulkAttendanceLearners(controller.signal),
       fetchCurriculumSessions(controller.signal, { visibility: "all" }),
+      fetchBulkAttendanceCohorts(controller.signal),
     ])
-      .then(async ([overviewResult, directoryResult, sessionsResult]) => {
+      .then(async ([overviewResult, directoryResult, sessionsResult, cohortsResult]) => {
         const nextOverview = overviewResult.status === "fulfilled" ? overviewResult.value : null;
         const nextDirectory = directoryResult.status === "fulfilled"
           ? directoryResult.value.learners
@@ -326,8 +348,12 @@ export function useBulkAttendanceData(archiveIds: string[] = []): BulkAttendance
           : nextOverview?.sessions ?? []);
         setRosters(new Map());
         setDirectory(nextDirectory);
+        setHistoricalCohorts(cohortsResult.status === 'fulfilled' ? cohortsResult.value : []);
         const directoryFailed = directoryResult.status === "rejected";
         const loadErrors: string[] = [];
+        if (cohortsResult.status === 'rejected') {
+          loadErrors.push('Historical cohort filters could not be loaded. Try again to refresh them.');
+        }
         if (overviewResult.status === "rejected") {
           loadErrors.push(
             `Programme and cohort filters could not be loaded.${overviewFailureHint(overviewResult.reason)}`,
@@ -399,7 +425,7 @@ export function useBulkAttendanceData(archiveIds: string[] = []): BulkAttendance
   const retry = useCallback(() => setRetryVersion((version) => version + 1), []);
 
   return useMemo(() => {
-    if (!overview && !directory.length && !sessions.length) return { ...EMPTY_DATA, loading, error, retry };
-    return { ...toBulkData(overview, sessions, rosters, directory), loading, error, retry };
-  }, [overview, sessions, rosters, directory, loading, error, retry]);
+    if (!overview && !directory.length && !sessions.length && !historicalCohorts.length) return { ...EMPTY_DATA, loading, error, retry };
+    return { ...toBulkData(overview, sessions, rosters, directory, historicalCohorts), loading, error, retry };
+  }, [overview, sessions, rosters, directory, historicalCohorts, loading, error, retry]);
 }

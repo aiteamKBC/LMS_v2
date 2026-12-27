@@ -41,6 +41,7 @@ def _learner(plan=None):
 
 class GroupSyncTests(SimpleTestCase):
     def setUp(self):
+        self.enterContext(patch('learner_api.free_course_catalogue.builder_free_courses', return_value=[]))
         self.enterContext(
             patch("login.permissions.authenticate_request", return_value=SimpleNamespace(role="admin")),
         )
@@ -53,7 +54,7 @@ class GroupSyncTests(SimpleTestCase):
                 patch("learner_api.learning_plan._programme_modules", return_value=catalogue), \
                 patch("learner_api.learning_plan._all_modules", return_value=catalogue), \
                 patch("learner_api.learning_plan._modules_by_id",
-                      side_effect=lambda ids, catalogue=catalogue: {m["moduleId"]: m for m in catalogue if m["moduleId"] in set(ids)}), \
+                      side_effect=lambda ids, catalogue=catalogue, **kwargs: {m["moduleId"]: m for m in catalogue if m["moduleId"] in set(ids)}), \
                 patch("learner_api.learning_plan._group_module_ids", return_value=preset):
             model.all_learners.get.return_value = learner
             response = learning_plan(request, 19)
@@ -76,6 +77,9 @@ class GroupSyncTests(SimpleTestCase):
         self.assertEqual(body["totals"], {
             "moduleCount": 2,
             "moduleHours": 12.0,
+            "freeCourseCount": 0,
+            "freeCourseHours": 0,
+            "plannedFreeCourseHours": 0,
             "meetingCount": 0,
             "meetingHours": 0,
             "totalHours": 12.0,
@@ -124,7 +128,7 @@ class GroupSyncTests(SimpleTestCase):
                 patch("learner_api.learning_plan._programme_modules", return_value=catalogue), \
                 patch("learner_api.learning_plan._all_modules", return_value=catalogue), \
                 patch("learner_api.learning_plan._modules_by_id",
-                      side_effect=lambda ids, catalogue=catalogue: {m["moduleId"]: m for m in catalogue if m["moduleId"] in set(ids)}), \
+                      side_effect=lambda ids, catalogue=catalogue, **kwargs: {m["moduleId"]: m for m in catalogue if m["moduleId"] in set(ids)}), \
                 patch("learner_api.learning_plan._group_module_ids", return_value=preset), \
                 patch("learner_api.learning_plan.sync_learning_plan_mirror"), \
                 patch("learner_api.learning_plan.advance_learner"):

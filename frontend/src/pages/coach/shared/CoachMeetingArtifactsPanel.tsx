@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ReviewAttendanceEditor } from './ReviewAttendanceEditor';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { cn } from '@/lib/cn';
+import { loadCoachReviewTranscriptPdf } from '@/api/coachReviewTranscriptPdf';
+import { EvidencePdfActions } from '@/pages/coaching-recordings/SavedEvidencePdf';
 import {
   coachMeetingArtifactContentUrl,
   fetchCoachMeetingArtifacts,
@@ -36,12 +39,6 @@ type PreviewSelection = {
   type: string;
   url: string;
 };
-
-type TranscriptPreviewState =
-  | { status: 'idle' }
-  | { status: 'loading' }
-  | { status: 'ready'; text: string }
-  | { status: 'error'; message: string };
 
 function artifactLabel(type: string) {
   if (type === 'transcript') return 'Transcript';
@@ -173,6 +170,14 @@ function normalizeSummaryPayload(summary: CoachMeetingSummaryPayload | undefined
     actions: Array.isArray(summary?.actions) ? summary!.actions : [],
     nextSteps: Array.isArray(summary?.nextSteps) ? summary!.nextSteps : [],
     support: Array.isArray(summary?.support) ? summary!.support : [],
+    ...(Array.isArray(summary?.strengths) ? { strengths: summary.strengths } : {}),
+    ...(Array.isArray(summary?.developmentAreas) ? { developmentAreas: summary.developmentAreas } : {}),
+    ...(Array.isArray(summary?.agreedTargets) ? { agreedTargets: summary.agreedTargets } : {}),
+    ...(Array.isArray(summary?.notAgreed) ? { notAgreed: summary.notAgreed } : {}),
+    // Carried through an edit on purpose: dropping it would take the summary
+    // out of the brief schema, losing its length caps and its outstanding
+    // previous targets on the next save.
+    ...(Array.isArray(summary?.previousTargets) ? { previousTargets: summary.previousTargets } : {}),
   };
 }
 
@@ -367,12 +372,16 @@ function MeetingSummaryCard({
         {editing ? (
           <div className="grid gap-4">
             <SummaryListEditor label="Key points" values={draft.keyPoints} placeholder="Add a key discussion point" onChange={(keyPoints) => setDraft({ ...draft, keyPoints })} />
+            {draft.strengths !== undefined && <SummaryListEditor label="Strengths" values={draft.strengths} placeholder="Add an evidenced strength" onChange={(strengths) => setDraft({ ...draft, strengths })} />}
+            {draft.developmentAreas !== undefined && <SummaryListEditor label="Areas for development" values={draft.developmentAreas} placeholder="Add an area discussed for development" onChange={(developmentAreas) => setDraft({ ...draft, developmentAreas })} />}
+            {draft.agreedTargets !== undefined && <SummaryListEditor label="Agreed targets" values={draft.agreedTargets} placeholder="Add a target accepted by learner and coach" onChange={(agreedTargets) => setDraft({ ...draft, agreedTargets })} />}
+            {draft.notAgreed !== undefined && <SummaryListEditor label="Not agreed / withdrawn" values={draft.notAgreed} placeholder="Record a rejected or withdrawn item" onChange={(notAgreed) => setDraft({ ...draft, notAgreed })} />}
             <SummaryListEditor label="Next steps" values={draft.nextSteps} placeholder="Add a next step" onChange={(nextSteps) => setDraft({ ...draft, nextSteps })} />
             <SummaryListEditor label="Support" values={draft.support} placeholder="Add support note" onChange={(support) => setDraft({ ...draft, support })} />
             <div>
-              <p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-foreground-500">Agreed actions</p>
+              <p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-foreground-500">Action plan</p>
               <div className="space-y-2">
-                {(draft.actions.length ? draft.actions : [{ title: '', owner: 'Learner', dueDate: '', status: 'To do' }]).map((action, index, rows) => (
+                {(draft.actions.length ? draft.actions : [{ title: '', owner: 'Not agreed', dueDate: 'Not agreed', status: 'Proposed' }]).map((action, index, rows) => (
                   <div key={`action-${index}`} className="grid gap-2 rounded-lg border border-background-200 bg-background-50 p-2 md:grid-cols-[1fr_120px_110px_90px_auto]">
                     <input value={action.title} onChange={(event) => {
                       const next = [...rows];
@@ -399,7 +408,7 @@ function MeetingSummaryCard({
                     </button>
                   </div>
                 ))}
-                <button type="button" onClick={() => setDraft({ ...draft, actions: [...draft.actions, { title: '', owner: 'Learner', dueDate: '', status: 'To do' }] })} className="inline-flex items-center gap-1 rounded-lg border border-primary-200 bg-primary-50 px-2.5 py-1.5 text-[12px] font-bold text-primary-700">
+                <button type="button" onClick={() => setDraft({ ...draft, actions: [...draft.actions, { title: '', owner: 'Not agreed', dueDate: 'Not agreed', status: 'Proposed' }] })} className="inline-flex items-center gap-1 rounded-lg border border-primary-200 bg-primary-50 px-2.5 py-1.5 text-[12px] font-bold text-primary-700">
                   <AppIcon className="ri-add-line"></AppIcon>
                   Add action
                 </button>
@@ -422,15 +431,28 @@ function MeetingSummaryCard({
               </div>
             ) : null}
 
+            {([
+              ['Strengths', visibleSummary.strengths],
+              ['Areas for development', visibleSummary.developmentAreas],
+              ['Agreed targets', visibleSummary.agreedTargets],
+              ['Not agreed / withdrawn', visibleSummary.notAgreed],
+            ] as const).map(([label, values]) => values !== undefined && (values.length > 0 || label === 'Agreed targets') ? (
+              <div key={label}>
+                <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-foreground-500">{label}</p>
+                <ul className="list-disc space-y-1 pl-5 text-[12px] leading-5 text-foreground-700">
+                  {(values.length ? values : ['No agreed target found in the available transcript.']).map((value, index) => <li key={index}>{value}</li>)}
+                </ul>
+              </div>
+            ) : null)}
             {visibleSummary.actions.length > 0 ? (
               <div>
-                <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-foreground-500">Agreed actions</p>
+                <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-foreground-500">Action plan</p>
                 <div className="overflow-hidden rounded-lg border border-background-200">
                   {visibleSummary.actions.map((action, index) => (
                     <div key={`${action.title}-${index}`} className="grid gap-2 border-b border-background-100 bg-white p-3 last:border-b-0 md:grid-cols-[1fr_auto_auto]">
-                      <p className="text-[12px] font-semibold leading-5 text-foreground-800">{action.title}</p>
-                      <span className="rounded-full bg-primary-50 px-2 py-1 text-[11px] font-bold text-primary-700">{action.owner || 'Learner'}</span>
-                      <span className="rounded-full bg-background-100 px-2 py-1 text-[11px] font-bold text-foreground-600">{action.dueDate || action.status || 'To do'}</span>
+                      <p className="text-[12px] font-semibold leading-5 text-foreground-800">{action.status ? `${action.status}: ` : ''}{action.title}</p>
+                      <span className="rounded-full bg-primary-50 px-2 py-1 text-[11px] font-bold text-primary-700">{action.owner || 'Not agreed'}</span>
+                      <span className="rounded-full bg-background-100 px-2 py-1 text-[11px] font-bold text-foreground-600">{action.dueDate || 'Not agreed'}</span>
                     </div>
                   ))}
                 </div>
@@ -477,34 +499,6 @@ function MeetingSummaryCard({
       </div>
     </div>
   );
-}
-
-function transcriptPreviewText(raw: string) {
-  const lines = raw.replace(/\r/g, '').split('\n');
-  const visible: string[] = [];
-  let skippingNote = false;
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) {
-      skippingNote = false;
-      if (visible.length && visible[visible.length - 1] !== '') visible.push('');
-      continue;
-    }
-    if (skippingNote) continue;
-    if (/^WEBVTT/i.test(trimmed)) continue;
-    if (/^(Kind|Language):/i.test(trimmed)) continue;
-    if (/^\d+$/.test(trimmed)) continue;
-    if (trimmed.includes('-->')) continue;
-    if (/^NOTE\b/i.test(trimmed)) {
-      skippingNote = true;
-      continue;
-    }
-
-    visible.push(trimmed.replace(/<[^>]+>/g, ''));
-  }
-
-  return visible.join('\n').replace(/\n{3,}/g, '\n\n').trim() || raw.trim() || 'Transcript content is empty.';
 }
 
 function AttendanceTracker({ attendance, controls }: { attendance: CoachMeetingAttendanceSummary | null; controls?: (row: CoachMeetingAttendanceTrackerRow) => ReactNode }) {
@@ -607,32 +601,6 @@ function AttendanceTracker({ attendance, controls }: { attendance: CoachMeetingA
   );
 }
 
-function TranscriptPreview({ preview }: { preview: TranscriptPreviewState }) {
-  if (preview.status === 'loading') {
-    return (
-      <div className="flex min-h-32 items-center justify-center gap-2 rounded-lg bg-white text-[12px] font-semibold text-primary-700">
-        <AppIcon className="ri-loader-4-line animate-spin"></AppIcon>
-        Loading transcript preview
-      </div>
-    );
-  }
-  if (preview.status === 'error') {
-    return (
-      <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] leading-5 text-amber-800">
-        {preview.message}
-      </div>
-    );
-  }
-  if (preview.status === 'ready') {
-    return (
-      <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-lg bg-white p-3 text-[12px] leading-5 text-foreground-700">
-        {preview.text}
-      </pre>
-    );
-  }
-  return null;
-}
-
 export function CoachMeetingArtifactsPanel({
   event,
   className,
@@ -655,6 +623,7 @@ export function CoachMeetingArtifactsPanel({
   preserveResourcesOnRefreshError = false,
   attendanceLinkKey,
   onAttendanceLinkChange,
+  savedEvidenceVersion,
 }: {
   event: CoachMeetingArtifactEvent;
   className?: string;
@@ -679,6 +648,7 @@ export function CoachMeetingArtifactsPanel({
   /** Explicit Coach-only entry point; never enabled by Learner/Employer reuse. */
   attendanceLinkKey?: string;
   onAttendanceLinkChange?: () => void;
+  savedEvidenceVersion?: string | null;
 }) {
   const eventKey = event.eventKey || '';
   const hasTeamsLink = hasTeamsMeeting || Boolean(event.meetingLink || event.graphWebLink);
@@ -686,39 +656,46 @@ export function CoachMeetingArtifactsPanel({
   const [state, setState] = useState<ArtifactState>({ status: 'idle' });
   const [preview, setPreview] = useState<PreviewSelection | null>(null);
   const [playbackError, setPlaybackError] = useState(false);
-  const [transcriptPreview, setTranscriptPreview] = useState<TranscriptPreviewState>({ status: 'idle' });
+  const readSequence = useRef(0);
+  const loadedEventKey = useRef('');
+  const lastSavedVersion = useRef('');
 
-  const loadArtifacts = useCallback((signal?: AbortSignal, refresh = false) => {
-    setState(current => preserveResourcesOnRefreshError && refresh && current.status === 'ready'
+  const loadArtifacts = useCallback((signal?: AbortSignal, refresh = false, background = false) => {
+    const sequence = ++readSequence.current;
+    if (!background) setState(current => preserveResourcesOnRefreshError && refresh && current.status === 'ready'
       ? { ...current, refreshing: true, refreshError: undefined } : { status: 'loading' });
     return fetchArtifacts(eventKey, signal, { refresh: storedOnly ? false : refresh })
       .then(result => {
+        if (signal?.aborted || sequence !== readSequence.current) return;
+        loadedEventKey.current = eventKey;
         onArtifactsLoaded?.(result);
         if (result.event?.status) onEventStatusChange?.(result.event.status);
-        setState({
+        setState(current => ({
           status: 'ready',
           artifacts: result.artifacts || [],
           attendance: result.attendance || null,
-          meetingSummary: result.meetingSummary || null,
+          meetingSummary: background && current.status === 'ready' ? current.meetingSummary : result.meetingSummary || null,
           errors: result.errors || [],
           storedOnly: result.resourceMode === 'stored',
           syncedAt: result.storage?.syncedAt,
-        });
+        }));
       })
       .catch(error => {
-        if (error instanceof DOMException && error.name === 'AbortError') return;
+        if (signal?.aborted || sequence !== readSequence.current || (error instanceof DOMException && error.name === 'AbortError')) return;
+        loadedEventKey.current = eventKey;
         const message = error instanceof Error ? error.message : 'Unable to load Teams artifacts.';
         const failure = error as { status?: number; code?: string } | null;
         const invalidContext = [401, 403, 404].includes(failure?.status || 0)
           || (failure?.status === 409 && !['MEETING_END_NOT_CONFIRMED', 'SUMMARY_IN_PROGRESS', 'SUMMARY_SUPERSEDED'].includes(failure.code || ''));
         if (invalidContext) setPreview(null);
-        setState(current => preserveResourcesOnRefreshError && refresh && !invalidContext && current.status === 'ready'
+        setState(current => (background || (preserveResourcesOnRefreshError && refresh)) && !invalidContext && current.status === 'ready'
           ? { ...current, refreshing: false, refreshError: message }
           : { status: 'error', message });
       });
   }, [eventKey, fetchArtifacts, onArtifactsLoaded, onEventStatusChange, storedOnly, preserveResourcesOnRefreshError]);
 
   useEffect(() => {
+    loadedEventKey.current = '';
     setPreview(null);
     setPlaybackError(false);
     if (!eventKey || !hasTeamsLink || event.source === 'live-session') {
@@ -730,36 +707,20 @@ export function CoachMeetingArtifactsPanel({
     return () => controller.abort();
   }, [event.source, eventKey, hasTeamsLink, loadArtifacts, refreshOnLoad]);
 
+  const canReadSavedEvidence = state.status === 'error' || (state.status === 'ready' && !state.refreshing);
+  useEffect(() => {
+    if (!savedEvidenceVersion || !eventKey || !hasTeamsLink || !canReadSavedEvidence || loadedEventKey.current !== eventKey) return;
+    const key = JSON.stringify([eventKey, savedEvidenceVersion]);
+    if (lastSavedVersion.current === key) return;
+    lastSavedVersion.current = key;
+    const controller = new AbortController();
+    void loadArtifacts(controller.signal, false, true);
+    return () => controller.abort();
+  }, [canReadSavedEvidence, eventKey, hasTeamsLink, savedEvidenceVersion, loadArtifacts]);
+
   useEffect(() => {
     if (!allowContentAccess) setPreview(null);
   }, [allowContentAccess]);
-
-  useEffect(() => {
-    if (!preview || preview.type !== 'transcript') {
-      setTranscriptPreview({ status: 'idle' });
-      return;
-    }
-
-    const controller = new AbortController();
-    setTranscriptPreview({ status: 'loading' });
-    fetch(preview.url, { credentials: 'include', signal: controller.signal })
-      .then(async response => {
-        const text = await response.text();
-        if (!response.ok) {
-          throw new Error(text || `Transcript preview failed with ${response.status}`);
-        }
-        setTranscriptPreview({ status: 'ready', text: transcriptPreviewText(text) });
-      })
-      .catch(error => {
-        if (error instanceof DOMException && error.name === 'AbortError') return;
-        setTranscriptPreview({
-          status: 'error',
-          message: error instanceof Error ? error.message : 'Unable to preview transcript.',
-        });
-      });
-
-    return () => controller.abort();
-  }, [preview]);
 
   const grouped = useMemo(() => {
     if (state.status !== 'ready') return { transcripts: [], recordings: [] };
@@ -812,7 +773,7 @@ export function CoachMeetingArtifactsPanel({
           className="inline-flex items-center gap-1.5 rounded-md border border-primary-200 bg-primary-50 px-3 py-1.5 text-[12px] font-semibold text-primary-700 transition hover:border-primary-300 hover:bg-primary-100 disabled:cursor-not-allowed disabled:opacity-60"
         >
           <AppIcon className={isLoading ? 'ri-loader-4-line animate-spin' : 'ri-refresh-line'}></AppIcon>
-          {isLoading ? 'Loading' : checkLabel}
+          {isLoading ? <LoadingSkeleton label="Loading" variant="text" /> : checkLabel}
         </button> : null}
       </div>
 
@@ -876,7 +837,14 @@ export function CoachMeetingArtifactsPanel({
                       {artifact.previous_session ? 'Previous meeting · ' : ''}{artifactDate(artifact.end_datetime || artifact.created_datetime)}
                     </p>
                     <div className="mt-2 flex flex-wrap gap-2">
-                      {contentAvailable ? <button
+                      {type === 'transcript' && contentAvailable ? <EvidencePdfActions
+                        key={`${eventKey}:${artifactId}:${state.status === 'ready' ? state.syncedAt || '' : ''}`}
+                        kind="transcript"
+                        filename="coach-review-transcript.pdf"
+                        previewFilename="Coach review - full transcript.pdf"
+                        loadPdf={signal => loadCoachReviewTranscriptPdf(eventKey, artifactId, signal)}
+                      /> : null}
+                      {type !== 'transcript' && contentAvailable ? <button
                         type="button"
                         onClick={() => { setPlaybackError(false); setPreview({ artifact, artifactId, type, url: previewUrl }); }}
                         className={cn(
@@ -889,7 +857,7 @@ export function CoachMeetingArtifactsPanel({
                         <AppIcon className={type === 'recording' ? 'ri-play-circle-line' : 'ri-eye-line'}></AppIcon>
                         {type === 'recording' ? 'Play' : 'Preview'}
                       </button> : null}
-                      {downloadAvailable ? <a
+                      {type !== 'transcript' && downloadAvailable ? <a
                         href={downloadUrl}
                         className="inline-flex items-center gap-1 rounded-md border border-background-300 bg-white px-2 py-1 text-[12px] font-semibold text-foreground-700 transition hover:border-background-400 hover:bg-background-100"
                       >
@@ -900,7 +868,9 @@ export function CoachMeetingArtifactsPanel({
                     {artifact.graph_playback_candidate && !artifact.content_available ? (
                       <p className="mt-2 text-[12px] text-foreground-500">Play from Teams. Video availability is confirmed when playback starts.</p>
                     ) : artifact.content_available === false ? (
-                      <p className="mt-2 text-[12px] text-foreground-500">A saved copy of this recording is not available yet.</p>
+                      <p className="mt-2 text-[12px] text-foreground-500">{type === 'transcript'
+                        ? 'The saved transcript is not available yet.'
+                        : 'A saved copy of this recording is not available yet.'}</p>
                     ) : null}
                   </div>
                 </div>
@@ -941,8 +911,6 @@ export function CoachMeetingArtifactsPanel({
             >
               <track kind="captions" />
             </video>
-          ) : preview.type === 'transcript' ? (
-            <TranscriptPreview preview={transcriptPreview} />
           ) : (
             <div className="rounded-lg border border-background-200 bg-white px-3 py-2 text-[12px] text-foreground-500">
               Inline preview is not available for this artifact type.

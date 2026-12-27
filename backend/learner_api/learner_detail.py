@@ -28,6 +28,7 @@ from django.utils import timezone
 
 from login.permissions import learner_self_or_staff
 from old_otjh.service import ServiceError
+from old_otjh.repository import request_read_scope
 from curriculum_api import content_cache
 from curriculum_api.session_component_identity import occurrence_fallbacks as _live_session_occurrence_fallbacks
 
@@ -37,11 +38,13 @@ from .aptem_status import programme_status
 from .constants import DEFAULT_PROGRAMME_STATUS
 from .learner_progression import access_gate, advance_learner
 from .learning_plan import effective_training_plan
+from .weekly_read_cache import weekly_read_scope
 from .programme_access import learning_access
 from .mappers import _s, get_training_plan, to_learner_detail
 from .models import EnrolmentUser, LearnerProfile
 from .retained_quiz_progress import retain_quiz_progress
 from .student_activity_access import student_activity_available
+from curriculum_api.learning_storage import read_sql
 from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
 
 logger = logging.getLogger(__name__)
@@ -331,14 +334,19 @@ def _otjh_by_component_id(components):
             # Per-module cached values (content_cache.expected_otjh); None
             # when the cache is off, and then the by-id read below as before.
             known = _cached_expected_otjh(cur, ids)
-            if known is not None:
-                return {cid: (float(known[cid]) if known[cid] is not None else None)
-                        for cid in ids if cid in known}
-            cur.execute(
-                "SELECT id, expected_otjh FROM curriculum.components WHERE id = ANY(%s)",
-                [ids],
-            )
-            return {cid: (float(v) if v is not None else None) for cid, v in cur.fetchall()}
+            values = dict(known) if known is not None else {}
+            missing = [cid for cid in ids if cid not in values]
+            if missing:
+                # The ordinary-content cache cannot account for independent
+                # free-course rows. Otherwise a cache result already includes
+                # the ordinary by-id lookup, including genuinely absent IDs.
+                ordinary_sql = "SELECT id, expected_otjh FROM curriculum.components WHERE id = ANY(%s)"
+                statement = read_sql(ordinary_sql, connections['enrolment'])
+                if known is None or statement != ordinary_sql:
+                    cur.execute(statement, [missing])
+                    values.update(cur.fetchall())
+            return {cid: (float(values[cid]) if values[cid] is not None else None)
+                    for cid in ids if cid in values}
     except DatabaseError as exc:
         logger.warning("Could not look up expected_otjh by id: %s", exc)
         return {}
@@ -384,8 +392,8 @@ def _otjh_by_legacy_title(components):
     try:
         with connections["enrolment"].cursor() as cur:
             cur.execute(
-                "SELECT module_catalogue_id, title FROM curriculum.modules "
-                "WHERE title = ANY(%s)",
+                read_sql("SELECT module_catalogue_id, title FROM curriculum.modules "
+                "WHERE title = ANY(%s)", connections['enrolment']),
                 [module_titles],
             )
             module_ids = {title: cat_id for cat_id, title in cur.fetchall()}
@@ -393,10 +401,10 @@ def _otjh_by_legacy_title(components):
                 return {}
 
             cur.execute(
-                "SELECT id, module_catalogue_id, title, week_number FROM curriculum.weeks "
+                read_sql("SELECT id, module_catalogue_id, title, week_number FROM curriculum.weeks "
                 "WHERE module_catalogue_id = ANY(%s) "
                 f"AND {visible_week_sql('weeks')} "
-                "ORDER BY module_catalogue_id, week_number, display_order",
+                "ORDER BY module_catalogue_id, week_number, display_order", connections['enrolment']),
                 [list(module_ids.values())],
             )
             weeks_by_title = {}   # (cat_id, title)       -> week_id
@@ -409,9 +417,9 @@ def _otjh_by_legacy_title(components):
                 return {}
 
             cur.execute(
-                "SELECT week_id, type, title, expected_otjh FROM curriculum.components "
+                read_sql("SELECT week_id, type, title, expected_otjh FROM curriculum.components "
                 "WHERE week_id = ANY(%s) "
-                "ORDER BY week_id, display_order",
+                "ORDER BY week_id, display_order", connections['enrolment']),
                 [list(set(weeks_by_title.values()))],
             )
             # Per week: exact display-title -> otjh, and ordered otjh-lists per humanised type.
@@ -489,8 +497,8 @@ def _resolve_week_ids(weeks):
     try:
         with connections["enrolment"].cursor() as cur:
             cur.execute(
-                "SELECT module_catalogue_id, title FROM curriculum.modules "
-                "WHERE title = ANY(%s) OR module_catalogue_id = ANY(%s)",
+                read_sql("SELECT module_catalogue_id, title FROM curriculum.modules "
+                "WHERE title = ANY(%s) OR module_catalogue_id = ANY(%s)", connections['enrolment']),
                 [module_titles, explicit_module_ids],
             )
             modules_by_title = {}
@@ -502,9 +510,9 @@ def _resolve_week_ids(weeks):
             scope_ids.update(next(iter(ids)) for ids in modules_by_title.values() if len(ids) == 1)
             if scope_ids:
                 cur.execute(
-                    "SELECT id, module_catalogue_id, title FROM curriculum.weeks "
+                    read_sql("SELECT id, module_catalogue_id, title FROM curriculum.weeks "
                     "WHERE module_catalogue_id = ANY(%s) "
-                    f"AND {visible_week_sql('weeks')}",
+                    f"AND {visible_week_sql('weeks')}", connections['enrolment']),
                     [sorted(scope_ids)],
                 )
                 weeks_by_module = {}
@@ -605,7 +613,7 @@ def _matching_module_ids_for_quiz_record(quiz_record, modules_by_id, explicit_mo
     return []
 
 
-def _append_week_quizzes(weeks, components, assigned_modules=None, *, strict=False, native_week_ids=False, resolved_metadata=None):
+def _append_week_quizzes(weeks, components, assigned_modules=None, *, strict=False, native_week_ids=False, resolved_metadata=None, reuse_loaded_quizzes=False):
     """Append published quizzes for the learner's weeks/modules.
 
     Visibility now honours explicit module assignments (curriculum.quiz_course_links)
@@ -683,12 +691,12 @@ def _append_week_quizzes(weeks, components, assigned_modules=None, *, strict=Fal
                 module_order = [mid for mid in module_order if mid in modules_by_id]
             elif module_order:
                 cur.execute(
-                    """
+                    read_sql("""
                     SELECT m.module_catalogue_id, m.title, COALESCE(m.programme_id, ''), COALESCE(m.programme_name, '')
                     FROM curriculum.modules m
                     WHERE m.module_catalogue_id = ANY(%s)
                       AND (m.deleted_at IS NULL OR COALESCE(m.deleted_via_parent, '') <> '')
-                    """,
+                    """, connections['enrolment']),
                     [module_order],
                 )
                 for module_id, module_title, programme_id, programme_name in cur.fetchall():
@@ -735,6 +743,8 @@ def _append_week_quizzes(weeks, components, assigned_modules=None, *, strict=Fal
                     explicit_week_ids_by_quiz_module = {}
 
                 explicit_quiz_ids = sorted(explicit_module_ids_by_quiz)
+                if reuse_loaded_quizzes:
+                    explicit_quiz_ids = [qid for qid in explicit_quiz_ids if qid not in quiz_rows_by_id]
                 if explicit_quiz_ids:
                     cur.execute(
                         """
@@ -754,6 +764,7 @@ def _append_week_quizzes(weeks, components, assigned_modules=None, *, strict=Fal
                     if _normalise_quiz_scope_value(meta.get("module"))
                 })
                 if module_titles:
+                    already_loaded = sorted(quiz_rows_by_id) if reuse_loaded_quizzes else []
                     cur.execute(
                         """
                         SELECT id, week_id, title, questions, duration, time_unit,
@@ -761,8 +772,8 @@ def _append_week_quizzes(weeks, components, assigned_modules=None, *, strict=Fal
                         FROM curriculum.quizzes
                         WHERE lower(COALESCE(status, '')) = 'published'
                           AND lower(COALESCE(module, '')) = ANY(%s)
-                        """,
-                        [module_titles],
+                        """ + (' AND NOT (id = ANY(%s))' if already_loaded else ''),
+                        [module_titles, *([already_loaded] if already_loaded else [])],
                     )
                     store_quiz_rows(cur.fetchall())
             represented = {
@@ -792,7 +803,7 @@ def _append_week_quizzes(weeks, components, assigned_modules=None, *, strict=Fal
                 quiz_ids = sorted(pending_quizzes)
                 quiz_refs = [str(quiz_id) for quiz_id in quiz_ids]
                 cur.execute(
-                    """
+                    read_sql("""
                     SELECT c.module_catalogue_id, c.settings_json->>'linkedQuizId'
                     FROM curriculum.components c
                     WHERE c.module_catalogue_id = ANY(%s)
@@ -807,7 +818,7 @@ def _append_week_quizzes(weeks, components, assigned_modules=None, *, strict=Fal
                     FROM curriculum.record_revisions r
                     WHERE r.entity_type = 'component' AND r.module_catalogue_id = ANY(%s)
                       AND r.snapshot->'settings_json'->>'linkedQuizId' = ANY(%s)
-                    """,
+                    """, connections['enrolment']),
                     [scope_ids, quiz_refs, scope_ids, quiz_ids, scope_ids, quiz_refs],
                 )
                 authored_quizzes = {(_s(module_id), str(quiz_id)) for module_id, quiz_id in cur.fetchall()}
@@ -1093,15 +1104,15 @@ def _cumulative_week_target(detail, learner_start_date=None, today=None):
         try:
             with connections["enrolment"].cursor() as cur:
                 cur.execute(
-                    "SELECT module_catalogue_id, start_date FROM curriculum.modules "
-                    "WHERE module_catalogue_id = ANY(%s)",
+                    read_sql("SELECT module_catalogue_id, start_date FROM curriculum.modules "
+                    "WHERE module_catalogue_id = ANY(%s)", connections['enrolment']),
                     [module_ids],
                 )
                 module_start_by_id = {module_id: start_date for module_id, start_date in cur.fetchall() if start_date}
 
                 cur.execute(
-                    "SELECT id, display_order, week_number FROM curriculum.weeks "
-                    "WHERE id = ANY(%s)",
+                    read_sql("SELECT id, display_order, week_number FROM curriculum.weeks "
+                    "WHERE id = ANY(%s)", connections['enrolment']),
                     [week_ids],
                 )
                 for week_id, display_order, week_number in cur.fetchall():
@@ -1524,6 +1535,7 @@ def _apply_cohort_schedule(detail, source):
     detail.update(_cohort_schedule(getattr(source, "cohort", ""), getattr(source, "programme", ""), cohort_id))
 
 
+from .activity_requirements import optional_video_fields
 from .point_structure import POINT_SETTINGS_SQL, point_projection
 from .audio_alternative import AUDIO_ALTERNATIVE_SETTINGS_SQL, audio_alternative_projection
 from .linked_recordings import (LINK_KEY, LINK_MODULE_KEY, LINKED_RECORDING_SETTINGS_SQL, MODULE_KEY,
@@ -1532,7 +1544,8 @@ from .linked_recordings import (LINK_KEY, LINK_MODULE_KEY, LINKED_RECORDING_SETT
 
 def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, compact=False,
                          live_session_ids=True, expected_otjh=False, strict=False, week_ids=None, identities_only=False,
-                         resolved_metadata=None, routing_only=False, compact_content=False, catalogue_facts=False):
+                         resolved_metadata=None, routing_only=False, compact_content=False, catalogue_facts=False,
+                         batch_modules=False, include_presentation=True):
     """Rebuild the module -> week -> component tree LIVE from the master
     authoring tables (curriculum.modules/weeks/components) so coach edits in the
     Module Builder show up immediately for already-enrolled learners.
@@ -1577,20 +1590,20 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                 master_module_title = {mid: title for mid, title in resolved_metadata['module_titles'].items() if mid in module_ids}
                 master_weeks = [row for row in resolved_metadata['weeks'] if row[1] in master_module_title]
             else:
-                module_sql = (
+                module_sql = read_sql(
                     "SELECT m.module_catalogue_id, m.title FROM curriculum.modules m "
                     "WHERE m.module_catalogue_id = ANY(%s) "
                     # An assignment is a learner-owned snapshot. Keep content that
                     # was cascade-hidden with its parent programme available to an
                     # already-assigned learner; a row deleted on its own remains
                     # excluded. ``deleted_via_parent`` distinguishes the two cases.
-                    "AND (m.deleted_at IS NULL OR COALESCE(m.deleted_via_parent, '') <> '')"
+                    "AND (m.deleted_at IS NULL OR COALESCE(m.deleted_via_parent, '') <> '')", connections['enrolment']
                 )
-                week_sql = (
+                week_sql = read_sql(
                     "SELECT id, module_catalogue_id, title, week_number, display_order "
                     "FROM curriculum.weeks WHERE module_catalogue_id = ANY(%s) "
                     f"AND {visible_week_sql('weeks')} "
-                    "ORDER BY module_catalogue_id, display_order, week_number, id"
+                    "ORDER BY module_catalogue_id, display_order, week_number, id", connections['enrolment']
                 )
                 # Read live: one row per module, and the statement has no ORDER
                 # BY, so its heap order (which reaches identities-only module
@@ -1608,9 +1621,16 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                     cur.execute(week_sql, [module_ids])
                     master_weeks = cur.fetchall()  # [(week_id, module_id, title, week_number, display_order)]
 
+            # Transcript text is authoring-only here: no field in this response
+            # consumes it. Large plans otherwise transfer every podcast's full
+            # transcript before opening even a single reading.
+            omitted_settings = (
+                "'lessonContent','speakerNotes','readingContent','transcript'"
+                if compact else "'lessonContent','speakerNotes'"
+            )
             settings_sql = (
                 "CASE WHEN jsonb_typeof(settings_json::jsonb) = 'object' "
-                "THEN settings_json::jsonb - 'lessonContent' - 'speakerNotes' "
+                f"THEN settings_json::jsonb - ARRAY[{omitted_settings}] "
                 "ELSE settings_json::jsonb END"
             )
             # Python str.strip's exact Unicode whitespace set, used by _s.
@@ -1637,7 +1657,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                     # My Learning's aggregate read needs live-session action
                     # identities, not lesson bodies or KSB/assignment metadata.
                     keys = ('sessionDate', 'sessionTime', 'sessionDateTimeUtc', 'teamsLiveSessionId',
-                            'teamsSessionNumber', 'teamsOccurrenceId', 'extraTeamsMeetingUrl', 'extraTeamsLiveSessionId')
+                            'teamsSessionNumber', 'teamsOccurrenceId', 'teamsCalendarBinding', 'extraTeamsMeetingUrl', 'extraTeamsLiveSessionId')
                     settings_sql += " || CASE WHEN lower(replace(btrim(type),'-','_'))='live_session' THEN jsonb_build_object(" + ','.join(
                         f"'{key}',settings_json->'{key}'" for key in keys) + ") ELSE '{}'::jsonb END"
             if compact and not identities_only:
@@ -1645,7 +1665,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                 # not download every lesson's HTML. The runner reads its one
                 # lesson separately, still scoped to this learner's modules.
                 settings_sql = (
-                    f"({settings_sql} - 'readingContent') || jsonb_build_object("
+                    f"({settings_sql}) || jsonb_build_object("
                     "'_readingContentAvailable', coalesce(regexp_replace("
                     "settings_json->>'readingContent', '<[^>]*>|&nbsp;|\\s', '', 'g'), '') <> '')"
                 )
@@ -1659,7 +1679,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                     "'<[^>]*>','','g'),'" + noise + "','','g')<>'' THEN 'content' ELSE '' END")
                 keys = tuple(dict.fromkeys((*_RESOURCE_URL_KEYS, 'videoUrl', 'embedCode',
                     'podcastUrl', 'audioUrl', 'liveSessionUrl', 'teamsMeetingUrl', 'teamsLiveSessionId',
-                    'teamsSessionNumber', 'recordingSeriesId', 'recordingSessionNumber', 'recordingDate',
+                    'teamsSessionNumber', 'teamsOccurrenceId', 'teamsCalendarBinding', 'recordingSeriesId', 'recordingSessionNumber', 'recordingDate',
                     'sessionDate', 'sessionTime', 'sessionDateTimeUtc', 'durationMinutes',
                     'learnerTitle', 'isMonthlyAssignment', 'assignmentTopics', 'assignmentBrief',
                     'assignmentContent', 'submissionInstructions', 'assignmentFileUrl', 'assignmentFileName',
@@ -1685,8 +1705,23 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                     "'readingReflectionPrompts','learnerGuidance','legacySettings'] "
                     f"ELSE ({settings_sql}) END")
 
-            # Presentation metadata survives all compact/identity paths.
-            settings_sql = f"({settings_sql}) || {POINT_SETTINGS_SQL} || {AUDIO_ALTERNATIVE_SETTINGS_SQL} || {LINKED_RECORDING_SETTINGS_SQL}"
+            # Material/week readers keep display metadata. Catalogue counts
+            # explicitly opt out so legacy lesson bodies are not transferred
+            # merely to decode a point label or an alternative audio URL.
+            if include_presentation:
+                settings_sql = f"({settings_sql}) || {POINT_SETTINGS_SQL} || {AUDIO_ALTERNATIVE_SETTINGS_SQL}"
+            settings_sql = f"({settings_sql}) || {LINKED_RECORDING_SETTINGS_SQL}"
+            settings_sql = (
+                f"({settings_sql}) || CASE WHEN settings_json ? 'optionalVideoComponentId' "
+                "THEN jsonb_build_object('optionalVideoComponentId', settings_json->'optionalVideoComponentId') "
+                "ELSE '{}'::jsonb END"
+            )
+            if identities_only and catalogue_facts and not include_presentation:
+                # Missing optional values are read with .get below. Avoid
+                # sending dozens of null properties per catalogue component,
+                # but retain an explicitly cleared quiz link: its presence
+                # suppresses fallback to an older normalized link.
+                settings_sql = f"jsonb_strip_nulls({settings_sql}) || {quiz_settings_sql}"
 
             detail_columns = (f"CASE WHEN coalesce(btrim(live_sessions_link,'{strip_chars}'),'')<>'' THEN 'content' END AS live_sessions_link, display_order, NULL AS ksb_mappings, "
                               "false AS reflection_required, NULL AS \"Reflection_Question\", false AS tutor_validation_required") if identities_only else (
@@ -1697,8 +1732,10 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                 # Keep ->> text semantics for dates independent of the native
                 # identity projection's JSON types and display overrides.
                 schedule_column = ', ' + COMPONENT_SCHEDULE_SETTINGS.replace('c.settings_json', 'settings_json')
+                if not include_presentation:
+                    schedule_column = ', jsonb_strip_nulls(' + schedule_column[2:] + ')'
             def component_sql(week_filter):
-                return (
+                return read_sql(
                     "SELECT id, week_id, module_catalogue_id, type, title, "
                     f"{description_sql} AS description, "
                     f"{settings_sql} AS settings_json, "
@@ -1711,7 +1748,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                        f"WHERE visible_parent.id=components.week_id "
                        f"AND visible_parent.module_catalogue_id=components.module_catalogue_id "
                        f"AND {visible_week_sql('visible_parent')})) " if catalogue_facts else '') +
-                    "ORDER BY week_id, display_order, id"
+                    "ORDER BY week_id, display_order, id", connections['enrolment']
                 )
 
             # Cached per module without the week filter; ``week_id = ANY`` is
@@ -1728,9 +1765,24 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                     key=lambda row: (content_cache.null_last(row[1]), content_cache.null_last(row[8]), row[0]),
                 )
             else:
-                cur.execute(component_sql(week_ids is not None),
-                            [module_ids, *([week_ids] if week_ids is not None else [])])
-                master_components = cur.fetchall()
+                # Bound detailed viewer reads per module when the cache misses;
+                # lightweight catalogue/week projections keep their batched read.
+                if batch_modules:
+                    module_batches = [module_ids[index:index + 4] for index in range(0, len(module_ids), 4)]
+                elif compact and not (identities_only or week_ids is not None or compact_content):
+                    module_batches = [[mid] for mid in module_ids]
+                else:
+                    module_batches = [module_ids]
+                master_components = []
+                statement = component_sql(week_ids is not None)
+                for module_batch in module_batches:
+                    cur.execute(statement, [module_batch, *([week_ids] if week_ids is not None else [])])
+                    master_components.extend(cur.fetchall())
+                if batch_modules:
+                    # Stable grouping preserves the database's order within each
+                    # module, including databases with a non-code-point collation.
+                    module_order = {mid: index for index, mid in enumerate(module_ids)}
+                    master_components.sort(key=lambda row: module_order[row[2]])
             if catalogue_facts and resolved_metadata is not None and 'schedule_components' in resolved_metadata:
                 # Preserve the date reader's ordering and module-level
                 # components; empty weeks are still supplied independently.
@@ -1780,12 +1832,12 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                 # The normalized links and their small quiz metadata formerly
                 # required two remote SELECTs. Keep the original reader for
                 # ambiguous multiply-linked components, with its tie behavior.
-                cur.execute("SELECT link.component_id,link.quiz_id,q.id,q.title,q.questions,q.duration,q.time_unit "
+                cur.execute(read_sql("SELECT link.component_id,link.quiz_id,q.id,q.title,q.questions,q.duration,q.time_unit "
                     "FROM curriculum.quiz_component_links link "
                     "JOIN curriculum.components component ON component.id=link.component_id "
                     "LEFT JOIN curriculum.quizzes q ON q.id=link.quiz_id "
                     "WHERE component.module_catalogue_id=ANY(%s) AND component.id=ANY(%s) "
-                    f"AND component.type='quiz' AND {visible_child_sql('component')}", [module_ids, component_ids])
+                    f"AND component.type='quiz' AND {visible_child_sql('component')}", connections['enrolment']), [module_ids, component_ids])
                 joined = cur.fetchall()
                 if len({row[0] for row in joined}) == len(joined):
                     batched_links = [(row[0], row[1]) for row in joined]
@@ -1810,24 +1862,24 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                         # The legacy reader has no explicit tie-break for
                         # multiply-linked components. Keep its original query
                         # for those records rather than choosing a new winner.
-                        cur.execute('SELECT link.component_id, link.quiz_id '
+                        cur.execute(read_sql('SELECT link.component_id, link.quiz_id '
                             'FROM curriculum.quiz_component_links link '
                             'JOIN curriculum.components component ON component.id = link.component_id '
                             "WHERE component.module_catalogue_id = ANY(%s) "
                             "AND component.id = ANY(%s) AND component.type = 'quiz' "
-                            f"AND {visible_child_sql('component')}", [module_ids, component_ids])
+                            f"AND {visible_child_sql('component')}", connections['enrolment']), [module_ids, component_ids])
                         quiz_links = cur.fetchall()
                     for component_id, quiz_id in quiz_links:
                         if component_id not in authored_quiz_component_ids:
                             quiz_id_by_component[component_id] = quiz_id
             elif component_ids and (not catalogue_facts or any(row[3] == 'quiz' for row in master_components)):
                 cur.execute(
-                    "SELECT link.component_id, link.quiz_id "
+                    read_sql("SELECT link.component_id, link.quiz_id "
                     "FROM curriculum.quiz_component_links link "
                     "JOIN curriculum.components component ON component.id = link.component_id "
                     "WHERE component.module_catalogue_id = ANY(%s) "
                     "AND component.id = ANY(%s) AND component.type = 'quiz' "
-                    f"AND {visible_child_sql('component')}",
+                    f"AND {visible_child_sql('component')}", connections['enrolment']),
                     [module_ids, component_ids],
                 )
                 for component_id, quiz_id in cur.fetchall():
@@ -1862,7 +1914,8 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                 live_ids = {(_s(mid), _s(cid)) for cid, wid, mid, ctype, *_ in master_components
                             if (mid, wid) in valid and _s(ctype).lower().replace('-', '_') == 'live_session'}
                 out_components = []
-                for cid, wid, mid, ctype, title, _, settings, link, *_ in master_components:
+                for component_row in master_components:
+                    cid, wid, mid, ctype, title, _, settings, link, *_ = component_row
                     if (mid, wid) not in valid:
                         continue
                     if isinstance(settings, str):
@@ -1893,10 +1946,18 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                                          if _s(ctype).lower().replace('-', '_') == 'recording_placeholder'
                                          and linked_module == _s(mid) and (linked_module, linked_id) in live_ids else {})
                     out_components.append({**week, 'componentId': cid, 'isQuiz': bool(quiz),
+                                           **optional_video_fields(cid, ctype, settings),
+                                           **({'expectedOtjh': float(component_row[13]) if component_row[13] is not None else None}
+                                              if expected_otjh else {}),
                                            **presentation_link,
-                                           'quizMeta': quiz, 'component': title, **point_projection(settings),
+                                           'quizMeta': quiz, 'component': title,
+                                           **(point_projection(settings) if include_presentation else {}),
                                            **({'type': ctype, 'sessionDate': _s(settings.get('sessionDate')) or None,
                                                'sessionDateTimeUtc': _s(settings.get('sessionDateTimeUtc')) or None,
+                                               **({'_liveSessionOccurrenceId': None if _s(settings.get('extraTeamsMeetingUrl')) else settings.get('teamsOccurrenceId')}
+                                                  if _s(ctype).strip().lower().replace('-', '_') == 'live_session' else {}),
+                                               'teamsSessionNumber': 1 if _s(settings.get('extraTeamsMeetingUrl')) else settings.get('teamsSessionNumber'),
+                                               **({'_liveSessionBindingBlocked': True} if settings.get('teamsCalendarBinding') in {'unverified', 'missing', 'ambiguous'} else {}),
                                                'teamsLiveSessionId': (_s(settings.get('extraTeamsLiveSessionId'))
                                                    if _s(settings.get('extraTeamsMeetingUrl')) else '')
                                                    or _s(settings.get('teamsLiveSessionId')) or None,
@@ -1920,6 +1981,10 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                 if items:
                     ksbs_by_component[comp_id] = items
 
+            # Only inline mappings take precedence over normalized rows. Keep
+            # this set fixed so appending the first row does not hide the rest.
+            inline_ksb_component_ids = set(ksbs_by_component)
+
             # The individual KSBs authored against each component. The learner
             # no longer picks KSBs by hand on completion — these are applied
             # automatically (see components.py), so the UI shows what will be
@@ -1933,14 +1998,14 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                 if cached_components is not None:
                     by_module = content_cache.module_rows(
                         cur, 'ksbm',
-                        "SELECT mapping.component_id, mapping.ksb_code, mapping.ksb_description, "
+                        read_sql("SELECT mapping.component_id, mapping.ksb_code, mapping.ksb_description, "
                         "mapping.classification, mapping.weight, mapping.weight_class, component.module_catalogue_id "
                         "FROM curriculum.ksb_mappings mapping "
                         "JOIN curriculum.components component ON component.id = mapping.component_id "
                         "WHERE component.module_catalogue_id = ANY(%s) "
                         f"AND {visible_child_sql('component')} "
                         f"AND {visible_child_sql('mapping')} "
-                        "ORDER BY mapping.component_id, mapping.ksb_code",
+                        "ORDER BY mapping.component_id, mapping.ksb_code", connections['enrolment']),
                         module_ids, 6,
                     )
                     if by_module is not None:
@@ -1959,17 +2024,17 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                         'WHERE component.module_catalogue_id = ANY(%s) AND component.id = ANY(%s) '
                         f"AND {visible_child_sql('component')} ")
                     cur.execute(
-                        f"SELECT mapping.component_id, mapping.ksb_code, {ksb_description}, "
+                        read_sql(f"SELECT mapping.component_id, mapping.ksb_code, {ksb_description}, "
                         "mapping.classification, mapping.weight, mapping.weight_class "
                         "FROM curriculum.ksb_mappings mapping "
                         + component_scope +
                         f"AND {visible_child_sql('mapping')} "
-                        "ORDER BY mapping.component_id, mapping.ksb_code",
+                        "ORDER BY mapping.component_id, mapping.ksb_code", connections['enrolment']),
                         [component_ids] if compact_content else [module_ids, component_ids],
                     )
                     mapping_rows = cur.fetchall()
                 for comp_id, code, description, classification, weight, weight_class in mapping_rows:
-                    if comp_id in ksbs_by_component:
+                    if comp_id in inline_ksb_component_ids:
                         continue
                     ksbs_by_component.setdefault(comp_id, []).append({
                         "code": _s(code),
@@ -1990,7 +2055,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                 from .attendance_lectures import SHARED_TEAMS_SOURCES_SQL
                 shared_cte = SHARED_TEAMS_SOURCES_SQL.rsplit('SELECT DISTINCT module_id,source_id FROM shared', 1)[0]
                 cur.execute(
-                    shared_cte + ", targets AS ("
+                    read_sql(shared_cte + ", targets AS ("
                     "SELECT module_catalogue_id AS module_id,module_catalogue_id AS source_id "
                     "FROM curriculum.modules WHERE module_catalogue_id=ANY(%s) "
                     "UNION SELECT module_id,source_id FROM shared) "
@@ -2000,7 +2065,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                     "JOIN curriculum.live_session_occurrences o ON o.live_session_id = s.id "
                     "WHERE lower(btrim(s.status)) NOT IN ('deleted', 'superseded', 'failed', 'cancelled', 'canceled') "
                     "AND lower(btrim(o.status)) NOT IN ('deleted', 'superseded', 'cancelled', 'canceled', 'failed') "
-                    "ORDER BY target.module_id, o.scheduled_start, o.session_number, o.id",
+                    "ORDER BY target.module_id, o.scheduled_start, o.session_number, o.id", connections['enrolment']),
                     [sorted(fallback_module_ids), sorted(fallback_module_ids)],
                 )
                 live_session_fallbacks = _live_session_occurrence_fallbacks(cur.fetchall())
@@ -2162,6 +2227,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
         comps_by_week.setdefault(week_id, []).append({
             "componentId": comp_id,
             **point_projection(settings),
+            **optional_video_fields(comp_id, ctype, settings),
             # Only selected (14th column) when the caller asked for expected_otjh.
             "expectedOtjh": float(component_otjh[0]) if component_otjh and component_otjh[0] is not None else None,
             "display": _display_quiz_title(linked_quiz["title"]) if linked_quiz else _display_component_title(ctype, display_title),
@@ -2194,6 +2260,9 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
             "resourceUrl": resource_url,
             "liveSessionUrl": live_session_url,
             "teamsLiveSessionId": teams_live_session_id,
+            **({'_liveSessionOccurrenceId': None if unconfirmed_calendar or extra_series_id else settings.get('teamsOccurrenceId')}
+               if normalised_type == 'live_session' else {}),
+            **({'_liveSessionBindingBlocked': True} if unconfirmed_calendar else {}),
             "additionalMeeting": normalised_type == "live_session" and bool(_s(settings.get("extraTeamsMeetingUrl"))),
             "teamsSessionNumber": teams_session_number,
             "recordingSeriesId": recording_series_id or None,
@@ -2267,6 +2336,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                     "moduleId": mid, "weekId": week_id, "componentId": comp["componentId"],
                     "type": comp["type"],
                     **point_projection(comp),
+                    **({"optionalVideo": True} if comp.get("optionalVideo") is True else {}),
                     "description": comp["description"],
                     "assignmentTopics": comp["assignmentTopics"],
                     "monthlyAssignment": comp["monthlyAssignment"],
@@ -2286,6 +2356,8 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                     "resourceUrl": comp["resourceUrl"],
                     "liveSessionUrl": comp["liveSessionUrl"],
                     "teamsLiveSessionId": comp["teamsLiveSessionId"],
+                    **({'_liveSessionOccurrenceId': comp['_liveSessionOccurrenceId']} if '_liveSessionOccurrenceId' in comp else {}),
+                    **({'_liveSessionBindingBlocked': True} if comp.get('_liveSessionBindingBlocked') else {}),
                     **({"additionalMeeting": True} if comp.get("additionalMeeting") else {}),
                     "teamsSessionNumber": comp["teamsSessionNumber"],
                     "recordingSeriesId": comp["recordingSeriesId"],
@@ -2401,6 +2473,8 @@ def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_vie
         detail["modules"], detail["week"], detail["components"],
         assigned_modules=assigned_modules,
         **({"compact": True} if compact else {}),
+        **({"batch_modules": True} if quiz_view else {}),
+        **({"strict": True} if activity_component_id else {}),
     )
     detail["components"] = _apply_programme_assignment_template(
         detail["components"], getattr(source, "programme", "")
@@ -2456,10 +2530,16 @@ def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_vie
         *approved_retained_components(progress_transfer_store.read_state(pk)['items'], current_module_ids)]
 
     from .live_session_progress import read_live_credits, supplement_component_progress
+    from .attendance_learning import annotate_learning, with_learning_requirements
+    lecture_credits = read_live_credits(source, components=(
+        _activity_module_components(detail['components'], activity_component_id)
+        if activity_component_id else detail['components']))
+    lecture_credits = with_learning_requirements(source, lecture_credits)
+    detail['components'] = annotate_learning(detail['components'], lecture_credits)
+    from .live_session_access import annotate_access
+    detail['components'] = annotate_access(source, detail['components'])
     detail['componentProgress'] = supplement_component_progress(
-        detail.get('componentProgress') or [], read_live_credits(source, components=(
-            _activity_module_components(detail['components'], activity_component_id)
-            if activity_component_id else detail['components'])))
+        detail.get('componentProgress') or [], lecture_credits)
 
     if compact:
         # Nullable optional fields dominate the JSON for large plans. Omission
@@ -2502,14 +2582,14 @@ def _authored_setting(source, component_id, setting_key, response_key):
     if not module_ids or not component_id:
         return None
     with connections["enrolment"].cursor() as cursor:
-        cursor.execute(f'''SELECT c.id, c.settings_json->>'{setting_key}'
+        cursor.execute(read_sql(f'''SELECT c.id, c.settings_json->>'{setting_key}'
             FROM curriculum.components c
             JOIN curriculum.modules m ON m.module_catalogue_id=c.module_catalogue_id
             JOIN curriculum.weeks w ON w.id=c.week_id AND w.module_catalogue_id=m.module_catalogue_id
             WHERE c.id=%s AND c.module_catalogue_id=ANY(%s)
               AND ''' + visible_child_sql('c') + '''
               AND (m.deleted_at IS NULL OR COALESCE(m.deleted_via_parent, '') <> '')
-              AND ''' + visible_week_sql('w'), [component_id, module_ids])
+              AND ''' + visible_week_sql('w'), cursor.db), [component_id, module_ids])
         row = cursor.fetchone()
     return {"componentId": row[0], response_key: _s(row[1]) or None} if row else None
 
@@ -2533,6 +2613,12 @@ def learner_detail(request, kind, pk):
         return _error(f"Database error: {exc}", 502)
 
     try:
+        if request.GET.get("content") == "quiz-list":
+            from .learner_quizzes import read_quiz_list
+            with measure_projection('learner-quiz-list', kind=kind, learner_id=pk):
+                response = JsonResponse(read_quiz_list(source, pk))
+            response['Cache-Control'] = 'private, no-store'
+            return response
         if request.GET.get("content") == "reading":
             reading = _reading_content(source, request.GET.get("component_id"))
             if reading is None:
@@ -2569,6 +2655,9 @@ def learner_detail(request, kind, pk):
             section=request.GET.get('content') or 'complete',
         ) as measurement:
             with measurement.stage('detail'):
+                if options.get('quiz_view'):
+                    with weekly_read_scope(), request_read_scope():
+                        return JsonResponse(build_learner_detail(source, pk, **options))
                 return JsonResponse(build_learner_detail(source, pk, **options))
     except ServiceError as exc:
         return _error(str(exc), exc.status)

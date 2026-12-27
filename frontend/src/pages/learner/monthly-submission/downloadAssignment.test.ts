@@ -14,7 +14,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(loadLearningReflectionSubmission).mockResolvedValue(submission);
   vi.mocked(createAssignmentPdf).mockResolvedValue({ attachment, finish });
-  vi.mocked(fetchEvidence).mockResolvedValue([{ id: 'f1', filename: 'answer.txt' } as any]);
+  vi.mocked(fetchEvidence).mockResolvedValue([{ id: 'f1', filename: 'answer.txt', status: 'approved' } as any]);
   vi.mocked(getEvidenceDownloadUrl).mockResolvedValue('/f1');
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -36,6 +36,15 @@ it('preserves full answers and escaped feedback', () => {
   expect(assignmentReport(submission)).toContain('My answer');
   expect(assignmentReport(submission)).toContain('&lt;script&gt;alert(1)&lt;/script&gt;\nFull feedback');
 });
+it('identifies an uploaded answer and includes it in an earlier attempt export', async () => {
+  const answerFile = { id: 'answer-1', name: 'Submitted work.pdf' };
+  vi.mocked(loadLearningReflectionSubmission).mockResolvedValue({ ...submission, assignmentAnswer: '', monthlyAssignment: { ...emptyMonthlyAssignment([], '2026-09'), answerFile } });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, headers: new Headers({ 'content-type': 'application/pdf' }), arrayBuffer: async () => new ArrayBuffer(0) }));
+  await buildAssignmentReport('commercial', '12', 'A5', '2026-09', 1);
+  expect(createAssignmentPdf).toHaveBeenCalledWith(expect.stringContaining('Submitted work.pdf'));
+  expect(getEvidenceDownloadUrl).toHaveBeenCalledWith('commercial', '12', 'answer-1');
+  expect(attachment).toHaveBeenCalledWith('Submitted work.pdf', expect.any(ArrayBuffer), 'application/pdf');
+});
 it('creates a PDF with only this assignment attachments', async () => {
   const bytes = new TextEncoder().encode('Submitted work').buffer;
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, headers: new Headers({ 'content-type': 'text/plain' }), arrayBuffer: async () => bytes }));
@@ -56,6 +65,11 @@ it('does not create an incomplete report when a file fails', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }));
   await expect(buildAssignmentReport('commercial', '12', 'A5')).rejects.toThrow('Could not download answer.txt');
   expect(finish).not.toHaveBeenCalled();
+});
+it('does not try to attach a file rejected by the upload scan', async () => {
+  vi.mocked(fetchEvidence).mockResolvedValue([{ id: 'rejected', filename: 'unsafe.pdf', status: 'rejected' }] as Awaited<ReturnType<typeof fetchEvidence>>);
+  await buildAssignmentReport('commercial', '12', 'A5');
+  expect(getEvidenceDownloadUrl).not.toHaveBeenCalled();
 });
 it('resolves imported documents to their actual file URL', async () => {
   vi.mocked(loadLearningReflectionSubmission).mockResolvedValue({ ...submission, legacyAssignment: { documents: [{ evidenceId: 42, part: 'report', name: 'Report.pdf' }] } } as StoredLearningReflectionSubmission);

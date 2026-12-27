@@ -17,8 +17,10 @@ from config.working_hours import UK, WORKING_DAY_START, WORKING_DAY_END, WORKING
 
 from login.permissions import require_access, _accesses_of
 from old_otjh.service import ServiceError
-from learner_api.canonical_learning import counts_as_completed, input_activity_date
+from learner_api.canonical_learning import allocations, counts_as_completed, input_activity_date
 from learner_api.current_learning import source_payload_metadata
+from learner_api.active_users import _manual_claimed_seconds, _selected_timer_seconds
+from learner_api.retake_timing import native_choices
 from . import schema_gate
 from . import learner_activity_attendance as attendance
 from .module_progress_metrics import completion_records, apply_ksb_metrics
@@ -66,8 +68,30 @@ def allowed(account, owner, module, grants=None):
     ))
 
 
-def recorded_hour_rows(records):
-    """Read stored allocations or verified native time from the same ledger.
+def selected_native_seconds(row):
+    """Use an explicitly saved Input/Timer choice, as learner progress does."""
+    source = str(row.get('time_tracking_source') or '').lower()
+    seconds = _selected_timer_seconds(row)
+    if seconds is None and (source.endswith(':input') or 'manual_input' in source) and 'import' not in source:
+        seconds = _manual_claimed_seconds(row)
+    return seconds if seconds is not None and isfinite(seconds) and seconds >= 0 else None
+
+
+def protected_native_months(records):
+    ids = sorted({int(row['learner_id']) for row in records
+                  if row.get('learner_id') is not None and row.get('actual_seconds') is None
+                  and not row.get('source_system') and row.get('accepted') is True
+                  and row.get('component_link_source') in {'direct', 'quiz_ref'}
+                  and row.get('kind') != 'activity_event'
+                  and row.get('submitted_at') and selected_native_seconds(row) is not None})
+    if not ids:
+        return {}
+    from learner_api.attendance_otjh import protected_months
+    return protected_months(ids, query, table)
+
+
+def recorded_hour_rows(records, *, protected=None):
+    """Read stored allocations, selected native time, or verified fallback time.
 
     Stored seconds, including zero, take priority. A native retry cannot add
     hours to a retained allocation or staff correction for the same activity.
@@ -81,7 +105,14 @@ def recorded_hour_rows(records):
                  and (row.get('accepted') is True or row.get('actual_basis') == 'staff:module-progress')}
     retained = {(row.get('learner_id'), source_payload_metadata(row.get('source_payload')).get('original_source_ref'))
                 for row in records if row.get('source_system')}
-    result, pending = [], {}
+    def frozen(row):
+        months = (protected or {}).get(int(row.get('learner_id') or 0), {})
+        if not months:
+            return False
+        return row.get('reporting_month') in months or any(part.get('reporting_month') in months for part in allocations(row))
+
+    frozen_keys = {activity_key(row) for row in records if frozen(row)}
+    result, pending, candidates = [], {}, []
     for row in records:
         if (row.get('actual_seconds') is not None or row.get('source_system')
                 or row.get('component_link_source') not in {'direct', 'quiz_ref'}
@@ -93,17 +124,23 @@ def recorded_hour_rows(records):
         if key in allocated or (row.get('learner_id'), f"progress:{row['id']}") in retained:
             continue
         projected = dict(row)
-        try:
-            seconds = float(row.get('verified_seconds'))
-        except (TypeError, ValueError, OverflowError):
-            seconds = None
+        seconds = None if key in frozen_keys else selected_native_seconds(row)
+        source = 'learner_progress_entries.claimed_seconds'
+        if seconds is None:
+            source = 'learner_progress_entries.verified_seconds'
+            try:
+                seconds = float(row.get('verified_seconds'))
+            except (TypeError, ValueError, OverflowError):
+                seconds = None
         if seconds is not None and isfinite(seconds) and seconds >= 0:
-            projected.update(actual_seconds=seconds, _hours_source='learner_progress_entries.verified_seconds')
+            projected.update(actual_seconds=seconds, _hours_source=source)
+        if key not in frozen_keys:
+            candidates.append(projected)
         previous = pending.get(key)
         if previous is None or (projected.get('actual_seconds') is not None, projected.get('actual_seconds') or 0) > (
                 previous.get('actual_seconds') is not None, previous.get('actual_seconds') or 0):
             pending[key] = projected
-    return result + list(pending.values())
+    return native_choices(result + list(pending.values()), candidates)
 
 
 def facts(records, override=None, *, hour_rows=None, completion_rows=None):
@@ -131,7 +168,7 @@ def facts(records, override=None, *, hour_rows=None, completion_rows=None):
         'statusSource': 'manual' if override else 'calculated',
         'actualOtjh': selected['actual_seconds'] / 3600 if selected and selected.get('actual_seconds') is not None else (0 if not records else None),
         # Missing allocations do not erase hours already persisted in the ledger.
-        # Keep their count separate; never substitute claimed or planned time.
+        # Keep their count separate; never substitute authored/planned time.
         'acceptedOtjh': sum((row.get('actual_seconds') or 0) / 3600 for row in eligible),
         'unallocatedAcceptedRecords': sum(row.get('actual_seconds') is None for row in eligible),
         'hoursSource': selected.get('_hours_source', 'learner_progress_entries.actual_seconds') if selected else 'learner_progress_entries.actual_seconds',
@@ -157,11 +194,13 @@ def load_records(learner_ids, component_ids, module_id=None):
     component_slots = ','.join(['%s'] * len(component_ids))
     matches = [f"coalesce(nullif(trim(curriculum_component_ref),''),nullif(trim(component_ref),'')) IN ({component_slots})"] if component_ids else []
     if module_id:
-        matches.append('module_ref=%s')
+        matches.append(f'''(module_ref=%s OR (nullif(trim(module_ref),'') IS NULL AND
+            (trim(module_title)=%s OR lower(trim(module_title))=(SELECT lower(trim(title))
+             FROM {table('modules', 'curriculum')} WHERE module_catalogue_id=%s))))''')
     return query(f'''SELECT * FROM {table('learner_progress_entries')}
         WHERE learner_id IN ({learner_slots}) AND ({' OR '.join(matches)})
           AND deleted_at IS NULL AND coalesce(kind,'') <> 'activity_event'
-          ORDER BY id''', [*learner_ids, *component_ids, *([module_id] if module_id else [])])
+          ORDER BY id''', [*learner_ids, *component_ids, *([module_id] * 3 if module_id else [])])
 
 
 def earlier_progress(rows, linked_keys, *, hour_rows=None):
@@ -209,7 +248,7 @@ def enrich(payload, account):
             WHERE learner_id IN ({slots}) AND module_id=%s''', [*learner_ids, payload['identifier']])}
     # The existing assignment roster is the membership authority. Ownership is
     # verified again on POST; this capability is only a UI hint.
-    owners = {str(row['id']): row for row in query(f'''SELECT id,enrolment_id,learner_type,coach_email FROM {table('learners')}
+    owners = {str(row['id']): row for row in query(f'''SELECT id,enrolment_id,aptem_id,learner_type,coach_email FROM {table('learners')}
         WHERE id IN ({','.join(['%s'] * len(learner_ids))})''', learner_ids)} if learner_ids else {}
     canonical_records = completion_records(loaded_records, owners, query, table)
     completion_by_component = defaultdict(list)
@@ -222,21 +261,33 @@ def enrich(payload, account):
             completion_by_component[(learner, component_reference(record))].append(record)
         else:
             earlier_rows[learner].append(record)
-    for record in recorded_hour_rows(canonical_records):
+    for record in recorded_hour_rows(canonical_records, protected=protected_native_months(canonical_records)):
         if component_reference(record) in current_components:
             hour_rows[(str(record['learner_id']), component_reference(record))].append(record)
         else:
             earlier_hour_rows[str(record['learner_id'])].append(record)
-    from . import views
-    modules = query(f'SELECT * FROM {table("modules", "curriculum")} WHERE module_catalogue_id=%s', [payload['identifier']])
+    from learner_api.module_hours import planned_module_sql, read_hour_records, project_module_hour_records, module_hour_summary
+    modules = query(f'SELECT m.*, {planned_module_sql()} AS component_planned_hours FROM {table("modules", "curriculum")} m WHERE module_catalogue_id=%s', [payload['identifier']])
     module = modules[0] if modules else {}
+    component_details = query(f'''SELECT c.id,c.type,c.settings_json,
+        coalesce(l.quiz_id,CASE WHEN c.settings_json->>'linkedQuizId' ~ '^[0-9]+$'
+            THEN (c.settings_json->>'linkedQuizId')::bigint END) AS quiz_id
+        FROM {table('components', 'curriculum')} c
+        LEFT JOIN {table('quiz_component_links', 'curriculum')} l ON l.component_id=c.id
+        WHERE c.module_catalogue_id=%s AND c.id IN ({','.join(['%s'] * len(component_ids))})''',
+        [payload['identifier'], *component_ids]) if component_ids else []
+    projected_hours = project_module_hour_records(owners.values(), read_hour_records(owners.values(), query), query)
+    summaries = {ident: module_hour_summary(projected_hours[int(ident)],
+        {'id': payload['identifier'], 'title': module.get('title')}, component_details) for ident in owners}
     attendance_components = {}
     occurrence_rows = []
+    register_attendance = {}
     if any(attendance.is_attendance(row) for row in plan):
-        attendance_components = {row['id']: row for row in query(f'''SELECT id,type,settings_json
-            FROM {table('components', 'curriculum')} WHERE module_catalogue_id=%s
-            AND type IN ('live_session','live-session','attendance','lecture')''', [payload['identifier']])}
+        attendance_components = {row['id']: row for row in component_details
+                                 if row['type'] in ('live_session','live-session','attendance','lecture')}
         occurrence_rows = attendance.occurrences(query, payload['identifier'], table)
+        from .module_attendance_register import read_attendance
+        register_attendance = read_attendance(plan, attendance_components, payload['identifier'], query, table, saved_rows=hour_rows)
     grants = _accesses_of(account) if account else frozenset()
     for row in plan:
         key = (str(row['learnerId']), row['componentId'])
@@ -247,12 +298,18 @@ def enrich(payload, account):
         row['statusSource'] = state['statusSource']
         row['canChangeStatus'] = bool(account and allowed(account, owners.get(key[0], {}), module, grants))
         if attendance.is_attendance(row):
+            row['registerAttendance'] = register_attendance[key]
+            if register_attendance[key]['status'] == 'present':
+                # Verified presence is a completion source, including when an
+                # older display override says Not Started. Keep saved history.
+                row.update(calculatedStatus='completed', displayStatus='completed',
+                           statusSource='attendance_register', canChangeStatus=False)
             lecture = attendance.context(attendance_components.get(row['componentId'], {}), occurrence_rows)
             row['lectureDate'] = lecture.get('date') or state.get('lectureDate')
             if lecture.get('unresolved'):
                 row['canChangeStatus'] = False
     payload['moduleProgressBasis'] = 'current_activities'
-    payload['moduleProgressHoursSource'] = 'Activity Log · accepted saved/verified seconds for current activities; module history reported separately'
+    payload['moduleProgressHoursSource'] = 'Activity Log · accepted saved or learner-selected time, with verified time as fallback; module history reported separately'
     totals = defaultdict(float)
     unallocated = defaultdict(int)
     completion = defaultdict(lambda: {'totalActivities': 0, 'completedActivities': 0, 'inProgressActivities': 0})
@@ -281,7 +338,7 @@ def enrich(payload, account):
         'completedActivities': sum(row['completedActivities'] for row in progress_rows),
         'totalActivities': sum(row['totalActivities'] for row in progress_rows),
         'earlierRecords': sum(row['earlierRecords'] for row in progress_rows),
-        'source': 'learner_progress_entries',
+        'source': 'learner_progress_entries + curriculum.live_session_learner_attendance',
     }
     historical_by_learner = {str(row['learnerId']): row for row in progress_rows}
     hours_rows = [{
@@ -299,6 +356,25 @@ def enrich(payload, account):
         'historicalTotal': sum(row['historicalOtjh'] for row in hours_rows),
         'historicalUnallocatedRecords': sum(row['historicalUnallocatedRecords'] for row in hours_rows),
         'source': payload['moduleProgressHoursSource'],
+    }
+    # Keep the original ledger summary intact for existing consumers/audits.
+    # The module total uses the learner's canonical Input/Timer, retake and
+    # attendance rules, including accepted retained work and quiz-only saves.
+    module_hours = []
+    for row in hours_rows:
+        summary = summaries.get(str(row['learnerId']), {})
+        module_hours.append({**row, 'plannedOtjh': float(module.get('component_planned_hours') or 0),
+            'achievedOtjh': summary.get('actual', 0), 'historicalOtjh': summary.get('historical', 0),
+            'unallocatedAcceptedRecords': summary.get('unallocated', 0),
+            'historicalUnallocatedRecords': summary.get('historical_unallocated', 0)})
+    payload['moduleProgressOtjh'] = {
+        **payload['activityLogOtjh'], 'learners': module_hours,
+        'achievedTotal': sum(row['achievedOtjh'] for row in module_hours),
+        'plannedTotal': sum(row['plannedOtjh'] for row in module_hours),
+        'historicalTotal': sum(row['historicalOtjh'] for row in module_hours),
+        'historicalUnallocatedRecords': sum(row['historicalUnallocatedRecords'] for row in module_hours),
+        'unallocatedAcceptedRecords': sum(row['unallocatedAcceptedRecords'] for row in module_hours),
+        'source': 'Accepted module time including retained activities; live attendance: 2.5 hours once per lecture, otherwise entered recording time',
     }
     apply_ksb_metrics(payload, canonical_records, query, table, connection)
 

@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import type { CoachingMeeting } from '@/api/coachingRecordings';
 import { useMemo } from 'react';
 import { periodBounds, type Period } from '@/pages/curriculum/recordings/filters';
@@ -47,23 +48,23 @@ export default function MeetingCalendar({ date, period, timeZone, meetings, tota
           // The end is exclusive: a meeting ending at midnight belongs to the previous day.
           const rows = loaded ? spans.filter(item => item.first <= day && item.last >= day).map(item => item.row) : [];
           return <section key={day} aria-label={`Meetings on ${day}`} className={`relative min-w-0 border-b border-r border-background-100 p-2 ${loaded ? 'bg-white' : 'bg-background-50'}`}>
-            <button type="button" aria-label={`Show meetings on ${day}`} aria-current={day === date ? 'date' : undefined}
+            <RecordingButton variant="surface" type="button" aria-label={`Show meetings on ${day}`} aria-current={day === date ? 'date' : undefined}
               className={`mb-2 min-h-9 min-w-9 rounded-lg px-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 ${day === date ? 'bg-primary-600 text-white' : 'text-foreground-700 hover:bg-primary-50'}`}
-              onClick={() => onSelectDay(day)}>{period === 'month' ? parseIsoDate(day).day : formatFullDate(day)}</button>
+              onClick={() => onSelectDay(day)}>{period === 'month' ? parseIsoDate(day).day : formatFullDate(day)}</RecordingButton>
             <div className="max-h-64 min-h-24 space-y-2 overflow-y-auto">
               {rows.slice(0, cellLimit).map(row => {
                 const phase = meetingPhase(row, now);
                 const title = meetingTitle(row);
-                return <button type="button" key={`${row.coachEmail}:${row.calendarEventId}:${row.startsAt}`} aria-label={`View ${title} on ${day}`}
+                return <RecordingButton variant="surface" type="button" key={`${row.coachEmail}:${row.calendarEventId}:${row.startsAt}`} aria-label={`View ${title} on ${day}`}
                   onClick={() => onSelectMeeting ? onSelectMeeting(row) : onSelectDay(day)} aria-pressed={selected === meetingKey(row)} className={`block w-full rounded-lg border-l-4 p-2 text-left text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 ${phase === 'cancelled' ? 'border-rose-400 bg-rose-50' : row.media.readyCount > 0 ? 'border-emerald-400 bg-emerald-50' : 'border-primary-400 bg-primary-50'}`}>
                   <span className="block font-semibold">{meetingDate(row.startsAt, timeZone) < day ? 'Continues' : clock(row.startsAt)} · {phaseLabels[phase]}</span>
                   <span className="mt-1 line-clamp-2 break-words font-semibold">{title}</span>
                   <span className="mt-1 block break-words">{coachName(row.coachEmail)}</span>
                   <span className="block break-words">{row.learnerIds.map(learnerName).join(', ') || 'No learner linked'}</span>
                   <span className="mt-1 block text-foreground-600">{recordingLabel(row.media)}</span>
-                </button>;
+                </RecordingButton>;
               })}
-              {rows.length > cellLimit && <button type="button" className="w-full rounded-lg bg-background-100 px-2 py-2 text-left text-xs font-semibold text-primary-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500" onClick={() => onSelectDay(day)}>+{rows.length - cellLimit} more · View day</button>}
+              {rows.length > cellLimit && <RecordingButton type="button" className="w-full rounded-lg bg-background-100 px-2 py-2 text-left text-xs font-semibold text-primary-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500" onClick={() => onSelectDay(day)}>+{rows.length - cellLimit} more · View day</RecordingButton>}
               {!loaded && <p className="text-xs text-foreground-400">Select this day to load meetings.</p>}
               {loaded && !rows.length && <p className="sr-only">No matching meetings loaded.</p>}
             </div>

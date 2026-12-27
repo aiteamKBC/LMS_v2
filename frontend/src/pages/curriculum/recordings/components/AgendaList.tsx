@@ -1,3 +1,4 @@
+import { RecordingButton } from '@/components/feature/RecordingControls';
 import type { Lecture } from "@/pages/curriculum/recordings/types";
 import {
   STATUS_META,
@@ -39,14 +40,14 @@ export default function AgendaList({
             : `Nothing is timetabled for ${formatFullDate(date)}.`}
         </p>
         {filtered ? (
-          <button
+          <RecordingButton
             type="button"
             onClick={onClearFilters}
             className="mt-4 inline-flex items-center gap-2 whitespace-nowrap rounded-md border border-primary-300 bg-primary-50 px-4 py-2 text-sm font-semibold text-primary-800 transition-colors hover:bg-primary-100"
           >
             <i className="ri-eraser-line" aria-hidden="true"></i>
             Clear search and filters
-          </button>
+          </RecordingButton>
         ) : null}
       </div>
     );
@@ -62,7 +63,7 @@ export default function AgendaList({
         const isSelected = lecture.id === selectedLectureId;
 
         return (
-          <button
+          <RecordingButton variant="surface"
             key={lecture.id}
             type="button"
             onClick={() => onSelectLecture(lecture)}
@@ -90,7 +91,7 @@ export default function AgendaList({
             <span className="flex items-center pr-0.5 text-foreground-400">
               <i className="ri-arrow-right-s-line text-xl" aria-hidden="true"></i>
             </span>
-          </button>
+          </RecordingButton>
         );
       })}
     </div>

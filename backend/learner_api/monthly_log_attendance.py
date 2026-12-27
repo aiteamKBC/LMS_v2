@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 from old_otjh.repository import query
 from .monthly_log_sources import decoded, row
+from .live_session_policy import LIVE_SESSION_CREDIT_MINUTES
 
 UK = ZoneInfo('Europe/London')
 SOURCE = 'live_session_learner_attendance'
@@ -67,22 +68,16 @@ def represented(lecture, records):
 
 
 def read_rows(owner, *, now):
-    """Add full scheduled hours for Present, completed occurrences only.
+    """Add fixed live credit for Present, completed occurrences only.
 
     The first signature freezes this supplement. Older signed months have no
     register rows in their capture and remain unchanged; newly signed months
     retain exactly the attendance reviewed, even if the register later changes.
     """
-    signatures = query('''SELECT report_month,signature_data
-        FROM "Learner".learner_monthly_signatures
-        WHERE learner_id=%s AND review_confirmed IS TRUE ORDER BY signed_at,id''', [owner['id']])
-    signed, result = set(), []
-    for signature in signatures:
-        month = signature['report_month']
-        if month in signed:
-            continue
-        signed.add(month)
-        capture = metadata(signature.get('signature_data'))
+    from .attendance_otjh import protected_months
+    protected = protected_months([owner['id']], query, attendance_only=True).get(int(owner['id']), {})
+    signed, result = set(protected), []
+    for month, capture in protected.items():
         for item in capture.get('rows') or []:
             if (isinstance(item, dict) and item.get('source_system') == SOURCE
                     and item.get('reporting_month') == month):
@@ -136,12 +131,13 @@ def read_rows(owner, *, now):
             continue
         lecture = matches[0]
         start, end = lecture['start'], lecture['end']
-        hours = (end.astimezone(timezone.utc) - start.astimezone(timezone.utc)).total_seconds() / 3600
+        planned = (end.astimezone(timezone.utc) - start.astimezone(timezone.utc)).total_seconds() / 3600
+        hours = LIVE_SESSION_CREDIT_MINUTES / 60
         local_start, local_end = start.astimezone(UK), end.astimezone(UK)
         title = f"{lecture['module_title'] or 'Live session'} — Session {lecture['session_number']}"
-        item = row(f'attendance:{occurrence}', local_start, title, 'Attendance', hours=hours, planned=hours,
+        item = row(f'attendance:{occurrence}', local_start, title, 'Attendance', hours=hours, planned=planned,
                    group=lecture['module_title'],
-                   note='Present in the learner attendance register. Full scheduled lecture hours credited.')
+                   note='Present in the learner attendance register. Fixed live lecture credit: 2h 30m.')
         item.update(source_system=SOURCE, reporting_month=lecture['session_date'][:7],
                     activity_date=lecture['session_date'], actual_hours_recorded=True,
                     actual_status_label='Accepted',

@@ -1,4 +1,5 @@
 import type { SubmissionAttempt } from '@/api/assignmentAttempts';
+import { FormattedFeedback } from '@/components/feature/FormattedFeedback';
 
 const labels: Record<string, string> = {
   submitted_for_tutor_review: 'Awaiting coach review', pending: 'Awaiting coach review',
@@ -20,7 +21,9 @@ export function AssignmentAttemptHistory({ attempts }: { attempts: SubmissionAtt
       <summary className="cursor-pointer text-sm font-semibold">Attempt {attempt.number} — {labels[attempt.status] || attempt.status}{attempt.submittedAt && <span className="ml-2 font-normal text-slate-600">{dateLabel(attempt.submittedAt)} (UK time)</span>}</summary>
       <div className="mt-3 space-y-3 text-sm">
         <div><h4 className="font-semibold">Submitted answer</h4><p className="whitespace-pre-wrap break-words">{attempt.answer || 'No written answer recorded.'}</p></div>
-        <div><h4 className="font-semibold">Coach feedback</h4><p className="whitespace-pre-wrap break-words">{attempt.coachFeedback || 'No feedback recorded yet.'}</p></div>
+        <div><h4 className="font-semibold">Coach feedback</h4>{attempt.coachFeedback
+          ? <FormattedFeedback value={attempt.coachFeedback} className="break-words" />
+          : <p>No feedback recorded yet.</p>}</div>
         {(attempt.reviewedBy || attempt.reviewedAt) && <p className="text-slate-600">Reviewed by {attempt.reviewedBy || 'Coach'}{attempt.reviewedAt ? ` — ${dateLabel(attempt.reviewedAt)} (UK time)` : ''}</p>}
       </div>
     </details>)}

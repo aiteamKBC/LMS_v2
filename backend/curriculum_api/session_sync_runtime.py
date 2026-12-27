@@ -46,8 +46,9 @@ def run_worker(*, series_id=None, scheduled=False):
     output = io.StringIO()
     try:
         close_old_connections()
+        # A single series is one item; the scheduled pass uses SESSION_RESULTS_BATCH_SIZE
         call_command('process_session_results', scheduled=scheduled,
-                     limit=1 if series_id else 10,
+                     limit=1 if series_id else None,
                      live_session_ids=[series_id] if series_id else [],
                      stdout=output, stderr=io.StringIO())
     except CommandError as error:
@@ -82,7 +83,24 @@ def run_reviewer():
         connections.close_all()
 
 
+def _signals():
+    if os.environ.get('LMS_GRAPH_WAKEUPS', '').lower() != 'true':
+        return False
+    from coach_api.graph_wakeup import enabled
+    return enabled()
+
+
 def _automatic_loop():
+    if _signals():
+        from coach_api import graph_wakeup
+        from curriculum_api.management.commands.run_session_jobs import serve
+        wake = threading.Event()
+        listener = graph_wakeup.Listener(session=wake.set).start()
+        try:
+            serve(_stop, wake, None, listener.connected, foreground=_wait_for_foreground)
+        finally:
+            listener.close()
+        return
     while not _stop.is_set():
         try:
             if not _wait_for_foreground():
@@ -170,10 +188,13 @@ def start_automatic_sync():
     from django.conf import settings
     if getattr(settings, 'CHAT_TEST_MODE', False) or getattr(settings, 'RUN_APP_ON_TEST_BRANCH', False):
         return False
+    signals = _signals()
     with _lock:
         for current, target, name in (
                 (_automatic_thread, _automatic_loop, 'session-results-auto'),
                 (_review_thread, _review_loop, 'session-recording-review')):
+            if signals and target is _review_loop:
+                continue
             if current is not None and current.is_alive():
                 continue
             try:
@@ -187,7 +208,7 @@ def start_automatic_sync():
             else:
                 _review_thread = thread
         return (_automatic_thread is not None and _automatic_thread.is_alive()
-                and _review_thread is not None and _review_thread.is_alive())
+                and (signals or (_review_thread is not None and _review_thread.is_alive())))
 
 
 def _manual_run(series_id):
@@ -207,6 +228,9 @@ def start_requested_sync(series_id):
     """
     with _lock:
         if series_id in _manual_series or len(_manual_series) >= MAX_MANUAL_WORKERS:
+            if _signals():
+                from coach_api import graph_wakeup
+                graph_wakeup.notify('session')
             return False
         _manual_series.add(series_id)
         try:

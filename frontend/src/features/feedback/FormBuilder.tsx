@@ -1,8 +1,12 @@
+import { LoadingControl } from '@/components/feature/LoadingSkeleton';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as SelectPrimitive from '@radix-ui/react-select';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import Swal from 'sweetalert2';
-import { QRCodeSVG } from 'qrcode.react';
+import { assignedFeedbackPath } from '@/lib/assignedFeedback';
+import { FeedbackQrCard } from './FeedbackQrCard';
+import { FeedbackQrPublicationSettings } from './FeedbackQrPublicationSettings';
+import { FEEDBACK_TYPE_LABELS } from './feedbackDashboardData';
 import { feedbackApi, type FeedbackCurriculumOptions, type FeedbackFormInput, type FeedbackQuestion, type FeedbackQuestionType, type FeedbackSection } from '@/api/feedback';
 import { FeedbackFormHeader, FeedbackStepProgress, FormRenderer } from './FormRenderer';
 import { FEEDBACK_SECTION_ICONS } from './formPresentation';
@@ -12,11 +16,12 @@ import { QuestionAnalyticsSettings } from './QuestionAnalyticsSettings';
 import { FormScoringSetup } from './FormScoringSetup';
 import { analyticsForNewType, withAnswerOptions } from './questionAnalyticsConfig';
 import scoringStyles from './ScoringSetup.module.css';
+import { questionLink } from './questionLink';
 
 type BuilderSelectOption = { value: string; label: string; description: string; icon: string };
 
 const QUESTION_TYPES: { value: FeedbackQuestionType; label: string }[] = [
-  ['short_text', 'Short Text'], ['long_text', 'Long Text'], ['yes_no', 'Yes / No'],
+  ['short_text', 'Short Text'], ['long_text', 'Long Text'], ['yes_no', 'Yes / No'], ['yes_no_link', 'Yes / No with Link'],
   ['single_choice', 'Single Choice'], ['multiple_choice', 'Multiple Choice'], ['dropdown', 'Dropdown'],
   ['rating', 'Rating Scale'], ['likert', 'Likert Scale'], ['number', 'Number'], ['date', 'Date'],
   ['name', 'Name'], ['email', 'Email'], ['photo_upload', 'Photo Upload'],
@@ -31,6 +36,7 @@ const FORM_TYPE_OPTIONS: BuilderSelectOption[] = [
   { value: 'post_epa_review', label: 'EPA Feedback', description: 'Sent to the learner after a completed Gateway Review', icon: 'ri-award-line' },
   { value: 'post_progress_review_employer', label: 'Progress Review – Employer Feedback', description: 'Sent to the employer after a completed progress review', icon: 'ri-building-line' },
   { value: 'post_event', label: 'Post-event feedback', description: 'Collect feedback after an event', icon: 'ri-calendar-check-line' },
+  { value: 'attendee_feedback', label: 'Online Event Feedback', description: 'Import attendees; learners respond in LMS and guests receive a private email link', icon: 'ri-file-excel-2-line' },
   { value: 'event_rsvp', label: 'Event RSVP', description: 'Collect attendance choices and extra responses', icon: 'ri-mail-send-line' },
   { value: 'general', label: 'General feedback', description: 'A flexible form for manual feedback collection', icon: 'ri-chat-poll-line' },
 ];
@@ -52,11 +58,13 @@ const emptyForm = (): FeedbackFormInput => ({
 export function FormBuilder() {
   const { formId } = useParams();
   const navigate = useNavigate();
+  const { state } = useLocation();
   const [model, setModel] = useState<FeedbackFormInput>(emptyForm);
   const [curriculumOptions, setCurriculumOptions] = useState<FeedbackCurriculumOptions>(emptyCurriculumOptions);
   const [curriculumError, setCurriculumError] = useState('');
   const [curriculumLoading, setCurriculumLoading] = useState(false);
   const [locked, setLocked] = useState(false);
+  const [publishedFormType, setPublishedFormType] = useState<FeedbackFormInput['formType'] | null>(null);
   const [versionInfo, setVersionInfo] = useState<{ version: number; willCreateVersion: boolean } | null>(null);
   const [preview, setPreview] = useState(false);
   const [previewStep, setPreviewStep] = useState(0);
@@ -64,51 +72,8 @@ export function FormBuilder() {
   const [selectedQuestionIndex, setSelectedQuestionIndex] = useState(0);
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [saving, setSaving] = useState(false);
-  const [linkCopied, setLinkCopied] = useState(false);
   const questionSettingsRef = useRef<HTMLElement>(null);
-  const lectureFeedbackUrl = `${window.location.origin}/lecture-feedback`;
-
-  async function downloadLectureQr() {
-    const svg = document.getElementById('live-sessions-feedback-qr');
-    if (!(svg instanceof SVGSVGElement)) return;
-    try {
-      const qrImage = new Image();
-      await new Promise<void>((resolve, reject) => {
-        qrImage.onload = () => resolve();
-        qrImage.onerror = () => reject(new Error('QR image could not be loaded.'));
-        qrImage.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(svg))}`;
-      });
-
-      const canvas = document.createElement('canvas');
-      canvas.width = 900;
-      canvas.height = 1050;
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('QR image could not be prepared.');
-      context.fillStyle = '#e9def8';
-      context.fillRect(0, 0, 900, 1050);
-      context.fillStyle = '#ffffff';
-      context.fillRect(120, 160, 660, 660);
-      context.imageSmoothingEnabled = false;
-      context.drawImage(qrImage, 200, 240, 500, 500);
-      context.fillStyle = '#361067';
-      context.textAlign = 'center';
-      context.font = 'bold 42px Arial, sans-serif';
-      context.fillText('Live Sessions Feedback', 450, 110);
-      context.font = '24px Arial, sans-serif';
-      context.fillText(lectureFeedbackUrl, 450, 875, 760);
-      context.font = '20px Arial, sans-serif';
-      context.fillText('Kent Business College', 450, 970);
-
-      const link = document.createElement('a');
-      link.href = canvas.toDataURL('image/png');
-      link.download = 'kbc-live-sessions-feedback-qr.png';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-    } catch {
-      void Swal.fire({ icon: 'error', title: 'Could not download QR' });
-    }
-  }
+  const feedbackTypeLabel = FEEDBACK_TYPE_LABELS[model.formType];
 
   const presentationSections = useMemo(() => lecturePresentationSections(model.formType, model.sections), [model.formType, model.sections]);
   const presentationStep = Math.min(previewStep, Math.max(presentationSections.length - 1, 0));
@@ -117,6 +82,7 @@ export function FormBuilder() {
     if (!formId) return;
     feedbackApi.getForm(Number(formId)).then(({ form }) => {
       setLocked(form.structureLocked);
+      setPublishedFormType(form.status === 'published' && form.isCurrent !== false ? form.formType : null);
       setVersionInfo({ version: form.version || 1, willCreateVersion: Boolean(form.willCreateVersion) });
       setModel({
         title: form.title, formType: form.formType || 'general',
@@ -231,11 +197,16 @@ export function FormBuilder() {
   async function save() {
     setSaving(true);
     try {
+      if (!locked) {
+        const invalidLink = model.sections.flatMap(section => section.questions)
+          .find(question => question.type === 'yes_no_link' && !questionLink(question.config));
+        if (invalidLink) throw new Error(`Question "${invalidLink.text || 'Untitled'}" needs link text (up to 255 characters) and a valid http:// or https:// link URL (up to 2048 characters).`);
+      }
       const result = formId
         ? await feedbackApi.updateForm(Number(formId), locked ? { ...model, sections: undefined } : model)
         : await feedbackApi.createForm(model);
       await Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: result.form.version > 1 ? `Version ${result.form.version} saved` : 'Draft saved', timer: 1600, showConfirmButton: false });
-      navigate(`/engagement/reports/feedback/forms/${result.form.id}/edit`, { replace: true });
+      navigate(`/engagement/reports/feedback/forms/${result.form.id}/edit`, { replace: true, state });
     } catch (error) {
       await Swal.fire({ icon: 'error', title: 'Could not save form', text: error instanceof Error ? error.message : 'Unexpected error.' });
     } finally { setSaving(false); }
@@ -252,7 +223,7 @@ export function FormBuilder() {
   return <div className="mx-auto max-w-[1480px] space-y-6 p-4 sm:p-6">
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div>
-        <button type="button" onClick={() => navigate('/engagement/reports/feedback')} className="mb-3 inline-flex items-center gap-1.5 text-xs font-semibold text-primary-600 transition-colors hover:text-primary-800">
+        <button type="button" onClick={() => state?.fromFeedback ? navigate(-1) : navigate('/engagement/reports/feedback?tab=forms', { replace: true })} className="mb-3 inline-flex items-center gap-1.5 text-xs font-semibold text-primary-600 transition-colors hover:text-primary-800">
           <i className="ri-arrow-left-line text-sm" aria-hidden="true" /> Back to Feedback
         </button>
         <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground-900 sm:text-3xl">{formId ? 'Edit feedback form' : 'Create feedback form'}</h1>
@@ -265,7 +236,7 @@ export function FormBuilder() {
     </div>
     {locked && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">Questions and sections are locked because a learner has started this form. Form details and dates can still be updated.</div>}
     {versionInfo?.willCreateVersion && <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-blue-800">You are editing version {versionInfo.version}. Saving creates a new version for future deliveries; previous responses stay unchanged.</div>}
-    {preview ? <div className="mx-auto max-w-4xl rounded-2xl border border-foreground-200/70 bg-white p-6 shadow-xl sm:p-8">{model.formType === 'post_lecture' && <p className="mb-4 text-xs text-primary-700">Bank preview shows all questions. Each lecture will show only its saved random selection.</p>}<FeedbackFormHeader title={model.title || 'Untitled feedback form'} description={model.description} instructions={model.instructions} /><FeedbackStepProgress sections={presentationSections} activeSection={presentationStep} onStepChange={setPreviewStep} /><FormRenderer sections={presentationSections} activeSection={presentationStep} answers={{}} readOnly /><div className="mt-7 grid grid-cols-3 items-center border-t border-foreground-100 pt-5"><div>{presentationStep > 0 && <button type="button" onClick={() => setPreviewStep(value => value - 1)} className="rounded-md bg-[#34405f] px-6 py-2.5 text-xs font-semibold text-white">Back</button>}</div><div className="flex justify-center">{presentationStep < presentationSections.length - 1 && <button type="button" onClick={() => setPreviewStep(value => value + 1)} className="rounded-md bg-[#34405f] px-6 py-2.5 text-xs font-semibold text-white">Next</button>}</div><p className="text-right text-xs text-foreground-500">{presentationStep + 1}/{presentationSections.length}</p></div></div> : <>
+    {preview ? <div className="mx-auto max-w-4xl rounded-2xl border border-foreground-200/70 bg-white p-6 shadow-xl sm:p-8">{model.formType === 'post_lecture' && <p className="mb-4 text-xs text-primary-700">Bank preview shows all questions. Each lecture will show only its saved random selection.</p>}<FeedbackFormHeader title={model.title || 'Untitled feedback form'} description={model.description} instructions={model.instructions} /><FeedbackStepProgress sections={presentationSections} activeSection={presentationStep} onStepChange={setPreviewStep} /><FormRenderer sections={presentationSections} activeSection={presentationStep} answers={{}} readOnly preview /><div className="mt-7 grid grid-cols-3 items-center border-t border-foreground-100 pt-5"><div>{presentationStep > 0 && <button type="button" onClick={() => setPreviewStep(value => value - 1)} className="rounded-md bg-[#34405f] px-6 py-2.5 text-xs font-semibold text-white">Back</button>}</div><div className="flex justify-center">{presentationStep < presentationSections.length - 1 && <button type="button" onClick={() => setPreviewStep(value => value + 1)} className="rounded-md bg-[#34405f] px-6 py-2.5 text-xs font-semibold text-white">Next</button>}</div><p className="text-right text-xs text-foreground-500">{presentationStep + 1}/{presentationSections.length}</p></div></div> : <>
       <div className="space-y-6">
       <section className="overflow-hidden rounded-2xl border border-foreground-200/70 bg-white shadow-sm">
         <div className="flex items-start gap-3 border-b border-foreground-100 bg-background-50/70 px-5 py-4">
@@ -288,27 +259,24 @@ export function FormBuilder() {
           {model.deliveryScope === 'module' && <>
             {curriculumError && <div role="alert" className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700"><span>{curriculumError}</span><button type="button" disabled={curriculumLoading} onClick={() => void loadCurriculumOptions()} className="shrink-0 rounded-md border border-red-300 bg-white px-3 py-1.5 font-semibold disabled:opacity-50">Retry</button></div>}
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <ScopeSelect label="Programme" value={model.programmeId} disabled={locked || curriculumLoading} options={curriculumOptions.programmes} placeholder={curriculumLoading ? 'Loading programmes...' : 'Choose programme'} onChange={programmeId => setModel(current => ({ ...current, programmeId, cohortId: '', groupId: '', moduleCatalogueId: '' }))} />
+            {<LoadingControl loading={(curriculumLoading)}><ScopeSelect label="Programme" value={model.programmeId} disabled={locked || curriculumLoading} options={curriculumOptions.programmes} placeholder={curriculumLoading ? 'Loading programmes...' : 'Choose programme'} onChange={programmeId => setModel(current => ({ ...current, programmeId, cohortId: '', groupId: '', moduleCatalogueId: '' }))} /></LoadingControl>}
             <ScopeSelect label="Cohort" value={model.cohortId} disabled={locked || !model.programmeId} options={cohorts} placeholder="Choose cohort" onChange={cohortId => setModel(current => ({ ...current, cohortId, groupId: '', moduleCatalogueId: '' }))} />
             <ScopeSelect label="Group" value={model.groupId} disabled={locked || !model.cohortId} options={groups} placeholder="Choose group" onChange={groupId => setModel(current => ({ ...current, groupId, moduleCatalogueId: '' }))} />
             <ScopeSelect label="Module" value={model.moduleCatalogueId} disabled={locked || !model.groupId} options={modules} placeholder="Choose module" onChange={moduleCatalogueId => setModel(current => ({ ...current, moduleCatalogueId }))} />
             </div>
           </>}
         </div>}
-        {model.formType === 'post_lecture' && <div className="rounded-xl border border-primary-100 bg-white p-4 md:col-span-2">
-          <h3 className="text-sm font-semibold text-foreground-900">One Live Sessions Feedback QR</h3>
-          <p className="mt-1 text-xs text-foreground-500">Use this same QR for every Live Sessions form. The learner enters their Aptem or LMS email, then sees their latest available lecture and module without signing in.</p>
-          <p className="mt-1 text-xs text-amber-700">Email is not verified. Anyone who knows a learner's email could respond as them.</p>
-          <div className="mx-auto mt-4 max-w-sm rounded-xl bg-primary-50 p-5 text-center">
-            <div className="mx-auto w-fit rounded-lg bg-white p-3"><QRCodeSVG id="live-sessions-feedback-qr" value={lectureFeedbackUrl} size={200} level="M" marginSize={1} title="Live Sessions Feedback QR" /></div>
-            <p className="mt-3 break-all text-xs text-foreground-700">{lectureFeedbackUrl}</p>
-            <p className="mt-2 text-xs text-foreground-600">The same code works for every lecture.</p>
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
-              <button type="button" className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-700 underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500" onClick={() => void downloadLectureQr()}><i className="ri-download-line" aria-hidden="true" />Download QR</button>
-              <button type="button" className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary-700 underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500" onClick={() => void navigator.clipboard.writeText(lectureFeedbackUrl).then(() => { setLinkCopied(true); window.setTimeout(() => setLinkCopied(false), 1600); }).catch(() => void Swal.fire({ icon: 'error', title: 'Could not copy link' }))}><i className="ri-link" aria-hidden="true" />{linkCopied ? 'Link copied' : 'Copy link'}</button>
-            </div>
-          </div>
-        </div>}
+        {model.formType === 'post_lecture' ? <FeedbackQrCard heading="One Live Sessions Feedback QR" title="Live Sessions Feedback"
+          description="Use this same QR for every Live Sessions form. The learner enters their Aptem or LMS email, then sees their latest available lecture and module without signing in."
+          warning="Email is not verified. Anyone who knows a learner's email could respond as them."
+          url={`${window.location.origin}/lecture-feedback`} filename="kbc-live-sessions-feedback-qr.png" />
+        : <FeedbackQrCard key={model.formType} heading={`${feedbackTypeLabel} QR`} title={feedbackTypeLabel}
+          description="Anyone with this QR link can open the selected form and submit feedback using their email."
+          url={`${window.location.origin}${assignedFeedbackPath(model.formType)}`}
+          filename={`kbc-${model.formType.replaceAll('_', '-')}-feedback-qr.png`}>
+          {formId ? <FeedbackQrPublicationSettings key={`${formId}:${model.formType}`} formId={Number(formId)} published={publishedFormType === model.formType} />
+            : <p className="mt-2 text-xs text-foreground-500">Save and publish the form to select it for the QR.</p>}
+        </FeedbackQrCard>}
         </div>
       </section>
 
@@ -366,8 +334,14 @@ export function FormBuilder() {
           {activeQuestion ? <div className="space-y-4 p-4">
             <div className="rounded-xl border border-primary-100 bg-primary-50/50 p-3"><p className="text-[10px] font-bold uppercase tracking-wide text-primary-600">Selected question</p><p className="mt-1 truncate text-xs font-semibold text-foreground-900">{activeQuestion.text || `Question ${activeQuestionIndex + 1}`}</p><p className="mt-0.5 text-[10px] text-foreground-500">{activeSection.title}</p></div>
             <label className="block text-xs font-semibold text-foreground-700">Question text<input disabled={locked} className={`${field} mt-1.5`} placeholder="Question text" value={activeQuestion.text} onChange={event => updateQuestion(activeSectionIndex, activeQuestionIndex, { text: event.target.value })} /></label>
-            <label className="block text-xs font-semibold text-foreground-700">Question type<select disabled={locked || activeSectionIndex === closingIndex} aria-label={`Question ${activeQuestionIndex + 1} type`} className={`${field} mt-1.5`} value={activeQuestion.type} onChange={event => { const type = event.target.value as FeedbackQuestionType; updateQuestion(activeSectionIndex, activeQuestionIndex, { type, config: { ...(CHOICE_TYPES.has(type) ? { options: ['Option 1', 'Option 2'] } : type === 'rating' ? { min: 1, max: 5, display: 'stars' as const, labels: ['', '', '', '', ''] } : {}), ...analyticsForNewType(activeQuestion, type) } }); }}>{QUESTION_TYPES.map(type => <option key={type.value} value={type.value}>{type.label}</option>)}</select></label>
+            <label className="block text-xs font-semibold text-foreground-700">Question type<select disabled={locked || activeSectionIndex === closingIndex} aria-label={`Question ${activeQuestionIndex + 1} type`} className={`${field} mt-1.5`} value={activeQuestion.type} onChange={event => { const type = event.target.value as FeedbackQuestionType; updateQuestion(activeSectionIndex, activeQuestionIndex, { type, config: { ...(CHOICE_TYPES.has(type) ? { options: ['Option 1', 'Option 2'] } : type === 'rating' ? { min: 1, max: 5, display: 'stars' as const, labels: ['', '', '', '', ''] } : {}), ...analyticsForNewType(activeQuestion, type) } }); }}>{QUESTION_TYPES.filter(type => model.formType !== 'attendee_feedback' || type.value !== 'photo_upload').map(type => <option key={type.value} value={type.value}>{type.label}</option>)}</select></label>
             <label className="block text-xs font-semibold text-foreground-700">Help text <span className="font-normal text-foreground-400">(optional)</span><textarea disabled={locked} className={`${field} mt-1.5`} rows={3} placeholder="Add guidance for learners" value={activeQuestion.helpText} onChange={event => updateQuestion(activeSectionIndex, activeQuestionIndex, { helpText: event.target.value })} /></label>
+            {activeQuestion.type === 'yes_no_link' && <fieldset disabled={locked} className="space-y-3 rounded-xl border border-primary-100 bg-primary-50/30 p-3">
+              <legend className="px-1 text-xs font-bold text-primary-800">Link shown after Yes</legend>
+              <label className="block text-xs font-semibold text-foreground-700">Link text<input className={`${field} mt-1.5`} maxLength={255} placeholder="Book an information session" value={activeQuestion.config.linkLabel || ''} onChange={event => updateQuestion(activeSectionIndex, activeQuestionIndex, { config: { ...activeQuestion.config, linkLabel: event.target.value } })} /></label>
+              <label className="block text-xs font-semibold text-foreground-700">Link URL<input type="url" className={`${field} mt-1.5`} maxLength={2048} placeholder="https://example.com/book" value={activeQuestion.config.linkUrl || ''} onChange={event => updateQuestion(activeSectionIndex, activeQuestionIndex, { config: { ...activeQuestion.config, linkUrl: event.target.value } })} /></label>
+              <p className="text-[11px] text-foreground-600">The link appears only after Yes is selected and opens in a new tab. Try it in the form preview.</p>
+            </fieldset>}
             <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-foreground-200/70 bg-background-50/60 p-3"><span><span className="block text-xs font-semibold text-foreground-800">Required question</span><span className="mt-0.5 block text-[10px] text-foreground-500">Learners must provide a response.</span></span><span className="relative inline-flex h-5 w-9 shrink-0"><input disabled={locked} type="checkbox" checked={activeQuestion.required} onChange={event => updateQuestion(activeSectionIndex, activeQuestionIndex, { required: event.target.checked })} className="peer sr-only" /><span className="absolute inset-0 rounded-full bg-foreground-200 transition-colors peer-checked:bg-primary-600" /><span className="absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform peer-checked:translate-x-4" /></span></label>
             {activeQuestion.type === 'rating' && <RatingEditor question={activeQuestion} disabled={locked} onChange={config => updateQuestion(activeSectionIndex, activeQuestionIndex, { config })} />}
             <QuestionAnalyticsSettings question={activeQuestion} disabled={locked} onChange={config => updateQuestion(activeSectionIndex, activeQuestionIndex, { config })}
@@ -379,7 +353,7 @@ export function FormBuilder() {
 
         <main className="min-w-0 overflow-hidden rounded-2xl border border-foreground-200/70 bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-foreground-100 bg-background-50/70 px-4 py-3"><div><h2 className="flex items-center gap-2 text-sm font-bold text-foreground-900"><i className="ri-macbook-line text-primary-600" aria-hidden="true" />Form preview</h2><p className="mt-0.5 text-[11px] text-foreground-500">{model.formType === 'post_lecture' ? 'Edit the full bank by category. Each lecture shows only the saved automatic selection in one form.' : 'This is how learners will see the form.'}</p></div><div className="flex rounded-lg border border-primary-200 bg-white p-1"><button type="button" onClick={() => setPreviewViewport('desktop')} className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[11px] font-semibold ${previewViewport === 'desktop' ? 'bg-primary-600 text-white' : 'text-foreground-500'}`}><i className="ri-computer-line" aria-hidden="true" />Desktop</button><button type="button" onClick={() => setPreviewViewport('mobile')} className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[11px] font-semibold ${previewViewport === 'mobile' ? 'bg-primary-600 text-white' : 'text-foreground-500'}`}><i className="ri-smartphone-line" aria-hidden="true" />Mobile</button></div></div>
-          <div className="bg-[#f6f4fb] p-4 sm:p-6"><div className={`mx-auto rounded-2xl border border-foreground-200/70 bg-white p-5 shadow-sm transition-[max-width] sm:p-6 ${previewViewport === 'mobile' ? 'max-w-[390px]' : 'max-w-4xl'}`}><FeedbackFormHeader title={model.title || 'Untitled feedback form'} description={model.description} instructions={model.instructions} /><FeedbackStepProgress sections={model.sections} activeSection={activeSectionIndex} onStepChange={step => { setPreviewStep(step); setSelectedSectionIndex(step); setSelectedQuestionIndex(0); }} /><FormRenderer sections={model.sections} activeSection={activeSectionIndex} answers={{}} readOnly /><div className="mt-6 grid grid-cols-3 items-center border-t border-foreground-100 pt-4"><div>{activeSectionIndex > 0 && <button type="button" onClick={() => { const step = activeSectionIndex - 1; setPreviewStep(step); setSelectedSectionIndex(step); setSelectedQuestionIndex(0); }} className="rounded-md bg-[#34405f] px-4 py-2 text-xs font-semibold text-white">Back</button>}</div><div className="flex justify-center">{activeSectionIndex < model.sections.length - 1 && <button type="button" onClick={() => { const step = activeSectionIndex + 1; setPreviewStep(step); setSelectedSectionIndex(step); setSelectedQuestionIndex(0); }} className="rounded-md bg-[#34405f] px-4 py-2 text-xs font-semibold text-white">Next</button>}</div><p className="text-right text-xs text-foreground-500">{activeSectionIndex + 1}/{model.sections.length}</p></div></div></div>
+          <div className="bg-[#f6f4fb] p-4 sm:p-6"><div className={`mx-auto rounded-2xl border border-foreground-200/70 bg-white p-5 shadow-sm transition-[max-width] sm:p-6 ${previewViewport === 'mobile' ? 'max-w-[390px]' : 'max-w-4xl'}`}><FeedbackFormHeader title={model.title || 'Untitled feedback form'} description={model.description} instructions={model.instructions} /><FeedbackStepProgress sections={model.sections} activeSection={activeSectionIndex} onStepChange={step => { setPreviewStep(step); setSelectedSectionIndex(step); setSelectedQuestionIndex(0); }} /><FormRenderer sections={model.sections} activeSection={activeSectionIndex} answers={{}} readOnly preview /><div className="mt-6 grid grid-cols-3 items-center border-t border-foreground-100 pt-4"><div>{activeSectionIndex > 0 && <button type="button" onClick={() => { const step = activeSectionIndex - 1; setPreviewStep(step); setSelectedSectionIndex(step); setSelectedQuestionIndex(0); }} className="rounded-md bg-[#34405f] px-4 py-2 text-xs font-semibold text-white">Back</button>}</div><div className="flex justify-center">{activeSectionIndex < model.sections.length - 1 && <button type="button" onClick={() => { const step = activeSectionIndex + 1; setPreviewStep(step); setSelectedSectionIndex(step); setSelectedQuestionIndex(0); }} className="rounded-md bg-[#34405f] px-4 py-2 text-xs font-semibold text-white">Next</button>}</div><p className="text-right text-xs text-foreground-500">{activeSectionIndex + 1}/{model.sections.length}</p></div></div></div>
         </main>
       </section>
       </div>

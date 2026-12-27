@@ -9,6 +9,7 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 import type { StatusTone } from '@/lib/statusTone';
 import styles from '../attendance.module.css';
 import { isLectureJoinable, lectureJoinUrl, useLectureClock } from '../liveLecture';
+import { isAbsentLecture, isAttendedLecture, lectureCounts } from '../lectureCounts';
 
 export type AttendanceFilter = 'all' | 'attended' | 'absent' | 'covered' | 'upcoming';
 const STATUS: Record<AttendanceLecture['status'], { label: string; tone: StatusTone }> = {
@@ -59,6 +60,12 @@ function lectureOutcome(row: AttendanceLecture): {
 const monthKey = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(new Date(`${date}T00:00:00`).getTime()) ? date.slice(0, 7) : 'undated';
 const monthLabel = (month: string) => month === 'undated' ? 'Date not recorded' : new Date(`${month}-01T00:00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 
+function sessionCountLabel(rows: AttendanceLecture[]) {
+  const additional = rows.filter(row => row.countsTowardLectureProgress === false).length;
+  const lectures = rows.length - additional;
+  return `${lectures} ${lectures === 1 ? 'lecture' : 'lectures'}${additional ? ` · ${additional} additional ${additional === 1 ? 'session' : 'sessions'}` : ''}`;
+}
+
 export default function AttendanceLectureList({ lectures, moduleId, onModuleChange, filter, onFilterChange, tabs, onOpen, onReport, onCatchup }: {
   lectures: AttendanceLecture[];
   moduleId: string; onModuleChange: (id: string) => void;
@@ -74,14 +81,16 @@ export default function AttendanceLectureList({ lectures, moduleId, onModuleChan
   const [order, setOrder] = useState('newest');
   const [groupByMonth, setGroupByMonth] = useState(false);
   const [monthExpansion, setMonthExpansion] = useState<Record<string, boolean>>({});
-  const displayLectures = useMemo(() => lectures.filter(row => row.status !== 'cancelled' && !isManuallyConfirmedLecture(row)), [lectures]);
+  const displayLectures = useMemo(() => lectures.filter(row => row.status !== 'cancelled'), [lectures]);
+  const hasAdditionalSessions = displayLectures.some(row => row.countsTowardLectureProgress === false);
   const months = useMemo(() => [...new Set(displayLectures.map(row => monthKey(row.date)))].sort((a, b) =>
     a === 'undated' ? 1 : b === 'undated' ? -1 : b.localeCompare(a)), [displayLectures]);
   const selectedMonth = months.includes(month) ? month : 'all';
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
     return displayLectures.filter(row => {
-      const matches = filter === 'all' || (filter === 'attended' ? ['completed', 'late'].includes(row.status) :
+      const matches = filter === 'all' || (filter === 'attended' ? isAttendedLecture(row) :
+        filter === 'absent' ? isAbsentLecture(row) :
         filter === 'covered' ? row.catchupStatus === 'completed' : row.status === filter);
       return matches && (selectedMonth === 'all' || monthKey(row.date) === selectedMonth) &&
         `${row.title} ${row.module} ${row.contentSummary} ${row.ksbs.join(' ')}`.toLowerCase().includes(query);
@@ -114,15 +123,16 @@ export default function AttendanceLectureList({ lectures, moduleId, onModuleChan
 
   return <Panel className={styles.lectureList}>
       <div className={styles.listHeading}>
-        <h2><span className={styles.sectionIcon}><AppIcon className="ri-presentation-line" /></span>Lectures</h2>
+        <h2><span className={styles.sectionIcon}><AppIcon className="ri-presentation-line" /></span>{hasAdditionalSessions ? 'Lectures & additional sessions' : 'Lectures'}</h2>
         <span className={styles.headingRule} aria-hidden="true" />
         <Link to="/learner/my-learning">View all modules <span aria-hidden="true">→</span></Link>
       </div>
+      {hasAdditionalSessions && <p className={styles.rateDescription}>The register and its filters include additional sessions. Lecture attendance totals exclude them.</p>}
       <details className={styles.filterPanel}>
         <summary><AppIcon className="ri-filter-3-line" />Search &amp; filters{hasFilters && <span className={styles.activeFilter}>Filters applied</span>}</summary>
       <div className={styles.controls}>
         <label className={styles.searchField}><span>Search lectures</span>
-          <span className={styles.searchInput}><AppIcon className="ri-search-line" />
+          <span data-search-field className={styles.searchInput}><AppIcon className="ri-search-line" />
             <input value={search} onChange={event => { setSearch(event.target.value); setMonthExpansion({}); }} placeholder="Lecture, content or KSB…" />
           </span>
         </label>
@@ -139,7 +149,7 @@ export default function AttendanceLectureList({ lectures, moduleId, onModuleChan
       </div>
       </details>
     <div className={styles.resultsHeader} aria-label="Lecture results">
-      <p role="status">{filtered.length} {filtered.length === 1 ? 'lecture' : 'lectures'}{groups.length > 0 && ` · ${groups.length} ${groups.length === 1 ? 'month' : 'months'}`}</p>
+      <p role="status">{sessionCountLabel(filtered)}{groups.length > 0 && ` · ${groups.length} ${groups.length === 1 ? 'month' : 'months'}`}</p>
       <div className={styles.viewControls}>
       <button type="button" className={styles.expandMonths} aria-pressed={groupByMonth} onClick={() => setGroupByMonth(value => !value)}><AppIcon className="ri-calendar-2-line" />Group by month</button>
       {groupByMonth && groups.length > 0 && <button type="button" className={styles.expandMonths}
@@ -170,13 +180,11 @@ function MonthGroup({ now, month, rows, expanded, onToggle, onOpen, onReport, on
 }) {
   const contentId = useId();
   const label = monthLabel(month);
-  const attended = rows.filter(row => row.status === 'completed' || row.status === 'late').length;
-  const absent = rows.filter(row => row.status === 'absent').length;
-  const upcoming = rows.filter(row => row.status === 'upcoming').length;
+  const { attended, absent, upcoming } = lectureCounts(rows);
   return <div className={styles.monthPanel}>
     <h3 className={styles.monthHeading}><button type="button" className={styles.monthToggle} aria-label={label}
       aria-expanded={expanded} aria-controls={contentId} onClick={onToggle}>
-      <span className={styles.monthIdentity}><AppIcon className="ri-calendar-2-line" /><span>{label}<span className={styles.monthCount}>{rows.length} {rows.length === 1 ? 'lecture' : 'lectures'}</span></span></span>
+      <span className={styles.monthIdentity}><AppIcon className="ri-calendar-2-line" /><span>{label}<span className={styles.monthCount}>{sessionCountLabel(rows)}</span></span></span>
       <span className={styles.monthSummary}>
         {attended > 0 && <span>{attended} attended</span>}
         {absent > 0 && <span className={styles.monthAbsent}>{absent} absent</span>}
@@ -234,6 +242,8 @@ function RecoveryPlanLink({ recovery, recordingHref }: { recovery: NonNullable<A
 
 function LectureRow({ now, row, onOpen, onReport, onCatchup }: { now: number; row: AttendanceLecture; onOpen: (row: AttendanceLecture) => void; onReport: (row: AttendanceLecture) => void; onCatchup: (row: AttendanceLecture) => void }) {
   const titleId = useId();
+  const activityHelpId = `${titleId}-activity-help`;
+  const hasSessionActivity = Boolean(row.componentHref?.trim());
   const joinable = isLectureJoinable(row, now);
   const joinUrl = lectureJoinUrl(row);
   const date = monthKey(row.date) === 'undated' ? null : new Date(`${row.date}T00:00:00`);
@@ -245,7 +255,9 @@ function LectureRow({ now, row, onOpen, onReport, onCatchup }: { now: number; ro
   return <article aria-labelledby={titleId} className={styles.lectureRow} data-status={row.status}>
     <div className={styles.lectureInfo}>
       <span className={styles.lectureIcon} aria-hidden="true"><AppIcon className={row.source === 'microsoft-teams' ? 'ri-vidicon-line' : 'ri-book-open-line'} /></span>
-      <div><h4 id={titleId}>{row.title}</h4><p className={styles.moduleName}>{row.module}</p></div>
+      <div><h4 id={titleId}>{row.title}</h4><p className={styles.moduleName}>{row.module}</p>
+        {row.countsTowardLectureProgress === false && <p className={styles.additionalSession}>Additional session — excluded from lecture attendance totals</p>}
+      </div>
     </div>
     <div className={styles.lectureDate} data-label="Date & Time">
       <time dateTime={date ? row.date : undefined}>{date?.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) || 'Date not recorded'}</time>
@@ -278,8 +290,11 @@ function LectureRow({ now, row, onOpen, onReport, onCatchup }: { now: number; ro
       {row.status === 'cancelled' ? <span className={styles.unmapped}>—</span>
         : joinable ? joinUrl ? <a className={`primary-action ${styles.activityButton}`} href={joinUrl} target="_blank" rel="noopener noreferrer">Join session<AppIcon className="ri-video-chat-line" /></a>
         : <button type="button" className={`primary-action ${styles.activityButton}`} disabled title="The joining link is not available yet.">Join session</button>
-        : <button type="button" className={`primary-action ${styles.activityButton}`} onClick={() => onOpen(row)}>Open Activities<AppIcon className="ri-arrow-right-s-line" /></button>}
+        : <button type="button" className={`primary-action ${styles.activityButton}`} disabled={!hasSessionActivity}
+          aria-describedby={!hasSessionActivity ? activityHelpId : undefined}
+          onClick={() => onOpen(row)}>Open Activities<AppIcon className="ri-arrow-right-s-line" /></button>}
       {row.status !== 'cancelled' && joinable && !joinUrl && <span className={styles.unmapped}>Joining link not available yet</span>}
+      {row.status !== 'cancelled' && !joinable && !hasSessionActivity && <span id={activityHelpId} className={styles.unmapped}>Live session activity not linked yet</span>}
     </div>
   </article>;
 }

@@ -96,6 +96,12 @@ class AttemptHistoryTests(unittest.TestCase):
         self.assertEqual([a['answer'] for a in accepted], ['Original answer', 'Revised answer'])
         self.assertEqual([a['coachFeedback'] for a in accepted], ['Add evidence', 'Well done'])
 
+    def test_file_answer_appears_in_attempt_history_without_falling_back_to_learning(self):
+        stored = {'assignmentAnswer': '', 'learningReflection': 'A learning summary',
+                  'monthlyAssignment': {'answerFile': {'id': 'file-1', 'name': 'Work.pdf'}}}
+        attempts = submission_attempts(stored, 'submitted_for_tutor_review')
+        self.assertEqual(attempts[0]['answer'], 'Uploaded assignment answer: Work.pdf')
+
     def test_repeated_draft_saves_do_not_create_attempts_or_trust_client_history(self):
         stored = {'assignmentAnswer': 'First'}
         draft = {'assignmentAnswer': 'Second', HISTORY_KEY: [{'status': 'accepted'}]}

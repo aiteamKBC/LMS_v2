@@ -2,6 +2,7 @@ import type { RouteObject } from "react-router-dom";
 import { Navigate } from "react-router-dom";
 import { CHAT_ENABLED, LEARNER_FEEDBACK_ENABLED, LEARNER_POST_LECTURE_FEEDBACK_ENABLED } from "@/lib/featureFlags";
 import { RequireAuth } from "@/components/feature/RequireAuth";
+import { RecordingControlsProvider } from "@/components/feature/RecordingControls";
 import { lazyRoute } from "./lazyRoute";
 import { LearnerDashboardRedirect } from "./LearnerDashboardRedirect";
 import { LearnerFeedbackFormRoute } from "./LearnerFeedbackFormRoute";
@@ -35,6 +36,7 @@ const AdminAnnouncementsPage = lazyRoute(() => import("../pages/admin/announceme
 const CoachDirectoryPage = lazyRoute(() => import("../pages/admin/coach-directory/page"));
 const CoachBookingPage = lazyRoute(() => import("../pages/coach-booking/page"));
 const LmsIntroductionPage = lazyRoute(() => import("../pages/lms-introduction/page"));
+const MonthlyLearnerUnsubscribePage = lazyRoute(() => import("../pages/monthly-learner-unsubscribe/page"));
 const ApprenticeshipApplicationPage = lazyRoute(() => import("../pages/apprenticeship-application/page"));
 const AdminUsersPage = lazyRoute(() => import("../pages/admin/users/page"));
 const PlatformReportPage = lazyRoute(() => import("../pages/admin/platform-report/page"));
@@ -68,6 +70,7 @@ const ClubEventsPage = lazyRoute(() => import("../pages/learner/clubs/events/pag
 const ClubsPage = lazyRoute(() => import("../pages/learner/clubs/page"));
 const CoachAiMarking = lazyRoute(() => import("../pages/coach/ai-marking/page"));
 const CoachAttendance = lazyRoute(() => import("../pages/coach/attendance/page"));
+const CoachUnmatchedAttendance = lazyRoute(() => import("../pages/coach/unmatched-attendance/page"));
 const CoachSupportTickets = lazyRoute(() => import("../pages/coach/support-tickets/page"));
 const CoachInfoSource = lazyRoute(() => import("../pages/coach/info-source/page"));
 const CoachAttendanceProfile = lazyRoute(() => import("../pages/coach/attendance-profile/page"));
@@ -95,6 +98,9 @@ const MigratedReviewTemplates = lazyRoute(() => import("../pages/curriculum/revi
 const CurriculumDeliveryHub = lazyRoute(() => import("../pages/curriculum/hubs/page").then(module => ({ default: module.CurriculumDeliveryHub })));
 const CurriculumBulkAttendance = lazyRoute(() => import("../pages/curriculum/bulk-attendance/page"));
 const CurriculumQualityHub = lazyRoute(() => import("../pages/curriculum/hubs/page").then(module => ({ default: module.CurriculumQualityHub })));
+const CurriculumQualityDemo = lazyRoute(() => import("../pages/dashboard/page"));
+const CurriculumCoachEffectiveness = lazyRoute(() => import("../pages/curriculum/coach-effectiveness/page"));
+const LegacyQualityTicketsRedirect = lazyRoute(() => import("../pages/curriculum/quality-tickets/LegacyRedirect"));
 const CoachingQualityReviewsPage = lazyRoute(() => import("../pages/coaching-recordings/QualityReviewsPage"));
 const CoachingQualityFormsPage = lazyRoute(() => import("../pages/coaching-recordings/QualityFormsPage"));
 const CurriculumFreeCourses = lazyRoute(() => import("../pages/curriculum/free-courses/page"));
@@ -151,6 +157,8 @@ const EventsPage = lazyRoute(() => import("../pages/engagement/events/page"));
 const LearnerFlashCardsPage = lazyRoute(() => import("../pages/learner/flash-cards/page"));
 const LearnerFeedbackPage = lazyRoute(() => import("../pages/learner/feedback/page"));
 const LearnerFeedbackFormPage = lazyRoute(() => import("../pages/learner/feedback/form/page"));
+const AssignedFeedbackPage = lazyRoute(() => import("../pages/assigned-feedback/page"));
+const AssignedFeedbackEntryPage = lazyRoute(() => import("../pages/assigned-feedback/entry"));
 const FinanceReportsPage = lazyRoute(() => import("../pages/finance/reports/page"));
 const FinanceWorkspace = lazyRoute(() => import("../pages/workspace/finance/page"));
 const BreatheIntegrationWorkspace = lazyRoute(() => import("../pages/workspace/integrations/breathe/page"));
@@ -347,6 +355,10 @@ const routes: RouteObject[] = [
   {
     path: "/lecture-feedback",
     element: <PublicLectureFeedbackPage />,
+  },
+  {
+    path: "/feedback/assigned/:formType",
+    element: <AssignedFeedbackEntryPage />,
   },
   {
     path: "/event-rsvp",
@@ -683,6 +695,10 @@ const routes: RouteObject[] = [
     element: <AttendancePage />,
   },
   {
+    path: "/feedback/assigned/:formType/open",
+    element: <AssignedFeedbackPage />,
+  },
+  {
     path: "/learner/feedback",
     element: LEARNER_FEEDBACK_ENABLED || LEARNER_POST_LECTURE_FEEDBACK_ENABLED ? <LearnerFeedbackPage /> : <Navigate to="/workspace/learner" replace />,
   },
@@ -960,6 +976,10 @@ const routes: RouteObject[] = [
     element: <CoachAttendance />,
   },
   {
+    path: "/coach/attendance/unmatched",
+    element: <CoachUnmatchedAttendance />,
+  },
+  {
     path: "/coach/attendance/:learnerId",
     element: <CoachAttendanceProfile />,
   },
@@ -1117,6 +1137,10 @@ const routes: RouteObject[] = [
     element: <LmsIntroductionPage />,
   },
   {
+    path: "/unsubscribe/monthly-learner-resources",
+    element: <MonthlyLearnerUnsubscribePage />,
+  },
+  {
     // The public apprenticeship eligibility form, for people with no account.
     path: "/apprenticeship_application",
     element: <ApprenticeshipApplicationPage />,
@@ -1195,6 +1219,18 @@ const routes: RouteObject[] = [
   {
     path: "/curriculum/quality",
     element: <CurriculumQualityHub />,
+  },
+  {
+    path: "/curriculum/quality-demo",
+    element: <RecordingControlsProvider><CurriculumQualityDemo /></RecordingControlsProvider>,
+  },
+  {
+    path: "/curriculum/coach-effectiveness",
+    element: <CurriculumCoachEffectiveness />,
+  },
+  {
+    path: "/curriculum/quality/tickets",
+    element: <LegacyQualityTicketsRedirect />,
   },
   {
     path: "/curriculum/free-courses",
@@ -1297,29 +1333,35 @@ const routes: RouteObject[] = [
   },
   {
     path: "/curriculum/recordings-hub",
-    element: <CurriculumRecordingsHub />,
+    element: <RecordingControlsProvider><CurriculumRecordingsHub /></RecordingControlsProvider>,
   },
   {
     // Existing lecture links continue to open the same recording library.
     path: "/curriculum/recordings",
-    element: <CurriculumRecordings />,
+    element: <RecordingControlsProvider><CurriculumRecordings /></RecordingControlsProvider>,
   },
   {
     path: "/curriculum/coaching-recordings",
-    element: <CoachingRecordings />,
+    element: <RecordingControlsProvider><CoachingRecordings /></RecordingControlsProvider>,
   },
   {
     path: "/curriculum/coaching-recordings/reviews",
-    element: <CoachingQualityReviewsPage />,
+    element: <RecordingControlsProvider><CoachingQualityReviewsPage /></RecordingControlsProvider>,
   },
   {
     path: "/curriculum/quality/forms",
-    element: <CoachingQualityFormsPage />,
+    element: <RecordingControlsProvider><CoachingQualityFormsPage /></RecordingControlsProvider>,
   },
   {
     // The bank holiday calendar: GOV.UK holidays stay synced here, and extra
     // manual holidays are added here without touching the GOV.UK mirror.
     path: "/curriculum/england-holidays",
+    element: <CurriculumEnglandHolidays />,
+  },
+  {
+    // The bank holiday calendar: GOV.UK holidays stay synced here, and extra
+    // manual holidays are added here without touching the GOV.UK mirror.
+    path: "/curriculum/holiday-calendars",
     element: <CurriculumEnglandHolidays />,
   },
   {
@@ -1921,11 +1963,13 @@ const routes: RouteObject[] = [
 const PUBLIC_PATHS = new Set([
   "/coach-booking/:slug",
   "/lms-introduction",
+  "/unsubscribe/monthly-learner-resources",
   "/apprenticeship_application",
   "/",
   "/login",
   "/event-feedback",
   "/lecture-feedback",
+  "/feedback/assigned/:formType",
   "/event-rsvp",
   "/event-check-in",
   "/qr-attendance",

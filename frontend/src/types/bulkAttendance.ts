@@ -12,6 +12,7 @@ export interface Cohort {
   programmeId: string;
   startDate: string;
   endDate?: string;
+  historical?: boolean;
 }
 
 export interface Group {

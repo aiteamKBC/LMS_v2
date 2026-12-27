@@ -35,6 +35,14 @@ def _list(value):
     return value if isinstance(value, list) else []
 
 
+def corrected_timer_display_seconds(content, status):
+    """A staff display correction never replaces the recorded elapsed time."""
+    if status not in ("submitted_for_tutor_review", "accepted", "partial"):
+        return None
+    seconds = _dict(_dict(content).get("timerDisplayCorrection")).get("displaySeconds")
+    return seconds if type(seconds) is int and seconds >= 0 else None
+
+
 def _activity_title(payload, assignment_topic):
     """The coach's queue title: "Title - Topic 2: Name", without an empty name."""
     title = _text(payload.get("activityTitle"))
@@ -50,7 +58,8 @@ def _component_ksb_weights(component_ref):
         return {}
     try:
         with connections["enrolment"].cursor() as cur:
-            cur.execute("select ksb_mappings from curriculum.components where id = %s limit 1", [component_ref])
+            from curriculum_api.learning_storage import read_table
+            cur.execute(f"select ksb_mappings from {read_table('components', cur.db)} where id = %s limit 1", [component_ref])
             row = cur.fetchone()
     except DatabaseError:
         return {}
@@ -125,7 +134,8 @@ def _reflection_lineage(learner_id, activity_id):
         return lineage
     try:
         with connections["enrolment"].cursor() as cur:
-            cur.execute("select id from curriculum.components where id = %s limit 1", [component_ref])
+            from curriculum_api.learning_storage import read_table
+            cur.execute(f"select id from {read_table('components', cur.db)} where id = %s limit 1", [component_ref])
             if cur.fetchone():
                 lineage["component_ref"] = component_ref
             learner_ids = _learner_profile_ids_for_source(cur, learner_id)
@@ -168,6 +178,9 @@ def _reflection_lineage(learner_id, activity_id):
 def create_reflection_submission(request):
     if request.method == "GET":
         return get_reflection_submission(request)
+    if request.method == "PATCH":
+        from .assignment_amendments import amend_assignment
+        return amend_assignment(request)
     return _submit_reflection(request)
 
 
@@ -225,7 +238,8 @@ def _submit_reflection(request):
     if submission_mode != "draft":
         if is_assignment_form:
             missing = []
-            if not assignment_answer:
+            answer_file = _dict(_dict(payload.get("monthlyAssignment")).get("answerFile")) if activity_type == "assignment" else {}
+            if not assignment_answer and not _text(answer_file.get("id")):
                 missing.append("assignmentAnswer")
             if not what_you_learned:
                 missing.append("whatYouLearned")
@@ -277,12 +291,20 @@ def _submit_reflection(request):
         except (TypeError, ValueError, OverflowError):
             return _error("assignmentElapsedSeconds must be a non-negative number.")
     full_submission = dict(payload)
+    full_submission.pop('assignmentAmendments', None)
+    full_submission.pop('assignmentEdit', None)
     # KSB review requests and corrections are staff-owned audit metadata.
     full_submission.pop('ksbReview', None)
     full_submission.pop('coachCreation', None)
     # The receipt for credited lecture time is server-owned, including on drafts.
     full_submission.pop('lectureReflectionTime', None)
     full_submission.pop("selectAssignmentTopic", None)
+    from .live_session_access import access_refusal
+    refused = access_refusal(learner_kind, learner_id, activity_id)
+    time_locked = refused is not None and refused.status_code == 409
+    requested_time = payload.get('additionalReflectionSeconds') not in (None, 0) or payload.get('reflectionTimeOperation') is not None
+    if refused is not None and (not time_locked or requested_time):
+        return refused
     lineage = _reflection_lineage(learner_id, activity_id)
     if assignment_topic and submission_mode == "draft":
         # An optional draft must never claim the previous topic\'s progress entry.
@@ -410,6 +432,14 @@ def _submit_reflection(request):
                     full_submission["qualityScore"] = quality_score
                     full_submission["qualityChecks"] = checks
 
+                if time_locked:
+                    # Text-only reflections may be saved before the recording.
+                    # Their read-only time snapshot cannot introduce or replace
+                    # hours, including from an old tab or a forged request.
+                    payload['actualTimeHours'] = _text(stored.get('actualTimeHours'))
+                    full_submission['actualTimeHours'] = payload['actualTimeHours']
+                    payload.pop('additionalReflectionSeconds', None)
+                    full_submission.pop('additionalReflectionSeconds', None)
                 from .lecture_reflection_time import add_reflection_time
                 time_receipt = add_reflection_time(payload, stored, submission_mode=submission_mode)
                 preserve_time_history(full_submission, stored, time_receipt,
@@ -595,7 +625,9 @@ def get_reflection_submission(request):
                 states = []
                 for identity, status, content, submitted_at in cur.fetchall():
                     content = json.loads(content) if isinstance(content, str) else content or {}
+                    display_seconds = corrected_timer_display_seconds(content, status)
                     states.append({"topicId": identity, "status": status, "elapsedSeconds": content.get("assignmentElapsedSeconds", 0),
+                                   **({"displayElapsedSeconds": display_seconds} if display_seconds is not None else {}),
                                    "month": _dict(content.get("monthlyAssignment")).get("month"),
                                    "meetingKey": _dict(content.get("monthlyAssignment")).get("meetingKey") or "",
                                    "submittedAt": submitted_at.isoformat() if submitted_at else None})
@@ -661,6 +693,7 @@ def get_reflection_submission(request):
             return _error("Submission attempt not found.", 404)
         return JsonResponse({"submission": {**attempt, "id": str(row[0])}})
 
+    from .assignment_amendments import assignment_edit_state
     return JsonResponse(
         {
             "submission": {
@@ -673,6 +706,7 @@ def get_reflection_submission(request):
                 "reviewedAt": row[5].isoformat() if row[5] else None,
                 "submittedAt": row[6].isoformat() if row[6] else None,
                 "locked": row[1] == "accepted",
+                **({'assignmentEdit': assignment_edit_state(full_submission, row[1], row[6], row[5])} if activity_type == 'assignment' else {}),
             }
         }
     )

@@ -1,3 +1,4 @@
+import { LoadingLabel, LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, CalendarDays, CheckCircle2, Clock3, ExternalLink, FileText, MessageCircle } from 'lucide-react';
@@ -9,6 +10,8 @@ import styles from './monthlySubmission.module.css';
 import { AssignmentSubmissions, type AssignmentSubmissionHistory } from './AssignmentSubmissions';
 import { AssignmentAttachment } from './AssignmentAttachment';
 import { formatSubmissionHours } from './submissionHours';
+import { AssignmentFeedbackButton } from './AssignmentFeedbackButton';
+import { AssignmentAmendmentButton } from './AssignmentAmendmentButton';
 
 /** Authored text: rich text is sanitised, plain text keeps its line breaks. */
 function BriefText({ value }: { value: string }) {
@@ -26,10 +29,11 @@ export function AssignmentDetailsCard({ assignment, group, kind, learnerId }: {
   assignment: MonthlyAssignmentRow; group: AssignmentMonth; kind: LearnerKind; learnerId: string;
 }) {
   const [history, setHistory] = useState<AssignmentSubmissionHistory | null>(null);
+  const [revision, setRevision] = useState(0);
   const selectedHistory = history?.kind === kind && history.learnerId === learnerId && history.activityId === assignment.id ? history : null;
   const latestAttempt = selectedHistory?.attempts[selectedHistory.attempts.length - 1];
   const actualHours = assignment.submissionCount === 0 || assignment.status === 'todo' ? 'Not submitted yet'
-    : !selectedHistory || selectedHistory.loading ? 'Loading…'
+    : !selectedHistory || selectedHistory.loading ? <LoadingSkeleton label={'Loading…'} />
     : selectedHistory.error ? 'Unavailable' : formatSubmissionHours(latestAttempt?.actualTimeHours);
   const topics = assignment.assignmentTopics || [];
   // One topic is the assignment itself; two or more are options to choose from.
@@ -54,9 +58,17 @@ export function AssignmentDetailsCard({ assignment, group, kind, learnerId }: {
         <h2 id="assignment-details-title">{monthName(group.month)}</h2>
         {(group.label !== monthName(group.month) || otherTopics.length > 0) && <p className={styles.focus}>{[group.label !== monthName(group.month) ? group.label : '', ...otherTopics].filter(Boolean).join(' · ')}</p>}
       </div></div>
-      <span className={styles.status} data-status={assignment.status}>
-        {assignment.submitted && <CheckCircle2 size={14} aria-hidden="true" />}{statusLabels[assignment.status] || assignment.status.replaceAll('_', ' ') || 'Status unavailable'}
-      </span>
+      <div className={styles.feedbackActions}>
+        <AssignmentAmendmentButton key={`edit:${kind}:${learnerId}:${assignment.id}`} kind={kind} learnerId={learnerId}
+          activityId={assignment.id} submission={selectedHistory?.submission} onSaved={() => setRevision(value => value + 1)} />
+        <AssignmentFeedbackButton key={`${kind}:${learnerId}:${assignment.id}`} attempt={latestAttempt}
+          marking={assignment.marking} status={assignment.status}
+          disabled={assignment.status !== 'todo' && assignment.submissionCount !== 0 && (!selectedHistory || selectedHistory.loading)}
+          error={selectedHistory?.error} />
+        <span className={styles.status} data-status={assignment.status}>
+          {assignment.submitted && <CheckCircle2 size={14} aria-hidden="true" />}{statusLabels[assignment.status] || assignment.status.replaceAll('_', ' ') || 'Status unavailable'}
+        </span>
+      </div>
     </div>
     <div className={styles.heroBody}>
       <div className={styles.brief}>
@@ -88,7 +100,7 @@ export function AssignmentDetailsCard({ assignment, group, kind, learnerId }: {
         {attachmentUrl && <AssignmentAttachment key={`${kind}:${learnerId}:${assignment.id}:${attachmentUrl}`} url={attachmentUrl} fileName={assignment.fileName} title={assignment.title} />}
         {extraFiles.map(file => <AssignmentAttachment key={`${kind}:${learnerId}:${assignment.id}:${file.url}`} url={file.url} fileName={file.fileName} title={assignment.title} />)}
         <AssignmentSubmissions key={`${kind}:${learnerId}:${assignment.id}`} kind={kind} learnerId={learnerId} activityId={assignment.id}
-          month={group.month} marking={assignment.marking} status={assignment.status} submissionCount={assignment.submissionCount} onHistoryChange={setHistory} />
+          month={group.month} marking={assignment.marking} status={assignment.status} submissionCount={assignment.submissionCount} onHistoryChange={setHistory} feedbackInDialog revision={revision} />
         {ksbs.length > 0 && <div className={styles.ksbs}><p className={styles.eyebrow}>Knowledge, skills & behaviours</p><div>
           {ksbs.map(mapping => <span key={mapping.code} title={mapping.description || undefined}>{mapping.code}</span>)}
         </div></div>}
@@ -96,7 +108,7 @@ export function AssignmentDetailsCard({ assignment, group, kind, learnerId }: {
       <aside className={styles.facts} aria-label="Assignment information">
         <dl>
           {assignment.submissionCount !== undefined && <div><dt>Submission history</dt><dd>{assignment.submissionCount} submission{assignment.submissionCount === 1 ? '' : 's'}</dd></div>}
-          <div><dt><Clock3 size={16} aria-hidden="true" />Actual hours</dt><dd>{actualHours}{latestAttempt && !selectedHistory?.loading && !selectedHistory?.error && <small>Submission {latestAttempt.number} · Latest submission</small>}</dd></div>
+          <div><dt><Clock3 size={16} aria-hidden="true" />Actual hours</dt><dd><LoadingLabel>{actualHours}</LoadingLabel>{latestAttempt && !selectedHistory?.loading && !selectedHistory?.error && <small>Submission {latestAttempt.number} · Latest submission</small>}</dd></div>
           <div><dt><CalendarDays size={16} aria-hidden="true" />Training Plan month</dt><dd>{group.label}{group.month && group.label !== monthName(group.month) && <small>{monthName(group.month)}</small>}</dd></div>
           <div><dt><Clock3 size={16} aria-hidden="true" />Expected OTJ hours</dt><dd>{assignment.expectedOtjh != null ? `${assignment.expectedOtjh} hours` : 'Not specified'}</dd></div>
           <div><dt>Planned date</dt><dd>{assignment.date ? new Date(`${assignment.date}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/London' }) : 'Not scheduled'}</dd></div>

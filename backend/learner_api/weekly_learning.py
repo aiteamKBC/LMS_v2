@@ -4,6 +4,7 @@ Weekly HTTP routes use dashboard_weekly and coach_api.weekly_learning instead.
 This helper retains the existing content/template readers used by other features.
 """
 import re
+from datetime import timezone
 
 
 
@@ -53,12 +54,16 @@ def component_content_available(c):
     Kept in step by frontend/src/utils/__tests__/componentContentCases.json,
     which both this module's tests and the frontend's run.
     """
+    ctype = c.get("type") if isinstance(c.get("type"), str) else ""
+    ctype = _TYPE_SPACE.sub("_", _js_trim(ctype).lower())
+    if ctype == "live_session":
+        return (isinstance(c.get('liveSessionAccess'), dict) or _has_url(c.get('liveSessionUrl'))
+                or _has_text(c.get('sessionDateTimeUtc')) or _has_text(c.get('sessionDate'))
+                or bool(c.get('teamsLiveSessionId')) or _has_text(c.get('description')))
     if c.get("isQuiz"):
         meta = c.get("quizMeta") or {}
         questions = meta.get("questions")
         return meta.get("quizId") is not None and (questions if questions is not None else 0) > 0
-    ctype = c.get("type") if isinstance(c.get("type"), str) else ""
-    ctype = _TYPE_SPACE.sub("_", _js_trim(ctype).lower())
     if ctype == "quiz":
         return False
     has_description = _has_text(c.get("description"))
@@ -78,9 +83,6 @@ def component_content_available(c):
         return _has_url(c.get("resourceUrl")) or has_description
     if ctype == "reflection":
         return True
-    if ctype == "live_session":
-        return (_has_url(c.get("liveSessionUrl")) or _has_text(c.get("sessionDateTimeUtc"))
-                or _has_text(c.get("sessionDate")) or bool(c.get("teamsLiveSessionId")) or has_description)
     if ctype == "assignment":
         return (any(_topic_has_content(topic) for topic in c.get("assignmentTopics") or [])
                 or _has_text(c.get("assignmentBrief")) or _has_text(c.get("assignmentBriefHtml"))
@@ -103,6 +105,7 @@ def _weekly_component(c):
         "expectedOtjh": c.get("expectedOtjh"),
         "componentId": c.get("componentId"),
         **point_projection(c),
+        **({"optionalVideo": True} if c.get("optionalVideo") is True else {}),
         "moduleId": c.get("moduleId"),
         "weekId": c.get("weekId"),
         "linkedSessionComponentId": c.get("linkedSessionComponentId"),
@@ -128,6 +131,7 @@ def _weekly_component(c):
         # its authored activity by these dates (liveSessionRoute.ts).
         row["sessionDate"] = c.get("sessionDate")
         row["sessionDateTimeUtc"] = c.get("sessionDateTimeUtc")
+        row['liveSessionAccess'] = c.get('liveSessionAccess')
         if c.get("additionalMeeting") is True:
             row["additionalMeeting"] = True
     # As learner-detail's compact mode: omitted means null to every consumer.
@@ -135,7 +139,7 @@ def _weekly_component(c):
             if value is not None or key in {"module", "week", "component", "expectedOtjh"}}
 
 
-def _progress(profile, *, active_only=False):
+def _progress(profile, *, active_only=False, include_activity_times=False):
     """The completion facts to_learner_detail splits from training_plan_progress."""
     if profile is None:
         return [], [], []
@@ -143,6 +147,19 @@ def _progress(profile, *, active_only=False):
     rows = entries.exclude(kind="activity_event").values_list(
         "kind", "passed", "component_ref", "quiz_ref", "grade", "started_at", "submitted_at")
     quizzes, videos, components = [], {}, {}
+    latest_saved = {}
+    def save(bucket, key, item, started_at, submitted_at):
+        if include_activity_times:
+            # The compact completion projection used to drop non-quiz dates.
+            # My Learning also needs the latest saved attempt as its resume anchor.
+            at = max(((value if value.tzinfo else value.replace(tzinfo=timezone.utc)).timestamp()
+                      for value in (started_at, submitted_at) if value is not None), default=0)
+            if latest_saved.get(key, -1) > at:
+                return
+            latest_saved[key] = at
+            item.update(startedAt=started_at.isoformat() if started_at else None,
+                        submittedAt=submitted_at.isoformat() if submitted_at else '')
+        bucket[key] = item
     for kind, passed, component_ref, quiz_ref, grade, started_at, submitted_at in rows:
         if kind == "quiz":
             # Every attempt: a failed one still marks the quiz "in progress".
@@ -153,13 +170,13 @@ def _progress(profile, *, active_only=False):
                 "submittedAt": submitted_at.isoformat() if submitted_at else "",
             })
         elif kind == "video":
-            videos[(component_ref, passed)] = {"kind": kind, "componentId": component_ref, "passed": passed}
+            save(videos, (component_ref, passed), {"kind": kind, "componentId": component_ref, "passed": passed}, started_at, submitted_at)
         elif kind == "component" or (kind == "quiz_reading" and submitted_at):
-            components[(kind, component_ref, passed)] = {"kind": kind, "componentId": component_ref, "passed": passed}
+            save(components, (kind, component_ref, passed), {"kind": kind, "componentId": component_ref, "passed": passed}, started_at, submitted_at)
     return quizzes, list(videos.values()), list(components.values())
 
 
-def build_learning_content_summary(source, pk, *, learning_summary=False, assigned_modules=None, strict=False, week_ids=None, identities_only=False, progress=None, compact_content=False, preserve_legacy=False, include_component_details=False, resolved_metadata=None):
+def build_learning_content_summary(source, pk, *, learning_summary=False, assigned_modules=None, strict=False, week_ids=None, identities_only=False, progress=None, compact_content=False, preserve_legacy=False, include_component_details=False, resolved_metadata=None, include_presentation=True):
     from learner_api.projection_performance import projection_stage
 
     # Same readers as build_learner_detail, without its write-on-read repairs.
@@ -188,16 +205,24 @@ def build_learning_content_summary(source, pk, *, learning_summary=False, assign
         projection_options['resolved_metadata'] = resolved_metadata
     if identities_only and preserve_legacy:
         projection_options['catalogue_facts'] = True
+    if not include_presentation:
+        projection_options['include_presentation'] = False
     with projection_stage('native_content'):
         modules, weeks, components = _resolve_from_master(
             modules, weeks, components, assigned_modules=assigned, compact=True,
-            live_session_ids=False, expected_otjh=not identities_only, **projection_options, **strict_options)
+            live_session_ids=False, expected_otjh=not identities_only or preserve_legacy, **projection_options, **strict_options)
+    if identities_only and preserve_legacy:
+        # Certificate counts need the same Required flag as the activity viewer.
+        # Master rows already carry it; only id-less snapshots need a lookup.
+        _annotate_otjh([c for c in components if "expectedOtjh" not in c])
     if not identities_only:
         components = _apply_programme_assignment_template(components, getattr(source, "programme", ""))
         _annotate_otjh([c for c in components if "expectedOtjh" not in c])
     quiz_options = {"native_week_ids": True} if identities_only or week_ids is not None else {}
     if resolved_metadata is not None and 'quiz_modules' in resolved_metadata:
         quiz_options['resolved_metadata'] = resolved_metadata
+    if identities_only and preserve_legacy and not include_presentation:
+        quiz_options['reuse_loaded_quizzes'] = True
     with projection_stage('native_quizzes'):
         weeks, components = _append_week_quizzes(weeks, components, assigned_modules=assigned, **strict_options, **quiz_options)
 
@@ -206,7 +231,7 @@ def build_learning_content_summary(source, pk, *, learning_summary=False, assign
     profile = owned_profile if owned_profile is not None else (learner_profile_for_source(source, pk, heal=False) if progress is None else None)
     with projection_stage('native_progress'):
         quiz_attempts, video_progress, component_progress = progress if progress is not None else _progress(
-            profile, **({'active_only': True} if preserve_legacy else {}))
+            profile, **({'active_only': True, 'include_activity_times': True} if preserve_legacy else {}))
     detail = {"components": components, "quizAttempts": quiz_attempts}
     # Compact projections need completed credit only, as learner-detail's summary.
     if progress is None:
@@ -214,6 +239,11 @@ def build_learning_content_summary(source, pk, *, learning_summary=False, assign
             retain_quiz_progress(detail, completed_only=True, **strict_options)
     if week_ids is not None:
         components = [c for c in components if str(c.get("weekId")) in set(map(str, week_ids))]
+    # Catalogue identities (including retained legacy snapshots) feed counts,
+    # dates and links only. Recording readiness belongs to material reads.
+    if not identities_only:
+        from .live_session_access import annotate_access
+        components = annotate_access(source, components)
     result = {
         "id": str(source.id),
         # learnerHeaderPlan matches the learner's placement to choose the module.

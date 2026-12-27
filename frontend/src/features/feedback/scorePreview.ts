@@ -2,7 +2,7 @@ import type { FeedbackAnswerValue, FeedbackQuestion, FeedbackSection } from '@/a
 import { IMPORTANCE_OPTIONS, questionAnalyticsSettings } from './questionAnalyticsConfig';
 import { classifyScore } from './scoreClassification';
 
-const choices = new Set(['yes_no', 'single_choice', 'multiple_choice', 'dropdown', 'likert']);
+const choices = new Set(['yes_no', 'yes_no_link', 'single_choice', 'multiple_choice', 'dropdown', 'likert']);
 export const isScorableQuestion = (question: FeedbackQuestion) => ['rating', 'number'].includes(question.type) || choices.has(question.type);
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const percentage = (value: unknown): value is number => finite(value) && value >= 0 && value <= 100;
@@ -22,7 +22,7 @@ export function scoringReadiness(question: FeedbackQuestion): { state: 'ready' |
     if (!finite(min) || !finite(max) || max <= min) return incomplete('Set a minimum and a maximum greater than the minimum.');
   } else {
     if (settings.scoring !== 'options') return incomplete('Set a score for each answer option.');
-    const options = question.type === 'yes_no' ? ['yes', 'no'] : question.config.options || [];
+    const options = ['yes_no', 'yes_no_link'].includes(question.type) ? ['yes', 'no'] : question.config.options || [];
     if (!options.length || options.some(option => !option.trim()) || new Set(options).size !== options.length) return incomplete('Use distinct, non-empty answer options before setting scores.');
     const missing = options.filter(option => !percentage(settings.optionScores[option]));
     if (missing.length) return incomplete(`Set a percentage from 0 to 100 for ${missing.length} ${missing.length === 1 ? 'answer' : 'answers'}. Blank is not zero.`);
@@ -47,7 +47,7 @@ export function previewQuestionScore(question: FeedbackQuestion, answer: Feedbac
     const scores = [...new Set(answer)].map(option => settings.optionScores[option]);
     return scores.every(percentage) ? scores.reduce((sum, score) => sum + score, 0) / scores.length : null;
   }
-  const key = question.type === 'yes_no' && typeof answer === 'boolean' ? answer ? 'yes' : 'no' : answer;
+  const key = ['yes_no', 'yes_no_link'].includes(question.type) && typeof answer === 'boolean' ? answer ? 'yes' : 'no' : answer;
   const score = typeof key === 'string' ? settings.optionScores[key] : undefined;
   return percentage(score) ? score : null;
 }

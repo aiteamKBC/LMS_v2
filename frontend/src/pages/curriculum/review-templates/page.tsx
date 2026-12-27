@@ -1,3 +1,4 @@
+import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
@@ -107,14 +108,14 @@ export default function ReviewTemplatesPage() {
 
   return <WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems} workspaceLabel="Curriculum Studio" pageTitle="Review Templates" pageSubtitle={subtitle}>
     <main className="min-h-full bg-background-100 p-4 sm:p-5 lg:p-6">
-      <div className="mx-auto max-w-[1560px] space-y-8">
+      <div className="w-full min-w-0 space-y-8">
         <div className="space-y-4">
           <Link className="inline-flex items-center gap-1 text-sm text-primary-700" to="/curriculum/library"><AppIcon className="ri-arrow-left-line" /> Library</Link>
           <WorkspaceHeroBanner title="Review Templates" description={subtitle} eyebrow="Migrated Aptem Reviews" icon="ri-file-list-3-line" />
         </div>
         {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error} <button className={buttonClass} disabled={disabled} onClick={() => void load()}>Reload</button></div>}
         {notice && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
-        {loading && <p role="status">Loading templates…</p>}
+        {loading && <p ><LoadingSkeleton label="Loading templates…" variant="rows" /></p>}
         {library && <>
           {!editable && <p className="text-sm text-foreground-500">Read-only access. Template changes require Curriculum or administrator access.</p>}
           <section aria-labelledby="standard-templates-heading" className="space-y-4">
@@ -195,7 +196,7 @@ export default function ReviewTemplatesPage() {
       setEditor(null); setNotice(editor.is_active ? 'Template saved. Working reviews synchronise when opened by the coach or checked on save. Reviews awaiting signatures or completed keep their saved version.' : 'Template saved but not in use. Enable this version explicitly when it is ready.'); void load();
     }} />}
     {preview && <Modal title={`Previewing ${templateKind(preview.template)} ${FAMILY_LABELS[preview.template.review_family]} Template`} size="max-w-5xl" onClose={() => setPreview(null)}>
-      {preview.template.scope === 'PROGRAMME' && <p className="mb-4 font-semibold">{programmeName}</p>}<PreviewForm preview={preview.form} />
+      {preview.template.scope === 'PROGRAMME' && <p className="mb-4 font-semibold">{programmeName}</p>}<PreviewForm preview={preview.form} family={preview.template.review_family} />
     </Modal>}
     {details && <Modal title={`${templateKind(details)} ${FAMILY_LABELS[details.review_family]} Template details`} onClose={() => setDetails(null)}><TemplateMetadata template={details} /></Modal>}
     {savedVersions && <Modal title={`Saved ${savedVersions.scope === 'GLOBAL' ? 'Standard' : 'Custom'} ${FAMILY_LABELS[savedVersions.family]} versions`} dismissible={!busy} onClose={() => setSavedVersions(null)}>

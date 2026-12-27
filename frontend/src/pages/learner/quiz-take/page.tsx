@@ -28,6 +28,7 @@ import { ActivitySidebar } from '@/pages/learner/video-watch/ActivitySidebar';
 import { ActivityPlanDetails } from '@/pages/learner/video-watch/ActivityPlanDetails';
 import { componentRoute } from '@/pages/learner/video-watch/componentRoute';
 import { ReflectionWindow } from '@/components/feature/ReflectionWindow';
+import { ActivityKsbMappings } from '@/components/feature/ActivityKsbMappings';
 import { SavedReflection } from '@/components/feature/SavedReflection';
 import { formatClock } from "@/components/feature/ReflectionWindow.helpers";
 import { ReflectionChoicePopup } from '@/components/feature/ReflectionChoicePopup';
@@ -501,6 +502,10 @@ export default function QuizTakePage() {
     });
   };
 
+  const quizKsbMappings = detail?.components?.find(component => String(component.quizMeta?.quizId ?? '') === String(quizId)
+    && (!moduleTitle || component.module === moduleTitle)
+    && (!weekTitle || component.week === weekTitle))?.ksbMappings;
+
   return (
     <WorkspaceShell
       role="learner"
@@ -512,7 +517,7 @@ export default function QuizTakePage() {
       userName="Learner"
       userRole="Learner"
     >
-      <div className={`p-3 md:p-6 ${phase === 'reflect' ? 'max-w-none' : showSidebar ? 'max-w-7xl' : 'max-w-5xl'} mx-auto`}>
+      <div className="w-full min-w-0 p-3 md:p-6">
         <div className={showSidebar ? 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6 items-start' : ''}>
         <div className="min-w-0">
         {expiredTiming && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4">
@@ -532,6 +537,7 @@ export default function QuizTakePage() {
         ) : phase === 'intro' ? (
           <>
           <PreviousLearningNotice learning={placement?.weekComponents.find(component => String(component.quizMeta?.quizId) === String(quizId))?.previousLearning} kind={kind} learnerId={id} />
+          <ActivityKsbMappings mappings={quizKsbMappings} learnerKsbs={learnerKsbs} />
           <IntroScreen
             quiz={quiz}
             allocatedHours={placement?.weekComponents.find(component => String(component.quizMeta?.quizId) === String(quizId))?.expectedOtjh}
@@ -563,9 +569,7 @@ export default function QuizTakePage() {
             plannedHours={quizPlannedHours}
             actualTimeUnit="minutes"
             learnerKsbs={learnerKsbs}
-            autoKsbs={detail?.components?.find(component => String(component.quizMeta?.quizId ?? '') === String(quizId)
-              && (!moduleTitle || component.module === moduleTitle)
-              && (!weekTitle || component.week === weekTitle))?.ksbMappings ?? []}
+            autoKsbs={quizKsbMappings ?? []}
             elapsedSeconds={elapsedSeconds}
             submitting={submitting}
             submitError={submitError}

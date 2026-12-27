@@ -1,9 +1,23 @@
 from django.urls import path
-from . import employer_feedback
+from . import employer_feedback, learner_satisfaction
+from . import response_emails
+from . import lecture_recipient_links
+from . import lecture_reviews
+from . import quality_ticket_management, quality_ticket_events
+from . import attendee_feedback
+from . import attendee_emails
+from . import qr_feedback
 
 from . import event_checkin, event_emails, event_feedback_views, event_rsvp_views, feedback, lecture_public_feedback, shared_reward_views, views, learning_policy_views
 
 urlpatterns = [
+    path('quality-ticket-events/', quality_ticket_events.receive, name='quality-ticket-events'),
+    path('feedback/satisfaction/', learner_satisfaction.collection, name='learner-satisfaction'),
+    path('feedback/satisfaction/<int:pk>/', learner_satisfaction.detail, name='learner-satisfaction-detail'),
+    path('feedback/lecture-reviews/', lecture_reviews.review, name='feedback-lecture-reviews'),
+    path('feedback/quality-tickets/', quality_ticket_management.collection, name='feedback-quality-ticket-management-list'),
+    path('feedback/quality-tickets/<int:pk>/', quality_ticket_management.detail, name='feedback-quality-ticket-management-detail'),
+    path('feedback/responses/<int:pk>/emails/<uuid:email_id>/close-quality-ticket/', response_emails.retry_ticket_close, name='feedback-email-close-ticket'),
     # Reusable feedback-form engine. Staff management and learner-owned routes
     # are separate so each view can enforce the narrowest role/ownership rule.
     path('feedback/csrf/', feedback.csrf_token, name='feedback-csrf'),
@@ -19,13 +33,21 @@ urlpatterns = [
     path('feedback/forms/<int:pk>/duplicate/', feedback.form_duplicate, name='feedback-form-duplicate'),
     path('feedback/forms/<int:pk>/assignments/', feedback.form_assignments, name='feedback-form-assignments'),
     path('feedback/forms/<int:pk>/recipients/', feedback.form_recipients, name='feedback-form-recipients'),
+    path('feedback/forms/<int:form_id>/qr-publication/', qr_feedback.publication, name='feedback-qr-publication'),
+    path('feedback/qr-responses/<uuid:response_id>/', qr_feedback.response_detail, name='feedback-qr-response-detail'),
+    path('feedback/deliveries/<int:delivery_id>/recipients/<int:recipient_id>/link/', lecture_recipient_links.issue_recipient_link, name='feedback-lecture-recipient-link'),
+    path('feedback/forms/<int:pk>/attendees/', attendee_feedback.roster, name='feedback-form-attendees'),
+    path('feedback/forms/<int:pk>/attendee-email/', attendee_emails.email_setting, name='feedback-attendee-email-setting'),
     path('feedback/learners/', feedback.learner_options, name='feedback-learners'),
     path('feedback/responses/', feedback.responses_collection, name='feedback-responses'),
     path('feedback/responses/<int:pk>/', feedback.response_detail, name='feedback-response-detail'),
+    path('feedback/responses/<int:pk>/emails/', response_emails.response_emails, name='feedback-response-emails'),
+    path('feedback/responses/<int:pk>/quality-ticket/', feedback.response_quality_ticket, name='feedback-response-quality-ticket'),
     path('feedback/analytics/', feedback.analytics, name='feedback-analytics'),
     path('feedback/analytics/questions/', feedback.question_analytics_detail, name='feedback-question-analytics'),
     path('feedback/analytics/insights/', feedback.insights_dashboard, name='feedback-insights-dashboard'),
     path('feedback/my-forms/', feedback.learner_forms, name='feedback-my-forms'),
+    path('feedback/my-rsvp/latest/', event_rsvp_views.latest_assigned, name='feedback-latest-assigned-rsvp'),
     path('feedback/my-forms/<int:pk>/', feedback.learner_form_detail, name='feedback-my-form-detail'),
     path('feedback/my-forms/<int:pk>/response/', feedback.learner_response_save, name='feedback-my-form-response'),
     path('feedback/my-forms/<int:pk>/questions/<int:question_id>/photo/', feedback.learner_photo_upload, name='feedback-photo-upload'),
@@ -46,6 +68,8 @@ urlpatterns = [
     path('feedback/public-event/csrf/', event_feedback_views.public_csrf, name='feedback-public-event-csrf'),
     path('feedback/public-event/', event_feedback_views.public_event_access, name='feedback-public-event'),
     path('feedback/public-lecture/csrf/', lecture_public_feedback.public_csrf, name='feedback-public-lecture-csrf'),
+    path('feedback/public-qr/csrf/', qr_feedback.csrf, name='feedback-public-qr-csrf'),
+    path('feedback/public-qr/', qr_feedback.access, name='feedback-public-qr'),
     path('feedback/public-lecture/', lecture_public_feedback.public_lecture_access, name='feedback-public-lecture'),
     path('feedback/public-lecture/photo/', lecture_public_feedback.public_photo_upload, name='feedback-public-lecture-photo'),
     path('feedback/public-lecture/photo/remove/', lecture_public_feedback.public_photo_remove, name='feedback-public-lecture-photo-remove'),

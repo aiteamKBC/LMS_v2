@@ -1,12 +1,12 @@
+import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { selectedNavigation, attendedEvidence } from '@/api/weeklyLearningContract';
 import { useEffect, useState } from 'react';
 import { BookOpen } from 'lucide-react';
 import { AnimatedProgressCircle } from '@/components/ui/AnimatedProgressCircle';
 import type { LearnerKind } from '@/api/learnerDetail';
 import type { JourneyComponent } from '@/utils/learnerJourney';
-import { formatHoursMinutes } from '@/utils/learnerJourney';
 import { useCaseFileWeeklyLearning } from '@/features/coach/case-file/hooks/useCaseFileWeeklyLearning';
-import { ActivitiesTableModern, LiveSessionSummary, ReadingWeekPanel, WeekStatCard, WeeklyLearningPlanSkeleton } from '@/pages/workspace/learner/WeeklyLearningPlan';
+import { ActivitiesTableModern, LiveSessionSummary, ReadingWeekPanel, WeekOtjhStatCard, WeekStatCard, WeeklyLearningPlanSkeleton } from '@/pages/workspace/learner/WeeklyLearningPlan';
 import { dateLabel } from '@/pages/workspace/learner/overviewSchedule';
 import { activityExpectedTimeLabel } from '@/pages/workspace/learner/weeklyPlanHelpers';
 import { HolidayNoteHint } from '@/components/feature/HolidayNoteHint';
@@ -30,6 +30,7 @@ export function CaseFileWeeklyLearningTab({ kind, learnerId }: { kind: LearnerKi
   const moduleId = current?.moduleId || weeks[0]?.moduleId;
   const activities: JourneyComponent[] = (selected?.activities || []).map(activity => ({
     componentId: activity.id, title: activity.title, type: activity.type,
+    liveSessionLearning: activity.liveSessionLearning,
     expectedOtjh: activity.expectedHours, durationMinutes: activity.durationMinutes,
     isQuiz: activity.isQuiz,
   }));
@@ -81,18 +82,18 @@ export function CaseFileWeeklyLearningTab({ kind, learnerId }: { kind: LearnerKi
     </aside>
     <div className={`${styles.weekDetail} min-w-0 rounded-2xl border border-foreground-100 bg-background-50 p-4 shadow-sm`}>
       {response.error ? <div role="alert">{response.error} <button type="button" onClick={response.refresh}>Retry weekly learning</button></div>
-        : !response.data ? <div role="status">Loading this week…</div>
+        : !response.data ? <div ><LoadingSkeleton label="Loading this week…" variant="rows" /></div>
           : !selected ? <EmptyState title="Your weekly plan will appear here" description="Once a module is assigned, its weeks and activities will show up in this space." /> : <>
-            <div className="flex flex-col gap-4 border-b border-foreground-100 pb-5 xl:flex-row xl:justify-between">
-              <div><p className="text-xs font-bold">{current!.kind === 'reading-week' ? 'Reading week' : `Week ${current!.weekNumber}`}</p>
-                <h2 className="text-2xl font-extrabold">{current!.title}</h2>
+            <div className="flex min-w-0 flex-col gap-4 border-b border-foreground-100 pb-5">
+              <div className="min-w-0"><p className="text-xs font-bold">{current!.kind === 'reading-week' ? 'Reading week' : `Week ${current!.weekNumber}`}</p>
+                <h2 className="break-words text-2xl font-extrabold">{current!.title}</h2>
                 <p className="text-sm text-foreground-500">{dateLabel(current!.startDate)} – {dateLabel(current!.endDate)}</p>
                 <HolidayNoteHint note={current!.holidayNote} />
               </div>
-              {current!.kind !== 'reading-week' && <div className="grid w-full shrink-0 grid-cols-1 gap-3 sm:grid-cols-3 xl:w-[660px]">
+              {current!.kind !== 'reading-week' && <div className={styles.weekStats}>
                 <WeekStatCard label="Week progress" value={`${current!.progress}%`} percent={current!.totalActivities ? current!.progress : null} tone="bg-primary-600" caption={`${current!.completedActivities} of ${current!.totalActivities} activities`} />
                 <WeekStatCard label="KSBs this week" value={selected.summary.ksbCount ? `${Math.round(selected.summary.achievedKsbCount / selected.summary.ksbCount * 10000) / 100}%` : '—'} percent={selected.summary.ksbCount ? selected.summary.achievedKsbCount / selected.summary.ksbCount * 100 : null} tone="bg-emerald-600" caption={selected.summary.ksbCount ? `${selected.summary.achievedKsbCount} of ${selected.summary.ksbCount} KSBs` : 'No KSBs mapped this week'} />
-                <WeekStatCard label="OTJH this week" value={selected.summary.plannedOtjhHours ? `${Math.round((selected.summary.otjhHours || 0) / selected.summary.plannedOtjhHours * 10000) / 100}%` : '—'} percent={selected.summary.plannedOtjhHours ? (selected.summary.otjhHours || 0) / selected.summary.plannedOtjhHours * 100 : null} tone="bg-amber-500" caption={selected.summary.plannedOtjhHours ? `${formatHoursMinutes(selected.summary.otjhHours || 0)} of ${formatHoursMinutes(selected.summary.plannedOtjhHours)} hours${selected.summary.untimedActivities ? ` · ${selected.summary.untimedActivities} untimed` : ''}` : 'No expected time set'} />
+                <WeekOtjhStatCard summary={selected.summary} />
               </div>}
             </div>
             <section className="mt-5" aria-labelledby="weekly-session-heading">
