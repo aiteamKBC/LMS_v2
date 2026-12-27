@@ -68,9 +68,9 @@ class AssignmentNoticeTests(unittest.TestCase):
         )
         return account
 
-    def employer_form(self, *, published_at):
+    def review_form(self, form_type, *, published_at):
         form = FeedbackForm.objects.create(
-            title='Employer review', form_type='post_progress_review_employer',
+            title='Review feedback', form_type=form_type,
             status='published', published_at=published_at, created_by='Staff',
         )
         self.addCleanup(FeedbackForm.objects.filter(pk=form.pk).update, status='closed')
@@ -144,8 +144,7 @@ class AssignmentNoticeTests(unittest.TestCase):
 
     def test_automated_history_is_filtered_using_the_source_date(self):
         old = self.start - timedelta(days=1)
-        form = FeedbackForm.objects.create(title='Synthetic review', form_type='post_mcm_review',
-                                           status='published', created_by='Staff')
+        form = self.review_form('post_mcm_review', published_at=old)
         for source_id, date in [(401, old), (402, self.now)]:
             delivery, _ = FeedbackReviewDelivery.objects.update_or_create(source_review_id=source_id, defaults={
                 'form': form, 'learner_id': '8701', 'review_type': 'MCM', 'completed_at': date,
@@ -153,6 +152,42 @@ class AssignmentNoticeTests(unittest.TestCase):
             notices.queue_review_delivery(delivery)
         new = FeedbackReviewDelivery.objects.get(source_review_id=402)
         self.assertEqual(list(FeedbackAssignmentNotice.objects.values_list('source_id', flat=True)), [new.pk])
+
+    def test_learner_review_notices_require_completion_on_or_after_publication(self):
+        for source_id, form_type in enumerate(('post_mcm_review', 'post_progress_review', 'post_epa_review'), 410):
+            with self.subTest(form_type=form_type):
+                form = self.review_form(form_type, published_at=self.now)
+                delivery = FeedbackReviewDelivery.objects.create(
+                    form=form, source_review_id=source_id, learner_id='8701', review_type='Review',
+                    completed_at=self.now - timedelta(minutes=10),
+                )
+                notices.queue_review_delivery(delivery)
+                self.assertFalse(FeedbackAssignmentNotice.objects.filter(kind='review', source_id=delivery.pk).exists())
+
+    def test_general_worker_skips_historical_learner_review_notices_and_sends_applicable_ones(self):
+        self.account(8701)
+        expected_links = set()
+        publication = self.now - timedelta(minutes=5)
+        for index, form_type in enumerate(('post_mcm_review', 'post_progress_review', 'post_epa_review')):
+            form = self.review_form(form_type, published_at=publication)
+            old = FeedbackReviewDelivery.objects.create(
+                form=form, source_review_id=420 + index, learner_id='8701', review_type='Review',
+                completed_at=publication - timedelta(minutes=1),
+            )
+            FeedbackAssignmentNotice.objects.create(
+                kind='review', source_id=old.pk, form_id=form.pk, subject_id=8701, state='retry',
+            )
+            valid = FeedbackReviewDelivery.objects.create(
+                form=form, source_review_id=430 + index, learner_id='8701', review_type='Review',
+                completed_at=publication + timedelta(minutes=index),
+            )
+            notices.queue_review_delivery(valid)
+            expected_links.add(f'https://lms.example.test/learner/feedback/review/{valid.pk}')
+
+        counts = self.dispatch()
+        self.assertEqual((counts.get('sent'), counts.get('skipped')), (3, 3))
+        self.assertEqual(self.mail.call_count, 3)
+        self.assertEqual({call.kwargs['text_body'].splitlines()[-1] for call in self.mail.call_args_list}, expected_links)
 
     def test_attendee_import_queues_a_new_learner_only_and_uses_their_exact_form(self):
         account = self.account(8701)
@@ -195,7 +230,7 @@ class AssignmentNoticeTests(unittest.TestCase):
 
     def test_employer_email_still_sends_at_assignment_time(self):
         self.account(8701, role='employer')
-        employer_form = self.employer_form(published_at=self.now)
+        employer_form = self.review_form('post_progress_review_employer', published_at=self.now)
         pending, _ = FeedbackEmployerReviewDelivery.objects.update_or_create(source_review_id=501, defaults={
             'form': employer_form, 'learner_id': '8701', 'review_type': 'PR', 'completed_at': self.now,
             'employer_id': 8701, 'pending_reason': '',
@@ -207,7 +242,7 @@ class AssignmentNoticeTests(unittest.TestCase):
     def test_employer_notice_needs_a_review_completed_since_publication(self):
         for source_id, published_at in ((510, self.now), (511, None)):
             with self.subTest(published_at=published_at):
-                form = self.employer_form(published_at=published_at)
+                form = self.review_form('post_progress_review_employer', published_at=published_at)
                 delivery = FeedbackEmployerReviewDelivery.objects.create(
                     form=form, source_review_id=source_id, learner_id='8701', review_type='PR',
                     completed_at=self.now - timedelta(minutes=10), employer_id=8701, pending_reason='',
@@ -217,7 +252,7 @@ class AssignmentNoticeTests(unittest.TestCase):
 
     def test_general_worker_skips_queued_employer_reviews_completed_before_publication(self):
         self.account(8701, role='employer')
-        form = self.employer_form(published_at=self.now)
+        form = self.review_form('post_progress_review_employer', published_at=self.now)
         for source_id, state in ((512, 'pending'), (513, 'retry')):
             delivery = FeedbackEmployerReviewDelivery.objects.create(
                 form=form, source_review_id=source_id, learner_id='8701', review_type='PR',
@@ -365,7 +400,7 @@ class AssignmentNoticeTests(unittest.TestCase):
         expected = {'status': 'sent', 'sentAt': sent_at}
         for index, form_type in enumerate(('post_mcm_review', 'post_progress_review', 'post_epa_review'), 780):
             with self.subTest(form_type=form_type):
-                form = FeedbackForm.objects.create(title=form_type, form_type=form_type, status='published', created_by='Staff')
+                form = self.review_form(form_type, published_at=self.start)
                 delivery = FeedbackReviewDelivery.objects.create(form=form, source_review_id=index,
                     learner_id='8701', review_type='Review', completed_at=self.now)
                 notices.queue_review_delivery(delivery)
@@ -380,7 +415,7 @@ class AssignmentNoticeTests(unittest.TestCase):
                     self.assertNotIn('_assignmentEmailKey', by_coach)
                     self.assertNotIn('_assignmentEmailKey', by_day)
 
-        form = self.employer_form(published_at=self.start)
+        form = self.review_form('post_progress_review_employer', published_at=self.start)
         employer = FeedbackEmployerReviewDelivery.objects.create(form=form, source_review_id=792,
             learner_id='8701', review_type='Review', completed_at=self.now, employer_id=6380, pending_reason='')
         notices.queue_employer_delivery(employer)

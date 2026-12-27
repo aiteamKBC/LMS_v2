@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from django.conf import settings
-from django.db import connection
+from django.db import connection, transaction
 from django.test import RequestFactory
 from django.utils import timezone
 
@@ -923,3 +923,34 @@ class EventTests(unittest.TestCase):
         self.sql("""UPDATE "Feedback".lecture_attribution SET next_check_at=next_check_at
                     WHERE state='verified'""")
         self.assertEqual(lecture_clock.claim(owner), 'active')
+
+    def test_mail_pass_failure_leaves_a_short_database_deadline(self):
+        owner = uuid4()
+        self.assertEqual(lecture_clock.claim(owner), 'active')
+        lecture_clock.finish(owner, {}, retry_soon=True)
+        self.assertTrue(self.sql("""SELECT next_mail<=now()+interval '30 seconds'
+            FROM "Feedback".lecture_runtime WHERE singleton""")[0])
+        self.assertEqual(lecture_clock.idle_delay(), 30)
+
+    def test_empty_mail_pass_records_the_next_four_hour_boundary(self):
+        with transaction.atomic():
+            self.sql('UPDATE "Feedback".lecture_attribution SET next_check_at=NULL')
+            self.sql("""UPDATE "Feedback".assignment_notices SET state='skipped'
+                WHERE kind='delivery' AND state IN ('sending','retry')""")
+            owner = uuid4()
+            self.assertEqual(lecture_clock.claim(owner), 'active')
+            lecture_clock.finish(owner, {})
+            self.assertEqual(self.sql("""SELECT extract(epoch FROM next_mail)::bigint % 14400,
+                  next_mail>now() AND next_mail<=now()+interval '4 hours'
+                FROM "Feedback".lecture_runtime WHERE singleton"""), (0, True))
+            transaction.set_rollback(True)
+
+    def test_standby_waits_until_the_current_mail_lease_can_be_reclaimed(self):
+        self.assertEqual(lecture_clock.claim(uuid4()), 'active')
+        self.sql('UPDATE "Feedback".lecture_runtime SET next_mail=now() WHERE singleton')
+        self.assertEqual(lecture_clock.claim(uuid4()), 'standby')
+        self.assertGreater(lecture_clock.idle_delay(standby=True), lecture_clock.MIN_MAIL_WAIT_SECONDS)
+
+    def test_disabled_mail_clock_returns_legacy_mode(self):
+        self.sql('UPDATE "Feedback".lecture_runtime SET mail_on=false WHERE singleton')
+        self.assertEqual(lecture_clock.claim(uuid4()), 'legacy')

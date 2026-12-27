@@ -17,7 +17,7 @@ from django.utils import timezone
 from login import email_azure
 from login.models import LoginAccount
 
-from .assignment_notices import activation_time, employer_review_completed_since_publication
+from .assignment_notices import activation_time, review_completed_since_publication
 from .feedback_delivery import QR_SCHEDULE_SOURCE, lecture_after_form_creation
 from .models import (
     FeedbackAssignment, FeedbackAssignmentNotice, FeedbackDeliveryRecipient,
@@ -79,7 +79,7 @@ def _target(notice):
                                   delivery.session_title or delivery.module_name)
     if notice.kind == 'review':
         delivery = FeedbackReviewDelivery.objects.filter(pk=notice.source_id, learner_id=learner, form=form).first()
-        if delivery:
+        if delivery and review_completed_since_publication(delivery.completed_at, form.published_at):
             scope['review_delivery_id'] = delivery.pk
             return FeedbackTarget(form, f'/learner/feedback/review/{delivery.pk}', scope,
                                   form.start_date, form.due_date, delivery.review_name)
@@ -87,7 +87,7 @@ def _target(notice):
         delivery = FeedbackEmployerReviewDelivery.objects.filter(
             pk=notice.source_id, employer_id=notice.subject_id, form=form, pending_reason='',
         ).first()
-        if delivery and employer_review_completed_since_publication(delivery.completed_at, form.published_at):
+        if delivery and review_completed_since_publication(delivery.completed_at, form.published_at):
             return FeedbackTarget(form, f'/employers/{delivery.employer_id}/feedback/{delivery.pk}',
                                   {'employer_review_delivery_id': delivery.pk},
                                   form.start_date, form.due_date, delivery.review_name)
