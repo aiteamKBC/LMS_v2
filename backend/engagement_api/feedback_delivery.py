@@ -239,29 +239,42 @@ def sync_post_lecture_feedback(occurrence, attendees, *, attendance_finalized=Fa
                     cursor.execute('''SELECT 1 FROM "Feedback".lecture_mail_activation
                                       WHERE starts_at <= %s''', [delivery.starts_at])
                     dedicated_mail = cursor.fetchone() is not None
-            recipients = FeedbackDeliveryRecipient.objects.filter(delivery=delivery, public_claimed_at__isnull=True)
-            if use_evidence and not wake_mail and learners:
-                wake_mail = recipients.filter(learner_id__in=learners, revoked_at__isnull=False).exists()
-            revoked_count += recipients.filter(revoked_at__isnull=True).exclude(
-                learner_id__in=learners,
-            ).update(revoked_at=timezone.now())
+            recipients = FeedbackDeliveryRecipient.objects.filter(delivery=delivery)
+            existing_recipients = {row.learner_id: row for row in recipients.select_for_update().order_by('pk')}
+            removed = [row.pk for row in existing_recipients.values()
+                       if row.learner_id not in learners and row.revoked_at is None and row.public_claimed_at is None]
+            if removed:
+                revoked_count += recipients.filter(pk__in=removed).update(revoked_at=timezone.now())
+            changed = []
             for learner_id, learner in learners.items():
                 attendee = attendees_by_id[learner_id]
-                recipient, added = FeedbackDeliveryRecipient.objects.update_or_create(
-                    delivery=delivery, learner_id=learner_id,
-                    defaults={
-                        'learner_name': attendee.learner_name or learner.username or learner.email or f'Learner {learner_id}',
-                        'programme': attendee.programme or learner.programme or '',
-                        'attendance_reference': str(attendee.attendance_reference or '').strip(),
-                        'due_date': form.due_date,
-                        'revoked_at': None,
-                    },
-                )
+                fields = {
+                    'learner_name': attendee.learner_name or learner.username or learner.email or f'Learner {learner_id}',
+                    'programme': attendee.programme or learner.programme or '',
+                    'attendance_reference': str(attendee.attendance_reference or '').strip(),
+                    'due_date': form.due_date,
+                    'revoked_at': None,
+                }
+                recipient = existing_recipients.get(learner_id)
+                added = False
+                if recipient is None:
+                    # A QR claim can create this recipient independently of the attendance sync.
+                    recipient, added = recipients.select_for_update().get_or_create(
+                        delivery=delivery, learner_id=learner_id, defaults=fields,
+                    )
+                if use_evidence and (added or recipient.revoked_at is not None):
+                    wake_mail = True
+                if any(getattr(recipient, field) != value for field, value in fields.items()):
+                    for field, value in fields.items():
+                        setattr(recipient, field, value)
+                    changed.append(recipient)
                 if added and delivery.attendance_source != QR_SCHEDULE_SOURCE and not dedicated_mail:
                     queue_delivery_recipient(recipient, delivery, occurrence.ends_at or occurrence.starts_at)
-                if use_evidence and added:
-                    wake_mail = True
-                recipient_count += 1
+            if changed:
+                FeedbackDeliveryRecipient.objects.bulk_update(changed, [
+                    'learner_name', 'programme', 'attendance_reference', 'due_date', 'revoked_at',
+                ])
+            recipient_count += len(learners)
     if wake_mail:
         from coach_api.graph_wakeup import notify
         notify('mail')

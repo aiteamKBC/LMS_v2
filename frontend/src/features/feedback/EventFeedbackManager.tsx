@@ -24,6 +24,7 @@ export function EventFeedbackManager({ event, onClose }: { event: EngagementEven
 
   const failed = useMemo(() => campaign?.recipients.filter(item => item.inviteStatus === 'failed').length ?? 0, [campaign]);
   const pending = useMemo(() => campaign?.recipients.filter(item => item.inviteStatus === 'pending').length ?? 0, [campaign]);
+  const uncertain = campaign?.recipients.filter(item => item.inviteStatus === 'uncertain') ?? [];
 
   async function prepare() {
     if (!selected.length) return;
@@ -37,11 +38,11 @@ export function EventFeedbackManager({ event, onClose }: { event: EngagementEven
   }
 
   async function publish(resendAll = false) {
-    if (resendAll && !window.confirm('Republish to every attendee? Existing guest links will stop working.')) return;
+    if (resendAll && !window.confirm('Republish eligible invitations? Previous links for those guests will stop working.')) return;
     setBusy(true); setError(''); setNotice('');
     try {
       const result = await eventFeedbackApi.sendInvitations(event.id, resendAll);
-      setNotice(`${result.sent} recipient(s) published; ${result.failed} failed.${result.remaining ? ` ${result.remaining} remain for another batch.` : ''}`);
+      setNotice(`${result.sent} recipient(s) published; ${result.failed} failed.${result.uncertain ? ` ${result.uncertain} unconfirmed.` : ''}${result.remaining ? ` ${result.remaining} remain for another batch.` : ''}`);
       await reloadCampaign();
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not publish feedback.'); }
     finally { setBusy(false); }
@@ -71,8 +72,12 @@ export function EventFeedbackManager({ event, onClose }: { event: EngagementEven
           <p className="mt-1 text-xs text-foreground-500">{campaign?.recipients.length ?? 0} recipients · {pending} pending · {failed} failed. Manage the subject and message from Email on the event card. Learner forms are already available in LMS; publishing emails each guest a private 30-day link.</p>
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" disabled={busy || pending + failed === 0 || !campaign?.forms.length} onClick={() => void publish()} className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">Publish / retry failed</button>
-            <button type="button" disabled={busy || !campaign?.recipients.length || !campaign.forms.length} onClick={() => void publish(true)} className="rounded-lg border border-foreground-300 px-4 py-2 text-xs font-semibold text-foreground-700 disabled:opacity-40">Republish all</button>
+            <button type="button" disabled={busy || !campaign?.recipients.some(item => item.inviteStatus !== 'uncertain') || !campaign.forms.length} onClick={() => void publish(true)} className="rounded-lg border border-foreground-300 px-4 py-2 text-xs font-semibold text-foreground-700 disabled:opacity-40">Republish all</button>
           </div>
+          {uncertain.length > 0 && <details className="mt-3 text-xs text-amber-800"><summary>{uncertain.length} unconfirmed invitation(s)</summary>
+            <p>Check the sent mailbox for these recipients. Bulk sending skips their invitations.</p>
+            <ul>{uncertain.map(item => <li key={item.id}>{item.name} · {item.email}</li>)}</ul>
+          </details>}
         </section>
         {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</div>}
         {notice && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">{notice}</div>}

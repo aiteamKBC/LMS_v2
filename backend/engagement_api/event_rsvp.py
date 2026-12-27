@@ -10,11 +10,11 @@ from django.db.models import F
 from django.utils import timezone
 
 from learner_api.models import EnrolmentUser
-from login import email_azure
 from login.invitations import frontend_base_url
 from login.security import generate_token, hash_token
 
 from .event_emails import event_logo_attachment, render_email
+from .invitation_delivery import deliver_reserved_invitation, reserve_invitation
 from .models import Event, EventBooking, EventRsvpCampaign, EventRsvpRecipient, FeedbackForm
 
 
@@ -98,7 +98,7 @@ def configure_campaign(*, event, form_id, learner_ids, guests, created_by):
                 'revoked_at': None,
             },
         )
-        if was_revoked:
+        if was_revoked and recipient.invite_status != 'uncertain':
             recipient.token_hash = None
             recipient.token_expires_at = None
             recipient.invite_status = 'pending'
@@ -125,19 +125,12 @@ def send_invitations(campaign, recipients):
             token = generate_token()
             link = rsvp_link(token)
             subject, text, html = render_email(event, recipient.recipient_name, link, 'event_rsvp')
-            sent, detail = email_azure.send_mail(
-                to=recipient.recipient_email, subject=subject, html_body=html,
-                text_body=text, save_to_sent=True, attachments=[event_logo_attachment()],
-            )
-            recipient.token_hash = hash_token(token)
-            recipient.token_expires_at = timezone.now() + TOKEN_TTL
-            recipient.invite_status = 'sent' if sent else 'failed'
-            recipient.invitation_sent_at = timezone.now() if sent else None
-            recipient.invitation_error = '' if sent else str(detail or 'Email delivery failed')[:1000]
-            recipient.save(update_fields=[
-                'token_hash', 'token_expires_at', 'invite_status', 'invitation_sent_at', 'invitation_error', 'updated_at',
-            ])
-            results.append({'id': recipient.id, 'email': recipient.recipient_email, 'sent': sent})
+            reserve_invitation(recipient, hash_token(token), timezone.now() + TOKEN_TTL)
+        status = deliver_reserved_invitation(
+            recipient, to=recipient.recipient_email, subject=subject, html_body=html,
+            text_body=text, save_to_sent=True, attachments=[event_logo_attachment()],
+        )
+        results.append({'id': recipient.id, 'email': recipient.recipient_email, 'sent': status == 'sent', 'status': status})
     return results
 
 

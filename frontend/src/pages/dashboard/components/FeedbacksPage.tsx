@@ -30,10 +30,12 @@ const metrics = [
   { kind: "positive", label: "Positive", icon: CircleCheck, description: "Positive feedback from respondents" },
 ] as const;
 type TicketScope = "all" | "open" | "closed" | "none";
+const RESPONSE_PAGE_SIZE = 50;
+const feedbackDate = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Europe/London" });
 const ticketScope = (ticket: FeedbackQualityTicket | undefined): Exclude<TicketScope, "all"> =>
   !ticket ? "none" : ["closed", "resolved"].includes(ticket.status.toLowerCase()) ? "closed" : "open";
 const dateLabel = (value: string | null) => value
-  ? new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Europe/London" }).format(new Date(value))
+  ? feedbackDate.format(new Date(value))
   : "Not recorded";
 
 export default function FeedbacksPage() {
@@ -65,6 +67,7 @@ function FeedbackList({ accountId }: { accountId: number | null }) {
   useEffect(() => { if (showingList) setListMounted(true); }, [showingList]);
   const [retry, setRetry] = useState(0);
   const [ticketRetry, setTicketRetry] = useState(0);
+  const [pagination, setPagination] = useState<{ key: string; page: number } | null>(null);
   const [catalog, setCatalog] = useState<{ accountId: number; forms: NonNullable<FeedbackTicketReport["forms"]>; groups: FeedbackTicketReport["groups"] } | null>(null);
   const [ticketResult, setTicketResult] = useState<{ key: string; tickets?: Record<string, FeedbackQualityTicket>; automationReady?: boolean | null; error?: string } | null>(null);
   const [detail, setDetail] = useState<FeedbackResponse | null>(null);
@@ -192,6 +195,15 @@ function FeedbackList({ accountId }: { accountId: number | null }) {
       && (notes === "all" || (tickets && (notes === "with" ? Boolean(ticket?.notesCount) : !ticket?.notesCount)))
       && (assigned === "all" || (tickets && (assigned === "none" ? !ticket?.assignedTo : ticket?.assignedTo === assigned)));
   }).sort((a, b) => (sortNewest ? -1 : 1) * ((a.submittedAt ?? "").localeCompare(b.submittedAt ?? "") || a.responseId - b.responseId));
+  const listKey = JSON.stringify([key, classification, query, scope, notes, assigned, sortNewest]);
+  const pageCount = Math.max(1, Math.ceil(rows.length / RESPONSE_PAGE_SIZE));
+  const page = Math.min(pagination?.key === listKey ? pagination.page : 1, pageCount);
+  const firstRow = (page - 1) * RESPONSE_PAGE_SIZE;
+  const visibleRows = rows.slice(firstRow, firstRow + RESPONSE_PAGE_SIZE);
+  const changePage = (next: number) => {
+    setPagination({ key: listKey, page: next });
+    if (scroll.current) scroll.current.scrollTop = 0;
+  };
   const ticketUrl = (id: number) => {
     const query = new URLSearchParams(searchParams);
     query.set("response", String(id));
@@ -265,7 +277,7 @@ function FeedbackList({ accountId }: { accountId: number | null }) {
         <div className={styles.panelHeading}><div><h2 id="feedback-responses-heading">Feedback responses</h2><p>Review scores, assignments and linked Quality tickets.</p></div><span className={styles.resultCount}>{rows.length} responses</span></div>
       <div ref={scroll} role="region" aria-label="Feedback responses table" tabIndex={0} className={styles.tableWrap}>
         <table className={styles.table}><thead><tr><th scope="col">Respondent</th><th scope="col">Form / session</th><th scope="col">Score</th><th scope="col">Classification</th><th scope="col" aria-sort={sortNewest ? "descending" : "ascending"}><RecordingButton type="button" onClick={() => change({ sort: sortNewest ? "oldest" : null })}>Submitted {sortNewest ? "↓" : "↑"}</RecordingButton></th><th scope="col">Quality ticket</th><th scope="col">Assigned</th><th scope="col">Internal notes</th><th scope="col">View</th></tr></thead>
-          <tbody>{rows.map(row => {
+          <tbody>{visibleRows.map(row => {
             const ticket = tickets?.[row.responseId];
             return <tr key={row.responseId}><td>{row.respondent || "Anonymous respondent"}</td><td><strong>{row.contextTitle || row.formTitle}</strong><small>{row.formTitle} · v{row.version}</small></td><td>{row.score == null ? "—" : row.score + "%"}</td>
               <td><span className={styles.badge} data-classification={row.classification}>{classes[row.classification].label}</span></td><td>{dateLabel(row.submittedAt)}</td>
@@ -277,7 +289,14 @@ function FeedbackList({ accountId }: { accountId: number | null }) {
           })}</tbody></table>
         {!rows.length && <p className={styles.empty}>{scope !== "all" && !tickets ? "Ticket states are unavailable. Retry tickets or clear filters." : "No responses match these filters."}</p>}
       </div>
-      <footer className={styles.footer}><span>{rows.length} matching responses · Open tickets includes active statuses; closed includes resolved.{scope === "none" ? " Without a ticket shows Positive feedback only." : ""}</span></footer>
+      <footer className={styles.footer}>
+        <span>{rows.length} matching responses · Open tickets includes active statuses; closed includes resolved.{scope === "none" ? " Without a ticket shows Positive feedback only." : ""}</span>
+        {pageCount > 1 && <nav aria-label="Feedback response pages" className="flex items-center gap-3">
+          <RecordingButton type="button" className={styles.button} onClick={() => changePage(page - 1)} disabled={page === 1}>Previous</RecordingButton>
+          <span>Page {page} of {pageCount}</span>
+          <RecordingButton type="button" className={styles.button} onClick={() => changePage(page + 1)} disabled={page === pageCount}>Next</RecordingButton>
+        </nav>}
+      </footer>
       </section>
     </>}
     </>}

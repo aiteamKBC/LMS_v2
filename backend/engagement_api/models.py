@@ -773,7 +773,7 @@ class FeedbackEventCampaign(models.Model):
 class FeedbackEventRecipient(models.Model):
     """An event attendee, or a recipient of one independent attendee form."""
 
-    INVITE_STATUS_CHOICES = [('pending', 'Pending'), ('sent', 'Sent'), ('failed', 'Failed')]
+    INVITE_STATUS_CHOICES = [('pending', 'Pending'), ('sent', 'Sent'), ('failed', 'Failed'), ('uncertain', 'Unconfirmed')]
 
     event = models.ForeignKey(Event, on_delete=models.PROTECT, related_name='feedback_recipients', db_column='event_id', null=True, blank=True)
     form = models.ForeignKey(FeedbackForm, on_delete=models.PROTECT, related_name='attendee_recipients', db_column='form_id', null=True, blank=True)

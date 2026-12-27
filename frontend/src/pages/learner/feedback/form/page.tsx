@@ -98,7 +98,8 @@ export default function LearnerFeedbackFormPage() {
     autoSaveTimer.current = window.setTimeout(() => {
       autoSaveTimer.current = null;
       autoSaveChain.current = autoSaveChain.current.catch(() => undefined).then(async () => {
-        if (revision === autoSaveRevision.current) setAutoSaveStatus('saving');
+        if (revision !== autoSaveRevision.current) return;
+        setAutoSaveStatus('saving');
         try {
           if (eventRecipientId) await feedbackApi.saveEventResponse(eventRecipientId, form.id, nextAnswers, false);
           else if (reviewDeliveryId) await feedbackApi.saveReviewDeliveryResponse(Number(reviewDeliveryId), nextAnswers, false);
@@ -113,11 +114,6 @@ export default function LearnerFeedbackFormPage() {
   }
   async function save(submit = false) {
     if (!form) return;
-    autoSaveRevision.current += 1;
-    if (autoSaveTimer.current !== null) {
-      window.clearTimeout(autoSaveTimer.current);
-      autoSaveTimer.current = null;
-    }
     if (submit) {
       const invalidBySection = sections.map(section => missingRequiredQuestionIds(section, answers));
       const firstInvalidSection = invalidBySection.findIndex(ids => ids.size > 0);
@@ -126,6 +122,11 @@ export default function LearnerFeedbackFormPage() {
         setInvalidQuestionIds(invalidBySection[firstInvalidSection]);
         return;
       }
+    }
+    autoSaveRevision.current += 1;
+    if (autoSaveTimer.current !== null) {
+      window.clearTimeout(autoSaveTimer.current);
+      autoSaveTimer.current = null;
     }
     setSaving(true);
     try {

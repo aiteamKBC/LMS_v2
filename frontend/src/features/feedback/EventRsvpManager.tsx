@@ -66,11 +66,11 @@ export function EventRsvpManager({ event, onClose }: { event: EngagementEvent; o
   }
 
   async function send(resendAll = false) {
-    if (resendAll && !window.confirm('Resend to every active recipient? Their previous RSVP links will stop working.')) return;
+    if (resendAll && !window.confirm('Resend eligible invitations? Previous RSVP links for those recipients will stop working.')) return;
     setBusy(true); setError(''); setNotice('');
     try {
       const result = await eventFeedbackApi.sendRsvp(event.id, resendAll);
-      setNotice(`${result.sent} invitation(s) sent; ${result.failed} failed.${result.remaining ? ` ${result.remaining} remain.` : ''}`);
+      setNotice(`${result.sent} invitation(s) sent; ${result.failed} failed.${result.uncertain ? ` ${result.uncertain} unconfirmed.` : ''}${result.remaining ? ` ${result.remaining} remain.` : ''}`);
       await reload();
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not send RSVP invitations.'); }
     finally { setBusy(false); }
@@ -82,6 +82,7 @@ export function EventRsvpManager({ event, onClose }: { event: EngagementEvent; o
     let attempted = 0;
     let sent = 0;
     let failed = 0;
+    let uncertain = 0;
     let audienceSaved = false;
     try {
       const imported = await parseEventInviteSpreadsheet(file);
@@ -103,11 +104,12 @@ export function EventRsvpManager({ event, onClose }: { event: EngagementEvent; o
         attempted += result.attempted;
         sent += result.sent;
         failed += result.failed;
+        uncertain += result.uncertain ?? 0;
         remaining = result.remaining;
         if (remaining > 0 && result.attempted === 0) break;
       }
       await reload();
-      setNotice(`${imported.length} unique spreadsheet recipient(s) imported. ${sent} invitation(s) sent; ${failed} failed${remaining ? `; ${remaining} remain pending` : ''}.`);
+      setNotice(`${imported.length} unique spreadsheet recipient(s) imported. ${sent} invitation(s) sent; ${failed} failed${uncertain ? `; ${uncertain} unconfirmed` : ''}${remaining ? `; ${remaining} remain pending` : ''}.`);
     } catch (reason) {
       const detail = reason instanceof Error ? reason.message : 'Could not import and send the event invitations.';
       const savedNote = audienceSaved ? 'The RSVP audience was saved.' : '';
@@ -146,13 +148,13 @@ export function EventRsvpManager({ event, onClose }: { event: EngagementEvent; o
           <h3 className="text-sm font-semibold text-foreground-800">Responses</h3>
           <div className="mt-3 grid grid-cols-4 gap-2 text-center text-xs"><Stat label="Yes" value={counts.yes} tone="text-emerald-700" /><Stat label="Maybe" value={counts.maybe} tone="text-amber-700" /><Stat label="No" value={counts.no} tone="text-red-700" /><Stat label="Waiting" value={counts.waiting} tone="text-foreground-600" /></div>
           <div className="mt-3 max-h-72 overflow-y-auto rounded-lg border border-foreground-200">
-            {campaign?.recipients.map(item => <div key={item.id} className="flex items-center gap-3 border-b border-foreground-100 px-3 py-2 text-xs last:border-0"><span className="min-w-0 flex-1"><strong className="block truncate">{item.name}</strong><span className="block truncate text-foreground-500">{item.email}</span></span><span className="rounded-full bg-background-100 px-2 py-1 text-[10px] font-semibold">{item.rsvpStatus.replace('_', ' ')}</span><span className={`text-[10px] ${item.inviteStatus === 'failed' ? 'text-red-600' : 'text-foreground-400'}`}>{item.inviteStatus}</span></div>)}
+            {campaign?.recipients.map(item => <div key={item.id} className="flex items-center gap-3 border-b border-foreground-100 px-3 py-2 text-xs last:border-0"><span className="min-w-0 flex-1"><strong className="block truncate">{item.name}</strong><span className="block truncate text-foreground-500">{item.email}</span></span><span className="rounded-full bg-background-100 px-2 py-1 text-[10px] font-semibold">{item.rsvpStatus.replace('_', ' ')}</span><span className={`text-[10px] ${item.inviteStatus === 'failed' ? 'text-red-600' : 'text-foreground-500'}`} title={item.error || undefined}>{item.inviteStatus === 'uncertain' ? 'Unconfirmed' : item.inviteStatus}</span></div>)}
             {!campaign?.recipients.length && <p className="p-4 text-center text-xs text-foreground-400">No RSVP audience saved yet.</p>}
           </div>
         </section>
       </div>
 
-      <section className="mt-5 border-t border-foreground-200 pt-4"><h3 className="text-sm font-semibold text-foreground-800">2. Send invitations</h3><p className="mt-1 text-xs text-foreground-500">Each person receives a private 30-day link. Manage its subject and message from Email on the event card. Resending invalidates their previous link but keeps their recorded answer.</p><div className="mt-3 flex gap-2"><button type="button" disabled={busy || !campaign?.recipients.length} onClick={() => void send()} className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">Send pending / retry failed</button><button type="button" disabled={busy || !campaign?.recipients.length} onClick={() => void send(true)} className="rounded-lg border border-foreground-300 px-4 py-2 text-xs font-semibold text-foreground-700 disabled:opacity-40">Resend all</button></div></section>
+      <section className="mt-5 border-t border-foreground-200 pt-4"><h3 className="text-sm font-semibold text-foreground-800">2. Send invitations</h3><p className="mt-1 text-xs text-foreground-500">Each person receives a private 30-day link. Bulk sending skips unconfirmed invitations. Manage its subject and message from Email on the event card. Resending invalidates their previous link but keeps their recorded answer.</p><div className="mt-3 flex gap-2"><button type="button" disabled={busy || !campaign?.recipients.some(item => item.inviteStatus === 'pending' || item.inviteStatus === 'failed')} onClick={() => void send()} className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">Send pending / retry failed</button><button type="button" disabled={busy || !campaign?.recipients.some(item => item.inviteStatus !== 'uncertain')} onClick={() => void send(true)} className="rounded-lg border border-foreground-300 px-4 py-2 text-xs font-semibold text-foreground-700 disabled:opacity-40">Resend all</button></div></section>
       {error && <div role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">{error}</div>}
       {notice && <div role="status" className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">{notice}</div>}
     </section>

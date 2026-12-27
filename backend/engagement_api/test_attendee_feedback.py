@@ -19,6 +19,7 @@ from django.template.loader import render_to_string
 from django.utils import timezone
 from openpyxl import Workbook
 
+from login import email_azure
 from login.models import LoginAccount
 from login.email_azure import send_mail as send_mail_transport
 from login.security import hash_token
@@ -42,7 +43,7 @@ class AttendeeFeedbackTests(unittest.TestCase):
         self.actor = SimpleNamespace(role='staff', subject_type='staff', subject_id=9, display_name='Reviewer', email='reviewer@example.test')
         patcher = patch('engagement_api.permissions.authenticate_request', side_effect=lambda _: self.actor)
         patcher.start(); self.addCleanup(patcher.stop)
-        mail = patch.object(api.email_azure, 'send_mail', return_value=(True, 'ok'))
+        mail = patch.object(email_azure, 'send_mail', return_value=(True, 'ok'))
         self.mail = mail.start(); self.addCleanup(mail.stop)
         quality = patch('engagement_api.quality_ticket_automation.process_response')
         quality.start(); self.addCleanup(quality.stop)
@@ -341,7 +342,7 @@ class AttendeeFeedbackTests(unittest.TestCase):
         config = {'tenant_id': 'quality-test-tenant', 'client_id': 'quality-test-client',
                   'client_secret': 'synthetic-only', 'sender': 'Quality.Support@kentbusinesscollege.com', 'enabled': True}
         self.prepare()
-        self.mail.return_value = (False, 'temporary failure')
+        self.mail.return_value = (False, 'graph 429: rate limited')
         with patch('engagement_api.response_emails.quality_mail_config', return_value=config):
             result = api.send_pending(self.form.id)
             self.assertEqual((result['sent'], result['failed']), (0, 1))
@@ -368,8 +369,8 @@ class AttendeeFeedbackTests(unittest.TestCase):
             'AZURE_MAIL_ENABLED': 'true', 'AZURE_MAIL_TENANT_ID': 'login-test-tenant',
             'AZURE_MAIL_CLIENT_ID': 'login-test-client', 'AZURE_MAIL_CLIENT_SECRET': 'synthetic-login-only',
             'AZURE_MAIL_SENDER': 'login@example.test',
-        }), patch.object(api.email_azure, '_access_token', return_value='synthetic-token') as token, \
-                patch.object(api.email_azure.httpx, 'post', return_value=SimpleNamespace(status_code=202)) as graph:
+        }), patch.object(email_azure, '_access_token', return_value='synthetic-token') as token, \
+                patch.object(email_azure.httpx, 'post', return_value=SimpleNamespace(status_code=202)) as graph:
             self.assertEqual(api.send_pending(self.form.id)['sent'], 1)
             token.assert_called_once_with(configuration=quality_config)
             self.assertTrue(graph.call_args.args[0].endswith('/users/Quality.Support@kentbusinesscollege.com/sendMail'))
@@ -379,7 +380,7 @@ class AttendeeFeedbackTests(unittest.TestCase):
             self.assertEqual(message['toRecipients'][0]['emailAddress']['address'], 'guest@example.test')
             self.assertTrue(message['attachments'][0]['isInline'])
             self.assertTrue(graph.call_args.kwargs['json']['saveToSentItems'])
-            self.assertEqual(api.email_azure.mail_config()['sender'], 'login@example.test')
+            self.assertEqual(email_azure.mail_config()['sender'], 'login@example.test')
 
     def test_incomplete_quality_credentials_fail_without_using_the_login_app(self):
         self.prepare()
@@ -389,7 +390,7 @@ class AttendeeFeedbackTests(unittest.TestCase):
             'QUALITY_MAIL_CLIENT_SECRET': '', 'QUALITY_MAIL_ENABLED': 'true', 'AZURE_MAIL_ENABLED': 'true',
             'AZURE_MAIL_TENANT_ID': 'login-test-tenant', 'AZURE_MAIL_CLIENT_ID': 'login-test-client',
             'AZURE_MAIL_CLIENT_SECRET': 'synthetic-login-only', 'AZURE_MAIL_SENDER': 'login@example.test',
-        }), patch.object(api.email_azure.httpx, 'post') as graph:
+        }), patch.object(email_azure.httpx, 'post') as graph:
             result = api.send_pending(self.form.id)
             self.assertEqual((result['sent'], result['failed']), (0, 1))
             graph.assert_not_called()
@@ -434,7 +435,7 @@ class AttendeeFeedbackTests(unittest.TestCase):
         self.assertEqual(attendee_emails.email_setting(request, self.form.id).status_code, 200)
         other = FeedbackForm.objects.create(title='Other', form_type=api.FORM_TYPE, created_by='Reviewer')
         self.assertEqual(attendee_emails.saved_copy(other)['subject'], attendee_emails.DEFAULT_SUBJECT)
-        self.prepare(); self.mail.return_value = (False, 'failure'); api.send_pending(self.form.id)
+        self.prepare(); self.mail.return_value = (False, 'graph 429: rate limited'); api.send_pending(self.form.id)
         self.assertEqual(self.mail.call_args.kwargs['subject'], 'Your thoughts on Workshop feedback')
         self.assertIn('Dear Guest,', self.mail.call_args.kwargs['html_body'])
         self.mail.return_value = (True, 'ok'); api.send_pending(self.form.id)
@@ -575,13 +576,46 @@ class AttendeeFeedbackTests(unittest.TestCase):
 
     def test_mail_failure_is_visible_and_retry_does_not_resend_success(self):
         self.prepare('Name,Email\nA,a@example.test\nB,b@example.test\n')
-        self.mail.side_effect = [(True, 'ok'), RuntimeError('transport')]
+        self.mail.side_effect = [(True, 'ok'), (False, 'graph 429: rate limited')]
         result = api.send_pending(self.form.id)
         self.assertEqual((result['sent'], result['failed'], result['remaining']), (1, 1, 1))
         first_hash = self.form.attendee_recipients.get(attendee_email='a@example.test').token_hash
         self.mail.side_effect = None
         self.assertEqual(api.send_pending(self.form.id)['sent'], 1)
         self.assertEqual(self.form.attendee_recipients.get(attendee_email='a@example.test').token_hash, first_hash)
+
+    def test_unconfirmed_invites_keep_the_link_and_are_excluded_from_bulk_retries(self):
+        self.prepare()
+        event = Event.objects.create(title='Synthetic event', description='', date='', time='',
+                                     location='', type='online', organizer='Reviewer')
+        guest = FeedbackEventRecipient.objects.create(event=event, attendee_name='Guest', attendee_email='event@example.test')
+        rsvp_form = FeedbackForm.objects.create(title='RSVP', form_type='event_rsvp', status='published', created_by='Reviewer')
+        campaign = EventRsvpCampaign.objects.create(event=event, form=rsvp_form, created_by='Reviewer')
+        rsvp = EventRsvpRecipient.objects.create(campaign=campaign, recipient_name='Guest', recipient_email='rsvp@example.test')
+
+        self.mail.side_effect = [(False, 'timed out'), RuntimeError('unconfirmed'), (False, 'graph 503: unavailable')]
+        self.assertEqual(api.send_pending(self.form.pk)['uncertain'], 1)
+        for view, payload in ((public.event_campaign, {}), (event_rsvp_views.campaign, {'action': 'send'})):
+            response = view(self.request(payload), str(event.pk))
+            self.assertEqual((response.status_code, json.loads(response.content)['uncertain']), (200, 1))
+
+        online = self.form.attendee_recipients.get(learner_id='')
+        rows = [online, guest, rsvp]
+        for row in rows:
+            row.refresh_from_db()
+        original_tokens = [row.token_hash for row in rows]
+        self.assertTrue(all(original_tokens))
+        self.assertTrue(all(row.invite_status == 'uncertain' for row in rows))
+
+        self.mail.reset_mock(side_effect=True)
+        self.assertEqual(api.send_pending(self.form.pk)['remaining'], 0)
+        for view, payload in ((public.event_campaign, {}), (event_rsvp_views.campaign, {'action': 'send'})):
+            response = view(self.request({**payload, 'resendAll': True}), str(event.pk))
+            self.assertEqual((response.status_code, json.loads(response.content)['attempted']), (200, 0))
+        self.mail.assert_not_called()
+        for row, token in zip(rows, original_tokens):
+            row.refresh_from_db()
+            self.assertEqual((row.invite_status, row.token_hash), ('uncertain', token))
 
     def test_public_guest_read_save_continue_submit_and_duplicate_submission(self):
         self.prepare(); api.send_pending(self.form.id); token = self.token()
@@ -681,7 +715,7 @@ class AttendeeFeedbackTests(unittest.TestCase):
 
     def test_email_batch_is_bounded_and_pending_can_continue_without_retrying_failures(self):
         self.prepare('Name,Email\n' + ''.join(f'Guest {i},guest{i}@example.test\n' for i in range(102)))
-        self.mail.return_value = (False, 'failed')
+        self.mail.return_value = (False, 'graph 429: rate limited')
         first = api.send_pending(self.form.id)
         self.assertEqual((first['failed'], first['pending'], self.mail.call_count), (100, 2, 100))
         self.mail.return_value = (True, 'ok')

@@ -393,6 +393,25 @@ it('loads only one ticket and its answers from a direct link', async () => {
   expect(screen.queryByText('Synthetic Learner Three')).not.toBeInTheDocument();
 });
 
+it('renders a bounded response page while searching the full result set', async () => {
+  const responses = Array.from({ length: 51 }, (_, index) => ({
+    ...rows[0], responseId: index + 1, respondent: `Synthetic respondent ${index + 1}`,
+  }));
+  vi.mocked(feedbackApi.insightsDashboard).mockResolvedValue({ analytics: {
+    ...report, insights: { classification: { total: 51, positive: 0, neutral: 0, negative: 51, unscored: 0, responses } },
+  } } as never);
+  show();
+  await screen.findByText('Page 1 of 2');
+  const table = within(screen.getByRole('region', { name: 'Feedback responses table' }));
+  expect(table.getAllByRole('row')).toHaveLength(51);
+  expect(table.queryByText('Synthetic respondent 1')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  expect(table.getByText('Synthetic respondent 1')).toBeInTheDocument();
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Synthetic respondent 51' } });
+  expect(table.getByText('Synthetic respondent 51')).toBeInTheDocument();
+  expect(table.queryByText('Synthetic respondent 1')).not.toBeInTheDocument();
+});
+
 it('returns from a pasted ticket to its filtered Quality list on browser Back', async () => {
   render(<MemoryRouter initialEntries={['/curriculum/quality-demo?view=feedbacks&scope=open&response=1']}>
     <HistoryControls /><FeedbacksPage />

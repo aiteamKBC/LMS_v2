@@ -33,7 +33,7 @@ export interface EventAttendancePreview {
 export interface EventFeedbackCampaign {
   event: { id: number; title: string };
   forms: Array<{ id: number; title: string; status: string }>;
-  recipients: Array<{ id: number; name: string; email: string; learnerId: string | null; inviteStatus: 'pending' | 'sent' | 'failed'; sentAt: string | null; error: string }>;
+  recipients: Array<{ id: number; name: string; email: string; learnerId: string | null; inviteStatus: 'pending' | 'sent' | 'failed' | 'uncertain'; sentAt: string | null; error: string }>;
   qrAttendance: Array<{ name: string; email: string; attendeeType: 'learner' | 'guest'; checkedInAt: string }>;
 }
 
@@ -65,7 +65,7 @@ export interface EventRsvpCampaign {
   form: { id: number; title: string } | null;
   recipients: Array<{
     id: number; name: string; email: string; learnerId: string | null;
-    inviteStatus: 'pending' | 'sent' | 'failed';
+    inviteStatus: 'pending' | 'sent' | 'failed' | 'uncertain';
     rsvpStatus: 'no_response' | 'yes' | 'no' | 'maybe';
     sentAt: string | null; respondedAt: string | null; error: string;
   }>;
@@ -112,7 +112,7 @@ export const eventFeedbackApi = {
     headers: { 'X-CSRFToken': await csrfToken(), 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: 'prepare', formIds }),
   })),
-  sendInvitations: async (eventId: string, resendAll = false) => jsonResponse<{ attempted: number; sent: number; failed: number; remaining: number }>(await fetch(`${BASE}/events/${eventId}/campaign/`, {
+  sendInvitations: async (eventId: string, resendAll = false) => jsonResponse<{ attempted: number; sent: number; failed: number; uncertain?: number; remaining: number }>(await fetch(`${BASE}/events/${eventId}/campaign/`, {
     method: 'POST', credentials: 'include',
     headers: { 'X-CSRFToken': await csrfToken(), 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/json' },
     body: JSON.stringify({ resendAll }),
@@ -123,7 +123,7 @@ export const eventFeedbackApi = {
     headers: { 'X-CSRFToken': await csrfToken(), 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: 'configure', formId, learnerIds, guests, retryEmails }),
   })),
-  sendRsvp: async (eventId: string, resendAll = false, pendingOnly = false) => jsonResponse<{ attempted: number; sent: number; failed: number; remaining: number }>(await fetch(`${BASE}/events/${eventId}/rsvp/`, {
+  sendRsvp: async (eventId: string, resendAll = false, pendingOnly = false) => jsonResponse<{ attempted: number; sent: number; failed: number; uncertain?: number; remaining: number }>(await fetch(`${BASE}/events/${eventId}/rsvp/`, {
     method: 'POST', credentials: 'include',
     headers: { 'X-CSRFToken': await csrfToken(), 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: 'send', resendAll, pendingOnly }),

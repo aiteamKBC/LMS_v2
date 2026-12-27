@@ -145,6 +145,10 @@ def run(target, name):
         for _ in range(2):
             with conn.schema_editor() as editor:
                 qr_migration.install(None, editor)
+        invitation_migration = importlib.import_module('engagement_api.migrations.0031_feedback_invitation_uncertain')
+        for _ in range(2):
+            with conn.schema_editor() as editor:
+                invitation_migration.install(None, editor)
         with conn.cursor() as cursor:
             cursor.execute((Path(__file__).resolve().parents[1] / 'sql/2026-11-30_online_event_feedback_email_settings.sql').read_text(encoding='utf-8'), params=None)
         legacy_recipient.refresh_from_db()
@@ -161,6 +165,7 @@ def run(target, name):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Event as ThreadEvent
         from django.db import IntegrityError, transaction
+        from login import email_azure
         from . import attendee_feedback
 
         class PostgreSQLAttendeeTests(unittest.TestCase):
@@ -179,33 +184,27 @@ def run(target, name):
 
             def test_concurrent_distribution_sends_one_invitation(self):
                 FeedbackEventRecipient.objects.create(form=self.form, attendee_name='Guest', attendee_email='concurrent@example.test')
-                sending, release, second_lock = ThreadEvent(), ThreadEvent(), ThreadEvent()
+                sending, release = ThreadEvent(), ThreadEvent()
                 def send(**kwargs):
                     sending.set()
                     if not release.wait(10):
                         raise AssertionError('Test synchronization timed out')
                     return True, 'ok'
-                def task(second=False):
+                def task():
                     connection = connections['default']
-                    def wrapper(execute, sql, params, many, context):
-                        if second and 'FOR UPDATE' in sql:
-                            second_lock.set()
-                        return execute(sql, params, many, context)
                     try:
-                        with connection.execute_wrapper(wrapper):
-                            return attendee_feedback.send_pending(self.form.pk)
+                        return attendee_feedback.send_pending(self.form.pk)
                     finally:
                         connection.close()
-                with patch.object(attendee_feedback.email_azure, 'send_mail', side_effect=send) as mail:
+                with patch.object(email_azure, 'send_mail', side_effect=send) as mail:
                     with ThreadPoolExecutor(max_workers=2) as executor:
                         first = executor.submit(task)
                         try:
                             self.assertTrue(sending.wait(5))
-                            second = executor.submit(task, True)
-                            self.assertTrue(second_lock.wait(5))
+                            self.assertEqual(executor.submit(task).result(timeout=5)['sent'], 0)
                         finally:
                             release.set()
-                        self.assertEqual(first.result(timeout=10)['sent'] + second.result(timeout=10)['sent'], 1)
+                        self.assertEqual(first.result(timeout=10)['sent'], 1)
                     self.assertEqual(mail.call_count, 1)
         suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(PostgreSQLAttendeeTests))
         suite.addTests(unittest.defaultTestLoader.loadTestsFromName('engagement_api.test_lecture_attribution'))

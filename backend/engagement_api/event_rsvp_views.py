@@ -91,7 +91,7 @@ def campaign(request, event_id):
     resend_all = payload.get('resendAll') is True
     pending_only = payload.get('pendingOnly') is True and not resend_all
     if resend_all:
-        current.recipients.filter(revoked_at__isnull=True).update(
+        current.recipients.filter(revoked_at__isnull=True).exclude(invite_status='uncertain').update(
             invite_status='pending', invitation_sent_at=None, invitation_error='',
             updated_at=timezone.now(),
         )
@@ -103,9 +103,11 @@ def campaign(request, event_id):
     remaining = current.recipients.filter(
         revoked_at__isnull=True, invite_status__in=statuses,
     ).count()
+    uncertain = sum(item['status'] == 'uncertain' for item in results)
     return JsonResponse({
         'attempted': len(results), 'sent': sum(item['sent'] for item in results),
-        'failed': sum(not item['sent'] for item in results), 'remaining': remaining,
+        'failed': sum(item['status'] == 'failed' for item in results),
+        'remaining': remaining, **({'uncertain': uncertain} if uncertain else {}),
     })
 
 

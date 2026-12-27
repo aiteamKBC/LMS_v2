@@ -116,7 +116,7 @@ def event_campaign(request, event_id):
             # request open while thousands of mail calls complete.
             FeedbackEventRecipient.objects.filter(
                 event=event, revoked_at__isnull=True,
-            ).update(
+            ).exclude(invite_status='uncertain').update(
                 invite_status='pending', invitation_sent_at=None,
                 invitation_error='', updated_at=timezone.now(),
             )
@@ -129,10 +129,12 @@ def event_campaign(request, event_id):
         remaining = FeedbackEventRecipient.objects.filter(
             event=event, revoked_at__isnull=True, invite_status__in=['pending', 'failed'],
         ).count()
+        uncertain = sum(item.get('status') == 'uncertain' for item in results)
         return JsonResponse({
             'attempted': len(results),
             'sent': sum(item['sent'] for item in results),
-            'failed': sum(not item['sent'] for item in results),
+            'failed': sum(item.get('status') == 'failed' for item in results),
+            **({'uncertain': uncertain} if uncertain else {}),
             'remaining': remaining,
         })
     return json_error('Method not allowed.', status=405)

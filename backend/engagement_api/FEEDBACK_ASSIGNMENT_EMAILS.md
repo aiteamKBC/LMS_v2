@@ -2,6 +2,8 @@
 
 New authenticated recipients receive a link to the assigned form. The worker uses KBC Quality Support for `From` and `Reply-To`. Post-event learners enter the queue when staff publish. The existing guest Post-event, Online Event and Event RSVP invitation actions continue to use their own delivery and personal links.
 
+Event invitations reserve the recipient and link before contacting the mail provider. A definitive rejection is eligible for retry. An attempt with no confirmed outcome is marked **Unconfirmed** and excluded from bulk sends and retries, including **Resend all**. Staff can check the sent mailbox using the recipient shown in the event invitation list. Apply `engagement_api/0031_feedback_invitation_uncertain` before deploying these invitation changes.
+
 ## Live Sessions Feedback
 
 Each lecture produces an individual email for each newly assigned learner once the lecture has ended, attendance is finalized, and the form is available. The email identifies the lecture and links to its exact form. The normal activation cutoff and per-assignment send states apply.

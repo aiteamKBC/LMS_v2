@@ -353,7 +353,7 @@ function learnerFormsPath(learnerId?: string | number | null) {
 const BASE = '/engagement_api/feedback';
 export interface AttendeeRecipient {
   id: number; name: string; email: string; organization: string; learnerId: string | null;
-  inviteStatus: 'pending' | 'sent' | 'failed'; error: string;
+  inviteStatus: 'pending' | 'sent' | 'failed' | 'uncertain'; error: string;
 }
 export interface AttendeePreview {
   attendeeCount: number; learnerCount: number; guestCount: number;
@@ -361,7 +361,7 @@ export interface AttendeePreview {
   attendees: Array<{ row: number; name: string; email: string; organization: string; learnerId: string | null }>;
   attendeePreviewTruncated: boolean;
 }
-export interface AttendeeDistribution { sent: number; failed: number; remaining: number; pending: number }
+export interface AttendeeDistribution { sent: number; failed: number; uncertain?: number; remaining: number; pending: number }
 export interface AttendeeEmailCopy { subject: string; body: string }
 export interface AttendeeEmailContext {
   setting: AttendeeEmailCopy;

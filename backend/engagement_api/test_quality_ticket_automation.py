@@ -480,6 +480,13 @@ class ReconciliationToleranceTests(unittest.TestCase):
         self.assertEqual((result['closedSynced'], result['skipped']), (1, 1))
         save.assert_called_once()
 
+    def test_already_closed_ticket_does_not_acquire_a_local_lock(self):
+        rows = self.jobs([12])
+        rows[0].ticket_data['status'] = 'closed'
+        result, save = self.run_pass(rows, AssertionError('Closed ticket was locked'))
+        self.assertEqual((result['scanned'], result['closedSynced'], result['skipped']), (1, 0, 0))
+        save.assert_not_called()
+
     def test_stale_pending_marker_is_cleared_by_adopting_portal_status(self):
         ticket = dict(status='closed', timeline=[], lastUpdate='a')
         row = {'status': 'Open', 'pending': {'requestId': 'r1', 'hash': 'h', 'status': 'Closed'}}

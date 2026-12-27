@@ -12,13 +12,13 @@ from django.db import transaction
 from django.utils import timezone
 from openpyxl import load_workbook
 
-from login import email_azure
 from login.invitations import frontend_base_url
 from login.models import LoginAccount
 from login.security import generate_token, hash_token
 
 from .assignment_notices import queue_confirmed_event_recipient
 from .event_emails import event_logo_attachment, render_email
+from .invitation_delivery import deliver_reserved_invitation, reserve_invitation
 from .models import Event, EventAttendance, FeedbackEventCampaign, FeedbackEventRecipient, FeedbackForm
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
@@ -212,23 +212,28 @@ def import_qr_attendance(*, event_id, form_ids, created_by):
     imported = []
     for item in attendance:
         learner_id = item.learner_id if item.attendee_type == 'learner' else ''
-        recipient, _ = FeedbackEventRecipient.objects.update_or_create(
-            event=event, attendee_email=item.attendee_email.casefold(),
-            defaults={
-                'attendee_name': item.learner_name,
-                'learner_id': learner_id,
-                'attendance_source': 'qr',
-                'attendance_reference': f'event_attendance:{item.id}',
-                'revoked_at': None,
-                'invite_status': 'pending',
-                # Preparing a changed campaign must revoke any previously
-                # issued guest bearer link until staff publishes again.
-                'token_hash': None,
-                'token_expires_at': None,
-                'invitation_sent_at': None,
-                'invitation_error': '',
-            },
-        )
+        with transaction.atomic():
+            recipient, _ = FeedbackEventRecipient.objects.update_or_create(
+                event=event, attendee_email=item.attendee_email.casefold(),
+                defaults={
+                    'attendee_name': item.learner_name,
+                    'learner_id': learner_id,
+                    'attendance_source': 'qr',
+                    'attendance_reference': f'event_attendance:{item.id}',
+                    'revoked_at': None,
+                },
+            )
+            # Keep the link from an unconfirmed delivery. Republishing a
+            # prepared campaign would otherwise create a second invitation.
+            if recipient.invite_status != 'uncertain':
+                recipient.invite_status = 'pending'
+                recipient.token_hash = None
+                recipient.token_expires_at = None
+                recipient.invitation_sent_at = None
+                recipient.invitation_error = ''
+                recipient.save(update_fields=[
+                    'token_hash', 'token_expires_at', 'invite_status', 'invitation_sent_at', 'invitation_error', 'updated_at',
+                ])
         imported.append(recipient)
     return event, forms, imported
 
@@ -269,19 +274,12 @@ def send_event_invitations(event, recipients):
             subject, text, html = render_email(
                 event, recipient.attendee_name, link, 'post_event', notice=expiry_notice,
             )
-            sent, detail = email_azure.send_mail(
-                to=recipient.attendee_email, subject=subject, html_body=html,
-                text_body=text, save_to_sent=True, attachments=[event_logo_attachment()],
-            )
-            recipient.token_hash = hash_token(token)
-            recipient.token_expires_at = timezone.now() + TOKEN_TTL
-            recipient.invite_status = 'sent' if sent else 'failed'
-            recipient.invitation_sent_at = timezone.now() if sent else None
-            recipient.invitation_error = '' if sent else str(detail or 'Email delivery failed')[:1000]
-            recipient.save(update_fields=[
-                'token_hash', 'token_expires_at', 'invite_status', 'invitation_sent_at', 'invitation_error', 'updated_at',
-            ])
-            results.append({'id': recipient.id, 'email': recipient.attendee_email, 'sent': sent})
+            reserve_invitation(recipient, hash_token(token), timezone.now() + TOKEN_TTL)
+        status = deliver_reserved_invitation(
+            recipient, to=recipient.attendee_email, subject=subject, html_body=html,
+            text_body=text, save_to_sent=True, attachments=[event_logo_attachment()],
+        )
+        results.append({'id': recipient.id, 'email': recipient.attendee_email, 'sent': status == 'sent', 'status': status})
     return results
 
 

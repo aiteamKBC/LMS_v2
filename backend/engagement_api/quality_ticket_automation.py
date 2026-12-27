@@ -188,7 +188,7 @@ def _needs_write(ticket, portal):
     pending = (portal or {}).get('pending') or {}
     requests = ticket.get('_qualityManagement', {}).get('requests', {})
     stale = bool(pending.get('requestId') and pending['requestId'] not in requests)
-    return stale or str((portal or {}).get('status', '')).casefold() == 'closed'
+    return stale or (ticket.get('status') != 'closed' and str((portal or {}).get('status', '')).casefold() == 'closed')
 
 
 def _merge_remote(ticket, latest):

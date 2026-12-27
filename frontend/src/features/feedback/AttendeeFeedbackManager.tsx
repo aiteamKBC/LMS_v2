@@ -53,6 +53,7 @@ export function AttendeeFeedbackManager({ form, onClose, onChanged }: {
         : await feedbackApi.retryAttendeeInvitations(form.id);
       let sent = result.sent ?? 0;
       let failed = result.failed ?? 0;
+      let uncertain = result.uncertain ?? 0;
       setPreview(null);
       onChanged();
       while ((result.pending ?? 0) > 0) {
@@ -60,10 +61,11 @@ export function AttendeeFeedbackManager({ form, onClose, onChanged }: {
         result = await feedbackApi.retryAttendeeInvitations(form.id, true);
         sent += result.sent ?? 0;
         failed += result.failed ?? 0;
-        if (result.sent === 0 && result.failed === 0) break;
+        uncertain += result.uncertain ?? 0;
+        if (result.sent + result.failed + (result.uncertain ?? 0) === 0) break;
       }
       const final = result as Partial<AttendeeDistribution>;
-      setNotice(`Learner forms are assigned in LMS and follow the form's start date. ${sent} guest invitation(s) sent; ${failed} failed in this run. ${final.remaining ?? 0} invitation(s) remain. Successful invitations are not resent.`);
+      setNotice(`Learner forms follow the LMS start date. ${sent} guest invitation(s) sent; ${failed} failed.${uncertain ? ` ${uncertain} unconfirmed.` : ''} ${final.remaining ?? 0} invitation(s) remain.`);
       await reload();
     } catch (reason) {
       setError(`${reason instanceof Error ? reason.message : 'Distribution could not finish.'} Imported attendees and any successful invitations are retained. Reload attendees and retry pending invitations.`);
@@ -111,8 +113,8 @@ export function AttendeeFeedbackManager({ form, onClose, onChanged }: {
         {busy && <p role="status" className="text-sm text-primary-700">Processing… Please keep this window open.</p>}
         {notice && <p role="status" className="rounded-lg bg-primary-50 p-3 text-sm text-primary-800">{notice}</p>}
         {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-        <section className="border-t pt-4"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">Imported attendees ({recipients.length})</h3><div className="flex gap-3"><button type="button" disabled={busy} onClick={() => { setError(''); void reload().catch(reason => setError(reason instanceof Error ? reason.message : 'Could not reload attendees.')); }} className="text-xs font-semibold text-primary-700">Reload attendees</button><button type="button" disabled={busy || !emailReady || !published || !recipients.some(item => !item.learnerId && item.inviteStatus !== 'sent')} onClick={() => void distribute(false)} className="rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-40">Send pending / retry failed</button></div></div>
-          {loading ? <p className="mt-3 text-sm">Loading attendees…</p> : <div role="region" aria-label="Scroll imported attendees" tabIndex={0} className="mt-3 max-h-64 overflow-auto"><table className="w-full text-left text-xs"><thead><tr><th className="p-2">Name / email</th><th className="p-2">Organization</th><th className="p-2">Delivery</th></tr></thead><tbody>{recipients.map(item => <tr key={item.id} className="border-t"><td className="p-2"><strong className="block">{item.name}</strong>{item.email}</td><td className="p-2">{item.organization || '—'}</td><td className="p-2">{item.learnerId ? 'Assigned in LMS' : `Email: ${item.inviteStatus}`}{item.error && <p className="mt-1 text-red-700">{item.error}</p>}</td></tr>)}</tbody></table>{!recipients.length && <p className="py-5 text-center text-sm text-foreground-500">No attendees imported yet.</p>}</div>}
+        <section className="border-t pt-4"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">Imported attendees ({recipients.length})</h3><div className="flex gap-3"><button type="button" disabled={busy} onClick={() => { setError(''); void reload().catch(reason => setError(reason instanceof Error ? reason.message : 'Could not reload attendees.')); }} className="text-xs font-semibold text-primary-700">Reload attendees</button><button type="button" disabled={busy || !emailReady || !published || !recipients.some(item => !item.learnerId && (item.inviteStatus === 'pending' || item.inviteStatus === 'failed'))} onClick={() => void distribute(false)} className="rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-40">Send pending / retry failed</button></div></div>
+          {loading ? <p className="mt-3 text-sm">Loading attendees…</p> : <div role="region" aria-label="Scroll imported attendees" tabIndex={0} className="mt-3 max-h-64 overflow-auto"><table className="w-full text-left text-xs"><thead><tr><th className="p-2">Name / email</th><th className="p-2">Organization</th><th className="p-2">Delivery</th></tr></thead><tbody>{recipients.map(item => <tr key={item.id} className="border-t"><td className="p-2"><strong className="block">{item.name}</strong>{item.email}</td><td className="p-2">{item.organization || '—'}</td><td className="p-2">{item.learnerId ? 'Assigned in LMS' : `Email: ${item.inviteStatus === 'uncertain' ? 'unconfirmed' : item.inviteStatus}`}{item.error && <p className="mt-1 text-red-700">{item.error}</p>}</td></tr>)}</tbody></table>{!recipients.length && <p className="py-5 text-center text-sm text-foreground-500">No attendees imported yet.</p>}</div>}
         </section>
       </div>
     </section>

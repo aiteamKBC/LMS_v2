@@ -1,8 +1,8 @@
 """Independent spreadsheet feedback; learner ownership and private guest links."""
 from __future__ import annotations
 
-import logging
 import csv
+from collections import Counter
 from io import BytesIO, StringIO
 from itertools import islice
 
@@ -17,7 +17,6 @@ from django.utils import timezone
 from .assignment_notices import queue_attendee_recipient
 from openpyxl import load_workbook
 
-from login import email_azure
 from login.models import LoginAccount
 from login.security import generate_token, hash_token
 
@@ -26,10 +25,10 @@ from .event_feedback import MAX_ROWS, MAX_UPLOAD_BYTES, TOKEN_TTL, event_feedbac
 from .event_emails import EVENT_LOGO_CID, event_logo_attachment
 from .attendee_emails import clean_copy, render_invitation, saved_copy
 from .helpers import json_body, json_error
+from .invitation_delivery import deliver_reserved_invitation, reserve_invitation
 from .models import FeedbackEventRecipient, FeedbackForm
 from .permissions import require_staff
 
-logger = logging.getLogger(__name__)
 FORM_TYPE = 'attendee_feedback'
 HEADERS = {
     'name': {'name', 'full name', 'attendee name', 'الاسم'},
@@ -158,52 +157,39 @@ def send_pending(form_id, *, retry_failed=True):
     """Bound each batch and lock/recheck each recipient to avoid concurrent resends."""
     copy = clean_copy(saved_copy(FeedbackForm.objects.get(pk=form_id, form_type=FORM_TYPE)))
     mail_config = response_emails.quality_mail_config()
-    ids = list(FeedbackEventRecipient.objects.filter(
+    recipients = FeedbackEventRecipient.objects.filter(
         form_id=form_id, learner_id='', revoked_at__isnull=True,
-        invite_status__in=['pending', 'failed'] if retry_failed else ['pending'],
-    ).order_by(Case(When(invite_status='pending', then=Value(0)), default=Value(1), output_field=IntegerField()),
-               'id').values_list('id', flat=True)[:100])
-    sent = failed = 0
-    for identifier in ids:
+    )
+    eligible = recipients.filter(invite_status__in=['pending', 'failed'] if retry_failed else ['pending'])
+    batch = list(eligible.order_by(
+        Case(When(invite_status='pending', then=Value(0)), default=Value(1), output_field=IntegerField()), 'id',
+    ).values_list('id', 'updated_at')[:100])
+    counts = Counter()
+    for identifier, revision in batch:
         with transaction.atomic():
             # Keep the lock query join-free: form is nullable for event rosters,
             # and PostgreSQL cannot lock the nullable side of that outer join.
-            recipient = FeedbackEventRecipient.objects.select_for_update().get(pk=identifier)
-            if recipient.invite_status == 'sent' or recipient.revoked_at or recipient.learner_id:
+            recipient = eligible.select_for_update(skip_locked=True).filter(pk=identifier, updated_at=revision).first()
+            if recipient is None:
                 continue
             form = recipient.form
             if form.status != 'published' or form.form_type != FORM_TYPE:
                 continue
             token = generate_token()
-            recipient.token_hash = hash_token(token)
-            recipient.token_expires_at = timezone.now() + TOKEN_TTL
             link = event_feedback_link(token)
             subject, text, html = render_invitation(form, recipient.attendee_name, link, copy)
-            try:
-                delivered, _ = email_azure.send_mail(to=recipient.attendee_email, subject=subject,
-                                                    text_body=text, html_body=html, save_to_sent=True,
-                                                    attachments=[event_logo_attachment()],
-                                                    sender_name='KBC Quality Support',
-                                                    sender_mailbox=response_emails.QUALITY_MAILBOX,
-                                                    reply_to=response_emails.QUALITY_MAILBOX, redact_logs=True,
-                                                    **({'configuration': mail_config} if mail_config is not None else {}))
-            except Exception:
-                logger.warning('Attendee invitation transport failed for recipient %s', recipient.pk)
-                delivered = False
-            recipient.invite_status = 'sent' if delivered else 'failed'
-            recipient.invitation_sent_at = timezone.now() if delivered else None
-            recipient.invitation_error = '' if delivered else 'Email delivery failed. Retry this invitation.'
-            recipient.save(update_fields=['token_hash', 'token_expires_at', 'invite_status',
-                                         'invitation_sent_at', 'invitation_error', 'updated_at'])
-            sent += int(delivered)
-            failed += int(not delivered)
-    remaining = FeedbackEventRecipient.objects.filter(
-        form_id=form_id, learner_id='', revoked_at__isnull=True, invite_status__in=['pending', 'failed'],
-    ).count()
-    pending = FeedbackEventRecipient.objects.filter(
-        form_id=form_id, learner_id='', revoked_at__isnull=True, invite_status='pending',
-    ).count()
-    return {'sent': sent, 'failed': failed, 'remaining': remaining, 'pending': pending}
+            reserve_invitation(recipient, hash_token(token), timezone.now() + TOKEN_TTL)
+        status = deliver_reserved_invitation(
+            recipient, to=recipient.attendee_email, subject=subject, text_body=text, html_body=html,
+            save_to_sent=True, attachments=[event_logo_attachment()], sender_name='KBC Quality Support',
+            sender_mailbox=response_emails.QUALITY_MAILBOX, reply_to=response_emails.QUALITY_MAILBOX,
+            redact_logs=True, **({'configuration': mail_config} if mail_config is not None else {}),
+        )
+        counts[status] += 1
+    pending = recipients.filter(invite_status='pending').count()
+    remaining = pending + recipients.filter(invite_status='failed').count()
+    return {'sent': counts['sent'], 'failed': counts['failed'], 'remaining': remaining, 'pending': pending,
+            **({'uncertain': counts['uncertain']} if counts['uncertain'] else {})}
 
 
 @require_staff

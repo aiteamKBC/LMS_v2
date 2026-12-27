@@ -70,7 +70,8 @@ function EmployerFeedbackContent({ employerId, deliveryId }: { employerId: strin
     timer.current = setTimeout(() => {
       timer.current = null;
       chain.current = chain.current.then(async () => {
-        if (version === revision.current) setSaveStatus('Saving…');
+        if (version !== revision.current) return;
+        setSaveStatus('Saving…');
         try {
           await feedbackApi.saveEmployerResponse(employerId, deliveryId, next);
           if (version === revision.current) setSaveStatus('All changes saved');

@@ -11,6 +11,7 @@ from uuid import uuid4
 from django.conf import settings
 from django.db import connection, transaction
 from django.test import RequestFactory
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from learner_api.models import EnrolmentUser
@@ -231,6 +232,22 @@ class LecturerPostgresTests(unittest.TestCase):
             delivery.recipients.update(revoked_at=timezone.now())
             sync_post_lecture_feedback(self.lecture, attendees, attendance_finalized=True)
             notify.assert_called_once_with('mail')
+            transaction.set_rollback(True)
+
+    def test_repeated_register_reads_recipients_once_without_rewriting_unchanged_rows(self):
+        learners = list(range(99600, 99625))
+        attendees = [Attendee(learner_id=str(learner)) for learner in learners]
+        with transaction.atomic(), patch('engagement_api.feedback_delivery.activation_time', return_value=None):
+            EnrolmentUser._base_manager.bulk_create([
+                EnrolmentUser(id=learner, username='Test attendee', learner_type='apprenticeship') for learner in learners
+            ])
+            sync_post_lecture_feedback(self.lecture, attendees, attendance_finalized=True)
+            with CaptureQueriesContext(connection) as queries:
+                result = sync_post_lecture_feedback(self.lecture, attendees, attendance_finalized=True)
+            self.assertEqual(result['recipientsMatched'], len(learners))
+            recipient_queries = [entry['sql'] for entry in queries if 'feedback_delivery_recipients' in entry['sql']]
+            self.assertEqual(len(recipient_queries), 1)
+            self.assertTrue(recipient_queries[0].lstrip().startswith('SELECT'))
             transaction.set_rollback(True)
 
     def test_approved_alias_applies_to_its_group_only_while_source_is_valid(self):
