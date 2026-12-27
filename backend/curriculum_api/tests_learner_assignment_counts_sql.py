@@ -107,16 +107,17 @@ def _jsonb(value):
 def _values_source(rows):
     """A stand-in for enrolment."Created_users" built from literals."""
     values = ',\n'.join(
-        '({id}, {programme}, {grp}, {tp}, {lp})'.format(
+        '({id}, {programme}, {cohort}, {grp}, {tp}, {lp})'.format(
             id=row['id'],
             programme="NULL::text" if row.get('programme') is None else "'%s'" % row['programme'].replace("'", "''"),
+            cohort="NULL::text" if row.get('cohort') is None else "'%s'" % row['cohort'].replace("'", "''"),
             grp="NULL::text" if row.get('group') is None else "'%s'" % row['group'].replace("'", "''"),
             tp=_jsonb(row.get('training_plan')),
             lp=_jsonb(row.get('learning_plan')),
         )
         for row in rows
     )
-    return '(VALUES\n%s\n) AS u(id, "Programme", "Group", "Training_plan", "Learning_plan")' % values
+    return '(VALUES\n%s\n) AS u(id, "Programme", "Cohort", "Group", "Training_plan", "Learning_plan")' % values
 
 
 @unittest.skipUnless(LIVE, 'set CURRICULUM_SQL_COUNT_LIVE_CHECK=1 to run against Postgres')

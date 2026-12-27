@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 from django.db import connections
 
-from .learning_plan import _effective_plan_ids, group_module_ids_bulk, request_preset_cache
+from .learning_plan import _effective_plan_ids, group_module_ids_bulk, preset_key, request_preset_cache
 from .models import LearnerProfile
 
 
@@ -24,10 +24,10 @@ def roster_sources():
                 WHERE jsonb_typeof(entry)='object')
             ELSE "{column}"::jsonb END''')
     with connections['enrolment'].cursor() as cursor:
-        cursor.execute('''SELECT id,"Username","Email","Programme","Group",'''
+        cursor.execute('''SELECT id,"Username","Email","Programme","Cohort","Group",'''
                        + ','.join(projections) + ' FROM enrolment."Created_users"')
         return [SimpleNamespace(**dict(zip(
-            ('pk', 'username', 'email', 'programme', 'group', 'training_plan', 'learning_plan'), row,
+            ('pk', 'username', 'email', 'programme', 'cohort', 'group', 'training_plan', 'learning_plan'), row,
         ))) for row in cursor.fetchall()]
 
 
@@ -40,7 +40,9 @@ def module_roster(module_id):
     if not module_id:
         return []
     sources = roster_sources()
-    presets = group_module_ids_bulk([(source.programme, source.group) for source in sources])
+    presets = group_module_ids_bulk([
+        preset_key(source.programme, source.group, getattr(source, 'cohort', '')) for source in sources
+    ])
     members = {source.pk: source for source in sources
                if module_id in _effective_plan_ids(source, presets)}
     if not members:

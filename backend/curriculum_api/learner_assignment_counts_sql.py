@@ -72,6 +72,7 @@ src AS (
     SELECT
         u.id              AS learner_id,
         u."Programme"     AS programme,
+        u."Cohort"        AS cohort,
         u."Group"         AS grp,
         u."Training_plan" AS tp,
         u."Learning_plan" AS lp
@@ -81,6 +82,7 @@ resolved AS (
     SELECT
         learner_id,
         programme,
+        cohort,
         grp,
         -- mappers.stored_training_plan: the first of the two columns holding a
         -- list. Anything that is not an array is not a saved plan.
@@ -137,6 +139,7 @@ matched AS (
 SELECT
     r.learner_id,
     r.programme,
+    r.cohort,
     r.grp,
     r.ambiguous,
     (r.plan IS NOT NULL)                    AS has_plan,
@@ -149,12 +152,20 @@ LEFT JOIN matched m ON m.learner_id = r.learner_id
 """
 
 
-def _preset_ids(programme, group, cache):
+def _preset_ids(programme, group, cache, cohort=''):
     """`learning_plan._preset_ids_for`, keyed off plain values not a learner."""
-    key = (plans._s(programme), plans._s(group))
+    key = plans.preset_key(programme, group, cohort)
     if key not in cache:
-        cache[key] = plans._group_module_ids(*key)
+        if len(key) > 2:
+            cache[key] = plans._group_module_ids(key[0], key[1], cohort=key[2])
+        else:
+            cache[key] = plans._group_module_ids(*key)
     return cache[key]
+
+
+def _fact_key(fact):
+    """The preset cache key for one fact row; see `learning_plan.preset_key`."""
+    return plans.preset_key(fact['programme'], fact['grp'], fact.get('cohort'))
 
 
 def fetch_plan_facts(wanted, using=None, source=None):
@@ -175,11 +186,11 @@ def _effective_ids_from_fact(fact, wanted, cache):
     matched = {module_id for module_id in (fact['matched'] or []) if module_id in wanted}
     if not fact['has_plan']:
         # No saved plan: the group preset *is* the effective plan.
-        return {i for i in _preset_ids(fact['programme'], fact['grp'], cache) if i in wanted}
+        return {i for i in _preset_ids(fact['programme'], fact['grp'], cache, fact.get('cohort')) if i in wanted}
     if not fact['id_count'] or fact['has_explicit']:
         # A cleared plan stays cleared, and an explicit one is the whole of it.
         return matched
-    return matched | {i for i in _preset_ids(fact['programme'], fact['grp'], cache) if i in wanted}
+    return matched | {i for i in _preset_ids(fact['programme'], fact['grp'], cache, fact.get('cohort')) if i in wanted}
 
 
 def counts_from_plan_facts(facts, wanted, preset_cache=None):
@@ -232,9 +243,7 @@ def assignment_directory_facts(target_module_ids):
     # One round trip for every distinct (programme, group) pair in the result,
     # same as bulk_assigned_learner_counts_sql -- see its own comment for why
     # that matters on a slow link.
-    cache = dict(plans.group_module_ids_bulk(
-        {(fact['programme'], fact['grp']) for fact in facts}
-    ))
+    cache = dict(plans.group_module_ids_bulk({_fact_key(fact) for fact in facts}))
     rows = {}
     ambiguous = []
     for fact in facts:
@@ -261,16 +270,14 @@ def bulk_assigned_learner_counts_sql(module_ids):
     # sequential lookups of a 155-row table -- more latency than the learner read
     # this module exists to remove. The keys are exactly what `_preset_ids`
     # builds, so anything the bulk read misses still falls through to it.
-    cache = dict(plans.group_module_ids_bulk(
-        {(fact['programme'], fact['grp']) for fact in facts}
-    ))
+    cache = dict(plans.group_module_ids_bulk({_fact_key(fact) for fact in facts}))
     counts, ambiguous = counts_from_plan_facts(facts, wanted, cache)
     if ambiguous:
         # A plan stored as a JSON string. Rare enough that reading those few rows
         # whole costs nothing, and it keeps the answer exactly the original's.
         logger.info('assignment counts: %d learner(s) fell back to Python plan parsing', len(ambiguous))
         learners = EnrolmentUser.all_learners.only(
-            'id', 'programme', 'group', 'learning_plan', 'training_plan',
+            'id', 'programme', 'cohort', 'group', 'learning_plan', 'training_plan',
         ).filter(pk__in=ambiguous)
         for learner in learners:
             for module_id in set(plans._effective_plan_ids(learner, cache)):

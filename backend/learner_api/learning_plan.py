@@ -259,6 +259,21 @@ def _programmes(modules):
 #: point of the query, and it is not observable from a mocked call.
 GROUP_PRESET_SOURCE = 'curriculum.groups'
 
+#: Whether a group row sits in the learner's cohort, given the cohort as both
+#: name and id (either may be ''). A group's own cohort_name can be stale after
+#: a cohort rename, so the cohort's current name is read from curriculum.cohorts
+#: too. `{g}` is the group row's alias prefix ('' or 'g.'); `{c_id}` and
+#: `{c_name}` are the learner's cohort, as %s placeholders (id twice, then name
+#: three times -- see _group_preset_rows) or as the bulk query's columns.
+_IN_LEARNER_COHORT = """(
+        ({c_id} <> '' AND {g}cohort_id = {c_id})
+     OR ({c_name} <> '' AND (
+            {g}cohort_name = {c_name}
+         OR {g}cohort_id IN (
+                SELECT cohort_id FROM curriculum.cohorts
+                WHERE cohort_name = {c_name} AND deleted_at IS NULL)))
+    )"""
+
 GROUP_PRESET_SQL = """
 SELECT module_ids
 FROM {source}
@@ -266,6 +281,11 @@ WHERE group_name = %s AND (programme_name = %s OR programme_id = %s)
   AND deleted_at IS NULL
   AND COALESCE(is_programme_deleted, FALSE) = FALSE
 ORDER BY
+    -- The learner's own cohort first: "Group 1" recurs in every cohort of a
+    -- programme, and only one of those rows is the learner's. With no cohort
+    -- known every row ties here and the order below decides, as it always did.
+    CASE WHEN """ + _IN_LEARNER_COHORT.format(g='', c_id='%s', c_name='%s') + """
+         THEN 0 ELSE 1 END,
     -- jsonb_array_length() errors on a scalar, and this column is not
     -- guaranteed to hold an array -- the parsing in _group_module_ids allows
     -- for a string too. Anything that is not an array sorts as empty.
@@ -287,16 +307,19 @@ LIMIT 1
 #: defined: against the old bare LIMIT 1 a batched query would have made a
 #: different arbitrary choice from the per-pair one.
 GROUP_PRESET_BULK_SQL = """
-SELECT DISTINCT ON (p.programme, p.grp)
-       p.programme, p.grp, g.module_ids
-FROM unnest(%s::text[], %s::text[]) AS p(programme, grp)
+SELECT DISTINCT ON (p.programme, p.grp, p.cohort_name, p.cohort_id)
+       p.programme, p.grp, p.cohort_name, p.cohort_id, g.module_ids
+FROM unnest(%s::text[], %s::text[], %s::text[], %s::text[])
+     AS p(programme, grp, cohort_name, cohort_id)
 JOIN {source} g
   ON g.group_name = p.grp
  AND (g.programme_name = p.programme OR g.programme_id = p.programme)
  AND g.deleted_at IS NULL
  AND COALESCE(g.is_programme_deleted, FALSE) = FALSE
 ORDER BY
-    p.programme, p.grp,
+    p.programme, p.grp, p.cohort_name, p.cohort_id,
+    CASE WHEN """ + _IN_LEARNER_COHORT.format(g='g.', c_id='p.cohort_id', c_name='p.cohort_name') + """
+         THEN 0 ELSE 1 END,
     jsonb_array_length(
         CASE WHEN jsonb_typeof(g.module_ids) = 'array'
              THEN g.module_ids ELSE '[]'::jsonb END
@@ -307,12 +330,24 @@ ORDER BY
 """
 
 
-def _group_preset_rows(programme, group, source=None):
+def _group_preset_rows(programme, group, source=None, cohort="", cohort_id=""):
     """The one group row the preset comes from, or nothing."""
+    cohort, cohort_id = _s(cohort), _s(cohort_id)
     return _rows(
         GROUP_PRESET_SQL.format(source=source or GROUP_PRESET_SOURCE),
-        [group, programme, programme],
+        # Order follows the SQL: the cohort test reads id twice, name three times.
+        [group, programme, programme, cohort_id, cohort_id, cohort, cohort, cohort],
     )
+
+
+def preset_key(programme, group, cohort=""):
+    """The preset cache key for a name lookup.
+
+    The cohort joins the key only when known, so a learner without one shares
+    the (programme, group) key every caller used before the cohort counted.
+    """
+    programme, group, cohort = _s(programme), _s(group), _s(cohort)
+    return (programme, group, cohort) if cohort else (programme, group)
 
 
 def _module_ids_from_column(ids):
@@ -352,25 +387,34 @@ def _manual_roster_module_ids(module_ids):
 
 
 def group_module_ids_bulk(pairs, source=None):
-    """`_group_module_ids` for many (programme, group) pairs, in one query.
+    """`_group_module_ids` for many (programme, group[, cohort]) keys, in one query.
 
-    Every pair asked for is present in the result, mapping to [] when no live
-    group matches -- the caller can seed a cache with it and never ask again.
+    Each key is a (programme, group) pair or a (programme, group, cohort name)
+    triple -- build them with `preset_key` so they match the keys
+    `_preset_ids_for` looks up. Every key asked for is present in the result,
+    mapping to [] when no live group matches -- the caller can seed a cache
+    with it and never ask again.
 
     One round trip instead of one per pair. On the curriculum payload build that
     was 46 sequential lookups of a 155-row table, ~3.2 s of latency for ~70 ms of
     work, because the learner counts need a preset per distinct group.
     """
-    wanted = [(_s(programme), _s(group)) for programme, group in pairs]
-    askable = sorted({pair for pair in wanted if pair[1]})
+    wanted = [preset_key(*key) for key in pairs]
+    askable = sorted({key for key in wanted if key[1]})
     found = {}
     if askable:
         rows = _rows(
             GROUP_PRESET_BULK_SQL.format(source=source or GROUP_PRESET_SOURCE),
-            [[pair[0] for pair in askable], [pair[1] for pair in askable]],
+            [
+                [key[0] for key in askable],
+                [key[1] for key in askable],
+                [key[2] if len(key) > 2 else '' for key in askable],
+                ['' for _ in askable],
+            ],
         )
         found = {
-            (_s(row.get('programme')), _s(row.get('grp'))): _module_ids_from_column(row.get('module_ids'))
+            preset_key(row.get('programme'), row.get('grp'), row.get('cohort_name')):
+                _module_ids_from_column(row.get('module_ids'))
             for row in rows
         }
         manual_ids = _manual_roster_module_ids(
@@ -392,7 +436,7 @@ WHERE group_id = %s
 """
 
 
-def _group_module_ids(programme, group, source=None, group_id=""):
+def _group_module_ids(programme, group, source=None, group_id="", cohort="", cohort_id=""):
     """The module ids preset on the learner's group.
 
     ``group_id``, when the learner's placement holds one, names the group
@@ -403,8 +447,10 @@ def _group_module_ids(programme, group, source=None, group_id=""):
     A group is identified here by name and programme, but that pair is not
     unique: the same group name recurs in every cohort of a programme, so
     "G1" on Project Controls L6 matches three rows teaching 9, 1 and 0 modules.
-    The learner's cohort would settle it, and this function is never given one —
-    all five call sites pass (programme, group) only.
+    The learner's cohort settles it: ``cohort`` (name) and ``cohort_id``, when
+    given, put the row in the learner's own cohort ahead of every namesake. A
+    learner who has just been placed has no profile ids yet, so this is the
+    path their plan is built on.
 
     That left a bare LIMIT 1 with no ORDER BY, which is not a tiebreak but the
     absence of one: Postgres returns whichever row it reaches first, and the
@@ -414,21 +460,23 @@ def _group_module_ids(programme, group, source=None, group_id=""):
 
     * Soft-deleted groups are excluded outright. They were matching, and a
       deleted group has no curriculum to lend anybody.
-    * A group that carries modules wins over one that carries none. Neither is
-      more "correct" without a cohort, but they fail very differently — an empty
+    * The group in the learner's cohort wins, even with no modules: an empty
+      group there means the cohort teaches nothing yet, not that a sibling
+      cohort's modules apply.
+    * Without a cohort (or with no namesake in it), a group that carries
+      modules wins over one that carries none. Neither is more "correct"
+      without a cohort, but they fail very differently — an empty
       row reads as "this group teaches nothing" and silently strips every module
       the learner inherits, while a populated one at worst offers a sibling
       cohort's list, which the learner's own saved plan overrides anyway.
     * Then the most recently updated row, then group_id, so the answer is
       stable across requests and across replicas.
-
-    Cohort-blindness itself is unfixed; this only stops it being random.
     """
     group_id = _s(group_id)
     if group_id:
         rows = _rows(GROUP_PRESET_BY_ID_SQL.format(source=source or GROUP_PRESET_SOURCE), [group_id])
     elif group:
-        rows = _group_preset_rows(programme, group, source)
+        rows = _group_preset_rows(programme, group, source, cohort=cohort, cohort_id=cohort_id)
     else:
         return []
     if not rows:
@@ -445,11 +493,26 @@ def learner_programme_modules(learner):
     return _programme_modules(_s(learner.programme), placement_ids(learner)["programme_id"])
 
 
+def _cohort_kwargs(learner, ids):
+    """The cohort a name lookup narrows to; nothing when the group id decides."""
+    if _s(ids.get("group_id")):
+        return {}
+    cohort, cohort_id = _s(getattr(learner, "cohort", "")), _s(ids.get("cohort_id"))
+    kwargs = {}
+    if cohort:
+        kwargs["cohort"] = cohort
+    if cohort_id:
+        kwargs["cohort_id"] = cohort_id
+    return kwargs
+
+
 def learner_group_module_ids(learner):
-    """`_group_module_ids` for one learner, by their placement's group id."""
+    """`_group_module_ids` for one learner: by their placement's group id, else
+    by group name inside their own cohort."""
+    ids = placement_ids(learner)
     return _group_module_ids(
         _s(learner.programme), _s(getattr(learner, "group", "")),
-        group_id=placement_ids(learner)["group_id"],
+        group_id=ids["group_id"], **_cohort_kwargs(learner, ids),
     )
 
 
@@ -1008,7 +1071,8 @@ def _plan_entries(learner):
 
 
 def _preset_ids_for(learner, cache):
-    """The learner's group preset, cached per group id, else per (programme, group).
+    """The learner's group preset, cached per group id, else per `preset_key`
+    (programme, group and, when known, cohort).
 
     A learner with no saved plan is *shown* their group's preset — see
     ``_serialize`` — so that preset is their effective plan. Assigning one
@@ -1016,11 +1080,17 @@ def _preset_ids_for(learner, cache):
     every other module their group teaches.
     """
     group_id = projection_call('assignment_placement', placement_ids, learner)["group_id"]
-    key = ("group_id", group_id) if group_id else (_s(learner.programme), _s(learner.group))
+    if group_id:
+        key = ("group_id", group_id)
+    else:
+        key = preset_key(learner.programme, learner.group, getattr(learner, "cohort", ""))
     if key not in cache:
-        cache[key] = (
-            _group_module_ids("", "", group_id=group_id) if group_id else _group_module_ids(*key)
-        )
+        if group_id:
+            cache[key] = _group_module_ids("", "", group_id=group_id)
+        elif len(key) > 2:
+            cache[key] = _group_module_ids(key[0], key[1], cohort=key[2])
+        else:
+            cache[key] = _group_module_ids(*key)
     return cache[key]
 
 
