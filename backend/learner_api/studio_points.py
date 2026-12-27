@@ -17,6 +17,7 @@ def learner_points(kind, pk):
         FROM "Learner".learner_training_plan_modules pm
         JOIN "Learner".learner_training_plan_weeks pw ON pw.plan_module_id=pm.id
         JOIN "Learner".learner_training_plan_components pc ON pc.plan_week_id=pw.id
+          AND pc.retired_at IS NULL
         JOIN curriculum.components c ON c.id=pc.curriculum_component_id
           AND c.week_id=pw.curriculum_week_id AND c.module_catalogue_id=pm.curriculum_module_id
         JOIN curriculum.weeks w ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id

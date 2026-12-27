@@ -32,6 +32,8 @@ def collect(p, d, folder):
     source['components'] = [r['record'] for r in p.execute('SELECT to_jsonb(c) record FROM curriculum.components c WHERE id=ANY(%s)', [cids])]
     if len(source['modules']) != 8 or len(source['components']) != len(cids):
         raise RuntimeError('Approved catalogue identities changed')
+    if any(r.get('deleted_at') for r in source['modules']):
+        raise RuntimeError('Archived source modules require a separate history mapping')
     if p.execute('SELECT 1 FROM curriculum.ksb_mappings WHERE component_id=ANY(%s) LIMIT 1', [cids]).fetchone():
         raise RuntimeError('New source KSB mappings require canonical mapping review')
     for table, field in (('cohorts', 'cohort_id'), ('groups', 'group_id')):
@@ -46,8 +48,15 @@ def collect(p, d, folder):
             if d.execute(sql.SQL('SELECT 1 FROM curriculum.{} WHERE {}=%s').format(sql.Identifier(table), sql.Identifier(key)), [original[key]]).fetchone():
                 raise RuntimeError('An approved missing catalogue identity now exists')
             row = {k: v for k, v in original.items() if k in columns}
+            # Legacy optional relationships used empty strings; canonical FKs
+            # represent no relationship with NULL, never a fabricated parent.
+            for relation in ('programme_id','cohort_id','group_id'):
+                if relation in row and isinstance(row[relation],str) and not row[relation].strip():
+                    row[relation] = None
             if table in ('modules', 'weeks', 'components'):
-                row['status'] = 'inactive' if original.get('deleted_at') and not original.get('deleted_via_parent') else 'active'
+                # All eight parents are live. Source's actual child visibility
+                # excludes every deleted child, including stale parent stamps.
+                row['status'] = 'inactive' if original.get('deleted_at') else 'active'
             elif 'status' not in row:
                 row['status'] = 'active'
             if table == 'modules':

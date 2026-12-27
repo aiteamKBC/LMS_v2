@@ -94,8 +94,7 @@ class HomeProgressReuseTests(SimpleTestCase):
         native.assert_called_once_with([], [], [('M1', 'Current')])
         self.assertEqual(count_modules.call_args.args[1].enrolment_id, enrolment)
         self.assertEqual(count_modules.call_args.args[1].id, owner['id'])
-        self.assertEqual(live.call_count, 2)  # Catalogue and assigned programme scopes.
-        self.assertEqual(live.call_args.kwargs['module_ids'], ['M1'])
+        self.assertEqual(live.call_count, 1)  # Catalogue counts only; no programme-hour top-up.
         self.assertTrue(all(call.kwargs['register'] is lectures for call in live.call_args_list))
         self.assertEqual((records, lectures, detail, native_progress, metrics), before)
         return result
@@ -106,7 +105,7 @@ class HomeProgressReuseTests(SimpleTestCase):
                 result = self.read(kind, enrolment)
                 self.assertEqual(result['activities'], {'completed': 4, 'total': 6})
                 self.assertEqual(result['modules'], {'completed': 0, 'total': 2})
-                self.assertEqual(result['otjh']['actual'], 2.5)  # Includes the existing half hour once.
+                self.assertEqual(result['otjh']['actual'], .5)  # Same accepted total as Monthly Logs.
 
     def test_coach_perspective_never_reuses_coach_records_for_student_catalogue(self):
         result = self.read('commercial', 22, student=False)
@@ -141,6 +140,35 @@ class HomeProgressReuseTests(SimpleTestCase):
                 read_projection=projection, register=[], register_module_ids=['M1'])
         live.assert_called_once_with(source, components=components)
         self.assertEqual((result[0]['completed'], result[0]['total']), (1, 1))
+
+
+class CompactHomeVideoCountTests(SimpleTestCase):
+    def test_removed_video_does_not_inflate_counts_or_erase_saved_progress(self):
+        native = [
+            {'id': 'REMOVED', 'module_id': 'M', 'type': 'video'},
+            {'id': 'PLAYABLE', 'module_id': 'M', 'type': 'video'},
+            {'id': 'READING', 'module_id': 'M', 'type': 'reading'},
+        ]
+        progress = [{'componentId': key, 'kind': 'component', 'passed': None}
+                    for key in ('REMOVED', 'READING')]
+        before = deepcopy((native, progress))
+        with patch.object(learner_detail, 'removed_video_component_ids', return_value={'REMOVED'}) as removed, \
+             patch('learner_api.retained_quiz_progress.retain_quiz_progress'):
+            detail, current, entries, titles = module_progress.progress_projection_from_rows(
+                native, progress, [('M', 'Synthetic module')])
+        removed.assert_called_once_with(['REMOVED', 'PLAYABLE'])
+        result = module_progress.aggregate_module_progress(None, detail, current, entries, titles)
+        self.assertEqual((result[0]['completed'], result[0]['total']), (1, 2))
+        self.assertEqual({row['component_ref'] for row in entries}, {'REMOVED', 'READING'})
+        self.assertEqual((native, progress), before)
+
+    def test_non_video_catalogue_does_not_add_a_content_query(self):
+        with patch.object(learner_detail, 'removed_video_component_ids') as removed, \
+             patch('learner_api.retained_quiz_progress.retain_quiz_progress'):
+            detail, _, _, _ = module_progress.progress_projection_from_rows(
+                [{'id': 'READ', 'module_id': 'M', 'type': 'reading'}], [], [('M', 'Synthetic')])
+        removed.assert_not_called()
+        self.assertEqual([row['componentId'] for row in detail['components']], ['READ'])
 
 
 class NativeHomeProjectionTests(SimpleTestCase):

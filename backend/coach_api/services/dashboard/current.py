@@ -27,7 +27,7 @@ def load_profiles(owner_emails, *, plans=True):
         from django.db.models import Prefetch
         from learner_api.models import LearnerTrainingPlanModule, LearnerTrainingPlanWeek, LearnerTrainingPlanComponent
         components = LearnerTrainingPlanComponent.objects.only(
-            'id', 'plan_week_id', 'position', 'curriculum_component_id', 'curriculum_component__title',
+            'id', 'plan_week_id', 'position', 'retired_at', 'curriculum_component_id', 'curriculum_component__title',
             'curriculum_component__status')
         weeks = LearnerTrainingPlanWeek.objects.only(
             'id', 'plan_module_id', 'position', 'curriculum_week_id', 'curriculum_week__title',

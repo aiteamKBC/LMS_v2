@@ -104,8 +104,10 @@ def main():
                             parameters.append(source.pk)
                         cur.execute(overview_week.component_sql("'[]'::jsonb", **flags), parameters)
                         native = overview_week.rows(cur)
-                        dates = overview_week.read_builder_activity_dates(cur, mids,
-                            components=overview_week.builder_components(native))
+                        dates = (overview_week.home_activity_dates(cur, mids, native)
+                                 if hasattr(overview_week, 'home_activity_dates') else
+                                 overview_week.read_builder_activity_dates(cur, mids,
+                                     components=overview_week.builder_components(native)))
                         for row in native:
                             row.update(dates.get(str(row['id'])) or overview_week.activity_schedule(row['title'], section_title=row['section_title']))
                         cur.execute('''SELECT id,kind,component_ref,quiz_ref,component_title,component_type,

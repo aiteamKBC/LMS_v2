@@ -32,6 +32,7 @@ def read_scope(cursor, learner_id, *, active_only):
         LEFT JOIN eligible_weeks w ON w.id=pw.curriculum_week_id
           AND w.module_catalogue_id=m.module_catalogue_id
         LEFT JOIN "Learner".learner_training_plan_components pc ON pc.plan_week_id=pw.id
+          {'AND pc.retired_at IS NULL' if active_only else ''}
         LEFT JOIN curriculum.components c ON c.id=pc.curriculum_component_id
           AND c.module_catalogue_id=m.module_catalogue_id
           AND (c.week_id=w.id OR (w.id IS NOT NULL AND EXISTS (

@@ -261,6 +261,7 @@ def booking_exempt(payload):
             JOIN "Learner".learner_training_plan_modules pm ON pm.learner_id = l.id AND pm.retired_at IS NULL
             JOIN "Learner".learner_training_plan_weeks pw ON pw.plan_module_id = pm.id
             JOIN "Learner".learner_training_plan_components pc ON pc.plan_week_id = pw.id
+              AND pc.retired_at IS NULL
             JOIN curriculum.modules m ON m.module_catalogue_id = pm.curriculum_module_id
             JOIN curriculum.components c ON c.id = x.component_id AND c.id = pc.curriculum_component_id
               AND c.module_catalogue_id = m.module_catalogue_id

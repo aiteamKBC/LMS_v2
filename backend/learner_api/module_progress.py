@@ -18,6 +18,10 @@ from old_otjh.service import ServiceError
 
 def progress_projection_from_rows(native, progress, assigned):
     """Adapt Home's already-scoped rows to the shared module counter contract."""
+    from .learner_detail import removed_video_component_ids
+    video_ids = [row['id'] for row in native
+                 if str(row.get('type') or '').strip().lower().replace('-', '_') == 'video']
+    removed = removed_video_component_ids(video_ids) if video_ids else frozenset()
     components = [{
         'componentId': str(row['id']),
         'moduleId': str(row['module_id']),
@@ -33,7 +37,7 @@ def progress_projection_from_rows(native, progress, assigned):
         **({'sessionDate': row.get('session_date')} if row.get('session_date') else {}),
         **({'isQuiz': True, 'quizMeta': {'quizId': row.get('quiz_id')}}
            if row.get('quiz_id') is not None else {}),
-    } for row in native]
+    } for row in native if str(row['id']) not in removed]
     entries = [{
         'kind': row.get('kind'), 'passed': row.get('passed'),
         'component_ref': row.get('componentId'), 'quiz_ref': row.get('quizId'),

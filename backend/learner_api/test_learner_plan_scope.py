@@ -31,6 +31,7 @@ class LearnerPlanScopeTests(TestCase):
             INSERT INTO Learner.learner_training_plan_weeks VALUES (1,1,'A',1), (2,2,'B',1);
             INSERT INTO Learner.learner_training_plan_components VALUES (1,1,'C',1);
         """)
+        db.execute('ALTER TABLE Learner.learner_training_plan_components ADD COLUMN retired_at TEXT')
         cursor = Mock()
         def query(sql, params):
             cursor.fetchall.return_value = db.execute(sql.replace('%s', '?'), params).fetchall()
@@ -40,6 +41,10 @@ class LearnerPlanScopeTests(TestCase):
         self.assertEqual(owned(), [])
         db.execute("INSERT INTO Learner.learner_training_plan_weeks VALUES (3,1,'B',2)")
         self.assertEqual(owned(), [('M', 'A', 'C')])
+        db.execute("UPDATE Learner.learner_training_plan_components SET retired_at='2026-12-26'")
+        self.assertEqual(owned(), [])
+        self.assertEqual(owned(False), [('M', 'A', 'C')])
+        db.execute('UPDATE Learner.learner_training_plan_components SET retired_at=NULL')
         db.execute("UPDATE curriculum.weeks SET status='inactive' WHERE id='B'")
         self.assertEqual(owned(), [])
         self.assertEqual(owned(False), [('M', 'A', 'C')])

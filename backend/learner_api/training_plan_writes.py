@@ -301,7 +301,7 @@ def _load_plan(learner_id: int, *, using: str, lock: bool):
         component_query = component_query.select_for_update()
     components = list(
         component_query
-        .filter(plan_week_id__in=week_ids)
+        .filter(plan_week_id__in=week_ids, retired_at__isnull=True)
         .only("id", "plan_week_id", "position", "curriculum_component_id")
         .order_by("position", "id")
     ) if week_ids else []
@@ -684,6 +684,16 @@ def _place_rows(
         reserved = set(model._base_manager.using(using).filter(
             learner_id=parent_id, retired_at__isnull=False,
         ).values_list('position', flat=True))
+    if model is LearnerTrainingPlanComponent:
+        historical = list(model._base_manager.using(using).filter(
+            plan_week_id=parent_id, retired_at__isnull=False,
+        ))
+        reserved.update(row.position for row in historical)
+        if any(row.curriculum_component_id in desired_ids for row in historical):
+            raise TrainingPlanDependencyConflict(
+                'retired_assignment_requires_review',
+                'This assignment has retained historical ownership; restoration requires review.',
+            )
     positions = []
     candidate = 1
     while len(positions) < len(desired_ids):
@@ -814,6 +824,15 @@ def reconcile_training_plan(
         current_modules, current_weeks, current_components = _load_locked_plan(
             learner_id, using=using
         )
+        historical_components = list(LearnerTrainingPlanComponent._base_manager.using(using)
+            .select_for_update()
+            .filter(plan_week_id__in=[row.id for row in current_weeks], retired_at__isnull=False))
+        requested_components = {c.curriculum_id for m in requested for w in m.weeks for c in w.components}
+        if any(row.curriculum_component_id in requested_components for row in historical_components):
+            raise TrainingPlanDependencyConflict(
+                'retired_assignment_requires_review',
+                'This assignment has retained historical ownership; restoration requires review.',
+            )
         previous_version = _fingerprint(current_modules, current_weeks, current_components)
         if expected_version is not None and expected_version != previous_version:
             raise TrainingPlanVersionConflict(
@@ -903,6 +922,13 @@ def reconcile_training_plan(
                 )
 
         removed_component_ids = sorted({row.id for row in removed_components})
+        removed_week_ids_for_history = {row.id for row in removed_weeks}
+        historical_children = [row for row in historical_components if row.plan_week_id in removed_week_ids_for_history]
+        if historical_children:
+            raise TrainingPlanDependencyConflict(
+                'historical_assignment_dependency',
+                'The requested removal would delete retained assignment history.',
+            )
         if removed_component_ids:
             dependency_rows = list(
                 LearnerProgressEntry._base_manager.using(using)

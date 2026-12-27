@@ -28,6 +28,23 @@ class DraftTimerGuards(unittest.TestCase):
         with self.assertRaises(ValueError):
             verified_target(self.source, self.target)
 
+    def test_wizard_step_changes_without_answer_changes_are_metadata(self):
+        self.target['row']['full_submission']['monthlyAssignment'] = {'step': 1, 'answer': 'Saved'}
+        self.source['row']['full_submission']['monthlyAssignment'] = {'step': 2, 'answer': 'Saved'}
+        self.assertEqual(verified_target(self.source, self.target)['full_submission']['monthlyAssignment']['step'], 2)
+        self.source['row']['full_submission']['monthlyAssignment']['answer'] = 'Different'
+        with self.assertRaises(ValueError):
+            verified_target(self.source, self.target)
+
+    def test_week_label_requires_canonical_authoring_proof(self):
+        self.target['row']['week_title'] = 'Former week'
+        self.source['row']['week_title'] = 'Current week'
+        self.target['row']['full_submission']['weekTitle'] = 'Former week'
+        self.source['row']['full_submission']['weekTitle'] = 'Current week'
+        with self.assertRaises(ValueError):
+            verified_target(self.source, self.target)
+        self.assertEqual(verified_target(self.source, self.target, authored_week_title='Current week')['week_title'], 'Current week')
+
     def test_timer_cannot_regress_or_use_boolean(self):
         for value in (0, 10, True, '20'):
             with self.subTest(value=value):

@@ -35,7 +35,8 @@ def collect(environment, common):
                 continue
             for name in names:
                 matching = [r for r in by_owner[submission['uuid']] if r['original_filename']==name
-                    and (r['component_ref']==submission['component_ref'] or r['section_ref']==submission['activity_id'])]
+                    and ((bool(submission['component_ref']) and r['component_ref']==submission['component_ref'])
+                         or (bool(submission['activity_id']) and r['section_ref']==submission['activity_id']))]
                 references.append({'uuid': submission['uuid'], 'submission': submission['id'], 'filename': name,
                     'status': 'resolved' if len(matching)==1 else 'missing_metadata' if not matching else 'ambiguous_metadata',
                     'matches': matching})

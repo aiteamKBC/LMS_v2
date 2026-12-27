@@ -12,13 +12,14 @@ sys.path.insert(0, str(ROOT / 'docs/audits'))
 import rehearse_accepted_assignments as base
 from rehearse_merged_assignments import all_submission_hashes
 from restore_shared_assignment_records import protected, normalize
+from restore_assignment_week_links import guard_owners
 from psycopg.types.json import Jsonb
 
 ARCHITECTURE = {'learner_id', 'legacy_enrolment_id', 'enrolment_id', 'learner_name',
                 'programme_name', 'plan_component_id', 'monthly_target_id', 'progress_entry_id'}
 
 
-def verified_target(source, target):
+def verified_target(source, target, *, authored_week_title=None):
     if source['uuid'] != target['uuid']:
         raise ValueError('Canonical owner mismatch')
     a, b = source['row'], target['row']
@@ -29,17 +30,29 @@ def verified_target(source, target):
     if a.get('activity_type') != 'assignment' or b.get('activity_type') != 'assignment':
         raise ValueError('Assignment required')
     changed = {k for k in a.keys() & b.keys() - ARCHITECTURE if a[k] != b[k]}
-    if changed != {'full_submission', 'submitted_at'}:
+    if not {'full_submission', 'submitted_at'} <= changed or not changed <= {'full_submission', 'submitted_at', 'week_title'}:
         raise ValueError('Changes extend beyond draft autosave metadata')
     left, right = deepcopy(a['full_submission']), deepcopy(b['full_submission'])
     if not isinstance(left, dict) or not isinstance(right, dict):
         raise ValueError('Structured draft required')
     new, old = left.pop('assignmentElapsedSeconds', None), right.pop('assignmentElapsedSeconds', None)
+    if isinstance(left.get('monthlyAssignment'), dict) and isinstance(right.get('monthlyAssignment'), dict):
+        # Wizard position is autosave metadata; all actual answers must still match.
+        left['monthlyAssignment'].pop('step', None)
+        right['monthlyAssignment'].pop('step', None)
+    if 'week_title' in changed:
+        if authored_week_title is None or a['week_title'] != authored_week_title or left.get('weekTitle') != authored_week_title:
+            raise ValueError('Source week label is not the canonical authored label')
+        left.pop('weekTitle', None)
+        right.pop('weekTitle', None)
     if type(new) is not int or type(old) is not int or not 0 <= old < new or left != right:
         raise ValueError('Timer is not monotonic or learner content differs')
     if datetime.fromisoformat(a['submitted_at']) <= datetime.fromisoformat(b['submitted_at']):
         raise ValueError('Source save is not newer')
-    return {**b, 'full_submission': a['full_submission'], 'submitted_at': a['submitted_at']}
+    result = {**b, 'full_submission': a['full_submission'], 'submitted_at': a['submitted_at']}
+    if 'week_title' in changed:
+        result['week_title'] = a['week_title']
+    return result
 
 
 def preservation(db, owners, ids):
@@ -74,7 +87,10 @@ def main():
         selected = []
         for sid in ids:
             try:
-                after = verified_target(source[sid], target[sid])
+                title = w.execute('''SELECT w.title FROM curriculum.components c JOIN curriculum.weeks w
+                    ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id WHERE c.id=%s''',
+                    [source[sid]['row']['component_ref']]).fetchone()
+                after = verified_target(source[sid], target[sid], authored_week_title=title['title'] if title else None)
             except (ValueError, KeyError):
                 continue
             owner = w.execute('''SELECT l.id,l.uuid::text,u.uuid::text account_uuid FROM ONLY "Learner".learners l
@@ -99,14 +115,14 @@ def main():
         w.execute('LOCK TABLE "Engagement".shared_reward_outbox,"Engagement".shared_reward_saved_progress IN SHARE ROW EXCLUSIVE MODE')
         if base.read_submissions(w, ids) != {r['id']: r['before'] for r in selected}:
             raise RuntimeError('Target drift before lock')
-        owners = [r['id'] for r in w.execute('SELECT id FROM ONLY "Learner".learners ORDER BY id')]
+        owners = guard_owners(w, folder, [r['after']['learner_id'] for r in selected])
         before = preservation(w, owners, ids)
         print(json.dumps({'stage': 'protected_baseline', 'candidates': len(ids)}), flush=True)
         base.save(folder, 'timer-manifest.private.json', selected)
         base.save(folder, 'timer-protected-before.private.json', before)
         for row in selected:
-            w.execute('UPDATE ' + base.SUBMISSIONS + ' SET full_submission=%s,submitted_at=%s WHERE id=%s',
-                      [Jsonb(row['after']['full_submission']), row['after']['submitted_at'], row['id']])
+            w.execute('UPDATE ' + base.SUBMISSIONS + ' SET full_submission=%s,submitted_at=%s,week_title=%s WHERE id=%s',
+                      [Jsonb(row['after']['full_submission']), row['after']['submitted_at'], row['after']['week_title'], row['id']])
             w.execute('''INSERT INTO "Learner".learner_activity_revisions
                 (learner_id,progress_id,report_month,source_system,source_ref,change_kind,before_snapshot,after_snapshot,actor,changed_at)
                 VALUES (%s,NULL,NULL,'assignment_parity_restore',%s,'draft_timer_restored',%s,%s,%s,clock_timestamp())''',

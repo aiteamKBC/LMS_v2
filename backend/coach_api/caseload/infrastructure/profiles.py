@@ -182,7 +182,7 @@ def caseload_plan_prefetches() -> list[Prefetch]:
             "curriculum_week__status",
         )),
         Prefetch("plan_modules__weeks__components", queryset=LearnerTrainingPlanComponent.objects.only(
-            "id", "plan_week", "curriculum_component", "curriculum_component__title",
+            "id", "plan_week", "retired_at", "curriculum_component", "curriculum_component__title",
             "curriculum_component__status",
         )),
     ]

@@ -332,11 +332,9 @@ def read_home_progress(
         result['modules'] = counts(modules, lambda module: module['total'] > 0
                                    and module['completed'] == module['total'])
     with projection_stage('monthly_actuals'):
-        if assigned and metrics:
-            scope = [key for identity, key in assigned_ids.items() if identity in training_ids]
-            result = _assigned_home_hours(result, source, owner, scope, lectures, canonical_records)
-        else:
-            result = apply_monthly_home_hours(result, owner, records=canonical_records, canonical_metrics=metrics)
+        # Assigned cards affect completion counts, not the accepted programme
+        # total. Keep the same hour authority as Monthly Logs for every plan.
+        result = apply_monthly_home_hours(result, owner, records=canonical_records, canonical_metrics=metrics)
     planned = (metrics.get('otjh') or {}).get('planned') if metrics else None
     result['otjh']['missingPlannedActivities'] = 0 if planned is not None else None
     from .home_free_courses import actual_hours

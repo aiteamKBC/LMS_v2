@@ -59,14 +59,16 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('folder', type=Path)
     parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--restored-catalogue', action='store_true')
     args = parser.parse_args()
     folder = args.folder.resolve()
     if not folder.is_relative_to((Path(os.environ['LOCALAPPDATA']) / 'LMSPrivateBackups').resolve()):
         raise RuntimeError('Restricted evidence folder required')
     ledger = json.loads((folder / 'availability-cases.private.json').read_text())
-    cases = [{'uuid': r['uuid'], 'component': c['component']} for r in ledger for c in r['cases']
-             if c['cause'] in ('module_unassigned', 'component_unassigned_in_existing_owned_week')]
-    if len(cases) != 39:
+    causes = ('absent_from_dev_catalogue',) if args.restored_catalogue else ('module_unassigned', 'component_unassigned_in_existing_owned_week')
+    prefix = 'catalogue-plan-additions' if args.restored_catalogue else 'plan-additions'
+    cases = [{'uuid': r['uuid'], 'component': c['component']} for r in ledger for c in r['cases'] if c['cause'] in causes]
+    if len(cases) != (37 if args.restored_catalogue else 39):
         raise RuntimeError('Approved existing-catalogue population changed')
     p, w = base.connect('production'), base.dev_writer()
     committed = False
@@ -74,16 +76,19 @@ def main():
         if not w.execute("SELECT pg_try_advisory_xact_lock(hashtextextended('lms:exclusive-recovery:dev:green-term-97168878',0)) ok").fetchone()['ok']:
             raise RuntimeError('Another reconciliation is running')
         w.execute('LOCK TABLE ' + ','.join(TABLES.values()) + ' IN SHARE ROW EXCLUSIVE MODE')
+        # Keep the catalogue fingerprint stable against concurrent authoring.
+        # Same-transaction trigger writes remain visible to the exact guard.
+        w.execute('LOCK TABLE curriculum.components IN SHARE MODE NOWAIT')
         prepared = prepare(p, w, cases)
         digest = base.digest(prepared)
         if args.apply:
-            receipt = json.loads((folder / 'plan-additions-rehearsal.json').read_text())
+            receipt = json.loads((folder / (prefix + '-rehearsal.json')).read_text())
             if receipt.get('status') != 'PASS' or not receipt.get('rollback_verified') or receipt.get('digest') != digest:
                 raise RuntimeError('Exact successful rehearsal required')
         owners = guard_owners(w, folder, [r['owner']['id'] for r in prepared])
         before = preservation(w, owners, {})
-        base.save(folder, 'plan-additions-manifest.private.json', prepared)
-        base.save(folder, 'plan-additions-protected-before.private.json', before)
+        base.save(folder, prefix + '-manifest.private.json', prepared)
+        base.save(folder, prefix + '-protected-before.private.json', before)
         inserted = {name: [] for name in TABLES}
         module_cache, week_cache = {}, {}
         print(json.dumps({'stage': 'verified_baseline', 'assignments': len(prepared)}), flush=True)
@@ -115,7 +120,7 @@ def main():
                 [owner['id'], str(component['id']), Jsonb({'module': module, 'week': week, 'component': component}), folder.name])
         exclusions = {k: [r['id'] for r in rows] for k, rows in inserted.items()}
         after = preservation(w, owners, exclusions)
-        base.save(folder, 'plan-additions-protected-after.private.json', after)
+        base.save(folder, prefix + '-protected-after.private.json', after)
         if after != before:
             raise RuntimeError('Existing learner data, KSBs, hours or curriculum changed')
         for table, rows in inserted.items():
@@ -126,7 +131,7 @@ def main():
         p.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         if any(source_assignment(p, r['owner']['uuid'], r['source']['id']) != [r['source']] for r in prepared):
             raise RuntimeError('Late source ownership drift')
-        base.save(folder, 'plan-additions-' + ('commit' if args.apply else 'rehearsal') + '-postimages.private.json', inserted)
+        base.save(folder, prefix + '-' + ('commit' if args.apply else 'rehearsal') + '-postimages.private.json', inserted)
         if args.apply:
             w.commit()
             committed = True
@@ -147,10 +152,10 @@ def main():
             verify.close()
         receipt = {'status': 'PASS', 'digest': digest, 'committed': committed, 'rollback_verified': not args.apply,
                    'inserted': {k: len(v) for k,v in inserted.items()}, 'existing_data_unchanged': True}
-        base.save(folder, 'plan-additions-commit.json' if args.apply else 'plan-additions-rehearsal.json', receipt)
+        base.save(folder, prefix + ('-commit.json' if args.apply else '-rehearsal.json'), receipt)
         print(json.dumps(receipt), flush=True)
     except Exception as exc:
-        base.save(folder, 'plan-additions-error.private.json', {'error': type(exc).__name__, 'detail': str(exc), 'committed': committed})
+        base.save(folder, prefix + '-error.private.json', {'error': type(exc).__name__, 'detail': str(exc), 'committed': committed})
         raise
     finally:
         if w is not None:

@@ -108,7 +108,7 @@ class Model:
 
 def model(name):
     cls = type(name, (Model,), {})
-    if name == 'LearnerTrainingPlanModule':
+    if name in ('LearnerTrainingPlanModule', 'LearnerTrainingPlanComponent'):
         cls.retired_at = None
     cls.rows = []
     cls.index = {}

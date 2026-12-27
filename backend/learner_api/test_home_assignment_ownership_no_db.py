@@ -1,11 +1,36 @@
 """Execute Home's ownership predicate against isolated synthetic SQLite rows."""
 import sqlite3
 from datetime import date
+from unittest.mock import MagicMock, patch
 
 from django.test import SimpleTestCase
 
-from .overview_week import component_sql, merged_activities
+from .overview_week import component_sql, merged_activities, home_activity_dates
 from .home_progress import summarise_home
+from .calendar_3d2_test_support import prepared_modules
+
+
+class HomeAssignmentScheduleTests(SimpleTestCase):
+    def test_unowned_sessions_anchor_owned_assignment_without_granting_access(self):
+        cursor = MagicMock()
+        cursor.fetchall.side_effect = [
+            [('M1', '2026-11-05', 2, 'Thursday', '09:00', '11:00', 'C1')],
+            [('W0', 'M1', 'Materials'), ('W1', 'M1', 'Week 1'), ('W2', 'M1', 'Week 2')],
+            [('A', 'M1', 'W0', 'Assignment', 'assignment', {}),
+             ('L1', 'M1', 'W1', 'Lecture', 'live_session',
+              {'sessionDate': '2026-11-05', 'teamsLiveSessionId': 'S', 'teamsSessionNumber': 1}),
+             ('L2', 'M1', 'W2', 'Lecture', 'live_session',
+              {'sessionDate': '2026-11-12', 'teamsLiveSessionId': 'S', 'teamsSessionNumber': 2})],
+        ]
+        native = [{'id': 'A', 'module_id': 'M1', 'title': 'Assignment', 'type': 'assignment',
+                   'builder_week_id': 'W0', 'builder_settings': {}, 'builder_order': 1}]
+        with patch('learner_api.weekly_calendar.prepare_weekly_calendars',
+                   side_effect=lambda rows: prepared_modules(rows, [])):
+            dates = home_activity_dates(cursor, ['M1'], native)
+        self.assertIsNone(dates['A']['date'])
+        self.assertEqual(dates['L1']['date'], '2026-11-05')
+        self.assertEqual([row['id'] for row in native], ['A'])
+        self.assertFalse(any(key.startswith('builder_') for key in native[0]))
 
 
 class HomeAssignmentOwnershipTests(SimpleTestCase):
@@ -32,6 +57,7 @@ class HomeAssignmentOwnershipTests(SimpleTestCase):
             INSERT INTO Learner.learner_training_plan_components VALUES(1,11,'A'),(2,11,'B'),(3,12,'C'),
                 (4,21,'UNOWNED'),(5,11,'LESSON');
         ''')
+        self.db.execute('ALTER TABLE Learner.learner_training_plan_components ADD COLUMN retired_at TEXT')
 
     def selected(self, owner=101):
         sql = component_sql("'[]'", learner_owned=True)
@@ -41,13 +67,30 @@ class HomeAssignmentOwnershipTests(SimpleTestCase):
             'SELECT c.id FROM curriculum.components c WHERE 1=1' + predicate.replace('%s', '?') + ' ORDER BY c.id', [owner])]
 
     def test_owned_assignments_follow_their_current_week_without_duplicating_rows(self):
-        self.db.execute("INSERT INTO Learner.learner_training_plan_components VALUES(6,11,'A')")
+        self.db.execute("INSERT INTO Learner.learner_training_plan_components VALUES(6,11,'A',NULL)")
         self.assertEqual(self.selected(), ['A', 'B', 'C'])
         self.assertEqual(self.db.execute('SELECT plan_week_id FROM Learner.learner_training_plan_components WHERE id=1').fetchone()[0], 11)
 
     def test_another_learner_does_not_inherit_assignments(self):
         self.assertEqual(self.selected(102), ['UNOWNED'])
         self.assertEqual(self.selected(999), [])
+
+    def test_retired_assignment_leaves_current_counts_but_keeps_ownership(self):
+        self.db.execute("UPDATE Learner.learner_training_plan_components SET retired_at='2026-12-26' WHERE id=3")
+        self.assertEqual(self.selected(), ['A', 'B'])
+        self.assertEqual(self.db.execute('SELECT plan_week_id,curriculum_component_id FROM Learner.learner_training_plan_components WHERE id=3').fetchone(), (12, 'C'))
+        self.assertIsNone(self.db.execute('SELECT retired_at FROM Learner.learner_training_plan_modules WHERE id=10').fetchone()[0])
+
+    def test_other_overview_reads_exclude_retirement_without_changing_catalogue_membership(self):
+        self.db.execute("UPDATE Learner.learner_training_plan_components SET retired_at='2026-12-26' WHERE id=3")
+        sql = component_sql("'[]'", exclude_retired=True)
+        predicate = sql[sql.index(' AND NOT EXISTS ('):].replace('%s', '?')
+        selected = [row[0] for row in self.db.execute('SELECT c.id FROM curriculum.components c WHERE 1=1'+predicate, [101])]
+        self.assertNotIn('C', selected)
+        self.assertIn('UNOWNED', selected)
+        self.assertIn('LESSON', selected)
+        other = [row[0] for row in self.db.execute('SELECT c.id FROM curriculum.components c WHERE 1=1'+predicate, [102])]
+        self.assertIn('C', other)
 
     def test_missing_current_week_in_owned_module_does_not_grant_access(self):
         self.db.execute('DELETE FROM Learner.learner_training_plan_weeks WHERE id=12')

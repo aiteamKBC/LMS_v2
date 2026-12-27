@@ -215,6 +215,7 @@ def _commercial_training_plans(profile_ids, *, using="enrolment"):
                 JOIN selected_weeks ON selected_weeks.id=plan_component.plan_week_id
                 LEFT JOIN curriculum.components component
                   ON component.id=plan_component.curriculum_component_id
+                WHERE plan_component.retired_at IS NULL
                 GROUP BY plan_component.plan_week_id
             )
             SELECT component_ids,max(component_titles),

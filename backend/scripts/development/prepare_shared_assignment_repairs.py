@@ -15,7 +15,7 @@ from rehearse_merged_assignments import authorization
 from restore_submission_feedback import read as read_submissions
 
 
-def draft(p, d, candidate, *, allow_update=False):
+def draft(p, d, candidate, *, allow_update=False, preserve_source_evidence=False):
     source = read_submissions(p, [candidate['id']], True)[candidate['id']]
     s = source['row']
     if s['status'] != 'draft' or s['progress_entry_id'] is not None or s['reviewed_at'] or s['reviewed_by']:
@@ -70,7 +70,12 @@ def draft(p, d, candidate, *, allow_update=False):
     # Restore no dangling file references. Existing metadata must resolve to
     # the same owner, activity, blob and exact recorded file attributes.
     attachments = []
-    for filename in s['evidence_files'] or []:
+    evidence_catalogue = None
+    if preserve_source_evidence:
+        from preserve_assignment_evidence_catalogue import prepare as prepare_evidence
+        attachments, evidence_catalogue = prepare_evidence(p, d, s, source['uuid'], owner,
+                                                          base.columns(d, '"Learner".evidence_files'))
+    for filename in (() if preserve_source_evidence else s['evidence_files'] or []):
         if not isinstance(filename, str):
             raise RuntimeError('Unsupported attachment representation')
         files = p.execute('''SELECT e.id::text,e.blob_name,e.original_filename,e.size_bytes,e.content_type
@@ -83,7 +88,18 @@ def draft(p, d, candidate, *, allow_update=False):
         f = files[0]
         target = d.execute('''SELECT id::text,blob_name,original_filename,size_bytes,content_type,learner_profile_id
             FROM "Learner".evidence_files WHERE id::text=%s''', [f['id']]).fetchone()
-        if not target or target['learner_profile_id'] != owner['id'] or any(target[k] != f[k] for k in f):
+        if target is None:
+            original = p.execute('SELECT to_jsonb(e) record FROM "Learner".evidence_files e WHERE id::text=%s', [f['id']]).fetchone()['record']
+            if original['progress_entry_id'] is not None or original['status'] != 'approved' or original['container'] != 'evidence-approved':
+                raise RuntimeError('Missing draft evidence has an unverified lifecycle')
+            if d.execute('SELECT id FROM "Learner".evidence_files WHERE blob_name=%s', [f['blob_name']]).fetchall():
+                raise RuntimeError('Draft evidence blob already belongs to another identity')
+            evidence_columns = base.columns(d, '"Learner".evidence_files')
+            restored = {k:v for k,v in original.items() if k in evidence_columns}
+            restored.update(learner_profile_id=owner['id'],plan_component_id=plan['plan_component_id'],progress_entry_id=None)
+            attachments.append({'source': {**f, 'record': original}, 'insert': restored})
+            continue
+        if target['learner_profile_id'] != owner['id'] or any(target[k] != f[k] for k in f):
             raise RuntimeError('Attachment metadata needs separate restoration')
         attachments.append({'source': f, 'insert': None})
     columns = base.columns(d, base.SUBMISSIONS)
@@ -93,10 +109,13 @@ def draft(p, d, candidate, *, allow_update=False):
                   monthly_target_id=None, quiz_id=None)
     if old and (old['monthly_target_id'] is not None or old['quiz_id'] is not None):
         raise RuntimeError('Existing draft has additional canonical relationships')
-    return {'source_submission': source, 'owner': owner, 'plan': plan, 'submission': target,
+    result = {'source_submission': source, 'owner': owner, 'plan': plan, 'submission': target,
             'before_submission': existing if old else None, 'progress': None, 'ksbs': [], 'attachments': attachments,
             'month': datetime.fromisoformat(s['submitted_at']).astimezone(ZoneInfo('Europe/London')).strftime('%Y-%m'),
             'operation': 'update_older_draft' if old else 'restore_missing_draft'}
+    if preserve_source_evidence:
+        result['source_evidence_catalogue'] = evidence_catalogue
+    return result
 
 
 def main():

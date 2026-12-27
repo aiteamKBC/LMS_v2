@@ -875,6 +875,7 @@ class LearnerProfile(models.Model):
                         "componentTitle": component.component_title,
                     }
                     for component in week.components.all()
+                    if getattr(component, 'retired_at', None) is None
                 ]
                 weeks.append(
                     {
@@ -1241,6 +1242,9 @@ class LearnerTrainingPlanWeek(models.Model):
 
 
 class LearnerTrainingPlanComponent(models.Model):
+    # Preserve submission/evidence ownership when an assignment leaves the
+    # current plan without retiring its attendance-bearing module.
+    retired_at = models.DateTimeField(null=True, blank=True)
     plan_week = models.ForeignKey(
         LearnerTrainingPlanWeek,
         on_delete=models.CASCADE,

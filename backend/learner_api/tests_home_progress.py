@@ -54,10 +54,7 @@ class HomeLiveHoursTests(SimpleTestCase):
         self.assertEqual(catalogue.call_args.args[0], source)
         self.assertEqual(catalogue.call_args.args[1].enrolment_id, source.pk)
         self.assertEqual(catalogue.call_args.args[1].pk, 70)
-        if unavailable or actual is None:
-            read.assert_not_called()
-        else:
-            read.assert_called_once_with(source, module_ids=['M1'], register=lectures)
+        read.assert_not_called()  # Programme hours share the Monthly Logs authority.
         self.assertEqual(metrics['otjh']['actual'], actual)
         return result, entries
 
@@ -68,14 +65,14 @@ class HomeLiveHoursTests(SimpleTestCase):
         self.assertEqual(result['otjh']['submitted'], 0)
         entries.assert_not_called()
 
-    def test_only_the_uncredited_balance_is_added(self):
+    def test_home_does_not_top_up_the_authoritative_total_from_module_credits(self):
         records = [{'component_ref': 'LIVE-1', 'accepted': True, 'actual_seconds': 1800},
                    {'component_ref': 'LIVE-2', 'accepted': True, 'actual_seconds': 7200},
                    {'component_ref': 'READING', 'accepted': True, 'actual_seconds': 10800}]
         first, _ = self.read(actual=5.5, records=records)
         second, _ = self.read(actual=5.5, records=records)
-        self.assertEqual(first['otjh']['actual'], 7)
-        self.assertEqual(first['otjh']['percent'], 4)
+        self.assertEqual(first['otjh']['actual'], 5.5)
+        self.assertEqual(first['otjh']['percent'], 3.14)
         self.assertEqual(first, second)
 
     def test_staff_zero_override_is_not_replaced_by_home(self):
@@ -92,10 +89,10 @@ class HomeLiveHoursTests(SimpleTestCase):
         result, _ = self.read(actual=2.5, records=[record], credits=[credit, credit])
         self.assertEqual(result['otjh']['actual'], 2.5)
 
-    def test_duplicate_credit_only_fills_one_gap(self):
+    def test_duplicate_module_credits_do_not_change_the_authoritative_total(self):
         credit = {'componentId': 'LIVE-1', 'moduleId': 'M1', 'hours': 2.5}
         result, _ = self.read(actual=5, records=[], credits=[credit, credit])
-        self.assertEqual(result['otjh']['actual'], 7.5)
+        self.assertEqual(result['otjh']['actual'], 5)
 
     def test_missing_metrics_or_attendance_does_not_fabricate_hours(self):
         result, entries = self.read(actual=None)

@@ -50,12 +50,16 @@ def fresh(p, d, rows):
     for row in rows:
         if row['operation'] in ('restore_missing_draft', 'update_older_draft'):
             candidate = {'id': row['submission']['id'], 'component': row['plan']['component_id']}
-            value = draft(p, d, candidate, allow_update=row['operation']=='update_older_draft')
+            value = draft(p, d, candidate, allow_update=row['operation']=='update_older_draft',
+                          preserve_source_evidence='source_evidence_catalogue' in row)
         else:
             sid = row['source']['record']['id']
             bundle = base.source_bundle(p, [sid], expected_ksbs=None)
-            values, _ = base.prepare(p, d, bundle, allow_owned_assignment_week_move=True)
-            updating = row['operation']=='restore_progress_update_submission'
+            values, _ = base.prepare(p, d, bundle, allow_owned_assignment_week_move=True,
+                allow_later_attempt=row['operation']=='restore_later_accepted_attempt',
+                allow_historical_assignment=row['operation']=='restore_historical_progress_and_submission',
+                preserve_source_evidence='source_evidence_catalogue' in row)
+            updating = row['operation'] in ('restore_progress_update_submission','restore_later_accepted_attempt')
             if len(values) != 1 or bool(values[0]['before_submission']) != updating:
                 raise RuntimeError('Missing-record scope changed')
             value = values[0]
@@ -95,7 +99,27 @@ def main():
     try:
         if not w.execute("SELECT pg_try_advisory_xact_lock(hashtextextended('lms:exclusive-recovery:dev:green-term-97168878',0)) ok").fetchone()['ok']:
             raise RuntimeError('Another recovery holds the Dev lock')
+        w.execute("SET LOCAL lock_timeout='60s'")
+        w.execute('LOCK TABLE "Learner".learner_training_plan_modules,"Learner".learner_training_plan_weeks,"Learner".learner_training_plan_components IN SHARE MODE')
+        w.execute("SET LOCAL lock_timeout='5s'")
         owner_ids = sorted({r['owner']['id'] for r in rows})
+        for filename, expected_count in (('additional-protected-repairs.private.json',16),
+                                         ('followup-protected-repairs.private.json',3)):
+            additional_path = folder / filename
+            if not additional_path.exists():
+                continue
+            additional = json.loads(additional_path.read_text())
+            if sum(len(row['repairs']) for row in additional) != expected_count:
+                raise RuntimeError('Prior continuation repair protection is incomplete')
+            actual_owners = w.execute('SELECT id,uuid::text FROM ONLY "Learner".learners WHERE uuid::text=ANY(%s)',
+                                     [[row['uuid'] for row in additional]]).fetchall()
+            if {r['uuid']:r['id'] for r in actual_owners} != {r['uuid']:r['id'] for r in additional}:
+                raise RuntimeError('Prior continuation canonical identities changed')
+            owner_ids = sorted(set(owner_ids) | {r['id'] for r in actual_owners})
+        if (folder / 'protected-repair-owners.private.json').exists():
+            from restore_assignment_week_links import guard_owners
+            owner_ids = guard_owners(w, folder, owner_ids)
+        w.execute('LOCK TABLE curriculum.components IN SHARE MODE NOWAIT')
         sub_ids = [r['submission']['id'] for r in rows]
         if len(set(sub_ids)) != len(sub_ids):
             raise RuntimeError('Duplicate repair identity')
@@ -124,6 +148,7 @@ def main():
         ids = [r['destination_id'] for r in mapping]
         mapped = {r['source_id']: r['destination_id'] for r in mapping}
         evidence_ids, expected_subs, expected_ksbs = [], {}, []
+        expected_evidence = {}
         for row in prepared:
             progress_id = mapped[row['source']['record']['id']] if row['progress'] is not None else None
             for ksb in row['ksbs']:
@@ -133,11 +158,12 @@ def main():
             for attachment in row['attachments']:
                 if attachment['insert'] is None:
                     continue
-                target = {**attachment['insert'], 'progress_entry_id': progress_id}
+                target = {**attachment['insert'], 'progress_entry_id': attachment.get('retained_progress_id', progress_id)}
                 if target['id'] in evidence_ids:
                     raise RuntimeError('Duplicate evidence identity')
                 insert_json(w, '"Learner".evidence_files', target)
                 evidence_ids.append(target['id'])
+                expected_evidence[str(target['id'])] = target
             target = {**row['submission'], 'progress_entry_id': progress_id}
             old = row['before_submission']
             if old:
@@ -157,6 +183,10 @@ def main():
         suppressed = {name: w.execute('DELETE FROM "Engagement".'+name+' WHERE progress_id=ANY(%s)', [ids]).rowcount
                       for name in ('shared_reward_outbox', 'shared_reward_saved_progress')}
         actual = base.read_submissions(w, sub_ids)
+        actual_evidence = {str(r['record']['id']): r['record'] for r in w.execute(
+            'SELECT to_jsonb(e) record FROM "Learner".evidence_files e WHERE id::text=ANY(%s)', [list(expected_evidence)])}
+        if actual_evidence != expected_evidence:
+            raise RuntimeError('Inserted evidence postimage differs')
         if {k: v['row'] for k, v in actual.items()} != expected_subs:
             raise RuntimeError('Submission postimage differs')
         if base.snapshot(w, ids) != {r['destination_id']: {'uuid': r['owner_uuid'], 'record': r['record']} for r in mapping}:
@@ -177,12 +207,32 @@ def main():
         p.rollback()
         p.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         for row in rows:
+            if 'source_evidence_catalogue' in row:
+                from preserve_assignment_evidence_catalogue import read_catalogue
+                source_identity = row.get('source', row.get('source_submission'))['uuid']
+                if normalize(read_catalogue(p, source_identity, row['submission']['evidence_files'])) != row['source_evidence_catalogue']:
+                    raise RuntimeError('Late source evidence catalogue drift')
+            for attachment in row['attachments']:
+                if attachment['insert'] is not None:
+                    original = attachment['source']['record']
+                    current = p.execute('SELECT to_jsonb(e) record FROM "Learner".evidence_files e WHERE id::text=%s', [str(original['id'])]).fetchone()
+                    if not current or current['record'] != original:
+                        raise RuntimeError('Late Production evidence metadata drift')
             if row['progress'] is None:
                 source = base.read_submissions(p, [row['submission']['id']], True)
                 if normalize(source.get(row['submission']['id'])) != row['source_submission']:
                     raise RuntimeError('Late Production submission drift')
             elif normalize(base.source_bundle(p, [row['source']['record']['id']], expected_ksbs=None)) != row['source_bundle']:
                 raise RuntimeError('Late Production progress graph drift')
+            if row.get('attempt_lineage') is not None:
+                from assignment_attempt_lineage import verify_ledgers
+                source_submission = base.read_submissions(p, [row['submission']['id']], True)[row['submission']['id']]
+                if normalize(verify_ledgers(p, w, source_submission, row['before_submission'])) != row['attempt_lineage']:
+                    raise RuntimeError('Late previous-attempt lineage drift')
+            if row['operation'] == 'restore_historical_progress_and_submission':
+                from restore_assignment_week_links import source_assignment
+                if source_assignment(p, row['source']['uuid'], row['source']['record']['component_ref']):
+                    raise RuntimeError('Historical source assignment became current during restoration')
         if args.apply:
             w.commit(); committed = True
         else:
@@ -190,6 +240,10 @@ def main():
         w.close(); w = None
         verify = base.connect('development')
         try:
+            readback_evidence = {str(r['record']['id']): r['record'] for r in verify.execute(
+                'SELECT to_jsonb(e) record FROM "Learner".evidence_files e WHERE id::text=ANY(%s)', [list(expected_evidence)])}
+            if readback_evidence != (expected_evidence if args.apply else {}):
+                raise RuntimeError('Independent evidence readback differs')
             if args.apply:
                 if base.read_submissions(verify, sub_ids) != actual or base.snapshot(verify, ids) != {r['destination_id']: {'uuid': r['owner_uuid'], 'record': r['record']} for r in mapping}:
                     raise RuntimeError('Independent committed readback differs')
