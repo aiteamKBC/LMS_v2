@@ -42,7 +42,7 @@ describe('learning view chooser', () => {
   it('provides a labelled heading, logo and keyboard-operable choices', () => {
     view();
     expect(screen.getByRole('main')).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'How would you like to learn today?' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Choose your learning experience' })).toBeVisible();
     expect(screen.getByRole('img', { name: 'Kent Business College' })).toBeVisible();
     for (const choice of screen.getAllByRole('button')) expect(choice).toHaveAttribute('type', 'button');
   });
@@ -51,7 +51,7 @@ describe('learning view chooser', () => {
     view();
     fireEvent.click(screen.getByRole('button', { name: /Studio View/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    expect(screen.getByRole('heading', { name: 'How would you like to learn today?' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Choose your learning experience' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Forward' }));
     expect(screen.getByRole('heading', { name: 'Studio destination' })).toBeVisible();
   });
