@@ -325,6 +325,28 @@ class AttendanceLectureTests(SimpleTestCase):
         self.assertEqual(result[0]['source'], 'microsoft-teams')
         self.assertEqual(result[0]['attendance_report_id'], 'report-1')
 
+    def test_saved_provider_absence_counts_without_a_current_report(self):
+        # Production treats the saved register as authoritative for ended
+        # lectures even when the current occurrence has no provider report.
+        now = timezone.now()
+        for state in ('pending', 'unmarked'):
+            with self.subTest(state=state):
+                scheduled = register_row(
+                    source='microsoft-teams', session_id='occ-1', occurrence_id='occ-1',
+                    module_catalogue_id='module-1', live_session_id='live-1',
+                    scheduled_start=now-timedelta(hours=2),
+                    scheduled_end=now-timedelta(hours=1),
+                    attendance_status=state, attendance_report_id='',
+                )
+                saved = {**scheduled, 'source': 'live-register',
+                         'attendance_status': 'absent', 'attendance_basis': 'teams'}
+                result = lecture_register(SimpleNamespace(id=12), records=[saved],
+                    scheduled=[scheduled], apply_adjustments=False)
+                self.assertEqual(result[0]['attendance_status'], 'absent')
+                from .attendance_rules import attendance_outcome
+                self.assertEqual(attendance_outcome(result[0], now), ('absent', True))
+                self.assertEqual(result[0]['attended_seconds'], 0)
+
     def test_resolved_guest_register_reaches_component_without_an_email_match(self):
         from .live_session_progress import project_live_credits
         now = timezone.now()

@@ -36,6 +36,7 @@ class MyLearningSubjectReferenceTests(SimpleTestCase):
     def test_free_course_import_lookup_preserves_live_and_ambiguous_history(self):
         with closing(sqlite3.connect(':memory:')) as db:
             db.row_factory = sqlite3.Row
+            db.create_function('btrim', 1, lambda value: value.strip())
             db.executescript('''
                 ATTACH DATABASE ':memory:' AS curriculum;
                 ATTACH DATABASE ':memory:' AS "MBA";
@@ -44,9 +45,9 @@ class MyLearningSubjectReferenceTests(SimpleTestCase):
                     source_system text, deleted_at text
                 );
                 CREATE TABLE "MBA".course_curriculum (course_id integer, module_id text);
-                CREATE TABLE curriculum.free_courses (id text, deleted_at text, converted_at text);
+                CREATE TABLE curriculum.free_courses (id text, status text);
                 CREATE TABLE curriculum.modules (
-                    module_catalogue_id text, source_type text, deleted_at text, deleted_via_parent text
+                    module_catalogue_id text, source_type text, status text
                 );
                 INSERT INTO "MBA".course_curriculum VALUES
                     (50, 'M50'), (60, 'M60'), (70, 'M70'), (80, 'M80'), (90, 'M90'), (90, 'M91');
@@ -54,10 +55,10 @@ class MyLearningSubjectReferenceTests(SimpleTestCase):
                     SELECT DISTINCT course_id, cast(course_id AS text), NULL, 'old_lms', NULL
                     FROM "MBA".course_curriculum;
                 INSERT INTO curriculum.free_courses VALUES
-                    ('FREECOURSE-MBA-M50', NULL, NULL), ('FREECOURSE-MM-M60', NULL, NULL),
-                    ('FREECOURSE-MM-M70', NULL, 'converted'), ('FREECOURSE-MM-M80', 'deleted', NULL),
-                    ('FREECOURSE-MBA-M90', NULL, NULL);
-                INSERT INTO curriculum.modules VALUES ('M60', 'module_authoring', NULL, NULL);
+                    ('FREECOURSE-MBA-M50', 'active'), ('FREECOURSE-MM-M60', 'active'),
+                    ('FREECOURSE-MM-M70', 'inactive'), ('FREECOURSE-MM-M80', ' INACTIVE '),
+                    ('FREECOURSE-MBA-M90', 'active');
+                INSERT INTO curriculum.modules VALUES ('M60', 'module_authoring', 'active');
             ''')
 
             def query(sql, params):
@@ -66,6 +67,15 @@ class MyLearningSubjectReferenceTests(SimpleTestCase):
             cards = [{'id': f'legacy:{ref}', 'source': 'legacy'} for ref in (50, 60, 70, 80, 90)]
             with patch.object(my_learning.canonical, 'query', side_effect=query):
                 self.assertEqual(my_learning.historical_free_course_ids(cards), {'legacy:50': 'FREECOURSE-MBA-M50'})
+                for status in ('active', None, '', 'legacy'):
+                    with self.subTest(module_status=status):
+                        db.execute('UPDATE curriculum.modules SET status=?', [status])
+                        self.assertEqual(my_learning.historical_free_course_ids(cards),
+                                         {'legacy:50': 'FREECOURSE-MBA-M50'})
+                db.execute("UPDATE curriculum.modules SET status=' INACTIVE '")
+                self.assertEqual(my_learning.historical_free_course_ids(cards), {
+                    'legacy:50': 'FREECOURSE-MBA-M50', 'legacy:60': 'FREECOURSE-MM-M60',
+                })
 
     def test_catalogue_marks_only_verified_historical_free_courses(self):
         cards = [
@@ -95,7 +105,6 @@ class MyLearningSubjectReferenceTests(SimpleTestCase):
                 patch.object(my_learning, 'upcoming_links', return_value=[]),
                 patch('learner_api.my_learning_ksbs.read_card_ksb_mappings', return_value={}),
                 patch('learner_api.my_learning_activity.card_teaching_activity', return_value={}),
-                patch('learner_api.subject_store.covers_for', return_value={}),
             ):
                 result = my_learning.read_catalogue(source, kind, {'name': 'Synthetic learner'})
 

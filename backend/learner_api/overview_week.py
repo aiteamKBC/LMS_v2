@@ -478,18 +478,31 @@ def component_sql(ksb_mappings, *, builder_columns=False, learner_owned=False):
             c.settings_json->>'teamsSessionNumber' AS teams_session_number,
             c.settings_json->>'sessionDate' AS session_date,
             row_number() OVER (ORDER BY {COMPONENT_ORDER}) AS builder_order''' if builder_columns else '')
-    owned = ''' AND EXISTS (
+    owned = f''' AND EXISTS (
                 SELECT 1 FROM "Learner".learners owned_learner
                 JOIN "Learner".learner_training_plan_modules owned_module
                   ON owned_module.learner_id=owned_learner.id
                  AND owned_module.curriculum_module_id=c.module_catalogue_id
                 JOIN "Learner".learner_training_plan_weeks owned_week
                   ON owned_week.plan_module_id=owned_module.id
-                 AND owned_week.curriculum_week_id=c.week_id
                 JOIN "Learner".learner_training_plan_components owned_component
                   ON owned_component.plan_week_id=owned_week.id
                  AND owned_component.curriculum_component_id=c.id
                 WHERE owned_learner.enrolment_id=%s
+                  AND (owned_week.curriculum_week_id=c.week_id OR (
+                    c.type='assignment' AND owned_module.retired_at IS NULL
+                    AND EXISTS (
+                        SELECT 1 FROM curriculum.weeks saved_assignment_week
+                        WHERE saved_assignment_week.id=owned_week.curriculum_week_id
+                          AND saved_assignment_week.module_catalogue_id=c.module_catalogue_id
+                          AND {visible_week_sql('saved_assignment_week')}
+                    )
+                    AND EXISTS (
+                        SELECT 1 FROM "Learner".learner_training_plan_weeks current_assignment_week
+                        WHERE current_assignment_week.plan_module_id=owned_module.id
+                          AND current_assignment_week.curriculum_week_id=c.week_id
+                    )
+                  ))
             )''' if learner_owned else ''
     return f'''SELECT c.id,c.module_catalogue_id AS module_id,m.title AS module_title,c.title,c.type,c.expected_otjh AS expected_hours,
             w.title AS section_title,c.settings_json->>'dueTiming' AS due_timing,

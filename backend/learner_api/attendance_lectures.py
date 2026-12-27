@@ -476,14 +476,8 @@ def lecture_register(
                         # authored occurrence into an absence.
                         result.append(schedule)
                         continue
-                    if (row.get('attendance_basis') == 'teams'
-                            and row.get('attendance_status') == 'absent'
-                            and schedule.get('attendance_status') in {'pending', 'unmarked'}):
-                        # A normalized provider row can outlive a replaced or
-                        # withdrawn report. Keep the current occurrence's
-                        # unmarked state; explicit staff decisions still win.
-                        result.append(schedule)
-                        continue
+                    # As in production, an ended lecture keeps its saved
+                    # register outcome even without a current provider report.
                     # Keep Teams/report metadata from the scheduled row while
                     # replacing only the learner outcome saved by Bulk.
                     saved_report = str(row.get('attendance_report_id') or '').strip()

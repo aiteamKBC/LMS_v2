@@ -247,6 +247,22 @@ function NavigationDestination() {
 }
 
 describe('learner loading and recovery', () => {
+  it.each(['commercial', 'apprenticeship'])('shows an explicit empty current-module card for %s learners', async kind => {
+    viewer.kind = kind; rememberLearner(kind, '125');
+    vi.stubGlobal('fetch', vi.fn(async (input: Parameters<typeof globalThis.fetch>[0]) => {
+      const url = String(input);
+      const data = isDashboardHeader(url)
+        ? { ...headerFixture(), modules: [], moduleLabel: 'Current module' }
+        : payload(url);
+      return new Response(JSON.stringify(data));
+    }));
+    const Page = (await modules['/src/pages/workspace/learner/page.tsx']()).default;
+    render(<MemoryRouter><ToastProvider><Page /></ToastProvider></MemoryRouter>);
+    const hero = within(await screen.findByLabelText('Learner programme'));
+    expect(await hero.findByText('No current module')).toBeVisible();
+    expect(hero.getByRole('link', { name: 'View all' })).toBeVisible();
+  });
+
   it('uses the learner start date and SSOT planned end date in the learner programme header', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: Parameters<typeof globalThis.fetch>[0]) => {
       const url = String(input);

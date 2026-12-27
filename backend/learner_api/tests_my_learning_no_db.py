@@ -66,6 +66,7 @@ class MyLearningAggregateTests(SimpleTestCase):
              patch.object(my_learning_activity, 'card_teaching_activity', return_value={}), \
              patch.object(learning, 'journal_enabled', return_value=True), \
              patch.object(canonical, 'programme_planned_hours', return_value=0), \
+             patch.object(canonical, 'query', return_value=[]), \
              patch.object(learning, 'upcoming_links', return_value=[]):
             result = learning.read_catalogue(source, 'commercial', owner)
 
