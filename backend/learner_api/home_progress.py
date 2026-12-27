@@ -1,13 +1,12 @@
 """Read-only totals for the learner home card, scoped to its enrolment.
 
-The chart covers the whole assigned plan. Period counts use the recorded
-programme start through Sunday of the current UK week, not just this week.
+Activities and modules cover the My Learning programme. Assignment period
+counts use the recorded start through Sunday of the current UK week.
 """
 import logging
 from math import isfinite
 
 import psycopg
-from . import journal_sources
 from django.db import DatabaseError, connections
 
 from .active_users import completed_hours_value_from_progress
@@ -199,32 +198,13 @@ def read_home_progress(
     # calculation (including retained quizzes and live attendance).
     if metrics and (metrics.get('programme') or {}).get('status') in {'ready', 'empty'}:
         from .models import LearnerProfile
-        from .module_progress import canonical_module_progress, read_native_progress
-        from .student_activity_access import student_activity_available
-        from .student_activity_data import summarize_activities
+        from .learning_progress import read_learning_progress
         owner = owner or canonical_learning.require_profile(source.pk)
         profile = LearnerProfile(id=owner['id'], enrolment_id=source.pk)
-        # The shared module counter needs catalogue identities/completion, not
-        # another programme hours/KSB/ledger response. Reuse this request's
-        # records only when they already have the Student journal perspective;
-        # a Coach view still keeps its independent hours perspective.
-        student_records = canonical_records if journal_sources.enabled() else None
-
-        def read_projection():
-            activity = canonical_learning.source_subjects(
-                source.pk, summarize_activities, owner=owner, records=student_records,
-                include_totals=False, include_ledger=False,
-            ) if student_activity_available(source.aptem_id) else None
-            detail, current, entries, titles = read_native_progress(source, profile, compact_content=True)
-            return activity, detail, current, entries, titles
-
-        modules = canonical_module_progress(source, profile, read_projection=read_projection,
-                                            attendance_register=lectures,
-                                            attendance_module_ids=attendance_module_ids)
-        result['activities'] = {'completed': sum(module['completed'] for module in modules),
-                                'total': sum(module['total'] for module in modules)}
-        result['modules'] = counts(modules, lambda module: module['total'] > 0
-                                   and module['completed'] == module['total'])
+        learning = read_learning_progress(source, profile, owner=owner, include_free_courses=True)
+        result['activities'] = learning['activities']
+        result['modules'] = learning['moduleTotals']
+        result['freeCourses'] = learning.get('freeCourses')
     # Use the same verified live credit as My Learning. The register is already
     # scoped to this learner; reuse it rather than fetching attendance twice.
     # Top up only time absent from accepted records, preserving staff overrides.

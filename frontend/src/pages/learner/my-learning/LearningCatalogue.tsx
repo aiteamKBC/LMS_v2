@@ -61,7 +61,7 @@ export function LearningHero({ map = false }: { map?: boolean }) {
   </header>;
 }
 
-export function LearningCatalogue({ summary, search, onSearch, current, renderCard, onContinue, moduleStartDate, kind, learnerId, total, done, percent, deadlines = [], covers = {}, upcomingSessions = [], reviewMode = false, activityMatches = [], upcomingLinks, hasMoreUpcoming = false, onLoadUpcoming, transferAction, moduleActivity, sectionTabs }: {
+export function LearningCatalogue({ summary, search, onSearch, current, renderCard, onContinue, moduleStartDate, kind, learnerId, deadlines = [], covers = {}, upcomingSessions = [], reviewMode = false, activityMatches = [], upcomingLinks, hasMoreUpcoming = false, onLoadUpcoming, transferAction, moduleActivity, sectionTabs }: {
   summary: UnifiedLearningSummary; search: string; onSearch: (value: string) => void; current?: Subject;
   renderCard: (subject: Subject) => ReactNode; onContinue: (subject: Subject) => void;
   moduleStartDate: (subject: Subject) => string | null | undefined; kind?: string; learnerId?: string;
@@ -119,9 +119,12 @@ export function LearningCatalogue({ summary, search, onSearch, current, renderCa
       type: 'session', online: Boolean(item.joinUrl),
     })),
   ].sort((a, b) => a.sortDate - b.sortDate);
-  const currentSubjects = summary.subjects.filter(subject => subject.source === 'current');
   const previous = summary.previousLearning;
   const listedTotal = summary.subjects.reduce((sum, subject) => sum + (subject.card?.activityCount ?? subject.activities.length), 0);
+  const total = listedTotal;
+  const done = summary.subjects.reduce((sum, subject) => sum + (subject.card?.completedActivityCount ?? subject.activities.filter(activity => activity.completed).length), 0);
+  const weighted = summary.subjects.reduce((sum, subject) => sum + subjectPercent(subject) * (subject.card?.activityCount ?? subject.activities.length), 0);
+  const percent = total ? Math.round(weighted / total * 100) / 100 : null;
   const activeSubjects = moduleActivity ? summary.subjects.filter(subject => moduleTeachingActive(moduleActivity[subject.id], today)) : summary.subjects;
   const activeCurrent = activeSubjects.filter(subject => subject.source === 'current');
   const learningSubjects = activeCurrent.length ? activeCurrent : activeSubjects;
@@ -133,15 +136,15 @@ export function LearningCatalogue({ summary, search, onSearch, current, renderCa
   return <div className={styles.catalogueLayout}>
     <div className={styles.catalogueMain}>
       <div className={styles.stats}>
-        {[{ label: 'Current subjects', value: currentSubjects.length, caption: 'Current learning plan', icon: BookOpen, tone: 'purple' },
+        {[{ label: 'Programme modules', value: summary.subjectCount, caption: 'Including previous learning', icon: BookOpen, tone: 'purple' },
           { label: 'Learning activities', value: total, caption: 'Activities and resources', icon: ClipboardList, tone: 'purple' },
           { label: 'Completed activities', value: done, caption: 'Keep going!', icon: CheckCircle2, tone: 'green' }].map(({ label, value, caption, icon: Icon, tone }) =>
           <div className={styles.stat} key={label}><span className={styles.statIcon} data-tone={tone}><Icon size={22} strokeWidth={1.9} /></span><div><strong>{value}</strong><p>{label}</p><small>{caption}</small></div></div>)}
-        <div className={styles.stat}><div key={percent ?? 0} className={`${styles.progressRing} kbc-animated-conic-ring`} role="progressbar" aria-label="Current learning plan progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined} aria-valuetext={percent == null ? 'Unavailable' : `${percent}%`} style={{ '--kbc-ring-target': `${percent ?? 0}%` } as CSSProperties}><span /></div><div><strong>{percent == null ? '—' : `${percent}%`}</strong><p>Current learning plan progress</p><small>{done} of {total} activities completed</small></div></div>
+        <div className={styles.stat}><div key={percent ?? 0} className={`${styles.progressRing} kbc-animated-conic-ring`} role="progressbar" aria-label="Programme progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined} aria-valuetext={percent == null ? 'Unavailable' : `${percent}%`} style={{ '--kbc-ring-target': `${percent ?? 0}%` } as CSSProperties}><span /></div><div><strong>{percent == null ? '—' : `${percent}%`}</strong><p>Programme progress</p><small>{done} of {total} activities completed</small></div></div>
       </div>
       {previous && previous.activityCount > 0 && <section aria-label="Previous learning progress" className="rounded-xl border bg-white p-4 text-sm">
         <strong>Previous learning: {previous.percent}%</strong>
-        <p>{previous.completedActivityCount} of {previous.activityCount} previous activities completed. Recorded learning is kept separately from your current plan.</p>
+        <p>{previous.completedActivityCount} of {previous.activityCount} previous activities completed. Included in your programme totals; your learning history is retained.</p>
       </section>}
       <div className={styles.toolbar}>
         <div className={`${styles.filterGroups}${sectionTabs ? ` ${styles.filterGroupsWithSections}` : ''}`}>

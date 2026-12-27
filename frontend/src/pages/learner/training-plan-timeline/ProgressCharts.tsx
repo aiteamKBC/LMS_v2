@@ -25,6 +25,7 @@ type Props = {
   wholeProgrammeRings?: boolean;
   targetAsOfToday?: number | null;
   moduleStatus?: ReactNode;
+  programmeExtra?: ReactNode;
   programmeRows?: { id: string; title: string; start?: string; value: number | null; available?: number; measureCount?: number }[];
 };
 export type ProgrammeProgressSnapshot = {
@@ -77,7 +78,7 @@ function ProgressMeasureRings({ measures, label }: { measures: ModuleMeasure[]; 
 
 export function ProgressCharts({ modules = [], selected, data, onModuleSelect, programmeStartMonth, programmeEndMonth, programmeSnapshot,
   showOtjChart = true, wholeProgrammeRings = false, targetAsOfToday, programmeRows, moduleStatus,
-  displayModules, selectedDisplayId, onDisplaySelect, hourPoints, plannedHours }: Props) {
+  displayModules, selectedDisplayId, onDisplaySelect, hourPoints, plannedHours, programmeExtra }: Props) {
   const chartId = useId();
   const [programmePage, setProgrammePage] = useState(0);
   const displaySelected = displayModules?.find(module => module.id === selectedDisplayId);
@@ -190,6 +191,7 @@ export function ProgressCharts({ modules = [], selected, data, onModuleSelect, p
         </div>
       </nav>}
       <p className={styles.note}>Module progress is based on activities. Attendance, hours and KSBs are shown independently.</p>
+      {programmeExtra}
     </section>
     {showOtjChart && <OtjHoursChart data={data} points={hourPoints} plannedHours={plannedHours} programmeStartMonth={programmeStartMonth} programmeEndMonth={programmeEndMonth} targetAsOfToday={targetAsOfToday} />}
   </div>;

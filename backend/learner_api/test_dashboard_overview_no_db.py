@@ -571,6 +571,11 @@ class OverviewProjectionTests(LiveDeliveryFixture):
              patch.object(overview.schedule, 'plan_reviews', return_value=[]), \
              patch.object(overview.schedule, 'read_dashboard') as legacy, \
              patch.object(dashboard_tabs, 'learning_projection', return_value=learning) as facts, \
+             patch('learner_api.my_learning.read_catalogue', return_value={'modules': [
+                 {'id': 'current:M1', 'title': 'Module', 'moduleId': 'M1', 'activityCount': 3,
+                  'completedActivityCount': 2, 'progress': 66.67}], 'freeCourseCards': [], 'assignedModuleIds': ['M1']}), \
+             patch('learner_api.free_course_summary.read_free_course_summary', return_value={
+                 'modules': {'completed': 0, 'total': 3}, 'activities': {'completed': 3, 'total': 146}}), \
              patch.object(learning_plan, '_effective_plan_ids', return_value=['M1']), \
              patch.object(overview_week, 'read_week', return_value={}) as weekly, \
              patch.object(attendance_lectures, 'lecture_register', side_effect=AssertionError('Overview must read saved registers only')), \
@@ -583,7 +588,8 @@ class OverviewProjectionTests(LiveDeliveryFixture):
              patch.object(dashboard_metrics, 'coach_otjh_target_to_date', return_value=40), \
              patch.object(overview.timezone, 'localdate', return_value=date(2026, 10, 15)):
             result = overview.read_overview(source, 'commercial', owner, profile, RequestFactory().get('/overview/'))
-        self.assertEqual(set(result), {'metrics', 'attendance', 'reviews', 'modules', 'programme', 'hours', 'programmeStartDate', 'programmeEndDate'})
+        self.assertEqual(set(result), {'metrics', 'attendance', 'reviews', 'modules', 'programme', 'hours', 'programmeStartDate', 'programmeEndDate', 'freeCourses'})
+        self.assertEqual(result['freeCourses'], {'modules': {'completed': 0, 'total': 3}, 'activities': {'completed': 3, 'total': 146}})
         self.assertEqual(result['metrics']['otjh'], {'actual': 7, 'targetToDate': 40})
         self.assertNotIn('points', result['metrics']['ksb'])
         self.assertEqual(result['attendance'], {'present': 3, 'sessions': 4, 'attendanceRate': 75})
@@ -593,9 +599,10 @@ class OverviewProjectionTests(LiveDeliveryFixture):
         live_attendance.assert_called_once()
         self.assertEqual(live_attendance.call_args.args[0][0].id, 17)
         self.assertIs(live_attendance.call_args.args[0][0]._caseload_source, source)
-        self.assertEqual(result['modules'][0]['activities'], {'completed': 1, 'total': 1})
+        self.assertEqual(result['modules'][0]['activities'], {'completed': 2, 'total': 3})
+        self.assertEqual(result['modules'][0]['activityProgress'], {'completed': 2, 'total': 3, 'percent': 66.67})
         self.assertEqual(result['modules'][0]['hours'], {'actual': 1, 'planned': 12})
-        self.assertEqual(result['programme'][0]['percent'], 100)
+        self.assertEqual(result['programme'][0]['percent'], 66.67)
         entries.assert_called_once_with(owner, training_summary=True)
         totals.assert_called_once_with([265], learner_workspace=True)
         weekly.assert_called_once_with(source, monthly_hours_only=True)
