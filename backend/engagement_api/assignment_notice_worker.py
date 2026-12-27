@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
-from django.db import DatabaseError, transaction
+from django.db import DatabaseError, connection, transaction
 from django.db.models import Q
 from django.template.loader import render_to_string
 from django.utils import timezone
@@ -40,6 +40,7 @@ class FeedbackTarget:
     available_at: datetime | None = None
     due_at: datetime | None = None
     context: str = ''
+    review_delivery: FeedbackReviewDelivery | FeedbackEmployerReviewDelivery | None = None
 
 
 def _target(notice):
@@ -82,7 +83,7 @@ def _target(notice):
         if delivery and review_completed_since_publication(delivery.completed_at, form.published_at):
             scope['review_delivery_id'] = delivery.pk
             return FeedbackTarget(form, f'/learner/feedback/review/{delivery.pk}', scope,
-                                  form.start_date, form.due_date, delivery.review_name)
+                                  form.start_date, form.due_date, delivery.review_name, review_delivery=delivery)
     if notice.kind == 'employer':
         delivery = FeedbackEmployerReviewDelivery.objects.filter(
             pk=notice.source_id, employer_id=notice.subject_id, form=form, pending_reason='',
@@ -90,7 +91,7 @@ def _target(notice):
         if delivery and review_completed_since_publication(delivery.completed_at, form.published_at):
             return FeedbackTarget(form, f'/employers/{delivery.employer_id}/feedback/{delivery.pk}',
                                   {'employer_review_delivery_id': delivery.pk},
-                                  form.start_date, form.due_date, delivery.review_name)
+                                  form.start_date, form.due_date, delivery.review_name, review_delivery=delivery)
     if notice.kind in {'attendee', 'event'}:
         recipients = FeedbackEventRecipient.objects.select_related('event').filter(
             pk=notice.source_id, learner_id=learner, revoked_at__isnull=True,
@@ -182,6 +183,35 @@ def _already_completed(target):
     return FeedbackResponse.objects.filter(form_id=target.form.pk, status='completed', **target.response_scope).exists()
 
 
+def _review_ready_for_mail(delivery, published_at, now):
+    """Recheck the imported Review and any LMS continuation before reserving mail."""
+    if not delivery.learner_id.isdecimal():
+        return False
+    with connection.cursor() as cursor:
+        cursor.execute('''SELECT EXISTS (
+            SELECT FROM "Learner".reviews r
+            JOIN "Learner".learners p ON p.id=r.learner_id
+            JOIN enrolment."Created_users" u ON u.id=%(learner)s AND (
+                p.enrolment_id=u.id OR (p.enrolment_id IS NULL AND p.aptem_id>0
+                    AND p.aptem_id::text=ltrim(trim(u.aptem_id),'0')))
+            LEFT JOIN LATERAL (
+                SELECT count(*) AS matches,
+                    bool_and(i.learner_id=p.id AND i.status='completed'
+                        AND i.completed_at BETWEEN %(published)s AND %(now)s) AS completed,
+                    bool_and(i.learner_id=p.id AND i.status IN ('not-scheduled','scheduled')
+                        AND i.meeting_intelligence->>'reopenCompletedAt' IS NULL) AS untouched
+                FROM "Coach".coach_imported_review_instance i
+                WHERE i.source_review_id=r.id OR (i.source_review_id IS NULL AND i.learner_id=p.id
+                    AND i.event_key='imported-review:' || r.aptem_review_id)
+            ) o ON true
+            WHERE r.id=%(review)s AND r.aptem_review_id=%(aptem_review)s
+              AND o.matches<=1 AND (o.completed OR ((o.matches=0 OR o.untouched)
+                  AND r.status='Completed' AND r.completed_date BETWEEN %(published)s AND %(now)s))
+        )''', dict(learner=int(delivery.learner_id), review=delivery.source_review_id,
+                   aptem_review=delivery.aptem_review_id, published=published_at, now=now))
+        return cursor.fetchone()[0]
+
+
 def _general_notices():
     # Specialist workers recheck attendance or employer identity before retrying.
     return (FeedbackAssignmentNotice.objects
@@ -206,6 +236,8 @@ def _send_one(identifier, *, start, base, configuration):
             return _state(notice, 'pending', 'not_open', at=target.available_at)
         if _already_completed(target):
             return _state(notice, 'skipped', 'already_completed')
+        if target.review_delivery and not _review_ready_for_mail(target.review_delivery, target.form.published_at, now):
+            return _state(notice, 'pending', 'review_not_completed', at=now + timedelta(minutes=15))
         role = 'employer' if notice.kind == 'employer' else 'learner'
         if role == 'learner' and (not settings.LEARNER_FEEDBACK_ENABLED
                                  or (target.form.form_type != 'post_lecture' and not settings.LEARNER_NON_LECTURE_FEEDBACK_ENABLED)):

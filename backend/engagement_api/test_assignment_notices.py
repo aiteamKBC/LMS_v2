@@ -16,11 +16,11 @@ from django.db import DatabaseError, connection, connections, transaction
 from django.test import RequestFactory
 from django.utils import timezone
 
-from learner_api.models import EnrolmentUser
+from learner_api.models import EnrolmentUser, LearnerProfile
 from login.models import LoginAccount
 
 from . import assignment_notice_discovery as discovery, assignment_notice_worker as worker
-from . import assignment_notices as notices, attendee_feedback, event_feedback, feedback, feedback_delivery
+from . import assignment_notices as notices, attendee_feedback, event_feedback, event_rsvp, feedback, feedback_delivery
 from .models import (
     Event, EventRsvpCampaign, EventRsvpRecipient, FeedbackAssignment, FeedbackAssignmentNotice, FeedbackDelivery, FeedbackDeliveryRecipient,
     FeedbackEmployerReviewDelivery, FeedbackEventCampaign, FeedbackEventRecipient, FeedbackForm,
@@ -78,6 +78,26 @@ class AssignmentNoticeTests(unittest.TestCase):
 
     def dispatch(self):
         return worker.dispatch_notices(origin='https://lms.example.test', limit=25)
+
+    def review_sources(self):
+        if connection.vendor != 'postgresql':
+            self.skipTest('Requires disposable local PostgreSQL runner')
+        self.enterContext(transaction.atomic())
+        self.addCleanup(transaction.set_rollback, True)
+        with connection.cursor() as cursor:
+            cursor.execute('''CREATE SCHEMA IF NOT EXISTS "Coach";
+                CREATE TABLE "Learner".reviews (id bigint PRIMARY KEY, learner_id bigint,
+                    aptem_review_id text, status text, completed_date timestamptz);
+                CREATE TABLE "Coach".coach_imported_review_instance (source_review_id bigint, learner_id bigint,
+                    event_key text, status text, completed_at timestamptz, meeting_intelligence jsonb);''')
+        LearnerProfile._base_manager.bulk_create([LearnerProfile(id=9801, enrolment_id=8701, full_name='Synthetic learner')])
+
+    def add_review_source(self, source_id, completed_at, status='Completed'):
+        aptem_id = f'synthetic-{source_id}'
+        with connection.cursor() as cursor:
+            cursor.execute('INSERT INTO "Learner".reviews VALUES (%s,9801,%s,%s,%s)',
+                           [source_id, aptem_id, status, completed_at])
+        return aptem_id
 
     def recipient_report(self, form, **params):
         response = feedback.form_recipients(self.factory.get('/', params), form.pk)
@@ -142,6 +162,60 @@ class AssignmentNoticeTests(unittest.TestCase):
         self.assertEqual(self.dispatch().get('sent'), 1)
         self.assertIn(f'/learner/feedback/{form.pk}?eventRecipientId={new.pk}', self.mail.call_args.kwargs['text_body'])
 
+    def test_overlapping_guest_batches_send_once_for_post_event_and_rsvp(self):
+        if connection.vendor != 'postgresql':
+            self.skipTest('Requires disposable local PostgreSQL runner')
+        event = Event.objects.create(title='Synthetic workshop', description='', date='', time='',
+                                    location='', type='online')
+        post_event = FeedbackEventRecipient.objects.create(
+            event=event, attendee_name='Test guest', attendee_email='post-event@example.test',
+        )
+        form = FeedbackForm.objects.create(title='Synthetic RSVP', form_type='event_rsvp', status='published', created_by='Staff')
+        campaign = EventRsvpCampaign.objects.create(event=event, form=form, created_by='Staff')
+        rsvp = EventRsvpRecipient.objects.create(
+            campaign=campaign, recipient_name='Test guest', recipient_email='rsvp@example.test',
+        )
+        cases = [(event_feedback.send_event_invitations, event, post_event), (event_rsvp.send_invitations, campaign, rsvp)]
+        for send_invites, parent, recipient in cases:
+            with self.subTest(send=send_invites.__name__):
+                self.mail.reset_mock()
+                sending, second_claim, release = ThreadEvent(), ThreadEvent(), ThreadEvent()
+
+                def send_mail(**kwargs):
+                    sending.set()
+                    if not release.wait(5):
+                        raise AssertionError('Test synchronization timed out')
+                    return True, None
+
+                def task(second=False):
+                    db = connections['default']
+
+                    def record_claim(execute, sql, params, many, context):
+                        if second and 'FOR UPDATE' in sql:
+                            second_claim.set()
+                        return execute(sql, params, many, context)
+
+                    try:
+                        with db.execute_wrapper(record_claim):
+                            return send_invites(parent, [recipient])
+                    finally:
+                        db.close()
+
+                self.mail.side_effect = send_mail
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    first = pool.submit(task)
+                    try:
+                        self.assertTrue(sending.wait(5))
+                        second = pool.submit(task, True)
+                        self.assertTrue(second_claim.wait(5))
+                        self.assertEqual(second.result(5), [])
+                    finally:
+                        release.set()
+                    self.assertEqual(len(first.result(5)), 1)
+                self.mail.assert_called_once()
+                recipient.refresh_from_db()
+                self.assertEqual(recipient.invite_status, 'sent')
+
     def test_automated_history_is_filtered_using_the_source_date(self):
         old = self.start - timedelta(days=1)
         form = self.review_form('post_mcm_review', published_at=old)
@@ -165,6 +239,7 @@ class AssignmentNoticeTests(unittest.TestCase):
                 self.assertFalse(FeedbackAssignmentNotice.objects.filter(kind='review', source_id=delivery.pk).exists())
 
     def test_general_worker_skips_historical_learner_review_notices_and_sends_applicable_ones(self):
+        self.review_sources()
         self.account(8701)
         expected_links = set()
         publication = self.now - timedelta(minutes=5)
@@ -177,9 +252,10 @@ class AssignmentNoticeTests(unittest.TestCase):
             FeedbackAssignmentNotice.objects.create(
                 kind='review', source_id=old.pk, form_id=form.pk, subject_id=8701, state='retry',
             )
+            source_id, completed_at = 430 + index, publication + timedelta(minutes=index)
             valid = FeedbackReviewDelivery.objects.create(
-                form=form, source_review_id=430 + index, learner_id='8701', review_type='Review',
-                completed_at=publication + timedelta(minutes=index),
+                form=form, source_review_id=source_id, aptem_review_id=self.add_review_source(source_id, completed_at),
+                learner_id='8701', review_type='Review', completed_at=completed_at,
             )
             notices.queue_review_delivery(valid)
             expected_links.add(f'https://lms.example.test/learner/feedback/review/{valid.pk}')
@@ -229,15 +305,42 @@ class AssignmentNoticeTests(unittest.TestCase):
             transaction.set_rollback(True)
 
     def test_employer_email_still_sends_at_assignment_time(self):
+        self.review_sources()
         self.account(8701, role='employer')
         employer_form = self.review_form('post_progress_review_employer', published_at=self.now)
+        aptem_id = self.add_review_source(501, self.now)
         pending, _ = FeedbackEmployerReviewDelivery.objects.update_or_create(source_review_id=501, defaults={
-            'form': employer_form, 'learner_id': '8701', 'review_type': 'PR', 'completed_at': self.now,
+            'form': employer_form, 'learner_id': '8701', 'review_type': 'PR', 'completed_at': self.now, 'aptem_review_id': aptem_id,
             'employer_id': 8701, 'pending_reason': '',
         })
         notices.queue_employer_delivery(pending)
         self.assertEqual(self.dispatch().get('sent'), 1)
         self.assertIn(f'/employers/8701/feedback/{pending.pk}', self.mail.call_args.kwargs['text_body'])
+
+    def test_general_worker_waits_for_actual_review_completion_for_learner_and_employer(self):
+        self.review_sources()
+        self.account(8701)
+        self.account(8702, role='employer')
+        aptem_id = self.add_review_source(520, self.now, 'Awaiting Signature')
+        learner_form = self.review_form('post_progress_review', published_at=self.now)
+        employer_form = self.review_form('post_progress_review_employer', published_at=self.now)
+        review = dict(source_review_id=520, aptem_review_id=aptem_id, learner_id='8701',
+                      review_type='Progress Review', completed_at=self.now)
+        notices.queue_review_delivery(FeedbackReviewDelivery.objects.create(form=learner_form, **review))
+        notices.queue_employer_delivery(FeedbackEmployerReviewDelivery.objects.create(
+            form=employer_form, employer_id=8702, pending_reason='', **review,
+        ))
+        self.assertEqual(self.dispatch().get('pending'), 2)
+        self.assertEqual(FeedbackAssignmentNotice.objects.filter(reason='review_not_completed', attempts=0).count(), 2)
+        self.mail.assert_not_called()
+
+        with connection.cursor() as cursor:
+            cursor.execute('''INSERT INTO "Coach".coach_imported_review_instance
+                VALUES (520,9801,'imported-review:synthetic-520','completed',%s,'{}')''', [self.now])
+        FeedbackAssignmentNotice.objects.update(next_attempt_at=self.now)
+        self.assertEqual(self.dispatch().get('sent'), 2)
+        self.assertEqual(self.dispatch().get('sent', 0), 0)
+        self.assertEqual(self.mail.call_count, 2)
 
     def test_employer_notice_needs_a_review_completed_since_publication(self):
         for source_id, published_at in ((510, self.now), (511, None)):
