@@ -52,7 +52,7 @@ try {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  for (const [width, height] of [[1920, 1080], [1440, 900], [1024, 768], [768, 1024], [390, 844]]) {
+  for (const [width, height] of [[1920, 1080], [1920, 950], [1920, 900], [1440, 900], [1440, 760], [1536, 730], [1366, 650], [1024, 768], [768, 1024], [390, 844]]) {
     await page.setViewportSize({ width, height });
     await page.goto(`${origin}/learning-view`);
     await page.getByRole('heading', { name: 'Choose your learning experience' }).waitFor();
@@ -70,7 +70,7 @@ try {
         cards: [...document.querySelectorAll('main article')].map(rect),
         buttons: [...document.querySelectorAll('main button')].map(rect),
         images: [...document.querySelectorAll('main img')].map(image => ({ loaded: image.complete && image.naturalWidth > 0 })),
-        clippedLabels: [...document.querySelectorAll('main li span')].filter(element => element.scrollWidth > element.clientWidth + 1).map(element => element.textContent) };
+        clippedLabels: [...document.querySelectorAll('main li')].filter(element => element.scrollWidth > element.clientWidth + 1).map(element => element.textContent) };
     });
     assert.equal(layout.scrollWidth, width, `${width}: horizontal overflow`);
     assert.equal(layout.cards.length, 2);
@@ -86,7 +86,7 @@ try {
       assert.ok(layout.cards[1].y > layout.cards[0].bottom);
       assert.ok(layout.buttons.every(button => button.width > 300));
     }
-    await page.screenshot({ path: resolve(output, `learning-view-${width}.png`), fullPage: true });
+    await page.screenshot({ path: resolve(output, `learning-view-${width}x${height}.png`), fullPage: true });
     report.viewports.push(layout);
   }
   assert.deepEqual(errors, [], 'Chooser JavaScript errors');
