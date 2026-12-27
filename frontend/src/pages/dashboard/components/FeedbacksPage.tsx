@@ -130,7 +130,6 @@ function FeedbackList({ accountId }: { accountId: number | null }) {
 
   useEffect(() => {
     const refresh = () => setTicketRetry(value => value + 1);
-    const onFocus = () => { if (Date.now() - (ticketCache.current?.checked ?? 0) >= 30000) refresh(); };
     const changed = (event: Event) => {
       const detail = (event as CustomEvent<{ responseId: number; status: string; updatedLocally?: boolean }>).detail;
       if (detail?.updatedLocally) return;
@@ -143,10 +142,18 @@ function FeedbackList({ accountId }: { accountId: number | null }) {
       });
     };
     window.addEventListener(QUALITY_TICKET_CHANGED, changed);
+    return () => window.removeEventListener(QUALITY_TICKET_CHANGED, changed);
+  }, []);
+
+  useEffect(() => {
+    if (!showingList) return;
+    const refresh = () => setTicketRetry(value => value + 1);
+    const onFocus = () => { if (Date.now() - (ticketCache.current?.checked ?? 0) >= 30000) refresh(); };
+    if (ticketCache.current && document.visibilityState === "visible") onFocus();
     window.addEventListener("focus", onFocus);
     const interval = window.setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 30000);
-    return () => { window.removeEventListener(QUALITY_TICKET_CHANGED, changed); window.removeEventListener("focus", onFocus); window.clearInterval(interval); };
-  }, []);
+    return () => { window.removeEventListener("focus", onFocus); window.clearInterval(interval); };
+  }, [showingList]);
 
   useEffect(() => {
     setDirty(false); setBusy(false);

@@ -203,8 +203,8 @@ describe('Feedbacks workspace', () => {
     expect(feedbackApi.createQualityTicket).not.toHaveBeenCalled();
   });
 
-  it('refreshes external closure in the table and idle detail panel', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  it('refreshes the open ticket and checks stale table states after returning to the list', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
     show(); await loaded(); const panel = await openTicket();
     await within(panel).findByLabelText('Ticket status');
@@ -212,6 +212,9 @@ describe('Feedbacks workspace', () => {
     vi.mocked(feedbackApi.qualityTicketDetail).mockResolvedValue({ ticket: summary(1, 'Closed'), assignees: [] });
     await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
     expect(within(panel).getByLabelText('Ticket status')).toHaveValue('Closed');
+    expect(feedbackApi.qualityTickets).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Close Feedback response' }));
+    await waitFor(() => expect(feedbackApi.qualityTickets).toHaveBeenCalledTimes(2));
     fireEvent.click(screen.getByRole('button', { name: /Closed tickets/ }));
     expect(screen.getByText('Synthetic Learner One')).toBeInTheDocument();
     expect(screen.getByText('Synthetic Employer Two')).toBeInTheDocument();

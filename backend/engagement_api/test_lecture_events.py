@@ -230,15 +230,19 @@ class EventTests(unittest.TestCase):
         self.recovery()
         names = ('quality', 'closures', 'portal')
         for name in names:
-            self.assertTrue(worker_clock.claim(name).finish(1200))
+            self.assertTrue(worker_clock.claim(name).finish(5 * 3600))
         with CaptureQueriesContext(connection) as queries:
-            self.assertEqual(runtime._scheduled(), 900)
+            self.assertEqual(runtime._scheduled(), 4 * 3600)
         self.assertEqual(len(queries), 1)
+        worker_clock.expedite('quality')
+        self.assertTrue(worker_clock.claim('quality').finish(300))
         worker_clock.expedite('portal')
         self.assertEqual(worker_clock.pending(*names)[0], {'portal'})
         with patch.object(runtime, 'automation_schema_ready', return_value=True), patch.object(
-                runtime, '_closures') as sweep, patch.object(runtime.automation, 'retry_pending') as create:
-            self.assertEqual(runtime._scheduled(), 900)
+                runtime, '_closures') as sweep, patch.object(runtime.automation, 'retry_pending') as create, patch.object(
+                runtime, '_portal_events', wraps=runtime._portal_events) as portal:
+            self.assertAlmostEqual(runtime._scheduled(), 300, delta=1)
+            portal.assert_called_once()
             sweep.assert_not_called()
             create.assert_not_called()
         with self.assertRaises(RuntimeError):
