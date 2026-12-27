@@ -131,9 +131,8 @@ it.each([
   ['general', 'Assigned learners — Workshop feedback', 'Learner'],
   ['mid_module', 'Assigned learners — Workshop feedback', 'Learner'],
   ['end_module', 'Assigned learners — Workshop feedback', 'Learner'],
-  ['post_progress_review', 'Assigned learners — Workshop feedback', 'Learner'],
   ['post_epa_review', 'Assigned learners — Workshop feedback', 'Learner'],
-  ['post_progress_review_employer', 'Assigned employers — Workshop feedback', 'Employer / Learner'],
+  ['post_progress_review_employer', 'Assigned employers — Workshop feedback', 'Line manager'],
   ['attendee_feedback', 'Assigned attendees — Workshop feedback', 'Attendee'],
   ['post_event', 'Assigned attendees — Workshop feedback', 'Attendee'],
   ['event_rsvp', 'Assigned attendees — Workshop feedback', 'Attendee'],
@@ -146,6 +145,62 @@ it.each([
   expect(within(dialog).getByRole('columnheader', { name: column })).toBeInTheDocument();
   expect(within(dialog).getByRole('columnheader', { name: 'Email status' })).toBeInTheDocument();
   expect(within(dialog).getByText('Pending', { exact: true })).toBeInTheDocument();
+  expect(feedbackApi.recipients).toHaveBeenCalledWith(5, '', 1, 50, formType === 'post_progress_review_employer' ? '' : undefined);
+});
+
+it('pairs each manager with their learner, shows link problems and searches across employer reviews', async () => {
+  const first: FeedbackRecipient = {
+    key: 'review-1', learnerId: '1', learnerName: 'First manager', email: 'manager@example.test',
+    relatedLearnerName: 'First learner', programme: 'Design', recipientType: 'employer',
+    source: 'completed_review', deliveryId: null, occurrenceKey: '1', sourceType: 'review', sourceKey: 'review:1',
+    sourceLabel: 'Completed review', sourceTitle: 'Review 1', sourceSubtitle: 'Progress review · First learner',
+    sourceStartsAt: '2026-07-01T22:30:00Z', assignedAt: '2026-07-01T23:30:00Z',
+    sessionTitle: 'Review 1', sessionStartsAt: null, moduleName: '', dueDate: null, formVersion: 1,
+    responseStatus: 'completed', assignmentEmail: { status: 'sent', sentAt: '2026-07-02T12:00:00Z' },
+  };
+  const second: FeedbackRecipient = {
+    ...first, key: 'review-2', sourceKey: 'review:2', sourceTitle: 'Review 2', sourceSubtitle: 'Progress review · Second learner',
+    learnerId: '2', relatedLearnerName: 'Second learner', learnerName: 'Second manager', email: '',
+    responseStatus: 'pending_link', pendingReason: 'missing_employer_account', assignmentEmail: { status: 'not_sent', sentAt: null },
+  };
+  const rows = [first, second];
+  setupAssigned('post_progress_review_employer', rows);
+  const sources = rows.map(row => ({
+    key: row.sourceKey, title: row.sourceTitle, subtitle: row.sourceSubtitle, type: 'review', label: row.sourceLabel,
+    startsAt: row.sourceStartsAt, assignedCount: 1, responseCount: Number(row.responseStatus === 'completed'),
+  }));
+  vi.mocked(feedbackApi.recipients).mockImplementation(async (_id, search, page = 1, pageSize = 50, source) => {
+    const recipients = rows.filter(row => (!source || row.sourceKey === source) && (!search || row.relatedLearnerName === search));
+    return { sources, recipients, lectures: [], total: recipients.length, page, pageSize };
+  });
+
+  fireEvent.click(await screen.findByRole('button', { name: assignedListName(2) }));
+  const dialog = within(await screen.findByRole('dialog'));
+  const table = within(await dialog.findByRole('table'));
+  expect(table.getByRole('columnheader', { name: 'Learner' })).toBeVisible();
+  const complete = within(table.getByRole('row', { name: /First manager/ }));
+  expect(complete.getByText('First learner')).toBeVisible();
+  expect(complete.getByText('Completed 01 Jul 2026, 23:30')).toBeVisible();
+  expect(complete.getByText('Assigned 02 Jul 2026, 00:30')).toBeVisible();
+  expect(complete.getByText('Sent')).toBeVisible();
+  const pending = within(table.getByRole('row', { name: /Second manager/ }));
+  expect(pending.getByText('Second learner')).toBeVisible();
+  expect(pending.getByText('Pending link')).toBeVisible();
+  expect(pending.getByText('The employer needs an active portal account.')).toBeVisible();
+  expect(pending.getByText('No email recorded')).toBeVisible();
+  expect(pending.getByText('Not sent')).toBeVisible();
+
+  fireEvent.change(dialog.getByRole('searchbox'), { target: { value: 'Second learner' } });
+  await waitFor(() => expect(feedbackApi.recipients).toHaveBeenCalledWith(5, 'Second learner', 1, 50, ''));
+  expect(await dialog.findByText('Second manager')).toBeVisible();
+  expect(dialog.queryByText('First manager')).not.toBeInTheDocument();
+  fireEvent.change(dialog.getByRole('combobox', { name: 'Filter by review' }), { target: { value: 'review:1' } });
+  expect(await dialog.findByText('No assignments match these filters.')).toBeVisible();
+  fireEvent.click(dialog.getByRole('button', { name: 'Clear filters' }));
+  expect(await dialog.findByText('Showing 1–2 of 2 assignments')).toBeVisible();
+  expect(dialog.getByRole('searchbox')).toHaveValue('');
+  fireEvent.click(dialog.getByRole('button', { name: 'Back' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 });
 
 it('closes the assigned list in one step after paging through recipients', async () => {
@@ -189,11 +244,14 @@ it('shows the email status and London send time for each lecture recipient', asy
   expect(within(dialog).getByText('Status unavailable')).toBeInTheDocument();
 });
 
-it('shows the same MCM email status in the coach and daily views', async () => {
+it.each([
+  ['post_mcm_review', 'MCM', 'Monthly coaching review'],
+  ['post_progress_review', 'Progress Review', 'Progress Review'],
+] as const)('opens %s by coach and shows the same review and email status in the daily view', async (formType, label, title) => {
   const review: FeedbackRecipient = {
     key: 'review-1', learnerId: '11', learnerName: 'Example learner', email: 'learner@example.test', programme: 'Synthetic',
     deliveryId: null, occurrenceKey: 'review-1', source: 'completed_review', sourceKey: 'review:1', sourceType: 'review',
-    sourceLabel: 'Completed review', sourceTitle: 'Monthly coaching review', sourceSubtitle: '', sourceStartsAt: null,
+    sourceLabel: 'Completed review', sourceTitle: formType === 'post_mcm_review' ? title : '', sourceSubtitle: '', sourceStartsAt: null,
     sessionTitle: '', sessionStartsAt: null, moduleName: '', assignedAt: '2026-07-31T18:00:00Z', dueDate: null,
     responseStatus: 'not_started', formVersion: 1, assignmentEmail: { status: 'sent', sentAt: '2026-07-31T19:15:00Z' },
   };
@@ -212,21 +270,43 @@ it('shows the same MCM email status in the coach and daily views', async () => {
     assignments: filters.day ? [{ ...review, coachName: coach.name, coachEmail: coach.email }] : [],
     selectedTotal: 1, page: 1, pageSize: 25, pages: 1,
   }));
-  setupAssigned('post_mcm_review');
+  setupAssigned(formType);
   fireEvent.click(await screen.findByRole('button', { name: assignedListName(2) }));
   const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByRole('heading', { name: 'Assigned learners — Workshop feedback' })).toBeVisible();
+  const views = within(dialog).getByRole('group', { name: `${label} assignment view` });
+  expect(within(views).getByRole('button', { name: 'By coach', pressed: true })).toBeVisible();
   fireEvent.click(await within(dialog).findByRole('button', { name: /Example coach/ }));
   fireEvent.click(await within(dialog).findByText('Example learner'));
+  expect(feedbackApi.recipientsByCoach).toHaveBeenCalledWith(5, '', coach.key, 1);
+  expect(within(dialog).getByText(title)).toBeVisible();
   expect(within(dialog).getByText('Email status')).toBeVisible();
   expect(within(dialog).getByText(/20:15 BST/)).toBeVisible();
   fireEvent.click(within(dialog).getByRole('button', { name: 'Daily assignments' }));
   fireEvent.click(await within(dialog).findByRole('button', { name: /31 Jul 2026.*assignment/ }));
   const daily = await within(dialog).findByRole('table', { name: 'Assigned learners for selected day' });
+  expect(within(daily).getByRole('columnheader', { name: 'Student' })).toBeVisible();
+  expect(within(daily).getByText(title)).toBeVisible();
   expect(within(daily).getByRole('columnheader', { name: 'Email status' })).toBeVisible();
   expect(within(daily).getByText(/20:15 BST/)).toBeVisible();
+  expect(feedbackApi.recipients).not.toHaveBeenCalled();
   fireEvent.click(within(dialog).getByRole('button', { name: 'Back' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(screen.getByRole('button', { name: assignedListName(2) })).toBeVisible();
+});
+
+it('searches across all coaches in the Progress Review assignment list', async () => {
+  vi.mocked(feedbackApi.recipientsByCoach).mockResolvedValue({
+    coaches: [], coachKey: '', learners: [], totalLearners: 0, totalReviews: 0, totalCompleted: 0,
+    page: 1, pageSize: 25, pages: 1,
+  });
+  setupAssigned('post_progress_review');
+  fireEvent.click(await screen.findByRole('button', { name: assignedListName(2) }));
+  const dialog = await screen.findByRole('dialog');
+  expect(await within(dialog).findByText('No Progress Review feedback assignments yet.')).toBeVisible();
+  fireEvent.change(within(dialog).getByRole('searchbox', { name: 'Find a coach or learner' }), { target: { value: 'Example' } });
+  expect(await within(dialog).findByText('No coaches or learners match your search.')).toBeVisible();
+  expect(feedbackApi.recipientsByCoach).toHaveBeenLastCalledWith(5, 'Example', '', 1);
 });
 
 it('labels guest and learner responses separately in the table and response details', async () => {

@@ -9,7 +9,7 @@ import { feedbackApi, type FeedbackAnalyticsData, type FeedbackAssignmentSource,
 import { FeedbackDashboard } from '@/features/feedback/FeedbackDashboard';
 import { ResponseEmailPanel } from '@/features/feedback/ResponseEmailPanel';
 import { AttendeeFeedbackManager } from '@/features/feedback/AttendeeFeedbackManager';
-import { McmRecipients } from '@/features/feedback/McmRecipients';
+import { ReviewRecipients } from '@/features/feedback/McmRecipients';
 import { AssignmentEmailStatus } from '@/features/feedback/AssignmentEmailStatus';
 import { FEEDBACK_TYPE_LABELS } from '@/features/feedback/feedbackDashboardData';
 import { feedbackRespondentLabel } from '@/features/feedback/feedbackRespondentLabel';
@@ -20,6 +20,7 @@ import { FormRenderer } from '@/features/feedback/FormRenderer';
 import { useOperatorIdentity } from '@/hooks/useOperatorIdentity';
 import { roleNavMap } from '@/mocks/navigation';
 import responseTableStyles from './ResponsesTable.module.css';
+import { EmployerAssignments } from './EmployerAssignments';
 import { useFeedbackTabResource } from '@/features/feedback/useFeedbackTabResource';
 
 import { SatisfactionInbox } from './SatisfactionInbox';
@@ -103,7 +104,7 @@ function FeedbackWorkspace() {
   const versionForm = modalForm('versions');
   const hasFormDialog = tab === 'forms' && ['assign', 'assigned', 'versions'].some(key => params.has(key));
   const missingForm = hasFormDialog && formData.data && !assigning && !recipientForm && !versionForm;
-  const closeForm = useFeedbackOverlay(hasFormDialog && !hasDetail, 'assign', 'assigned', 'versions', 'source', 'recipientPage', 'mcm', 'period', 'day', 'dayPage', 'from', 'to', 'coachPage');
+  const closeForm = useFeedbackOverlay(hasFormDialog && !hasDetail, 'assign', 'assigned', 'versions', 'source', 'recipientPage', 'mcm', 'reviewView', 'period', 'day', 'dayPage', 'from', 'to', 'coachPage');
   const closeResponse = useFeedbackOverlay(hasDetail, 'response', 'qrResponse');
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   const required = tab === 'insights' || tab === 'satisfaction' ? [] : tab === 'responses' ? [formData, responseData] : [formData];
@@ -160,9 +161,9 @@ function FeedbackWorkspace() {
     {missingForm && <Modal title="Feedback form" onClose={closeForm}><p role="alert">This form or action is unavailable.</p></Modal>}
     {assigning?.formType === 'attendee_feedback' && <AttendeeFeedbackManager form={assigning} onClose={closeForm} onChanged={refresh} />}
     {assigning && assigning.formType !== 'attendee_feedback' && <AssignmentDialog form={assigning} onClose={closeForm} onAssigned={() => { closeForm(); refresh(); }} />}
-    {recipientForm && (recipientForm.formType === 'post_mcm_review'
+    {recipientForm && (recipientForm.formType === 'post_mcm_review' || recipientForm.formType === 'post_progress_review'
       ? <Modal title={`Assigned learners — ${recipientForm.title}`} onClose={closeForm} hideClose wide>
-        <McmRecipients key={recipientForm.id} formId={recipientForm.id} />
+        <ReviewRecipients key={recipientForm.id} formId={recipientForm.id} formType={recipientForm.formType} />
         <div className="sticky bottom-4 z-10 ml-auto mt-5 flex w-fit flex-wrap justify-end gap-3">
           <button type="button" onClick={closeForm} className={`${button} primary-action bg-primary-600 text-white shadow-sm hover:bg-primary-700 disabled:opacity-50`}>Back</button>
         </div>
@@ -335,7 +336,9 @@ function RecipientsDialog({ form, onClose }: { form: FeedbackForm; onClose: () =
   const [sources, setSources] = useState<FeedbackAssignmentSource[]>([]);
   const { params, change, privateFilters } = useFeedbackNavigation();
   const [defaultSource, setDefaultSource] = useState('');
-  const selectedSource = params.get('source');
+  const isEmployer = form.formType === 'post_progress_review_employer';
+  // A manager review normally has just one recipient. Search all reviews unless a specific one was requested.
+  const selectedSource = params.get('source') ?? (isEmployer ? 'all' : null);
   const sourceKey = selectedSource === 'all' ? '' : selectedSource ?? defaultSource;
   const [total, setTotal] = useState(0);
   const page = positiveId(params.get('recipientPage')) ?? 1;
@@ -354,21 +357,35 @@ function RecipientsDialog({ form, onClose }: { form: FeedbackForm; onClose: () =
         setRecipients(data.recipients); setSources(data.sources); setTotal(data.total);
         setDefaultSource(data.selectedSource || '');
       }).catch(reason => {
-        if (active) setError(reason instanceof Error ? reason.message : 'Could not load assigned learners.');
+        if (active) setError(reason instanceof Error ? reason.message : isEmployer ? 'Could not load assigned employers.' : 'Could not load assigned learners.');
       }).finally(() => { if (active) setLoading(false); });
     }, search ? 250 : 0);
     return () => { active = false; clearTimeout(timer); };
-  }, [form.id, page, search, selectedSource]);
+  }, [form.id, isEmployer, page, search, selectedSource]);
   const pages = Math.max(Math.ceil(total / pageSize), 1);
+  const pagination = total > pageSize && <div className={isEmployer ? 'flex flex-wrap items-center gap-3' : 'mt-4 flex items-center justify-between'}>
+    <button type="button" disabled={page === 1} onClick={() => setPage(page - 1)} className={`${button} border disabled:opacity-40`}>Previous</button>
+    <span className="text-xs text-foreground-500">Page {page} of {pages}</span>
+    <button type="button" disabled={page >= pages} onClick={() => setPage(page + 1)} className={`${button} border disabled:opacity-40`}>Next</button>
+  </div>;
+  const back = <button type="button" onClick={onClose} className={`${button} primary-action bg-primary-600 text-white shadow-sm hover:bg-primary-700 disabled:opacity-50`}>Back</button>;
+  if (isEmployer) return <Modal title={`Assigned employers — ${form.title}`} onClose={onClose} hideClose wide>
+    <EmployerAssignments recipients={recipients} sources={sources} search={search} sourceKey={sourceKey}
+      total={total} offset={(page - 1) * pageSize} loading={loading} error={error}
+      onFilter={(recipientSearch, source) => change({ recipientPage: null, source: source || 'all' },
+        { replace: true, privateFilters: { recipientSearch } })} />
+    <div className="mt-4 flex flex-wrap items-center gap-3">
+      {!loading && !error && pagination}
+      <div className="ml-auto">{back}</div>
+    </div>
+  </Modal>;
   const isEvent = form.formType === 'post_event' || form.formType === 'attendee_feedback' || form.formType === 'event_rsvp';
-  const isEmployer = form.formType === 'post_progress_review_employer';
-  const isReview = isEmployer || form.formType === 'post_mcm_review' || form.formType === 'post_progress_review' || form.formType === 'post_epa_review';
+  const isReview = form.formType === 'post_epa_review';
   const isLecture = form.formType === 'post_lecture';
   const contextHeading = isEvent ? 'Event' : isLecture ? 'Lecture' : isReview ? 'Review' : ['mid_module', 'end_module'].includes(form.formType) ? 'Module' : 'Assignment';
-  const recipientHeading = isEmployer ? 'Employer / Learner' : isEvent ? 'Attendee' : 'Learner';
+  const recipientHeading = isEvent ? 'Attendee' : 'Learner';
   const columns = [recipientHeading, 'Programme', 'Assigned From', contextHeading, 'Assigned', 'Response', 'Email status'];
-  return <Modal title={`${isEmployer ? 'Assigned employers' : isEvent ? 'Assigned attendees' : 'Assigned learners'} — ${form.title}`} onClose={onClose} hideClose wide>
-    {isEmployer && <p className="mb-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">Each employer answers separately from the learner. Pending link means the employer profile or account needs to be linked before the request appears in their portal. The related learner is shown with each review.</p>}
+  return <Modal title={`${isEvent ? 'Assigned attendees' : 'Assigned learners'} — ${form.title}`} onClose={onClose} hideClose wide>
     {sources.length > 0 && sources.some(source => source.type !== 'manual') && <div className="mb-3 rounded-xl border border-primary-100 bg-primary-50/40 p-3"><label htmlFor="feedback-source-filter" className="mb-1.5 block text-xs font-semibold text-foreground-700">{contextHeading}</label>{contextHeading === 'Lecture'
       ? <GroupedLectureFilter sources={sources.filter(source => source.type === 'lecture')} value={sourceKey} onChange={value => setSource(value)} />
       : <select id="feedback-source-filter" aria-label={`Filter by ${contextHeading.toLowerCase()}`} value={sourceKey} onChange={event => setSource(event.target.value)} className="w-full rounded-lg border border-foreground-200 bg-white px-3 py-2.5 text-xs text-foreground-800"><option value="">All {contextHeading.toLowerCase()}s ({sources.reduce((count, source) => count + source.assignedCount, 0)} assignments)</option>{sources.map(source => <option key={source.key} value={source.key}>{sourceOptionLabel(source)}</option>)}</select>}</div>}
@@ -405,10 +422,8 @@ function RecipientsDialog({ form, onClose }: { form: FeedbackForm; onClose: () =
         </table>
       </div>
     )}
-    {total > pageSize && <div className="mt-4 flex items-center justify-between"><button type="button" disabled={page === 1} onClick={() => setPage(page - 1)} className={`${button} border disabled:opacity-40`}>Previous</button><span className="text-xs text-foreground-500">Page {page} of {pages}</span><button type="button" disabled={page >= pages} onClick={() => setPage(page + 1)} className={`${button} border disabled:opacity-40`}>Next</button></div>}
-    <div className="sticky bottom-4 z-10 ml-auto mt-5 flex w-fit flex-wrap justify-end gap-3">
-      <button type="button" onClick={onClose} className={`${button} primary-action bg-primary-600 text-white shadow-sm hover:bg-primary-700 disabled:opacity-50`}>Back</button>
-    </div>
+    {pagination}
+    <div className="sticky bottom-4 z-10 ml-auto mt-5 flex w-fit flex-wrap justify-end gap-3">{back}</div>
   </Modal>;
 }
 

@@ -4,7 +4,7 @@ import { AppIcon } from '@/components/feature/AppIcon';
 import { positiveId, useFeedbackNavigation } from './useFeedbackNavigation';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import styles from './McmRecipients.module.css';
-import { McmDailyAssignments } from './McmDailyAssignments';
+import { DailyReviewAssignments } from './McmDailyAssignments';
 import { AssignmentEmailStatus } from './AssignmentEmailStatus';
 
 const plural = (value: number, noun: string) => `${value} ${noun}${value === 1 ? '' : 's'}`;
@@ -12,20 +12,28 @@ const reviewDate = (value: string | null) => value ? new Intl.DateTimeFormat('en
   day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London',
 }).format(new Date(value)) : 'Date not recorded';
 
-export function McmRecipients({ formId }: { formId: number }) {
+type ReviewFormType = 'post_mcm_review' | 'post_progress_review';
+
+export function ReviewRecipients({ formId, formType }: { formId: number; formType: ReviewFormType }) {
   const { params, change } = useFeedbackNavigation();
-  const view = params.get('mcm') === 'day' ? 'day' : 'coach';
-  const setView = (value: string) => change({ mcm: value }, { replace: true });
+  const isMcm = formType === 'post_mcm_review';
+  const viewKey = isMcm ? 'mcm' : 'reviewView';
+  const view = params.get(viewKey) === 'day' ? 'day' : 'coach';
+  const setView = (value: 'coach' | 'day') => change({ [viewKey]: value }, { replace: true });
+  const label = isMcm ? 'MCM' : 'Progress Review';
+  const fallbackTitle = isMcm ? 'Monthly coaching review' : 'Progress Review';
   return <div className={styles.root}>
-    <div className={styles.viewSwitch} role="group" aria-label="MCM assignment view">
+    <div className={styles.viewSwitch} role="group" aria-label={`${label} assignment view`}>
       <button type="button" aria-pressed={view === 'coach'} onClick={() => setView('coach')}>By coach</button>
       <button type="button" aria-pressed={view === 'day'} onClick={() => setView('day')}>Daily assignments</button>
     </div>
-    {view === 'coach' ? <CoachRecipients formId={formId} /> : <McmDailyAssignments formId={formId} />}
+    {view === 'coach'
+      ? <CoachRecipients formId={formId} label={label} fallbackTitle={fallbackTitle} />
+      : <DailyReviewAssignments formId={formId} label={label} fallbackTitle={fallbackTitle} />}
   </div>;
 }
 
-function CoachRecipients({ formId }: { formId: number }) {
+function CoachRecipients({ formId, label, fallbackTitle }: { formId: number; label: string; fallbackTitle: string }) {
   const prefix = useId();
   const { params, privateFilters, change } = useFeedbackNavigation();
   const search = privateFilters.coachSearch || '';
@@ -49,7 +57,7 @@ function CoachRecipients({ formId }: { formId: number }) {
     return () => { active = false; clearTimeout(timer); };
   }, [formId, search, coach, page, revision]);
 
-  return <section className={styles.root} aria-label="MCM learners by current coach">
+  return <section className={styles.root} aria-label={`${label} learners by current coach`}>
     <p className={styles.intro}>Grouped by each learner’s current coach. Open a coach, then a learner to see their reviews.</p>
     <div className={styles.toolbar}>
       <label className={styles.search}><span>Find a coach or learner</span><input type="search" value={search}
@@ -58,7 +66,7 @@ function CoachRecipients({ formId }: { formId: number }) {
     </div>
     {error && <div role="alert" className={styles.error}>{error}<button type="button" onClick={() => setRevision(value => value + 1)}>Try again</button></div>}
     {loading && !data ? <LoadingSkeleton label="Loading coaches and learners…" variant="rows" /> : data && <>
-      {!data.coaches.length && !error && <p role="status" className={styles.empty}>{search ? 'No coaches or learners match your search.' : 'No MCM feedback assignments yet.'}</p>}
+      {!data.coaches.length && !error && <p role="status" className={styles.empty}>{search ? 'No coaches or learners match your search.' : `No ${label} feedback assignments yet.`}</p>}
       <div className={styles.groups}>
         {data.coaches.map((group, index) => {
           const expanded = group.key === coach;
@@ -82,7 +90,7 @@ function CoachRecipients({ formId }: { formId: number }) {
                   </summary>
                   <ul className={styles.reviews} aria-label={`${learner.learnerName} reviews`}>
                     {learner.reviews.map(review => <li key={review.key}>
-                      <div className={styles.identity}><strong>{review.sourceTitle || 'Monthly coaching review'}</strong><span>Review completed: {reviewDate(review.sourceStartsAt)}</span><span>Feedback assigned: {reviewDate(review.assignedAt)} · Form v{review.formVersion}</span></div>
+                      <div className={styles.identity}><strong>{review.sourceTitle || fallbackTitle}</strong><span>Review completed: {reviewDate(review.sourceStartsAt)}</span><span>Feedback assigned: {reviewDate(review.assignedAt)} · Form v{review.formVersion}</span></div>
                       <span className={styles.status} data-status={review.responseStatus}>{review.responseStatus === 'completed' ? 'Completed' : review.responseStatus === 'in_progress' ? 'In progress' : review.responseStatus === 'not_started' ? 'Not started' : review.responseStatus.replaceAll('_', ' ')}</span>
                       <div>
                         <span className="mb-1 block text-[11px] font-semibold">Email status</span>

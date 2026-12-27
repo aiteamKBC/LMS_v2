@@ -13,7 +13,7 @@ const timeLabel = (value: string | null) => value ? new Intl.DateTimeFormat('en-
   hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London',
 }).format(new Date(value)) : 'Not recorded';
 
-export function McmDailyAssignments({ formId }: { formId: number }) {
+export function DailyReviewAssignments({ formId, label, fallbackTitle }: { formId: number; label: string; fallbackTitle: string }) {
   const prefix = useId();
   const { params, change, privateFilters } = useFeedbackNavigation();
   const { dailyCoach = '', dailySearch = '' } = privateFilters;
@@ -55,8 +55,8 @@ export function McmDailyAssignments({ formId }: { formId: number }) {
   }, [formId, filters, revision, invalidDates]);
 
   const selectDay = (day: string) => { setLoading(true); setFilters(current => ({ ...current, day, page: 1 })); };
-  return <section aria-label="Daily MCM assignments">
-    <p className={styles.intro}>See who was assigned feedback each day. Dates use UK time and the feedback assignment date, rather than the meeting date.</p>
+  return <section aria-label={`Daily ${label} assignments`}>
+    <p className={styles.intro}>See who was assigned feedback each day. Assignments are grouped by the date they were issued in UK time.</p>
     <div className={styles.dailyFilters}>
       <label><span id={`${prefix}-period`}>Assignment period</span><select aria-labelledby={`${prefix}-period`} value={filters.period} onChange={event => changeFilters({
         period: event.target.value as FeedbackDailyFilters['period'], from: data?.from || filters.from, to: data?.to || filters.to,
@@ -80,7 +80,7 @@ export function McmDailyAssignments({ formId }: { formId: number }) {
     {!invalidDates && (loading && !data ? <LoadingSkeleton label="Loading daily assignments…" variant="rows" /> : data && <>
       <p className={styles.pageHint}>{dateLabel(data.from)} – {dateLabel(data.to)} · {data.totalLearners} unique students in this period · {data.totalAssignments} assignments. Daily student counts exclude repeats.</p>
       {data.undatedCount > 0 && <p role="status" className={styles.error}>{data.undatedCount} matching assignments have no recorded assignment date and cannot be included in a day.</p>}
-      {!data.days.length && !error && <p role="status" className={styles.empty}>No MCM feedback assignments match this period and filters.</p>}
+      {!data.days.length && !error && <p role="status" className={styles.empty}>No {label} feedback assignments match this period and filters.</p>}
       <div className={styles.groups} aria-busy={loading}>
         {data.days.map((day, index) => {
           const expanded = filters.day === day.date;
@@ -100,7 +100,7 @@ export function McmDailyAssignments({ formId }: { formId: number }) {
                     <tbody>{data.assignments.map(assignment => <tr key={assignment.key}>
                       <td><strong>{assignment.learnerName}</strong><small>{assignment.programme}</small><small>{assignment.email}</small></td>
                       <td><span>{assignment.coachName}</span><small>{assignment.coachEmail}</small></td>
-                      <td><span>{assignment.sourceTitle || 'Monthly coaching review'}</span><small>Form v{assignment.formVersion}</small></td>
+                      <td><span>{assignment.sourceTitle || fallbackTitle}</span><small>Form v{assignment.formVersion}</small></td>
                       <td><time dateTime={assignment.assignedAt || undefined}>{timeLabel(assignment.assignedAt)}</time></td>
                       <td><span className={styles.status} data-status={assignment.responseStatus}>{assignment.responseStatus === 'completed' ? 'Completed' : assignment.responseStatus === 'in_progress' ? 'In progress' : assignment.responseStatus === 'not_started' ? 'Not started' : assignment.responseStatus.replaceAll('_', ' ')}</span></td>
                       <td><AssignmentEmailStatus email={assignment.assignmentEmail} /></td>

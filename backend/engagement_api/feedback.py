@@ -1873,8 +1873,8 @@ def form_recipients(request, pk):
         return json_error('Feedback form not found.', status=404)
     grouping = request.GET.get('groupBy')
     if grouping in {'coach', 'day'}:
-        if form.form_type != 'post_mcm_review':
-            return json_error('This grouping is available for Monthly Coaching Meeting feedback only.')
+        if form.form_type not in {'post_mcm_review', 'post_progress_review'}:
+            return json_error('This grouping is available for learner MCM and Progress Review feedback only.')
         try:
             page = max(int(request.GET.get('page', 1)), 1)
             page_size = min(max(int(request.GET.get('pageSize', 25)), 1), 100)

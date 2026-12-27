@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.apps import apps
-from django.db import connection
+from django.db import connection, transaction
 from django.test import RequestFactory
 from django.test.utils import CaptureQueriesContext
 
@@ -248,6 +248,66 @@ class FeedbackReportingTests(unittest.TestCase):
         self.assertEqual(data['recipients'], [rows[1]])
         self.assertEqual(len(data['sources']), 2)
         self.assertEqual(json.loads(full.content)['recipients'], rows)
+
+    def test_learner_review_assignments_by_current_coach_and_uk_assignment_day(self):
+        from learner_api.models import EnrolmentUser
+        from .models import FeedbackAssignmentNotice, FeedbackReviewDelivery
+
+        self.enterContext(transaction.atomic())
+        self.addCleanup(transaction.set_rollback, True)
+        EnrolmentUser._base_manager.bulk_create([
+            EnrolmentUser(id=learner_id, username=f'Example {learner_id}', learner_type=kind,
+                          coach_name='Example coach', coach_email='coach@example.test')
+            for learner_id, kind in ((86001, 'apprenticeship'), (86002, 'commercial'))
+        ])
+        self.enterContext(patch('engagement_api.permissions.authenticate_request', return_value=SimpleNamespace(role='staff')))
+        factory = RequestFactory()
+        for index, form_type in enumerate(('post_mcm_review', 'post_progress_review')):
+            with self.subTest(form_type=form_type):
+                form = FeedbackForm.objects.create(title=form_type, form_type=form_type, created_by='Staff', status='published')
+                deliveries = [
+                    FeedbackReviewDelivery.objects.create(
+                        form=form, source_review_id=index * 10 + number, learner_id=str(learner_id),
+                        review_type=form_type, review_name=f'Review {number}',
+                        completed_at=datetime(2026, 7, 30, 10, tzinfo=timezone.utc),
+                    )
+                    for number, learner_id in enumerate((86001, 86001, 86002), 1)
+                ]
+                FeedbackReviewDelivery.objects.filter(form=form).update(
+                    assigned_at=datetime(2026, 7, 31, 23, 15, tzinfo=timezone.utc))
+                FeedbackAssignmentNotice.objects.create(kind='review', source_id=deliveries[0].pk,
+                                                        form_id=form.pk, subject_id=86001, state='sent')
+                coach = 'email:coach@example.test'
+                response = feedback.form_recipients(factory.get('/', {'groupBy': 'coach', 'coach': coach}), form.pk)
+                self.assertEqual(response.status_code, 200)
+                grouped = json.loads(response.content)
+                self.assertEqual((grouped['totalLearners'], grouped['totalReviews']), (2, 3))
+                self.assertEqual([item['reviewCount'] for item in grouped['learners']], [2, 1])
+                reviews = [row for learner in grouped['learners'] for row in learner['reviews']]
+
+                day = '2026-08-01'
+                response = feedback.form_recipients(factory.get('/', {
+                    'groupBy': 'day', 'period': 'custom', 'from': day, 'to': day, 'day': day, 'coach': coach,
+                }), form.pk)
+                self.assertEqual(response.status_code, 200)
+                daily = json.loads(response.content)
+                self.assertEqual(daily['days'], [{'date': day, 'learnerCount': 2, 'assignmentCount': 3}])
+                for rows in (reviews, daily['assignments']):
+                    self.assertCountEqual([row['key'] for row in rows], [f'review-{d.pk}' for d in deliveries])
+                    sent = [row['sourceTitle'] for row in rows if row['assignmentEmail']['status'] == 'sent']
+                    self.assertEqual(sent, ['Review 1'])
+                    self.assertFalse(any('_assignmentEmailKey' in row for row in rows))
+
+    def test_learner_review_grouping_excludes_other_forms_and_non_staff(self):
+        for group in ('coach', 'day'):
+            request = RequestFactory().get('/', {'groupBy': group})
+            with patch('engagement_api.permissions.authenticate_request', return_value=SimpleNamespace(role='staff')):
+                for form_type in ('post_progress_review_employer', 'post_epa_review', 'post_lecture'):
+                    form = FeedbackForm.objects.create(title=form_type, form_type=form_type, created_by='Staff')
+                    self.assertEqual(feedback.form_recipients(request, form.pk).status_code, 400)
+            with patch('engagement_api.permissions.authenticate_request', return_value=SimpleNamespace(role='learner')):
+                form = FeedbackForm.objects.create(title='Review', form_type='post_progress_review', created_by='Staff')
+                self.assertEqual(feedback.form_recipients(request, form.pk).status_code, 403)
 
     def test_ticket_list_includes_filter_choices_without_loading_charts(self):
         with patch('engagement_api.permissions.authenticate_request', return_value=SimpleNamespace(role='staff')):
