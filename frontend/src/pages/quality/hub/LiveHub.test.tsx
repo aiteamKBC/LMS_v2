@@ -488,7 +488,7 @@ describe('Quality Hub live reads', () => {
     expect(screen.getByText('Monthly quality trend')).toBeVisible();
   });
   it('uses the UK cutoff and counts a session with both versions once', async () => {
-    open();
+    open('mode=manager&page=analytics');
     expect(await screen.findByText('1 session')).toBeInTheDocument();
     expect(screen.queryByText('Previous Learner')).toBeNull();
     fireEvent.change(screen.getByLabelText('Assessment criteria'), { target: { value: 'all' } });
@@ -637,6 +637,61 @@ describe('Quality Hub live reads', () => {
       expect(dialog.getByText(/Linked call details are not available/)).toBeInTheDocument();
       expect(dialog.queryByText('Unrelated')).toBeNull();
     });
+    it.each(['PR', 'MCM'] as const)('presents manager %s ratings, missing assessments and criterion navigation without extra reads', async kind => {
+      const criteria = rubrics[kind].criteria;
+      const evidence = [
+        { id: 'actual', sessionId: 'test', sourceReference: 'attendance:test', text: '2026-07-09T09:00:00Z to 2026-07-09T10:00:00Z' },
+        { id: 'foreign', sessionId: 'another-session', sourceReference: 'transcript:other', text: 'Unrelated evidence' },
+      ];
+      const answers = ['green', 'amber', 'red'].map((rag, i) => ({ ...fixture.answers[i], id: criteria[i].id, rag,
+        score: [5, 3, 1][i], status: ['Met', 'Partially met', 'Not met'][i], evidence: i === 0 ? evidence : [] }));
+      vi.mocked(readLearnerJson).mockResolvedValue({ ...dataset, sessions: [{ ...fixture, kind, answers }] });
+      open(`mode=manager&page=reports&tab=session&kind=${kind}&record=test&detail=ai-report&criterion=${criteria[0].id}`);
+      const dialog = within(await screen.findByRole('dialog'));
+      const overview = await dialog.findByRole('region', { name: 'Report rating summary' });
+      expect(overview).toHaveTextContent(`${criteria.length - 3} not assessed`);
+      expect(within(overview).getAllByText('1', { selector: 'strong' })).toHaveLength(3);
+      expect(dialog.getByText('9 Jul 2026, 10:00:00 – 11:00:00')).toBeVisible();
+      expect(dialog.queryByText('Unrelated evidence')).toBeNull();
+      expect(dialog.getAllByText('No saved AI assessment is available for this criterion.')).toHaveLength(criteria.length - 3);
+      const reads = vi.mocked(readLearnerJson).mock.calls.length;
+      const nav = dialog.getByRole('navigation', { name: 'Report criteria' });
+      fireEvent.click(within(nav).getByRole('link', { name: new RegExp(criteria[1].label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }));
+      expect(within(nav).getAllByRole('link')[1]).toHaveAttribute('aria-current', 'location');
+      expect(vi.mocked(readLearnerJson).mock.calls).toHaveLength(reads);
+      fireEvent.click(dialog.getByText('View Old Criteria'));
+      expect(dialog.getByText('Legacy criterion')).toBeVisible();
+      expect(dialog.queryByRole('region', { name: 'Report rating summary' })).toBeNull();
+      fireEvent.click(dialog.getByText('View New Criteria'));
+      expect(dialog.getByRole('region', { name: 'Report rating summary' })).toBeVisible();
+    });
+    it.each([['green', 5, 'Yes'], ['red', 1, 'No']])('keeps %s criterion findings distinct from fully visible transcript evidence', async (rag, score, status) => {
+      const criterion = rubrics.MCM.criteria[2];
+      const answer = { ...fixture.answers[0], id: criterion.id, rag, score, status,
+        explanation: 'The learner described a workplace example. Independent reflection was not fully evidenced.',
+        limitations: ['No supporting document was supplied.'], evidence: [
+          { id: 'one', sessionId: 'test', sourceReference: 'transcript:test', speaker: 'Example learner', timestamp: '00:04:20', text: 'An unchanged first quote.' },
+          { id: 'two', sessionId: 'test', sourceReference: 'transcript:test', speaker: 'Example coach', timestamp: '00:05:30', text: 'An unchanged second quote.' },
+          { id: 'foreign', sessionId: 'another', sourceReference: 'transcript:another', timestamp: '00:06:30', text: 'Unrelated quote.' },
+        ] };
+      vi.mocked(readLearnerJson).mockResolvedValue({ ...dataset, sessions: [{ ...fixture, kind: 'MCM', answers: [answer] }] });
+      open(`mode=manager&page=reports&kind=MCM&record=test&detail=ai-report&criterion=${criterion.id}`);
+      const dialog = within(await screen.findByRole('dialog'));
+      const card = within(await dialog.findByRole('region', { name: criterion.label }));
+      expect(card.getByText(`${score} / 5 · ${status}`)).toBeVisible();
+      const findings = within(card.getByRole('region', { name: 'Assessment findings' }));
+      expect(findings.getAllByRole('listitem').map(item => item.textContent)).toEqual([
+        'The learner described a workplace example.', 'Independent reflection was not fully evidenced.',
+      ]);
+      expect(card.getByText('No supporting document was supplied.')).toBeVisible();
+      expect(card.getByText('An unchanged first quote.')).toBeVisible();
+      expect(card.getByText('An unchanged second quote.')).toBeVisible();
+      expect(card.queryByText('Unrelated quote.')).toBeNull();
+      expect(card.queryByRole('button', { name: /View quote|Hide quote/ })).toBeNull();
+      expect(card.getByText('Example learner · At 00:04:20')).toBeVisible();
+      expect(card.getByText('Example coach · At 00:05:30')).toBeVisible();
+      expect(card.getByText(`${score} / 5 · ${status}`)).toBeVisible();
+    });
     it('keeps original and new ratings separate and filters cited passages', async () => {
       const evidence = [
         { id: 'c1', sessionId: 'test', speaker: 'Coach', text: 'Example passage', timestamp: '00:00:10' },
@@ -657,7 +712,7 @@ describe('Quality Hub live reads', () => {
   });
   it('keeps provider failures visible without synthetic results', async () => {
     vi.mocked(readLearnerJson).mockRejectedValue(new Error('Unavailable'));
-    open();
+    open('mode=manager&page=analytics');
     expect(await screen.findByRole('alert')).toHaveTextContent('Unable to load');
     expect(screen.queryByText('Sample Learner 01')).toBeNull();
   });

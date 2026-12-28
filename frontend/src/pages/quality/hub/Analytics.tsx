@@ -36,6 +36,7 @@ import { HorizontalBars, MonthlyBars, SentimentDonut, SessionTrend, WeeklySentim
 import { segments } from './chartPalette';
 import { useHubQuery, HUB_TABS } from './location';
 import styles from './QualityHub.module.css';
+import { ManagerFilters } from './ManagerFilters';
 
 const RAGS = ['Red', 'Amber', 'Green', 'No rating'];
 const months = (rows: { date: string }[]) => [...new Set(rows.map((row) => row.date.slice(0, 7)))].sort();
@@ -633,8 +634,13 @@ export function FeedbackAnalytics({ detailed = false }: { detailed?: boolean }) 
     'Negative',
     ...(rows.some((r) => r.sentiment === 'Unscored') ? ['Unscored'] : []),
   ];
+  const managerColours: Record<string, string> = { Positive: '#087f62', Neutral: '#edaa36', Negative: '#b72d4d', Unscored: '#64748b' };
+  const palette = segments(labels).map(segment => ({
+    ...segment,
+    colour: detailed ? (managerColours[segment.label] ?? segment.colour) : segment.colour,
+  }));
   const counts = (subset: Array<(typeof rows)[number]>) =>
-    segments(labels).map((segment) => ({
+    palette.map((segment) => ({
       ...segment,
       count: subset.filter((row) => row.sentiment === segment.label).length,
     }));
@@ -677,11 +683,19 @@ export function FeedbackAnalytics({ detailed = false }: { detailed?: boolean }) 
           <span className={styles.sourceChip}>LMS Feedback</span>{' '}
           {live ? 'Completed responses' : 'Sample responses'} · UK time <Refresh />
         </div>
-        <div className={styles.filterGrid}>
-          {typeFilter}
-          <Filter name="sentiment" label="Classification" all="All classifications" options={labels} />
-          <DateFilters prefix="Submitted" />
-          {includeT}
+        <ManagerFilters leading={typeFilter} extraKeys={['sentiment', 'includeT']}>
+          <div className={styles.filterGrid}>
+            <Filter name="sentiment" label="Classification" all="All classifications" options={labels} />
+            <DateFilters prefix="Submitted" />
+            {includeT}
+          </div>
+        </ManagerFilters>
+        <div className={styles.metrics3}>
+          <Metric title="Completed responses" value={rows.length} note="Each response counted once · Current filters" />
+          <Metric title="Negative responses" value={rows.filter(row => row.sentiment === 'Negative').length}
+            note={percent(rows.filter(row => row.sentiment === 'Negative').length, rows.length) + ' of completed responses'} tone="red" />
+          <Metric title="Positive responses" value={rows.filter(row => row.sentiment === 'Positive').length}
+            note={percent(rows.filter(row => row.sentiment === 'Positive').length, rows.length) + ' of completed responses'} tone="green" />
         </div>
         <div className={styles.pills}>
           <button aria-pressed={!params.get('sentiment')} onClick={() => update({ sentiment: null })}>
@@ -701,7 +715,25 @@ export function FeedbackAnalytics({ detailed = false }: { detailed?: boolean }) 
             ))}
           {params.size > 3 && <ResetFilters />}
         </div>
-        <Panel icon="chart" title={rows.length + ' completed responses'} description="Submitted by UK date">
+        <Panel title="Feedback by type" description="Choose a feedback type to focus the page. Counts follow the selected filters.">
+          <div className={styles.managerFeedbackGrid}>
+            {byType.filter(item => item.total > 0).map(({ type, total, mix }) => <div key={type} className={styles.managerFeedbackRow}>
+              <div><button className={styles.textButton} onClick={() => update({ form: type })}>{type}</button><span>{total} responses</span></div>
+              <div className={styles.managerFeedbackTrack} role="img" aria-label={`${type}: ${mix.map(item => item.label + ' ' + item.count).join(', ')}`}>
+                {[...mix].reverse().filter(item => item.count > 0).map(item => <span key={item.key} data-sentiment={item.label}
+                  style={{ width: `${item.count / total * 100}%`, background: item.colour }} title={`${item.label}: ${item.count}`}>
+                  {item.count / total >= 0.15 && <b>{percent(item.count, total)}</b>}
+                </span>)}
+              </div>
+            </div>)}
+          </div>
+          {!rows.length && <Empty title="No feedback matches these filters" />}
+          <div className={styles.legend}>
+            {[...palette].reverse().map(item => <span key={item.key} className={styles.legendItem}>
+              <i className={styles.swatch} style={{ background: item.colour }} />{item.label}
+            </span>)}
+          </div>
+          <details className={styles.managerDetailDisclosure}><summary>Show exact counts</summary>
           <DataTable headers={['Feedback type', 'Completed', ...[...labels].reverse(), 'Mix']}>
             {[...byType, { type: 'All types', total: rows.length, mix: counts(rows) }].map(
               ({ type, total, mix }) => (
@@ -728,7 +760,9 @@ export function FeedbackAnalytics({ detailed = false }: { detailed?: boolean }) 
               ),
             )}
           </DataTable>
+          </details>
         </Panel>
+        <details className={styles.managerDetailDisclosure} open={!!params.get('record')}><summary>Show response details ({rows.length})</summary>
         <Panel
           icon="message"
           title="Completed response details"
@@ -752,6 +786,7 @@ export function FeedbackAnalytics({ detailed = false }: { detailed?: boolean }) 
             <Empty />
           )}
         </Panel>
+        </details>
       </>
     );
   return (

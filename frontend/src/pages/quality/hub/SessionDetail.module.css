@@ -572,3 +572,122 @@
     padding: 20px;
   }
 }
+
+/* The manager report uses the same surfaces and controls as its workspace. */
+.managerDialog.managerDialog { border-radius: var(--lms-radius, 16px); font-size: 15px; }
+.managerDialog .head { padding: 22px 72px 20px 28px; background: var(--surface, #fcfbfd); }
+.managerDialog .head h2 { font-size: 25px; color: var(--heading, #4d365b); font-weight: 700; }
+.managerDialog .head p { font-size: 14px; margin-bottom: 14px; }
+.managerDialog :is(.print, .switcher, .close) { min-height: 42px; box-shadow: none; border-radius: 12px; }
+.managerDialog .switcher { background: white; color: var(--violet); border-color: var(--line); }
+.managerDialog .close { top: 18px; right: 18px; }
+.managerDialog .head .badges > span { padding: 5px 10px; text-transform: capitalize; }
+.managerDialog > .nav { margin: 18px 28px 0; background: var(--muted); box-shadow: none; }
+.managerDialog > .nav a { min-height: 42px; padding: 10px 14px; }
+.managerDialog .body { padding: 20px 28px 28px; gap: 20px; }
+.managerDialog .body > .card { border-radius: 16px; box-shadow: none; }
+.managerDialog .body > .card > header { padding: 18px 20px; }
+.managerDialog .body > .card > header h3 { font-size: 19px; color: var(--heading, #4d365b); }
+.managerDialog .body > .card .icon { background: var(--soft-accent); color: var(--violet); }
+.managerDialog .body > .card .content { padding: 16px 20px; }
+.managerDialog .content:has(> .reportVersions) { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; }
+.managerDialog .reportVersions { margin: 0; }
+.managerDialog .reportVersions[open] { flex-basis: 100%; }
+.managerDialog .reportVersions summary { width: fit-content; margin: 0; padding-block: 7px; color: var(--violet); }
+.reportVersions dl { display: flex; flex-wrap: wrap; gap: 12px 32px; padding: 12px 0 0; font-size: 13px; }
+.reportVersions dt { color: var(--sub); }
+.reportVersions dd { padding-top: 4px; }
+.managerReport { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 24px; align-items: start; min-width: 0; }
+.ratingOverview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-column: 1 / -1; border: 1px solid var(--line); border-radius: 16px; background: white; overflow: hidden; }
+.ratingOverview > div { padding: 18px 24px; display: grid; gap: 5px; }
+.ratingOverview > div + div { border-left: 1px solid var(--line); }
+.ratingOverview span { display: flex; align-items: center; gap: 7px; font-size: 14px; }
+.ratingOverview strong { display: block; font-size: 30px; font-weight: 700; line-height: 1.25; }
+.ratingOverview strong small { font-size: 15px; font-weight: 400; }
+.ratingOverview [data-rating='green'] :is(strong, svg, span), .criterionIndex [data-rating='green'], .managerDialog .ratingWord[data-rating='green'] { color: #0f766e; }
+.ratingOverview [data-rating='amber'] :is(strong, svg, span), .criterionIndex [data-rating='amber'], .managerDialog .ratingWord[data-rating='amber'] { color: #925510; }
+.ratingOverview [data-rating='red'] :is(strong, svg, span), .criterionIndex [data-rating='red'], .managerDialog .ratingWord[data-rating='red'] { color: #b72d4d; }
+.managerDialog .ratingWord[data-rating='gold'] { color: #8a6505; }
+.managerDialog .ratingWord { font-weight: 650; text-transform: capitalize; }
+.criterionIndex { position: sticky; top: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--surface, #fcfbfd); padding: 18px 10px 10px; min-width: 0; }
+.dialog .criterionIndex h3 { margin: 0 8px 4px; font-size: 16px; color: var(--heading, #4d365b); }
+.dialog .criterionIndex p { margin: 0 8px 14px; color: var(--sub); font-size: 13px; }
+.criterionIndex nav { display: grid; gap: 4px; max-height: max(220px, calc(96dvh - 350px)); overflow-y: auto; scrollbar-width: thin; }
+.dialog .criterionIndex a { display: grid; grid-template-columns: 24px minmax(0, 1fr) 17px; align-items: center; gap: 8px; padding: 10px 8px; min-height: 44px; border-radius: 10px; color: var(--ink); font-size: 13px; line-height: 1.5; text-decoration: none; }
+.dialog .criterionIndex a:is(:hover, [aria-current]) { background: var(--soft-accent); color: var(--violet); }
+.indexNumber { display: grid; place-items: center; background: white; border: 1px solid var(--line); width: 24px; height: 24px; border-radius: 8px; font-size: 11px; }
+.criterionSelect { display: none; }
+.criteriaCards { display: grid; gap: 20px; min-width: 0; }
+.managerDialog .criterionCard { border-radius: 16px; overflow-wrap: anywhere; box-shadow: none; scroll-margin-block: 12px; }
+.managerDialog .criterionCard > header { padding: 20px 22px; gap: 14px; align-items: center; }
+.managerDialog .criterionCard h3 { font-size: 17px; line-height: 1.45; color: var(--heading, #4d365b); }
+.criterionNumber { display: grid; place-items: center; width: 38px; height: 38px; flex: none; background: var(--soft-accent); color: var(--violet); border-radius: 12px; font-weight: 600; }
+.criterionEyebrow { display: block; color: var(--sub); font-size: 11px; margin-bottom: 3px; }
+.managerDialog .criterionCard .side > span { display: inline-flex; align-items: center; gap: 7px; padding: 7px 10px; font-size: 13px; white-space: nowrap; }
+.managerDialog .criterionCard .side svg { flex: none; }
+.managerDialog .criterionCard .content { padding: 20px 22px; }
+.managerDialog .reportLabel { color: var(--heading, #4d365b); font-size: 13px; font-weight: 600; margin: 22px 0 8px; }
+.managerDialog .reportLabel:first-child { margin-top: 0; }
+.reportLabel span { color: var(--sub); font-weight: 400; }
+.assessmentFindings { padding: 18px 20px; background: #f8f5fc; border: 1px solid var(--line); border-left: 3px solid var(--violet); border-radius: 12px; }
+.findingsHeading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--violet); }
+.managerDialog .findingsHeading h4 { margin: 0; font-size: 15px; color: var(--heading, #4d365b); }
+.findingsHeading > span { margin-left: auto; font-size: 11px; color: var(--sub); }
+.managerDialog :is(.assessmentFindings, .assessmentLimits) ul { list-style: disc; padding-left: 20px; margin: 14px 0 0; display: grid; gap: 10px; max-width: 90ch; }
+.managerDialog :is(.assessmentFindings, .assessmentLimits) li { padding-left: 3px; font-size: 15px; line-height: 1.7; }
+.assessmentFindings li::marker { color: var(--violet); }
+.managerDialog .findingsNote { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--sub); }
+.assessmentLimits { padding: 16px 18px; margin-top: 14px; border: 1px solid #ead9b7; border-radius: 12px; background: #fffbf2; }
+.managerDialog .assessmentLimits h4 { display: flex; align-items: center; gap: 8px; margin: 0; color: #79521c; font-size: 13px; }
+.managerDialog .assessmentLimits li { font-size: 14px; color: var(--ink); }
+.managerDialog .sourceReferenceNote { font-size: 13px; color: var(--sub); margin-bottom: 12px; }
+.managerDialog .reportEvidence { margin: 10px 0 0; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--muted); }
+.reportEvidence > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 9px; margin-bottom: 10px; color: var(--sub); font-size: 12px; }
+.reportEvidence > div strong { font-weight: 500; color: var(--heading, #4d365b); }
+.reportEvidence > div span { margin-left: auto; }
+.reportEvidence > p { max-width: 90ch; line-height: 1.7; font-size: 15px; color: var(--ink); }
+.reportGuidance { margin-top: 20px; border-top: 1px solid var(--line); }
+.managerDialog .reportGuidance summary { padding: 14px 0 0; margin: 0; min-height: 44px; color: var(--violet); }
+.managerDialog .reportGuidance p { max-width: 90ch; line-height: 1.7; }
+@media (max-width: 1100px) {
+  .managerReport { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .criterionIndex { display: none; }
+  .criterionSelect { display: grid; gap: 7px; font-size: 13px; color: var(--sub); }
+  .managerDialog .criterionSelect select { width: 100%; min-height: 44px; font-size: 14px; }
+}
+@media (max-width: 650px) {
+  .managerDialog .head { padding: 16px 56px 16px 16px; }
+  .managerDialog .head h2 { font-size: 21px; }
+  .managerDialog .head p { margin-bottom: 10px; }
+  .managerDialog .head .badges { flex-basis: 100%; font-size: 13px; }
+  .managerDialog .close { top: 12px; right: 10px; }
+  .managerDialog .head .row { gap: 10px; }
+  .managerDialog .head :is(.switcher, .print) { font-size: 12px; padding-inline: 10px; }
+  .managerDialog > .nav { margin: 12px 12px 0; }
+  .managerDialog .body { padding: 14px 12px 20px; gap: 16px; }
+  .managerDialog .body > .card > header { padding: 16px; }
+  .managerDialog .body > .card > header h3 { font-size: 17px; }
+  .managerDialog .body > .card .content { padding: 14px 16px; }
+  .ratingOverview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ratingOverview > div { padding: 14px 16px; }
+  .ratingOverview > div:nth-child(3) { border-left: 0; }
+  .ratingOverview > div:nth-child(n+3) { border-top: 1px solid var(--line); }
+  .ratingOverview span, .ratingOverview small { font-size: 12px; }
+  .ratingOverview strong { font-size: 26px; }
+  .managerDialog .criterionCard > header { display: grid; grid-template-columns: 32px minmax(0, 1fr); padding: 16px; gap: 10px; }
+  .criterionNumber { width: 32px; height: 32px; border-radius: 10px; }
+  .managerDialog .criterionCard h3 { font-size: 16px; }
+  .managerDialog .criterionCard .side { grid-column: 2; margin-left: 0; }
+  .managerDialog .criterionCard .content { padding: 16px; }
+  .managerDialog .reportEvidence { padding: 12px; }
+  .reportEvidence > div span { flex-basis: 100%; margin-left: 0; }
+  .assessmentFindings, .assessmentLimits { padding: 14px; }
+  .findingsHeading > span { flex-basis: 100%; margin-left: 27px; }
+}
+@media print {
+  .managerDialog .managerReport, .managerDialog .criteriaCards { display: block; }
+  .managerDialog .criterionIndex, .managerDialog .criterionSelect { display: none !important; }
+  .managerDialog .ratingOverview { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .managerDialog .criterionCard { outline: 0; }
+  .managerDialog .reportEvidence { break-inside: avoid; }
+}

@@ -6,6 +6,7 @@ import { rubrics } from './previewData';
 import type { Session } from './liveData';
 import { Badge } from './ui';
 import css from './SessionList.module.css';
+import { CriterionColumnHeader } from './CriterionColumnHeader';
 const limit = 20;
 const counted = (count: number, unit: string) => count + ' ' + unit + (count === 1 ? '' : 's');
 const markers = {
@@ -219,8 +220,8 @@ export function SessionList({ sessions }: { sessions: Session[] }) {
                 <th>Date</th>
                 <th>Session</th>
                 {cols.map((c) => (
-                  <th key={c.id} title={c.label}>
-                    <span tabIndex={0}>{c.label}</span>
+                  <th key={c.id} scope="col" aria-label={c.label}>
+                    <CriterionColumnHeader label={c.label} />
                   </th>
                 ))}
               </tr>

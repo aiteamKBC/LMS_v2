@@ -60,7 +60,9 @@ try {
   });
   const visit = async query => {
     await page.goto(`http://127.0.0.1:5197/workspace/quality-hub?${query}`);
-    await page.getByRole('navigation', { name: 'Quality workspace', exact: true }).waitFor();
+    // A directly opened modal makes the background navigation inert.
+    if (new URLSearchParams(query).has('record')) await page.getByRole('dialog').waitFor();
+    else await page.getByRole('navigation', { name: 'Quality workspace', exact: true }).waitFor();
     await page.getByText('UI preview', { exact: true }).waitFor();
     await page.evaluate(() => document.fonts.ready);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, `Page overflow: ${query}`);
@@ -98,7 +100,7 @@ try {
   await expect(page).toHaveURL(/\/workspace\/quality-hub$/);
   const workspaces = {
     executive: ['overview', 'sessions', 'coverage', 'calls', 'feedback', 'actions'],
-    manager: ['analytics', 'reports', 'teaching', 'feedback', 'tickets', 'plans'],
+    manager: ['today', 'analytics', 'reports', 'calls', 'teaching', 'feedback', 'tickets', 'plans'],
     team: ['iqa', 'calls', 'tickets'],
   };
   for (const width of [390, 768, 1024, 1440, 1920, 2560, 1600]) {
@@ -108,10 +110,17 @@ try {
         const query = `mode=${mode}&page=${tab}`;
         await visit(query);
         const content = await page.locator('#quality-hub-content').boundingBox();
-        const header = await page.locator('header').first().locator(':scope > div').first().boundingBox();
+        const header = mode === 'manager' ? await page.locator('header').first().boundingBox()
+          : await page.locator('header').first().locator(':scope > div').first().boundingBox();
         const gutter = Math.max(12, width * 0.015);
-        assert.ok(Math.abs(content.x - gutter) < 1 && Math.abs(content.width - width + 2*gutter) < 1,
-          `Workspace width at ${width} on ${query}`);
+        if (mode === 'manager') {
+          const sidebarWidth = width > 960 ? 244 : 0;
+          assert.ok(Math.abs(content.x - sidebarWidth) < 1 && Math.abs(content.width - width + sidebarWidth) < 1,
+            `Manager workspace width at ${width} on ${query}`);
+        } else {
+          assert.ok(Math.abs(content.x - gutter) < 1 && Math.abs(content.width - width + 2*gutter) < 1,
+            `Workspace width at ${width} on ${query}`);
+        }
         assert.ok(Math.abs(header.x - content.x) < 1 && Math.abs(header.width - content.width) < 1,
           `Header alignment at ${width} on ${query}`);
         if (width === 1600) {
@@ -122,6 +131,27 @@ try {
       }
     }
   }
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await visit('mode=manager');
+  await expect(page.getByRole('heading', { name: 'Today', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  await expect(page.getByRole('button', { name: 'Expand sidebar' })).toHaveAttribute('aria-expanded', 'false');
+  assert.equal((await page.locator('#quality-hub-content').boundingBox()).x, 78);
+  await page.screenshot({ path: resolve(output, 'manager-sidebar-collapsed.png') });
+  await page.getByRole('link', { name: 'Tickets', exact: true }).first().click();
+  await expect(page.getByRole('navigation', { name: 'Quality Hub pages' }).getByRole('link', { name: 'Tickets', exact: true }))
+    .toHaveAttribute('aria-current', 'page');
+  await page.getByRole('button', { name: 'Expand sidebar' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await visit('mode=manager');
+  const menu = page.getByRole('button', { name: 'Open navigation' });
+  await menu.click();
+  await expect(page.getByRole('navigation', { name: 'Quality Hub pages' })).toBeVisible();
+  await page.screenshot({ path: resolve(output, 'manager-mobile-navigation.png'), fullPage: true });
+  await page.getByRole('navigation', { name: 'Quality Hub pages' }).getByRole('link', { name: 'Feedback', exact: true }).click();
+  await expect(page.getByRole('navigation', { name: 'Quality Hub pages' })).not.toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open navigation' })).toBeFocused();
+  inspected += 3;
   for (const sub of ['coaches', 'reports', 'linked', 'team', 'outstanding', 'findings', 'tickets', 'plans']) await visit(`mode=manager&page=reports&sub=${sub}`);
   for (const query of ['mode=manager&page=analytics&tab=human', 'mode=manager&page=analytics&tab=calls', 'mode=manager&page=reports&tab=calls', 'mode=manager&page=feedback&tab=findings']) await visit(query);
   await visit('mode=team&page=iqa&sub=reports');
@@ -167,6 +197,119 @@ try {
   }}));
   await page.route('**/coach_api/qms/hub/sessions/', route=>route.fulfill({json:{sessions,unmatched:[],start:'2026-10-01'}}));
   await page.route('**/coach_api/qms/hub/actions/', route=>route.fulfill({json:{tickets:[],findings:[],plans:[],signed:[]}}));
+  await page.route('**/coach_api/qms/hub/history/', route=>route.fulfill({json:{history:[]}}));
+  await page.route('**/coach_api/qms/hub/teaching/', route=>route.fulfill({json:{teaching:[]}}));
+  await page.route('**/coach_api/qms/hub/calls/', route=>route.fulfill({json:{calls:[]}}));
+  await page.route('**/coach_api/qms/hub/feedback/', route=>route.fulfill({json:{responses:[]}}));
+  const timingEvidence = { id: 'actual', sessionId: 'synthetic-PR', sourceReference: 'attendance:example',
+    text: '2026-12-09T09:59:08.833000+00:00 to 2026-12-09T10:56:56.634000+00:00' };
+  const managerReport = { ...sessions[0], answers: sessions[0].answers.map((answer, index) => index === 0
+    ? { ...answer, explanation: 'The review took place one day before the planned date.', evidence: [
+      { id: 'planned', sessionId: 'synthetic-PR', sourceReference: 'booking:example', text: '2026-12-10' }, timingEvidence] }
+    : index === 1 ? { ...answer, explanation: 'Verified actual duration: 57.7967 minutes.', evidence: [timingEvidence] }
+    : answer) };
+  const coachingQuotes = [
+    'I will start with the monthly workplace project.',
+    'We reviewed the customer journey and its main friction points.',
+    'I used the previous month as a baseline for the comparison.',
+    'What did the comparison tell you about the next step?',
+    'The proposed improvement still needs to be evaluated.',
+  ];
+  const managerCoaching = { ...sessions[1], detail: { sessionId: 'synthetic-MCM' },
+    answers: sessions[1].answers.map((answer, index) => index === 2 ? { ...answer, status: 'Yes',
+      explanation: 'The learner presented the monthly project and described its workplace application. The coach asked questions about the performance comparison. Reflection on the final outcome remained limited.',
+      limitations: ['No presentation slides were supplied.', 'The proposed improvement has not yet been evaluated.'],
+      evidence: coachingQuotes.map((text,index) => ({id:'quote-'+index,sessionId:'synthetic-MCM',sourceReference:'transcript:example',
+        text,timestamp:`00:0${index+1}:15`,speaker:index===3?'Example coach':'Example learner'})),
+    } : answer) };
+  const managerReportRoute = route => route.fulfill({json:{sessions:[managerReport,managerCoaching],unmatched:[],start:'2026-10-01'}});
+  await page.route('**/coach_api/qms/hub/sessions/', managerReportRoute);
+  for (const width of [390, 768, 1440, 1920]) {
+    await page.setViewportSize({width, height: width === 390 ? 844 : 1050});
+    await page.goto('http://127.0.0.1:5197/workspace/quality-hub?mockLive=1&mode=manager&page=reports&tab=session&record=synthetic-PR&detail=ai-report');
+    const report = page.getByRole('dialog');
+    await expect(report.getByRole('region',{name:'Report rating summary'})).toBeVisible();
+    await expect(report.getByText('Planned review date')).toBeVisible();
+    await expect(report.getByText('9 Dec 2026, 09:59:08 – 10:56:56').first()).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    assert.ok(await report.evaluate(el => el.scrollWidth <= el.clientWidth), 'Manager report overflow at ' + width);
+    await report.screenshot({path:resolve(output,'manager-ai-report-'+width+'.png')});
+    const target = report.locator('[data-criterion="pr.duration"]');
+    if (width <= 1100) await report.getByLabel('Jump to a criterion').selectOption('pr.duration');
+    else await report.getByRole('navigation',{name:'Report criteria'}).getByRole('link',{name:/Duration/}).click();
+    await expect(target).toHaveAttribute('data-target','true');
+    await expect(target.getByRole('heading',{name:'Duration (one Hour)'})).toBeInViewport();
+    await expect(target).toContainText('Verified duration: 57 min 48 sec');
+    await target.getByText('Evidence guidance',{exact:true}).click();
+    await expect(target.getByText(defs.PR.criteria[1].evidenceInstructions,{exact:true})).toBeVisible();
+    if (width === 1440) {
+      await page.emulateMedia({media:'print'});
+      await expect(report.getByRole('navigation',{name:'Report criteria'})).toBeHidden();
+      await expect(report.getByText('Planned review date')).toBeVisible();
+      await expect(report.locator('[data-criterion]')).toHaveCount(defs.PR.criteria.length);
+      await page.pdf({path:resolve(output,'manager-ai-report.pdf'),format:'A4'});
+      await page.emulateMedia({media:'screen'});
+      await report.getByRole('link',{name:'IQA Review',exact:true}).click();
+      const criterion = report.locator('fieldset').filter({has:page.locator('legend').filter({hasText:'Progress and KSB development'})});
+      await criterion.getByText('Reference criteria · Evidence guidance',{exact:true}).click();
+      const guidance = criterion.locator('details');
+      for (const [rating, color] of Object.entries({gold:'rgb(138, 101, 5)',green:'rgb(15, 118, 110)',amber:'rgb(146, 85, 16)',red:'rgb(183, 45, 77)'})) {
+        await expect(guidance.locator(`strong[data-rating="${rating}"]`)).toHaveCSS('color',color);
+      }
+      await guidance.screenshot({path:resolve(output,'manager-rating-guidance.png')});
+      inspected++;
+    }
+    await page.keyboard.press('Escape');
+    await expect(report).toHaveCount(0);
+    inspected++;
+  }
+  for (const width of [390,1440]) {
+    await page.setViewportSize({width,height:width===390?844:1050});
+    await page.goto(`http://127.0.0.1:5197/workspace/quality-hub?mockLive=1&mode=manager&page=reports&kind=MCM&record=synthetic-MCM&detail=ai-report&criterion=${defs.MCM.criteria[2].id}`);
+    const report = page.getByRole('dialog');
+    const criterion = report.locator(`[data-criterion="${defs.MCM.criteria[2].id}"]`);
+    await expect(criterion.getByRole('heading',{name:defs.MCM.criteria[2].label})).toBeInViewport();
+    await expect(criterion.getByRole('region',{name:'Assessment findings'}).getByRole('listitem')).toHaveCount(3);
+    await expect(criterion.getByText('No presentation slides were supplied.')).toBeVisible();
+    for (const quote of coachingQuotes) await expect(criterion.getByText(quote,{exact:true})).toBeVisible();
+    await expect(criterion.getByRole('button',{name:/View quote|Hide quote/})).toHaveCount(0);
+    assert.ok(await report.evaluate(el=>el.scrollWidth<=el.clientWidth),'Manager evidence layout overflow');
+    await report.screenshot({path:resolve(output,`manager-criterion-findings-${width}.png`)});
+    await criterion.locator('blockquote').first().scrollIntoViewIfNeeded();
+    await report.screenshot({path:resolve(output,`manager-visible-evidence-${width}.png`)});
+    if (width===1440) {
+      await page.emulateMedia({media:'print'});
+      for (const quote of coachingQuotes) await expect(criterion.getByText(quote,{exact:true})).toBeVisible();
+      await page.pdf({path:resolve(output,'manager-criterion-evidence.pdf'),format:'A4'});
+      await page.emulateMedia({media:'screen'});
+      for (const quote of coachingQuotes) await expect(criterion.getByText(quote,{exact:true})).toBeVisible();
+    }
+    await report.getByRole('link',{name:'Transcript',exact:true}).click();
+    await expect(report.getByText(coachingQuotes[0],{exact:true})).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(report).toHaveCount(0);
+    inspected++;
+  }
+  await page.unroute('**/coach_api/qms/hub/sessions/', managerReportRoute);
+  await page.setViewportSize({width:1600,height:1050});
+  await page.goto('http://127.0.0.1:5197/workspace/quality-hub?mockLive=1&mode=manager');
+  await expect(page.getByRole('heading',{name:'Today',exact:true})).toBeVisible();
+  await expect(page.getByRole('article',{name:'Progress reviews (PR)'})).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.screenshot({path:resolve(output,'manager-live-today.png'),fullPage:true});
+  inspected++;
+  for(const width of [1600,390]) {
+    await page.setViewportSize({width,height:width===390?844:1050});
+    await page.goto('http://127.0.0.1:5197/workspace/quality-hub?mockLive=1&mode=manager&page=analytics');
+    await expect(page.getByRole('heading',{name:'Completed AI reports'})).toBeVisible();
+    await expect(page.getByRole('combobox',{name:'Coach',exact:true})).toBeHidden();
+    await page.getByRole('button',{name:'More filters',exact:true}).click();
+    await expect(page.getByRole('combobox',{name:'Coach',exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'Fewer filters',exact:true}).click();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'Live manager analytics overflow');
+    await page.screenshot({path:resolve(output,'manager-live-analytics-'+width+'.png'),fullPage:true});
+    inspected++;
+  }
   for(const width of [390,768,1024,1440,1920]) {
     await page.setViewportSize({width,height:960});
     await page.goto('http://127.0.0.1:5197/workspace/quality-hub?mockLive=1&mode=manager&page=reports&tab=session&kind=MCM');
@@ -295,10 +438,41 @@ try {
     await page.screenshot({path:resolve(output,'page-'+width+'.png'),fullPage:true});
     await nav.getByRole('link',{name:'MCM',exact:true}).click();
     await check('MCM');
+    const checkHeaderTooltip = async expanded => {
+      const labels = grid.locator('thead [tabindex="0"]');
+      const index = await labels.evaluateAll(nodes => nodes.findIndex(node => node.scrollHeight > node.clientHeight + 1));
+      assert.ok(index >= 0, 'Fixture contains a truncated column heading');
+      const label = labels.nth(index);
+      await label.scrollIntoViewIfNeeded();
+      const geometry = () => grid.locator('thead th').evaluateAll(nodes => nodes.map(node => {
+        const rect = node.getBoundingClientRect(); return [rect.width,rect.height,rect.y];
+      }));
+      const before = await geometry();
+      await label.hover();
+      const tooltip = page.getByRole('tooltip');
+      await expect(tooltip).toBeVisible();
+      await expect(tooltip).toHaveText(await label.textContent());
+      assert.deepEqual(await geometry(), before, 'Hover must not move or resize table headings');
+      await tooltip.hover();
+      await expect(tooltip).toBeVisible();
+      await page.screenshot({path:resolve(output,`criterion-tooltip-${expanded?'expanded':'inline'}.png`)});
+      await page.keyboard.press('Escape');
+      await expect(tooltip).toHaveCount(0);
+      if (expanded) await expect(page.getByRole('dialog',{name:'All coaches'})).toBeVisible();
+      await label.focus();
+      await expect(tooltip).toBeVisible();
+      assert.deepEqual(await geometry(), before, 'Keyboard focus must not resize table headings');
+      await page.keyboard.press('Escape');
+      await expect(tooltip).toHaveCount(0);
+      await label.evaluate(node => node.blur());
+      inspected++;
+    };
+    if (width === 1440) await checkHeaderTooltip(false);
     await page.getByRole('button',{name:'Expand list'}).click();
     const list=page.getByRole('dialog',{name:'All coaches'});
     await expect(list).toBeVisible();
     await check('MCM');
+    if (width === 1440) await checkHeaderTooltip(true);
     assert.ok(await list.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'expanded overflow '+width);
     await page.screenshot({path:resolve(output,'sessions-'+width+'.png')});
     await nav.getByRole('link',{name:'PR',exact:true}).click();

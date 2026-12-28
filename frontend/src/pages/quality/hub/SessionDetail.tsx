@@ -26,6 +26,7 @@ import { dateLabel, rubrics } from './previewData';
 import { Badge } from './ui';
 import hub from './QualityHub.module.css';
 import css from './SessionDetail.module.css';
+import { ManagerReportAssessment, ManagerReportCriterion, ManagerReportEvidence, ManagerReportLayout } from './ManagerReport';
 
 const tabs = [
   ['summary', 'Summary', FileText],
@@ -443,7 +444,7 @@ function Moments({ s, jump }: { s: Session; jump: (id: string) => void }) {
   );
 }
 
-function AIReport({ s, info, start }: Props & { start: string }) {
+function AIReport({ s, info, start, manager }: Props & { start: string; manager: boolean }) {
   const { params } = useHubQuery();
   const [old, setOld] = useState(Boolean(s.old) && (params.get('criteria') === 'old' || s.date < start));
   const original = old ? s.old : null;
@@ -474,15 +475,21 @@ function AIReport({ s, info, start }: Props & { start: string }) {
             <>
               <Badge>{s.state}</Badge>
               <Badge>{s.answers.length} criteria assessed</Badge>
-              {s.version} · {s.programmeVersion || s.programme}
+              {!manager && <>{s.version} · {s.programmeVersion || s.programme}</>}
             </>
           )}
         </div>
+        {manager && !original && <details className={css.reportVersions}>
+          <summary>Assessment details</summary>
+          <dl><div><dt>Criteria version</dt><dd>{s.version || 'Not supplied'}</dd></div>
+            <div><dt>Programme version</dt><dd>{s.programmeVersion || s.programme || 'Not supplied'}</dd></div></dl>
+        </details>}
         {!original && !s.answers.length && (
           <p className={css.note}>No verified AI answers. The original assessment remains separate.</p>
         )}
       </Card>
 
+      <ManagerReportLayout session={s} enabled={manager && !original}>
       {original
         ? original.metrics.map(([label, rating], i) => (
             <Card
@@ -503,36 +510,23 @@ function AIReport({ s, info, start }: Props & { start: string }) {
                   (e) => e?.sessionId === s.id && e.id === 'F1' && e.sourceReference.startsWith('lms-review:'),
                 )
               : undefined;
-            return (
-              <Card
-                criterion={c.id}
-                key={c.id}
-                icon={ClipboardCheck}
-                title={i + 1 + '. ' + c.label}
-                tone="blue"
-                side={
-                  a && (
-                    <Badge tone={a.rag}>
-                      {a.score} / 5 · {a.status}
-                    </Badge>
-                  )
-                }
-              >
+            const evidence = a?.evidence.filter(e => e.sessionId === s.id && e !== form) ?? [];
+            const body = <>
                 {a && (
                   <>
-                    <p>{a.explanation}</p>
-                    {a.evidence
-                      .filter((e) => e.sessionId === s.id && e !== form)
-                      .map((e) => (
-                        <Evidence key={e.id} e={e} />
-                      ))}
-                    {a.limitations.map((v, j) => (
+                    {manager ? <ManagerReportAssessment answer={a} /> : <p>{a.explanation}</p>}
+                    {manager && <h4 className={css.reportLabel}>Supporting evidence <span>({evidence.length + Number(Boolean(form))})</span></h4>}
+                    {manager && evidence.some(e => e.timestamp) && <p className={css.sourceReferenceNote}>Original excerpts cited in this assessment.</p>}
+                    {evidence.map(e => manager ? <ManagerReportEvidence key={e.id} evidence={e} /> : <Evidence key={e.id} e={e} />)}
+                    {manager && !evidence.length && !form && <p className={css.muted}>No supporting evidence is attached to this saved rating.</p>}
+                    {!manager && a.limitations.map((v, j) => (
                       <p key={j} className={css.muted}>
                         {v}
                       </p>
                     ))}
                   </>
                 )}
+                {manager && !a && <p className={css.muted}>No saved AI assessment is available for this criterion.</p>}
                 {c.id === 'mcm.satisfaction' && (
                   <div className={css.note}>
                     <strong>Learner satisfaction form · LMS</strong>
@@ -556,13 +550,16 @@ function AIReport({ s, info, start }: Props & { start: string }) {
                     )}
                   </div>
                 )}
-                <details>
+                <details className={manager ? css.reportGuidance : undefined}>
                   <summary>Evidence guidance</summary>
                   <p>{c.evidenceInstructions}</p>
                 </details>
-              </Card>
-            );
+              </>;
+            return manager ? <ManagerReportCriterion key={c.id} criterion={c} index={i} answer={a}>{body}</ManagerReportCriterion>
+              : <Card criterion={c.id} key={c.id} icon={ClipboardCheck} title={i + 1 + '. ' + c.label} tone="blue"
+                  side={a && <Badge tone={a.rag}>{a.score} / 5 · {a.status}</Badge>}>{body}</Card>;
           })}
+      </ManagerReportLayout>
 
       {!original && !!s.ksbs?.length && (
         <Card title="KSB suggestions" description="No formal sign-off" icon={ListChecks}>
@@ -609,7 +606,7 @@ function Review({ s, info }: Props) {
             {['Gold', 'Green', 'Amber', 'Red', 'N/A'].map((t) => (
               <label key={t}>
                 <input type="radio" name={c.id} />
-                {t}
+                <span className={css.ratingWord} data-rating={t.toLowerCase()}>{t}</span>
               </label>
             ))}
           </div>
@@ -618,7 +615,7 @@ function Review({ s, info }: Props) {
             <p>{c.evidenceInstructions}</p>
             {Object.entries(c.descriptors).map(([k, v]) => (
               <p key={k}>
-                <strong>{k}</strong> {v}
+                <strong className={css.ratingWord} data-rating={k.toLowerCase()}>{k}</strong> {v}
               </p>
             ))}
           </details>
@@ -675,12 +672,14 @@ export function SessionDetail({
   start,
   dialog,
   close,
+  manager = false,
 }: {
   session: Session;
   updateAssessment: (id: string, assessment: SessionAssessment) => void;
   start: string;
   dialog: RefObject<HTMLDialogElement | null>;
   close: () => void;
+  manager?: boolean;
 }) {
   const { params, href, update } = useHubQuery();
   const active = tabs.find(([key]) => key === params.get('detail'))?.[0] || 'summary';
@@ -746,15 +745,15 @@ export function SessionDetail({
         const card = Array.from(dialog.current.querySelectorAll<HTMLElement>('[data-criterion]')).find(
           (el) => el.dataset.criterion === criterion,
         );
-        card?.scrollIntoView?.({ block: 'center' });
+        card?.scrollIntoView?.({ block: manager ? 'start' : 'center' });
         if (card) card.dataset.target = 'true';
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [active, dialog, criterion, pending]);
+  }, [active, dialog, criterion, pending, manager]);
   return (
     <dialog
-      className={hub.dialog + ' ' + css.dialog}
+      className={`${hub.dialog} ${css.dialog}${manager ? ' ' + css.managerDialog : ''}`}
       ref={dialog}
       aria-labelledby="report-title"
       onCancel={(e) => {
@@ -774,7 +773,8 @@ export function SessionDetail({
           <div className={css.badges}>
             <Badge>{kindName(s)}</Badge>
             <Badge>
-              {info?.status || (s.old && params.get('criteria') === 'old' ? 'Original report' : s.state)}
+              {manager && info?.status ? info.status.replaceAll('-', ' ').replaceAll('_', ' ')
+                : info?.status || (s.old && params.get('criteria') === 'old' ? 'Original report' : s.state)}
             </Badge>
             {s.programme}
           </div>
@@ -824,7 +824,7 @@ export function SessionDetail({
           />
         )}
         {active === 'transcript' && <Transcript s={s} info={info} selected={selected} />}
-        {reportOpen && !pending && loaded !== null && <AIReport s={s} info={info} start={start} />}
+        {reportOpen && !pending && loaded !== null && <AIReport s={s} info={info} start={start} manager={manager} />}
         {active === 'human-review' && <Review s={s} info={info} />}
         {active === 'history' && <SessionHistory s={s} info={info} />}
       </div>

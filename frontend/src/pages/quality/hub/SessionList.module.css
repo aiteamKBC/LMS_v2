@@ -206,16 +206,40 @@ dialog.list .scroll {
   color: var(--ink) !important;
   background: var(--muted) !important;
 }
-.matrix th span {
+.matrix th .columnHeader { display: block; }
+.matrix th .columnLabel {
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  height: 3.9em;
+  line-height: 1.3;
+  cursor: help;
 }
-.matrix th span:is(:hover, :focus) {
-  display: block;
+.columnLabel:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.columnTooltip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 24px));
+  padding: 12px 14px;
+  border: 1px solid #ded4eb;
+  border-radius: 10px;
+  background: #4d365b;
+  color: white;
+  font: 500 14px/1.5 var(--font-body, system-ui, sans-serif);
+  text-align: left;
+  white-space: normal;
   overflow: visible;
+  overflow-wrap: anywhere;
+  box-shadow: 0 6px 20px #26153826;
+  z-index: 100;
 }
+.columnTooltip::before { content: ''; position: absolute; left: var(--tooltip-arrow); top: -5px; width: 9px; height: 9px; background: #4d365b; transform: translateX(-50%) rotate(45deg); }
+.columnTooltip::after { content: ''; position: absolute; inset: -12px 0 auto; height: 12px; }
+.columnTooltip[data-placement='above']::before { top: auto; bottom: -5px; }
+.columnTooltip[data-placement='above']::after { inset: auto 0 -12px; }
 .matrix tr :is(td, th):nth-child(-n + 2) {
   text-align: left;
   position: sticky;
