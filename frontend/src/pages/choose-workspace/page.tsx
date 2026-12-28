@@ -7,10 +7,9 @@
 // silently made the others effectively invisible: nothing on the page said the
 // account could be anywhere else.
 //
-// The set of workspaces and each landing route come from the server
-// (`accessWorkspaces` in login/identity.py). This page never derives a
-// destination itself — the learner entry in particular points at that person's
-// own enrolment record by id, which the SPA cannot work out on its own.
+// Staff destinations come from the server's accessWorkspaces. Super admins
+// use the same curated launcher as the header switcher. Personal learner
+// destinations retain the authenticated account's own enrolment identity.
 //
 // Deliberately outside any workspace shell, like /access-required: at this
 // point no workspace has been chosen, so there is no sidebar to draw.
@@ -21,7 +20,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { AppIcon } from '@/components/feature/AppIcon';
 import { BrandLockup } from '@/components/BrandLockup';
 import { ACCESS_OPTIONS } from '@/api/staffUsers';
-import { homeRouteFor, workspacesFor } from '@/lib/routeAccess';
+import { homeRouteFor, mayAccessRoute, workspacesFor } from '@/lib/routeAccess';
+import { PORTAL_WORKSPACES, workspacesFor as adminWorkspacesFor } from '@/lib/portalWorkspaces';
 import type { AccessWorkspace } from '@/api/auth';
 
 /** How to describe the one workspace that is not an ACCESS_OPTIONS grant.
@@ -35,8 +35,10 @@ const LEARNER_CARD = {
   icon: 'ri-graduation-cap-line',
 };
 
-function describe(workspace: AccessWorkspace) {
+function describe(workspace: AccessWorkspace, usePortal = false) {
   if (workspace.access === 'learner') return LEARNER_CARD;
+  const portal = PORTAL_WORKSPACES.find(item => item.slug === workspace.access);
+  if (usePortal && portal) return { label: portal.label, description: portal.blurb, icon: portal.icon };
   const option = ACCESS_OPTIONS.find(o => o.id === workspace.access);
   return {
     label: option?.label || workspace.access,
@@ -50,7 +52,11 @@ export default function ChooseWorkspacePage() {
   const navigate = useNavigate();
 
   const account = auth.account;
-  const workspaces = workspacesFor(account);
+  const useAdminLauncher = account && mayAccessRoute('/workspace/quality-hub', account);
+  const workspaces = useAdminLauncher
+    ? adminWorkspacesFor(account).filter(workspace => mayAccessRoute(workspace.path, account))
+      .map(workspace => ({ access: workspace.slug, home: workspace.path }))
+    : workspacesFor(account);
   const name = account?.displayName || account?.email || '';
 
   // Nothing to choose between. Reached by typing the URL, by coming back to it
@@ -92,7 +98,7 @@ export default function ChooseWorkspacePage() {
 
           <div className="px-6 md:px-9 pb-8 grid gap-3 sm:grid-cols-2">
             {workspaces.map((workspace) => {
-              const card = describe(workspace);
+              const card = describe(workspace, useAdminLauncher);
               return (
                 <button
                   key={workspace.access}

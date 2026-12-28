@@ -64,6 +64,14 @@ export const PORTAL_WORKSPACES: PortalWorkspace[] = [
     blurb: 'Accounts, access control and platform health',
   },
   {
+    slug: 'quality-hub',
+    label: 'Quality Hub',
+    icon: 'ri-shield-check-line',
+    path: '/workspace/quality-hub',
+    demoEmail: null,
+    blurb: 'Quality analytics, session reviews and corrective actions',
+  },
+  {
     slug: 'integrations',
     label: 'HR System',
     icon: 'ri-links-line',
