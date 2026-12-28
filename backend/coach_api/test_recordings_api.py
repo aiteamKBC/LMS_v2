@@ -851,6 +851,25 @@ class CoachingRecordingsApiTests(SimpleTestCase):
         self.assertEqual(data['errors'][0]['code'], 'calendar_incomplete')
         self.assertEqual(data['lmsOnly'], [])
 
+    def test_partial_background_calendar_does_not_claim_a_booking_is_missing(self):
+        self.staff.access = 'curriculum'
+        booking = {'event_key': 'mcr:1:1', 'owner_email': OWNER, 'learner_id': 1,
+                   'event_type': 'mcr', 'graph_event_id': 'not-returned', 'meeting_link': '',
+                   'scheduled_date': date(2026, 10, 20), 'scheduled_time': time(15),
+                   'duration_minutes': 60, 'status': 'scheduled', 'sync_state': 'synced'}
+        snapshot = {'events': [meeting()], 'pending': False, 'syncedAt': '2026-10-20T10:00:00Z',
+                    'error': {'code': 'calendar_incomplete', 'retryable': True}}
+        with patch.object(api, '_bookings_many', return_value={OWNER: [booking]}), \
+                patch.object(api, 'calendar_snapshots', return_value=[snapshot]):
+            response, data = self.get(background='1', coachEmail=OWNER)
+            self.assertEqual(response.status_code, 207)
+            self.assertEqual(data['errors'][0]['code'], 'calendar_incomplete')
+            self.assertEqual(len(data['meetings']), 1)
+            self.assertEqual(data['lmsOnly'], [])
+            snapshot['error'] = None
+            _, recovered = self.get(background='1', coachEmail=OWNER)
+            self.assertEqual([r['eventKey'] for r in recovered['lmsOnly']], [booking['event_key']])
+
     def test_database_failure_is_not_empty_success_or_external_fetch(self):
         self.learners.side_effect = DatabaseError('private connection string')
         response, data = self.get()

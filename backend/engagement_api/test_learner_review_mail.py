@@ -67,6 +67,9 @@ class ReviewMailTests(unittest.TestCase):
             self.assertIsNone(worker._discover(self.now, before))
             sync.assert_called_with(self.lid, source_review_id=first, include_employer=False)
             self.assertEqual(worker._discover(self.now, None), before)
+            sync.reset_mock()
+            self.assertIsNone(worker._discover(self.now, None, changed=[last]))
+            sync.assert_called_once_with(self.lid, source_review_id=last, include_employer=False)
 
     def test_invalid_address_defers_all_forms_and_rechecks_after_correction(self):
         self.delivery()
@@ -120,6 +123,89 @@ class ReviewMailTests(unittest.TestCase):
         self.send.return_value = 'uncertain', 'transport_outcome_unknown'
         self.assertEqual(worker._send(self.lid, ORIGIN, {}), 'uncertain')
         self.assertFalse(worker.candidates(ORIGIN, learner=self.lid))
+
+    def test_owner_provisioned_watermarks_need_no_further_index_ddl(self):
+        from importlib import import_module
+        from django.db import transaction
+        indexes = import_module('engagement_api.migrations.0028_review_change_indexes')
+        with transaction.atomic():
+            self.sql("""CREATE TABLE IF NOT EXISTS "Feedback".review_feedback_outbox (
+                source_review_id bigint PRIMARY KEY, requested_at timestamptz DEFAULT now())""")
+            self.sql("""CREATE INDEX review_feedback_requested_at
+                ON "Feedback".review_feedback_outbox (requested_at)""")
+            with connection.schema_editor() as editor, patch.object(editor, 'execute', wraps=editor.execute) as execute:
+                indexes.install(None, editor)
+                indexes.install(None, editor)
+                ddl = [call.args[0] for call in execute.call_args_list if 'CREATE INDEX' in call.args[0]]
+                self.assertEqual(len(ddl), 1)
+                self.assertIn('review_delivery_assigned_at', ddl[0])
+            transaction.set_rollback(True)
+
+    def test_partial_or_misdirected_watermark_index_is_not_accepted(self):
+        from importlib import import_module
+        from django.db import transaction
+        indexes = import_module('engagement_api.migrations.0028_review_change_indexes')
+        for definition in (
+            'review_feedback_outbox (requested_at) WHERE requested_at IS NOT NULL',
+            'review_feedback_outbox (source_review_id)',
+            'feedback_review_deliveries (assigned_at)',
+        ):
+            with self.subTest(definition=definition), transaction.atomic():
+                self.sql("""CREATE TABLE IF NOT EXISTS "Feedback".review_feedback_outbox (
+                    source_review_id bigint PRIMARY KEY, requested_at timestamptz DEFAULT now())""")
+                self.sql(f'CREATE INDEX review_feedback_requested_at ON "Feedback".{definition}')
+                with self.assertRaisesRegex(RuntimeError, 'Incompatible Feedback index'):
+                    with connection.schema_editor() as editor:
+                        indexes.install(None, editor)
+                transaction.set_rollback(True)
+
+    @patch.dict('os.environ', {'LMS_GRAPH_RECONCILE': 'true'})
+    def test_changes_wake_the_eligible_mail_path_without_consuming_the_shared_outbox(self):
+        from importlib import import_module
+        from django.db import transaction
+        from . import review_mail_clock
+        with transaction.atomic(), connection.cursor() as cursor:
+            self.sql("""CREATE TABLE IF NOT EXISTS "Feedback".review_feedback_outbox (
+                source_review_id bigint PRIMARY KEY,requested_version bigint DEFAULT 1,
+                processed_version bigint DEFAULT 0,requested_at timestamptz DEFAULT now())""")
+            indexes = import_module('engagement_api.migrations.0028_review_change_indexes')
+            with connection.schema_editor() as editor:
+                indexes.install(None, editor)
+            self.sql("""UPDATE "Coach".review_automation SET last_mail=now(),next_mail=now()+interval '4 hours',
+                next_discovery=now()+interval '4 hours'""")
+            self.assertIsNone(review_mail_clock.claim(cursor, ORIGIN))
+            self.sql("""UPDATE "Coach".review_automation SET last_mail=now()-interval '1 second'""")
+            self.sql("""INSERT INTO "Feedback".review_feedback_outbox(source_review_id,requested_at) VALUES(%s,now())""",
+                     self.lid)
+            claimed = review_mail_clock.claim(cursor, ORIGIN)
+            self.assertTrue(claimed[1])
+            self.assertEqual(claimed[4], [self.lid])
+            self.sql("""UPDATE "Coach".review_automation SET next_discovery=now()+interval '4 hours'""")
+            review_mail_clock.finish(claimed[3])
+            self.assertIsNone(review_mail_clock.claim(cursor, ORIGIN))
+            cursor.execute("""SELECT processed_version FROM "Feedback".review_feedback_outbox
+                WHERE source_review_id=%s""", [self.lid])
+            self.assertEqual(cursor.fetchone(), (0,))
+            self.send.assert_not_called()
+            transaction.set_rollback(True)
+
+    @patch.dict('os.environ', {'LMS_GRAPH_RECONCILE': 'true'})
+    def test_new_delivery_wakes_idle_clock_and_sends_once(self):
+        self.delivery()
+        # Let the sender commit its own durable claim in the isolated test database.
+        with patch.object(worker, 'quality_mail_config', return_value={'synthetic': True}), \
+                patch.object(worker.email_azure, 'is_configured', return_value=True), \
+                patch.object(worker.email_azure, 'brand_logo_attachment', return_value=True), \
+                patch('engagement_api.review_feedback.sync_review_feedback') as sync:
+            self.sql("""CREATE TABLE IF NOT EXISTS "Feedback".review_feedback_outbox (
+                source_review_id bigint PRIMARY KEY,requested_at timestamptz DEFAULT now())""")
+            self.sql("""UPDATE "Coach".review_automation SET last_mail=now()-interval '1 minute',
+                next_mail=now()+interval '4 hours', next_discovery=now()+interval '4 hours'""")
+            worker.tick(ORIGIN)
+            worker.tick(ORIGIN)
+            self.send.assert_called_once()
+            sync.assert_not_called()
+            self.assertFalse(worker.candidates(ORIGIN, learner=self.lid))
 
     def test_tick_requires_activation_and_checks_again_before_dispatch(self):
         self.delivery()

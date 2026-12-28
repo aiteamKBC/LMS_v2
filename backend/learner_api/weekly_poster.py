@@ -24,7 +24,7 @@ def poster_fields(module_id, week_id, component_id, metadata, resources):
     from .learner_detail import _component_resource_url
     url = _component_resource_url(presentation_object(resources))
     if role != 'poster' and (role or not reviewed):
-        if not risk_poster_url_matches(module_id, metadata, url):
+        if not risk_poster_url_matches(module_id, metadata, url, component_id=component_id):
             return {}
     return _document_fields(url)
 

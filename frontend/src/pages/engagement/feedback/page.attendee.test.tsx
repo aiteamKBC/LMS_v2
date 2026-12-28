@@ -46,7 +46,7 @@ function setupAssigned(formType: FeedbackForm['formType'] = 'attendee_feedback')
 
 it('opens a read-only attendee list from Assigned and keeps email editing and upload in Import attendees', async () => {
   setupAssigned();
-  fireEvent.click(await screen.findByRole('button', { name: '2' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'View list of assignments for Workshop feedback (2)' }));
   const assigned = await screen.findByRole('dialog');
   expect(within(assigned).getByRole('heading', { name: 'Assigned attendees — Workshop feedback' })).toBeInTheDocument();
   expect(await within(assigned).findByText('Example guest')).toBeInTheDocument();
@@ -74,7 +74,7 @@ it.each([
   ['post_event', 'Assigned attendees — Workshop feedback', 'Attendee'],
 ] as const)('preserves the Assigned list for %s forms', async (formType, title, column) => {
   setupAssigned(formType);
-  fireEvent.click(await screen.findByRole('button', { name: '2' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'View list of assignments for Workshop feedback (2)' }));
   const dialog = await screen.findByRole('dialog');
   expect(within(dialog).getByRole('heading', { name: title })).toBeInTheDocument();
   expect(await within(dialog).findByText('Example guest')).toBeInTheDocument();

@@ -203,12 +203,15 @@ def install_canonical_training_plan_modules(source, profile, *, module_id=None):
               ON week.id=plan_week.curriculum_week_id
             LEFT JOIN "Learner".learner_training_plan_components plan_component
               ON plan_component.plan_week_id=plan_week.id
+              AND plan_component.retired_at IS NULL
             WHERE plan_module.learner_id=%s AND plan_module.retired_at IS NULL
             ORDER BY plan_module.position,plan_module.id,
                      plan_week.position,plan_week.id,
                      plan_component.position,plan_component.id
         '''
         params = [profile_id]
+        if getattr(source, '_learner_plan_only', False) and not getattr(source, '_learner_plan_active', True):
+            statement = statement.replace('AND plan_component.retired_at IS NULL', '')
         if module_id is not None:
             statement = statement.replace('WHERE plan_module.learner_id=%s',
                 'WHERE plan_module.learner_id=%s AND plan_module.curriculum_module_id=%s')
@@ -289,6 +292,7 @@ def install_canonical_training_plan_modules_bulk(source_profiles):
               ON week.id=plan_week.curriculum_week_id
             LEFT JOIN "Learner".learner_training_plan_components plan_component
               ON plan_component.plan_week_id=plan_week.id
+              AND plan_component.retired_at IS NULL
             LEFT JOIN curriculum.components component
               ON component.id=plan_component.curriculum_component_id
             WHERE plan_module.learner_id=ANY(%s) AND plan_module.retired_at IS NULL
@@ -385,7 +389,7 @@ def install_canonical_training_plan_from_prefetch(source, profile):
             }
             module["weeks"].append(week)
             for plan_component in plan_week._prefetched_objects_cache["components"]:
-                if plan_component.curriculum_component_id:
+                if plan_component.curriculum_component_id and getattr(plan_component, 'retired_at', None) is None:
                     week["components"].append(
                         {"componentId": _s(plan_component.curriculum_component_id)}
                     )
@@ -441,6 +445,9 @@ def canonical_plan_inactive_from_prefetch(profile):
                     weeks.add(_s(plan_week.curriculum_week_id))
             for plan_component in component_rows:
                 if not plan_component.curriculum_component_id:
+                    continue
+                if getattr(plan_component, 'retired_at', None) is not None:
+                    components.add(_s(plan_component.curriculum_component_id))
                     continue
                 loaded, status = _loaded_curriculum_status(plan_component, "curriculum_component")
                 if not loaded:

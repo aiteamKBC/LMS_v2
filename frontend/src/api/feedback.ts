@@ -1,4 +1,4 @@
-import { createCachedResource } from './cachedRequest';
+import { createCachedResource, DEFAULT_TTL_MS } from './cachedRequest';
 import { withCallerSignal } from './learnerRead';
 
 export type FeedbackFormStatus = 'draft' | 'published' | 'closed';
@@ -346,6 +346,10 @@ function learnerPreviewQuery(learnerId?: string | number | null): string {
   return learnerId == null || learnerId === '' ? '' : `?learnerId=${encodeURIComponent(String(learnerId))}`;
 }
 
+function learnerFormsPath(learnerId?: string | number | null) {
+  return `/my-forms/${learnerPreviewQuery(learnerId)}`;
+}
+
 const BASE = '/engagement_api/feedback';
 export interface AttendeeRecipient {
   id: number; name: string; email: string; organization: string; learnerId: string | null;
@@ -436,7 +440,23 @@ export type LectureReviewQueue = {
   teachers: { id: number; name: string }[];
 };
 
+export type SatisfactionRow = {
+  id: number; caseId: number; completedAt: string; viaCall: boolean; rating: number; percentage: number;
+  classification: 'negative' | 'neutral' | 'positive'; status: 'open' | 'reviewed' | 'none';
+};
+export type SatisfactionDetail = SatisfactionRow & {
+  answers: Record<string, number | string>; reviewedAt: string | null; version: number;
+};
+export type SatisfactionList = {
+  total: number; open: number; negative: number; neutral: number; positive: number; pageSize: number;
+  importedAt: string | null; items: SatisfactionRow[];
+};
+
 export const feedbackApi = {
+  satisfaction: (query: string) => request<SatisfactionList>('/satisfaction/?' + query),
+  satisfactionDetail: (id: number) => request<SatisfactionDetail>('/satisfaction/' + id + '/'),
+  reviewSatisfaction: (id: number, status: 'open' | 'reviewed', version: number) =>
+    request<SatisfactionDetail>('/satisfaction/' + id + '/', { method: 'POST', body: JSON.stringify({ status, version }) }),
   lectureReviews: () => reportingRead<LectureReviewQueue>('/lecture-reviews/'),
   confirmLecturer: (deliveryId: number, revision: number, choice: number | { speakerKey: string }) =>
     request<{ confirmed: number; teacher: string }>('/lecture-reviews/', {
@@ -562,7 +582,23 @@ export const feedbackApi = {
     const result = await reportingRead<{ analytics: { insights: { classification: FeedbackClassificationReport } } }>(`/analytics/insights/?${params}`, signal);
     return result.analytics.insights.classification;
   },
-  myForms: (learnerId?: string | number | null) => request<{ forms: LearnerFeedbackListItem[] }>(`/my-forms/${learnerPreviewQuery(learnerId)}`),
+  // Home already fetched the list for the badge. Use it for the first paint
+  // only. A normal myForms read still goes to the server on every visit.
+  peekMyForms: (learnerId?: string | number | null) => {
+    const snapshot = reportingReads.peek(learnerFormsPath(learnerId), DEFAULT_TTL_MS) as { forms?: LearnerFeedbackListItem[] } | undefined;
+    return Array.isArray(snapshot?.forms) ? snapshot.forms : undefined;
+  },
+  myForms: async (learnerId?: string | number | null) => {
+    const path = learnerFormsPath(learnerId);
+    try {
+      return await reportingRead<{ forms: LearnerFeedbackListItem[] }>(path);
+    } catch (error) {
+      if (error instanceof Error && 'status' in error && (error.status === 401 || error.status === 403)) {
+        reportingReads.invalidate(path);
+      }
+      throw error;
+    }
+  },
   latestAssignedRsvp: () => request<{ token: string | null }>('/my-rsvp/latest/'),
   myForm: (id: number, learnerId?: string | number | null) => request<{ form: FeedbackForm }>(`/my-forms/${id}/${learnerPreviewQuery(learnerId)}`),
   myDelivery: (id: number, learnerId?: string | number | null) => request<{ form: FeedbackForm }>(`/my-deliveries/${id}/${learnerPreviewQuery(learnerId)}`),

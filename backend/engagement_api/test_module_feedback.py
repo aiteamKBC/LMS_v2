@@ -1,10 +1,13 @@
 """Module delivery freshness and history on isolated synthetic records."""
 from datetime import date, datetime, timedelta, timezone
+import json
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from django.apps import apps
 from django.db import DatabaseError, connection
+from django.test import RequestFactory, override_settings
 from django.test.utils import CaptureQueriesContext
 
 from learner_api.models import EnrolmentUser
@@ -141,6 +144,36 @@ class ModuleFeedbackTests(unittest.TestCase):
         self.assertEqual(FeedbackDeliveryRecipient.objects.filter(enrolment_id='901', revoked_at=self.now).count(), 2)
         self.assertEqual(FeedbackDeliveryRecipient.objects.filter(enrolment_id='902', revoked_at__isnull=True).count(), 2)
         self.membership_read.assert_called_once_with({'synthetic-module'}, '901')
+
+    @override_settings(FEEDBACK_SYNC_SECONDS=0)
+    def test_learner_list_resolves_plan_once_per_read_and_rechecks_after_a_skipped_sync(self):
+        from . import feedback
+        from .models import FeedbackReviewDelivery
+
+        for phase in self.forms:
+            delivery, _ = self.existing(phase)
+        FeedbackResponse.objects.create(form=delivery.form, delivery=delivery, learner_id='902', status='completed')
+        own = FeedbackResponse.objects.create(form=delivery.form, delivery=delivery, learner_id='901', status='in_progress')
+        form = FeedbackForm.objects.create(title='Review', form_type='post_progress_review', status='published',
+                                           created_by='Staff')
+        review = FeedbackReviewDelivery.objects.create(form=form, learner_id='901', source_review_id=1,
+                                                      review_type='PR', completed_at=self.now)
+        submitted = FeedbackResponse.objects.create(form=form, review_delivery=review, learner_id='901', status='completed')
+        account = SimpleNamespace(role='admin', subject_type='staff', subject_id=15)
+        request = RequestFactory().get('/', {'learnerId': '901'})
+        with patch('engagement_api.permissions.authenticate_request', return_value=account), \
+                patch.object(feedback, '_sync_review_feedback_deliveries'):
+            with CaptureQueriesContext(connection) as captured:
+                rows = json.loads(feedback.learner_forms(request).content)['forms']
+            self.assertCountEqual([(item['responseId'], item['status']) for item in rows],
+                                  [(None, 'not_started'), (own.pk, 'in_progress'), (submitted.pk, 'completed')])
+            self.membership_read.assert_called_once_with({'synthetic-module'}, '901')
+            self.assertFalse(any('"instructions"' in query['sql'] for query in captured))
+            self.memberships.clear()
+            with patch.object(feedback, 'run_sync'):
+                rows = json.loads(feedback.learner_forms(request).content)['forms']
+            self.assertEqual([item['reviewDeliveryId'] for item in rows], [review.pk])
+            self.assertEqual(self.membership_read.call_count, 2)
 
     def test_versions_stay_pinned_and_specific_template_wins_for_new_deliveries(self):
         self.existing('end_module')

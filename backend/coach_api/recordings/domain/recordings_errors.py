@@ -2,9 +2,15 @@
 import re
 from urllib.error import HTTPError, URLError
 
+from coach_api.graph_transport import GraphRequestError
+
 
 class CalendarOccurrenceChanged(ValueError):
     """The fetched calendar entry no longer identifies the saved occurrence."""
+
+
+class IncompleteCalendar(ValueError):
+    """None of the returned entries can provide a usable calendar window."""
 
 
 class ExternalMeetingTenant(PermissionError):
@@ -13,6 +19,14 @@ class ExternalMeetingTenant(PermissionError):
 
 class TeamsMeetingUnavailable(ValueError):
     """Microsoft did not return one verified Teams meeting identity."""
+
+
+class MissingReviewOccurrence(RuntimeError):
+    """A previously flagged booking still has no resolvable Outlook occurrence."""
+
+    def __init__(self, start):
+        super().__init__('Outlook review occurrence still needs verification.')
+        self.start = start
 
 
 def evidence_failure(error):
@@ -35,14 +49,18 @@ def evidence_failure(error):
 
 
 def calendar_failure(error):
+    if isinstance(error, IncompleteCalendar):
+        return {'code': 'calendar_incomplete', 'retryable': False}
     cause = error
     seen = set()
     while cause.__cause__ is not None and id(cause) not in seen:
         seen.add(id(cause))
         cause = cause.__cause__
-    # The existing Graph transport wraps HTTPError and keeps its cause. Only
-    # recognise these allowlisted provider codes; the raw message stays private.
-    status = cause.code if isinstance(cause, HTTPError) else None
+    # A transport error can carry a status without a nested HTTPError.
+    # Only accept a status from a known transport and keep its message private.
+    status = error.status_code if isinstance(error, GraphRequestError) else None
+    if isinstance(cause, HTTPError):
+        status = cause.code
     diagnostics = str(error).split('; message=', 1)[0]
     unsupported = re.search(r'\bcode=(?:Error)?MailboxNotEnabledForRESTAPI\b', diagnostics)
     if status in (400, 404) and unsupported:

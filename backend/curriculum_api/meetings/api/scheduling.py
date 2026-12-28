@@ -94,6 +94,7 @@ def curriculum_teams_meeting_schedule(
     without_missing,
     prune_study_week_fillers,
     teams_module_session_limit,
+    tutor_change=None,
 ):
     """Update the calendar-backed Teams event when the module schedule shifts."""
 
@@ -114,6 +115,8 @@ def curriculum_teams_meeting_schedule(
         )
     if request.method != 'PATCH':
         return json_error('Method not allowed.', status=405)
+    if tutor_change and series_rows[0].get('meeting_type') == 'linked-external':
+        return json_error('Review this tutor change in the original calendar.', status=409)
     if series_rows[0].get('meeting_type') == 'linked-external' and not calendar_authorized(live_session_id):
         return original_calendar_request(schedule_request)(request, live_session_id)
     if module_has_external_teams_calendar(clean_str(series_rows[0].get('module_catalogue_id')), series_rows[0]) and not calendar_authorized(live_session_id):
@@ -125,7 +128,14 @@ def curriculum_teams_meeting_schedule(
     if not has_graph_credentials():
         return json_error('Microsoft Graph credentials are not configured.', status=503)
 
-    payload = json_body(request)
+    if tutor_change:
+        from curriculum_api.teams_tutor_change import make_payload
+        settings = teams_schedule_settings(get_graph_settings(), series=series_rows[0])
+        payload = make_payload(series_rows[0], tutor_change, settings)
+        if payload is None:
+            return JsonResponse({'skipped': True})
+    else:
+        payload = json_body(request)
     if not isinstance(payload, dict):
         return json_error('A valid JSON body is required.')
     # The browser sends the author's announcement choice. People/settings-only

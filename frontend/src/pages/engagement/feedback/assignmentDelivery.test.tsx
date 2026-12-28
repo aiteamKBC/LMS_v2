@@ -40,6 +40,13 @@ function setupAssigned(formType: FeedbackForm['formType'] = 'attendee_feedback',
   vi.mocked(feedbackApi.listForms).mockResolvedValue({ forms: [form], summary: { totalForms: 1, publishedForms: 1, draftForms: 0, totalResponses: 1 } });
   vi.mocked(feedbackApi.analytics).mockResolvedValue({ analytics: null as never });
   const assigned = recipients ?? [recipient];
+  if (formType === 'post_progress_review' || formType === 'post_progress_review_employer') vi.mocked(feedbackApi.recipientsByCoach).mockImplementation(async (_id, _search, coachKey) => ({
+    coaches: [{ key: 'example', name: 'Example coach', email: 'coach@example.test', learnerCount: 1,
+      reviewCount: 1, completedCount: 1, remainingCount: 0 }], coachKey: coachKey || '',
+    learners: coachKey ? [{ learnerId: '11', learnerName: 'Example guest', email: '', programme: '',
+      coachName: 'Example coach', reviewCount: 1, completedCount: 1, remainingCount: 0, reviews: assigned }] : [],
+    totalLearners: 1, totalReviews: 1, totalCompleted: 1, page: 1, pageSize: 25, pages: 1,
+  }));
   vi.mocked(feedbackApi.recipients).mockResolvedValue({ recipients: assigned, sources: [], lectures: [], total: assigned.length, page: 1, pageSize: 50 });
   vi.mocked(feedbackApi.attendees).mockResolvedValue({ recipients: [] });
   vi.mocked(feedbackApi.attendeeEmail).mockResolvedValue({ setting: { subject: 'Invitation', body: 'Welcome' }, templates: [], sender: 'events@example.test', replyTo: 'events@example.test' });
@@ -84,7 +91,7 @@ it('lists form-link submissions in Responses and opens their answers from the us
 
 it('opens a read-only attendee list from Assigned and keeps email editing and upload in Import attendees', async () => {
   setupAssigned();
-  fireEvent.click(await screen.findByRole('button', { name: '2' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'View list of assignments for Workshop feedback (2)' }));
   const assigned = await screen.findByRole('dialog');
   expect(within(assigned).getByRole('heading', { name: 'Assigned attendees — Workshop feedback' })).toBeInTheDocument();
   expect(await within(assigned).findByText('Example guest')).toBeInTheDocument();
@@ -119,12 +126,22 @@ it.each([
   ['event_rsvp', 'Assigned attendees — Workshop feedback', 'Attendee'],
 ] as const)('shows the email status in the Assigned list for %s forms', async (formType, title, column) => {
   setupAssigned(formType);
-  fireEvent.click(await screen.findByRole('button', { name: '2' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'View list of assignments for Workshop feedback (2)' }));
   const dialog = await screen.findByRole('dialog');
   expect(within(dialog).getByRole('heading', { name: title })).toBeInTheDocument();
-  expect(await within(dialog).findByText('Example guest')).toBeInTheDocument();
-  expect(within(dialog).getByRole('columnheader', { name: column })).toBeInTheDocument();
-  expect(within(dialog).getByRole('columnheader', { name: 'Email status' })).toBeInTheDocument();
+  if (formType === 'post_progress_review') {
+    fireEvent.click(await within(dialog).findByRole('button', { name: /Example coach/ }));
+    fireEvent.click(await within(dialog).findByText('Example guest'));
+    expect(within(dialog).getByRole('list', { name: 'Example guest reviews' })).toBeVisible();
+    expect(within(dialog).getByText('Email status')).toBeVisible();
+  } else {
+    if (formType === 'post_progress_review_employer') {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'All assignments' }));
+    }
+    expect(await within(dialog).findByText('Example guest')).toBeInTheDocument();
+    expect(within(dialog).getByRole('columnheader', { name: formType === 'post_progress_review_employer' ? 'Line manager' : column })).toBeInTheDocument();
+    expect(within(dialog).getByRole('columnheader', { name: 'Email status' })).toBeInTheDocument();
+  }
   expect(within(dialog).getByText('Pending', { exact: true })).toBeInTheDocument();
 });
 
@@ -143,7 +160,7 @@ it('shows the email status and London send time for each lecture recipient', asy
     { ...lecture, key: 'lecture-1-13', learnerId: '13', learnerName: 'Example learner C', assignmentEmail: { status: 'uncertain', sentAt: null } },
     { ...lecture, key: 'lecture-1-14', learnerId: '14', learnerName: 'Example learner D' },
   ]);
-  fireEvent.click(await screen.findByRole('button', { name: '2' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'View list of assignments for Workshop feedback (2)' }));
   const dialog = await screen.findByRole('dialog');
   const sent = (await within(dialog).findByText('Example learner A')).closest('tr')!;
   expect(within(dialog).getByRole('columnheader', { name: 'Email status' })).toBeInTheDocument();
@@ -179,7 +196,7 @@ it('shows the same MCM email status in the coach and daily views', async () => {
     selectedTotal: 1, page: 1, pageSize: 25, pages: 1,
   }));
   setupAssigned('post_mcm_review');
-  fireEvent.click(await screen.findByRole('button', { name: '2' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'View list of assignments for Workshop feedback (2)' }));
   const dialog = await screen.findByRole('dialog');
   fireEvent.click(await within(dialog).findByRole('button', { name: /Example coach/ }));
   fireEvent.click(await within(dialog).findByText('Example learner'));

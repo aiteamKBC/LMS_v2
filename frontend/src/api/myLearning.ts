@@ -15,6 +15,7 @@ export type MyLearningCard = Pick<Subject, 'id' | 'title' | 'source' | 'moduleId
   cover?: string | null; planModule?: Omit<PlanModule, 'id' | 'title' | 'description' | 'coach_name'> | null; actualHours?: number | null;
   transferredProgress?: number; transferPending?: boolean; demoProgress?: boolean;
   ksbProgress?: ProgressMetric;
+  freeCourseId?: string;
 };
 type Count = { subjects: number; total: number; completed: number; percent: number };
 export type MyLearningCatalogue = {

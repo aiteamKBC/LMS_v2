@@ -51,8 +51,11 @@ export function CompactModules({ kind, id, catalogue: incomingCatalogue, loading
   const [progressOverrides, setProgressOverrides] = useState<Record<string, { total: number; completed: number }>>({});
   useEffect(() => { setProgressOverrides({}); }, [incomingCatalogue]);
   const catalogue = useMemo(() => {
-    if (!incomingCatalogue || !Object.keys(progressOverrides).length) return incomingCatalogue;
-    const modules = incomingCatalogue.modules.map(card => {
+    if (!incomingCatalogue) return incomingCatalogue;
+    const visible = view === 'catalogue' ? incomingCatalogue.modules.filter(card => !card.freeCourseId) : incomingCatalogue.modules;
+    const filtered = visible.length !== incomingCatalogue.modules.length;
+    if (!filtered && !Object.keys(progressOverrides).length) return incomingCatalogue;
+    const modules = visible.map(card => {
       const known = progressOverrides[card.id];
       if (!known || known.total !== card.activityCount || card.transferredProgress != null || card.transferPending || card.demoProgress) return card;
       const completed = Math.max(card.completedActivityCount, known.completed);
@@ -65,8 +68,9 @@ export function CompactModules({ kind, id, catalogue: incomingCatalogue, loading
       const completed = rows.reduce((sum, card) => sum + card.completedActivityCount, 0);
       return { subjects: rows.length, total, completed, percent: total ? Math.round(rows.reduce((sum, card) => sum + card.progress * card.activityCount, 0) / total * 100) / 100 : 0 };
     };
-    return { ...incomingCatalogue, modules, summary: { ...incomingCatalogue.summary, current: count('current'), previous: count('legacy') } };
-  }, [incomingCatalogue, progressOverrides]);
+    return { ...incomingCatalogue, modules, summary: { ...incomingCatalogue.summary, current: count('current'), previous: count('legacy'),
+      subjectCount: filtered ? visible.filter(card => !card.previousLearningFor).length : incomingCatalogue.summary.subjectCount } };
+  }, [incomingCatalogue, progressOverrides, view]);
   const [certificate, setCertificate] = useState<{ template: CertificateTemplateSummary | null; csrfToken: string }>({ template: null, csrfToken: '' });
   useEffect(() => {
     setCertificate({ template: null, csrfToken: '' });

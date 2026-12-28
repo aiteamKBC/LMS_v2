@@ -307,6 +307,7 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
               ON plan_week.plan_module_id=plan_module.id
             JOIN "Learner".learner_training_plan_components plan_component
               ON plan_component.plan_week_id=plan_week.id
+              AND plan_component.retired_at IS NULL
             WHERE plan_module.learner_id=%s AND plan_module.retired_at IS NULL
               AND plan_module.curriculum_module_id=ANY(%s)
             GROUP BY plan_component.curriculum_component_id

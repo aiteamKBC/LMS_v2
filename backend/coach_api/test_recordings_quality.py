@@ -182,6 +182,7 @@ class QualityEvidenceTests(SimpleTestCase):
                                                    'curriculum_api': 'curriculum_api.migrations'}):
             loader = MigrationLoader(None)
             loader.graph.validate_consistency()
+            self.assertNotIn('coach_api', loader.detect_conflicts())
             state = loader.project_state([('coach_api', '0027_coaching_quality_suggestion')])
             migrated = state.apps.get_model('coach_api', 'CoachingQualitySuggestion')
         self.assertEqual([field.deconstruct()[1:] for field in migrated._meta.fields],

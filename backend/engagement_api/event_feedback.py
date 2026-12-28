@@ -240,48 +240,48 @@ def event_feedback_link(token):
 
 
 def send_event_invitations(event, recipients):
-    """Mint a fresh hash-only token per recipient, then send outside a transaction."""
+    """Lock and recheck each invitation selected by the caller."""
     results = []
-    for recipient in recipients:
-        if recipient.enrolment_id:
-            with transaction.atomic():
-                current = FeedbackEventRecipient.objects.select_for_update().filter(
-                    pk=recipient.pk, enrolment_id=recipient.enrolment_id, revoked_at__isnull=True,
-                ).first()
-                if current is None:
-                    continue
-                current.token_hash = None
-                current.token_expires_at = None
-                current.invite_status = 'sent'
-                current.invitation_sent_at = timezone.now()
-                current.invitation_error = ''
-                current.save(update_fields=[
+    for selected in recipients:
+        with transaction.atomic():
+            recipient = FeedbackEventRecipient.objects.select_for_update(skip_locked=True).filter(
+                pk=selected.pk, event_id=event.pk, revoked_at__isnull=True,
+                invite_status__in=['pending', 'failed'], updated_at=selected.updated_at,
+            ).first()
+            if recipient is None:
+                continue
+            if recipient.enrolment_id:
+                recipient.token_hash = None
+                recipient.token_expires_at = None
+                recipient.invite_status = 'sent'
+                recipient.invitation_sent_at = timezone.now()
+                recipient.invitation_error = ''
+                recipient.save(update_fields=[
                     'token_hash', 'token_expires_at', 'invite_status',
                     'invitation_sent_at', 'invitation_error', 'updated_at',
                 ])
-                queue_confirmed_event_recipient(current)
-            results.append({'id': recipient.id, 'email': recipient.attendee_email, 'sent': True, 'channel': 'lms'})
-            continue
-        token = generate_token()
-        recipient.token_hash = hash_token(token)
-        recipient.token_expires_at = timezone.now() + TOKEN_TTL
-        recipient.invite_status = 'pending'
-        recipient.invitation_error = ''
-        recipient.save(update_fields=['token_hash', 'token_expires_at', 'invite_status', 'invitation_error', 'updated_at'])
-        link = event_feedback_link(token)
-        expiry_notice = f'This personal link expires in {TOKEN_TTL.days} days and must not be shared.'
-        subject, text, html = render_email(
-            event, recipient.attendee_name, link, 'post_event', notice=expiry_notice,
-        )
-        sent, detail = email_azure.send_mail(
-            to=recipient.attendee_email, subject=subject, html_body=html,
-            text_body=text, save_to_sent=True, attachments=[event_logo_attachment()],
-        )
-        recipient.invite_status = 'sent' if sent else 'failed'
-        recipient.invitation_sent_at = timezone.now() if sent else None
-        recipient.invitation_error = '' if sent else str(detail or 'Email delivery failed')[:1000]
-        recipient.save(update_fields=['invite_status', 'invitation_sent_at', 'invitation_error', 'updated_at'])
-        results.append({'id': recipient.id, 'email': recipient.attendee_email, 'sent': sent})
+                queue_confirmed_event_recipient(recipient)
+                results.append({'id': recipient.id, 'email': recipient.attendee_email, 'sent': True, 'channel': 'lms'})
+                continue
+            token = generate_token()
+            link = event_feedback_link(token)
+            expiry_notice = f'This personal link expires in {TOKEN_TTL.days} days and must not be shared.'
+            subject, text, html = render_email(
+                event, recipient.attendee_name, link, 'post_event', notice=expiry_notice,
+            )
+            sent, detail = email_azure.send_mail(
+                to=recipient.attendee_email, subject=subject, html_body=html,
+                text_body=text, save_to_sent=True, attachments=[event_logo_attachment()],
+            )
+            recipient.token_hash = hash_token(token)
+            recipient.token_expires_at = timezone.now() + TOKEN_TTL
+            recipient.invite_status = 'sent' if sent else 'failed'
+            recipient.invitation_sent_at = timezone.now() if sent else None
+            recipient.invitation_error = '' if sent else str(detail or 'Email delivery failed')[:1000]
+            recipient.save(update_fields=[
+                'token_hash', 'token_expires_at', 'invite_status', 'invitation_sent_at', 'invitation_error', 'updated_at',
+            ])
+            results.append({'id': recipient.id, 'email': recipient.attendee_email, 'sent': sent})
     return results
 
 

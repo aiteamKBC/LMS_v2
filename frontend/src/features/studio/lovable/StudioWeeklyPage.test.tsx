@@ -215,6 +215,25 @@ it.each(['commercial', 'apprenticeship'])('counts only required completion and r
   expect(JSON.stringify(assigned)).toBe(original);
 });
 
+it.each(['commercial', 'apprenticeship'])('does not let the weekly poster hold completed required progress below completion (%s)', async kind => {
+  const current = state();
+  current.points.data.weeks.W2.points = [];
+  const poster = { ...activity, id: 'POSTER', title: 'Week poster', expectedHours: 0.05,
+    sourceContentType: 'poster', status: 'not-started' as const,
+    studio: { poster: { url: 'https://example.test/poster.pdf', version: null } } };
+  const activities = [...Array.from({ length: 16 }, (_, index) => ({ ...activity, id: `DONE-${index}` })), poster];
+  const assigned = { ...plan, selectedWeek: { ...plan.selectedWeek!, activities } };
+  const original = JSON.stringify(assigned);
+  mocks.state = { ...current, identity: { kind, id: '42' }, weekly: { ...current.weekly, real: assigned } };
+  view();
+  expect(await screen.findByRole('img', { name: 'Week poster' })).toBeVisible();
+  expect(within(screen.getByText('Weekly progress').parentElement!).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+  expect(screen.getByText('16 of 16 required learning activities · 0 Learning Points')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Required only' }));
+  expect(within(screen.getByText('Weekly progress').parentElement!).getByText('100%')).toBeVisible();
+  expect(JSON.stringify(assigned)).toBe(original);
+});
+
 it('keeps an open optional activity mounted with its unsaved response when filtering', async () => {
   const current = state();
   mocks.state = { ...current, weekly: { ...current.weekly, real: { ...plan, selectedWeek: { ...plan.selectedWeek!, activities: [

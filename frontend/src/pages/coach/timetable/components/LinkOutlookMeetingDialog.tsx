@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { loadCoachLearners } from '@/api/coachingRecordings';
 import { CalendarEventDialog } from '@/components/feature/CalendarEventDialog';
 import { LearnerReviewTimelineDialog } from '../../shared/LearnerReviewTimelineDialog';
-import type { OutlookMeeting } from '../outlookCalendar';
+import type { OutlookMeeting, OutlookReviewLinkPurpose } from '../outlookCalendar';
 
 type Learner = { id: string; name: string };
 
@@ -12,7 +12,7 @@ interface Props {
   meeting: OutlookMeeting;
   dateLabel: string;
   onClose: () => void;
-  onLinked: () => void;
+  onLinked: (purpose: OutlookReviewLinkPurpose) => void;
 }
 
 export function LinkOutlookMeetingDialog({ coachEmail, viewingAsCoach, meeting, dateLabel, onClose, onLinked }: Props) {

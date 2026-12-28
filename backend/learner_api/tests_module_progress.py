@@ -182,24 +182,23 @@ class SharedModuleProgressTests(SimpleTestCase):
 
 
 class ModuleProgressEndpointTests(SimpleTestCase):
-    def call(self, account, *, error=None, method='get'):
-        source = SimpleNamespace(pk=201)
-        profile = SimpleNamespace(pk=101, enrolment_id=201)
+    def call(self, account, *, error=None, method='get', kind='commercial', source_id=201):
+        source, profile = SimpleNamespace(pk=source_id), SimpleNamespace(pk=101, enrolment_id=source_id)
         model = MagicMock()
         model.DoesNotExist = type('Missing', (Exception,), {})
         model.all_learners.get.return_value = source
-        request = getattr(RequestFactory(), method)('/learner_api/module-progress/commercial/201/')
+        request = getattr(RequestFactory(), method)(f'/learner_api/module-progress/{kind}/{source_id}/')
         request.login_account = account
         rows = [{'id': 'current:M1', 'title': 'Synthetic', 'completed': 1, 'total': 4, 'percent': 25}]
         with patch('login.permissions.authenticate_request', return_value=account), \
-             patch.dict('learner_api.learner_detail.SOURCE_MODELS', {'commercial': model}), \
+             patch.dict('learner_api.learner_detail.SOURCE_MODELS', {kind: model}), \
              patch('learner_api.models.LearnerProfile.objects') as manager, \
              patch('learner_api.learning_plan.install_canonical_training_plan_progress') as install, \
              patch.object(module_progress, 'canonical_module_progress', return_value=rows, side_effect=error) as shared:
             manager.using.return_value.get.return_value = profile
-            response = module_progress.learner_module_progress(request, kind='commercial', pk=201)
+            response = module_progress.learner_module_progress(request, kind=kind, pk=source_id)
         if method == 'get' and account is not None and getattr(account, 'role', None) in ('learner', 'staff') \
-                and (account.role != 'learner' or account.subject_id == 201):
+                and (account.role != 'learner' or account.subject_id == source_id):
             install.assert_called_once_with(source, profile)
         return response, shared, rows, source, profile
 
@@ -214,6 +213,19 @@ class ModuleProgressEndpointTests(SimpleTestCase):
         response, shared, *_ = self.call(SimpleNamespace(role='staff', subject_id=1))
         self.assertEqual(response.status_code, 200)
         shared.assert_called_once()
+
+    def test_both_learner_routes_use_each_requested_identity_and_keep_other_learners_denied(self):
+        for kind in ('commercial', 'apprenticeship'):
+            for source_id in (401, 402):
+                with self.subTest(kind=kind, source_id=source_id):
+                    account = SimpleNamespace(role='learner', subject_id=source_id)
+                    response, shared, rows, source, profile = self.call(account, kind=kind, source_id=source_id)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(json.loads(response.content), {'modules': rows})
+                    shared.assert_called_once_with(source, profile)
+                    response, shared, *_ = self.call(account, kind=kind, source_id=source_id + 1)
+                    self.assertEqual(response.status_code, 404)
+                    shared.assert_not_called()
 
     def test_other_learner_signed_out_employer_and_post_never_read(self):
         for account, method, status in [(SimpleNamespace(role='learner', subject_id=202), 'get', 404),

@@ -2,9 +2,11 @@ import { cleanup, fireEvent, render as testingRender, screen, waitFor, within } 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import Swal from 'sweetalert2';
+import * as coachTransport from '@/lib/coachFetch';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
-  cancelMigratedReviewMeeting, completeReviewInstance, fetchReviewInstanceForm, fetchPreviousReviewSession, saveReviewInstanceAnswers, submitMigratedReview,
+  bookMigratedReview, cancelMigratedReviewMeeting, completeReviewInstance, fetchCoachReviewSlots, fetchNextMcmSelection, fetchReviewInstanceForm,
+  fetchPreviousReviewSession, rescheduleMigratedReview, saveNextMcmSelection, saveReviewInstanceAnswers, submitMigratedReview,
   MCM_OUTCOMES_KEY, MCM_TARGETS_KEY, type ReviewInstanceFormDefinition,
 } from '@/api/reviewInstances';
 import { ReviewInstanceModal } from './ReviewInstanceModal';
@@ -15,7 +17,9 @@ const coachViewAs = vi.hoisted(() => ({ enabled: false }));
 
 vi.mock('@/api/reviewInstances', async original => ({
   ...await original<typeof import('@/api/reviewInstances')>(),
-  cancelMigratedReviewMeeting: vi.fn(), completeReviewInstance: vi.fn(), fetchReviewInstanceForm: vi.fn(), saveReviewInstanceAnswers: vi.fn(), submitMigratedReview: vi.fn(),
+  bookMigratedReview: vi.fn(), fetchCoachReviewSlots: vi.fn(), fetchNextMcmSelection: vi.fn(), saveNextMcmSelection: vi.fn(),
+  cancelMigratedReviewMeeting: vi.fn(), completeReviewInstance: vi.fn(), fetchReviewInstanceForm: vi.fn(), rescheduleMigratedReview: vi.fn(),
+  saveReviewInstanceAnswers: vi.fn(), submitMigratedReview: vi.fn(),
   fetchPreviousReviewSession: vi.fn(),
 }));
 vi.mock('@/hooks/useCoachIdentity', () => ({ useCoachIdentity: () => ({
@@ -165,6 +169,129 @@ it('shows an existing next MCM and opens rescheduling without Yes/No controls', 
   await waitFor(() => expect(saveReviewInstanceAnswers).toHaveBeenCalledTimes(2));
   expect(vi.mocked(saveReviewInstanceAnswers).mock.calls[1][1]).toMatchObject({ confirmation: 'yes', 'next-date': '2026-07-22' });
   expect(vi.mocked(saveReviewInstanceAnswers).mock.calls[1][1]).not.toHaveProperty('reason');
+});
+
+it('recommends the next Aptem MCM but saves and reopens an earlier choice from review history', async () => {
+  const currentKey = 'imported-review:current';
+  const earlierKey = 'imported-review:earlier';
+  const firstKey = 'imported-review:first';
+  const laterKey = 'imported-review:later';
+  const currentForm: ReviewInstanceFormDefinition = {
+    ...definition, source: 'aptem', migratedForm: true, mcmPlanning: undefined, answerVersion: 'version-1',
+    instance: { ...definition.instance, id: currentKey },
+    template: { ...definition.template, reviewTypeCode: 'aptem_mcm' },
+    booking: { booked: true, canBook: false, canReschedule: true, conflict: false, eventKey: currentKey,
+      scheduledDate: '2098-12-17', scheduledTime: '12:00', durationMinutes: 60, meetingLink: null, syncState: 'synced',
+      status: 'in-progress' },
+    sections: [{ ...definition.sections[0], fields: [{ id: 'confirmation', title: NEXT_MEETING_QUESTION,
+      fieldType: 'boolean', required: false, displayOrder: 1, configuration: {} }] }],
+  };
+  const bookableForm: ReviewInstanceFormDefinition = {
+    ...currentForm,
+    instance: { ...currentForm.instance, id: earlierKey, status: 'not-scheduled', targetDate: '2098-10-24' },
+    booking: { booked: false, canBook: true, conflict: false, eventKey: null,
+      scheduledDate: null, scheduledTime: null, durationMinutes: null, meetingLink: null, syncState: null },
+  };
+  const aptemEvent = (eventKey: string, detail: Partial<CoachCalendarEvent>): CoachCalendarEvent => ({
+    id: eventKey, eventKey, learnerId: '1', source: 'mcr', type: 'coaching', reviewSource: 'aptem',
+    importedReviewType: 'Monthly Coaching Meeting', title: 'Monthly Coaching Meeting', status: 'not-scheduled', ...detail,
+  });
+  const rows = [
+    aptemEvent(currentKey, { sequence: 5, targetDate: '2098-11-24', status: 'in-progress', sourceStatus: 'in-progress',
+      scheduledDate: '2098-12-17', scheduledTime: '12:00', bookingReserved: true, calendarEventKey: currentKey, syncState: 'synced' }),
+    aptemEvent(firstKey, { sequence: 7, targetDate: '2098-12-24' }),
+    aptemEvent(laterKey, { sequence: 8, targetDate: '2099-01-23' }),
+  ];
+  const history = [
+    aptemEvent('imported-review:previous-one', { sequence: 1, targetDate: '2098-07-24', status: 'completed' }),
+    aptemEvent('imported-review:previous-two', { sequence: 2, targetDate: '2098-08-24', status: 'completed' }),
+    aptemEvent(earlierKey, { sequence: 4, targetDate: '2098-10-24' }),
+    aptemEvent('imported-review:completed', { sequence: 6, targetDate: '2098-11-27', status: 'completed' }),
+    aptemEvent('imported-review:someone-else', { learnerId: '2', sequence: 9, targetDate: '2099-02-24' }),
+  ];
+  const fetchHistory = vi.spyOn(coachTransport, 'coachFetch').mockImplementation(async url => {
+    return Response.json(url === '/coach_api/coach/learners/1/reviews' ? { events: history } : { link: null });
+  });
+  let selectedKey: string | null = null;
+  const date = '2099-01-28';
+  const rescheduledCurrentDate = '2099-01-27';
+  vi.mocked(fetchReviewInstanceForm).mockImplementation(async id => id === currentKey ? currentForm : bookableForm);
+  vi.mocked(fetchNextMcmSelection).mockImplementation(async () => ({ reviewKey: selectedKey }));
+  vi.mocked(saveNextMcmSelection).mockImplementation(async (_review, key) => {
+    selectedKey = key;
+    return { reviewKey: key };
+  });
+  vi.mocked(fetchCoachCalendarEvents).mockImplementation(async () => ({ events: rows }));
+  vi.mocked(fetchCoachReviewSlots).mockResolvedValue(['09:00']);
+  vi.mocked(rescheduleMigratedReview).mockImplementation(async () => {
+    rows[0] = { ...rows[0], scheduledDate: rescheduledCurrentDate, scheduledTime: '09:00' };
+    return { ...currentForm, booking: { ...currentForm.booking!, scheduledDate: rescheduledCurrentDate, scheduledTime: '09:00' } };
+  });
+  vi.mocked(bookMigratedReview).mockImplementation(async () => {
+    history[2] = { ...history[2], status: 'scheduled', scheduledDate: date, scheduledTime: '09:00',
+      calendarEventKey: earlierKey, bookingReserved: true, syncState: 'synced' };
+    return { ...bookableForm, instance: { ...bookableForm.instance, status: 'scheduled' },
+      booking: { ...bookableForm.booking!, booked: true, eventKey: earlierKey, scheduledDate: date,
+        scheduledTime: '09:00', durationMinutes: 60, syncState: 'synced' } };
+  });
+  const open = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <MemoryRouter><ReviewInstanceModal instanceId={currentKey} onClose={vi.fn()} presentation="page" /></MemoryRouter>
+  </QueryClientProvider>);
+  const view = open();
+  fireEvent.click(await screen.findByRole('button', { name: 'Book next Monthly Coaching Meeting' }));
+  const picker = screen.getByRole('dialog', { name: 'Choose the next Monthly Coaching Meeting' });
+  const timeline = within(picker).getByRole('region', { name: 'Monthly coaching programme timeline' });
+  const recommended = within(timeline).getByRole('button', { name: /MCM 7.*Planned.*Recommended/ });
+  expect(recommended).toHaveFocus();
+  expect(recommended).toHaveAttribute('aria-pressed', 'true');
+  await within(timeline).findByText('MCM 1');
+  expect(fetchHistory).toHaveBeenCalledWith('/coach_api/coach/learners/1/reviews', expect.anything());
+  for (const historicalLabel of ['MCM 1', 'MCM 2', 'MCM 6']) {
+    expect(within(timeline).getByText(historicalLabel).closest('li')).toHaveAttribute('data-readonly', 'true');
+  }
+  expect(within(timeline).queryByText('MCM 9')).not.toBeInTheDocument();
+  expect(bookMigratedReview).not.toHaveBeenCalled();
+  expect(within(timeline).getByRole('button', { name: /MCM 8/ })).toBeEnabled();
+  fireEvent.click(within(timeline).getByRole('button', { name: /MCM 5.*In Progress.*Current review/ }));
+  fireEvent.click(within(picker).getByRole('button', { name: 'Reschedule' }));
+  const currentBooking = await screen.findByRole('dialog', { name: 'Reschedule Monthly Coaching Meeting' });
+  fireEvent.change(await within(currentBooking).findByLabelText('Date'), { target: { value: rescheduledCurrentDate } });
+  const currentTime = within(currentBooking).getByLabelText('Time');
+  await waitFor(() => expect(within(currentTime).getByRole('option', { name: '09:00' })).toBeInTheDocument());
+  fireEvent.change(currentTime, { target: { value: '09:00' } });
+  fireEvent.click(within(currentBooking).getByRole('button', { name: 'Save new time' }));
+  await waitFor(() => expect(currentBooking).not.toBeInTheDocument());
+  expect(rescheduleMigratedReview).toHaveBeenCalledExactlyOnceWith(currentKey,
+    expect.objectContaining({ scheduledDate: rescheduledCurrentDate }), currentForm.booking);
+  expect(saveNextMcmSelection).not.toHaveBeenCalled();
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Book next Monthly Coaching Meeting' }));
+  const nextPicker = screen.getByRole('dialog', { name: 'Choose the next Monthly Coaching Meeting' });
+  const earlier = within(nextPicker).getByRole('button', { name: /MCM 4/ });
+  fireEvent.click(earlier);
+  expect(earlier).toHaveAttribute('aria-pressed', 'true');
+  expect(within(nextPicker).getByRole('button', { name: /MCM 7.*Recommended/ })).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.queryByRole('dialog', { name: 'Schedule Monthly Coaching Meeting' })).not.toBeInTheDocument();
+  fireEvent.click(within(nextPicker).getByRole('button', { name: 'Book meeting' }));
+
+  const booking = await screen.findByRole('dialog', { name: 'Schedule Monthly Coaching Meeting' });
+  fireEvent.change(await within(booking).findByLabelText('Date'), { target: { value: date } });
+  const time = within(booking).getByLabelText('Time');
+  await waitFor(() => expect(within(time).getByRole('option', { name: '09:00' })).toBeInTheDocument());
+  fireEvent.change(time, { target: { value: '09:00' } });
+  fireEvent.click(within(booking).getByRole('button', { name: 'Confirm booking' }));
+  await waitFor(() => expect(saveNextMcmSelection).toHaveBeenCalledWith(currentKey, earlierKey, null));
+  expect(bookMigratedReview).toHaveBeenCalledExactlyOnceWith(earlierKey, expect.objectContaining({ scheduledDate: date }));
+  expect(await screen.findByText(/Next MCM booked for/)).toHaveTextContent('28 Jan 2099 at 09:00');
+  view.unmount();
+  open();
+  expect(await screen.findByText(/Next MCM booked for/)).toHaveTextContent('28 Jan 2099 at 09:00');
+  fireEvent.click(screen.getByRole('button', { name: 'Reschedule next Monthly Coaching Meeting' }));
+  const reopened = screen.getByRole('dialog', { name: 'Choose the next Monthly Coaching Meeting' });
+  expect(within(reopened).getByRole('button', { name: /MCM 4.*Scheduled.*Selected for this review/ }))
+    .toHaveAttribute('aria-pressed', 'true');
+  expect(within(reopened).getByRole('button', { name: /MCM 7.*Recommended/ })).toBeEnabled();
+  expect(within(reopened).getByRole('button', { name: 'Reschedule' })).toBeEnabled();
 });
 
 it('cancels an imported meeting without changing the review status', async () => {
@@ -373,10 +500,14 @@ it('returns from the final step to each missing target detail before submitting'
 
   fireEvent.change(screen.getByRole('textbox', { name: /Expected evidence \*/ }), { target: { value: 'Portfolio item two' } });
   fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
-  expect(screen.getByLabelText(/Target month and year/)).toHaveFocus();
+  expect(screen.getByRole('combobox', { name: 'Month' })).toHaveFocus();
   expect(submitMigratedReview).not.toHaveBeenCalled();
 
-  fireEvent.change(screen.getByLabelText(/Target month and year/), { target: { value: '2026-07' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Month' }), { target: { value: '03' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
+  expect(screen.getByRole('combobox', { name: 'Year' })).toHaveFocus();
+  expect(submitMigratedReview).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Year' }), { target: { value: '2027' } });
   expect(screen.queryByRole('button', { name: /Agreed targets incomplete/ })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Complete review' }));
   await waitFor(() => expect(submitMigratedReview).toHaveBeenCalledOnce());
@@ -420,7 +551,8 @@ it('saves a target month and prior outcomes on the native MCM', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Add target' }));
   fireEvent.change(screen.getByRole('textbox', { name: /Target \/ action \*/ }), { target: { value: 'Finish module two' } });
   fireEvent.change(screen.getByRole('textbox', { name: /Expected evidence \*/ }), { target: { value: 'Portfolio item two' } });
-  fireEvent.change(screen.getByLabelText(/Target month and year/), { target: { value: '2026-07' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Month' }), { target: { value: '07' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Year' }), { target: { value: '2026' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
 
   await waitFor(() => expect(saveReviewInstanceAnswers).toHaveBeenCalledOnce());
@@ -465,7 +597,8 @@ it('saves imported PR targets separately from template answers and follows up th
   fireEvent.click(screen.getByRole('button', { name: 'Add target' }));
   fireEvent.change(screen.getByRole('textbox', { name: /Target \/ action \*/ }), { target: { value: 'Finish module two' } });
   fireEvent.change(screen.getByRole('textbox', { name: /Expected evidence \*/ }), { target: { value: 'Portfolio item two' } });
-  fireEvent.change(screen.getByLabelText(/Target month and year/), { target: { value: '2026-07' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Month' }), { target: { value: '07' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Year' }), { target: { value: '2026' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
 
   await waitFor(() => expect(saveReviewInstanceAnswers).toHaveBeenCalledOnce());
@@ -504,7 +637,8 @@ it('saves imported Aptem MCM targets as months too', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Add target' }));
   fireEvent.change(screen.getByRole('textbox', { name: /Target \/ action \*/ }), { target: { value: 'Finish module two' } });
   fireEvent.change(screen.getByRole('textbox', { name: /Expected evidence \*/ }), { target: { value: 'Portfolio item two' } });
-  fireEvent.change(screen.getByLabelText(/Target month and year/), { target: { value: '2026-12' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Month' }), { target: { value: '12' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Year' }), { target: { value: '2026' } });
   expect(screen.queryByLabelText(/Deadline date and time/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
 

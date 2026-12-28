@@ -95,7 +95,7 @@ export default function MyLearningPage({ view = 'catalogue' }: { view?: 'catalog
   const quizzes = useLearnerQuizzes(kind as LearnerKind | undefined, id, isInitialized && tab === 'quizzes' && mode === 'courses');
   // The map presents the same owned courses and source sections as My Learning.
   const planOnly = location.pathname.startsWith('/learner/training-plan');
-  const catalogue = useMyLearningCatalogue(kind as LearnerKind | undefined, id, isInitialized && tab === 'modules' && mode === 'courses', planOnly);
+  const catalogue = useMyLearningCatalogue(kind as LearnerKind | undefined, id, isInitialized && ((tab === 'modules' && mode === 'courses') || mode === 'free'), planOnly);
   const subjectOpen = view === 'catalogue' && mode === 'courses' && tab === 'modules'
     && !!(courseParams.get('subject') || courseParams.get('module') || courseParams.get('activity'));
   useEffect(() => {
@@ -165,7 +165,7 @@ export default function MyLearningPage({ view = 'catalogue' }: { view?: 'catalog
           ) : !isRealMode ? (
             <Panel><EmptyState size="sm" title="No learner selected" description="Open this page from a learner record." /></Panel>
           ) : mode === 'free' ? (
-            <FreeCoursesTab kind={kind} id={id} readOnly={!canProgress} />
+            <FreeCoursesTab kind={kind} id={id} readOnly={!canProgress} catalogue={catalogue} />
           ) : (
             <>
               {view === 'catalogue' && !subjectOpen && <LearningHero />}

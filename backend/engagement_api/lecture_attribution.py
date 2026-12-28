@@ -15,6 +15,7 @@ from uuid import UUID
 from django.db import connection, transaction
 from django.utils import timezone
 
+from coach_api import graph_delivery, graph_wakeup
 from curriculum_api.recording_identities import policy, teaching_aliases
 from curriculum_api.meetings.domain.session_media_policy import active_artifacts, prelecture_artifact
 from curriculum_api.tutor_video_evidence import saved_cues
@@ -309,6 +310,33 @@ def enqueue(delivery, scheduled_name):
         cursor.execute(f'''INSERT INTO {TABLE} (delivery_id,scheduled_name,state,reason,next_check_at)
             VALUES (%s,%s,'pending','awaiting_evidence',now()) ON CONFLICT DO NOTHING''',
                        [delivery.pk, scheduled_name])
+        if cursor.rowcount:
+            _wake_matcher(new_delivery=True)
+
+
+def _wake_matcher(*, new_delivery=False):
+    if not graph_wakeup.enabled():
+        return
+    from . import lecture_mail
+    if lecture_mail.deployed():
+        # Feedback delivery already signals once after adding its recipients.
+        if not new_delivery:
+            graph_wakeup.notify('mail')
+    else:
+        from .quality_ticket_runtime import wake_worker
+        transaction.on_commit(wake_worker)
+
+
+def evidence_refreshed(delivery_ids):
+    """Only pending rows can be brought forward by a scoped session import."""
+    if not delivery_ids or not graph_delivery.enabled() or connection.vendor != 'postgresql':
+        return
+    with connection.cursor() as cursor:
+        cursor.execute(f"""UPDATE {TABLE} SET next_check_at=now()
+            WHERE delivery_id=ANY(%s) AND state='pending' AND next_check_at>now()
+              AND created_at>now()-interval '24 hours'""", [delivery_ids])
+        if cursor.rowcount:
+            _wake_matcher()
 
 
 def resolve(delivery_id, directory):
@@ -345,13 +373,15 @@ def resolve(delivery_id, directory):
             if timezone.now() - row[0] >= timedelta(hours=24):
                 value = Decision('review', value.reason)
             else:
-                retry_at = timezone.now() + timedelta(minutes=5)
+                now = timezone.now()
+                delay = graph_delivery.next_check(row[0], now) if graph_delivery.enabled() else 300
+                retry_at = now + timedelta(seconds=delay)
         if delivery.tutor_name and delivery.tutor_name != value.name:
             value = Decision('review', 'existing_label_changed')
             retry_at = None
         if (value.state == 'review' and not delivery.tutor_name
                 and timezone.now() - row[0] < timedelta(hours=24)):
-            retry_at = timezone.now() + timedelta(hours=4)
+            retry_at = timezone.now() + timedelta(seconds=graph_delivery.GRAPH_RECOVERY)
         if value.state == 'verified':
             FeedbackDelivery.objects.filter(pk=delivery_id).update(tutor_name=value.name, updated_at=timezone.now())
         cursor.execute(f'''UPDATE {TABLE} SET state=%s,reason=%s,resolved_name=%s,next_check_at=%s,
@@ -379,8 +409,10 @@ def process_pending(limit=25):
             logger.warning('Could not match feedback lecturer for delivery %s (%s)', pk, type(exc).__name__)
             with connection.cursor() as cursor:
                 cursor.execute(f"""UPDATE {TABLE} SET state='review', reason='evidence_unavailable',
-                    next_check_at=CASE WHEN created_at>now()-interval '24 hours' THEN now()+interval '4 hours' END,
+                    next_check_at=CASE WHEN created_at>now()-interval '24 hours'
+                        THEN now()+%s * interval '1 second' END,
                     revision=revision+1,updated_at=now()
-                    WHERE delivery_id=%s AND state IN ('pending','review') AND next_check_at<=now()""", [pk])
+                    WHERE delivery_id=%s AND state IN ('pending','review') AND next_check_at<=now()""",
+                    [graph_delivery.GRAPH_RECOVERY, pk])
             result['failed'] += 1
     return dict(result)

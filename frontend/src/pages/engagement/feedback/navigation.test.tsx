@@ -53,13 +53,13 @@ it('closes the assigned list in one step after paging through recipients', async
   vi.mocked(feedbackApi.recipients).mockImplementation(async (_id, _search, page = 1) => ({
     recipients: [], sources: [], lectures: [], total: 51, page, pageSize: 50,
   }));
-  fireEvent.click(await screen.findByRole('button', { name: '2' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'View list of assignments for Workshop feedback (2)' }));
   const dialog = await screen.findByRole('dialog');
   fireEvent.click(await within(dialog).findByRole('button', { name: 'Next' }));
   expect(await within(dialog).findByText('Page 2 of 2')).toBeVisible();
   fireEvent.click(within(dialog).getByRole('button', { name: 'Back' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-  expect(screen.getByRole('button', { name: '2' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'View list of assignments for Workshop feedback (2)' })).toBeVisible();
 });
 
 it('shows the email status and London send time for each lecture recipient', async () => {
@@ -77,7 +77,7 @@ it('shows the email status and London send time for each lecture recipient', asy
     { ...lecture, key: 'lecture-1-13', learnerId: '13', learnerName: 'Example learner C', assignmentEmail: { status: 'uncertain', sentAt: null } },
     { ...lecture, key: 'lecture-1-14', learnerId: '14', learnerName: 'Example learner D' },
   ]);
-  fireEvent.click(await screen.findByRole('button', { name: '2' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'View list of assignments for Workshop feedback (2)' }));
   const dialog = await screen.findByRole('dialog');
   const sent = (await within(dialog).findByText('Example learner A')).closest('tr')!;
   expect(within(dialog).getByRole('columnheader', { name: 'Email status' })).toBeInTheDocument();
@@ -113,7 +113,7 @@ it('shows the same MCM email status in the coach and daily views', async () => {
     selectedTotal: 1, page: 1, pageSize: 25, pages: 1,
   }));
   setupAssigned('post_mcm_review');
-  fireEvent.click(await screen.findByRole('button', { name: '2' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'View list of assignments for Workshop feedback (2)' }));
   const dialog = await screen.findByRole('dialog');
   fireEvent.click(await within(dialog).findByRole('button', { name: /Example coach/ }));
   fireEvent.click(await within(dialog).findByText('Example learner'));
@@ -126,7 +126,7 @@ it('shows the same MCM email status in the coach and daily views', async () => {
   expect(within(daily).getByText(/20:15 BST/)).toBeVisible();
   fireEvent.click(within(dialog).getByRole('button', { name: 'Back' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-  expect(screen.getByRole('button', { name: '2' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'View list of assignments for Workshop feedback (2)' })).toBeVisible();
 });
 
 function HistoryControls() {

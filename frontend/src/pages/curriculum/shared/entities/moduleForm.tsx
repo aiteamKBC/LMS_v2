@@ -172,6 +172,26 @@ function isSelectableProgramme(programme: CurriculumProgramme): boolean {
   return !archived && !inactive;
 }
 
+export function TutorCoverChoice({ previous, keep, disabled, onChange }: {
+  previous: string;
+  keep: boolean;
+  disabled: boolean;
+  onChange: (keep: boolean) => void;
+}) {
+  return (
+    <div className="text-[12px] text-foreground-600">
+      <p>Saving updates the tutor on active Teams calendars with upcoming sessions. No invitations will be sent.</p>
+      {previous && normaliseKey(previous) !== UNASSIGNED && (
+        <label className="mt-2 flex items-start gap-2">
+          <input type="checkbox" checked={keep} disabled={disabled}
+            onChange={event => onChange(event.target.checked)} className="mt-0.5 h-4 w-4 accent-primary-600" />
+          <span>Keep {previous} as cover if already invited. Untick to remove them, unless they organise the meeting.</span>
+        </label>
+      )}
+    </div>
+  );
+}
+
 export function ModuleFormDrawer({
   open,
   module,
@@ -284,6 +304,7 @@ export function ModuleFormDrawer({
   // record of who has actually been written to lives in the assignment ledger
   // and is read back below, so nothing here has to be remembered between opens.
   const [notifyTutor, setNotifyTutor] = useState(false);
+  const [keepTutorCover, setKeepTutorCover] = useState(true);
   // What the ledger says about the selected tutor and this module's deliveries.
   // null while it is being read, or when there is nothing to ask about yet.
   const [tutorEmailStatus, setTutorEmailStatus] = useState<TutorAssignmentEmailStatus | null>(null);
@@ -598,6 +619,7 @@ export function ModuleFormDrawer({
     setTargetEndDate(coEdit.take(verdict, 'targetEndDate', initial.targetEndDate));
     setTutor(coEdit.take(verdict, 'tutor', initial.tutor));
     setNotifyTutor(false);
+    setKeepTutorCover(true);
     setStatus(coEdit.take(verdict, 'status', initial.status));
     setDescription(coEdit.take(verdict, 'description', initial.description));
     setColor(coEdit.take(verdict, 'color', initial.color));
@@ -1466,6 +1488,7 @@ export function ModuleFormDrawer({
           startDate: startDate || undefined,
           endDate: endDate || undefined,
           tutor: tutorIdentity,
+          ...(assigningTutor ? { teamsTutorChange: keepTutorCover ? 'keep' as const : 'replace' as const } : {}),
           allowTutorConflict: overrideGroupIds.current.has(primaryGroupId || module.id)
             || (Boolean(tutorClash) && !checkingTutors) || undefined,
           programmeId: programme ? programmeIdentity(programme) : programmeId || undefined,
@@ -1504,6 +1527,12 @@ export function ModuleFormDrawer({
         // nothing has been written, so no group attachment has run either.
         if (!outcome.saved) return;
         const patchResult = outcome.result;
+        if (patchResult?.teamsTutorSync?.needsReview) {
+          await showCurriculumAlert({
+            title: 'Module saved. Check Teams invitations',
+            text: 'Teams could not confirm every tutor change. Open the module’s Teams calendar and review the people and roles before the next session.',
+          });
+        }
         // Named by the save when the edit moved the dates the module's Teams
         // series was built from. Empty for a module with no calendar, which is
         // most of them.
@@ -1990,12 +2019,16 @@ export function ModuleFormDrawer({
           <FormField label="Tutor" required={Boolean(selectedGroups.length)} hint={tutorHint}>
             <SelectControl
               value={notificationTutorId}
-              onChange={pickNotificationTutor}
+              onChange={value => { pickNotificationTutor(value); setKeepTutorCover(true); }}
               options={tutorOptions}
               placeholder="Select a tutor"
             />
             {notificationError && <span role="alert" className="mt-1 block text-[11px] text-amber-700">{notificationError}<button type="button" onClick={() => setNotificationRevision(value => value + 1)} className="ml-2 underline">Retry tutor directory</button></span>}
           </FormField>
+          {module && assigningTutor && (
+            <TutorCoverChoice previous={cleanText(baseline.current?.tutor)} keep={keepTutorCover}
+              disabled={saving} onChange={setKeepTutorCover} />
+          )}
           {/*
             Shown whenever the module has a tutor, not only while one is being
             chosen: this is where you see whether that tutor has been told, and

@@ -115,6 +115,10 @@ def shared_rect(frame, layout):
         rect = wide_shared_rect(frame)
         if rect is not None:
             return rect
+    return _standard_shared_rect(frame, layout)
+
+
+def _standard_shared_rect(frame, layout):
     x, y, w, h = layout['screen']
     for rect in ((x, y, w, h), (x, y + round(20 * frame.shape[0] / 1080), w, h)):
         if _shared_layout_at(frame, rect):
@@ -129,6 +133,37 @@ def shared_layout(frame, layout):
     return shared_rect(frame, layout) is not None
 
 
+def reviewed_dark_slide(frame):
+    """Recognise a specific dark deck inside the standard 1080p share pane.
+
+    A Teams gallery, title slate and blank screen can all be predominantly
+    dark. Require the observed navy slide border on all four sides, light
+    heading, footer and body text, and the separate participant rail gap.
+    This detector is only used on an independently reviewed source hash.
+    """
+    import cv2
+    if frame.shape != (1080, 1920, 3):
+        return False
+
+    def fraction(mask):
+        return cv2.countNonZero(mask) / mask.size
+
+    pane = frame[90:986, :1592]
+    navy = cv2.inRange(pane, (22, 11, 2), (34, 23, 14))
+    if (fraction(navy[:, :32]) < .91 or fraction(navy[:, -32:]) < .90
+            or fraction(navy[:24]) < .90 or fraction(navy[-24:]) < .90
+            or fraction(navy) < .40):
+        return False
+    for area, floor in ((frame[:88, :1592], .97), (frame[988:, :1592], .95),
+                        (frame[324:389, 1592:], .95)):
+        if fraction(cv2.inRange(area, (0, 0, 0), (44, 44, 44))) < floor:
+            return False
+    ink = cv2.inRange(pane, (112, 112, 112), (255, 255, 255))
+    return (fraction(ink[28:176]) >= .012 and fraction(ink[800:]) >= .003
+            and fraction(ink[176:800]) >= .004
+            and sum(cv2.countNonZero(ink[y:y+22]) > 50 for y in range(22, 880, 22)) >= 8)
+
+
 def wide_geometry(width, height):
     def rect(values):
         return tuple(round(v * (width / 1920 if i % 2 == 0 else height / 1080))
@@ -140,7 +175,29 @@ def wide_geometry(width, height):
             'labels': [rect((1676, 124 + 155*i, 242, 26)) for i in range(7)]}
 
 
-def wide_shared_rect(frame):
+def _wide_camera_columns(frame, screen, dark):
+    """Locate complete 1080p picture columns before checking their name strips."""
+    if frame.shape != (1080, 1920, 3):
+        return
+    rail = frame[:, 1676:1918]
+    # The short columns end above a separate bottom strip. In full-height
+    # columns the picture is letterboxed with a black gap before each name.
+    # First picture row, pitch, count, name offset, safe crop height, label height.
+    profiles = [(94, 326, 3, 202, 132, 26), (66, 270, 4, 174, 132, 26)]
+    if dark(rail[939:972]) >= .95:
+        profiles.extend(((46, 232, 4, 157, 132, 22), (24, 186, 5, 135, 124, 22)))
+    for first, pitch, count, offset, height, label_height in profiles:
+        rows = range(first, first + count * pitch, pitch)
+        labels = [(1676, y + offset, 242, label_height) for y in rows]
+        if all(dark(rail[y-15:y-3]) >= .95
+               and dark(rail[y:y+120]) < .85
+               and (pitch < 270 or dark(rail[y+142:y+165]) >= .95)
+               for y in rows):
+            yield {'screen': screen, 'labels': labels,
+                   'cameras': [(1676, y + 4, 242, height) for y in rows]}
+
+
+def _wide_layout(frame):
     """Called only for a reviewed, hash-bound share; never a global fallback."""
     import cv2
     height, width = frame.shape[:2]
@@ -153,14 +210,36 @@ def wide_shared_rect(frame):
     footer = frame[min(height-1, y+h+2):, :w]
     remainder = footer[:, round(330*width/1920):]
     names = cv2.countNonZero(cv2.inRange(remainder, (161, 161, 161), (255, 255, 255)))
+    if (dark(frame[:max(1, y-2), :w]) < .97 or dark(footer) < .95
+            or names > max(3, round(width*height*8/(1920*1080)))
+            or dark(crop(frame, layout['screen'])) > .50):
+        return None
+    # Before other cameras join, one 326px cell may be the entire rail.
+    # Empty space below it would also satisfy the seven-camera gap test.
+    if (width, height) == (1920, 1080):
+        rail = frame[:, 1676:1918]
+        if (dark(rail[:92]) >= .99 and dark(rail[94:232]) < .85
+                and dark(rail[236:296]) >= .99 and dark(rail[324:]) >= .999):
+            label = (1676, 296, 242, 26)
+            if cv2.countNonZero(cv2.inRange(crop(frame, label), (161, 161, 161), (255, 255, 255))) <= 15:
+                return None
+            return {'screen': layout['screen'], 'labels': [label], 'cameras': [(1676, 98, 242, 132)]}
+    matches = list(_wide_camera_columns(frame, layout['screen'], dark))
+    # A missing name can make a letterbox look like a seven-cell gap.
+    # Reject the transition before it can fall back to a different camera crop.
+    if any(cv2.countNonZero(cv2.inRange(crop(frame, label), (161, 161, 161), (255, 255, 255))) <= 15
+           for candidate in matches for label in candidate['labels']):
+        return None
     gaps = [frame[round((150+155*i)*height/1080):round((155+155*i)*height/1080), w:]
             for i in range(6)]
-    if (dark(frame[:max(1, y-2), :w]) >= .97 and dark(footer) >= .95
-            and names <= max(3, round(width*height*8/(1920*1080)))
-            and sum(dark(gap) >= .90 for gap in gaps) >= 3
-            and dark(crop(frame, layout['screen'])) <= .50):
-        return layout['screen']
-    return None
+    if sum(dark(gap) >= .90 for gap in gaps) >= 3:
+        matches.append(layout)
+    return matches[0] if len(matches) == 1 else None
+
+
+def wide_shared_rect(frame):
+    layout = _wide_layout(frame)
+    return layout['screen'] if layout else None
 
 
 class CameraTracker:
@@ -346,11 +425,19 @@ class CameraTracker:
 
     def compose(self, frame, speaker_id, speaker_name, second, *, camera_enabled):
         cv, np = self.cv, self.np
-        screen = shared_rect(frame, self.layout)
+        wide = _wide_layout(frame) if self.layout.get('approved_wide_share') is True else None
+        screen = wide['screen'] if wide else _standard_shared_rect(frame, self.layout)
         camera_tracker = self
-        if self.layout.get('approved_wide_share') is True and screen == wide_geometry(self.width, self.height)['screen']:
+        if (screen is None and self.layout.get('approved_dark_slides') is True
+                and reviewed_dark_slide(frame) and self.content_without_faces(frame)):
+            screen = self.layout['screen']
+            self.stats['dark_slide_frames'] = self.stats.get('dark_slide_frames', 0) + 1
+        # A slot and its name cache only belong to one uninterrupted rail.
+        if getattr(self, 'wide_view', None) is not None and self.wide_view.layout != wide:
+            self.wide_view = None
+        if wide:
             if getattr(self, 'wide_view', None) is None:
-                self.wide_view = WideShareTracker(self)
+                self.wide_view = WideShareTracker(self, wide)
             camera_tracker = self.wide_view
             # This pane can also hold a full speaker. Its current name must
             # match the trusted teaching speaker before any main pixels pass.
@@ -405,16 +492,6 @@ class CameraTracker:
         return canvas
 
 
-class WideShareTracker(CameraTracker):
-    def __init__(self, parent):
-        self.__dict__ = parent.__dict__.copy()
-        self.parent = parent
-        self.layout = wide_geometry(parent.width, parent.height)
-        self.active = self.last_slot = self.last_signature = None
-        self.last_verified = -100
-        self.next_names = self.next_reacquire = 0
-        self.names = {}
-
     def content_without_faces(self, frame):
         """A speaker transition must use face verification, never the share crop.
 
@@ -433,6 +510,17 @@ class WideShareTracker(CameraTracker):
         self.content_face_key = key
         self.content_face_free = faces is None or len(faces) == 0
         return self.content_face_free
+
+
+class WideShareTracker(CameraTracker):
+    def __init__(self, parent, layout=None):
+        self.__dict__ = parent.__dict__.copy()
+        self.parent = parent
+        self.layout = layout or wide_geometry(parent.width, parent.height)
+        self.active = self.last_slot = self.last_signature = None
+        self.last_verified = -100
+        self.next_names = self.next_reacquire = 0
+        self.names = {}
 
     def presenter_matches(self, frame, speaker_name):
         from .tutor_video_names import NameReader

@@ -43,6 +43,131 @@ class TutorVideoJobsTests(TestCase):
     def transfer(self):
         return jobs.transfer_if_required(self.asset, {}, self.asset.source_at_start)
 
+    def held_import(self):
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='false'):
+            self.transfer()
+        self.asset.status = 'failed'
+        self.asset.scope['recording_retry'] = {'failures': 223}
+        self.asset.save()
+        job = CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
+        job.scope.update(state='review_required', reason='shared_content_not_confirmed')
+        job.save()
+        return job
+
+    def test_privacy_hold_does_not_spend_retry_budget_or_starve_next_recording(self):
+        from curriculum_api.recording_retry import run_pending
+        job = self.held_import()
+        next_asset = CurriculumVideoImport.objects.create(
+            target_kind='live_session', target_id='series', component_id='next',
+            title='Next part', fingerprint=uuid.uuid4().hex, status='queued')
+        with patch('curriculum_api.video_imports.process') as process:
+            self.assertEqual(run_pending(1, kinds=('live_session',), series_ids=['series']), 1)
+            process.assert_called_once_with(next_asset.pk)
+        self.asset.refresh_from_db()
+        self.assertEqual(self.asset.scope['recording_retry'], {'failures': 223})
+        self.assertIsNone(self.asset.lease_until)
+        # The normal recovery path makes a repaired job eligible immediately.
+        job.scope.update(state='waiting', reason='')
+        job.save()
+        with patch('curriculum_api.video_imports.process') as process:
+            self.assertEqual(run_pending(), 2)
+            process.assert_any_call(self.asset.pk)
+
+    def test_new_hold_publishes_one_delay_and_retries_failed_publication_without_encoding(self):
+        from curriculum_api import recording_retry, session_bunny
+
+        job = self.held_import()
+        self.asset.status = 'processing'
+        self.asset.scope['recording_retry'] = {'failures': 0}
+        self.asset.save()
+        now = timezone.now()
+        states = []
+
+        def transfer(asset, **kwargs):
+            jobs.transfer_if_required(asset, {}, asset.source_at_start)
+
+        def publish(asset):
+            states.append(asset.status)
+            if len(states) == 1:
+                raise RuntimeError('Synthetic publication outage')
+
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'), \
+                patch.object(session_bunny, 'transfer_recording', side_effect=transfer), \
+                patch.object(session_bunny, 'publish_outcome', side_effect=publish), \
+                patch.object(recording_retry, 'clock', return_value=now) as clock:
+            self.assertEqual(recording_retry.run_pending(), 1)
+            self.assertEqual(states, ['failed'])
+            self.assertEqual(recording_retry.run_pending(), 0)
+            clock.return_value = now + timedelta(hours=2)
+            self.assertEqual(recording_retry.run_pending(), 1)
+            self.assertEqual(states, ['failed', 'failed'])
+            clock.return_value = now + timedelta(hours=4)
+            self.assertEqual(recording_retry.run_pending(), 0)
+        self.asset.refresh_from_db()
+        job.refresh_from_db()
+        self.assertEqual(self.asset.status, 'failed')
+        self.assertIn('privacy review', self.asset.error)
+        self.assertIsNone(self.asset.lease_until)
+        self.assertEqual(job.scope['state'], 'review_required')
+        self.aws.run_task.assert_not_called()
+        self.client.upload.assert_not_called()
+
+    def test_expired_parent_lease_cannot_strand_the_first_review_notice(self):
+        from curriculum_api.recording_retry import run_pending
+        self.held_import()
+        self.asset.lease_until = timezone.now() + timedelta(minutes=5)
+        self.asset.save()
+        with patch('curriculum_api.video_imports.process') as process:
+            self.assertEqual(run_pending(), 0)
+            self.asset.lease_until = timezone.now() - timedelta(minutes=1)
+            self.asset.save()
+            self.assertEqual(run_pending(), 1)
+            process.assert_called_once_with(self.asset.pk)
+
+    def test_reviewed_opening_can_still_reach_the_normal_publisher(self):
+        from curriculum_api.recording_retry import run_pending
+        from curriculum_api.tutor_video_evidence import PART_KIND
+        self.held_import()
+        review = CurriculumVideoImport.objects.create(
+            target_kind=PART_KIND, target_id=str(self.asset.pk), component_id=self.asset.component_id,
+            fingerprint=uuid.uuid4().hex, status=jobs.JOURNAL_STATUS, scope={'binding': 'different'})
+        with patch('curriculum_api.video_imports.process') as process:
+            self.assertEqual(run_pending(), 0)
+            review.scope = {'binding': binding(self.asset)}
+            review.save()
+            self.assertEqual(run_pending(), 1)
+            process.assert_called_once_with(self.asset.pk)
+
+    def test_dispatcher_material_batch_does_not_pick_queued_review(self):
+        from curriculum_api import video_imports
+        self.held_import()
+        self.asset.status = 'queued'
+        self.asset.save()
+        material = CurriculumVideoImport.objects.create(
+            target_kind='module', target_id='module', component_id='material',
+            fingerprint=uuid.uuid4().hex, status='queued')
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true'), \
+                patch('curriculum_api.catalogue.infrastructure.video_changes.capture_pending'), \
+                patch.object(video_imports, 'process') as process:
+            self.assertEqual(video_imports.run_pending(limit=1), 1)
+            process.assert_called_once_with(material.pk)
+
+    def test_hold_is_limited_to_the_exact_parent_and_binding(self):
+        from curriculum_api.recording_retry import run_pending
+        job = self.held_import()
+        self.asset.status = 'queued'
+        self.asset.save()
+        with patch('curriculum_api.video_imports.process') as process:
+            self.assertEqual(run_pending(), 0)
+            job.target_id = str(uuid.uuid4())
+            job.save()
+            self.assertEqual(run_pending(), 1)
+            job.target_id = str(self.asset.pk)
+            job.scope['binding'] = 'different'
+            job.save()
+            self.assertEqual(run_pending(), 1)
+            self.assertEqual(process.call_count, 2)
+
     def test_web_process_only_queues_and_never_runs_heavy_work(self):
         with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='false'):
             self.assertTrue(self.transfer())
@@ -313,6 +438,29 @@ class TutorVideoJobsTests(TestCase):
             'reasons': [reason], 'allow_legacy_encoder_completion': legacy}
         self.control.save()
         return job
+
+    def test_scoped_recovery_ignores_another_review_on_the_same_old_image(self):
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+        from io import StringIO
+        job = self.approve_post_encode(reason='shared_content_not_confirmed')
+        self.asset.status = 'failed'
+        self.asset.save()
+        options = dict(enable=True, recover_from_task_definition=job.scope['task_definition'],
+                       recover_review_reason=['shared_content_not_confirmed'], stdout=StringIO())
+        with self.assertRaises(CommandError):
+            call_command('configure_tutor_video', recover_import_id=[str(uuid.uuid4())], **options)
+        call_command('configure_tutor_video', recover_import_id=[str(self.asset.pk)], **options)
+        config = jobs.configuration()
+        self.assertTrue(jobs.approved_review_recovery(job, config))
+        job.target_id = str(uuid.uuid4())
+        self.assertFalse(jobs.approved_review_recovery(job, config))
+        job.target_id = str(self.asset.pk)
+        job.scope['binding'] = 'changed'
+        self.assertFalse(jobs.approved_review_recovery(job, config))
+        config['review_recovery']['imports'] = {}
+        self.assertFalse(jobs.approved_review_recovery(job, config))
+        self.aws.run_task.assert_not_called()
 
     def test_post_encode_review_requires_explicit_fixed_release_approval(self):
         self.transfer()
@@ -955,3 +1103,104 @@ class TutorVideoJobsTests(TestCase):
                 result = jobs.dispatch(self.asset, self.config)
                 self.assertEqual(result.scope['state'], 'review_required')
         self.aws.run_task.assert_not_called()
+
+    def test_expired_image_pauses_at_first_confirmed_stop_and_wakes_only_on_new_revision(self):
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true', APP_SECRETS_VERSION='first'):
+            self.transfer()
+            self.aws.describe_tasks.return_value = {'tasks': [{'lastStatus': 'STOPPED',
+                'stopCode': 'TaskFailedToStart',
+                'stoppedReason': 'CannotPullContainerError: manifest unknown at private.example.invalid'}]}
+            with self.assertRaises(VideoImportError):
+                self.transfer()
+            job = CurriculumVideoImport.objects.get(target_kind=jobs.JOB_KIND)
+            self.assertEqual(job.scope['attempt'], 1)
+            self.assertEqual(job.scope['reason'], 'processor_image_missing')
+            self.assertNotIn('private.example.invalid', str(job.scope))
+            self.assertEqual(jobs.stopped_review(jobs._task_state(job)), 'processor_image_missing')
+            with patch.dict('os.environ', APP_SECRETS_VERSION='second'):
+                self.assertFalse(jobs._adopt_processor_revision(job, self.config))
+            self.assertEqual(self.aws.run_task.call_count, 1)
+            next_config = {**self.config, 'task_definition': self.config['task_definition'].rsplit(':', 1)[0]+':2'}
+            self.assertTrue(jobs._adopt_processor_revision(job, next_config))
+            self.assertEqual(job.scope['state'], 'waiting')
+            self.assertEqual(job.scope['revision_recoveries'][0]['reason'], 'processor_image_missing')
+            self.client.upload.assert_not_called()
+
+    def test_transient_pull_and_unknown_stops_do_not_claim_an_expired_image(self):
+        for reason in ('CannotPullContainerError: connection timed out', 'AccessDenied: not found'):
+            self.assertEqual(jobs.stopped_review({'lastStatus': 'STOPPED', 'stopCode': 'TaskFailedToStart',
+                                                  'stoppedReason': reason}), '')
+
+    def held_incident(self):
+        from curriculum_api import montage_incidents as alerts
+        job = jobs._job(self.asset, self.config)
+        job.scope.update(state='review_required', reason='shared_content_not_confirmed', attempt=1)
+        job.save()
+        route = {'enabled': True, 'login_id': 7, 'operator_id': 42,
+                 'since': (timezone.now() - timedelta(days=1)).isoformat()}
+        control = CurriculumVideoImport.objects.create(pk=alerts.CONTROL, target_kind=alerts.CONTROL_KIND,
+            fingerprint='6' * 64, status=jobs.JOURNAL_STATUS, scope=route)
+        return job, control
+
+    @patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true')
+    def test_terminal_hold_reports_once_even_when_scheduler_repeats(self):
+        from curriculum_api import montage_incidents as alerts
+        job, control = self.held_incident()
+        with patch.object(alerts, 'sync_ticket', return_value='KBC-000017') as sync:
+            self.assertEqual(alerts.report_due(), 1)
+            control.lease_until = None
+            control.save(update_fields=['lease_until'])
+            self.assertEqual(alerts.report_due(), 0)
+            sync.assert_called_once()
+        job.refresh_from_db()
+        self.assertEqual(job.scope['montage_ticket'], 'KBC-000017')
+        self.assertEqual(job.scope['state'], 'review_required')
+        self.assertEqual(job.scope['attempt'], 1)
+        self.aws.run_task.assert_not_called()
+
+    @patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true')
+    def test_portal_interruption_preserves_hold_and_redacts_details(self):
+        from curriculum_api import montage_incidents as alerts
+        job, control = self.held_incident()
+        original = job.scope.copy()
+        with patch.object(alerts, 'sync_ticket', side_effect=RuntimeError('sensitive.example.invalid')):
+            with self.assertLogs(alerts.logger, 'WARNING') as logs:
+                self.assertEqual(alerts.report_due(), 0)
+            self.assertNotIn('sensitive.example.invalid', str(logs.output))
+        job.refresh_from_db()
+        self.assertEqual(job.scope, original)
+        control.lease_until = None
+        control.save(update_fields=['lease_until'])
+        with patch.object(alerts, 'sync_ticket', return_value='KBC-000027'):
+            self.assertEqual(alerts.report_due(), 1)
+
+    @patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true')
+    def test_no_notification_for_published_or_rebound_or_disabled_import(self):
+        from curriculum_api import montage_incidents as alerts
+        job, control = self.held_incident()
+        with patch.object(alerts, 'sync_ticket') as sync:
+            self.asset.status = 'ready'
+            self.asset.save()
+            self.assertEqual(alerts.report_due(), 0)
+            self.asset.status = 'failed'
+            self.asset.source_url = 'different'
+            self.asset.save()
+            self.assertFalse(alerts._dispatch(job.pk, control.scope, timezone.now()))
+            alerts.configure()
+            self.assertEqual(alerts.report_due(), 0)
+            sync.assert_not_called()
+
+    def test_automatic_ticket_is_advisory_and_never_includes_raw_metadata(self):
+        from curriculum_api import montage_incidents as alerts
+        job, _ = self.held_incident()
+        job.scope['diagnostics'] = {'body': 'sensitive'}
+        self.asset.scope.update(session_number='11', private='raw source')
+        title, detail = alerts.case_details(self.asset, job, 'Example Operator')
+        self.assertIn('LMS server', title)
+        self.assertIn('Session 11', title)
+        self.assertIn('Recommended operator: Example Operator', detail)
+        self.assertIn('Any authorised team member', detail)
+        self.assertIn('Shared content', detail)
+        self.assertNotIn('sensitive', detail)
+        self.assertNotIn('raw source', detail)
+        self.assertNotIn('https://', detail)

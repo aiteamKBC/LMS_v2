@@ -1,4 +1,4 @@
-"""Read-only MCM recipient grouping; pagination keeps each learner's reviews together."""
+"""Read-only review grouping; pagination keeps each learner's reviews together."""
 
 
 def _text(value):
@@ -19,20 +19,30 @@ def _counts(reviews):
             'remainingCount': len(reviews) - completed}
 
 
+def matches_review(row, owner, query):
+    return not query or any(query in _text(value).casefold() for value in (
+        row['learnerName'], row.get('relatedLearnerName'), row.get('email'), row.get('programme'),
+        row.get('sourceTitle'), owner['name'], owner['email'], owner['recordedName'],
+    ))
+
+
 def group_mcm_recipients(rows, current_coaches, *, search='', coach_key='', page=1, page_size=25):
     """Use current enrolment ownership, never the reviewer on historical feedback.
 
     Coach email is the identity key. Name-only assignments are explicitly shown
     as unlinked rather than merging different people who happen to share a name.
-    Search selects learners, preserving all of their reviews in this form family.
+    For employer forms a learner may have a different manager on each review.
     """
     learners = {}
     query = search.strip().casefold()
     for row in rows:
         learner_id = str(row['learnerId'])
+        employer = row.get('recipientType') == 'employer'
         learner = learners.setdefault(learner_id, {
-            'learnerId': learner_id, 'learnerName': row['learnerName'],
-            'email': row.get('email', ''), 'programme': row.get('programme', ''), 'reviews': [],
+            'learnerId': learner_id,
+            'learnerName': row['relatedLearnerName'] if employer else row['learnerName'],
+            'email': '' if employer else row.get('email', ''),
+            'programme': row.get('programme', ''), 'reviews': [],
         })
         learner['reviews'].append(row)
 
@@ -41,10 +51,15 @@ def group_mcm_recipients(rows, current_coaches, *, search='', coach_key='', page
         owner = current_coaches.get(learner_id, {})
         identity = current_coach(owner)
         name, email, key, label = (identity[field] for field in ('recordedName', 'email', 'key', 'name'))
-        if query and not any(query in _text(value).casefold() for value in (
-            learner['learnerName'], learner['email'], learner['programme'], name, email, label,
-        )):
-            continue
+        if query:
+            if learner['reviews'][0].get('recipientType') == 'employer':
+                learner['reviews'] = [row for row in learner['reviews'] if matches_review(row, identity, query)]
+                if not learner['reviews']:
+                    continue
+            elif not any(query in _text(value).casefold() for value in (
+                learner['learnerName'], learner['email'], learner['programme'], name, email, label,
+            )):
+                continue
         learner['coachName'] = name or label
         learner['reviews'] = sorted(learner['reviews'],
                                     key=lambda row: (row.get('sourceStartsAt') or '', row['key']), reverse=True)

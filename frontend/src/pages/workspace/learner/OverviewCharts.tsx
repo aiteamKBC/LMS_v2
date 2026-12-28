@@ -10,14 +10,16 @@ import layout from '@/pages/learner/training-plan-timeline/TrainingPlanDetails.m
 import { summaryModuleProgress, type LectureProgressSummary } from '@/api/lectureProgress';
 import { lectureProgressBreakdown } from '@/pages/learner/attendance/lectureProgress';
 import { overviewMeasures, overviewModulesForDisplay, overviewRatio } from './overviewFacts';
+import { FreeCourseProgressSummary } from '@/components/feature/FreeCourseProgressSummary';
 
-export function OverviewCharts({ payload, programmeStartDate, programmeEndDate, targetAsOfToday, officialTarget, officialRequest, lectureSummary }: {
+export function OverviewCharts({ payload, programmeStartDate, programmeEndDate, targetAsOfToday, officialTarget, officialRequest, lectureSummary, freeCoursesHref, onRetry }: {
   payload: DashboardOverviewPayload; programmeStartDate?: string | null; programmeEndDate?: string | null;
   targetAsOfToday?: number | null;
   officialTarget?: OfficialTarget;
   officialRequest?: OfficialTarget['request'];
   /** Learner progress opts into full-plan lecture totals; other consumers retain their metrics. */
   lectureSummary?: LectureProgressSummary | null;
+  freeCoursesHref?: string; onRetry?: () => void;
 }) {
   const [params] = useSearchParams();
   const { hash } = useLocation();
@@ -69,7 +71,10 @@ export function OverviewCharts({ payload, programmeStartDate, programmeEndDate, 
       <div className={layout.activityOverviewMain}><ProgressCharts displayModules={displayed} selectedDisplayId={selected?.id}
         onDisplaySelect={setSelection} programmeRows={programmeRows} hourPoints={points} plannedHours={payload.hours.planned}
         targetAsOfToday={targetAsOfToday} officialTarget={officialTarget}
-        officialProgramme={officialRequest ? { actual: payload.metrics.otjh.actual, planned: payload.metrics.otjh.officialPlannedHours, target: payload.metrics.otjh.targetToDate, request: officialRequest } : undefined} /></div>
+        officialProgramme={officialRequest ? { actual: payload.metrics.otjh.actual, planned: payload.metrics.otjh.officialPlannedHours, target: payload.metrics.otjh.targetToDate, request: officialRequest } : undefined}
+        programmeExtra={payload.freeCourses !== undefined && <FreeCourseProgressSummary
+          data={payload.freeCourses} href={freeCoursesHref} onRetry={onRetry} />} /></div>
+
     </div>
   </div></div>;
 }

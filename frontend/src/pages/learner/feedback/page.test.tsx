@@ -7,7 +7,7 @@ import LearnerFeedbackPage from './page';
 
 const flags = vi.hoisted(() => ({ fullFeedbackEnabled: true }));
 vi.mock('@/lib/featureFlags', () => ({ get LEARNER_FEEDBACK_ENABLED() { return flags.fullFeedbackEnabled; } }));
-vi.mock('@/api/feedback', () => ({ feedbackApi: { myForms: vi.fn() } }));
+vi.mock('@/api/feedback', () => ({ feedbackApi: { myForms: vi.fn(), peekMyForms: vi.fn() } }));
 const state = {
   account: { role: 'learner', subjectType: 'learner', subjectId: 61, learnerType: 'apprenticeship', displayName: 'Learner' },
   resolved: { kind: 'apprenticeship', id: '61' },

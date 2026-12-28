@@ -12,6 +12,25 @@ _thread = None
 _stop = threading.Event()
 
 
+def _owns_scan(now):
+    """Elect one scanner per UTC minute across web replicas during the due window.
+
+    Delivery claims remain authoritative. The next minute still covers a crashed
+    scanner, missing configuration or a newly eligible coach on the same day.
+    """
+    if os.environ.get('LMS_IDLE_COALESCE', '').lower() != 'true':
+        return True
+    from . import graph_wakeup
+    if not graph_wakeup.enabled():
+        return True
+    try:
+        key = graph_wakeup.channel('coach') + ':monthly:' + str(int(now.timestamp()) // POLL_SECONDS)
+        return bool(graph_wakeup._publisher().set(key, '1', nx=True, ex=2*POLL_SECONDS))
+    except Exception as error:
+        log.warning('Monthly election unavailable (%s). Using delivery claims.', type(error).__name__)
+        return True
+
+
 def _loop():
     from django.db import connections
     from django.utils import timezone
@@ -20,7 +39,7 @@ def _loop():
     while not _stop.is_set():
         try:
             now = timezone.now()
-            if due(now):
+            if due(now) and _owns_scan(now):
                 result = dispatch(now)
                 if result['accepted'] or result['uncertain'] or result['failed']:
                     log.info('monthly_effectiveness_email accepted=%s uncertain=%s failed=%s already_claimed=%s',

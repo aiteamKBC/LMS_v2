@@ -15,19 +15,30 @@ export interface OutlookMeeting {
   cancelled: boolean;
   category: string;
   eventKey: string | null;
+  evidenceLinked?: boolean;
+  bookingLinkAllowed?: boolean;
   organizerManaged: boolean;
   meetingLink: string;
   reference: string | null;
 }
 
+export type OutlookReviewLinkPurpose = 'booking' | 'evidence';
+
 /** A reference is issued by the server only for an eligible, unmatched occurrence. */
 export function isUnlinkedOutlookMeeting(event: TimetableEvent | null): event is TimetableEvent & { outlook: OutlookMeeting } {
-  return event?.source === 'outlook' && Boolean(event.outlook?.reference) && !event.outlook.eventKey && !event.outlook.cancelled;
+  return event?.source === 'outlook' && Boolean(event.outlook?.reference) && !event.outlook.eventKey
+    && !event.outlook.cancelled && !event.outlook.evidenceLinked;
 }
 
 export function useOutlookCalendar(owner: string, start: string, end: string, revision: number) {
   const scope = JSON.stringify([owner, start, end]);
-  const [result, setResult] = useState<{ scope: string; events: OutlookMeeting[]; reviewBookingRevision?: string; error?: string }>();
+  const [result, setResult] = useState<{
+    scope: string;
+    events: OutlookMeeting[];
+    reviewBookingRevision?: string;
+    evidenceLinksAvailable?: boolean;
+    error?: string;
+  }>();
   useEffect(() => {
     if (!owner) return;
     const controller = new AbortController();
@@ -42,10 +53,14 @@ export function useOutlookCalendar(owner: string, start: string, end: string, re
         if (!response.ok) throw new Error('Outlook meetings could not be loaded.');
         const data = await response.json();
         if (!Array.isArray(data.events)) throw new Error('Outlook returned an incomplete calendar.');
-        if (!controller.signal.aborted) setResult({ scope, events: data.events, reviewBookingRevision: data.reviewBookingRevision });
+        if (!controller.signal.aborted) setResult({
+          scope, events: data.events, reviewBookingRevision: data.reviewBookingRevision,
+          evidenceLinksAvailable: data.evidenceLinksAvailable !== false,
+        });
       } catch {
         if (!controller.signal.aborted) setResult(previous => ({
           scope, events: previous?.scope === scope ? previous.events : [],
+          evidenceLinksAvailable: previous?.scope === scope ? previous.evidenceLinksAvailable : undefined,
           error: 'Outlook could not be refreshed. Calendar bookings may be out of date.',
         }));
       } finally {

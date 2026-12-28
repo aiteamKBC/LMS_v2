@@ -9,7 +9,8 @@ import { useWeeklyLearning } from '@/hooks/useWeeklyLearning';
 import { StudioWeekMenu } from './StudioWeekMenu';
 
 const identity = vi.hoisted(() => ({ kind: 'commercial' as const, id: '125' }));
-vi.mock('./context', () => ({ useReferenceStudio: () => ({ identity, weekly: { real: historical },
+let opened: WeeklyLearningResponse;
+vi.mock('./context', () => ({ useReferenceStudio: () => ({ identity, weekly: { real: opened },
   navigation: useWeeklyLearning(identity.kind, identity.id, true, null, true, true, true, studioHomeResource),
 }) }));
 vi.mock('@/api/learnerRead', async original => ({
@@ -30,13 +31,40 @@ const close = vi.fn();
 function Location() { return <output aria-label="Location">{useLocation().pathname}</output>; }
 function view() { return render(<MemoryRouter initialEntries={['/studio/week/HISTORY/slot%3AHISTORY%3A1']}><StudioWeekMenu onClose={close} /><Location /></MemoryRouter>); }
 beforeEach(() => {
-  clearAllCachedResources(); vi.clearAllMocks(); identity.id = '125';
+  clearAllCachedResources(); vi.clearAllMocks(); identity.id = '125'; opened = historical;
   vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
   vi.mocked(readLearnerJson).mockImplementation(async url => plan(new URL(url, 'http://localhost').searchParams.get('moduleId') ?? 'CURRENT'));
 });
 afterEach(() => { cleanup(); clearAllCachedResources(); vi.restoreAllMocks(); });
 
 describe('Studio assigned-module drawer', () => {
+  it.each(['CURRENT', 'HISTORY'])('uses the opened week required progress and updates after completion (%s)', async moduleId => {
+    const selected = plan(moduleId);
+    const base = { id: 'READ', title: 'Required reading', type: 'reading', isQuiz: false,
+      expectedHours: 1, actualHours: 1, status: 'completed' as const, durationMinutes: null,
+      quizDuration: null, quizTimeUnit: null, ksbCodes: [], contentAvailable: true, pointNumber: 1 };
+    opened = { ...selected, selectedWeek: { ...selected.selectedWeek!, activities: [base,
+      { ...base, id: 'QUIZ', title: 'Required quiz', type: 'quiz', isQuiz: true, expectedHours: 0, status: 'not-started' },
+      { ...base, id: 'OPTIONAL', expectedHours: 0, pointNumber: null },
+      { ...base, id: 'POSTER', expectedHours: .05, pointNumber: null, sourceContentType: 'poster', status: 'not-started' },
+    ] } };
+    const original = opened;
+    const before = JSON.stringify(original);
+    const page = view();
+    await screen.findByRole('button', { name: /Current planned module/ });
+    if (moduleId === 'HISTORY') fireEvent.click(screen.getByRole('button', { name: /Historical module/ }));
+    const selectedButton = screen.getByRole('button', { name: new RegExp(`${moduleId} learning week 1`) });
+    expect(within(selectedButton).getByText('50%')).toBeVisible();
+    expect(within(selectedButton).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50');
+    opened = { ...opened, selectedWeek: { ...opened.selectedWeek!,
+      activities: opened.selectedWeek!.activities.map(a => a.id === 'QUIZ' ? { ...a, status: 'completed' } : a) } };
+    page.rerender(<MemoryRouter><StudioWeekMenu onClose={close} /><Location /></MemoryRouter>);
+    expect(within(selectedButton).getByText('100%')).toBeVisible();
+    expect(within(selectedButton).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+    expect(readLearnerJson).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(original)).toBe(before);
+  });
+
   it('lists all assigned modules and initially expands the canonical current module', async () => {
     view();
     expect(await screen.findByRole('button', { name: /Current planned module/ })).toHaveAttribute('aria-expanded', 'true');

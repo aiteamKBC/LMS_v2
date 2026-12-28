@@ -13,6 +13,7 @@ export interface TimelineReview {
   sequence?: number | null;
   markerSelection?: boolean;
   selectable?: boolean;
+  badge?: string;
 }
 
 const statusLabels: Record<TimelineStatus, string> = {
@@ -28,9 +29,10 @@ function dateLabel(value: string | null) {
   return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(date);
 }
 
-export default function ProgrammeReviewTimeline({ label, items, activeId, targetId, targetLabel = 'Booking next', onSelect, showStatus = false, scrollToActive = false, compact = false, eyebrow = 'YOUR PROGRAMME JOURNEY' }: {
+export default function ProgrammeReviewTimeline({ label, items, activeId, targetId, targetLabel = 'Booking next', onSelect, showStatus = false, scrollToActive = false, compact = false, eyebrow = 'YOUR PROGRAMME JOURNEY', initialFocusId }: {
   label: string; items: TimelineReview[]; activeId: string | null; onSelect?: (id: string) => void;
   targetId?: string | null; targetLabel?: string; showStatus?: boolean; scrollToActive?: boolean; compact?: boolean; eyebrow?: string;
+  initialFocusId?: string;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollPosition, setScrollPosition] = useState({ position: 0, max: 0 });
@@ -84,7 +86,7 @@ export default function ProgrammeReviewTimeline({ label, items, activeId, target
   if (!items.length) return null;
   return <section className={`${styles.timeline}${compact ? ` ${styles.compact}` : ''}`} aria-label={`${label} programme timeline`}>
     <div className={styles.heading}>
-      <div><p className={styles.eyebrow}>{eyebrow}</p><h2>{label} timeline</h2></div>
+      <div>{eyebrow && <p className={styles.eyebrow}>{eyebrow}</p>}<h2>{label} timeline</h2></div>
       <div className={styles.headingActions}>
         <span className={styles.count}>{items.length} {items.length === 1 ? 'meeting' : 'meetings'}</span>
         {scrollPosition.max > 1 && <div className={styles.scrollControls} role="group" aria-label="Timeline scroll controls">
@@ -99,16 +101,18 @@ export default function ProgrammeReviewTimeline({ label, items, activeId, target
         const statusLabel = statusLabels[item.status];
         const sequence = item.sequence ?? index + 1;
         const selectable = Boolean(onSelect && item.selectable !== false);
+        const accessibleLabel = [item.title, item.topic, dateLabel(item.date), statusLabel, item.badge].filter(Boolean).join(', ');
         const content = <>
             <span className={styles.date}>{dateLabel(item.date)}</span>
             <span className={`${styles.marker} ${selection.marker}`}><Icon size={14} strokeWidth={2.4} aria-hidden="true" /></span>
             <span className={styles.title}>{label === 'Monthly coaching' ? 'MCM' : 'Review'} {sequence}</span>
             {showStatus && <span className={styles.status}>{statusLabel}</span>}
             {item.id === targetId && <span className={styles.targetBadge}>{targetLabel}</span>}
+            {item.badge && <span className={styles.targetBadge}>{item.badge}</span>}
           </>;
         return <li key={item.id} className={styles.step} data-status={item.status} data-active={item.id === activeId} data-target={item.id === targetId} data-readonly={!selectable} data-selection={item.markerSelection ? 'marker' : undefined}>
-          {selectable ? <button type="button" className={`${styles.stepLink} ${selection.control}`} data-selection={item.markerSelection ? 'marker' : undefined} aria-label={`${item.title}${item.topic ? `, ${item.topic}` : ''}, ${dateLabel(item.date)}, ${statusLabel}`} aria-pressed={item.id === (targetId ?? activeId)} onClick={() => onSelect?.(item.id)}>{content}</button>
-            : <div className={styles.stepLink} aria-label={`${item.title}${item.topic ? `, ${item.topic}` : ''}, ${dateLabel(item.date)}, ${statusLabel}`}>{content}</div>}
+          {selectable ? <button type="button" className={`${styles.stepLink} ${selection.control}`} data-selection={item.markerSelection ? 'marker' : undefined} data-dialog-initial-focus={item.id === initialFocusId ? '' : undefined} aria-label={accessibleLabel} aria-pressed={item.id === (targetId ?? activeId)} onClick={() => onSelect?.(item.id)}>{content}</button>
+            : <div className={styles.stepLink} aria-label={accessibleLabel}>{content}</div>}
         </li>;
       })}</ol>
     </div>

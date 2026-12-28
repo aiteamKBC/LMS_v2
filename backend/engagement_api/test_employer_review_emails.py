@@ -209,6 +209,24 @@ class EmployerReviewMailTests(unittest.TestCase):
         self.assertEqual(self.notices().get().state, 'retry')
         self.mail.assert_called_once()
 
+    def test_watch_backs_off_in_both_modes_and_returns_to_fast_polling_when_work_arrives(self):
+        for employers_only in (True, False):
+            with self.subTest(employers_only=employers_only), \
+                    patch.object(assignment_command, 'activation_time', return_value=None if employers_only else self.start), \
+                    patch.object(assignment_command, 'sync_module_feedback'), \
+                    patch.object(assignment_command, 'discover_imported_reviews', return_value=(0, {'awaiting_identity': 1})), \
+                    patch.object(assignment_command, 'discover_linked_employers', return_value=(0, {'pending': 1})), \
+                    patch.object(assignment_command, 'dispatch_notices', side_effect=[{'uncertain': 0}] * 4 + [{'sent': 1}]), \
+                    patch.object(assignment_command, 'dispatch_employer_reviews', side_effect=[
+                        (0, {'eligible_managers': 0, 'uncertain': 0})
+                    ] * 4 + [(0, {'eligible_managers': 1, 'sent': 1})]), \
+                    patch.object(assignment_command.time, 'monotonic', return_value=0), \
+                    patch.object(assignment_command.time, 'sleep', side_effect=[None] * 4 + [KeyboardInterrupt]) as sleep:
+                call_command('process_feedback_assignment_emails', employers_only=employers_only, watch=True,
+                             send=True, stdout=StringIO())
+            self.assertEqual([call.args[0] for call in sleep.call_args_list], [120, 240, 480, 900, 60])
+        self.mail.assert_not_called()
+
     def test_groups_aptem_and_lms_repeats_neither_and_leaves_learner_work_untouched(self):
         rid = self.review()
         self.learner(kind='commercial')

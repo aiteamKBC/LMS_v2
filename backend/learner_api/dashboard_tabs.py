@@ -274,6 +274,9 @@ def dashboard_tab(request, kind, pk, tab, canonical_contract=False):
             with measurement.stage(tab):
                 payload = read_tab(source, kind, tab, request,
                                    **({'canonical_contract': True} if canonical_contract else {}))
+                if tab == 'overview':
+                    from .dashboard_course_visibility import without_free_course_charts
+                    payload = without_free_course_charts(payload, source)
     except model.DoesNotExist:
         return JsonResponse({'error': 'Learner not found.'}, status=404)
     except ServiceError as error:

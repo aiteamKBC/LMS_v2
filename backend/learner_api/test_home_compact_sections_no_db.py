@@ -191,12 +191,10 @@ class HomeSummarySectionTests(SimpleTestCase):
         self.assertEqual(payload['modules'], [{'id': 'current:MOD-1', 'title': 'Marketing', 'weekLabels': ['Week 3']}])
         components_sql = cursor.execute.call_args_list[1].args[0]
         self.assertNotIn('curriculum.ksb_mappings', components_sql)
-        # Builder dates reuse this read's components (one pass over their settings), in Builder order.
+        # Owned rows omit unowned delivery anchors; dates need the full module.
         self.assertIn('row_number() OVER (ORDER BY c.module_catalogue_id,c.display_order,c.id) AS builder_order',
                       components_sql)
-        self.assertEqual(builder.call_args.kwargs['components'], [
-            ('c2', 'MOD-1', 'W3', 'Check', 'checkpoint', {}),
-            ('c1', 'MOD-1', 'W3', 'Essay', 'assignment', {'dueTiming': 'End of week'})])
+        builder.assert_called_once_with(cursor, ['MOD-1'])
         self.assertTrue(all(not key.startswith('builder_') for row in native for key in row))
         # The home card receives the same merged activities, attendance scope and SSOT metrics.
         args, kwargs = home.call_args

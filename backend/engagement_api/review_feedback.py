@@ -138,6 +138,9 @@ def sync_review_feedback(learner_id, *, source_review_id=None, dry_run=False, re
         employer_result = {key: 0 for key in result}
         employer_result['pending'] = 0
     result.update({f'employer{key[0].upper()}{key[1:]}': value for key, value in employer_result.items()})
+    if not dry_run and result.get('created'):
+        from coach_api.graph_wakeup import notify
+        notify('mail')
     return result
 
 

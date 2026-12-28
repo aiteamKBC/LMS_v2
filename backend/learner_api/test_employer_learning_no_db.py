@@ -196,6 +196,16 @@ class EmployerLearningParityTests(SimpleTestCase):
             result['otjh']['planned'] = planned  # persisted programme field, including explicit zero
             return {source.pk: result}
 
+        def catalogue(*_args, **_kwargs):
+            cards = []
+            for subject in dashboard_overview.overview_subjects(facts()):
+                total = len(subject['activities'])
+                completed = sum(a['completed'] for a in subject['activities'])
+                cards.append({**{key: subject.get(key) for key in ('id', 'title', 'moduleId')},
+                              'activityCount': total, 'completedActivityCount': completed,
+                              'progress': round(completed / total * 100, 2) if total else 0})
+            return {'modules': cards, 'freeCourseCards': [], 'assignedModuleIds': ['M1', 'M2']}
+
         cursor = MagicMock()
         cursor.__enter__.return_value = cursor
         cursor.fetchone.return_value = (100,)
@@ -244,6 +254,9 @@ class EmployerLearningParityTests(SimpleTestCase):
                 stack.enter_context(patch(target, side_effect=lambda cur, ids: {mid: module_data[mid] for mid in ids}))
             stack.enter_context(patch.object(canonical, 'metrics_bulk', side_effect=metrics))
             stack.enter_context(patch.object(dashboard_tabs, 'learning_projection', side_effect=facts))
+            stack.enter_context(patch('learner_api.my_learning.read_catalogue', side_effect=catalogue))
+            stack.enter_context(patch('learner_api.free_course_summary.read_free_course_summary', return_value={
+                'modules': {'completed': 0, 'total': 3}, 'activities': {'completed': 3, 'total': 146}}))
             stack.enter_context(patch.object(dashboard_training, 'learning_facts',
                 side_effect=lambda *a, **kw: (dashboard_overview.overview_subjects(facts()), facts()['detail'])))
             yield source, owner, profile
@@ -253,6 +266,9 @@ class EmployerLearningParityTests(SimpleTestCase):
         with learner_journal_reads():
             baseline = dashboard_tabs.read_tab(deepcopy(source), 'commercial', tab, request)
         actual = employer_learning.read_dashboard(deepcopy(source), 'commercial', tab, request)
+        if tab == 'overview':
+            self.assertEqual(baseline.pop('freeCourses')['modules']['total'], 3)
+            self.assertNotIn('freeCourses', actual)
         self.assertEqual(actual, baseline)
         self.assertFalse(enabled())
         return actual
@@ -308,14 +324,17 @@ class EmployerLearningParityTests(SimpleTestCase):
             for card_id in ('current:M1', 'legacy:8'):
                 with self.subTest(kind=kind, card_id=card_id), self.fixture() as (source, *_):
                     baseline = employer_learning.read_dashboard(source, kind, 'overview', RequestFactory().get('/'))
-                    card = {'id': card_id, 'moduleId': 'M1', 'actualHours': 12,
+                    card = {'id': card_id, 'title': 'M1', 'moduleId': 'M1', 'actualHours': 12,
                             'activityCount': 67, 'completedActivityCount': 7, 'progress': 10.45}
                     before = deepcopy(card)
-                    with patch('learner_api.my_learning.read_catalogue', return_value={'modules': [card]}), \
+                    other = {'id': 'current:M2', 'title': 'M2', 'moduleId': 'M2', 'activityCount': 1,
+                             'completedActivityCount': 0, 'progress': 0}
+                    with patch('learner_api.my_learning.read_catalogue', return_value={
+                        'modules': [card, other], 'freeCourseCards': [], 'assignedModuleIds': ['M1', 'M2']}), \
                          patch.object(employer_performance, 'legacy_assignment_count', return_value=0):
                         actual = employer_learning.read_dashboard(source, kind, 'overview',
                                                                   RequestFactory().get('/?performance=1'))
-                    module = next(row for row in actual['modules'] if row['id'] == 'current:M1')
+                    module = next(row for row in actual['modules'] if row['id'] == card_id)
                     self.assertEqual(module['activities'], {'completed': 7, 'total': 67})
                     self.assertEqual(actual['programme'][0]['percent'], 10.45)
                     self.assertEqual(module['activityProgress'], {'completed': 7, 'total': 67, 'percent': 10.45})
@@ -420,6 +439,14 @@ class EmployerLearningParityTests(SimpleTestCase):
         self.assertNotIn('content_ref', sql)
         self.assertIn("m.source_type = 'free_course'", sql)
         self.assertIn("f.id = 'FREECOURSE-MM-' || m.module_catalogue_id", sql)
+
+    def test_employer_filter_omits_separate_summary_and_unavailable_state(self):
+        for summary in (None, {'modules': {'completed': 1, 'total': 3}, 'activities': {'completed': 5, 'total': 10}}):
+            baseline = {'modules': [{'id': 'M1'}], 'freeCourses': summary}
+            before = deepcopy(baseline)
+            with patch.object(employer_learning, 'connections', {'enrolment': catalogue_connection()}):
+                self.assertEqual(employer_learning.without_free_courses(baseline), {'modules': [{'id': 'M1'}]})
+            self.assertEqual(baseline, before)
 
 
 class EmployerLearningSecurityTests(SimpleTestCase):

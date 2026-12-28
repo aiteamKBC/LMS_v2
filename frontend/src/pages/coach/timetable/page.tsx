@@ -5,7 +5,7 @@ import { canRescheduleReconciledReview, isImportedPersonalSupportPlan, reviewAct
 import ImportedReviewBookingDialog from '../shared/ImportedReviewBookingDialog';
 import { LinkOutlookMeetingDialog } from './components/LinkOutlookMeetingDialog';
 import { ReviewBookingControls } from './components/ReviewBookingControls';
-import { calendarCardKey, isUnlinkedOutlookMeeting, mergeOutlookCalendar, useOutlookCalendar, type OutlookMeeting } from './outlookCalendar';
+import { calendarCardKey, isUnlinkedOutlookMeeting, mergeOutlookCalendar, useOutlookCalendar, type OutlookMeeting, type OutlookReviewLinkPurpose } from './outlookCalendar';
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import Swal from 'sweetalert2';
@@ -932,7 +932,7 @@ export default function CoachTimetablePage() {
   const [calendarRevision, setCalendarRevision] = useState(0);
   const [loadedReviewRevision, setLoadedReviewRevision] = useState<{ owner: string; value: string }>();
   const [timetableRetry, setTimetableRetry] = useState(0);
-  const [onlyUnlinked, setOnlyUnlinked] = useState(false);
+  const [unlinkedFilterSelected, setOnlyUnlinked] = useState(false);
   const unlinkedToggle = useRef<HTMLButtonElement>(null);
   const linkTrigger = useRef<HTMLElement | null>(null);
   const [linkNotice, setLinkNotice] = useState('');
@@ -1470,6 +1470,8 @@ export default function CoachTimetablePage() {
   };
   const outlookStart = boundary(false), outlookEnd = boundary(true);
   const outlook = useOutlookCalendar(coach.email || '', outlookStart, outlookEnd, calendarRevision);
+  const evidenceLinksUnavailable = outlook?.evidenceLinksAvailable === false;
+  const onlyUnlinked = unlinkedFilterSelected && !evidenceLinksUnavailable;
   const upcomingLastDay = new Date(todayYear, todayMonth, todayDay + UPCOMING_WINDOW_DAYS - 1);
   const upcomingEnd = formatDateInputValue(upcomingLastDay.getFullYear(), upcomingLastDay.getMonth(), upcomingLastDay.getDate());
   const coversUpcoming = outlookStart <= todayInputValue && outlookEnd >= upcomingEnd;
@@ -1642,14 +1644,15 @@ export default function CoachTimetablePage() {
     setSelectedEvent(event);
   }, [setCalendarDate]);
 
-  function closeReviewLink(linked = false) {
+  function closeReviewLink(purpose?: OutlookReviewLinkPurpose) {
     const trigger = linkTrigger.current;
     setSelectedEvent(null);
-    if (linked) {
-      setLinkNotice('Outlook meeting linked to the selected review.');
+    if (purpose) {
+      setLinkNotice(purpose === 'evidence' ? 'Teams evidence attached to the selected review. Available files will be retrieved automatically.'
+        : 'Outlook meeting linked to the selected review.');
       setCalendarRevision(value => value + 1);
     }
-    requestAnimationFrame(() => (trigger?.isConnected && !linked ? trigger : unlinkedToggle.current)?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => (trigger?.isConnected && !purpose ? trigger : unlinkedToggle.current)?.focus({ preventScroll: true }));
   }
 
   const handlePrev = () => {
@@ -2266,6 +2269,7 @@ export default function CoachTimetablePage() {
     >
       <PageContainer className="coach-calendar-page">
         {outlook?.error && <p role="alert" className="p-3 text-sm">{outlook.error} <button type="button" className="underline" onClick={() => setCalendarRevision(value => value + 1)}>Retry</button></p>}
+        {evidenceLinksUnavailable && <p role="status" className="p-3 text-sm">Review linking is temporarily unavailable. Outlook appointments are still visible. <button type="button" className="underline" onClick={() => setCalendarRevision(value => value + 1)}>Retry linking</button></p>}
         {linkNotice && <p role="status" className="p-3 text-sm">{linkNotice}</p>}
 
         <PageHeader
@@ -2506,11 +2510,11 @@ export default function CoachTimetablePage() {
                 />
               </div>
               <button
-                ref={unlinkedToggle} type="button" aria-pressed={onlyUnlinked}
+                ref={unlinkedToggle} type="button" aria-pressed={onlyUnlinked} disabled={evidenceLinksUnavailable}
                 onClick={() => setOnlyUnlinked(value => !value)}
                 className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-3 text-[11px] font-bold focus-visible:outline-primary-500 ${onlyUnlinked ? 'border-primary-700 bg-primary-700 text-white' : 'border-primary-200 bg-white text-primary-700 hover:bg-primary-50'}`}>
                 <AppIcon className="ri-link-unlink-m" />Not linked to a review
-                <span aria-label={countDescription(unlinkedEvents.length)}>{visibleCount(unlinkedEvents.length)}</span>
+                {!evidenceLinksUnavailable && <span aria-label={countDescription(unlinkedEvents.length)}>{visibleCount(unlinkedEvents.length)}</span>}
               </button>
               <button
                 type="button"
@@ -2951,10 +2955,12 @@ export default function CoachTimetablePage() {
               <LinkOutlookMeetingDialog key={`${coach.email}-${selectedEvent.id}`} coachEmail={coach.email}
                 viewingAsCoach={coachWorkspaceReadOnly}
                 meeting={selectedEvent.outlook} dateLabel={formatEventDateLabel(selectedEvent)}
-                onClose={() => closeReviewLink()} onLinked={() => closeReviewLink(true)} />
+                onClose={() => closeReviewLink()} onLinked={closeReviewLink} />
             ) : selectedEvent?.source === 'outlook' && selectedEvent.outlook && (
               <CalendarEventDialog title={selectedEvent.title} badges={selectedEventBadges} onClose={() => setSelectedEvent(null)}>
-                <p className="mb-2 text-sm text-foreground-500">From Outlook calendar{selectedEvent.outlook.eventKey ? ' · Linked LMS booking' : selectedEvent.outlook.reference ? ' · Not linked to a review' : ''}</p>
+                <p className="mb-2 text-sm text-foreground-500">From Outlook calendar{selectedEvent.outlook.eventKey ? ' · Linked LMS booking'
+                  : selectedEvent.outlook.evidenceLinked ? ' · Teams evidence linked to a review'
+                  : selectedEvent.outlook.reference ? ' · Not linked to a review' : ''}</p>
                 <p>{formatEventDateLabel(selectedEvent)} · {selectedEvent.outlook.allDay ? 'All day' : selectedEvent.outlook.clock + ' UK time'}</p>
                 {selectedEvent.outlook.meetingLink && !selectedEvent.outlook.cancelled && <a
                   href={selectedEvent.outlook.meetingLink} target="_blank" rel="noreferrer"

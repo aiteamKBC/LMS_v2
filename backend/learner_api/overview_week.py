@@ -464,7 +464,7 @@ def read_overview_subjects(source, profile):
     return sorted(subjects.values(), key=lambda row: (row['title'].casefold(), row['id']))
 
 
-def component_sql(ksb_mappings, *, builder_columns=False, learner_owned=False):
+def component_sql(ksb_mappings, *, builder_columns=False, learner_owned=False, exclude_retired=False):
     """The plan's undeleted components (in undeleted or no weeks).
 
     ``builder_columns`` also selects what ``read_builder_activity_dates`` reads
@@ -478,19 +478,52 @@ def component_sql(ksb_mappings, *, builder_columns=False, learner_owned=False):
             c.settings_json->>'teamsSessionNumber' AS teams_session_number,
             c.settings_json->>'sessionDate' AS session_date,
             row_number() OVER (ORDER BY {COMPONENT_ORDER}) AS builder_order''' if builder_columns else '')
-    owned = ''' AND EXISTS (
+    owned = f''' AND EXISTS (
                 SELECT 1 FROM "Learner".learners owned_learner
                 JOIN "Learner".learner_training_plan_modules owned_module
                   ON owned_module.learner_id=owned_learner.id
                  AND owned_module.curriculum_module_id=c.module_catalogue_id
                 JOIN "Learner".learner_training_plan_weeks owned_week
                   ON owned_week.plan_module_id=owned_module.id
-                 AND owned_week.curriculum_week_id=c.week_id
                 JOIN "Learner".learner_training_plan_components owned_component
                   ON owned_component.plan_week_id=owned_week.id
                  AND owned_component.curriculum_component_id=c.id
+                 AND owned_component.retired_at IS NULL
                 WHERE owned_learner.enrolment_id=%s
+                  AND (owned_week.curriculum_week_id=c.week_id OR (
+                    c.type IN ('reading','video','podcast','powerpoint','quiz')
+                    AND owned_module.retired_at IS NULL
+                    AND EXISTS (
+                        SELECT 1 FROM curriculum.weeks saved_content_week
+                        WHERE saved_content_week.id=owned_week.curriculum_week_id
+                          AND saved_content_week.module_catalogue_id=c.module_catalogue_id
+                          AND {visible_week_sql('saved_content_week')}
+                    )
+                  ) OR (
+                    c.type='assignment' AND owned_module.retired_at IS NULL
+                    AND EXISTS (
+                        SELECT 1 FROM curriculum.weeks saved_assignment_week
+                        WHERE saved_assignment_week.id=owned_week.curriculum_week_id
+                          AND saved_assignment_week.module_catalogue_id=c.module_catalogue_id
+                          AND {visible_week_sql('saved_assignment_week')}
+                    )
+                    AND EXISTS (
+                        SELECT 1 FROM "Learner".learner_training_plan_weeks current_assignment_week
+                        WHERE current_assignment_week.plan_module_id=owned_module.id
+                          AND current_assignment_week.curriculum_week_id=c.week_id
+                    )
+                  ))
             )''' if learner_owned else ''
+    retired = ''' AND NOT EXISTS (
+                SELECT 1 FROM "Learner".learners retired_learner
+                JOIN "Learner".learner_training_plan_modules retired_module ON retired_module.learner_id=retired_learner.id
+                JOIN "Learner".learner_training_plan_weeks retired_week ON retired_week.plan_module_id=retired_module.id
+                JOIN "Learner".learner_training_plan_components retired_component ON retired_component.plan_week_id=retired_week.id
+                WHERE retired_learner.enrolment_id=%s
+                  AND retired_module.curriculum_module_id=c.module_catalogue_id
+                  AND retired_component.curriculum_component_id=c.id
+                  AND retired_component.retired_at IS NOT NULL
+            )''' if exclude_retired else ''
     return f'''SELECT c.id,c.module_catalogue_id AS module_id,m.title AS module_title,c.title,c.type,c.expected_otjh AS expected_hours,
             w.title AS section_title,c.settings_json->>'dueTiming' AS due_timing,
             {ksb_mappings} AS ksb_mappings,
@@ -499,7 +532,7 @@ def component_sql(ksb_mappings, *, builder_columns=False, learner_owned=False):
             FROM curriculum.components c JOIN curriculum.modules m ON m.module_catalogue_id=c.module_catalogue_id
             LEFT JOIN curriculum.weeks w ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id
             WHERE c.module_catalogue_id=ANY(%s) AND {visible_child_sql('c')}
-              AND (w.id IS NULL OR {visible_week_sql('w')}){owned}'''
+              AND (w.id IS NULL OR {visible_week_sql('w')}){owned}{retired}'''
 
 
 def builder_components(native):
@@ -510,6 +543,16 @@ def builder_components(native):
     return [component for _, component in found]
 
 
+def home_activity_dates(cursor, module_ids, native):
+    """Resolve delivery anchors before applying learner activity visibility.
+
+    An unowned live session can still anchor its module's delivery weeks. The
+    returned activities remain owned; only scheduling facts use the full module.
+    """
+    builder_components(native)  # Remove internal builder columns from the payload.
+    return read_builder_activity_dates(cursor, module_ids)
+
+
 def read_current_modules(source, now=None):
     """Continue Learning needs delivery dates, not the full progress/attendance card."""
     canonical_learning.require_profile(source.pk)
@@ -517,7 +560,7 @@ def read_current_modules(source, now=None):
     with connections['enrolment'].cursor() as cur:
         cur.execute(HOME_SUBJECTS_SQL, [source.pk])
         module_ids = [mid for mid, _title, current in cur.fetchall() if current]
-        cur.execute(component_sql("'[]'::jsonb", builder_columns=True), [module_ids])
+        cur.execute(component_sql("'[]'::jsonb", builder_columns=True, exclude_retired=True), [module_ids, source.pk])
         native = rows(cur)
         dates = read_builder_activity_dates(cur, module_ids, components=builder_components(native))
         for row in native:
@@ -573,8 +616,8 @@ def read_week(source, now=None, *, home_kind=None, dashboard_kind=None, home_sum
         ksb_mappings = ("'[]'::jsonb" if home_summary or monthly_hours_only
                         else component_ksb_mappings_sql('c'))
         cur.execute(component_sql(
-            ksb_mappings, builder_columns=home_summary, learner_owned=home_summary,
-        ), [module_ids, *([source.pk] if home_summary else [])])
+            ksb_mappings, builder_columns=home_summary, learner_owned=home_summary, exclude_retired=not home_summary,
+        ), [module_ids, source.pk])
         native = rows(cur)
         # Match My Learning's delivery calendar, including undated lesson titles,
         # empty teaching weeks and cohort holidays.
@@ -584,8 +627,8 @@ def read_week(source, now=None, *, home_kind=None, dashboard_kind=None, home_sum
             # The Dashboard's learning projection already read this module set.
             dates = cached_dates[1]
         else:
-            dates = read_builder_activity_dates(
-                cur, module_ids, **({'components': builder_components(native)} if home_summary else {}))
+            dates = (home_activity_dates(cur, module_ids, native) if home_summary
+                     else read_builder_activity_dates(cur, module_ids))
             if plan_only or monthly_hours_only:
                 source._dashboard_activity_dates = (set(module_ids), dates)
         for row in native:
@@ -602,7 +645,7 @@ def read_week(source, now=None, *, home_kind=None, dashboard_kind=None, home_sum
         progress_card = read_home_progress(
             source, home_kind, plan_activities, native, progress, assigned, end,
             attendance_module_ids=attendance_module_ids, canonical_metrics=early_metrics,
-            reuse_attendance_register=True, canonical_records=canonical_records)
+            reuse_attendance_register=True, canonical_records=canonical_records, visible_catalogue=True)
         # Week dates are always UK calendar dates; the card reads no time-zone label.
         progress_card['period'] = {key: progress_card['period'][key] for key in ('start', 'end')}
         return {'weekStart': start.isoformat(), 'weekEnd': end.isoformat(),
@@ -645,7 +688,7 @@ def read_week(source, now=None, *, home_kind=None, dashboard_kind=None, home_sum
         from .home_progress import read_home_progress
         result['homeProgress'] = read_home_progress(source, home_kind,
             plan_activities, native, progress, assigned, end,
-            attendance_module_ids=attendance_module_ids, canonical_metrics=canonical_metrics,
+            attendance_module_ids=attendance_module_ids, canonical_metrics=canonical_metrics, visible_catalogue=True,
             **({'attendance_required': True} if attendance_required else {}))
     return result
 

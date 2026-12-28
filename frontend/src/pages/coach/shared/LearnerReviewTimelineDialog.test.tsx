@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode, useState } from 'react';
+import { loadCoachingSession, loadSavedCoachingEvidence } from '@/api/coachingRecordings';
 import type { CoachCalendarEvent } from './calendarEvents';
 
 const { fetchCoachCalendarEvents, scheduleCoachCalendarEvent, openReviewInstanceForEvent, startMigratedReview, navigate } = vi.hoisted(() => ({
@@ -22,10 +23,15 @@ vi.mock('./calendarEvents', async importOriginal => ({
 vi.mock('./ImportedReviewBookingDialog', () => ({
   default: ({ event: review }: { event: CoachCalendarEvent }) => <div role="dialog" aria-label="Imported review booking">{review.id}</div>,
 }));
+vi.mock('@/api/coachingRecordings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/coachingRecordings')>()),
+  loadCoachingSession: vi.fn(), loadSavedCoachingEvidence: vi.fn(),
+}));
 
 import { LearnerReviewTimelineDialog } from './LearnerReviewTimelineDialog';
 import * as transport from '@/lib/coachFetch';
 
+const realCoachFetch = transport.coachFetch;
 const originalShowModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
 const originalClose = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'close');
 const originalScrollTo = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo');
@@ -63,11 +69,12 @@ describe('coach review timeline dialog', () => {
       outlookMeeting={{ id: 'outlook-event', reference: 'signed-occurrence', title: 'Teams meeting', day: '2026-12-16',
         clock: '16:00', endDay: '2026-12-16', endClock: '17:00', allDay: false, cancelled: false,
         startsAt: '', endsAt: '', eventKey: null, category: 'MCM', organizerManaged: true, meetingLink: '' }} />);
-    expect(await screen.findByText('Select the planned review you want to link.')).toBeInTheDocument();
+    expect(await screen.findByText('Select a review to link the Outlook meeting.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Link meeting to this review' })).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: /Monthly Coaching Meeting,.*Planned/i }));
     expect(screen.queryByRole('button', { name: 'Book review' })).toBeNull();
     expect(screen.queryByText(/Admin View as is read-only/)).toBeNull();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Use as the official review appointment' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Link meeting to this review' }));
     await waitFor(() => expect(onLinked).toHaveBeenCalledOnce());
     expect(save).toHaveBeenCalledWith('/coach_api/coach/timetable/outlook/link', expect.objectContaining({
@@ -80,6 +87,10 @@ describe('coach review timeline dialog', () => {
     scheduleCoachCalendarEvent.mockReset();
     openReviewInstanceForEvent.mockReset();
     startMigratedReview.mockReset();
+    vi.mocked(loadCoachingSession).mockReset();
+    vi.mocked(loadSavedCoachingEvidence).mockReset();
+    vi.spyOn(transport, 'coachFetch').mockImplementation((url, init) => typeof url === 'string' && url.startsWith('/coach_api/coach/review-meeting-evidence?')
+      ? Promise.resolve(Response.json({ link: null })) : realCoachFetch(url, init));
     vi.spyOn(window, 'open').mockReturnValue(null);
     navigate.mockReset();
     vi.stubGlobal('ResizeObserver', undefined);
@@ -110,12 +121,64 @@ describe('coach review timeline dialog', () => {
       outlookMeeting={{ id: 'meeting', reference: 'signed', title: 'Support meeting', day: '2026-12-16',
         clock: '11:00', endDay: '2026-12-16', endClock: '11:30', allDay: false, cancelled: false,
         startsAt: '', endsAt: '', eventKey: null, category: 'OTHER', organizerManaged: false, meetingLink: '' }} />);
-    await userEvent.click(await screen.findByRole('button', { name: /Other reviews 1/i }));
+    await userEvent.click(await screen.findByRole('button', { name: /Other reviews 2/i }));
     await userEvent.click(await screen.findByRole('button', { name: /Personal Support Plan,/i }));
     expect(screen.getByRole('button', { name: 'Link meeting to this review' })).toBeEnabled();
   });
 
-  it('links the selected Outlook invitation to a scheduled Aptem MCM without scheduling a second meeting', async () => {
+  it('attaches evidence to a completed custom review using its exact key without booking it', async () => {
+    const save = vi.spyOn(transport, 'coachFetch').mockResolvedValue(new Response('{}'));
+    const onLinked = vi.fn();
+    const reviewKey = 'review:7:custom-template:manual:one';
+    fetchCoachCalendarEvents.mockResolvedValue({ events: [{ ...event('completed'), learnerId: '7', source: 'review',
+      id: reviewKey, eventKey: reviewKey, reviewSource: 'curriculum', reviewTemplateId: 'custom-template', title: 'Custom Review' }] });
+    render(<LearnerReviewTimelineDialog learnerId="7" learnerName="Example Learner" initialCategory="review"
+      initialEventId="" viewingAsCoach={false} onClose={vi.fn()} onEventUpdated={vi.fn()} onLinked={onLinked}
+      outlookMeeting={{ id: 'existing-invite', reference: 'signed-occurrence', title: 'Existing Teams meeting', day: '2024-04-08',
+        clock: '10:00', endDay: '2024-04-08', endClock: '11:00', allDay: false, cancelled: false,
+        startsAt: '', endsAt: '', eventKey: null, category: 'OTHER', organizerManaged: false, meetingLink: '' }} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: /Custom Review,/i }));
+    expect(screen.getByText('Completed', { exact: true })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Use as the official review appointment' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Link meeting to this review' }));
+    await waitFor(() => expect(onLinked).toHaveBeenCalledWith('evidence'));
+    expect(save).toHaveBeenCalledWith('/coach_api/coach/timetable/outlook/link', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ reference: 'signed-occurrence', learnerId: 7, reviewKey, purpose: 'evidence' }),
+    }));
+    expect(scheduleCoachCalendarEvent).not.toHaveBeenCalled();
+  });
+
+  it.each(['link', 'booking'] as const)('opens saved meeting evidence for a %s from the review timeline', async source => {
+    const reviewKey = 'imported-review:historical';
+    const eventKey = 'coach-calendar:synthetic';
+    const reference = source === 'link' ? 'signed-occurrence' : undefined;
+    const evidence = vi.spyOn(transport, 'coachFetch').mockResolvedValue(Response.json({
+      link: null, [source]: { eventKey, reference, startsAt: '2024-04-08T09:00:00Z' },
+    }));
+    vi.mocked(loadCoachingSession).mockResolvedValueOnce({ eventKey, partial: false,
+      media: { state: 'ready', readyCount: 1, recordings: [{ id: 'recording', state: 'ready' }] },
+      attendance: { state: 'available', reportCount: 1, rows: [{ name: 'Example Learner', status: 'attended', role: 'attendee' }] },
+    });
+    vi.mocked(loadSavedCoachingEvidence).mockResolvedValueOnce({ state: 'matched', source: 'coaching-session', analyses: [],
+      transcript: { source: 'microsoft', durationSeconds: null, updatedAt: null },
+    });
+    fetchCoachCalendarEvents.mockResolvedValue({ events: [{ ...event('completed'), learnerId: '7',
+      id: reviewKey, eventKey: reviewKey, reviewSource: 'aptem' }] });
+    render(<LearnerReviewTimelineDialog learnerId="7" learnerName="Example Learner" initialCategory="mcr"
+      initialEventId={reviewKey} viewingAsCoach onClose={vi.fn()} onEventUpdated={vi.fn()} />);
+    const summary = await screen.findByText(source === 'link' ? /Attached Teams evidence/ : /Booked Teams meeting/);
+    expect(summary).toHaveTextContent('10:00 UK time');
+    expect(evidence).toHaveBeenCalledWith('/coach_api/coach/review-meeting-evidence?reviewKey=imported-review%3Ahistorical', expect.anything());
+    await userEvent.click(summary);
+    expect(await screen.findByRole('button', { name: 'Play recording 1' })).toBeVisible();
+    expect(screen.getByRole('table', { name: 'Saved meeting attendance' })).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Transcript' }));
+    expect(await screen.findByText('Verified transcript from Microsoft for this meeting.')).toBeVisible();
+    expect(loadSavedCoachingEvidence).toHaveBeenCalledExactlyOnceWith(eventKey, expect.any(AbortSignal), reference, source === 'booking');
+  });
+
+  it.each([false, true])('links an Outlook meeting to a scheduled Aptem MCM with official appointment selected: %s', async asBooking => {
     const save = vi.spyOn(transport, 'coachFetch').mockResolvedValue(new Response('{}'));
     const onLinked = vi.fn();
     const reviewKey = 'imported-review:scheduled-mcm';
@@ -129,15 +192,19 @@ describe('coach review timeline dialog', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: /Monthly Coaching Meeting,/i }));
     expect(screen.getByText(/Aptem lists this review/)).toHaveTextContent('11:00 UK time');
+    const booking = screen.getByRole('checkbox', { name: 'Use as the official review appointment' });
+    expect(booking).not.toBeChecked();
+    if (asBooking) await userEvent.click(booking);
     await userEvent.click(screen.getByRole('button', { name: 'Link meeting to this review' }));
-    await waitFor(() => expect(onLinked).toHaveBeenCalledOnce());
+    await waitFor(() => expect(onLinked).toHaveBeenCalledWith(asBooking ? 'booking' : 'evidence'));
     expect(save).toHaveBeenCalledWith('/coach_api/coach/timetable/outlook/link', expect.objectContaining({
-      method: 'POST', body: JSON.stringify({ reference: 'signed-occurrence', learnerId: 7, reviewKey }),
+      method: 'POST', body: JSON.stringify({ reference: 'signed-occurrence', learnerId: 7, reviewKey,
+        ...(asBooking ? {} : { purpose: 'evidence' }) }),
     }));
     expect(scheduleCoachCalendarEvent).not.toHaveBeenCalled();
   });
 
-  it('keeps Link disabled for a scheduled Aptem MCM with an active LMS reservation', async () => {
+  it('omits the official appointment option for a review with an active LMS reservation', async () => {
     const reviewKey = 'imported-review:booked-mcm';
     fetchCoachCalendarEvents.mockResolvedValue({ events: [{ ...event('scheduled'), learnerId: '7',
       id: reviewKey, eventKey: reviewKey, reviewSource: 'aptem', calendarEventKey: reviewKey, bookingReserved: true }] });
@@ -147,7 +214,8 @@ describe('coach review timeline dialog', () => {
         clock: '11:00', endDay: '2027-01-07', endClock: '12:00', allDay: false, cancelled: false,
         startsAt: '', endsAt: '', eventKey: null, category: 'MCM', organizerManaged: false, meetingLink: '' }} />);
 
-    expect(await screen.findByRole('button', { name: 'Link meeting to this review' })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: 'Link meeting to this review' })).toBeEnabled();
+    expect(screen.queryByRole('checkbox', { name: 'Use as the official review appointment' })).toBeNull();
   });
 
   it('loads current reviews when opened and again when refreshed', async () => {

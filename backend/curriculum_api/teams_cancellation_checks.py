@@ -45,7 +45,7 @@ def _join(event):
     return (event.get('onlineMeeting') or {}).get('joinUrl') or ''
 
 
-def cancellation_plan(series, occurrences, previous, read, *, original_prefix=''):
+def cancellation_plan(series, occurrences, previous, read, *, original_prefix='', observed=None):
     """Return exact local IDs to cancel plus durable occurrence identities.
 
     `read` returns None only for a confirmed Graph event 404; all other failures
@@ -74,6 +74,8 @@ def cancellation_plan(series, occurrences, previous, read, *, original_prefix=''
         key = (event_id, expand)
         if key not in cache:
             query = {'$select': FIELDS}
+            if observed is not None and expand:
+                query['$select'] += ',isOrganizer,organizer'
             if expand:
                 query['$select'] += ',exceptionOccurrences'
                 query['$expand'] = 'exceptionOccurrences'
@@ -145,6 +147,10 @@ def cancellation_plan(series, occurrences, previous, read, *, original_prefix=''
             continue
         if event.get('id') != root_id or (_join(event) and _join(event) != group['link']):
             raise CalendarStateError('The Microsoft meeting no longer matches its saved identity.')
+        if observed is not None:
+            address = ((event.get('organizer') or {}).get('emailAddress') or {}).get('address')
+            if event.get('isOrganizer') is not True or str(address or '').casefold() != str(series['organizer_email']).strip().casefold():
+                raise CalendarStateError('Microsoft did not verify the calendar organizer.')
         snapshot['roots'][root_id] = {'iCalUId': event.get('iCalUId') or ''}
         if event.get('isCancelled') is True:
             cancelled_roots.add(root_id)
@@ -181,6 +187,12 @@ def cancellation_plan(series, occurrences, previous, read, *, original_prefix=''
             identity_ids = {value for value in (saved.get('eventId'), row.get('graph_event_id')) if value and value != root_id}
             matches = [item for item in available if item.get('id') in identity_ids or
                        (saved.get('occurrenceId') and item.get('occurrenceId') == saved['occurrenceId'])]
+            if observed is not None and event.get('type') == 'singleInstance' and len(group['rows']) == 1:
+                matches = [event]
+            if observed is not None and not matches and not saved and not identity_ids:
+                matches = [item for item in available if item.get('type') == 'exception'
+                           and item.get('seriesMasterId') == root_id and item.get('originalStart')
+                           and utc_datetime(item['originalStart']) == utc_datetime(row['scheduled_start'])]
             if not matches:
                 matches = [item for item in available if event_instant(item, 'start') == utc_datetime(row['scheduled_start'])
                            and event_instant(item, 'end') == utc_datetime(row['scheduled_end'])]
@@ -197,6 +209,8 @@ def cancellation_plan(series, occurrences, previous, read, *, original_prefix=''
             if _join(match) and _join(match) != (row.get('join_url') or group['link']):
                 raise CalendarStateError('A session has a different Microsoft join link.')
             claimed.add(match['id'])
+            if observed is not None:
+                observed[row['id']] = match
             if row.get('status') not in ('cancelled', 'superseded'):
                 held.add(match['id'])
             snapshot['occurrences'][row['id']] = {'rootId': root_id, 'eventId': match['id'],

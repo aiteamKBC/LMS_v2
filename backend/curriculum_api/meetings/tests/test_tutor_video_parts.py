@@ -92,6 +92,84 @@ class PrelecturePartTests(TestCase):
         self.assertIsNone(prelecture_exclusion(self.part))
         self.assertEqual(self.part.status,'failed')
 
+    def notice(self, **changes):
+        self.part.scope['tutor_video_binding'] = binding(self.part)
+        self.part.save(update_fields=['scope'])
+        self.job.component_id = self.part.component_id
+        self.job.save(update_fields=['component_id'])
+        opts = dict(import_id=str(self.part.pk), occurrence_id='OCC', source_sha256='a'*64,
+                    cancellation_confirmed=True, no_teaching_confirmed=True, source_reviewed=True)
+        with patch('curriculum_api.management.commands.classify_tutor_cancellation_notice.current_recording',
+                   return_value=self.part_row):
+            call_command('classify_tutor_cancellation_notice', stdout=StringIO(), **{**opts, **changes})
+
+    def test_notice_requires_exact_held_source_and_explicit_confirmation(self):
+        for changes in ({'source_reviewed':False}, {'no_teaching_confirmed':False},
+                        {'cancellation_confirmed':False}, {'source_sha256':'bad'}, {'occurrence_id':'OTHER'}):
+            with self.assertRaises(CommandError):
+                self.notice(**changes)
+        self.part.lease_until = timezone.now()+timedelta(minutes=1)
+        self.part.save(update_fields=['lease_until'])
+        with self.assertRaises(CommandError):
+            self.notice()
+        self.assertFalse(CurriculumVideoImport.objects.filter(target_kind=PART_KIND).exists())
+
+    def test_notice_publishes_only_a_retained_hidden_exclusion_and_health_acknowledgement(self):
+        from curriculum_api import recording_health as health
+        from curriculum_api.session_bunny import publish_outcome
+        from curriculum_api.tutor_video_evidence import reviewed_part_exclusion
+        from curriculum_api.tutor_video_jobs import transfer_if_required
+        self.notice()
+        self.notice()
+        with self.assertRaises(CommandError):
+            self.notice(source_sha256='b'*64)
+        self.part.refresh_from_db()
+        self.assertIsNone(prelecture_exclusion(self.part))
+        self.assertEqual(reviewed_part_exclusion(self.part)['reason'], 'cancellation_notice')
+        with patch('curriculum_api.tutor_video_jobs.configuration', return_value={'enabled':True}), \
+                patch('curriculum_api.tutor_video_jobs.applies', return_value=True), \
+                patch('curriculum_api.tutor_video_jobs.BunnyStream', side_effect=AssertionError('No upload')):
+            self.assertTrue(transfer_if_required(self.part, {}, self.part.source_url))
+        cursor = MagicMock()
+        cursor.fetchall.return_value = [('INTRO',)]
+        cursor.rowcount = 1
+        conn = MagicMock()
+        conn.cursor.return_value.__enter__.return_value = cursor
+        with patch('curriculum_api.session_bunny.connections', {'default':conn}):
+            publish_outcome(self.part)
+        self.assertEqual(self.part.status, 'superseded')
+        payload = json.loads(cursor.execute.call_args_list[0].args[1][0])
+        self.assertEqual(payload['teachingExclusion'], 'cancellation_notice')
+        self.assertEqual(payload['state'], 'excluded')
+        self.assertFalse(payload['videoId'])
+        self.assertIn('lmsHiddenFromLearners', cursor.execute.call_args_list[1].args[0])
+        self.assertEqual(cursor.execute.call_args_list[1].args[1], ['INTRO', 'OCC'])
+        self.part.save(update_fields=['scope','status'])
+        with patch.object(health, '_live_projections', return_value={}), \
+                patch.object(health, '_coach_projections', return_value={}), \
+                patch.object(health, '_discovery_health', return_value={}), \
+                patch.object(health, '_verified_replacements'):
+            report = health.snapshot(visual_diagnostics=True)
+        row = next(row for row in report['rows'] if row['id']==health.opaque(self.part.pk))
+        self.assertEqual((row['status'],row['review_reason']), ('excluded','cancellation_excluded'))
+        self.assertFalse(row['published'])
+        self.part.source_url += 'changed'
+        self.assertIsNone(reviewed_part_exclusion(self.part))
+
+    def test_long_opening_requires_exact_duration_and_a_verified_following_lesson(self):
+        self.part_row['end_datetime'] = self.begin + timedelta(milliseconds=654780)
+        self.lesson_row['created_datetime'] = self.part_row['end_datetime'] + timedelta(seconds=4)
+        for duration in (None, 654779, 654781):
+            with self.assertRaises(CommandError):
+                self.approve(approved_opening_ms=duration)
+        self.lesson_data['cues'] = []
+        with self.assertRaises(CommandError):
+            self.approve(approved_opening_ms=654780)
+        self.assertIsNone(prelecture_exclusion(self.part))
+        self.lesson_data['cues'] = [{'speaker':'Example Tutor','start':0,'end':1000}]
+        self.approve(approved_opening_ms=654780)
+        self.assertEqual(prelecture_exclusion(self.part)['approved_opening_ms'], 654780)
+
     def test_reenqueued_held_opening_can_be_reviewed_but_running_parent_cannot(self):
         self.part.status='processing';self.part.save(update_fields=['status'])
         with self.assertRaises(CommandError):self.approve()

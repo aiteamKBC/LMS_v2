@@ -32,6 +32,12 @@ def prelecture_review_id(asset):
 
 def prelecture_exclusion(asset):
     """Read a source-bound opening review; never infer exclusion from a failure."""
+    value = reviewed_part_exclusion(asset)
+    return value if value and value['reason'] == 'before_verified_teaching' else None
+
+
+def reviewed_part_exclusion(asset):
+    """One immutable review per source, with independent evidence for each reason."""
     from .models import CurriculumVideoImport
     from .meetings.infrastructure.tutor_video_rebuild import processed_source
     journal = CurriculumVideoImport.objects.filter(pk=prelecture_review_id(asset)).first()
@@ -41,9 +47,17 @@ def prelecture_exclusion(asset):
     value = journal.scope
     if (not isinstance(value, dict) or value.get('version') != 1 or value.get('revoked_at')
             or value.get('binding') != binding(asset) or asset.source_url != asset.source_at_start
-            or not asset.source_at_start or value.get('reason') != 'before_verified_teaching'
+            or not asset.source_at_start or asset.target_kind != 'live_session' or asset.video_id
             or value.get('source_reviewed') is not True or instant(value.get('approved_at')) is None
             or not re.fullmatch('[a-f0-9]{64}', str(value.get('source_sha256', '')))):
+        return None
+    if value.get('reason') == 'cancellation_notice':
+        if (value.get('cancellation_confirmed') is True and value.get('no_teaching_confirmed') is True
+                and value.get('occurrence_id') and value['occurrence_id'] == asset.scope.get('occurrence_id')
+                and value.get('binding') == asset.scope.get('tutor_video_binding')):
+            return value
+        return None
+    if value.get('reason') != 'before_verified_teaching':
         return None
     try:
         following_id = uuid.UUID(str(value.get('following_import_id', '')))

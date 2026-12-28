@@ -45,12 +45,22 @@ def verify_visual_source(asset, source_sha256):
         raise PrivacyReview('visual_upgrade_source_hash_changed')
 
 
-def queue_visual_upgrade(asset, *, expected_video_id, source_sha256, task_definition):
+def queue_visual_upgrade(asset, *, expected_video_id, source_sha256, task_definition, confirm_wide_share=False):
     from django.db import transaction
     from ...models import CurriculumVideoImport
     from .live_recording_migration import PREVIOUS, REPLACEMENT, checked_previous, replacement_import
-    from ...tutor_video_jobs import configuration, POLICY_ID, POLICY_KIND
-    from ...tutor_video_evidence import current_recording, has_new_guest_confirmation
+    from curriculum_api.tutor_video_jobs import configuration, POLICY_ID, POLICY_KIND
+    from curriculum_api.tutor_video_evidence import current_recording, has_new_guest_confirmation
+    from curriculum_api.tutor_video_layouts import approved_wide_share
+
+    def existing(parent):
+        replacement = replacement_import(parent)
+        if (replacement.scope.get('tutor_render_revision') != VISUAL_REVISION
+                or (confirm_wide_share and (replacement.scope.get(PREVIOUS) != str(parent.pk)
+                    or not approved_wide_share(replacement, source_sha256)))):
+            raise VideoImportError('Another replacement already owns this recording.')
+        return replacement
+
     config = configuration() or {}
     if not config.get('enabled') or config.get('task_definition') != task_definition:
         raise VideoImportError('The reviewed visual processor must be active before queuing this upgrade.')
@@ -65,10 +75,7 @@ def queue_visual_upgrade(asset, *, expected_video_id, source_sha256, task_defini
         if not is_visual_upgrade(asset) or previous.scope.get(REPLACEMENT) != str(asset.pk):
             raise VideoImportError('The completed tutor render is not the verified replacement head.')
     if asset.scope.get(REPLACEMENT):
-        replacement = replacement_import(asset)
-        if replacement.scope.get('tutor_render_revision') != VISUAL_REVISION:
-            raise VideoImportError('Another replacement already owns this recording.')
-        return replacement
+        return existing(asset)
     current_recording(asset)  # Active occurrence, original Microsoft source and owner scope.
     identity = hashlib.sha256(('tutor-visual-upgrade-v1:' + str(asset.pk) + ':' + VISUAL_REVISION).encode()).hexdigest()
     with transaction.atomic():
@@ -77,10 +84,7 @@ def queue_visual_upgrade(asset, *, expected_video_id, source_sha256, task_defini
             raise VideoImportError('The reviewed visual processor changed while the upgrade was being queued.')
         previous = CurriculumVideoImport.objects.select_for_update().get(pk=asset.pk)
         if previous.scope.get(REPLACEMENT):
-            replacement = replacement_import(previous)
-            if replacement.scope.get('tutor_render_revision') != VISUAL_REVISION:
-                raise VideoImportError('Another replacement already owns this recording.')
-            return replacement
+            return existing(previous)
         if (not processed_source(previous) or previous.video_id != expected_video_id
                 or previous.scope['tutor_video_receipt'].get('source_sha256') != source_sha256
                 or previous.source_url != asset.source_url or previous.source_at_start != asset.source_at_start):
@@ -93,7 +97,7 @@ def queue_visual_upgrade(asset, *, expected_video_id, source_sha256, task_defini
         scope = {key: previous.scope[key] for key in SCOPE_FIELDS if key in previous.scope}
         scope.update({PREVIOUS: str(previous.pk), 'tutor_render_revision': VISUAL_REVISION,
                       'recording_identity': previous.scope.get('recording_identity') or previous.fingerprint})
-        replacement, _ = CurriculumVideoImport.objects.get_or_create(fingerprint=identity, defaults={
+        replacement, created = CurriculumVideoImport.objects.get_or_create(fingerprint=identity, defaults={
             'id': uuid.uuid5(uuid.NAMESPACE_URL, identity), 'target_kind': 'live_session',
             'target_id': previous.target_id, 'component_id': previous.component_id,
             'title': previous.title, 'source_url': previous.source_url, 'source_at_start': previous.source_at_start,
@@ -101,8 +105,13 @@ def queue_visual_upgrade(asset, *, expected_video_id, source_sha256, task_defini
             'status': 'queued'})
         if checked_previous(replacement).pk != previous.pk:
             raise VideoImportError('A different source owns the visual replacement.')
-        from curriculum_api.tutor_video_layouts import inherit_reviewed_layout
-        inherit_reviewed_layout(previous, replacement, task_definition)
+        from curriculum_api.tutor_video_layouts import confirm_replacement_share, inherit_reviewed_layout
+        if confirm_wide_share:
+            if not created or confirm_wide_share is not True:
+                raise VideoImportError('A new source review requires a fresh replacement.')
+            confirm_replacement_share(previous, replacement, task_definition)
+        else:
+            inherit_reviewed_layout(previous, replacement, task_definition)
         previous.scope = {**previous.scope, REPLACEMENT: str(replacement.pk)}
         previous.save(update_fields=['scope', 'updated_at'])
         return replacement

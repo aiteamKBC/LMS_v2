@@ -845,6 +845,23 @@ class CoachingCalendarMeeting(models.Model):
         indexes = [models.Index(fields=['snapshot', 'starts_at', 'ends_at'], name='coach_cal_meeting_window')]
 
 
+class ReviewMeetingEvidenceLink(models.Model):
+    """An exact Outlook occurrence attached to a review without creating a booking."""
+
+    review_key = models.CharField(max_length=255, unique=True)
+    review_instance_id = models.CharField(max_length=128, null=True, blank=True, unique=True)
+    learner_id = models.IntegerField()
+    owner_email = models.EmailField(max_length=320)
+    occurrence_key = models.CharField(max_length=96, unique=True)
+    calendar_key = models.CharField(max_length=96, unique=True)
+    context = models.JSONField()
+    linked_by_admin_id = models.BigIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = _table_name('coach_test_review_meeting_evidence', 'Coach"."review_meeting_evidence')
+
+
 class UnmatchedAttendanceNotice(models.Model):
     """One coach email per completed occurrence, including shared modules."""
     occurrence_id = models.CharField(max_length=128)

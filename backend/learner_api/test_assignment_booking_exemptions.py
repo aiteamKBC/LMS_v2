@@ -42,6 +42,7 @@ class AssignmentBookingExemptionTests(TestCase):
                     ('DELETED','assignment','M','inactive','W'), ('OTHER-WEEK','assignment','M','active','W2');
                 INSERT INTO "Learner".assignment_booking_exemptions VALUES (1,'COMP-1'),(1,'MOVED'),(1,'DELETED'),(1,'OTHER-WEEK');
             ''')
+            cursor.execute('ALTER TABLE "Learner".learner_training_plan_components ADD COLUMN retired_at TEXT')
         self.payload = fixtures.MonthlyAssignmentTests().payload()
         self.payload['monthlyAssignment']['meetingKey'] = ''
 
@@ -68,6 +69,11 @@ class AssignmentBookingExemptionTests(TestCase):
     def test_a_retired_module_cannot_confer_an_exemption(self):
         with assignments.connections["enrolment"].cursor() as cursor:
             cursor.execute("""UPDATE "Learner".learner_training_plan_modules SET retired_at='2026-01-01'""")
+        self.assertFalse(self.checks()['meeting']['passed'])
+
+    def test_a_retired_assignment_cannot_confer_an_exemption(self):
+        with assignments.connections['enrolment'].cursor() as cursor:
+            cursor.execute('UPDATE "Learner".learner_training_plan_components SET retired_at=%s WHERE plan_week_id=11 AND curriculum_component_id=%s', ['2026-12-26', 'COMP-1'])
         self.assertFalse(self.checks()['meeting']['passed'])
 
     def test_unrelated_learner_component_or_kind_cannot_claim_a_grant(self):

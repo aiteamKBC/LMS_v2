@@ -101,6 +101,8 @@ PHRASES = {
     "did_not_catch": "Sorry, I didn't catch that.",
     "you_chose": "You chose {letters}.",
     "confirm_hint": "Say yes, or no to choose again.",
+    "question_skipped": "No problem, we'll come back to it.",
+    "skipped_left": "You left {count} {noun} empty. Say yes to answer {pronoun} now, or no to carry on.",
     "reflection_offer": (
         "All questions answered. Would you like to add a reflection? "
         "Say yes to record it, or no to send without one."
@@ -247,6 +249,10 @@ def phrase_text(key, args, *, name="", quiz_title=None, question_count=None):
         words = [OPTION_WORDS[c] for c in _letters(args.get("letters"))]
         said = words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
         return template.format(letters=said)
+    if key == "skipped_left":
+        count = _int(args, "count", 1, 50)
+        noun, pronoun = ("question", "it") if count == 1 else ("questions", "them")
+        return template.format(count=count, noun=noun, pronoun=pronoun)
     if key in ("passed", "not_passed"):
         return template.format(percent=_int(args, "percent", 0, 100))
     return template

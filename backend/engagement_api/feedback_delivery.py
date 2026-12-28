@@ -186,6 +186,7 @@ def sync_post_lecture_feedback(occurrence, attendees, *, attendance_finalized=Fa
     available_at = occurrence.ends_at or occurrence.starts_at or timezone.now()
     deliveries = []
     recipient_count = 0
+    wake_mail = False
     revoked_count = 0
     with transaction.atomic():
         for form in forms:
@@ -233,6 +234,7 @@ def sync_post_lecture_feedback(occurrence, attendees, *, attendance_finalized=Fa
                     delivery.tutor_name = ''
                     delivery.save(update_fields=['tutor_name'])
                 enqueue(delivery, scheduled_name)
+                wake_mail = True
             if created:
                 _pin_delivery_questions(delivery, form)
             else:
@@ -246,9 +248,12 @@ def sync_post_lecture_feedback(occurrence, attendees, *, attendance_finalized=Fa
                     cursor.execute('''SELECT 1 FROM "Feedback".lecture_mail_activation
                                       WHERE starts_at <= %s''', [delivery.starts_at])
                     dedicated_mail = cursor.fetchone() is not None
-            revoked_count += FeedbackDeliveryRecipient.objects.filter(
-                delivery=delivery, revoked_at__isnull=True, public_claimed_at__isnull=True,
-            ).exclude(enrolment_id__in=learners).update(revoked_at=timezone.now())
+            recipients = FeedbackDeliveryRecipient.objects.filter(delivery=delivery, public_claimed_at__isnull=True)
+            if use_evidence and not wake_mail and learners:
+                wake_mail = recipients.filter(enrolment_id__in=learners, revoked_at__isnull=False).exists()
+            revoked_count += recipients.filter(revoked_at__isnull=True).exclude(
+                enrolment_id__in=learners,
+            ).update(revoked_at=timezone.now())
             for learner_id, learner in learners.items():
                 attendee = attendees_by_id[learner_id]
                 recipient, added = FeedbackDeliveryRecipient.objects.update_or_create(
@@ -267,7 +272,12 @@ def sync_post_lecture_feedback(occurrence, attendees, *, attendance_finalized=Fa
                 )
                 if added and delivery.attendance_source != QR_SCHEDULE_SOURCE and not dedicated_mail:
                     queue_delivery_recipient(recipient, delivery, occurrence.ends_at or occurrence.starts_at)
+                if use_evidence and added:
+                    wake_mail = True
                 recipient_count += 1
+    if wake_mail:
+        from coach_api.graph_wakeup import notify
+        notify('mail')
     if forms:
         audit('created' if created else 'reconciled', occurrence_key=occurrence_key, form=form,
               starts_at=occurrence.starts_at, delivery_id=delivery.id)
@@ -450,6 +460,11 @@ def sync_post_lecture_feedback_from_attendance(*, live_session_ids=None, occurre
             continue
         results.append(result)
 
+    delivery_ids = [delivery_id for item in results for delivery_id in item['deliveryIds']]
+    if live_session_ids or occurrence_ids:
+        from .lecture_attribution import evidence_refreshed
+        evidence_refreshed(delivery_ids)
+
     return {
         'rowsScanned': len(rows),
         'occurrencesProcessed': len(results) + rejected,
@@ -457,6 +472,6 @@ def sync_post_lecture_feedback_from_attendance(*, live_session_ids=None, occurre
         'recipientsMatched': sum(item['recipientsMatched'] for item in results),
         'recipientsRevoked': sum(item['recipientsRevoked'] for item in results),
         'unmatchedPresentAttendees': unmatched,
-        'deliveryIds': [delivery_id for item in results for delivery_id in item['deliveryIds']],
+        'deliveryIds': delivery_ids,
         'creationGuardRejected': rejected,
     }

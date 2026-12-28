@@ -1,4 +1,6 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
+import { useQuizSpreadsheet } from '../shared/quizSpreadsheet';
+import { QuizSpreadsheetNotice } from '../shared/QuizSpreadsheetNotice';
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
@@ -277,6 +279,7 @@ export default function CheckpointsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [selectedQuizFile, setSelectedQuizFile] = useState<File | null>(null);
+  const spreadsheet = useQuizSpreadsheet(selectedQuizFile);
   const [editingCheckpoint, setEditingCheckpoint] = useState<MonthlyCheckpoint | null>(null);
   const [selectedCheckpoint, setSelectedCheckpoint] = useState<MonthlyCheckpoint | null>(null);
   const [savingCheckpoint, setSavingCheckpoint] = useState(false);
@@ -323,8 +326,10 @@ export default function CheckpointsPage() {
 
   const handleCheckpointFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0] ?? null;
-    setSelectedQuizFile(file);
     if (!file) return;
+    event.target.value = '';
+    setModalError('');
+    setSelectedQuizFile(file);
 
     const detectedQuestions = questionCountFromFileName(file.name);
     setForm(current => ({
@@ -388,6 +393,7 @@ export default function CheckpointsPage() {
 
   const submitCheckpoint = async (event: FormEvent) => {
     event.preventDefault();
+    if (savingCheckpoint || (!editingCheckpoint && spreadsheet.blocked)) return;
     const displayName = `${form.month} - ${form.week} - ${form.quizTitle || 'Monthly Checkpoint Quiz'}`;
 
     if (editingCheckpoint) {
@@ -591,7 +597,7 @@ export default function CheckpointsPage() {
 
         {showCreate && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={closeCreateModal}>
-            <form onSubmit={submitCheckpoint} className="w-full max-w-2xl rounded-2xl border border-[#d8dde6] bg-white p-5 shadow-xl" onClick={event => event.stopPropagation()}>
+            <form onSubmit={submitCheckpoint} className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[#d8dde6] bg-white p-5 shadow-xl" onClick={event => event.stopPropagation()}>
               <div className="mb-5 flex items-start justify-between gap-3">
                 <div>
                   <p className="text-xs font-bold uppercase tracking-wide text-[#5b2dbb]">Monthly checkpoint</p>
@@ -634,14 +640,15 @@ export default function CheckpointsPage() {
                 <br />
                 Week ID: <strong>{editingCheckpoint ? buildWeekId(editingCheckpoint.programmeId, form.week) || editingCheckpoint.weekId || 'Pending until saved' : 'Generated after save'}</strong>
               </div>
-              {modalError && (
+              {!editingCheckpoint && <QuizSpreadsheetNotice format={spreadsheet.format} result={spreadsheet.result} uploadError={modalError} />}
+              {modalError && (editingCheckpoint || !spreadsheet.format) && (
                 <div className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
                   {modalError}
                 </div>
               )}
               <div className="mt-5 flex justify-end gap-2">
                 <button type="button" onClick={closeCreateModal} disabled={savingCheckpoint} className="h-10 px-4 rounded-lg bg-[#f8fafc] text-sm font-semibold hover:bg-[#f1f5f9] disabled:opacity-50">Cancel</button>
-                <button type="submit" disabled={savingCheckpoint} className="h-10 px-4 rounded-lg bg-[#5b2dbb] text-white text-sm font-semibold hover:bg-[#4c1d95] disabled:cursor-not-allowed disabled:opacity-60">
+                <button type="submit" disabled={savingCheckpoint || (!editingCheckpoint && spreadsheet.blocked)} className="h-10 px-4 rounded-lg bg-[#5b2dbb] text-white text-sm font-semibold hover:bg-[#4c1d95] disabled:cursor-not-allowed disabled:opacity-60">
                   {savingCheckpoint ? 'Saving...' : editingCheckpoint ? 'Save changes' : 'Save checkpoint'}
                 </button>
               </div>

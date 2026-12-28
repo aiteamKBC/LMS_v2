@@ -24,6 +24,27 @@ class HomeMonthlyActualsTests(SimpleTestCase):
         self.attendance = self.enterContext(patch('learner_api.monthly_log_attendance.read_rows', return_value=[]))
         self.refresh = self.enterContext(patch.object(monthly_actuals, 'refresh', side_effect=AssertionError('No request-side refresh')))
 
+    def test_assigned_plan_does_not_add_lecture_hours_outside_authoritative_monthly_total(self):
+        self.snapshot.return_value = None
+        source = SimpleNamespace(pk=7, _canonical_profile=self.owner)
+        metrics = {'otjh': {'completed_actual': 0, 'planned': 20}, 'programme': {'status': 'ready'}}
+        credits = [{'componentId': f'C{i}', 'moduleId': 'M1', 'hours': 2.5, 'verifiedSeconds': 9000}
+                   for i in range(6)]
+        for kind in ('commercial', 'apprenticeship'):
+            with self.subTest(kind=kind), \
+                 patch.object(home_progress, 'connections', {'enrolment': MagicMock()}), \
+                 patch.object(home_progress, 'rows', return_value=[]), \
+                 patch.object(home_progress, '_group_dates', return_value=(date(2026, 1, 1), None, 'learner')), \
+                 patch.object(home_progress, 'lecture_register', return_value=[]), \
+                 patch('learner_api.module_progress.canonical_module_progress', return_value=[]), \
+                 patch('learner_api.live_session_progress.read_live_credits', return_value=credits):
+                result = home_progress.read_home_progress(
+                    source, kind, [], [], [], [('M1', 'Training')], date(2026, 11, 22),
+                    canonical_metrics=metrics, canonical_records=[])
+                self.assertEqual(result['otjh']['actual'], 0)
+                self.assertEqual(result['otjh']['planned'], 20)
+        self.refresh.assert_not_called()
+
     def test_saved_total_preserves_plan_submitted_and_counts_without_source_reads(self):
         before = deepcopy(self.home)
         result = home_progress.apply_monthly_home_hours(self.home, self.owner)
@@ -115,7 +136,7 @@ class HomeMonthlyActualsTests(SimpleTestCase):
                 self.assertEqual(result['otjh']['freeCourseActual'], 1.5)
                 self.assertIsNone(saved['module_ref'])
 
-    def test_assigned_live_hours_use_ledger_and_exclude_free_even_without_catalogue_cards(self):
+    def test_assigned_plan_uses_monthly_total_and_keeps_free_separate_without_catalogue_cards(self):
         source = SimpleNamespace(pk=7, _canonical_profile=self.owner)
         metrics = {'otjh': {'completed_actual': 12, 'planned': 20},
                    'programme': {'status': 'ready'}}
@@ -131,10 +152,12 @@ class HomeMonthlyActualsTests(SimpleTestCase):
             result = home_progress.read_home_progress(
                 source, 'commercial', [], [], [], [('M1', 'Plan'), ('FREE', 'Free')], date(2026, 11, 22),
                 canonical_metrics=metrics, canonical_records=[])
-        live.assert_called_once_with(source, module_ids=['M1'], register=[])
-        self.snapshot.assert_not_called()
+        # The agreed programme-hour authority is Monthly Logs, including when
+        # assigned lecture cards could otherwise introduce an extra top-up.
+        live.assert_not_called()
+        self.snapshot.assert_called_once_with(self.owner)
         self.entries.assert_not_called()
-        self.assertEqual(result['otjh']['actual'], 14.5)
+        self.assertEqual(result['otjh']['actual'], 7.5)
         self.assertEqual(result['otjh']['freeCourseActual'], 1.5)
         self.assertEqual(result['otjh']['planned'], 20)
         self.assertEqual(result['modules'], {'completed': 0, 'total': 0})

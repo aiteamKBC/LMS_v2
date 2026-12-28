@@ -128,10 +128,10 @@ def archive_series(series_id, *, lease_id=None, artifact_ids=None):
                 asset = process(asset.pk, session_lease_id=lease_id)
                 caption_candidates = caption_candidates or asset.status == 'ready'
                 if asset.status != 'ready':
-                    from .tutor_video_evidence import prelecture_exclusion
+                    from .tutor_video_evidence import reviewed_part_exclusion
                     excluded = (asset.status == 'superseded'
                         and asset.scope.get('tutor_part_exclusion', {}).get('published') is True
-                        and prelecture_exclusion(asset) is not None)
+                        and reviewed_part_exclusion(asset) is not None)
                     if not excluded:
                         if asset.status in ('queued', 'processing', 'uploading') and not asset.error:
                             errors.pending_recordings.append(artifact['id'])

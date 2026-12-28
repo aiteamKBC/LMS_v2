@@ -32,6 +32,21 @@ class WideLayoutApprovalTests(TestCase):
             call_command('approve_tutor_recording_layout', import_id=str(self.asset.pk),
                 source_sha256=self.digest, task_definition=self.task, confirm_wide_share=True)
 
+    def test_navy_slides_are_bound_to_one_reviewed_hash_and_cannot_enable_wide_share(self):
+        from .tutor_video_layouts import approved_profile, DARK_SLIDES
+        with patch('curriculum_api.tutor_video_evidence.current_recording'):
+            call_command('approve_tutor_recording_layout', import_id=str(self.asset.pk),
+                         source_sha256=self.digest, task_definition=self.task, confirm_dark_slides=True)
+        self.assertEqual(approved_profile(self.asset, self.digest), DARK_SLIDES)
+        self.assertFalse(approved_wide_share(self.asset, self.digest))
+        self.assertIsNone(approved_profile(self.asset, '0'*64))
+        with self.assertRaises(CommandError):
+            self.approve()
+        saved = CurriculumVideoImport.objects.get(pk=approval_id(self.asset))
+        saved.scope['revoked_at'] = '2026-01-01T00:00:00+00:00'
+        saved.save()
+        self.assertIsNone(approved_profile(self.asset, self.digest))
+
     def test_no_approval_or_another_source_cannot_enable_wide_pixels(self):
         self.assertFalse(approved_wide_share(self.asset, self.digest))
         self.approve()

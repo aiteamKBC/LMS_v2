@@ -1,4 +1,4 @@
-import { ArrowRight, BookMarked, BookOpen, FileText, GraduationCap, Layers, LayoutGrid, Library, NotebookPen, PenLine, Play, Sparkles, Target } from 'lucide-react';
+import { ArrowRight, BookOpen, CalendarDays, ChartNoAxesCombined, ClipboardCheck, ClipboardList, Sparkles } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { rememberLearningViewSelection, type LearningView } from './session';
@@ -9,21 +9,32 @@ const options: Array<{
   title: string;
   description: string;
   destination: string;
-  icon: typeof LayoutGrid;
+  image: string;
+  features: Array<{ label: string; icon: typeof BookOpen }>;
 }> = [
   {
     view: 'tab',
     title: 'Tab View',
-    description: 'Continue with the familiar learner portal and its existing navigation.',
+    description: 'Your familiar learning portal, organised in tabs.',
     destination: '/learner/home',
-    icon: LayoutGrid,
+    image: '/assets/learning-view/tab-study-desk.webp',
+    features: [
+      { label: 'Training Plan', icon: ClipboardList },
+      { label: 'Assignments', icon: ClipboardCheck },
+      { label: 'Progress', icon: ChartNoAxesCombined },
+    ],
   },
   {
     view: 'studio',
     title: 'Studio View',
-    description: 'Enter the new focused learning space as it grows into the Studio experience.',
+    description: 'A focused space to study, explore and reflect.',
     destination: '/studio',
-    icon: Sparkles,
+    image: '/assets/learning-view/studio-study-desk.webp',
+    features: [
+      { label: 'Reading Room', icon: BookOpen },
+      { label: 'Weekly Learning', icon: CalendarDays },
+      { label: 'AI Tutor', icon: Sparkles },
+    ],
   },
 ];
 
@@ -42,35 +53,34 @@ export default function LearningViewPage() {
     <main className={styles.page}>
       <header className={styles.intro}>
         <img className={styles.logo} src="/assets/kbc-logo.png" alt="Kent Business College" />
-        <p className={styles.eyebrow}>Learner portal</p>
-        <h1 id="learning-view-title">How would you like to <em>learn</em> today?</h1>
-        <p className={styles.subtitle}>Choose a view for this sign-in session. You can switch again<br className="hidden sm:block" /> at any time.</p>
+        <h1 id="learning-view-title">Choose your <em>learning</em> experience</h1>
+        <p className={styles.subtitle}>Two ways to learn. Switch anytime.</p>
       </header>
       <section className={styles.options} aria-labelledby="learning-view-title">
           {options.map(option => {
-            const Icon = option.icon;
             const studio = option.view === 'studio';
             return (
-              <div key={option.view} className={`${styles.scene} ${studio ? styles.studioScene : styles.tabScene}`}>
-                <SceneDecoration studio={studio} />
-                <article className={styles.card} aria-labelledby={`${option.view}-view-title`}>
-                  <div className="flex items-start justify-between gap-4">
-                    <span className={styles.icon}><Icon aria-hidden="true" /></span>
-                    <span className={styles.badge}>{studio ? 'New · Focused experience' : 'Classic experience'}</span>
-                  </div>
-                  <h2 id={`${option.view}-view-title`}>{studio ? <>Studio <em>View</em></> : option.title}</h2>
+              <article key={option.view} className={`${styles.card} ${studio ? styles.studioCard : styles.tabCard}`}
+                aria-labelledby={`${option.view}-view-title`}>
+                <div className={styles.photograph}>
+                  <img src={option.image} alt="" width="1728" height="910" fetchPriority="high" />
+                  <CardTransition studio={studio} />
+                </div>
+                <div className={styles.content}>
+                  {!studio && <BookOpen className={styles.bookPattern} aria-hidden="true" />}
+                  <h2 id={`${option.view}-view-title`}>{studio ? 'Studio' : 'Tab'} <em>View</em></h2>
                   <p className={styles.description}>{option.description}</p>
-                  {studio ? <ul className={styles.pillList} aria-label="Studio experience">
-                    <li>Focus</li><li>Create</li><li>Reflect</li>
-                  </ul> : <ul className={styles.featureList} aria-label="Tab View experience">
-                    <li>Courses</li><li>Assignments</li><li>Grades</li>
-                  </ul>}
+                  <ul className={styles.features} aria-label={`${option.title} experience`}>
+                    {option.features.map(({ label, icon: Icon }) => <li key={label}>
+                      <Icon aria-hidden="true" /><span>{label}</span>
+                    </li>)}
+                  </ul>
                   <button type="button" className={styles.continueButton}
                     onClick={() => choose(option.view, option.destination)}>
                     Continue to {option.title}<ArrowRight aria-hidden="true" />
                   </button>
-                </article>
-              </div>
+                </div>
+              </article>
             );
           })}
       </section>
@@ -78,19 +88,22 @@ export default function LearningViewPage() {
   );
 }
 
-function SceneDecoration({ studio }: { studio: boolean }) {
-  return <div className={styles.decoration} aria-hidden="true">
-    <span className={styles.orbit} />
-    {studio ? <>
-      <span className={styles.tools}><Layers /><Target /></span>
-      <span className={styles.focusBadge}><Play />Focused learning</span>
-      <span className={styles.journeyBadge}><span className={styles.journeyLine} />Your learning journey</span>
-    </> : <>
-      <BookOpen className={styles.bookDoodle} /><FileText className={styles.fileDoodle} />
-      <GraduationCap className={styles.capDoodle} /><PenLine className={styles.penDoodle} />
-      <BookMarked className={styles.bookmarkDoodle} /><Library className={styles.libraryDoodle} />
-      <NotebookPen className={styles.notebookDoodle} />
-    </>}
-  </div>;
+function CardTransition({ studio }: { studio: boolean }) {
+  return <svg className={styles.transition} viewBox="0 0 800 150" preserveAspectRatio="none" aria-hidden="true">
+    <path className={styles.wave} d={studio
+      ? 'M0 65 C140 15 260 160 500 100 C640 65 665 -10 800 20 V150 H0 Z'
+      : 'M0 35 C180 -30 265 145 515 115 C650 100 670 75 800 130 V150 H0 Z'} />
+    <g className={styles.contours} fill="none">
+      {studio ? <>
+        <path d="M0 65 C140 15 260 160 500 100 C640 65 665 -10 800 20" />
+        <path d="M460 130 C640 120 650 10 800 45" />
+        <path d="M500 150 C655 150 660 35 800 70" />
+        <path d="M580 150 C680 145 690 65 800 103" />
+      </> : <>
+        <path d="M0 60 C150 5 280 165 510 140 C650 125 675 100 800 153" />
+        <path d="M0 35 C180 -30 265 145 515 115 C650 100 670 75 800 130" />
+      </>}
+    </g>
+  </svg>;
 }
 

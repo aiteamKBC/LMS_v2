@@ -42,20 +42,31 @@ def risk_studio_fields(module_id, settings):
     return result
 
 
-def risk_poster_url_matches(module_id, metadata, url):
+def risk_poster_url_matches(module_id, metadata, url, *, component_id=None):
     if module_id not in RISK_MODULES or metadata.get('studio', {}).get('weeklyRole') != 'poster':
         return False
     section = metadata['studio'].get('sectionId')
     if not isinstance(url, str):
         return False
     try:
-        filename = unquote(urlsplit(url).path).rsplit('/', 1)[-1]
+        parsed = urlsplit(url)
+        parts = unquote(parsed.path).split('/')
+        filename = parts[-1]
     except ValueError:
         return False
+    posters = [row for row in CATALOGUE['weekly'].values()
+               if row['role'] == 'poster' and str(row['sectionId']) == section]
+    if not posters:
+        return False
+    # Replacing an assigned poster through Curriculum creates a new filename.
+    # Its verified role and component-owned upload path preserve its identity.
+    if (component_id and not parsed.scheme and not parsed.netloc
+            and parts[:-1] == ['', 'curriculum_api', 'curriculum', 'uploads', module_id, component_id]
+            and filename.lower().endswith('.pdf')):
+        return True
     # Migrated files retain the source filename behind a digest prefix.
-    return any(row['role'] == 'poster' and str(row['sectionId']) == section
-               and (filename == row['filename'] or filename.endswith('-' + row['filename']))
-               for row in CATALOGUE['weekly'].values())
+    return any(filename == row['filename'] or filename.endswith('-' + row['filename'])
+               for row in posters)
 
 
 def risk_reading_relationships(rows, module_id, week_id):

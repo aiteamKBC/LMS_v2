@@ -64,6 +64,10 @@ class CurriculumApiConfig(AppConfig):
         never reads; `migrate` must not read tables it is altering, and `test`
         has its own reason (see CURRICULUM_WARM in config/settings.py).
         """
+        from django.db.models.signals import post_save
+        from .session_deadlines import media_saved
+        post_save.connect(media_saved, sender='curriculum_api.CurriculumVideoImport',
+                          dispatch_uid='curriculum.media_saved')
         from .read_model import register_curriculum_home_read_model
         register_curriculum_home_read_model()
 

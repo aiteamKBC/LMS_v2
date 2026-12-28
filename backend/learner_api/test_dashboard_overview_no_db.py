@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 """Synthetic Overview regressions; every database connection is forbidden."""
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -580,33 +581,33 @@ class OverviewProjectionTests(LiveDeliveryFixture):
         metrics = {'programme': {'completed': 1, 'total': 2, 'percent': 50, 'status': 'ready'},
                    'ksb': {'completed': 1, 'total': 3, 'percent': 33.33, 'points': [{'secret': 'unused'}]},
                    'otjh': {'actual': 7, 'planned': 100, 'historical': 7, 'new': 0}}
-        with patch.object(overview, 'saved_attendance_hours', return_value=[]), \
-             patch.object(overview.canonical, 'entries_for', return_value=records) as entries, \
-             patch.object(overview.canonical, 'targets_for', return_value={'2026-10': 10}), \
-             patch.object(overview.canonical, 'query', return_value=[]), \
-             patch('learner_api.monthly_actuals.monthly_snapshot', return_value=None), \
-             patch.object(overview.canonical, 'metrics', return_value=metrics) as totals, \
-             patch.object(overview, 'connections', {'enrolment': SimpleNamespace(cursor=lambda: MagicMock())}), \
-             patch.object(overview.schedule, 'plan_module_ids', return_value=(['M1'], {})), \
-             patch.object(overview, 'module_rows', return_value={'M1': module}), \
-             patch.object(overview.schedule, '_plan_session_rows', return_value=[]), \
-             patch.object(overview.schedule, 'plan_reviews', return_value=[]), \
-             patch.object(overview.schedule, 'read_dashboard') as legacy, \
-             patch.object(dashboard_tabs, 'learning_projection', return_value=learning) as facts, \
-             patch.object(learning_plan, '_effective_plan_ids', return_value=['M1']), \
-             patch('learner_api.attendance_assignments.assigned_module_ids', return_value=['M1']), \
-             patch.object(overview_week, 'read_week', return_value={}) as weekly, \
-             patch.object(attendance_lectures, 'lecture_register', side_effect=AssertionError('Overview must read saved registers only')), \
-             patch.object(attendance, 'kbc_attendance_rows', return_value=[
-                 {'session_id': 'kbc-1', 'session_date': date(2000, 1, 1), 'attendance_status': 'present', 'module_title': 'Module'},
-                 {'session_id': 'kbc-2', 'session_date': date(2000, 1, 8), 'attendance_status': 'absent', 'module_title': 'Module'}]) as old_attendance, \
-             patch.object(bulk_register, 'register_rows', return_value={'17': [
-                 {'session_id': 'live-1', 'session_date': date(2000, 2, 1), 'attendance_status': 'present', 'module_catalogue_id': 'M1'},
-                 {'session_id': 'live-2', 'session_date': date(2000, 2, 8), 'attendance_status': 'present', 'module_catalogue_id': 'M1'}]}) as live_attendance, \
-             patch.object(dashboard_metrics, 'coach_otjh_target_to_date', return_value=40), \
-             patch.object(overview.timezone, 'localdate', return_value=date(2026, 10, 15)):
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(overview, 'saved_attendance_hours', return_value=[]))
+            entries = stack.enter_context(patch.object(overview.canonical, 'entries_for', return_value=records))
+            stack.enter_context(patch.object(overview.canonical, 'targets_for', return_value={'2026-10': 10}))
+            stack.enter_context(patch.object(overview.canonical, 'query', return_value=[]))
+            stack.enter_context(patch('learner_api.monthly_actuals.monthly_snapshot', return_value=None))
+            totals = stack.enter_context(patch.object(overview.canonical, 'metrics', return_value=metrics))
+            stack.enter_context(patch.object(overview, 'connections', {'enrolment': SimpleNamespace(cursor=lambda: MagicMock())}))
+            stack.enter_context(patch.object(overview.schedule, 'plan_module_ids', return_value=(['M1'], {})))
+            stack.enter_context(patch.object(overview, 'module_rows', return_value={'M1': module}))
+            stack.enter_context(patch.object(overview.schedule, '_plan_session_rows', return_value=[]))
+            stack.enter_context(patch.object(overview.schedule, 'plan_reviews', return_value=[]))
+            legacy = stack.enter_context(patch.object(overview.schedule, 'read_dashboard'))
+            facts = stack.enter_context(patch.object(dashboard_tabs, 'learning_projection', return_value=learning))
+            stack.enter_context(patch('learner_api.my_learning.read_catalogue', return_value={'modules': [                  {'id': 'current:M1', 'title': 'Module', 'moduleId': 'M1', 'activityCount': 3,                   'completedActivityCount': 2, 'progress': 66.67}], 'freeCourseCards': [], 'assignedModuleIds': ['M1']}))
+            stack.enter_context(patch('learner_api.free_course_summary.read_free_course_summary', return_value={                  'modules': {'completed': 0, 'total': 3}, 'activities': {'completed': 3, 'total': 146}}))
+            stack.enter_context(patch.object(learning_plan, '_effective_plan_ids', return_value=['M1']))
+            stack.enter_context(patch('learner_api.attendance_assignments.assigned_module_ids', return_value=['M1']))
+            weekly = stack.enter_context(patch.object(overview_week, 'read_week', return_value={}))
+            stack.enter_context(patch.object(attendance_lectures, 'lecture_register', side_effect=AssertionError('Overview must read saved registers only')))
+            old_attendance = stack.enter_context(patch.object(attendance, 'kbc_attendance_rows', return_value=[                  {'session_id': 'kbc-1', 'session_date': date(2000, 1, 1), 'attendance_status': 'present', 'module_title': 'Module'},                  {'session_id': 'kbc-2', 'session_date': date(2000, 1, 8), 'attendance_status': 'absent', 'module_title': 'Module'}]))
+            live_attendance = stack.enter_context(patch.object(bulk_register, 'register_rows', return_value={'17': [                  {'session_id': 'live-1', 'session_date': date(2000, 2, 1), 'attendance_status': 'present', 'module_catalogue_id': 'M1'},                  {'session_id': 'live-2', 'session_date': date(2000, 2, 8), 'attendance_status': 'present', 'module_catalogue_id': 'M1'}]}))
+            stack.enter_context(patch.object(dashboard_metrics, 'coach_otjh_target_to_date', return_value=40))
+            stack.enter_context(patch.object(overview.timezone, 'localdate', return_value=date(2026, 10, 15)))
             result = overview.read_overview(source, 'commercial', owner, profile, RequestFactory().get('/overview/'))
-        self.assertEqual(set(result), {'metrics', 'attendance', 'reviews', 'modules', 'programme', 'hours', 'programmeStartDate', 'programmeEndDate'})
+        self.assertEqual(set(result), {'metrics', 'attendance', 'reviews', 'modules', 'programme', 'hours', 'programmeStartDate', 'programmeEndDate', 'freeCourses'})
+        self.assertEqual(result['freeCourses'], {'modules': {'completed': 0, 'total': 3}, 'activities': {'completed': 3, 'total': 146}})
         # Slice 03b-2C: additive official programme total (the value that paced the target).
         self.assertEqual(result['metrics']['otjh'], {'actual': 7, 'targetToDate': 40, 'officialPlannedHours': 100.0})
         self.assertNotIn('points', result['metrics']['ksb'])
@@ -617,9 +618,10 @@ class OverviewProjectionTests(LiveDeliveryFixture):
         live_attendance.assert_called_once()
         self.assertEqual(live_attendance.call_args.args[0][0].id, 17)
         self.assertIs(live_attendance.call_args.args[0][0]._caseload_source, source)
-        self.assertEqual(result['modules'][0]['activities'], {'completed': 1, 'total': 1})
+        self.assertEqual(result['modules'][0]['activities'], {'completed': 2, 'total': 3})
+        self.assertEqual(result['modules'][0]['activityProgress'], {'completed': 2, 'total': 3, 'percent': 66.67})
         self.assertEqual(result['modules'][0]['hours'], {'actual': 1, 'planned': 12})
-        self.assertEqual(result['programme'][0]['percent'], 100)
+        self.assertEqual(result['programme'][0]['percent'], 66.67)
         entries.assert_called_once_with(owner, training_summary=True)
         totals.assert_called_once_with(265, owner=owner, records=records, targets={'2026-10': 10})
         weekly.assert_called_once_with(source, monthly_hours_only=True)

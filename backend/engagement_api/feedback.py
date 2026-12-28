@@ -26,7 +26,8 @@ from django.conf import settings  # noqa: F401 - views stays the patch point
 from django.core.validators import validate_email  # noqa: F401 - views stays the patch point
 from django.core.exceptions import ValidationError  # noqa: F401 - views stays the patch point
 from django.db import DatabaseError, IntegrityError, ProgrammingError, connection, connections, transaction  # noqa: F401 - views stays the patch point
-from django.db.models import Prefetch, Q  # noqa: F401 - views stays the patch point
+from time import perf_counter  # noqa: F401 - views stays the patch point
+from django.db.models import F, FilteredRelation, Prefetch, Q  # noqa: F401 - views stays the patch point
 from django.http import HttpResponse, JsonResponse  # noqa: F401 - views stays the patch point
 from django.utils import timezone  # noqa: F401 - views stays the patch point
 from django.utils.dateparse import parse_date, parse_datetime  # noqa: F401 - views stays the patch point
