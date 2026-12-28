@@ -1,0 +1,574 @@
+.dialog.dialog {
+  --ink: var(--foreground);
+  --sub: var(--muted-foreground);
+  --line: var(--border);
+  --violet: var(--primary);
+  --lift: var(--shadow-card);
+  width: calc(100% - clamp(24px, 3vw, 96px));
+  max-width: none;
+  max-height: 96dvh;
+  margin: auto;
+  overflow: clip;
+  overscroll-behavior: contain;
+  color: var(--ink);
+  background: var(--canvas);
+  border-radius: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.dialog.dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.dialog.dialog::backdrop {
+  background: #15132a80;
+  backdrop-filter: none;
+}
+.dialog :is(p, dl, dd, blockquote) {
+  margin: 0;
+}
+.dialog :is(p, blockquote) + p {
+  margin-top: 6px;
+}
+.dialog.dialog button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.head {
+  flex: none;
+  max-height: 40dvh;
+  overflow: auto;
+  background: white;
+  border-bottom: 1px solid var(--line);
+  padding: 18px 64px 16px 30px;
+}
+.dialog .head h2 {
+  font-size: 18px;
+  margin: 0 0 4px;
+  font-weight: 600;
+}
+.head p {
+  color: var(--sub);
+  margin: 0 0 9px;
+}
+.close {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  background: white;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+}
+.close:hover {
+  background: #f2ecfc;
+}
+.row,
+.badges,
+.play,
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.row {
+  justify-content: space-between;
+  row-gap: 12px;
+}
+.badges {
+  font-size: 14px;
+  flex: 1;
+  min-width: 0;
+}
+.dialog :is(.badges, .side, .row, .table, .fields) span {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: normal;
+}
+.head .badges span {
+  background: #f2f2fa;
+  border-color: var(--line);
+}
+.head .badges span:first-child {
+  background: #f1e8fc;
+  color: #542383;
+  border-color: #d8c2fa;
+}
+.print,
+.switcher,
+.play button {
+  padding: 7px 13px;
+  border-radius: 9px;
+  border: 1px solid #d3cdec;
+  background: #fafaff;
+  box-shadow: 0 2px 3px #21124a14;
+}
+.print {
+  color: white;
+  background: var(--violet);
+  border: 0;
+}
+.print:hover {
+  background: #622aa4;
+}
+.body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px 30px 32px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  gap: 16px;
+}
+.dialog > .nav {
+  flex: none;
+  margin: 16px 30px 0;
+}
+.nav {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: white;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  box-shadow: var(--lift);
+}
+.dialog .nav :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--sub);
+  padding: 6px 12px;
+  border: 0;
+  background: none;
+  border-radius: 10px;
+  white-space: nowrap;
+  text-decoration: none;
+  outline-offset: -2px;
+}
+.dialog .nav :is(a, button):where(:hover) {
+  background: #f3ecfd;
+}
+.dialog .nav :is(a, button):is([aria-current], [aria-pressed='true']) {
+  background: var(--violet);
+  color: white;
+  font-weight: 650;
+  box-shadow: var(--lift);
+}
+.feedback {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.feedback details {
+  margin-top: 10px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 18px;
+}
+.card {
+  border-top: 3px solid var(--accent);
+  --accent: #192563;
+  --tint: #eaecfa;
+  --icon: #1a2563;
+  background: white;
+  border: 1px solid var(--line);
+
+  border-radius: 14px;
+  box-shadow: var(--lift);
+  min-width: 0;
+}
+.card[data-target] {
+  outline: 2px solid var(--violet);
+  outline-offset: 2px;
+}
+.card[data-tone='blue'] {
+  --accent: #1193b6;
+  --tint: #e2f3fa;
+  --icon: #097896;
+}
+.card[data-tone='purple'] {
+  --accent: #823cea;
+  --tint: #f0e8fc;
+  --icon: #7937c9;
+}
+.card[data-tone='teal'] {
+  --accent: #14bda7;
+  --tint: #dff7f2;
+  --icon: #11675f;
+}
+.card[data-tone='amber'] {
+  --accent: #f5a202;
+  --tint: #fff2d7;
+  --icon: #854710;
+}
+.card > header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  color: var(--icon);
+  border-radius: 10px;
+  background: var(--tint);
+}
+.card header h3 {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 0;
+}
+.card header p,
+.muted,
+.dialog small {
+  color: var(--sub);
+  font-size: 14px;
+}
+.card header p {
+  margin-top: 2px;
+}
+.side {
+  margin-left: auto;
+  flex: none;
+}
+.content {
+  padding: 16px;
+}
+.fields > div {
+  display: grid;
+  grid-template-columns: minmax(110px, 25%) 1fr;
+  gap: 12px;
+  align-items: start;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.fields > div:first-child {
+  padding-top: 0;
+}
+.fields > div:last-child {
+  padding-bottom: 0;
+  border: 0;
+}
+.fields dt {
+  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: 0.035em;
+  font-weight: 600;
+  color: var(--sub);
+  padding-top: 2px;
+}
+.scroll,
+.cues {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.cues {
+  max-height: 60vh;
+  margin-top: 12px;
+}
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 590px;
+}
+.dialog .table :is(td, th) {
+  padding: 12px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  color: var(--ink) !important;
+  background: white !important;
+}
+.table tr:last-child td {
+  border: 0;
+}
+.roster {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.roster p {
+  margin-bottom: 12px;
+}
+.item {
+  min-width: 0;
+  padding: 13px;
+  margin: 0;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: white;
+}
+.item + .item,
+.item + .inline,
+.cues > p + .item {
+  margin-top: 10px;
+}
+.item > p {
+  margin-top: 5px;
+}
+.item[data-selected='true'] {
+  border-color: var(--violet);
+  background: #faf6ff;
+}
+.cues > article > strong {
+  color: var(--violet);
+  font-size: 14px;
+}
+.play {
+  margin-top: 6px;
+}
+.note {
+  padding: 12px;
+  border-radius: 10px;
+  background: #f9f9fe;
+  margin-block: 10px;
+  font-size: 14px;
+}
+.dialog .quote {
+  margin-top: 12px;
+  padding: 12px;
+  border-left: 3px solid #1193b6;
+  border-radius: 10px;
+  background: #f4fafd;
+}
+.quote small {
+  display: block;
+  margin-top: 4px;
+}
+.quote button,
+.inline {
+  color: var(--violet);
+  padding: 6px 0 0;
+  border: 0;
+  background: none;
+}
+.inline {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-weight: 600;
+}
+.dialog summary {
+  cursor: pointer;
+  color: #7134be;
+  font-size: 14px;
+  margin-top: 12px;
+}
+.dialog details p {
+  margin-top: 6px;
+  color: var(--sub);
+  font-size: 14px;
+}
+.dialog .search,
+.dialog textarea {
+  width: 100%;
+  padding: 9px 12px;
+  font-size: 14px;
+  border-radius: 9px;
+}
+.dialog textarea {
+  display: block;
+  margin-top: 5px;
+  min-height: 68px;
+  resize: vertical;
+  background: #f4f4fb;
+}
+.dialog fieldset {
+  margin-top: 20px;
+}
+.dialog legend {
+  font-weight: 600;
+  padding-inline: 8px;
+}
+.dialog fieldset details {
+  padding: 1px 10px 10px;
+  margin: 12px 0;
+  background: #fafaff;
+  border-radius: 8px;
+}
+.options label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  font-size: 14px;
+}
+.options label input {
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+  width: 14px;
+  height: 14px;
+}
+@media (max-width: 800px) {
+  .dialog.dialog {
+    width: calc(100% - 12px);
+    max-height: 98dvh;
+  }
+  .head {
+    padding: 12px 60px 12px 12px;
+  }
+  .dialog > .nav {
+    margin: 10px 12px 0;
+  }
+  .body {
+    padding: 16px 12px;
+  }
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .body {
+    gap: 12px;
+  }
+  .head .badges {
+    flex-basis: 100%;
+  }
+  .head .row {
+    justify-content: flex-start;
+  }
+  .content {
+    padding: 12px;
+  }
+  .card > header {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr);
+    padding: 12px;
+    gap: 8px;
+  }
+  .side {
+    grid-column: 2;
+    margin: 0;
+  }
+  .fields > div {
+    grid-template-columns: 35% 1fr;
+  }
+  .dialog .nav a {
+    padding: 10px;
+  }
+  .dialog .table {
+    min-width: 0;
+  }
+  .table thead {
+    display: none;
+  }
+  .table tr {
+    display: block;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .dialog .table td {
+    display: block;
+    padding: 4px;
+    border: 0;
+  }
+  .dialog .table td:not([colspan]) {
+    display: grid;
+    grid-template-columns: 42% 1fr;
+  }
+  .table td:not([colspan])::before {
+    content: attr(data-label);
+    font-size: 14px;
+    color: var(--sub);
+  }
+}
+@media print {
+  body:has(.dialog[open]) :not(:has(.dialog)):not(.dialog):not(.dialog *) {
+    display: none !important;
+  }
+  body:has(.dialog[open]),
+  body :has(.dialog[open]),
+  .dialog.dialog[open],
+  .head,
+  .body,
+  .grid,
+  .cues,
+  .scroll {
+    display: block !important;
+    position: static !important;
+    width: auto !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0;
+    padding: 0;
+    box-shadow: none;
+  }
+  .dialog::backdrop,
+  .dialog .nav,
+  .dialog button,
+  .dialog .search {
+    display: none !important;
+  }
+  .card,
+  .item {
+    margin-block: 12px;
+    box-shadow: none;
+  }
+  .dialog .head {
+    display: block !important;
+  }
+  .dialog .card header {
+    display: flex !important;
+    break-after: avoid;
+  }
+  .quote,
+  .item,
+  .fields > div {
+    break-inside: avoid;
+  }
+}
+
+@media (min-width: 1800px) {
+  .dialog.dialog,
+  .dialog .card header h3,
+  .dialog .table :is(th, td) {
+    font-size: 17px;
+  }
+  .dialog .head h2 {
+    font-size: 23px;
+  }
+  .dialog .nav :is(a, button),
+  .dialog.dialog button,
+  .dialog summary,
+  .dialog .muted,
+  .dialog .card header p,
+  .dialog small,
+  .dialog .badges {
+    font-size: 15px;
+  }
+  .dialog .fields dt,
+  .dialog :is(.badges, .side, .table, .fields) span {
+    font-size: 13px;
+  }
+  .dialog .fields > div {
+    padding-block: 13px;
+  }
+  .dialog .content {
+    padding: 20px;
+  }
+}

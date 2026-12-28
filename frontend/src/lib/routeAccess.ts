@@ -70,6 +70,7 @@ const RULES: ReadonlyArray<readonly [string, readonly Role[]]> = [
   ['/workspace/integrations', [...STAFF, 'employer']],
   ['/workspace/hr-system', STAFF],
   ['/workspace/admin', ADMIN],
+  ['/workspace/quality-hub', ADMIN],
   ['/workspace', STAFF],
 
   // The learner's own experience, and the employer's.

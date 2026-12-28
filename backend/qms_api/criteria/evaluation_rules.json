@@ -1,0 +1,149 @@
+{
+  "export_date": "2026-12-16",
+  "shared_evidence_rules": [
+    "Use only source evidence for this specific review; never reuse another review's judgements.",
+    "Do not infer missing form answers from identifiers, metadata or question wording.",
+    "Preserve the actual speaker, topic and event timing. A real quote does not by itself establish the claimed interpretation.",
+    "Use criterion IDs as stable keys. Return every configured criterion once, in the supplied order.",
+    "Gold/Green/Amber/Red reference descriptions guide the judgement; do not copy saved human ratings into AI results.",
+    "Missing evidence means not established by the supplied sources, not proof that the coach failed.",
+    "Compute duration and planned-versus-actual timing from authoritative metadata outside the AI. Do not add overlapping transcript durations.",
+    "Only record actions actually agreed in the source. Leave a deadline empty when none was agreed; a planned follow-up is not completed support."
+  ],
+  "progress_review": {
+    "qualitative_scale": [
+      {
+        "score": 5,
+        "rag": "Green",
+        "result": "Met",
+        "meaning": "Fully and clearly evidenced."
+      },
+      {
+        "score": 4,
+        "rag": "Green",
+        "result": "Met",
+        "meaning": "Clearly evidenced with a minor weakness."
+      },
+      {
+        "score": 3,
+        "rag": "Amber",
+        "result": "Partially met",
+        "meaning": "Partially evidenced."
+      },
+      {
+        "score": 2,
+        "rag": "Amber",
+        "result": "Partially met",
+        "meaning": "Weak or incomplete evidence."
+      },
+      {
+        "score": 1,
+        "rag": "Red",
+        "result": "Not met",
+        "meaning": "Not established by the supplied source."
+      }
+    ],
+    "duration_thresholds_minutes": [
+      {
+        "at_least": 55,
+        "score": 5,
+        "rag": "Green",
+        "result": "Met"
+      },
+      {
+        "at_least": 45,
+        "score": 4,
+        "rag": "Green",
+        "result": "Met"
+      },
+      {
+        "at_least": 35,
+        "score": 3,
+        "rag": "Amber",
+        "result": "Partially met"
+      },
+      {
+        "at_least": 25,
+        "score": 2,
+        "rag": "Amber",
+        "result": "Partially met"
+      },
+      {
+        "below": 25,
+        "or_missing": true,
+        "score": 1,
+        "rag": "Red",
+        "result": "Not met"
+      }
+    ],
+    "timeframe_rule": {
+      "date_difference": "absolute actual date minus planned date, in calendar days",
+      "within_7_days": 5,
+      "within_14_days": 3,
+      "over_14_days_or_missing": 1,
+      "do_not_generate_due_date_from_last_review": true
+    }
+  },
+  "monthly_coaching": {
+    "qualitative_scale": [
+      {
+        "score": 5,
+        "rag": "Green",
+        "result": "Yes",
+        "meaning": "Clearly evidenced; Green reference is sufficient, Gold stretch is optional."
+      },
+      {
+        "score": 3,
+        "rag": "Amber",
+        "result": "Partial",
+        "meaning": "Generic, incomplete or partially evidenced."
+      },
+      {
+        "score": 1,
+        "rag": "Red",
+        "result": "No",
+        "meaning": "Not established by the supplied source; evidence array is empty."
+      }
+    ],
+    "non_duration_scores_allowed": [
+      5,
+      3,
+      1
+    ],
+    "duration_thresholds_minutes": [
+      {
+        "at_least": 55,
+        "score": 5,
+        "rag": "Green",
+        "result": "Yes"
+      },
+      {
+        "at_least": 45,
+        "score": 4,
+        "rag": "Green",
+        "result": "Partial"
+      },
+      {
+        "at_least": 35,
+        "score": 3,
+        "rag": "Amber",
+        "result": "Partial"
+      },
+      {
+        "at_least": 25,
+        "score": 2,
+        "rag": "Amber",
+        "result": "Partial"
+      },
+      {
+        "below": 25,
+        "or_missing": true,
+        "score": 1,
+        "rag": "Red",
+        "result": "No"
+      }
+    ],
+    "context_review_instructions_file": "MCM-evidence-instructions.txt"
+  },
+  "scope": "Portable criterion definitions and evidence/scoring rules only; no database integration, model configuration or deployment."
+}

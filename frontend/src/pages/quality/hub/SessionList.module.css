@@ -1,0 +1,384 @@
+.list {
+  --date: 112px;
+  --session: 328px;
+  --column: 104px;
+  --ink: var(--foreground, #20243b);
+  --sub: var(--muted-foreground, #606b80);
+  --line: var(--border, #e5ddf2);
+  --accent: var(--primary, #7c3aed);
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--canvas, #f7f7fc);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+dialog.list:not([open]) {
+  display: none;
+}
+dialog.list {
+  width: calc(100% - clamp(16px, 2vw, 72px));
+  margin: auto;
+  padding: 20px;
+  max-height: 96dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 12px 56px #1616302e;
+}
+dialog.list::backdrop {
+  background: #13162991;
+}
+.list :is(p, h2) {
+  margin: 0;
+}
+.list h2 {
+  font-size: 19px;
+  font-weight: 600;
+}
+.list p,
+.list small {
+  color: var(--sub);
+}
+.list small {
+  font-size: 12px;
+}
+.top,
+.tags,
+.actions,
+.totals,
+.filters,
+.list nav,
+.list button,
+.list .actions a,
+.list nav a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.top {
+  justify-content: space-between;
+}
+.list nav {
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: white;
+  padding: 4px;
+  gap: 4px;
+  box-shadow: var(--shadow-card);
+}
+.list button,
+.list nav a,
+.list .actions a {
+  justify-content: center;
+  background: white;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid #d7ceea;
+  border-radius: 8px;
+  box-shadow: 0 2px 3px #27174e10;
+  text-decoration: none;
+}
+.list nav a,
+.list .top:first-child button {
+  border: none;
+  box-shadow: none;
+}
+.list .top:first-child button {
+  background: transparent;
+}
+.list button:disabled {
+  opacity: 0.53;
+  cursor: not-allowed;
+}
+.list :is(button, a):hover:not(:disabled) {
+  background: var(--muted);
+  color: #5527a1;
+}
+.list nav a[aria-current] {
+  background: var(--accent);
+  color: white;
+  font-weight: 600;
+  box-shadow: 0 2px 4px #341c641a;
+}
+.list :is(a, button, input, select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.list .totals span,
+.list .tags span {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 16px;
+  line-height: 1.35;
+  white-space: normal;
+}
+.list .totals span:first-child,
+.list .tags span:nth-child(2) {
+  background: #eef0f7;
+  color: #384466;
+}
+.list .totals span:nth-child(2) {
+  background: var(--info-bg);
+  color: var(--info-text);
+  border-color: #bae2f6;
+}
+.filters {
+  padding: 12px;
+  background: #f2f2f9;
+  border-radius: 12px;
+}
+.list .filters :is(input, select) {
+  font: inherit;
+  color: var(--ink);
+  border: 1px solid #d9d1eb;
+  background-color: white;
+  padding: 0 12px;
+  border-radius: 10px;
+  height: 38px;
+  min-width: 0;
+  flex: 1 1 160px;
+  max-width: 210px;
+}
+.list .filters input {
+  flex: 2 1 258px;
+  max-width: 340px;
+}
+.scroll {
+  min-width: 0;
+  max-width: 100%;
+  overflow: auto;
+  max-height: 68dvh;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  isolation: isolate;
+  overscroll-behavior: contain;
+  scroll-padding-left: calc(var(--date) + var(--session));
+  scroll-padding-top: 88px;
+}
+dialog.list .scroll {
+  max-height: none;
+  min-height: 195px;
+}
+.list .matrix {
+  --kbc-chrome-color: var(--muted);
+  --kbc-table-text: var(--ink);
+  --kbc-table-border: var(--line);
+  --kbc-purple-wash: white;
+  --action-primary-foreground: var(--ink);
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: white;
+  border: 0 !important;
+  box-shadow: none !important;
+  font-size: 14px;
+}
+.list .matrix tr :is(td, th):nth-child(n + 3) {
+  text-align: center !important;
+}
+.matrix :is(td, th) {
+  width: var(--column);
+  vertical-align: middle;
+  padding: 12px 6px;
+}
+.list .matrix th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  letter-spacing: 0;
+  line-height: 1.3;
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--ink) !important;
+  background: var(--muted) !important;
+}
+.matrix th span {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.matrix th span:is(:hover, :focus) {
+  display: block;
+  overflow: visible;
+}
+.matrix tr :is(td, th):nth-child(-n + 2) {
+  text-align: left;
+  position: sticky;
+  z-index: 1;
+  padding: 14px 12px !important;
+}
+.matrix tr :is(td, th):first-child {
+  left: 0;
+  width: var(--date);
+}
+.matrix tr :is(td, th):nth-child(2) {
+  left: var(--date);
+  width: var(--session);
+  box-shadow: 4px 0 6px -5px #23154934;
+}
+.list .matrix tr th:nth-child(-n + 2) {
+  z-index: 3;
+  font-size: 13px;
+}
+.list .matrix tr td {
+  background: white !important;
+}
+.list .matrix tr:hover td {
+  background: #faf9ff !important;
+}
+.matrix td:first-child {
+  font-size: 13px;
+}
+.matrix td small {
+  display: block;
+  margin-top: 3px;
+}
+.matrix td p {
+  margin-top: 3px;
+  font-size: 13px;
+}
+.matrix td p a {
+  color: #5526a2;
+  text-decoration: none;
+}
+.matrix td strong {
+  font-weight: 600;
+}
+.tags {
+  gap: 5px;
+  margin-top: 7px;
+}
+.actions {
+  margin-top: 8px;
+}
+.top .actions {
+  margin: 0;
+}
+.list footer button {
+  min-width: 84px;
+}
+.list .matrix .mark {
+  margin: 4px auto;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 36px;
+  height: 28px;
+  border-radius: 20px;
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--info-text);
+  background: var(--info-bg);
+  border: 1px solid #bee6fc;
+}
+.list .matrix .mark[data-rag='green'] {
+  color: var(--success-text);
+  background: var(--success-bg);
+  border-color: #a6e0c4;
+}
+.list .matrix .mark[data-rag='amber'] {
+  color: var(--partial-text);
+  background: var(--partial-bg);
+  border-color: #efce89;
+}
+.list .matrix .mark[data-rag='red'] {
+  color: var(--fail-text);
+  background: var(--fail-bg);
+  border-color: #f8b6ca;
+}
+.list .matrix .mark:hover {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+@media (min-width: 1800px) {
+  .list {
+    --date: 120px;
+    --session: 360px;
+    --column: 116px;
+    font-size: 16px;
+  }
+  .list .matrix {
+    font-size: 16px;
+  }
+  .list h2 {
+    font-size: 21px;
+  }
+  .list .matrix th,
+  .list .tags span,
+  .list .totals span {
+    font-size: 13px;
+  }
+  .list :is(small, button),
+  .list .matrix td p,
+  .list .actions a,
+  .list nav a,
+  .list .matrix td:first-child {
+    font-size: 14px;
+  }
+}
+@media (max-width: 940px) {
+  .list {
+    --date: 104px;
+    --session: 270px;
+    padding: 14px;
+  }
+  .list .filters :is(input, select) {
+    max-width: none;
+  }
+}
+@media (max-width: 660px) {
+  .list,
+  dialog.list {
+    padding: 10px;
+    gap: 10px;
+    --date: 104px;
+    --session: 238px;
+  }
+  .filters {
+    padding: 8px;
+    gap: 8px;
+  }
+  .list .filters :is(input, select) {
+    flex-basis: 140px;
+    font-size: 13px;
+  }
+  .list .filters input {
+    flex-basis: 100%;
+  }
+  .matrix tr td:nth-child(-n + 2) {
+    position: static;
+  }
+  .matrix tr th:nth-child(-n + 2) {
+    left: auto;
+  }
+  .scroll {
+    scroll-padding-left: 0;
+  }
+  .list .top:first-child {
+    flex-wrap: nowrap;
+  }
+  .top:first-child button {
+    flex: none;
+  }
+  .list h2 {
+    font-size: 17px;
+  }
+  .list .actions a,
+  .list button {
+    padding: 7px 9px;
+  }
+}

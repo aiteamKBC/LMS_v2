@@ -1,0 +1,3 @@
+# Optional local MCM retrieval, alongside requirements.txt.
+# Run python scripts/download_qms_minilm.py once before starting the worker.
+tokenizers==0.22.2
