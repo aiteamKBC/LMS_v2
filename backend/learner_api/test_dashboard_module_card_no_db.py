@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
 
 
-def home_card(modules, assigned, *, now=None, programme='Business'):
+def home_card(modules, assigned, *, now=None, programme='Business', kind='commercial'):
     source = SimpleNamespace(programme=programme, cohort='Autumn', group='A',
                              _dashboard_assigned_ids=set(assigned))
     namespace = dict(
@@ -35,7 +35,7 @@ def home_card(modules, assigned, *, now=None, programme='Business'):
         tree.body = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
         exec(compile(tree, filename, 'exec'), namespace)
     return namespace['build_minimal_header'](
-        source, 'commercial', 42, now=now or datetime(2026, 12, 16, 12, tzinfo=timezone.utc))
+        source, kind, 42, now=now or datetime(2026, 12, 16, 12, tzinfo=timezone.utc))
 
 
 def module(key, **fields):
@@ -59,10 +59,20 @@ class DashboardModuleCardTests(unittest.TestCase):
         self.assertEqual(result['initialWeeklyModuleId'], 'Teaching')
         self.assertEqual(modules, original)
 
-    def test_dated_placement_keeps_priority_for_upcoming_teaching(self):
+    def test_upcoming_placement_is_available_for_weekly_plan(self):
         upcoming = module('Next', start_date=date(2027, 1, 1), end_date=date(2027, 2, 1))
         result = home_card([upcoming, self.live], ['Next', 'Teaching'])
-        self.assertEqual((result['moduleLabel'], result['modules'][0]['id']), ('Next module', 'Next'))
+        self.assertEqual((result['moduleLabel'], result['modules']), ('Module', []))
+        self.assertEqual(result['initialWeeklyModuleId'], 'Next')
+
+    def test_home_card_is_empty_when_only_upcoming_past_or_undated_modules_exist(self):
+        upcoming = module('Next', start_date=date(2027, 1, 1), end_date=date(2027, 2, 1))
+        past = module('Last', start_date=date(2026, 9, 1), end_date=date(2026, 10, 1))
+        for kind in ('commercial', 'apprenticeship'):
+            for candidate in (upcoming, past, self.old):
+                with self.subTest(kind=kind, candidate=candidate['id']):
+                    result = home_card([candidate], [candidate['id']], kind=kind)
+                    self.assertEqual((result['moduleLabel'], result['modules']), ('Module', []))
 
     def test_never_promotes_history_other_programmes_archived_or_unassigned_modules(self):
         for extra, assigned in [
@@ -73,7 +83,7 @@ class DashboardModuleCardTests(unittest.TestCase):
         ]:
             with self.subTest(extra=extra, assigned=assigned):
                 result = home_card([self.old, {**self.live, **extra}], assigned)
-                self.assertEqual((result['moduleLabel'], result['modules'][0]['id']), ('Module', 'Undated'))
+                self.assertEqual((result['moduleLabel'], result['modules']), ('Module', []))
 
     def test_same_day_overlap_respects_the_uk_date_and_uses_the_existing_order(self):
         active = {**self.live, 'start_date': date(2026, 7, 2), 'end_date': date(2026, 7, 2)}
