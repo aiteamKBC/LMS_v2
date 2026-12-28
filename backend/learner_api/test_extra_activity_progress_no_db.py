@@ -2,6 +2,7 @@
 import json
 from copy import deepcopy
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
@@ -132,6 +133,30 @@ class ExtraActivityProgressTests(SimpleTestCase):
              patch('learner_api.monthly_actual_cache.refresh_learner') as refresh:
             result = sync_locked_activity(cursor, activity, self.owner)
         return result, open_month, bump, completed, refresh
+
+    def test_numeric_storage_whole_minutes_replay_is_a_no_op(self):
+        cursor = MemoryCursor(owner=self.owner)
+        activity = self.activity(requested_minutes=Decimal('480'), approved_minutes=Decimal('480'))
+        first, *_ = self.run_sync(cursor, activity)
+        activity['progress_entry_id'] = first['progress_entry_id']
+        second, _, bump, completed, refresh = self.run_sync(cursor, activity)
+        self.assertEqual(second, {'progress_entry_id': first['progress_entry_id'], 'changed': False})
+        self.assertEqual(cursor.inserts, 1)
+        bump.assert_not_called(); completed.assert_not_called(); refresh.assert_not_called()
+
+    def test_exact_imported_fraction_is_preserved_and_approval_replay_is_a_no_op(self):
+        cursor = MemoryCursor(owner=self.owner)
+        activity = self.activity(requested_minutes=Decimal('448.20'), approved_minutes=Decimal('448.20'),
+            source_reflection_id='source-submission', reflection_payload={
+                'id': 'source-submission', 'actual_time_hours': '7.47',
+                'full_submission': {'ksbCodes': ['K1'], 'ksbWeights': {'K1': 2}}})
+        first, *_ = self.run_sync(cursor, activity)
+        self.assertEqual(cursor.progress['actual_seconds'], 26892)
+        activity['progress_entry_id'] = first['progress_entry_id']
+        second, _, bump, completed, refresh = self.run_sync(cursor, activity)
+        self.assertFalse(second['changed'])
+        self.assertEqual(cursor.inserts, 1)
+        bump.assert_not_called(); completed.assert_not_called(); refresh.assert_not_called()
 
     def test_new_approval_creates_one_linked_canonical_progress_and_refreshes_hours(self):
         cursor = MemoryCursor(owner=self.owner, evidence=[('file-1', None)])
