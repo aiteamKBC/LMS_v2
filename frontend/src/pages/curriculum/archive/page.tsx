@@ -36,6 +36,8 @@ import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
+import deliveryStyles from '../hubs/DeliveryWorkspace.module.css';
+import styles from './archive.module.css';
 import { curriculumNavItems } from '@/mocks/navigation';
 import {
   fetchArchivedModuleStructure,
@@ -71,14 +73,12 @@ import {
   EntityDrawer,
   EntityEmptyState,
   EntityFilterBar,
-  EntityHero,
   EntityPagination,
   EntityTable,
   InlineError,
   NamedActions,
   ParentBadge,
   PlainCell,
-  WorkspaceTabs,
 } from '../shared/entities/ui';
 
 // --------------------------------------------------------------- the row shape
@@ -1089,20 +1089,38 @@ export default function CurriculumArchivePage() {
       userName="Rachel Myers"
       userRole="Curriculum Designer"
     >
-      <div className="min-h-full space-y-4 bg-background-50 p-4 sm:p-5 lg:p-6">
-        <EntityHero
-          eyebrow="Curriculum Studio"
-          title="Archive"
-          description="Programmes, cohorts, groups and modules that have been archived anywhere in the curriculum. Restore one to put it back where it was, or delete it for good from here."
-          loading={archive.loading && !archive.loaded}
-          stats={[
-            { icon: 'ri-archive-line', label: 'Archived', value: countOf(archiveTotal) },
-            { icon: KIND_ICON.programme, label: 'Programmes', value: countOf(totals.programme) },
-            { icon: KIND_ICON.cohort, label: 'Cohorts', value: countOf(totals.cohort) },
-            { icon: KIND_ICON.group, label: 'Groups', value: countOf(totals.group) },
-            { icon: KIND_ICON.module, label: 'Modules', value: countOf(totals.module) },
-          ]}
-        />
+      <main className={deliveryStyles.page}>
+        <div className={deliveryStyles.watermark} aria-hidden="true" />
+        <div className={`${deliveryStyles.content} ${styles.content}`}>
+        <section className={`${deliveryStyles.hero} ${deliveryStyles.glassHero}`} aria-labelledby="archive-title">
+          <div className={deliveryStyles.campusPhoto} aria-hidden="true" />
+          <svg className={deliveryStyles.campusWaves} viewBox="0 0 1440 150" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M250 150 C650 -30 960 210 1440 30 L1440 150Z" fill="#b69af4" opacity=".15" />
+            <path d="M0 146 C500 165 810 130 1440 146 L1440 150 L0 150Z" fill="#eee8fa" opacity=".8" />
+            <path d="M0 144 C500 163 810 128 1440 144" fill="none" stroke="#ddb86b" strokeWidth="1.6" />
+          </svg>
+          <div className={deliveryStyles.heroHeading}>
+            <span className={deliveryStyles.heroIcon}><AppIcon className="ri-archive-line" size={25} /></span>
+            <div><p className={deliveryStyles.eyebrow}>Curriculum Studio</p><h1 id="archive-title">Archive</h1></div>
+          </div>
+          <p className={deliveryStyles.heroDescription}>Programmes, cohorts, groups and modules that have been archived anywhere in the curriculum. Restore one to put it back where it was, or delete it for good from here.</p>
+        </section>
+        <section className={styles.stats} aria-label="Archive numbers" aria-busy={archive.loading && !archive.loaded}>
+          {[
+            { icon: 'ri-archive-line', label: 'Archived', value: countOf(archiveTotal), accent: 'violet' },
+            { icon: KIND_ICON.programme, label: 'Programmes', value: countOf(totals.programme), accent: 'sky' },
+            { icon: KIND_ICON.cohort, label: 'Cohorts', value: countOf(totals.cohort), accent: 'gold' },
+            { icon: KIND_ICON.group, label: 'Groups', value: countOf(totals.group), accent: 'green' },
+            { icon: KIND_ICON.module, label: 'Modules', value: countOf(totals.module), accent: 'violet' },
+          ].map(stat => (
+            <article key={stat.label} className={deliveryStyles.stat} data-accent={stat.accent}>
+              <div className={deliveryStyles.statHeading}>
+                <div><h2>{stat.label}</h2><p className={deliveryStyles.value}>{archive.loading && !archive.loaded ? <LoadingSkeleton label={`Loading ${stat.label.toLowerCase()} count`} variant="text" /> : stat.value}</p></div>
+                <span className={deliveryStyles.icon}><AppIcon className={stat.icon} size={20} /></span>
+              </div>
+            </article>
+          ))}
+        </section>
 
         {archive.error && <InlineError message={archive.error} onRetry={() => void archive.reload()} />}
         {actionError && <InlineError message={actionError} />}
@@ -1118,7 +1136,25 @@ export default function CurriculumArchivePage() {
           accounts and learner progress are never touched either way.
         </ArchiveNotice>
 
-        <WorkspaceTabs tabs={tabs} active={kindFilter} onChange={setKindFilter} />
+        <nav className={styles.tabs} aria-label="Filter archived records by type">
+          {tabs.map(tab => (
+            <button
+              key={tab.key}
+              type="button"
+              className={styles.tab}
+              aria-pressed={kindFilter === tab.key}
+              onClick={() => setKindFilter(tab.key)}
+            >
+              <AppIcon className={tab.icon} size={17} />
+              <span>{tab.label}</span>
+              {tab.countLoading ? (
+                <span className={styles.tabCount} role="status" aria-label={`Loading ${tab.label.toLowerCase()} count`}>
+                  <AppIcon className="ri-loader-4-line animate-spin" size={12} />
+                </span>
+              ) : tab.count != null && <span className={styles.tabCount}>{tab.count}</span>}
+            </button>
+          ))}
+        </nav>
 
         <EntityFilterBar
           search={search}
@@ -1373,7 +1409,8 @@ export default function CurriculumArchivePage() {
             </div>
           )}
         </EntityDrawer>
-      </div>
+        </div>
+      </main>
     </WorkspaceShell>
   );
 }

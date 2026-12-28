@@ -93,6 +93,12 @@ class CoachDashboardService:
         from coach_api import views as domain
 
         payload = deepcopy(previous_payload)
+        meetings = payload.get("meetings")
+        if isinstance(meetings, dict) and isinstance(meetings.get("events"), list):
+            meetings["events"] = [
+                event for event in meetings["events"]
+                if not (isinstance(event, dict) and event.get("source") == "recorded-recovery")
+            ]
         from .profile_dates import fetch_dashboard_profile_dates
 
         if not payload.get("learners"):

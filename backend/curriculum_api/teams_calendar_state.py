@@ -8,20 +8,22 @@ import httpx
 from django.db import connection, transaction
 from django.http import JsonResponse
 from django.views.decorators.http import require_POST
-from config.retry import retry_call
 from login.permissions import require_role
 
 from .teams_cancellation_checks import CalendarStateError, cancellation_plan
 
 
 @contextmanager
-def calendar_reader():
+def calendar_reader(*, budget=None):
+    from config.retry import retry_call
     from .teams_original_calendar import current_calendar
     original = current_calendar()
     if original:
         yield original.read
         return
     from coach_api.views import get_graph_settings, microsoft_graph_token
+    if budget:
+        from .recording_backoff import header_delay
 
     settings = get_graph_settings()
     base = settings['base_url'].rstrip('/')
@@ -45,7 +47,17 @@ def calendar_reader():
             def get_once(timeout):
                 if deadline - time.monotonic() <= 0:
                     raise CalendarStateError('Calendar verification took too long. Retry; no cancellation changes were applied.')
-                return client.get(path, timeout=timeout, **kwargs)
+                if not budget:
+                    return client.get(path, timeout=timeout, **kwargs)
+                budget.check_provider()
+                try:
+                    result = client.get(path, timeout=timeout, **kwargs)
+                except httpx.HTTPError:
+                    budget.provider_response(0)
+                    raise
+                if result is not None:
+                    budget.provider_response(result.status_code, header_delay(result.headers))
+                return result
 
             # This is a read-only request. Retrying it cannot create a duplicate
             # meeting or notification, and is safe for the short-lived network
@@ -71,6 +83,8 @@ def calendar_reader():
                 # to tell "Microsoft refused us" from "Microsoft is busy" can
                 # read it without the two ever being told apart by their prose.
                 error.status_code = response.status_code
+                if budget:
+                    error.retry_after = header_delay(response.headers)
                 raise error
             return response.json()
         yield read
@@ -105,12 +119,12 @@ def state_signature(series, rows):
     """Avoid overwriting a save or an attendance import made during Graph reads."""
     series_fields = ('id', 'status', 'updated_at', 'graph_event_id', 'calendar_series', 'organizer_email', 'join_url')
     row_fields = ('id', 'updated_at', 'status', 'graph_event_id', 'scheduled_start', 'scheduled_end',
-                  'join_url', 'actual_start', 'attendance_report_id', 'participant_count')
+                  'join_url', 'actual_start', 'actual_end', 'attendance_report_id', 'participant_count')
     return json.dumps([[series.get(key) for key in series_fields],
                        [[row.get(key) for key in row_fields] for row in rows]], sort_keys=True, default=str)
 
 
-def reconcile_calendar(live_id):
+def reconcile_calendar(live_id, *, apply_moves=False):
     series, rows, snapshot = load_calendar_state(live_id)
     if series.get('status') != 'active':
         return {'changed': False, 'seriesStatus': series.get('status'), 'cancelledSessions': [], 'errors': []}
@@ -120,10 +134,25 @@ def reconcile_calendar(live_id):
     if not rows:
         raise CalendarStateError('No stored sessions are available to verify this calendar.')
     signature = state_signature(series, rows)
-    with calendar_reader() as read:
+    observed = {}
+    reader_options = {}
+    if apply_moves:
+        from coach_api import graph_delivery
+        from .calendar_moves import checked_module
+        reader_options['budget'] = graph_delivery
+        module = checked_module(series, snapshot)
+    with calendar_reader(**reader_options) as read:
         original = current_calendar()
-        plan = cancellation_plan(series, rows, snapshot, read, **({'original_prefix': original.original_prefix} if original else {}))
+        options = {'original_prefix': original.original_prefix} if original else {}
+        if apply_moves:
+            options['observed'] = observed
+        plan = cancellation_plan(series, rows, snapshot, read, **options)
     cancelled_ids = list(plan.get('cancelledIds') or [])
+    if apply_moves:
+        # Do not turn an incomplete background read into a partial schedule update.
+        if plan['errors']:
+            raise CalendarStateError('Calendar contains unmatched sessions.')
+        cancelled_ids = [row['id'] for row in rows if row['id'] in cancelled_ids and not row.get('actual_end')]
     cancelled_sessions = sorted(
         row.get('session_number') for row in rows
         if row.get('id') in set(cancelled_ids) and row.get('session_number') is not None
@@ -133,6 +162,9 @@ def reconcile_calendar(live_id):
         current, current_rows, current_snapshot = load_calendar_state(live_id, lock=True)
         if state_signature(current, current_rows) != signature or current_snapshot != snapshot:
             raise CalendarStateError('This calendar changed during verification. Retry the status check.')
+        if apply_moves and not plan['errors']:
+            from .calendar_moves import apply_verified_moves
+            changed = apply_verified_moves(current, current_rows, module, plan, observed) or changed
         with connection.cursor() as cursor:
             # A confirmed Microsoft cancellation is now applied to the local
             # occurrence when it is still a scheduled, never-started session

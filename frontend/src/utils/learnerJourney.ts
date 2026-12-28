@@ -8,6 +8,7 @@ export interface JourneyComponent {
   previousLearning?: import('@/api/learnerDetail').PreviousLearningCompletion;
   title: string;
   expectedOtjh: number | null;
+  optionalVideo?: boolean;
   moduleId?: string | null;
   weekId?: string | null;
   ksbWeightTotal?: number | null;
@@ -693,6 +694,7 @@ export function buildLearnerJourney(real: LearnerJourneySource | null): JourneyM
             && (w.weekId ? c.weekId === w.weekId : c.week === w.week))
           .map((c) => ({
             title: c.component, expectedOtjh: c.expectedOtjh, isQuiz: c.isQuiz, quizMeta: c.quizMeta,
+            ...(c.optionalVideo === true ? { optionalVideo: true } : {}),
             moduleId: c.moduleId, weekId: c.weekId, pointNumber: c.pointNumber,
             ksbWeightTotal: c.ksbWeightTotal, ksbMappingCount: c.ksbMappingCount,
             ksbMappings: c.ksbMappings,

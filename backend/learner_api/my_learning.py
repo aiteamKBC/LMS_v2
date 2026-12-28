@@ -28,7 +28,7 @@ from .journal_sources import learner_journal_view, enabled as journal_enabled
 from .learner_detail import SOURCE_MODELS
 from .learning_plan import effective_training_plan, request_preset_cache
 from .progress_rules import progress_counts_as_achieved
-from .activity_requirements import has_required_hours
+from .activity_requirements import has_required_hours, required_counts
 from .legacy_planned_hours import is_imported_module, planned_hours
 from .planned_module_metadata import with_legacy_targets
 from .projection_performance import projection_stage, local_catalogue_trace
@@ -36,6 +36,14 @@ from .projection_performance import projection_stage, local_catalogue_trace
 SOURCE_FIELDS = ('id', 'aptem_id', 'email', 'programme', 'cohort', 'group',
                  'learning_plan', 'training_plan', 'modules', 'weeks', 'components', 'learner_type', 'username')
 UK = ZoneInfo('Europe/London')
+
+# Verified Old LMS course and imported module identities for the historical Free
+# courses in KBC-001336. The Marketing course uses its owned legacy identity
+# when the standalone catalogue does not have an entry for it.
+HISTORICAL_FREE_COURSE_DISPLAY_IDS = {
+    ('legacy:89537', 'MOD-202608220A19E33C5552'): 'FREECOURSE-MM-MOD-202608220A19E33C5552',
+    ('legacy:102420', 'MOD-20260822DE3E29E1444E'): 'legacy:102420',
+}
 
 
 def percent(done, total):
@@ -375,8 +383,7 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
             cards.append({'id':subject['id'], '_matches':any(search in i['title'].lower() for i in items)})
             continue
         count, complete = len(items), sum(i['completed'] for i in items)
-        required_items = [item for item in items if item.get('required') is True
-                          or has_required_hours((item.get('component') or {}).get('expectedOtjh'))]
+        required_total, required_done = required_counts(items)
         module = modules.get(subject.get('moduleId'))
         imported = subject['source'] == 'legacy' and subject['id'] in metadata['imported_courses'].values()
         if imported:
@@ -392,8 +399,8 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
         if historical is not None:
             subject['legacyProgressReference'] = historical
         subject.update(activityCount=count, completedActivityCount=complete, progress=percent(complete, count),
-            requiredActivityCount=len(required_items),
-            completedRequiredActivityCount=sum(item['completed'] for item in required_items),
+            requiredActivityCount=required_total,
+            completedRequiredActivityCount=required_done,
             status='Completed' if count and complete == count else 'In progress' if any(i['completed'] or i.get('started') for i in items) else 'Upcoming',
             nextTitle=next_title(items, today),
             finalTestPassed=any(i.get('component', {}).get('isQuiz') and 'final' in i['title'].lower() and native_done({k:v for k,v in i['component'].items() if k not in ('previousLearning','attendanceCompleted')}, native) for i in items),
@@ -591,16 +598,60 @@ def load_context(source, owner, subject_id=None, *, purpose='catalogue', records
     return assigned, ids, records, native, courses, definitions, done, started, hours, metadata, credits
 
 
+def historical_free_course_ids(cards):
+    """Resolve Free Course copies of owned Old LMS cards using import IDs."""
+    legacy_cards = [card for card in cards if card['source'] == 'legacy' and not card.get('previousLearningFor')]
+    refs = [card['id'].removeprefix('legacy:') for card in legacy_cards]
+    if not refs:
+        return {}
+    placeholders = ', '.join(['%s'] * len(refs))
+    # The MBA import retained its original module ID in the Free Course ID.
+    # A live programme module or an ambiguous match keeps the legacy card in My courses.
+    matches = canonical.query(f'''WITH lineage AS (
+        SELECT sc.source_course_ref, min(sc.curriculum_module_ref) AS curriculum_module_ref,
+               min(legacy.module_id) AS module_id
+        FROM curriculum.source_courses sc
+        JOIN "MBA".course_curriculum legacy ON cast(legacy.course_id AS text)=sc.source_course_ref
+        WHERE sc.source_course_ref IN ({placeholders})
+          AND sc.source_system='old_lms' AND sc.deleted_at IS NULL
+        GROUP BY sc.source_course_ref
+        HAVING count(DISTINCT sc.id)=1 AND count(DISTINCT legacy.module_id)=1
+    ), matches AS (
+        SELECT lineage.source_course_ref, min(f.id) AS free_course_id
+        FROM lineage JOIN curriculum.free_courses f
+          ON f.id IN ('FREECOURSE-MM-' || lineage.module_id, 'FREECOURSE-MBA-' || lineage.module_id)
+        WHERE f.deleted_at IS NULL AND f.converted_at IS NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM curriculum.modules m
+              WHERE m.module_catalogue_id IN (lineage.curriculum_module_ref, lineage.module_id, f.id)
+                AND m.source_type IS DISTINCT FROM 'free_course'
+                AND (m.deleted_at IS NULL OR coalesce(m.deleted_via_parent,'')<>'')
+          )
+        GROUP BY lineage.source_course_ref
+        HAVING count(DISTINCT f.id)=1
+    )
+    SELECT source_course_ref, free_course_id FROM matches
+    WHERE free_course_id IN (
+        SELECT free_course_id FROM matches GROUP BY free_course_id HAVING count(*)=1
+    )''', refs)
+    free_ids = {f"legacy:{row['source_course_ref']}": row['free_course_id'] for row in matches}
+    for card in legacy_cards:
+        display_id = HISTORICAL_FREE_COURSE_DISPLAY_IDS.get((card['id'], card.get('moduleId')))
+        if display_id:
+            free_ids.setdefault(card['id'], display_id)
+    return free_ids
+
+
 @weekly_read_scope()
 @request_read_scope()
 @schedule_read_scope()
-def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_only=False):
+def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_only=False, progress_only=False):
     from .subject_store import covers_for
     assigned, ids, records, native, courses, definitions, done, started, hours, metadata, credits = load_context(
         source, owner, approved_replacements_only=True)
     modules = metadata['modules']
     ksb_mappings = None
-    if not upcoming_only:
+    if not upcoming_only and not progress_only:
         from .my_learning_ksbs import read_card_ksb_mappings
         # Hidden Free courses still participate in global identity/lineage
         # reconciliation above, but their card percentages are never returned.
@@ -627,20 +678,38 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_onl
     with projection_stage('card_aggregation'):
         cards, summary = assemble_cards(native, metadata['current_subjects'], courses, definitions, done, started, hours, metadata, records, modules, credits,
                                        show_current_replacements=True, ksb_mappings=ksb_mappings)
-        planned_modules = with_legacy_targets(cards, modules)
-        for card in cards:
-            module = planned_modules.get(card.get('moduleId') or card['id'].removeprefix('current:')) or {}
-            if is_imported_module(card['id'], module):
-                card['plannedHours'] = planned_hours(card['id'], module, owner)
-                if card.get('planModule') is not None:
-                    card['planModule'] = {**card['planModule'], 'total_otjh': card['plannedHours']}
+        if not progress_only:
+            planned_modules = with_legacy_targets(cards, modules)
+            for card in cards:
+                module = planned_modules.get(card.get('moduleId') or card['id'].removeprefix('current:')) or {}
+                if is_imported_module(card['id'], module):
+                    card['plannedHours'] = planned_hours(card['id'], module, owner)
+                    if card.get('planModule') is not None:
+                        card['planModule'] = {**card['planModule'], 'total_otjh': card['plannedHours']}
         # Standalone assignments open from Free courses. Keep their ownership,
         # content and actual-hours records intact; this is only the My courses list.
         free_ids = set(metadata.get('free_course_module_ids', []))
+        free_cards = []
         if free_ids:
+            free_cards = [card for card in cards if (card.get('moduleId') or (
+                card['id'][8:] if card['id'].startswith('current:') else None)) in free_ids]
             cards = [card for card in cards if (card.get('moduleId') or (
                 card['id'][8:] if card['id'].startswith('current:') else None)) not in free_ids]
             summary = card_totals(cards)
+    if progress_only:
+        # Match My Learning's main catalogue, including its historical Free
+        # Course routing. Counts include undated work and use the very same
+        # import/transfer/completion calculation above, without covers, KSBs,
+        # upcoming links or a second programme-hours response.
+        historical_ids = historical_free_course_ids(cards)
+        def compact(card):
+            return {key: card[key] for key in (
+                'id', 'moduleId', 'title', 'source', 'previousLearningFor',
+                'freeCourseId', 'activityCount', 'completedActivityCount', 'progress') if key in card}
+        free_cards.extend({**card, 'freeCourseId': historical_ids[card['id']]}
+                          for card in cards if card['id'] in historical_ids)
+        return {'modules': [compact(card) for card in cards if card['id'] not in historical_ids],
+                'freeCourseCards': [compact(card) for card in free_cards], 'assignedModuleIds': ids}
     if card_metrics_only:
         # Employer observers need the exact learner card activities, points and hours,
         # without covers, upcoming navigation or programme-wide hour reads.
@@ -652,6 +721,7 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_onl
         # Reuse native completion before selecting deadlines, just as the
         # initial catalogue does. No cover or programme metric reads on expansion.
         return dict(upcoming=upcoming_links(source,kind,ids,native,metadata,{c['id'] for c in cards}))
+    historical_ids = historical_free_course_ids(cards)
     from .my_learning_activity import card_teaching_activity
     with projection_stage('teaching_activity'):
         module_activity = card_teaching_activity(cards)
@@ -660,6 +730,8 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_onl
         covers = {**metadata['covers'], **{ref:_cover_url(path) for ref,path in covers_for([c['id'] for c in cards if c['source']=='legacy']).items()}}
     for card in cards:
         card['cover'] = covers.get(card['id']) or None
+        if card['id'] in historical_ids:
+            card['freeCourseId'] = historical_ids[card['id']]
         # Native module identity is encoded by its stable navigation ID.
         if card['source'] == 'current':
             card.pop('moduleId', None)

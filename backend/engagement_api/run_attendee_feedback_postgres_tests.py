@@ -156,6 +156,7 @@ def run(target, name):
         print('PASS: migration applied twice; previous event recipient preserved; new columns verified.')
         suite = unittest.defaultTestLoader.loadTestsFromNames([
             'engagement_api.test_attendee_feedback', 'engagement_api.test_assignment_notices', 'engagement_api.test_qr_feedback',
+            'engagement_api.test_employer_review_emails',
         ])
         from concurrent.futures import ThreadPoolExecutor
         from threading import Event as ThreadEvent
@@ -207,6 +208,10 @@ def run(target, name):
                         self.assertEqual(first.result(timeout=10)['sent'] + second.result(timeout=10)['sent'], 1)
                     self.assertEqual(mail.call_count, 1)
         suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(PostgreSQLAttendeeTests))
+        suite.addTests(unittest.defaultTestLoader.loadTestsFromName('engagement_api.test_lecture_attribution'))
+        suite.addTests(unittest.defaultTestLoader.loadTestsFromName('engagement_api.test_lecture_mail'))
+        suite.addTests(unittest.defaultTestLoader.loadTestsFromName('engagement_api.test_lecture_events'))
+        suite.addTests(unittest.defaultTestLoader.loadTestsFromName('engagement_api.test_learner_review_mail'))
         return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
 
 

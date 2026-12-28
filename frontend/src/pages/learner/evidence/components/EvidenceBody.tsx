@@ -2,6 +2,7 @@ import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useState, useMemo, useRef, useEffect, useCallback, useId } from 'react';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { RightSlidePanel } from '@/components/feature/RightSlidePanel';
+import { formatRecordedClock } from '@/components/feature/ReflectionWindow.helpers';
 import { getEvidenceDownloadUrl, uploadEvidence, deleteEvidence, type EvidenceRecord } from '@/api/evidence';
 import type { LearnerDetail, LearnerKind } from '@/api/learnerDetail';
 import { formatHoursMinutes, formatSystemTimestamp, systemDateParts } from '@/lib/format';
@@ -19,7 +20,7 @@ type EvidenceType = 'Assignment' | 'Document' | 'Presentation' | 'Spreadsheet' |
 
 interface EvidenceDocument {
   name: string;
-  status: 'Accepted' | 'Referred' | 'Pending';
+  status: 'Accepted' | 'Referred' | 'Pending' | 'Recorded';
   size: string;
   uploaded: string;
 }
@@ -37,6 +38,7 @@ export interface EvidenceItem {
   sessionType: string;
   ksb: string[];
   otjh: number;
+  activityTime?: string | null;
   status: EvidenceStatus;
   date: string;
   description?: string;
@@ -92,7 +94,7 @@ function recordType(record: EvidenceRecord): EvidenceType {
  *
  * A file the scanner rejected is still "Needs work" — it never reaches a coach.
  */
-function recordStatus(scanStatus: string, markingStatus?: string): EvidenceStatus {
+function recordStatus({ status: scanStatus, markingStatus, completedActivity }: EvidenceRecord): EvidenceStatus {
   if (scanStatus === 'rejected') return 'Needs work';
   switch (markingStatus) {
     case 'accepted':
@@ -104,8 +106,11 @@ function recordStatus(scanStatus: string, markingStatus?: string): EvidenceStatu
     case 'escalated':
     case 'partial':
       return 'Pending tutor';
+    case '':
+      // A learner may finish without a reflection. This is a completion,
+      // never a tutor approval. An explicit draft still stays a draft.
+      return scanStatus === 'approved' && completedActivity?.reviewRequired === false ? 'Recorded' : 'Draft';
     default:
-      // Uploaded but not handed in: the learner still has to submit it.
       return 'Draft';
   }
 }
@@ -119,8 +124,9 @@ function evidenceRecordToItem(record: EvidenceRecord): EvidenceItem {
   const weekLabel = details.weekTitle || 'General evidence';
   const weekMatch = weekLabel.match(/\d+/);
   const week = weekMatch ? Number(weekMatch[0]) : 0;
-  const status = recordStatus(record.status, record.markingStatus);
-  const docStatus: EvidenceDocument['status'] = status === 'Validated' ? 'Accepted' : status === 'Needs work' ? 'Referred' : 'Pending';
+  const status = recordStatus(record);
+  const docStatus: EvidenceDocument['status'] = status === 'Validated' ? 'Accepted' : status === 'Needs work' ? 'Referred'
+    : status === 'Recorded' ? 'Recorded' : 'Pending';
   return {
     id: record.id,
     fileId: record.id,
@@ -135,6 +141,7 @@ function evidenceRecordToItem(record: EvidenceRecord): EvidenceItem {
     sessionType: details.componentType || 'Evidence Upload',
     ksb: Array.isArray(details.ksbCodes) ? details.ksbCodes : [],
     otjh: Number(details.otjhHours) || 0,
+    activityTime: formatRecordedClock(record.completedActivity?.timeTaken),
     status,
     rawStatus: record.status,
     // Older responses omit the flag; a missing value means deletable, leaving
@@ -144,7 +151,7 @@ function evidenceRecordToItem(record: EvidenceRecord): EvidenceItem {
     sortDate: record.uploadedAt ? new Date(record.uploadedAt).getTime() : 0,
     month: uploadDate ? `${uploadDate.year}-${String(uploadDate.month).padStart(2, '0')}` : '',
     description: details.evidenceDescription || `Uploaded file: ${record.filename}`,
-    progress: status === 'Validated' ? 100 : status === 'Needs work' ? 0 : 50,
+    progress: status === 'Validated' || status === 'Recorded' ? 100 : status === 'Needs work' ? 0 : 50,
     documents: [{ name: record.filename, status: docStatus, size: formatBytes(record.sizeBytes), uploaded }],
     note: record.sectionRef ? `Evidence reference: ${record.sectionRef}` : undefined,
   };
@@ -723,6 +730,7 @@ export function EvidenceBody({
               <MetaBox label="Status" value={STATUS_CONFIG[selectedItem.status].label} />
               <MetaBox label="Session" value={selectedItem.sessionType || 'N/A'} />
               <MetaBox label="Uploaded on" value={selectedItem.date} />
+              {selectedItem.activityTime && <MetaBox label="Activity time" value={selectedItem.activityTime} />}
               {selectedItem.otjh > 0 && <MetaBox label="OTJH" value={formatHoursMinutes(selectedItem.otjh)} />}
             </div>
             {selectedItem.ksb.length > 0 && <div>
@@ -746,7 +754,8 @@ export function EvidenceBody({
                         <span className="text-xs text-foreground-400 shrink-0">{doc.size}</span>
                       </div>
                       <span className={`text-xs font-semibold px-2 py-0.5 rounded-full shrink-0 ${
-                        doc.status === 'Accepted' ? 'bg-emerald-50 text-emerald-700' : doc.status === 'Referred' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-700'
+                        doc.status === 'Accepted' ? 'bg-emerald-50 text-emerald-700' : doc.status === 'Referred' ? 'bg-red-50 text-red-700'
+                          : doc.status === 'Recorded' ? 'bg-background-100 text-foreground-500' : 'bg-amber-50 text-amber-700'
                       }`}>
                         {doc.status}
                       </span>

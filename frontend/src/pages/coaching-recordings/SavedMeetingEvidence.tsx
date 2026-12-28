@@ -7,9 +7,9 @@ import SavedEvidencePdf from './SavedEvidencePdf';
 import type { EvidenceTab } from './location';
 import CompletionNotice from './CompletionNotice';
 
-export default function SavedMeetingEvidence({ evidence, eventKey, reference, category, onPreviewChange, activeTab, onTabChange }: {
+export default function SavedMeetingEvidence({ evidence, eventKey, reference, category, onPreviewChange, activeTab, onTabChange, checkTranscriptOnOpen = true }: {
   evidence?: SavedCoachingEvidence; eventKey: string; reference?: string; category?: CoachingMeeting['category']; onPreviewChange?: (open: boolean) => void;
-  activeTab?: EvidenceTab; onTabChange?: (tab: EvidenceTab) => void;
+  activeTab?: EvidenceTab; onTabChange?: (tab: EvidenceTab) => void; checkTranscriptOnOpen?: boolean;
 }) {
   const [loaded, setLoaded] = useState<SavedCoachingEvidence>();
   const data = loaded ?? evidence;
@@ -40,21 +40,21 @@ export default function SavedMeetingEvidence({ evidence, eventKey, reference, ca
     });
   }, [eventKey, reference]);
   useEffect(() => {
-    if (active && (active !== 'analysis' || hasAnalysis) && !data && !busy && !error) load(active === 'transcript');
-  }, [active, hasAnalysis, data, busy, error, load]);
+    if (active && (active !== 'analysis' || hasAnalysis) && !data && !busy && !error) load(active === 'transcript' && checkTranscriptOnOpen);
+  }, [active, hasAnalysis, data, busy, error, load, checkTranscriptOnOpen]);
   const select = (kind: 'transcript' | 'analysis', retry = false) => {
     if (!retry && active === kind) { setActive(null); return; }
     setActive(kind);
     if (retry) invalidateCoachingDetails();
-    const checkMicrosoft = kind === 'transcript';
+    const checkMicrosoft = kind === 'transcript' && (retry || checkTranscriptOnOpen);
     if (data && !retry && (!checkMicrosoft || data.transcript || data.transcriptCheck)) return;
     load(checkMicrosoft);
   };
   useEffect(() => {
     // If Transcript was selected while the saved AI read was in flight, finish
     // that read first and check Microsoft only if it did not return a transcript.
-    if (active === 'transcript' && data && !busy && !error && !data.transcript && !data.transcriptCheck && !checkedMicrosoft.current) load(true);
-  }, [active, busy, data, error, load]);
+    if (checkTranscriptOnOpen && active === 'transcript' && data && !busy && !error && !data.transcript && !data.transcriptCheck && !checkedMicrosoft.current) load(true);
+  }, [active, busy, data, error, load, checkTranscriptOnOpen]);
   return <section aria-label="Saved transcript and AI analysis" className="mt-6 space-y-3 border-t border-background-200 pt-4">
     {(['transcript', 'analysis'] as const).map(kind => kind === 'analysis' && !hasAnalysis ?
       <div key={kind} className="rounded-xl border border-background-200 bg-background-50 p-3">

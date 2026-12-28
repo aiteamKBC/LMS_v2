@@ -1,6 +1,6 @@
 import { reviewDisplayTitle, reviewDisplayTopic } from '@/lib/reviewDisplay';
 import { Loader2, RefreshCw } from 'lucide-react';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, Ref } from 'react';
 import { useId } from 'react';
 import type { ReviewKsbProgress, ReviewProgressMetric, ReviewProgressSnapshot, ReviewRagHistoryEntry } from '@/api/reviewInstances';
 
@@ -187,6 +187,7 @@ function RagHistory({ entries }: { entries: ReviewRagHistoryEntry[] }) {
 }
 
 export function ReviewProgressPanel({
+  ref,
   snapshot,
   useCoachProgrammeTarget = false,
   requireRequiredActivities = false,
@@ -197,6 +198,7 @@ export function ReviewProgressPanel({
   disabled = false,
   onCalculate,
 }: {
+  ref?: Ref<HTMLElement>;
   snapshot: ReviewProgressSnapshot | null | undefined;
   /** Only the coach form opts into its saved activity metric. */
   useCoachProgrammeTarget?: boolean;
@@ -215,7 +217,7 @@ export function ReviewProgressPanel({
 }) {
   const actionHelpId = useId();
   return (
-    <section aria-label="Learning progress" className="rounded-2xl border border-background-200 bg-background-50 p-4 sm:p-5">
+    <section ref={ref} tabIndex={ref ? -1 : undefined} aria-label="Learning progress" className="scroll-mt-24 rounded-2xl border border-background-200 bg-background-50 p-4 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="text-base font-bold text-foreground-900">Learning Progress</h3>

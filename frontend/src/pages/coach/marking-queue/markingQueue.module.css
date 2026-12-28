@@ -8,13 +8,13 @@
   background: #f6f9fc;
   color: var(--ink);
 }
-.hero { max-width: 1180px; margin: 0 auto 26px; padding-bottom: 23px; border-bottom: 1px solid #dce4ed; }
+.hero { margin: 0 0 26px; padding-bottom: 23px; border-bottom: 1px solid #dce4ed; }
 .eyebrow { margin: 0 0 8px; color: #304e75; font-size: 12px; font-weight: 650; letter-spacing: .24em; text-transform: uppercase; }
 .heroRow { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
 .hero h1 { margin: 0; color: var(--navy); font-size: clamp(28px, 3vw, 36px); font-weight: 780; letter-spacing: -.04em; line-height: 1.1; }
 .hero h1 + p { max-width: 760px; margin: 9px 0 0; color: #52627b; font-size: 15px; }
 .judgementBadge { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 7px; padding: 9px 13px; border: 1px solid #cbd7e4; border-radius: var(--lms-radius, 16px); background: #fff; color: var(--navy); font-size: 12px; font-weight: 700; }
-.controls { display: flex; max-width: 1180px; margin: 0 auto 14px; align-items: center; justify-content: space-between; gap: 12px; }
+.controls { display: flex; margin: 0 0 14px; align-items: center; justify-content: space-between; gap: 12px; }
 .kindTabs, .statusTabs { display: flex; flex-wrap: wrap; gap: 7px; }
 .controls button { display: inline-flex; min-height: 35px; align-items: center; gap: 7px; padding: 7px 12px; border: 1px solid #cfdae7; border-radius: var(--lms-radius, 16px); background: #fff; color: #465871; font-size: 12px; font-weight: 650; transition: border-color .15s, background .15s, color .15s; }
 .controls button span { display: grid; min-width: 20px; height: 20px; place-items: center; padding: 0 5px; border-radius: var(--lms-radius, 16px); background: #e8eef5; font-size: 10px; }
@@ -22,7 +22,7 @@
 .controls button[aria-pressed="true"] { border-color: var(--navy); background: var(--navy); color: #fff; }
 .controls button[aria-pressed="true"] span { background: rgb(255 255 255 / 17%); }
 .controls .refresh { width: 35px; justify-content: center; padding: 0; }
-.cardList { display: grid; max-width: 1180px; margin: 0 auto; gap: 14px; }
+.cardList { display: grid; margin: 0; gap: 14px; }
 .submissionCard { padding: 22px 24px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--lms-radius, 16px); background: #fff; box-shadow: 0 2px 4px rgb(13 36 66 / 7%); }
 .cardTop { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
 .cardContent { min-width: 0; }
@@ -42,13 +42,13 @@
 .cardActions button:hover { background: #133462; }
 .preview { margin-top: 17px; padding: 13px 14px; overflow: hidden; border: 1px solid #cfdbe8; border-radius: var(--lms-radius, 16px); background: #f3f7fb; color: #52637d; font-size: 12px; line-height: 1.55; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .preview strong { color: var(--navy); }
-.state { display: grid; max-width: 1180px; min-height: 280px; margin: 0 auto; place-items: center; align-content: center; padding: 35px; border: 1px solid var(--line); border-radius: var(--lms-radius, 16px); background: #fff; text-align: center; }
+.state { display: grid; min-height: 280px; margin: 0; place-items: center; align-content: center; padding: 35px; border: 1px solid var(--line); border-radius: var(--lms-radius, 16px); background: #fff; text-align: center; }
 .state > i { margin-bottom: 10px; color: #7185a0; font-size: 32px; }
 .state h2 { margin: 0; color: var(--navy); font-size: 18px; }
 .state p { margin: 7px 0 0; color: var(--muted); font-size: 13px; }
 .state button { margin-top: 17px; padding: 9px 15px; border-radius: var(--lms-radius, 16px); background: var(--navy); color: #fff; font-size: 12px; font-weight: 700; }
 .skeleton { height: 176px; border: 1px solid #e0e7ef; border-radius: var(--lms-radius, 16px); background: linear-gradient(90deg, #fff 20%, #f0f4f8 45%, #fff 70%); background-size: 250% 100%; animation: shimmer 1.2s infinite linear; }
-.pagination { display: flex; max-width: 1180px; margin: 18px auto 0; justify-content: flex-end; }
+.pagination { display: flex; margin: 18px 0 0; justify-content: flex-end; }
 @keyframes shimmer { to { background-position: -250% 0; } }
 
 :global(html[data-theme="dark"]) .page {

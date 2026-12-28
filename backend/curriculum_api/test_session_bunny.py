@@ -107,6 +107,43 @@ class SessionBunnyTests(TestCase):
         enqueue.assert_called_once()
         process.assert_called_once_with('IMPORT', session_lease_id=None)
 
+    @patch.dict(os.environ, TUTOR_VIDEO_DISPATCH_ENABLED='true')
+    def test_archive_revisit_keeps_a_held_failure_until_the_job_is_repaired(self):
+        from .session_archive import archive_series
+        from .tutor_video_jobs import JOB_KIND, JOURNAL_STATUS
+        from .tutor_video_policy import VERSION, binding
+
+        asset = self.asset()
+        digest = binding(asset)
+        asset.scope.update(tutor_video_version=VERSION, tutor_video_binding=digest,
+                           recording_retry={'failures': 3})
+        asset.status, asset.error = 'failed', 'Review required.'
+        asset.save()
+        job = CurriculumVideoImport.objects.create(
+            target_kind=JOB_KIND, target_id=str(asset.pk), component_id=asset.component_id,
+            status=JOURNAL_STATUS, fingerprint='a' * 64, title='Example review',
+            scope={'state': 'review_required', 'reason': 'shared_content_not_confirmed', 'binding': digest})
+        with patch('curriculum_api.session_archive.read', side_effect=[
+                [self.series], [self.module], [self.occurrence], [self.artifact]]), \
+             patch.object(session_bunny, 'transfer_recording') as transfer:
+            errors = archive_series('S', artifact_ids=['A'])
+            transfer.assert_not_called()
+            asset.refresh_from_db()
+            self.assertEqual((asset.status, asset.error), ('failed', 'Review required.'))
+            self.assertEqual(errors, ['Review required.'])
+            self.assertIsNone(asset.lease_until)
+            self.assertEqual(asset.scope['recording_retry'], {'failures': 3})
+
+            # A rediscovery may have queued the parent before the review was recorded.
+            asset.status, asset.error = 'queued', ''
+            asset.save()
+            video_imports.process(asset.pk)
+            transfer.assert_not_called()
+            job.scope.update(state='waiting', reason='')
+            job.save()
+            video_imports.process(asset.pk)
+            transfer.assert_called_once()
+
     def test_queue_failure_remains_visible_without_using_azure(self):
         from .session_archive import archive_series
         with patch('curriculum_api.session_archive.read', side_effect=[

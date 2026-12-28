@@ -437,6 +437,9 @@ def standalone_review_records(records, profiles, aptem_profile_ids, *, linked_ke
     deleted_profile_ids = _deleted_profile_ids(unresolved)
     result = []
     for record in records:
+        # Watching a recording is a learner calendar task, not a coach appointment.
+        if record.event_type == "recorded-recovery":
+            continue
         if record.event_key in linked_keys:
             continue
         if record.event_type in REVIEW_CYCLE_EVENT_TYPES:
@@ -456,11 +459,17 @@ def apply_imported_state(event, record=None, overlay=None, *, compact=False):
     """Pure read adapter. Never changes source evidence or a meeting identity."""
     event = dict(event)
     from learner_api.review_history import _normalise_status
-    from .booking_reservations import review_occupies_slot
-    from .migrated_reviews import has_completed_lms_form
+    from .booking_reservations import booking_version, review_occupies_slot
+    from .migrated_reviews import has_completed_lms_form, review_family
     from .personal_support_booking import is_personal_support_plan
 
     event["bookingReserved"] = review_occupies_slot(record)
+    event["bookingVersion"] = booking_version(record) if review_family(event.get("importedReviewType")) in {
+        "MCM", "PR", "PR_SKILLS_RADAR", "PSP"
+    } else ""
+    from .outlook_review_links import guest_booking
+    if guest_booking(record):
+        event["organizerManaged"] = True
     source_status = _normalise_status(event.get("sourceStatus") or event.get("status"))
     lms_history = bool(overlay and (
         getattr(overlay, "_has_lms_completion_history", False)

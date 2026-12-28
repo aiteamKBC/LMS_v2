@@ -1,0 +1,3 @@
+:global([role="dialog"]):has(.content) {
+  max-width: 72rem;
+}

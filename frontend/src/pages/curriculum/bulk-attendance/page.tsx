@@ -1,6 +1,7 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { WorkspaceShell } from "@/components/feature/WorkspaceShell";
+import styles from "./bulkAttendance.module.css";
 import { curriculumNavItems } from "@/mocks/navigation";
 import type { AttendanceStatus, Learner, Lecture } from "@/types/bulkAttendance";
 import { useAttendance } from "@/hooks/useBulkAttendance";
@@ -981,13 +982,20 @@ export default function AttendancePage() {
 
   return (
     <WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems} workspaceLabel="Curriculum Studio" pageTitle="Bulk Attendance" pageSubtitle="Record attendance across learners, cohorts and modules" userName="Rachel Myers" userRole="Curriculum Designer">
-      <div className="min-h-screen bg-background-100">
-      <main className="mx-auto w-full max-w-[1400px] px-4 py-6 md:px-8 md:py-8">
-        <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+      <div className={styles.page}>
+      <main className={styles.content}>
+        <div className={styles.hero}>
+          <div className={styles.heroPhoto} aria-hidden="true" />
           <div>
-            <h2 className="text-xl font-semibold text-foreground-950 md:text-2xl">
+            <div className={styles.heroHeading}>
+              <span className={styles.heroIcon} aria-hidden="true"><i className="ri-calendar-check-line" /></span>
+              <div>
+            <p className={styles.eyebrow}>Delivery workspace</p>
+            <h2 className={styles.heroTitle}>
               {isArchiveView ? "Learner archive" : "Attendance register"}
             </h2>
+              </div>
+            </div>
             <p className="mt-1 text-sm text-foreground-500">
               {isArchiveView ? (
                 <>
@@ -1076,7 +1084,7 @@ export default function AttendancePage() {
             )}
           </div>
 
-          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          <div className={styles.heroActions}>
             <label className="flex h-11 items-center gap-2 rounded-md border border-background-300 bg-background-50 px-3">
               <i className="ri-calendar-line text-base text-foreground-500" />
               <span className="font-label text-xs uppercase tracking-wide text-foreground-500">
@@ -1107,8 +1115,9 @@ export default function AttendancePage() {
         </div>
 
         {/* Compact filter toolbar — shared by the register and the archive. */}
-        <section className="mt-5">
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+        <section className={styles.filters} aria-label="Attendance filters">
+          <div className={styles.sectionHeading}><div><p className={styles.eyebrow}>Refine your view</p><h3>Attendance filters</h3></div><p>Choose the learners and sessions to display.</p></div>
+          <div className={styles.filterGrid}>
             <FilterCard
               variant="compact"
               icon="ri-stack-line"
@@ -1207,7 +1216,7 @@ export default function AttendancePage() {
           </section>
         ) : (
           <>
-            <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className={styles.registerToolbar}>
               <RegisterTabs active={tab} onChange={setTab} />
               <button
                 type="button"
@@ -1230,7 +1239,7 @@ export default function AttendancePage() {
                   onClick={() => setShowLearnerDirectory(true)}
                   disabled={pageLoading || activeLearners.length === 0}
                   aria-label={`View all ${activeLearners.length} learners`}
-                  className="group grid w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 rounded-xl border border-background-300 bg-background-50 p-4 text-left shadow-sm transition-all hover:border-primary-300 hover:bg-primary-50 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 disabled:cursor-not-allowed disabled:opacity-60 sm:p-5"
+                  className={`${styles.learnerCard} group grid w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 disabled:cursor-not-allowed disabled:opacity-60 sm:p-5`}
                 >
                   <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-secondary-100 text-secondary-900">
                     <i className="ri-group-line text-2xl" />
@@ -1249,7 +1258,7 @@ export default function AttendancePage() {
                   </span>
                 </button>
 
-                <div className="flex flex-col gap-3 rounded-xl border border-background-300 bg-background-50 p-3 shadow-sm xl:flex-row xl:items-center xl:justify-between">
+                <div className={`${styles.searchToolbar} flex flex-col gap-3 p-3 xl:flex-row xl:items-center xl:justify-between`}>
                   <SearchBar
                     value={query}
                     resultCount={visibleRows.length}

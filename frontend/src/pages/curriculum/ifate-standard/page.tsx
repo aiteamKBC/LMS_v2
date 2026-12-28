@@ -185,8 +185,8 @@ export default function IfateStandardPage() {
                         <span className="rounded-full border border-white/30 bg-white/15 px-2.5 py-1 text-[10px] font-bold text-white">LARS {standard.larsCode || 'N/A'}</span>
                       </div>
                       <h2 className="font-heading text-xl font-black text-white" style={{ color: '#ffffff' }}>{standard.name}</h2>
-                      <p className="mt-2 max-w-3xl text-[13px] font-semibold leading-relaxed text-white" style={{ color: '#ffffff' }}>
-                        {standard.route || 'Route not recorded'} - {standard.degree || 'Qualification type not recorded'} - {standard.duration || 'Duration not recorded'}
+                      <p className="mt-2 max-w-3xl whitespace-pre-line text-[13px] font-semibold leading-relaxed text-white" style={{ color: '#ffffff' }}>
+                        {standard.route || 'Route not recorded'} - {standard.degree || 'Qualification type not recorded'} - {(standard.duration || 'Duration not recorded').replace(/\s*(\([^)]*\))/g, '\n$1')}
                       </p>
                       <div className="mt-4 flex flex-wrap gap-2">
                         {[

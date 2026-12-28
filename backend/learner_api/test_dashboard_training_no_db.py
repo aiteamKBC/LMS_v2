@@ -8,6 +8,7 @@ from django.db import DatabaseError
 from old_otjh.service import ServiceError
 from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
 from . import dashboard_training as training
+from .learning_progress import catalogue_progress
 
 
 class TrainingProjectionTests(SimpleTestCase):
@@ -48,6 +49,8 @@ class TrainingProjectionTests(SimpleTestCase):
              patch.object(training, 'module_rows', return_value=modules), \
              patch.object(training.schedule, '_plan_session_rows', return_value=[]), \
              patch.object(training, 'learning_facts', return_value=(subjects, {})) as facts, \
+             patch.object(training, 'read_learning_progress', return_value=catalogue_progress([
+                 {**s, 'activityCount': 0, 'completedActivityCount': 0, 'progress': 0} for s in subjects])), \
              patch.object(training.schedule, 'plan_reviews', return_value=[]), \
              patch.object(training.schedule, 'current_coach', return_value={'coach_name': 'Coach', 'coach_email': ''}), \
              patch.object(training, 'selected_detail', side_effect=lambda *args: {'id': args[4]['id']}) as details:
@@ -128,11 +131,15 @@ class TrainingProjectionTests(SimpleTestCase):
              patch.object(training, 'module_rows', return_value=modules), \
              patch.object(training.schedule, '_plan_session_rows', return_value=[]), \
              patch.object(training, 'learning_facts', return_value=(subjects, {})), \
+             patch.object(training, 'read_learning_progress', return_value=catalogue_progress([
+                 {**s, 'activityCount': 4, 'completedActivityCount': 1, 'progress': 25} for s in subjects])), \
              patch.object(training.schedule, 'plan_reviews', return_value=[]), \
              patch.object(training.schedule, 'current_coach', return_value={'coach_name': 'Coach', 'coach_email': ''}), \
              patch.object(training, 'selected_detail', side_effect=lambda *args: {'id': args[4]['id']}) as details:
             result = training.read_training(SimpleNamespace(pk=265, email=''), 'commercial', {}, None, request)
         self.assertEqual(len(result['timeline']['modules']), 2)
+        self.assertTrue(all((m['done'], m['activityCount'], m['progress']) == (1, 4, 25)
+                            for m in result['timeline']['modules']))
         self.assertEqual(result['selectedModule'], {'id': 'current:M2'})
         self.assertEqual(result['selectedModuleId'], 'current:M2')
         details.assert_called_once()
@@ -255,11 +262,16 @@ class TrainingProjectionTests(SimpleTestCase):
              patch.object(training.schedule, '_canonical_module_progress', return_value={'M1': {
                  'ksb': {'achievedCodes': []}, 'hours': {'actual': 2.5}}}):
             result = training.selected_detail(SimpleNamespace(email='synthetic@example.invalid'), {}, None, [], selected, {}, {})
+            selected['_subject'] = {**subject, '_programmeProgress': {'completed': 4, 'total': 10, 'percent': 40}}
+            shared = training.selected_detail(SimpleNamespace(email='synthetic@example.invalid'), {}, None, [], selected, {}, {})
         self.assertEqual((result['done'], result['activityCount'], result['progress']), (3, 9, 33.33))
         self.assertEqual(result['activityCounts'], {'quiz': 9})
         self.assertEqual(len(result['activities']), 5)
         self.assertEqual(result['actual'], 2.5)
         self.assertTrue(result['ksbMappingMissing'])
+        self.assertEqual((shared['done'], shared['activityCount'], shared['progress']), (4, 10, 40))
+        for field in ('actual', 'sessions', 'activities', 'activityCounts', 'ksbCodes'):
+            self.assertEqual(shared[field], result[field])
 
     def test_training_tab_short_circuits_all_legacy_projections(self):
         from . import dashboard_tabs, identity

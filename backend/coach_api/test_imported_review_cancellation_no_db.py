@@ -40,7 +40,7 @@ class ImportedReviewCancellationTests(SimpleTestCase):
         return SimpleNamespace(**values)
 
     def cancel_with_mocks(self, record, *, delete_error=None, overlay=None,
-                          review_type="Personal Support Plan"):
+                          review_type="Personal Support Plan", **options):
         definition = {"instance": {"id": self.event_key, "learnerId": 42},
                       "historicalReview": {"id": 19, "type": review_type,
                                            "aptemReviewId": "synthetic"}}
@@ -59,7 +59,7 @@ class ImportedReviewCancellationTests(SimpleTestCase):
                 patch.object(ImportedReviewInstance.objects, "select_for_update", return_value=overlay_query), \
                 patch("coach_api.imported_review_cancellation._delete_verified_outlook_event",
                       side_effect=delete_error) as delete:
-            result = cancel(self.owner, self.event_key)
+            result = cancel(self.owner, self.event_key, **options)
         return result, archive, delete
 
     def test_completed_review_meeting_can_be_cancelled_without_erasing_saved_work(self):
@@ -95,6 +95,20 @@ class ImportedReviewCancellationTests(SimpleTestCase):
         self.assertEqual(record.scheduled_date, date(2027, 1, 15))
         record.save.assert_not_called()
 
+    def test_release_disputed_past_psp_keeps_form_and_history_without_contacting_outlook(self):
+        from datetime import datetime, timezone
+        from .booking_reservations import booking_version
+        record = self.record(scheduled_date=date(2020, 1, 15), sync_state="reconciliation",
+                             operation_id="first", updated_at=datetime.now(timezone.utc))
+        overlay = SimpleNamespace(source_review_id=19, status="in-progress", answers={"saved": "yes"}, save=Mock())
+        _, archive, delete = self.cancel_with_mocks(record, overlay=overlay, release_version=booking_version(record))
+        delete.assert_not_called()
+        archive.assert_called_once()
+        self.assertIsNone(record.scheduled_time)
+        self.assertEqual(record.sync_state, "cancelled")
+        self.assertEqual(overlay.status, "in-progress")
+        overlay.save.assert_not_called()
+
     def test_other_coach_cannot_cancel_the_imported_meeting(self):
         record = self.record(owner_email="other@example.invalid")
         with self.assertRaises(ImportedMeetingCancelConflict):
@@ -116,7 +130,8 @@ class ImportedReviewCancellationTests(SimpleTestCase):
         record = self.record(graph_event_id="new-meeting")
         archived = SimpleNamespace(graph_event_id="old-meeting",
                                    scheduled_date=date(2027, 1, 15),
-                                   scheduled_time=time(11), duration_minutes=60)
+                                   scheduled_time=time(11), duration_minutes=60,
+                                   evidence_manifest={"provider": {"meetingLink": "old-link", "organizer": "old@example.invalid"}})
         query = Mock()
         query.order_by.return_value = [archived]
         with patch.object(ReviewBookingReschedule.objects, "filter", return_value=query) as lookup, \
@@ -127,6 +142,7 @@ class ImportedReviewCancellationTests(SimpleTestCase):
         self.assertNotIn("graph_event_id", lookup.call_args.kwargs)
         previous = historical_record(record, archived)
         self.assertEqual(previous.graph_event_id, "old-meeting")
+        self.assertEqual((previous.meeting_link, previous.graph_organizer_email), ("old-link", "old@example.invalid"))
         self.assertEqual(previous.scheduled_date, date(2027, 1, 15))
 
     def test_immutable_id_is_used_and_missing_event_is_idempotent(self):

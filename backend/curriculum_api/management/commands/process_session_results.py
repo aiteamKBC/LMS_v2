@@ -72,6 +72,7 @@ class Command(BaseCommand):
         return max(1, min(int(requested), cls.MAX_BATCH))
 
     def handle(self, *args, **options):
+        from coach_api import graph_delivery
         options['limit'] = self.batch_limit(options.get('limit'))
         origin = archive_runtime_preflight()
         run_id = uuid.uuid4().hex
@@ -83,7 +84,16 @@ class Command(BaseCommand):
             return
         requested_ids = list(dict.fromkeys(value.strip() for value in options.get('live_session_ids', []) if value.strip()))
         scope_params = [requested_ids] if requested_ids else []
+        event_mode = False
+        service_failed = False
         if options['scheduled']:
+            from curriculum_api import lecture_events
+            if not requested_ids:
+                try:
+                    event_mode = lecture_events.service()
+                except Exception as exc:
+                    service_failed = graph_delivery.enabled()
+                    logger.warning('Lecture event service will retry (%s).', type(exc).__name__)
             try:
                 from curriculum_api.tutor_video_jobs import reconcile_jobs, resume_repaired_jobs, resume_uploaded_publications
                 reconcile_jobs(limit=options['limit'], series_ids=requested_ids)
@@ -123,10 +133,13 @@ class Command(BaseCommand):
                     logging.getLogger(__name__).warning('Live recording migrations need retry (%s).',
                                                         type(migration_failure).__name__)
             scheduled_scope = ' AND o.live_session_id=ANY(%s)' if requested_ids else ''
-            with connections['default'].cursor() as cursor:
+            if event_mode and not requested_ids and graph_delivery.enabled():
+                scheduled_scope = lecture_events.RECOVERY_SCOPE
+            with connections['default'].cursor() as cursor, lecture_events.discovery(cursor, event_mode) as sweep:
                 # A series can exhaust its attempts before its next lecture. Reopen
                 # it sooner when a known recording or transcript lacks an archive.
-                cursor.execute('''INSERT INTO curriculum.session_result_jobs(live_session_id)
+                if sweep and not service_failed:
+                    cursor.execute('''INSERT INTO curriculum.session_result_jobs(live_session_id)
                     SELECT DISTINCT o.live_session_id FROM curriculum.live_session_occurrences o
                     JOIN curriculum.live_sessions s ON s.id=o.live_session_id
                     JOIN curriculum.modules m ON m.module_catalogue_id=s.module_catalogue_id
@@ -173,15 +186,21 @@ class Command(BaseCommand):
         for _ in range(options['limit']):
             lease = uuid.uuid4().hex
             with transaction.atomic(), connections['default'].cursor() as cursor:
+                # A queued job may be waiting for a video after an expired lease.
+                # Only failed jobs need the scheduler to reopen exhausted retries.
                 cursor.execute('''SELECT live_session_id,force_refresh FROM curriculum.session_result_jobs
-                    WHERE ((state IN ('queued','failed') AND next_attempt_at<=now() AND attempts<8)
+                    WHERE ((next_attempt_at<=now() AND (state='queued' OR (state='failed' AND attempts<8)))
                        OR (state='running' AND next_attempt_at < now()-interval '2 hours'))''' + job_scope + '''
                     ORDER BY next_attempt_at,requested_at FOR UPDATE SKIP LOCKED LIMIT 1''', scope_params)
                 row = cursor.fetchone()
                 if not row:
                     break
                 series_id = row[0]
-                cursor.execute("UPDATE curriculum.session_result_jobs SET state='running',started_at=now(),next_attempt_at=now(),lease_id=%s,attempts=attempts+1 WHERE live_session_id=%s", [lease, series_id])
+                # Reclaiming the final attempt reuses its slot. A pending video
+                # returns that slot on finish and a real failure keeps the cap.
+                cursor.execute('''UPDATE curriculum.session_result_jobs SET state='running',started_at=now(),
+                    next_attempt_at=now(),lease_id=%s,attempts=least(attempts+1,8)
+                    WHERE live_session_id=%s''', [lease, series_id])
             error = ''
             pending_recordings = 0
             phase = 'graph_sync'
@@ -194,13 +213,16 @@ class Command(BaseCommand):
                 # The lease names this run in the Teams integrity log, so a status
                 # this job changes is traceable to the job that changed it.
                 request.session_result_job_id = f'session-results:{lease}'
-                response = curriculum_teams_meeting_artifacts(request, series_id)
+                with graph_delivery.job_scope('lecture', series_id):
+                    response = curriculum_teams_meeting_artifacts(request, series_id)
                 result = json.loads(response.content)
                 errors = self._sync_error_summary(result)
                 if response.status_code >= 300:
                     errors.append('Teams sync could not complete.')
                 if response.status_code < 300:
                     sync_unmatched_attendance(series_id)
+                    if event_mode:
+                        sync_post_lecture_feedback(series_id)
                 phase = 'archive'
                 archive = archive_series(series_id, lease_id=lease)
                 errors.extend(archive)
@@ -212,7 +234,7 @@ class Command(BaseCommand):
                     logging.getLogger(__name__).warning('Session component link repair failed: %s', type(link_failure).__name__)
                     errors.append('Curriculum recording link repair failed.')
                 error = '; '.join(errors)
-                if not error and not pending_recordings:
+                if not event_mode and not error and not pending_recordings:
                     phase = 'feedback'
                     sync_post_lecture_feedback(series_id)
                 # Attachment failures retain their own retry without suppressing
@@ -234,10 +256,11 @@ class Command(BaseCommand):
                 cursor.execute('''UPDATE curriculum.session_result_jobs SET state=CASE WHEN requested_at>started_at THEN 'queued' ELSE %s END,finished_at=now(),last_error=%s,
                     attempts=CASE WHEN %s THEN greatest(attempts-1,0) ELSE attempts END,
                     next_attempt_at=CASE WHEN requested_at>started_at THEN now()
-                        WHEN %s THEN now()+interval '1 minute'
+                        WHEN %s THEN now()+interval '1 minute' * %s
                         ELSE now()+least(interval '6 hours',interval '5 minutes'*power(2,least(attempts,6))) END
                     WHERE live_session_id=%s AND lease_id=%s''',
-                    [outcome, error[:1500], waiting_only, waiting_only, series_id, lease])
+                    [outcome, error[:1500], waiting_only, waiting_only,
+                     graph_delivery.GRAPH_RECOVERY // 60 if event_mode and not row[1] else 1, series_id, lease])
             processed += 1
             failed += bool(error)
             waiting += waiting_only
@@ -272,6 +295,12 @@ class Command(BaseCommand):
             except Exception as health_failure:
                 logger.warning('Video worker health reporting is unavailable (%s); session outcomes are unchanged.',
                                type(health_failure).__name__)
+        if options['scheduled'] and not requested_ids:
+            try:
+                from curriculum_api.montage_incidents import report_due
+                report_due(limit=options['limit'])
+            except Exception as error:
+                logger.warning('Video incident reporting needs retry (%s).', type(error).__name__)
         if failed:
             error = CommandError('Some session jobs need retry; saved results remain available.')
             error.session_jobs_need_retry = True

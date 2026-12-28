@@ -1,4 +1,6 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
+import { useQuizSpreadsheet } from '../shared/quizSpreadsheet';
+import { QuizSpreadsheetNotice } from '../shared/QuizSpreadsheetNotice';
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AppIcon } from '@/components/feature/AppIcon';
@@ -932,6 +934,8 @@ export default function QuizXmlWorkspacePage() {
   const [formWeeks, setFormWeeks] = useState<WeekItem[]>([]);
   const [formWeeksState, setFormWeeksState] = useState<WeekLoadState>('idle');
   const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const spreadsheet = useQuizSpreadsheet(uploadFile);
+  const [uploadError, setUploadError] = useState('');
   const [previewData, setPreviewData] = useState<QuizPreviewData | null>(null);
   const [previewLoadingId, setPreviewLoadingId] = useState<number | null>(null);
   const [studentResultsData, setStudentResultsData] = useState<QuizStudentResultsData | null>(null);
@@ -1235,6 +1239,7 @@ export default function QuizXmlWorkspacePage() {
     setShowCreate(false);
     setForm(emptyForm);
     setUploadFile(null);
+    setUploadError('');
     setSavingQuiz(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
@@ -1475,7 +1480,8 @@ export default function QuizXmlWorkspacePage() {
 
   const submitQuiz = async (event: FormEvent) => {
     event.preventDefault();
-    if (savingQuiz) return;
+    if (savingQuiz || spreadsheet.blocked) return;
+    setUploadError('');
     setError('');
     setSavingQuiz(true);
 
@@ -1485,7 +1491,9 @@ export default function QuizXmlWorkspacePage() {
       resetModal();
       success('Quiz created', 'The quiz package was saved successfully.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save quiz');
+      const message = err instanceof Error ? err.message : 'Could not save quiz';
+      if (spreadsheet.format) setUploadError(message);
+      else setError(message);
     } finally {
       setSavingQuiz(false);
     }
@@ -1783,6 +1791,7 @@ export default function QuizXmlWorkspacePage() {
     const file = event.target.files?.[0];
     if (!file) return;
     setUploadFile(file);
+    setUploadError('');
     setForm(prev => ({
       ...prev,
       title: prev.title || file.name.replace(/\.(xml|zip|xlsx|xlsm|csv)$/i, '').replace(/[-_]/g, ' '),
@@ -3214,7 +3223,7 @@ export default function QuizXmlWorkspacePage() {
 
         {showCreate && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={resetModal}>
-            <form onSubmit={submitQuiz} className="w-full max-w-xl bg-background-50 rounded-2xl border border-foreground-200/60 shadow-xl p-5" onClick={event => event.stopPropagation()}>
+            <form onSubmit={submitQuiz} className="max-h-[92vh] w-full max-w-xl overflow-y-auto bg-background-50 rounded-2xl border border-foreground-200/60 shadow-xl p-5" onClick={event => event.stopPropagation()}>
               <div className="flex items-center justify-between mb-5">
                 <h3 className="text-base font-heading font-bold text-foreground-900">Add Quiz Package</h3>
                 <button type="button" onClick={resetModal} disabled={savingQuiz} className="w-8 h-8 rounded-lg bg-background-100 hover:bg-background-200 disabled:cursor-not-allowed disabled:opacity-50"><AppIcon className="ri-close-line"></AppIcon></button>
@@ -3222,9 +3231,10 @@ export default function QuizXmlWorkspacePage() {
               {uploadFile && (
                 <div className="mb-4 rounded-lg border border-primary-200 bg-primary-50 px-3 py-2 text-sm text-primary-700 flex items-center gap-2 min-w-0">
                   <AppIcon className="ri-file-upload-line shrink-0"></AppIcon>
-                  <span className="truncate min-w-0" title={`${uploadFile.name} ready to upload`}>{uploadFile.name} ready to upload</span>
+                  <span className="truncate min-w-0" title={uploadFile.name}>{uploadFile.name}{!spreadsheet.blocked && !uploadError && ' ready to upload'}</span>
                 </div>
               )}
+              <QuizSpreadsheetNotice format={spreadsheet.format} result={spreadsheet.result} uploadError={uploadError} />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <input required value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} placeholder="Quiz title" className="sm:col-span-2 h-10 rounded-lg border border-foreground-200/60 px-3 text-sm" />
                 <ThemedSelect
@@ -3264,7 +3274,7 @@ export default function QuizXmlWorkspacePage() {
               </div>
               <div className="mt-5 flex justify-end gap-2">
                 <button type="button" disabled={savingQuiz} onClick={() => fileInputRef.current?.click()} className="px-4 py-2 rounded-lg bg-background-100 text-sm font-semibold hover:bg-background-200 disabled:cursor-not-allowed disabled:opacity-60">Choose XML, SCORM or Excel/CSV</button>
-                <button type="submit" disabled={savingQuiz} className="inline-flex min-w-28 items-center justify-center gap-2 px-4 py-2 rounded-lg bg-primary-500 text-white text-sm font-semibold hover:bg-primary-600 disabled:cursor-wait disabled:opacity-70">
+                <button type="submit" disabled={savingQuiz || spreadsheet.blocked} className="inline-flex min-w-28 items-center justify-center gap-2 px-4 py-2 rounded-lg bg-primary-500 text-white text-sm font-semibold hover:bg-primary-600 disabled:cursor-not-allowed disabled:opacity-70">
                   {savingQuiz && <span className="h-4 w-4 rounded-full border-2 border-white/40 border-t-white animate-spin" aria-hidden="true"></span>}
                   {savingQuiz ? 'Saving...' : 'Save Quiz'}
                 </button>

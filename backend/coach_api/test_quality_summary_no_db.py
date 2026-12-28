@@ -13,7 +13,7 @@ from django.test import RequestFactory, SimpleTestCase, override_settings
 from . import migrated_quality_summary as endpoint, review_quality_transcripts as source
 from . import migrated_summary_upload as upload, migrated_summary_generation as generation
 from . import migrated_completion as lifecycle
-from .progress_review_completion import completion_ready
+from .progress_review_completion import summary_addendum
 from .test_progress_review_completion_no_db import review
 
 NOW = datetime(2026, 12, 8, 13, tzinfo=timezone.utc)
@@ -186,7 +186,7 @@ class QualitySummaryEndpointTests(SimpleTestCase):
         self.assertEqual(self.overlay.meeting_intelligence['qualityMeeting'], self.binding)
         self.assertEqual(self.overlay.answers, self.before)
         self.assertEqual(self.overlay.status, 'awaiting-signature')
-        self.assertFalse(completion_ready(self.overlay))
+        self.assertIsNone(summary_addendum(self.overlay))
         self.overlay.migrated_signatures.delete.assert_not_called()
         self.ai.assert_called_once()
         self.release.assert_called_once()

@@ -1,4 +1,4 @@
-﻿.page { --ink:#30203f; --muted:#80738b; --border:#e9e1f0; --panel:#fff; display:grid; gap:20px; padding:28px; color:var(--ink); max-width:1500px; margin:auto; }
+﻿.page { --ink:#30203f; --muted:#80738b; --border:#e9e1f0; --panel:#fff; display:grid; gap:20px; padding:28px; color:var(--ink); }
 .back { display:inline-flex; align-items:center; gap:8px; justify-self:start; color:#70518d; font-size:13px; text-decoration:none; }
 .back:hover { text-decoration:underline; }
 .heading { display:flex; align-items:center; justify-content:space-between; gap:24px; flex-wrap:wrap; padding:8px 0 6px; }

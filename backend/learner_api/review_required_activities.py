@@ -1,6 +1,7 @@
 """Match the learner's Required badge and displayed delivery dates."""
 from math import isfinite
 
+from .activity_requirements import is_optional_video
 from .subject_dates import as_date
 
 
@@ -10,13 +11,16 @@ def has_required_hours(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(value) and value > 0
 
 
+def is_required_component(component):
+    return has_required_hours(component.get('expectedOtjh')) and not is_optional_video(component)
+
+
 def required_activity_fact(card, *, component=None, legacy=None, schedule=None):
     if legacy is not None:
-        hours = legacy.get('planned') if legacy.get('planned_hours_mapped') else None
+        if not legacy.get('planned_hours_mapped') or not has_required_hours(legacy.get('planned')):
+            return None
         schedule = legacy
-    else:
-        hours = (component or {}).get('expectedOtjh')
-    if not has_required_hours(hours):
+    elif not is_required_component(component or {}):
         return None
     schedule = schedule or {}
     deadline = card.get('date')

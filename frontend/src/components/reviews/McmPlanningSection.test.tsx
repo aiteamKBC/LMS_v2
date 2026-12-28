@@ -35,11 +35,16 @@ it('chooses a target month in the native MCM without changing the previous exact
   const onTargetsChange = vi.fn();
   render(<McmPlanningSection planning={planning} targets={[target]} previousOutcomes={{ 'prior-goal': 'achieved' }} readOnly={false}
     onTargetsChange={onTargetsChange} onOutcomeChange={vi.fn()} />);
-  expect(screen.queryByLabelText(/Target month and year/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('combobox', { name: 'Month' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /Edit target 1/ }));
-  fireEvent.change(screen.getByLabelText(/Target month and year/), { target: { value: '2026-06' } });
-  expect(onTargetsChange).toHaveBeenCalledWith([{ ...target, dueMonth: '2026-06', dueAt: '', dueLocal: undefined }]);
-  expect(mcmSummaryAnswers([{ ...target, dueMonth: '2026-06' }]).evidence).toContain('June 2026');
+  fireEvent.change(screen.getByRole('combobox', { name: 'Year' }), { target: { value: '2027' } });
+  expect(onTargetsChange).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: /Edit target 1/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Edit target 1/ }));
+  expect(screen.getByRole('combobox', { name: 'Year' })).toHaveValue('2027');
+  fireEvent.change(screen.getByRole('combobox', { name: 'Month' }), { target: { value: '03' } });
+  expect(onTargetsChange).toHaveBeenCalledWith([{ ...target, dueMonth: '2027-03', dueAt: '', dueLocal: undefined }]);
+  expect(mcmSummaryAnswers([{ ...target, dueMonth: '2027-03' }]).evidence).toContain('March 2027');
   expect(previous.dueAt).toBe('2026-06-15T09:00:00Z');
 });
 
@@ -52,15 +57,21 @@ it('records a calendar month for new targets without an invented deadline', () =
   }
   render(<Harness />);
   fireEvent.click(screen.getByRole('button', { name: /Edit target 1/ }));
-  const month = screen.getByLabelText(/Target month and year/);
-  expect(month).toHaveAttribute('type', 'month');
+  const month = screen.getByRole('combobox', { name: 'Month' });
+  const year = screen.getByRole('combobox', { name: 'Year' });
+  expect(month).toHaveValue('');
+  expect(year).toHaveValue('');
   expect(screen.queryByLabelText(/Deadline date and time/)).not.toBeInTheDocument();
-  fireEvent.change(month, { target: { value: '2026-10' } });
+  fireEvent.change(month, { target: { value: '10' } });
+  fireEvent.change(year, { target: { value: '2026' } });
   expect(screen.getAllByText('October 2026').length).toBeGreaterThan(0);
   const saved = { ...target, dueAt: '', dueMonth: '2026-10' };
   expect(firstTargetGap([saved])).toBeNull();
   expect(mcmSummaryAnswers([saved]).evidence).toContain('October 2026');
   expect(progressReviewTargetAnswer([saved])).toContain('Target month: October 2026');
+  fireEvent.change(year, { target: { value: 'other' } });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Enter year' }), { target: { value: '2050' } });
+  expect(screen.getAllByText('October 2050').length).toBeGreaterThan(0);
 });
 
 it('shows an older exact deadline until the coach replaces it with a month', () => {
@@ -70,7 +81,9 @@ it('shows an older exact deadline until the coach replaces it with a month', () 
   fireEvent.click(screen.getByRole('button', { name: /Edit target 1/ }));
   expect(screen.getByText(/Previously saved exact deadline/)).toHaveTextContent('15 Jun 2026');
   expect(firstTargetGap([previous])).toBeNull();
-  fireEvent.change(screen.getByLabelText(/Target month and year/), { target: { value: '2026-12' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Month' }), { target: { value: '12' } });
+  expect(onTargetsChange).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Year' }), { target: { value: '2026' } });
   expect(onTargetsChange).toHaveBeenCalledWith([{ ...previous, dueMonth: '2026-12', dueAt: '', dueLocal: undefined }]);
 });
 
@@ -81,12 +94,12 @@ it('shows a saved target month without a day on the learner view', () => {
     onTargetsChange={vi.fn()} onOutcomeChange={vi.fn()} />);
   fireEvent.click(screen.getByRole('button', { name: /View target 1/ }));
   expect(screen.getByText(/Target month: December 2026/)).toBeVisible();
-  expect(screen.queryByLabelText(/Target month and year/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('combobox', { name: 'Month' })).not.toBeInTheDocument();
 });
 
 it('keeps entered values while switching between compact target rows', () => {
   const initialTargets: McmTarget[] = [
-    { id: 'first', focus: 'Complete unit one', evidence: 'Portfolio one', dueAt: '2026-06-15T09:00:00Z' },
+    { id: 'first', focus: 'Complete unit one', evidence: 'Portfolio one', dueAt: '', dueMonth: '2050-03' },
     { id: 'second', focus: 'Complete unit two', evidence: 'Portfolio two', dueAt: '2026-07-15T09:00:00Z' },
   ];
   function Harness() {
@@ -100,6 +113,8 @@ it('keeps entered values while switching between compact target rows', () => {
   expect(screen.queryByRole('textbox', { name: /Target \/ action/ })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /Edit target 1/ }));
   expect(screen.getByRole('textbox', { name: /Target \/ action/ })).toHaveValue('Complete unit one');
+  expect(screen.getByRole('combobox', { name: 'Month' })).toHaveValue('03');
+  expect(screen.getByRole('combobox', { name: 'Year' })).toHaveValue('2050');
   fireEvent.change(screen.getByRole('textbox', { name: /Target \/ action/ }), { target: { value: 'Complete revised unit one' } });
   fireEvent.click(screen.getByRole('button', { name: /Edit target 2/ }));
   expect(screen.getByRole('textbox', { name: /Target \/ action/ })).toHaveValue('Complete unit two');

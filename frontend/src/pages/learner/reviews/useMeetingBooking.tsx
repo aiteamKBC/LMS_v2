@@ -3,7 +3,7 @@ import type { LearnerKind } from '@/api/learnerDetail';
 import type { BookingCalendarRules, LearnerCalendarEvent } from '@/api/learnerCalendar';
 import type { MeetingAttendance } from '@/api/meetingAttendance';
 import MeetingBookingDialog, { type MeetingBookingJourney } from './MeetingBookingDialog';
-import { meetingBookingWarning } from './meetingBooking';
+import { meetingBookingWarning, organizerBookingNotice } from './meetingBooking';
 import { BookingErrorBoundary } from '@/components/feature/BookingErrorBoundary';
 
 export function useMeetingBooking({ learner, rules, attendance, titleOf, setEvents, refresh, onBooked }: {
@@ -24,7 +24,7 @@ export function useMeetingBooking({ learner, rules, attendance, titleOf, setEven
     rules={rules} journey={selection?.journey} onSwitchJourneySession={id => setSelection(current => {
       const candidate = current?.journey?.sessions.find(item => item.id === id);
       const journeyItem = current?.journey?.items.find(item => item.id === id);
-      return candidate && journeyItem?.selectable ? { ...current, session: candidate } : current;
+      return candidate && !candidate.organizerManaged && journeyItem?.selectable ? { ...current, session: candidate } : current;
     })} attendance={attendance.find(item => item.id === session.id || (session.reviewId && item.id === `imported-review:${session.reviewId}`))
       || attendance.find(item => Boolean(item.calendarEventKey) && item.calendarEventKey === (session.calendarEventKey || session.eventKey))} onClose={() => setSelection(null)}
     onBooked={response => {
@@ -43,6 +43,9 @@ export function useMeetingBooking({ learner, rules, attendance, titleOf, setEven
     }} />
   </BookingErrorBoundary>;
   return { openBooking: (selected: LearnerCalendarEvent, journey?: MeetingBookingJourney) => {
+    if (selected.organizerManaged) {
+      setNotice(''); setWarning(organizerBookingNotice); return;
+    }
     setNotice(''); setWarning(''); setSelection({ session: selected, journey });
   }, dialog,
     notice: (notice || warning) && <div role="status" className={`rounded-xl border p-3 text-sm ${warning ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>{warning || notice}</div> };

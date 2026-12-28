@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { LearnerCalendarEvent } from '@/api/learnerCalendar';
+import type { LearnerCalendarEvent, LearnerReviewDefinition } from '@/api/learnerCalendar';
 import ReviewsHome from './ReviewsHome';
 
 const review: LearnerCalendarEvent = {
@@ -14,6 +14,27 @@ const review: LearnerCalendarEvent = {
 };
 
 afterEach(cleanup);
+
+it('opens the submitted imported review that needs the learner signature ahead of a future review', () => {
+  const key = 'imported-review:42';
+  const submitted: LearnerCalendarEvent = {
+    ...review, id: key, eventKey: key, formEventKey: key, migratedForm: true, reviewSource: 'aptem',
+    status: 'awaiting-signature', effectiveLmsStatus: 'awaiting-signature', scheduledDate: '2026-12-01',
+    importedReview: { id: '42', aptemReviewId: '42', name: 'December review', type: 'Progress Review',
+      reviewerName: 'Synthetic Coach', plannedDate: '2026-12-01', plannedTime: null, targetDate: '2026-12-01',
+      completedDate: null, status: 'scheduled', extractionStatus: 'partial', detailsAvailable: false, sections: [] },
+  };
+  const definition = { instance: { status: 'awaiting-signature' }, signatures: {
+    advisor: { required: true, signed: true }, participant: { required: true, signed: false },
+    employer: { required: true, signed: false },
+  } } as LearnerReviewDefinition;
+  render(<MemoryRouter><ReviewsHome sessions={[review, submitted]} attendance={[]} definitions={{ [key]: definition }}
+    learner={{ kind: 'commercial', id: '11' }} today="2026-12-09" loading={false} error="" busy={false}
+    canAct titleOf={event => event.title} onSchedule={vi.fn()} onAttend={vi.fn()} onReport={vi.fn()} /></MemoryRouter>);
+  const card = within(screen.getByRole('article', { name: 'Current review' }));
+  expect(card.getByText('Your signature is needed')).toBeVisible();
+  expect(card.getByRole('link', { name: 'Read & sign' })).toHaveAttribute('href', expect.stringContaining(encodeURIComponent(key)));
+});
 
 it('keeps learner booking available with the existing learner callbacks', async () => {
   const onSchedule = vi.fn();

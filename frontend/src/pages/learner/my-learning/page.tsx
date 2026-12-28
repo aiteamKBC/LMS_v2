@@ -93,7 +93,7 @@ export default function MyLearningPage({ view = 'catalogue' }: { view?: 'catalog
   const courseParams = new URLSearchParams(location.search);
   const { isRealMode, real, loading, loadError, refresh } = useLearnerDetailParam(kind, id, false, isInitialized && tab === 'assignments' && mode === 'courses', true);
   const quizzes = useLearnerQuizzes(kind as LearnerKind | undefined, id, isInitialized && tab === 'quizzes' && mode === 'courses');
-  const catalogue = useMyLearningCatalogue(kind as LearnerKind | undefined, id, isInitialized && tab === 'modules' && mode === 'courses');
+  const catalogue = useMyLearningCatalogue(kind as LearnerKind | undefined, id, isInitialized && (tab === 'modules' || mode === 'free'));
   const subjectOpen = view === 'catalogue' && mode === 'courses' && tab === 'modules'
     && !!(courseParams.get('subject') || courseParams.get('module') || courseParams.get('activity'));
   useEffect(() => {
@@ -162,7 +162,7 @@ export default function MyLearningPage({ view = 'catalogue' }: { view?: 'catalog
           ) : !isRealMode ? (
             <Panel><EmptyState size="sm" title="No learner selected" description="Open this page from a learner record." /></Panel>
           ) : mode === 'free' ? (
-            <FreeCoursesTab kind={kind} id={id} />
+            <FreeCoursesTab kind={kind} id={id} catalogue={catalogue} />
           ) : (
             <>
               {view === 'catalogue' && !subjectOpen && <LearningHero />}

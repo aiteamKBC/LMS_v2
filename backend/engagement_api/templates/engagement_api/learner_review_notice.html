@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en-GB"><body style="background:#f6f3fa;margin:0;padding:24px 8px;font:16px/1.55 Arial,sans-serif;color:#2f2242">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;margin:auto;background:#ffffff">
+<tr><td style="background:#432060;padding:20px 28px;border-bottom:4px solid #e9b757">
+  <img width="150" alt="Kent Business College" src="cid:{{ logo_cid }}">
+</td></tr>
+<tr><td style="padding:24px">
+  <h1 style="color:#432060;font-size:23px;margin:0">Your review feedback</h1>
+  {{ message|linebreaks }}
+  {% for item in links %}
+    <div style="margin:20px 0;padding:18px;background:#faf8fd;border:1px solid #e0d6eb">
+      <strong>{{ item.title }}</strong>
+      {% if item.due %}<p>Due {{ item.due }}</p>{% endif %}
+      <p><a href="{{ item.link }}" style="background:#502475;color:#ffffff;display:inline-block;font-weight:bold;padding:12px 18px;text-decoration:none;border-radius:6px">Open feedback</a></p>
+      <a href="{{ item.review_link }}" style="color:#502475">View your reviews and available documents</a>
+    </div>
+  {% endfor %}
+  <p>Kind regards,<br>Kent Business College Quality Support</p>
+</td></tr></table>
+</body></html>

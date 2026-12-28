@@ -4,6 +4,7 @@ import { AppIcon } from './AppIcon';
 
 interface CalendarEventDialogProps {
   title: string;
+  contextLabel?: string;
   onClose: () => void;
   children: ReactNode;
   badges?: ReactNode;
@@ -12,7 +13,7 @@ interface CalendarEventDialogProps {
 }
 
 /** Shared event preview for calendar cards in every calendar view. */
-export function CalendarEventDialog({ title, onClose, children, badges, headerAction, actions }: CalendarEventDialogProps) {
+export function CalendarEventDialog({ title, contextLabel = 'Event details', onClose, children, badges, headerAction, actions }: CalendarEventDialogProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -23,7 +24,7 @@ export function CalendarEventDialog({ title, onClose, children, badges, headerAc
     const previousOverflow = document.body.style.overflow;
     const dialog = dialogRef.current!;
     document.body.style.overflow = 'hidden';
-    dialog.focus();
+    (dialog.querySelector<HTMLElement>('[data-dialog-initial-focus]') ?? dialog).focus();
 
     const handleKeyDown = (event: KeyboardEvent) => {
       // Other workflows (for example a confirmation) can open above this preview.
@@ -74,9 +75,9 @@ export function CalendarEventDialog({ title, onClose, children, badges, headerAc
         <div className="shrink-0 border-b border-foreground-200 bg-background-50 px-5 py-4 sm:px-6">
           <div className="mb-3 flex items-center justify-between gap-3">
             <span className="flex items-center gap-2 text-xs font-semibold text-foreground-500">
-              <AppIcon className="ri-calendar-event-line h-4 w-4" />Event details
+              <AppIcon className="ri-calendar-event-line h-4 w-4" />{contextLabel}
             </span>
-            <button type="button" aria-label="Close event details" onClick={onClose} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-foreground-500 transition hover:bg-background-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500">
+            <button type="button" aria-label={`Close ${contextLabel.toLowerCase()}`} onClick={onClose} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-foreground-500 transition hover:bg-background-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500">
               <AppIcon className="ri-close-line h-5 w-5" />
             </button>
           </div>

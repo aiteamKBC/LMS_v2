@@ -1,0 +1,53 @@
+/* Keep this report aligned within the shared workspace table theme. */
+:global(.dashboard-theme) :global(.workspace-main) .report .table th:first-child,
+:global(.dashboard-theme) :global(.workspace-main) .report .table td:first-child {
+  text-align: left;
+}
+
+:global(.dashboard-theme) :global(.workspace-main) .report .table th:not(:first-child),
+:global(.dashboard-theme) :global(.workspace-main) .report .table td:not(:first-child) {
+  text-align: center;
+}
+
+.report .table th,
+.report .table td {
+  vertical-align: middle;
+}
+
+.report .table td:first-child {
+  overflow-wrap: anywhere;
+}
+
+:global(.dashboard-theme) .report input.dateInput[type="date"]:not([type="checkbox"]):not([type="radio"]):not([type="range"]) {
+  width: 9.25rem;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+:global(.dashboard-theme) .report input.dateInput[type="date"]:not([type="checkbox"]):focus {
+  box-shadow: none;
+}
+
+:global(.dashboard-theme) .report input.dateInput:focus-visible {
+  outline: 2px solid oklch(var(--primary-400));
+  outline-offset: 3px;
+}
+
+/* Match the report header to the attendance page's purple accents. */
+:global(body) :global(.dashboard-theme) :global(.workspace-main) .report .table thead th {
+  background: #65449b !important;
+  color: #fff !important;
+}
+
+/* Round the header corners to match the report table's outer border. */
+:global(body) :global(.dashboard-theme) :global(.workspace-main) .report .table thead th:first-child {
+  border-top-left-radius: var(--kbc-radius-card, 16px);
+}
+
+:global(body) :global(.dashboard-theme) :global(.workspace-main) .report .table thead th:last-child {
+  border-top-right-radius: var(--kbc-radius-card, 16px);
+}

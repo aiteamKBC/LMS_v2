@@ -133,9 +133,6 @@ export default function AdminDashboard() {
 
   const acc = overview?.accounts;
   const people = overview?.people;
-  const subtitle = overview
-    ? `${acc?.total ?? 0} sign-in accounts · ${people?.learners ?? 0} learners · ${people?.employers ?? 0} employers`
-    : <LoadingSkeleton label={'Loading platform records…'} />;
 
   // Things that genuinely warrant attention, derived from real rows only.
   //
@@ -201,7 +198,7 @@ export default function AdminDashboard() {
       navItems={adminNav.items}
       workspaceLabel={adminNav.workspaceLabel}
       pageTitle="Super Admin Workspace"
-      pageSubtitle={subtitle}
+      pageSubtitle={loading && !overview ? <LoadingSkeleton label="Loading platform records…" /> : undefined}
       userName={auth.account?.displayName || auth.user?.fullName || 'Platform Admin'}
       userRole="Super Administrator"
     >
@@ -354,12 +351,11 @@ export default function AdminDashboard() {
           </div>
 
       </>}>
-        <div className="flex flex-col justify-between gap-3 min-[1800px]:flex-row min-[1800px]:items-end">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground-950 md:text-3xl">Welcome back, Super Admin</h1>
-            <p className="mt-1 text-[11px] text-foreground-500 md:text-xs">Monitor platform health, user engagement and system performance in real time.</p>
+            <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground-950 md:text-3xl">Platform overview</h1>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Link
               to="/workspace/admin/certificates"
               className="inline-flex h-10 items-center gap-2 rounded-xl border border-primary-600 bg-[var(--kbc-primary)] px-3.5 text-xs font-extrabold text-white shadow-sm transition-smooth hover:-translate-y-0.5 hover:border-primary-700 hover:bg-[var(--kbc-primary-deep)] hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2"
@@ -512,16 +508,19 @@ export default function AdminDashboard() {
         {/* ============================================================ */}
         {/* Stat cards                                                    */}
         {/* ============================================================ */}
-        <div className="super-admin-stat-grid grid grid-cols-2 gap-3 min-[1600px]:grid-cols-4">
+        <section aria-label="Account access" className="super-admin-stat-grid grid grid-cols-1 gap-3 sm:grid-cols-2 sm:[&>a:first-child]:col-span-2 min-[1600px]:grid-cols-5 min-[1600px]:[&>a:first-child]:col-span-1">
           <MiniStat loading={loading} label="Sign-in accounts" value={acc?.total} sub={`${acc?.active ?? 0} able to sign in`} icon="ri-user-star-line" color="primary" href="/admin/users" />
           <MiniStat loading={loading} label="Active last 30 days" value={acc?.activeLast30d} sub={`${acc?.liveSessions ?? 0} live sessions`} icon="ri-activity-line" color="primary" href="/admin/access-logs" />
           <MiniStat loading={loading} label="Awaiting first sign-in" value={acc?.neverSignedIn} sub={`${overview?.invitations.pending ?? 0} invitations pending`} icon="ri-mail-line" color="amber" href="/admin/users?status=invited" />
-          <MiniStat loading={loading} label="Suspended or locked" value={(acc?.suspended ?? 0) + (acc?.locked ?? 0)} sub={`${acc?.suspended ?? 0} suspended · ${acc?.locked ?? 0} locked`} icon="ri-lock-line" color="danger" href="/admin/users?status=suspended" />
-          <MiniStat loading={loading} label="Learners" value={people?.available ? people.learners : undefined} sub={people?.available ? `${people.apprenticeship} apprenticeship · ${people.commercial} commercial` : 'Schema unavailable'} icon="ri-graduation-cap-line" color="primary" href="/users" />
-          <MiniStat loading={loading} label="Employers" value={people?.available ? people.employers : undefined} sub={people?.available ? `${people.organisations} organisations` : 'Schema unavailable'} icon="ri-briefcase-line" color="primary" href="/admin/platform-report" />
+          <MiniStat loading={loading} label="Locked accounts" value={acc?.locked} sub="Review and unlock" icon="ri-lock-line" color="amber" href="/admin/users?status=locked" />
+          <MiniStat loading={loading} label="Suspended accounts" value={acc?.suspended} sub="Review and restore" icon="ri-forbid-line" color="danger" href="/admin/users?status=suspended" />
+        </section>
+        <section aria-label="People and curriculum" className="super-admin-stat-grid grid grid-cols-1 gap-3 sm:grid-cols-2 min-[1600px]:grid-cols-4">
+          <MiniStat loading={loading} label="Learner records" value={people?.available ? people.learners : undefined} sub={people?.available ? `${people.apprenticeship} apprenticeship · ${people.commercial} commercial` : 'Schema unavailable'} icon="ri-graduation-cap-line" color="primary" href="/users" />
+          <MiniStat loading={loading} label="Employer records" value={people?.available ? people.employers : undefined} sub={people?.available ? `${people.organisations} organisations` : 'Schema unavailable'} icon="ri-briefcase-line" color="primary" href="/admin/platform-report" />
           <MiniStat loading={loading} label="Programmes" value={overview?.curriculum.available ? overview.curriculum.programmes : undefined} sub={overview?.curriculum.available ? `${overview.curriculum.modules} modules authored` : 'Schema unavailable'} icon="ri-book-open-line" color="primary" href="/admin/platform-report" />
           <MiniStat loading={loading} label="Cohorts" value={overview?.curriculum.available ? overview.curriculum.cohorts : undefined} sub={overview?.curriculum.available ? 'In the curriculum schema' : 'Schema unavailable'} icon="ri-group-line" color="primary" href="/admin/platform-report" />
-        </div>
+        </section>
 
         {/* ============================================================ */}
         {/* Main grid                                                     */}
@@ -531,7 +530,7 @@ export default function AdminDashboard() {
             {/* Accounts by role */}
             <section className="super-admin-accounts-section rounded-xl border border-foreground-200/60 bg-background-50 p-3 md:p-4">
               <div className="flex items-center justify-between mb-3 md:mb-4">
-                <h2 className="text-base font-heading font-semibold text-foreground-900">Accounts by role</h2>
+                <h2 className="text-base font-heading font-semibold text-foreground-900">Sign-in accounts by role</h2>
                 <Link to="/admin/roles" className="super-admin-arrow-link inline-flex items-center gap-1 text-[12px] text-primary-600 hover:text-primary-700 font-medium whitespace-nowrap cursor-pointer">
                   Manage roles <AppIcon className="ri-arrow-right-line super-admin-arrow-icon text-[10px]"></AppIcon>
                 </Link>

@@ -255,7 +255,6 @@
 
 /* Monthly submission content refresh. The shared workspace chrome remains untouched. */
 .page {
-  max-width: 1240px;
   padding: 28px clamp(18px, 3vw, 34px) 40px;
   gap: 18px;
   color: #211650;

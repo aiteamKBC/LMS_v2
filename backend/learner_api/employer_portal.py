@@ -50,6 +50,7 @@ from coach_api.models import CoachAbsenceReport, CoachCalendarEvent, ImportedRev
 from coach_api.migrated_completion import is_personal_support_form, signature_states
 from coach_api.review_categories import review_event_category
 from curriculum_api import review_instances
+from curriculum_api.review_display import public_review_label
 
 logger = logging.getLogger(__name__)
 
@@ -224,12 +225,14 @@ def _review_signing_rows_for(learners, *, employer_only=True):
     for key, instance, definition in wanted:
         signatures = definition['signatures']
         employer_state = signatures.get('employer', {})
+        template = definition['template']
+        review_type = _s(template.get('reviewTypeCode'))
         rows_by_learner[key].append({
             "kind": "review",
             "eventKey": _s(event_keys.get(instance.get('calendar_event_id'), '')) or _s(instance.get('id')),
             "reviewInstanceId": _s(instance.get('id')),
-            "reviewType": _s(definition['template'].get('reviewTypeCode')) or 'review',
-            "label": _s(definition['template'].get('name')) or 'Review',
+            "reviewType": review_type or 'review',
+            "label": public_review_label(review_type) or _s(template.get('name')) or 'Review',
             "scheduledDate": _s(instance.get('target_date')),
             "signable": instance.get('status') in ('awaiting-signature', 'completed'),
             "completed": instance.get('status') in ('awaiting-signature', 'completed'),
@@ -267,11 +270,12 @@ def _review_signing_rows_for(learners, *, employer_only=True):
             if not employer_state["required"]:
                 continue
             family = (overlay.template_snapshot.get("templateSource") or {}).get("family") or overlay.migrated_template.review_family
+            label = public_review_label(family) or overlay.template_snapshot.get("name")
             rows_by_learner[key].append({
                 "kind": "review", "eventKey": overlay.event_key,
                 "reviewInstanceId": overlay.event_key, "migratedForm": True,
                 "reviewType": "aptem_psp" if family == "PSP" else "aptem_mcm" if family == "MCM" else "aptem_progress_review",
-                "label": overlay.template_snapshot.get("name") or ("Personal Support Plan" if family == "PSP" else "Monthly Coaching Meeting" if family == "MCM" else "Migrated Progress Review"),
+                "label": label or ("Personal Support Plan" if family == "PSP" else "Migrated Progress Review"),
                 "scheduledDate": imported_dates.get((overlay.learner_id, overlay.source_review_id), ""),
                 "signable": overlay.status == ImportedReviewInstance.STATUS_AWAITING_SIGNATURE,
                 "completed": overlay.status == ImportedReviewInstance.STATUS_COMPLETED,

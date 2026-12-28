@@ -1,6 +1,8 @@
 import type { ExpectedReviewBooking, LearnerCalendarEvent } from '@/api/learnerCalendar';
 import type { MeetingAttendance } from '@/api/meetingAttendance';
 
+export const organizerBookingNotice = 'Contact the Outlook meeting organizer to change this appointment.';
+
 export function isAptemReview(session: Partial<LearnerCalendarEvent>) {
   return session.reviewSource === 'aptem' || Boolean(session.importedReview || session.reviewId);
 }

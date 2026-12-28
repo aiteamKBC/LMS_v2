@@ -12,6 +12,8 @@ class Command(BaseCommand):
         parser.add_argument('--expected-video-id', required=True)
         parser.add_argument('--source-sha256', required=True)
         parser.add_argument('--task-definition', required=True)
+        parser.add_argument('--confirm-wide-share', action='store_true',
+            help='Confirm a newly reviewed wide presentation on this exact replacement only.')
 
     def handle(self, *args, **options):
         from curriculum_api.models import CurriculumVideoImport
@@ -20,7 +22,8 @@ class Command(BaseCommand):
         try:
             asset = CurriculumVideoImport.objects.get(pk=options['import_id'], target_kind='live_session')
             replacement = queue_visual_upgrade(asset, expected_video_id=options['expected_video_id'],
-                source_sha256=options['source_sha256'], task_definition=options['task_definition'])
+                source_sha256=options['source_sha256'], task_definition=options['task_definition'],
+                confirm_wide_share=options['confirm_wide_share'])
         except (CurriculumVideoImport.DoesNotExist, ValueError, TypeError, ValidationError, VideoImportError):
             raise CommandError('The selected completed tutor recording or visual upgrade needs review.') from None
         self.stdout.write(json.dumps({'previous_import_id': str(asset.pk), 'replacement_import_id': str(replacement.pk),

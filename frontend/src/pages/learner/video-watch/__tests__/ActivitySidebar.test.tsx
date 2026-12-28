@@ -18,6 +18,24 @@ function Location() { return <output data-testid="location">{useLocation().pathn
 afterEach(() => vi.restoreAllMocks());
 
 describe('module activity sidebar', () => {
+  it.each(['commercial', 'apprenticeship'])('preserves optional video time outside the Required filter (%s)', async kind => {
+    vi.spyOn(learningSchedule, 'peek').mockReturnValue(undefined);
+    vi.spyOn(learningSchedule, 'read').mockResolvedValue({ modules: [] } as unknown as TrainingPlanDashboard);
+    const video = { componentId: 'V', title: 'Extra clip', type: 'video', expectedOtjh: 0.08,
+      videoUrl: 'https://example.invalid/clip.mp4', optionalVideo: true };
+    const lesson = { ...video, componentId: 'R', title: 'Core clip', optionalVideo: false };
+    render(<MemoryRouter><ActivitySidebar kind={kind} id="132" moduleTitle="Course" weekTitle="Week 1"
+      weekComponents={[lesson, video]} weeks={[]} currentComponentId="R" completedIds={new Set()}
+      routeFor={item => `/learning/${kind}/${item.componentId}`} /></MemoryRouter>);
+    const optional = await screen.findByText('Optional');
+    expect(optional.parentElement).toHaveTextContent('Planned time:');
+    fireEvent.click(screen.getByRole('button', { name: 'Required only' }));
+    expect(screen.queryByText('Extra clip')).not.toBeInTheDocument();
+    expect(screen.getByText('Core clip')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'All activities' }));
+    expect(screen.getByText('Extra clip')).toBeVisible();
+  });
+
   it.each(['commercial', 'apprenticeship'])('keeps London recordings accessible from a later required activity (%s)', async kind => {
     vi.spyOn(learningSchedule, 'peek').mockReturnValue(undefined);
     vi.spyOn(learningSchedule, 'read').mockResolvedValue({ modules: [] } as unknown as TrainingPlanDashboard);

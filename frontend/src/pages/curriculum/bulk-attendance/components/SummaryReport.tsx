@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { DatePickerField } from "@/components/feature/DatePickerField";
+import styles from "./SummaryReport.module.css";
 import { isAttendancePresent } from "@/utils/bulkAttendanceOutcome";
 import type { AttendanceStatus } from "@/types/bulkAttendance";
 import { getDateRange } from "@/utils/bulkAttendance";
@@ -186,7 +188,7 @@ export default function SummaryReport({
   };
 
   return (
-    <div className="rounded-lg border border-background-300 bg-background-50">
+    <div className={`${styles.report} rounded-lg border border-background-300 bg-background-50`}>
       <div className="flex flex-col gap-4 border-b border-background-200 p-4 md:p-5">
         <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
           <div>
@@ -253,30 +255,8 @@ export default function SummaryReport({
             <i className="ri-calendar-2-line text-base" />
             Report period
           </span>
-          <label className="flex h-10 items-center gap-2 rounded-md border border-background-300 bg-background-50 px-3">
-            <span className="font-label text-xs uppercase tracking-wide text-foreground-500">
-              From
-            </span>
-            <input
-              type="date"
-              value={start}
-              max={end}
-              onChange={(event) => setStart(event.target.value)}
-              className="cursor-pointer bg-transparent text-sm text-foreground-950 outline-none"
-            />
-          </label>
-          <label className="flex h-10 items-center gap-2 rounded-md border border-background-300 bg-background-50 px-3">
-            <span className="font-label text-xs uppercase tracking-wide text-foreground-500">
-              To
-            </span>
-            <input
-              type="date"
-              value={end}
-              min={start}
-              onChange={(event) => setEnd(event.target.value)}
-              className="cursor-pointer bg-transparent text-sm text-foreground-950 outline-none"
-            />
-          </label>
+          <DatePickerField label="From" value={start} max={end} onChange={setStart} className="w-full sm:w-48" />
+          <DatePickerField label="To" value={end} min={start} onChange={setEnd} className="w-full sm:w-48" />
           <span className="text-xs text-foreground-500">
             {rangeDays.length} day{rangeDays.length === 1 ? "" : "s"}
           </span>
@@ -312,7 +292,7 @@ export default function SummaryReport({
         </div>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] table-fixed border-collapse text-sm">
+          <table className={`${styles.table} w-full min-w-[720px] table-fixed border-collapse text-sm`}>
             <colgroup>
               <col className="w-[30%]" />
               <col className="w-[15%]" />
@@ -431,4 +411,3 @@ export default function SummaryReport({
     </div>
   );
 }
-

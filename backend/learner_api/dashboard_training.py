@@ -19,6 +19,7 @@ from .progress_rules import progress_counts_as_achieved
 from .subject_origins import read_imported_courses, read_replacement_courses
 from .legacy_planned_hours import planned_hours
 from .planned_module_metadata import with_legacy_targets
+from .learning_progress import read_learning_progress, programme_subjects
 
 
 def percentage(done, total):
@@ -226,9 +227,11 @@ def display_modules(subjects, modules, links, bounds, *, owner=None):
         start = day(detail.get('start_date')) or (dates[0] if dates else '')
         end = day(detail.get('end_date')) or (dates[-1] if dates else start)
         done = sum(bool(a.get('completed')) for a in subject['activities'])
+        progress = subject.get('_programmeProgress')
         result.append({'id': subject['id'], 'title': subject['title'], 'moduleId': mid,
-            'start': start, 'end': end, 'done': done, 'activityCount': len(subject['activities']),
-            'progress': percentage(done, len(subject['activities'])), 'dates': dates,
+            'start': start, 'end': end, 'done': progress['completed'] if progress else done,
+            'activityCount': progress['total'] if progress else len(subject['activities']),
+            'progress': (progress['percent'] or 0) if progress else percentage(done, len(subject['activities'])), 'dates': dates,
             'detail': detail, '_subject': subject,
             'weekAnchor': delivery_anchor(start, detail, bounds.get(mid, {}).get('first_start'))})
     return result
@@ -288,11 +291,12 @@ def selected_detail(source, owner, profile, records, selected, modules, links, *
         historical = schedule._canonical_actual_rows(owner, [r for r in records if str(r.get('module_ref') or '').strip() == group_id])
         if historical:
             actual = sum(r['hours'] for r in historical)
+    progress = selected['_subject'].get('_programmeProgress')
     return {key: selected[key] for key in ('id', 'title', 'moduleId', 'start', 'end')} | {
         'weekAnchor': selected.get('weekAnchor', ''),
-        'detail': detail, 'done': done,
-        'activityCount': len(activities),
-        'progress': percentage(done, len(activities)),
+        'detail': detail, 'done': progress['completed'] if progress else done,
+        'activityCount': progress['total'] if progress else len(activities),
+        'progress': (progress['percent'] or 0) if progress else percentage(done, len(activities)),
         'activityCounts': activity_counts, 'ksbCodes': codes,
         'achievedKsbCodes': entry['ksb']['achievedCodes'] if entry else None,
         'ksbMappingMissing': mapping_missing, 'weeks': len(weeks),
@@ -367,6 +371,8 @@ def read_training(source, kind, owner, profile, request, module_id=None):
             rail_only=True, navigation_only=True) if ids else []
     bounds = {r['module_id']: r for r in bound_rows}
     subjects, _ = learning_facts(source, owner, profile, records, ids, subject_id=request.GET.get('subject') or None)
+    snapshot = read_learning_progress(source, profile, owner=owner)
+    subjects = programme_subjects(snapshot, subjects)
     displayed = display_modules(subjects, with_legacy_targets(subjects, modules, links=links),
                                 links, bounds, owner=owner)
     requested = module_id if module_id is not None else request.GET.get('subject')
@@ -418,6 +424,10 @@ def read_selected(source, owner, profile, records, ids, links, subject_id, cur):
     selected = next((m for m in displayed if m['id'] == subject_id), None)
     if selected is None:
         raise ServiceError('Module not found on this learner training plan.', 'module_not_found', 404)
+    snapshot = read_learning_progress(source, profile, owner=owner)
+    progress = next((row for row in snapshot['modules'] if row['id'] == subject_id), None)
+    if progress is not None:
+        selected['_subject'] = {**selected['_subject'], '_programmeProgress': progress}
     # Title fallback in canonical hours must remain unambiguous across the
     # learner's whole assignment set, even while detail reads are scoped.
     cur.execute('SELECT module_catalogue_id AS id,title FROM curriculum.modules WHERE module_catalogue_id=ANY(%s)', [ids])

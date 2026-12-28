@@ -12,7 +12,7 @@ import { mcmPlanningFields, planningDisplayFields, reviewPlanningFields } from '
 import { computeMissingRequiredFieldsForRole, computeVisibleRequiredFields, computeVisibleWritableFieldIds, computeWritableFieldIds } from "@/components/reviews/ReviewFormRenderer.helpers";
 import { ReviewSignatures } from '@/components/reviews/ReviewSignatures';
 import { progressReviewFormSections } from '@/components/reviews/progressReviewSummary';
-import { SavedProgressReviewSummary } from '@/components/reviews/SavedProgressReviewSummary';
+import { ProgressReviewSummaryAddendum } from '@/components/reviews/ProgressReviewSummaryAddendum';
 import { ReviewPdfDownload } from '@/components/reviews/ReviewPdfDownload';
 import { ReviewProgressPanel } from '@/components/reviews/ReviewProgressPanel';
 import { fetchLearnerCalendarEvents, fetchLearnerEventReviewInstance, fetchMigratedReviewForParty, type LearnerCalendarEvent, type LearnerReviewDefinition, type MonthlyLogSignatureSync } from '@/api/learnerCalendar';
@@ -399,23 +399,28 @@ export function LearnerReviewInstanceForm({
 
       <ReviewFormRenderer
         sections={displaySections}
-        renderSectionContent={definition.mcmPlanning || definition.reviewPlanning ? (section, renderFields) => {
+        renderSectionContent={(section, renderFields) => {
+          const planning = definition.mcmPlanning || definition.reviewPlanning;
           const imported = definition.source === 'aptem';
-          const fields = imported ? reviewPlanningFields(section, definition.template.reviewFamily) : mcmPlanningFields(section);
-          const planning = (definition.mcmPlanning || definition.reviewPlanning)!;
-          const renderRemaining = (remaining: typeof section.fields) => imported
-            ? renderImportedSection({ ...section, fields: remaining }, answers, renderFields)
-            : renderFields(remaining);
-          return fields ? <><McmPlanningSection planning={planning} targets={planning.targets}
+          const fields = planning
+            ? imported ? reviewPlanningFields(section, definition.template.reviewFamily) : mcmPlanningFields(section)
+            : null;
+          const remaining = fields
+            ? planningDisplayFields(section, fields.preserveOriginal ? section.fields : section.fields.filter(field => field.id !== fields.focus.id && field.id !== fields.evidence?.id))
+            : section.fields;
+          const containsSummary = section.fields.some(field => field.id === definition.progressReviewCompletion?.summaryFieldId);
+          return <>
+            {fields && planning && <McmPlanningSection planning={planning} targets={planning.targets}
               previousOutcomes={planning.previousOutcomes} readOnly
               reviewLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'Progress Review' : 'MCM'}
               periodLabel={imported && definition.template.reviewFamily !== 'MCM' ? 'next review' : 'this review'}
-              onTargetsChange={() => undefined} onOutcomeChange={() => undefined} />
-              {renderRemaining(planningDisplayFields(section, fields.preserveOriginal ? section.fields : section.fields.filter(field => field.id !== fields.focus.id && field.id !== fields.evidence?.id)))}</>
-          : renderRemaining(section.fields);
-        }
-          : definition.source === 'aptem' && viewerRole === 'participant'
-            ? (section, renderFields) => renderImportedSection(section, answers, renderFields) : undefined}
+              onTargetsChange={() => undefined} onOutcomeChange={() => undefined} />}
+            {imported && (planning || viewerRole === 'participant')
+              ? renderImportedSection({ ...section, fields: remaining }, answers, renderFields)
+              : renderFields(remaining)}
+            {containsSummary && <ProgressReviewSummaryAddendum addendum={definition.progressReviewCompletion?.addendum} />}
+          </>;
+        }}
         renderFieldInput={(field, context) => viewerRole === 'participant' && isNextMeetingQuestion(field, definition.template.reviewTypeCode)
           ? <NextMcmBookingDetails family={reviewBookingFamily(definition.template.reviewTypeCode) || 'mcm'}
               result={currentMcmBooking?.result || null} loading={!currentMcmBooking}
@@ -448,12 +453,10 @@ export function LearnerReviewInstanceForm({
       <div ref={signatureSection} tabIndex={-1} aria-label={signatureFreePersonalSupport ? 'Review documents' : 'Signature step'} className="scroll-mt-6 space-y-3 rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
         {definition.migratedForm && definition.instance && <MigratedReviewHistory entries={definition.reopenHistory} signatureFree={signatureFreePersonalSupport}
           onDownload={number => downloadMigratedRevisionForParty(definition.instance!.id, number)} />}
-        <SavedProgressReviewSummary definition={definition} />
         {definition.progressReviewCompletion?.enabled && <div className="rounded-xl border border-primary-100 bg-primary-50 p-4 text-sm text-primary-900">
           <p>{definition.progressReviewCompletion.signatureNotice}</p>
-          {definition.progressReviewCompletion.stage === 'awaiting-summary' && <p className="mt-2 font-semibold">You can sign now. The coach will save the Meeting Summary to complete the review after all required signatures are saved.</p>}
         </div>}
-        {!signatureFreePersonalSupport && <ReviewSignatures signatures={definition.signatures} completionPending={definition.progressReviewCompletion?.stage === 'awaiting-summary'} />}
+        {!signatureFreePersonalSupport && <ReviewSignatures signatures={definition.signatures} />}
         {viewerRole === 'participant' && monthlyLogSync && <MonthlyLogSignatureStatus sync={monthlyLogSync} onRetry={onRetryMonthlyLogSignature}
           previousReviewVersion={Boolean(definition.reviewRevision && !definition.signatures.participant?.signed)} />}
         {(definition.source !== 'aptem' || definition.instance?.status === 'completed') && <ReviewPdfDownload

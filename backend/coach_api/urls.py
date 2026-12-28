@@ -15,6 +15,9 @@ from .review_attendance_links import review_attendance_links
 from .attendance_loading import coach_attendance_options, coach_attendance_group, coach_attendance_session, coach_attendance_sessions, coach_attendance_context
 from . import personal_learning
 from . import monthly_logs
+from . import outlook_review_links
+from .review_meeting_evidence import review_evidence
+from .next_mcm_selection import next_mcm_selection
 from . import extra_activities
 from . import unmatched_attendance
 from . import presentations
@@ -48,6 +51,7 @@ from .dashboard_view import coach_dashboard, coach_dashboard_section
 from .dashboard_activity_plan import coach_dashboard_activity_plan, coach_dashboard_activity_plans
 from .case_file import case_file_section, case_file_ksb_detail, case_file_learning_module
 from .views import (
+    coach_automatic_review_session,
     coach_attendance,
     coach_attendance_details,
     coach_manual_attendance,
@@ -200,6 +204,10 @@ urlpatterns = [
     path('coach/marking-queue/<uuid:submission_id>/ai-prompt', coach_marking_ai_prompt, name='coach-marking-ai-prompt'),
     path('coach/monthly-activity', coach_monthly_activity, name='coach-monthly-activity'),
     path('coach/timetable', coach_timetable, name='coach-timetable'),
+    path('coach/timetable/outlook', outlook_review_links.calendar_feed),
+    path('coach/timetable/outlook/link', outlook_review_links.link),
+    path('coach/review-meeting-evidence', review_evidence, name='coach-review-meeting-evidence'),
+    path('coach/timetable/booking/manage', outlook_review_links.manage_booking),
     path('coach/timetable/events/book', coach_timetable_book_event, name='coach-timetable-event-book'),
     path('coach/timetable/events/schedule', coach_timetable_schedule_event, name='coach-timetable-event-schedule'),
     path('coach/timetable/events/action', coach_timetable_event_action, name='coach-timetable-event-action'),
@@ -232,12 +240,14 @@ urlpatterns = [
     path('coach/reviews/<str:instance_id>/initialize', coach_review_instance_initialize, name='coach-review-instance-initialize'),
     path('coach/reviews/<str:instance_id>/adopt-booking', coach_review_instance_adopt_booking, name='coach-review-instance-adopt-booking'),
     path('coach/reviews/<str:instance_id>/book', coach_review_instance_book, name='coach-review-instance-book'),
+    path('coach/reviews/<str:review_id>/next-mcm', next_mcm_selection, name='coach-review-next-mcm'),
     path('coach/reviews/<str:instance_id>/local-status', coach_review_instance_local_status, name='coach-review-instance-local-status'),
     path('coach/reviews/<str:instance_id>/previous', coach_review_instance_previous, name='coach-review-instance-previous'),
     path('coach/reviews/<str:instance_id>/previous/transcript-pdf', previous_review_transcript_pdf,
          name='coach-previous-review-transcript-pdf'),
     path('coach/reviews/<str:instance_id>/answers', coach_review_instance_answers, name='coach-review-instance-answers'),
     path('coach/reviews/<str:instance_id>/meeting-summary', coach_review_instance_meeting_summary, name='coach-review-instance-meeting-summary'),
+    path('coach/reviews/<str:instance_id>/automatic-session', coach_automatic_review_session, name='coach-automatic-review-session'),
     path('coach/reviews/<str:instance_id>/complete', coach_review_instance_complete, name='coach-review-instance-complete'),
     # Reopens a completed/awaiting-signature review for correction. Clears every
     # signature already collected -- see reopen_review_instance_for_editing.

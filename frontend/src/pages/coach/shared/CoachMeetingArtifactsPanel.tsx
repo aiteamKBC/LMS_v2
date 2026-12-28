@@ -1,5 +1,5 @@
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ReviewAttendanceEditor } from './ReviewAttendanceEditor';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { cn } from '@/lib/cn';
@@ -623,6 +623,7 @@ export function CoachMeetingArtifactsPanel({
   preserveResourcesOnRefreshError = false,
   attendanceLinkKey,
   onAttendanceLinkChange,
+  savedEvidenceVersion,
 }: {
   event: CoachMeetingArtifactEvent;
   className?: string;
@@ -647,6 +648,7 @@ export function CoachMeetingArtifactsPanel({
   /** Explicit Coach-only entry point; never enabled by Learner/Employer reuse. */
   attendanceLinkKey?: string;
   onAttendanceLinkChange?: () => void;
+  savedEvidenceVersion?: string | null;
 }) {
   const eventKey = event.eventKey || '';
   const hasTeamsLink = hasTeamsMeeting || Boolean(event.meetingLink || event.graphWebLink);
@@ -654,38 +656,46 @@ export function CoachMeetingArtifactsPanel({
   const [state, setState] = useState<ArtifactState>({ status: 'idle' });
   const [preview, setPreview] = useState<PreviewSelection | null>(null);
   const [playbackError, setPlaybackError] = useState(false);
+  const readSequence = useRef(0);
+  const loadedEventKey = useRef('');
+  const lastSavedVersion = useRef('');
 
-  const loadArtifacts = useCallback((signal?: AbortSignal, refresh = false) => {
-    setState(current => preserveResourcesOnRefreshError && refresh && current.status === 'ready'
+  const loadArtifacts = useCallback((signal?: AbortSignal, refresh = false, background = false) => {
+    const sequence = ++readSequence.current;
+    if (!background) setState(current => preserveResourcesOnRefreshError && refresh && current.status === 'ready'
       ? { ...current, refreshing: true, refreshError: undefined } : { status: 'loading' });
     return fetchArtifacts(eventKey, signal, { refresh: storedOnly ? false : refresh })
       .then(result => {
+        if (signal?.aborted || sequence !== readSequence.current) return;
+        loadedEventKey.current = eventKey;
         onArtifactsLoaded?.(result);
         if (result.event?.status) onEventStatusChange?.(result.event.status);
-        setState({
+        setState(current => ({
           status: 'ready',
           artifacts: result.artifacts || [],
           attendance: result.attendance || null,
-          meetingSummary: result.meetingSummary || null,
+          meetingSummary: background && current.status === 'ready' ? current.meetingSummary : result.meetingSummary || null,
           errors: result.errors || [],
           storedOnly: result.resourceMode === 'stored',
           syncedAt: result.storage?.syncedAt,
-        });
+        }));
       })
       .catch(error => {
-        if (error instanceof DOMException && error.name === 'AbortError') return;
+        if (signal?.aborted || sequence !== readSequence.current || (error instanceof DOMException && error.name === 'AbortError')) return;
+        loadedEventKey.current = eventKey;
         const message = error instanceof Error ? error.message : 'Unable to load Teams artifacts.';
         const failure = error as { status?: number; code?: string } | null;
         const invalidContext = [401, 403, 404].includes(failure?.status || 0)
           || (failure?.status === 409 && !['MEETING_END_NOT_CONFIRMED', 'SUMMARY_IN_PROGRESS', 'SUMMARY_SUPERSEDED'].includes(failure.code || ''));
         if (invalidContext) setPreview(null);
-        setState(current => preserveResourcesOnRefreshError && refresh && !invalidContext && current.status === 'ready'
+        setState(current => (background || (preserveResourcesOnRefreshError && refresh)) && !invalidContext && current.status === 'ready'
           ? { ...current, refreshing: false, refreshError: message }
           : { status: 'error', message });
       });
   }, [eventKey, fetchArtifacts, onArtifactsLoaded, onEventStatusChange, storedOnly, preserveResourcesOnRefreshError]);
 
   useEffect(() => {
+    loadedEventKey.current = '';
     setPreview(null);
     setPlaybackError(false);
     if (!eventKey || !hasTeamsLink || event.source === 'live-session') {
@@ -696,6 +706,17 @@ export function CoachMeetingArtifactsPanel({
     loadArtifacts(controller.signal, refreshOnLoad);
     return () => controller.abort();
   }, [event.source, eventKey, hasTeamsLink, loadArtifacts, refreshOnLoad]);
+
+  const canReadSavedEvidence = state.status === 'error' || (state.status === 'ready' && !state.refreshing);
+  useEffect(() => {
+    if (!savedEvidenceVersion || !eventKey || !hasTeamsLink || !canReadSavedEvidence || loadedEventKey.current !== eventKey) return;
+    const key = JSON.stringify([eventKey, savedEvidenceVersion]);
+    if (lastSavedVersion.current === key) return;
+    lastSavedVersion.current = key;
+    const controller = new AbortController();
+    void loadArtifacts(controller.signal, false, true);
+    return () => controller.abort();
+  }, [canReadSavedEvidence, eventKey, hasTeamsLink, savedEvidenceVersion, loadArtifacts]);
 
   useEffect(() => {
     if (!allowContentAccess) setPreview(null);

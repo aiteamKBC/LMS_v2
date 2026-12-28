@@ -37,7 +37,7 @@ export default function AdvancedAdminWorkspace() {
   return <WorkspaceShell role="advanced-admin" roleLabel={nav.label} navItems={nav.items}
     workspaceLabel={nav.workspaceLabel} pageTitle="Learner review" pageSubtitle="Active PCP and ME learners"
     userName={auth.account?.displayName || undefined} userRole="Advanced Admin">
-    <div className="mx-auto max-w-6xl space-y-5">
+    <div className="w-full min-w-0 space-y-5">
       <div className="rounded-2xl border border-foreground-200 bg-white p-5 shadow-sm">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div><h2 className="text-xl font-semibold text-foreground-900">Assigned learners</h2>

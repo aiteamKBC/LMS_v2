@@ -1,3 +1,9 @@
+import type { ReviewParticipantRole } from '@/api/reviewInstances';
+
+export const reviewRoleLabels: Record<ReviewParticipantRole, string> = {
+  advisor: 'Coach', participant: 'Learner', employer: 'Employer', referrer: 'Referrer',
+};
+
 /** Presentation only: never use these labels as booking identities or template names. */
 export type ReviewDisplaySource = {
   name?: string | null;

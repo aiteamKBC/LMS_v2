@@ -130,7 +130,7 @@ def _graph_instant(value):
     return instant.astimezone(timezone.utc)
 
 
-def coach_outlook_busy_intervals(owner_email, day, start, duration, *, record=None):
+def coach_outlook_busy_intervals(owner_email, day, start, duration, *, record=None, immutable_event_id=None):
     """Check exact busy intervals, excluding only the appointment being moved.
 
     calendarView expands recurring events and lets us exclude by event identity;
@@ -156,12 +156,17 @@ def coach_outlook_busy_intervals(owner_email, day, start, duration, *, record=No
             if not own_uid:
                 raise ValueError("The original meeting identity could not be checked.")
         busy = []
+        prefer = 'outlook.timezone="UTC"'
+        if immutable_event_id:
+            prefer += ', IdType="ImmutableId"'
         for _ in range(50):
-            result = microsoft_graph_request("GET", path, extra_headers={"Prefer": 'outlook.timezone="UTC"'})
+            result = microsoft_graph_request("GET", path, extra_headers={"Prefer": prefer})
             if not isinstance(result.get("value"), list):
                 raise ValueError("Missing calendar response.")
             for event in result["value"]:
                 if event.get("isCancelled") or event.get("showAs") == "free":
+                    continue
+                if immutable_event_id and event.get("id") == immutable_event_id:
                     continue
                 if (event_id and organizer == owner and event.get("id") == event_id) or (own_uid and event.get("iCalUId") == own_uid):
                     continue
@@ -180,10 +185,11 @@ def coach_outlook_busy_intervals(owner_email, day, start, duration, *, record=No
         raise CoachAvailabilityUnavailable(UNAVAILABLE_MESSAGE) from exc
 
 
-def ensure_coach_outlook_available(owner_email, day, start, duration, *, record=None):
+def ensure_coach_outlook_available(owner_email, day, start, duration, *, record=None, immutable_event_id=None):
     from .views import LearnerCalendarConflict
     begin = datetime.combine(day, start, ZoneInfo("Europe/London")).astimezone(timezone.utc)
     end = begin + timedelta(minutes=duration)
-    for other_start, other_end in coach_outlook_busy_intervals(owner_email, day, start, duration, record=record):
+    options = {"immutable_event_id": immutable_event_id} if immutable_event_id else {}
+    for other_start, other_end in coach_outlook_busy_intervals(owner_email, day, start, duration, record=record, **options):
         if begin < other_end and end > other_start:
             raise LearnerCalendarConflict(BUSY_MESSAGE)

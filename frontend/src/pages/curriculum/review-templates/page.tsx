@@ -108,7 +108,7 @@ export default function ReviewTemplatesPage() {
 
   return <WorkspaceShell role="curriculum" roleLabel="Curriculum Designer" navItems={curriculumNavItems} workspaceLabel="Curriculum Studio" pageTitle="Review Templates" pageSubtitle={subtitle}>
     <main className="min-h-full bg-background-100 p-4 sm:p-5 lg:p-6">
-      <div className="mx-auto max-w-[1560px] space-y-8">
+      <div className="w-full min-w-0 space-y-8">
         <div className="space-y-4">
           <Link className="inline-flex items-center gap-1 text-sm text-primary-700" to="/curriculum/library"><AppIcon className="ri-arrow-left-line" /> Library</Link>
           <WorkspaceHeroBanner title="Review Templates" description={subtitle} eyebrow="Migrated Aptem Reviews" icon="ri-file-list-3-line" />

@@ -27,7 +27,6 @@ import { nextReviewBooking } from '@/pages/shared/nextReviewBooking';
 import { LearnerAvatar } from '../shared/LearnerIdentity';
 import { ModernDatePicker, ModernDurationPicker, ScheduleFieldLabel, ScheduleTimeInput } from '../shared/ScheduleControls';
 import ProgressReviewCompletionModal from '../shared/ProgressReviewCompletionModal';
-import { ProgressReviewSummaryDialog } from '../shared/ProgressReviewSummaryDialog';
 import { reviewInstancePath, reviewInstanceRouteState } from '../shared/reviewInstanceNavigation';
 import { ReviewAge } from '../shared/ReviewAge';
 import { ReviewCompletedDate, ReviewScheduledDate } from '../shared/ReviewDates';
@@ -73,6 +72,7 @@ import { MeetingActionsMenu } from '../monthly-coaching/components/MeetingAction
 import styles from '../monthly-coaching/monthlyCoaching.module.css';
 import { fetchLatestRun } from '@/api/progressReviews';
 import { openReviewInstanceForEvent } from '@/api/reviewInstances';
+import { reviewRoleLabels } from '@/lib/reviewDisplay';
 import {
   buildKsbProgress,
   completedComponentIds,
@@ -99,7 +99,7 @@ const FILTER_COPY: Record<ReviewTab, { label: string; description: string }> = {
   },
   'awaiting-signature': {
     label: 'Awaiting Signature',
-    description: 'Progress reviews waiting for required signatures or the coach\'s final Meeting Summary.',
+    description: 'Submitted progress reviews with sign-off in progress.',
   },
   completed: {
     label: 'Completed',
@@ -148,6 +148,17 @@ function reviewHasLearnerReference(review: CoachCalendarEvent) {
   return Boolean(cleanOptionalText(review.enrolmentId));
 }
 
+function reviewStatusText(review: CoachCalendarEvent) {
+  const signoff = review.progressReviewSignoff;
+  if (review.status !== 'awaiting-signature' || !signoff) return { label: statusLabel(review.status), detail: '' };
+  if (!signoff.pendingRoles.length) return {
+    label: 'Awaiting completion',
+    detail: 'All required signatures saved',
+  };
+  const roles = new Intl.ListFormat('en-GB').format(signoff.pendingRoles.map(role => reviewRoleLabels[role]));
+  return { label: statusLabel(review.status), detail: roles };
+}
+
 function matchesReviewSearch(review: CoachCalendarEvent, searchTerm: string) {
   const normalizedSearch = searchTerm.trim().toLowerCase();
   if (!normalizedSearch) return true;
@@ -162,7 +173,7 @@ function matchesReviewSearch(review: CoachCalendarEvent, searchTerm: string) {
     review.enrolmentId,
     review.learnerType,
     eventPeriodLabel(review),
-    statusLabel(review.status),
+    ...Object.values(reviewStatusText(review)),
   ]
     .filter(Boolean)
     .join(' ')
@@ -227,7 +238,6 @@ export default function CoachProgressReviews({ category = 'progress-review' }: {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [completionEvent, setCompletionEvent] = useState<CoachCalendarEvent | null>(null);
-  const [summaryEvent, setSummaryEvent] = useState<CoachCalendarEvent | null>(null);
   const [pptxModalReview, setPptxModalReview] = useState<CoachCalendarEvent | null>(null);
   const [timelineEvent, setTimelineEvent] = useState<CoachCalendarEvent | null>(null);
   const [generatedReviewKeys, setGeneratedReviewKeys] = useState<Set<string>>(new Set());
@@ -276,6 +286,7 @@ export default function CoachProgressReviews({ category = 'progress-review' }: {
         const data = await fetchCoachCalendarEvents(controller.signal, {
           includeLiveSessions: false,
           includeSchedulerQueues: false,
+          includeProgressReviewSignoff: category === 'progress-review',
         });
         const reviews = sortEvents(normalizeResolvedReviews((data.events || []).filter(event => reviewCategory(event) === category)));
         const nextIssues = data.reviewGenerationIssues || [];
@@ -629,6 +640,7 @@ export default function CoachProgressReviews({ category = 'progress-review' }: {
                   const isBusy = busyEventId === reviewKey;
                   const hasSlides = generatedReviewKeys.has(reviewKey);
                   const actions = reviewActionMatrix(review);
+                  const statusText = reviewStatusText(review);
                   const statusIcon = review.status === 'completed' ? 'ri-checkbox-circle-line' : review.status === 'scheduled' ? 'ri-calendar-line' : review.status === 'awaiting-signature' ? 'ri-edit-line' : 'ri-time-line';
                   return <tr key={reviewKey} className="ui-action-row" onClick={() => openDetails(review)}>
                     <td><div className={styles.identity}><LearnerAvatar name={review.learner} tone={isAtRiskProgressReview(review) ? 'critical' : statusTone(review.status)} size="lg" /><div><strong className={styles.learnerName}>{review.learner || 'Unknown learner'}</strong><span className={styles.learnerEmail}>{review.email || (otherReviews ? 'Review' : 'Progress review')}</span></div></div></td>
@@ -637,11 +649,11 @@ export default function CoachProgressReviews({ category = 'progress-review' }: {
                     {!otherReviews && <td>{plannedMonthLabel(review)}</td>}
                     <td><ReviewScheduledDate event={review} /></td>
                     <td><ReviewCompletedDate event={review} /></td>
-                    <td><span className={styles.status} data-status={review.status}><AppIcon className={statusIcon} />{statusLabel(review.status)}</span><ReviewAttendanceBadge event={review} />{isAtRiskProgressReview(review) || isDueSoonEvent(review) ? <div className={styles.alerts}>{isAtRiskProgressReview(review) ? <StatusBadge tone="critical" label="Overdue" dot={false} size="sm" /> : null}{isDueSoonEvent(review) ? <StatusBadge tone="upcoming" label="Due Soon" dot={false} size="sm" /> : null}</div> : null}</td>
+                    <td><span className={styles.status} data-status={review.status}><AppIcon className={statusIcon} />{statusText.label}</span>
+                      {statusText.detail && <small className="mt-1 block text-foreground-600">{statusText.detail}</small>}
+                      <ReviewAttendanceBadge event={review} />{isAtRiskProgressReview(review) || isDueSoonEvent(review) ? <div className={styles.alerts}>{isAtRiskProgressReview(review) ? <StatusBadge tone="critical" label="Overdue" dot={false} size="sm" /> : null}{isDueSoonEvent(review) ? <StatusBadge tone="upcoming" label="Due Soon" dot={false} size="sm" /> : null}</div> : null}</td>
                     <td onClick={(clickEvent) => clickEvent.stopPropagation()}><div className={styles.actions}>
                       {actions.viewForm ? <button type="button" onClick={() => { void openCompletionForm(review); }} disabled={isBusy} className={cn(styles.control, styles.primary, styles.formButton)}>View form</button> : null}
-                      {!otherReviews && !coach.isViewingAsCoach && isImportedReviewEvent(review) && ['scheduled', 'in-progress', 'awaiting-signature'].includes(review.status)
-                        ? <button type="button" disabled={isBusy} onClick={() => setSummaryEvent(review)} className={cn(styles.control, styles.formButton)}>Meeting Summary</button> : null}
                       {review.learnerId ? <button type="button" onClick={() => setTimelineEvent(review)}
                         aria-label={`View review timeline for ${review.learner || 'learner'}`}
                         title="Review timeline" className={cn(styles.control, styles.reviewTimelineButton)}><AppIcon className="ri-history-line text-xl" /></button> : null}
@@ -660,18 +672,6 @@ export default function CoachProgressReviews({ category = 'progress-review' }: {
           {!loading && filteredData.length > 0 ? <div className={styles.footer}><span>Showing {Math.min(filteredData.length, paginatedReviews.length)} of {filteredData.length} reviews</span>{pageCount > 1 ? <Pagination page={activePage} totalPages={pageCount} total={filteredData.length} pageSize={REVIEWS_PER_PAGE} onPageChange={setCurrentPage} noun="reviews" /> : null}</div> : null}
         </div>
 
-        {summaryEvent && <ProgressReviewSummaryDialog key={eventIdentity(summaryEvent)} instanceId={summaryEvent.formEventKey || eventIdentity(summaryEvent)}
-          onClose={() => setSummaryEvent(null)} onSaved={updated => {
-            const nextEvents = sortEvents(events.map(event => eventIdentity(event) === eventIdentity(summaryEvent)
-              ? normalizeResolvedReview({ ...event, status: updated.instance.status as CoachCalendarEvent['status'], reviewCompletedAt: updated.instance.completedAt }) : event));
-            setEvents(nextEvents);
-            writeCoachSessionCache(cacheKey, { events: nextEvents, ownerName, issues });
-            setActionNotice(updated.instance.status === 'completed'
-              ? 'Meeting Summary saved. Review completed.'
-              : updated.instance.status === 'awaiting-signature'
-                ? 'Meeting Summary saved. Waiting for the remaining signatures.'
-                : 'Meeting Summary draft saved. Submit the review for signatures when ready.');
-          }} />}
         {importedBookingEvent ? <ImportedReviewBookingDialog
           key={`${coach.email}:${eventIdentity(importedBookingEvent)}`}
           event={importedBookingEvent}

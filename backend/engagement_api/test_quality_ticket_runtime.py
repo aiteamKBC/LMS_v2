@@ -52,10 +52,12 @@ class RuntimeTests(unittest.TestCase):
 
     def test_pass_creates_only_queued_jobs_and_advances_both_closure_cursors(self):
         with patch.object(runtime, 'automation_schema_ready', return_value=True), \
+                patch.object(runtime, 'process_pending', side_effect=RuntimeError('No evidence')) as lecturers, \
                 patch.object(automation, 'retry_pending') as create, \
                 patch.object(automation, 'reconcile_closures', return_value={'nextCursor': 'next-job'}) as jobs, \
                 patch.object(automation, 'reconcile_legacy_closures', return_value={'nextCursor': ''}) as legacy:
             self.assertEqual(runtime._pass(('job', 'legacy')), ('next-job', ''))
+        lecturers.assert_called_once_with(limit=5)
         create.assert_called_once_with(limit=100)
         jobs.assert_called_once_with(limit=100, after_id='job')
         legacy.assert_called_once_with(limit=100, after_id='legacy')

@@ -20,6 +20,21 @@ const summary: CoachMeetingSummaryPayload = {
 };
 
 describe('review summary sections', () => {
+  it('reads newly saved Teams evidence without sending a Check Session request', async () => {
+    const fetchArtifacts = vi.fn().mockResolvedValueOnce({ artifacts: [] }).mockResolvedValue({
+      artifacts: [{ id: 'transcript', graph_artifact_id: 'transcript', artifact_type: 'transcript' }],
+    });
+    const event = { id: 'synthetic', eventKey: 'synthetic', source: 'mcr' };
+    const { rerender } = render(<CoachMeetingArtifactsPanel event={event} fetchArtifacts={fetchArtifacts}
+      showAttendance={false} showMeetingSummary={false} hasTeamsMeeting />);
+    await screen.findByText(/No meeting recording has been returned/);
+    rerender(<CoachMeetingArtifactsPanel event={event} fetchArtifacts={fetchArtifacts}
+      showAttendance={false} showMeetingSummary={false} hasTeamsMeeting savedEvidenceVersion="new-evidence" />);
+    await screen.findByText('Transcript');
+    expect(fetchArtifacts).toHaveBeenCalledTimes(2);
+    expect(fetchArtifacts.mock.calls.every(([, , options]) => options.refresh === false)).toBe(true);
+  });
+
   it('the PR form generates directly from its linked meeting without requiring a local booking or a picker', async () => {
     const result = { artifacts: [], summaryBinding: { fieldKey: 'summary', generationStatus: 'ready' as const } };
     vi.mocked(generateMigratedTeamsSummary).mockResolvedValue(result);
@@ -45,7 +60,7 @@ describe('review summary sections', () => {
     expect(screen.getByText('Learner declined a Friday deadline.')).toBeInTheDocument();
     expect(screen.getByText('Proposed: Consider a comparison')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save recap' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save recap' }));
     await waitFor(() => expect(saveSummary).toHaveBeenCalledWith('synthetic', summary));
   });
 
@@ -75,7 +90,7 @@ describe('review summary sections', () => {
     await screen.findByText('Historical recap');
     expect(screen.queryByText('Strengths')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save recap' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save recap' }));
     await waitFor(() => expect(saveSummary).toHaveBeenCalledWith('legacy', legacy));
   });
 });

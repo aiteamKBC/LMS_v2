@@ -60,6 +60,10 @@ export function DeliveryCalendarEditor(props: Props) {
   const toggleHoliday = (id: string) => update({ excludedHolidayIds: policy.excludedHolidayIds.includes(id)
     ? policy.excludedHolidayIds.filter(item => item !== id) : [...policy.excludedHolidayIds, id] });
   const label = CALENDAR_COUNTRIES.find(item => item[0] === policy.country)?.[1] || policy.country;
+  // Limit the cohort checklist only. Keep the full policy and calendar for scheduling and date edits.
+  const hasPeriod = Boolean(startDate && endDate && startDate <= endDate);
+  const visibleRows = module ? rows : rows.filter(row => hasPeriod && row.startDate
+    && row.startDate <= endDate && (row.endDate || row.startDate) >= startDate);
 
   return <section aria-label="Delivery calendar" className="space-y-3 rounded-xl border border-background-200 bg-background-50 p-4">
     <div className="flex items-center justify-between gap-3">
@@ -102,8 +106,12 @@ export function DeliveryCalendarEditor(props: Props) {
     {!inherited && value !== null && <>
       <fieldset className="max-h-48 space-y-2 overflow-y-auto">
         <legend className="text-xs font-semibold">{foreign ? `${label} public holidays` : 'England bank holidays'}</legend>
-        <p className="text-xs text-foreground-500">Selected dates are days off. Untick a date if teaching should go ahead.</p>
-        {rows.map(row => <label key={String(row.id)} className="flex items-start gap-2 text-xs">
+        {visibleRows.length > 0 && <p className="text-xs text-foreground-500">Selected dates are days off. Untick a date if teaching should go ahead.</p>}
+        {!module && !hasPeriod && !needsImport && <p className="text-xs text-foreground-500">Set the cohort dates to see public holidays.</p>}
+        {!module && hasPeriod && ready && policy.observePublicHolidays && !visibleRows.length && (
+          <p className="text-xs text-foreground-500">No public holidays to show for this cohort period.</p>
+        )}
+        {visibleRows.map(row => <label key={String(row.id)} className="flex items-start gap-2 text-xs">
           <input type="checkbox" checked={!policy.excludedHolidayIds.includes(String(row.id)) && policy.observePublicHolidays}
             disabled={!policy.observePublicHolidays} onChange={() => toggleHoliday(String(row.id))} />
           <span>{row.startDate}{row.endDate !== row.startDate ? ` – ${row.endDate}` : ''}: {row.label} (Public holiday)</span>

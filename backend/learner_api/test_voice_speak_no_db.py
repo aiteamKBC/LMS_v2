@@ -19,9 +19,9 @@ from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).parent
 MODULE = 'voice_speak.py'
-CONSTANTS = {'UK', 'MODEL', 'VOICE', 'VERSION', 'MAX_CLIPS', 'PARALLEL', 'DAILY_LIMIT', 'MAX_TEXT_CHARS',
-             'GENERATION_SECONDS', 'SAMPLE_RATE', 'INSTRUCTIONS', 'LETTERS', 'PHRASES', 'NUMBER_WORDS',
-             'WEEKDAYS', 'MONTHS'}
+CONSTANTS = {'UK', 'MODEL', 'VOICE', 'VERSION', 'MAX_CLIPS', 'PARALLEL', 'MAX_TEXT_CHARS',
+             'GENERATION_SECONDS', 'SAMPLE_RATE', 'INSTRUCTIONS', 'LETTERS', 'OPTION_WORDS', 'PHRASES', 'NUMBER_WORDS',
+             'NUMBER_NAMES', 'NUMBERED_OPTIONS', 'WEEKDAYS', 'MONTHS'}
 QUIZ = {
     'id': 12, 'title': 'Stakeholder <b>mapping</b>',
     'questions': [
@@ -114,8 +114,15 @@ class VoiceSpeakTests(unittest.TestCase):
         self.assertEqual(text({'phrase': 'welcome', 'args': {'week': 5}}),
                          'Hello Aya. Here is week 5. Sit back and listen.')
         self.assertEqual(text({'phrase': 'question_of', 'args': {'at': 1, 'total': 3}}), 'Question 1 of 3.')
-        self.assertEqual(text({'phrase': 'say_option', 'args': {'count': 3}}), 'Say option A, B or C.')
-        self.assertEqual(text({'phrase': 'you_chose', 'args': {'letters': 'AC'}}), 'You chose A and C.')
+        self.assertEqual(text({'phrase': 'option', 'args': {'letter': 'B'}}), 'Option B.')
+        self.assertEqual(text({'phrase': 'say_option', 'args': {'count': 3}}), 'Say Option A, Option B or Option C.')
+        self.assertEqual(text({'phrase': 'say_options_multiple'}),
+                         'Say every option you choose, like option A and option C.')
+        self.assertEqual(text({'phrase': 'you_chose', 'args': {'letters': 'AC'}}), 'You chose Option A and Option C.')
+        self.assertEqual(text({'phrase': 'quiz_resume', 'quizId': 12, 'args': {'done': 1, 'total': 2}}),
+                         "Let's finish Stakeholder mapping. You've answered 1 of 2.")
+        with self.assertRaises(scope['ClipRefused']):
+            text({'phrase': 'quiz_resume', 'quizId': 12, 'args': {'done': 3, 'total': 2}})
         self.assertEqual(text({'phrase': 'quiz_time', 'quizId': 12}),
                          "It's quiz time: Stakeholder mapping. 2 questions. "
                          "Say start to take it now, or skip to keep listening.")
@@ -132,6 +139,90 @@ class VoiceSpeakTests(unittest.TestCase):
         self.assertEqual(text({'phrase': 'week_done'}), "That's everything for this week. Well done, Aya.")
         self.assertEqual(text({'quizId': 12, 'questionId': 340}), 'Who has high power & low interest?')
         self.assertEqual(text({'quizId': 12, 'answerId': 902}), 'Manage closely')
+
+    def test_number_style_keeps_letter_inputs_and_reuses_clips_across_learners(self):
+        scope, storage, calls = load()
+        storage[scope['clip_key']('Option A.')] = b'legacy'
+        clips = [
+            {'phrase': 'option', 'args': {'letter': 'A'}},
+            {'phrase': 'option', 'args': {'letter': 'A', 'style': 'number'}},
+            {'phrase': 'say_option', 'args': {'count': 3, 'style': 'number'}},
+            {'phrase': 'say_options_multiple', 'args': {'style': 'number'}},
+            {'phrase': 'you_chose', 'args': {'letters': 'B', 'style': 'number'}},
+            {'phrase': 'you_chose', 'args': {'letters': 'AC', 'style': 'number'}},
+        ]
+        expected = [
+            'Option A.', 'Option 1.', 'Say option one, option two or option three.',
+            'Say every option you choose, like option one and option three.',
+            'You chose option two.', 'You chose option one and option three.',
+        ]
+        first = scope['speak_clips'](request(clips))['clips']
+        self.assertEqual([c['text'] for c in first], expected)
+        self.assertNotEqual(first[0]['url'], first[1]['url'])
+        again = scope['speak_clips'](request(clips, account=8))['clips']
+        self.assertEqual([c['url'] for c in first], [c['url'] for c in again])
+        self.assertCountEqual(calls.generated, expected[1:])
+
+    def test_number_style_covers_all_six_choices_and_preserves_validation(self):
+        scope, _, _ = load()
+        phrase = scope['phrase_text']
+        for index, letter in enumerate('ABCDEF', 1):
+            self.assertEqual(phrase('option', {'style': 'number', 'letter': letter}), f'Option {index}.')
+        self.assertEqual(phrase('say_option', {'style': 'number', 'count': 1}), 'Say option one.')
+        self.assertEqual(phrase('say_option', {'style': 'number', 'count': 6}),
+                         'Say option one, option two, option three, option four, option five or option six.')
+        self.assertEqual(phrase('you_chose', {'style': 'number', 'letters': 'FDA'}),
+                         'You chose option six, option four and option one.')
+        invalid = [('option', {'letter': 'G'}), ('say_option', {'count': 7}), ('you_chose', {'letters': 'AA'})]
+        for key, args in invalid:
+            with self.assertRaises(ClipRefused):
+                phrase(key, {'style': 'number', **args})
+
+    def test_journey_and_quiz_tips_are_separate_clips_in_the_requested_order(self):
+        scope, _, calls = load()
+        clips = [
+            {'phrase': 'welcome'}, {'phrase': 'earphones_tip'}, {'phrase': 'speak_after_tone'},
+            {'phrase': 'question_of', 'args': {'at': 1, 'total': 2}},
+            {'phrase': 'question_of', 'args': {'at': 2, 'total': 2}},
+        ]
+        expected = [
+            "Hello Aya. Here is this week's learning. Sit back and listen.",
+            'Tip: with earphones, I can hear you better.', 'Speak after the tone.',
+            'Question 1 of 2.', 'Question 2 of 2.',
+        ]
+        result = scope['speak_clips'](request(clips))['clips']
+        self.assertEqual([c.get('text') for c in result], expected)
+        scope['speak_clips'](request(clips[1:3], account=8))
+        self.assertCountEqual(calls.generated, expected)
+
+    def test_skipped_question_clips_use_the_right_wording_and_are_reused(self):
+        scope, _, calls = load()
+        clips = [
+            {'phrase': 'question_skipped'},
+            {'phrase': 'skipped_left', 'args': {'count': 1}},
+            {'phrase': 'skipped_left', 'args': {'count': 2}},
+            {'phrase': 'skipped_left', 'args': {'count': 50}},
+        ]
+        expected = [
+            "No problem, we'll come back to it.",
+            'You left 1 question empty. Say yes to answer it now, or no to carry on.',
+            'You left 2 questions empty. Say yes to answer them now, or no to carry on.',
+            'You left 50 questions empty. Say yes to answer them now, or no to carry on.',
+        ]
+        first = scope['speak_clips'](request(clips))['clips']
+        self.assertEqual([c.get('text') for c in first], expected)
+        again = scope['speak_clips'](request(clips, account=8))['clips']
+        self.assertEqual([c['url'] for c in again], [c['url'] for c in first])
+        self.assertCountEqual(calls.generated, expected)
+
+    def test_skipped_left_refuses_missing_or_invalid_counts_before_generation(self):
+        scope, _, calls = load()
+        clips = [{'phrase': 'skipped_left'}]
+        clips.extend({'phrase': 'skipped_left', 'args': {'count': value}}
+                     for value in (None, 0, 51, True, 1.5, '2'))
+        result = scope['speak_clips'](request(clips))
+        self.assertEqual([c['code'] for c in result['clips']], ['clip_refused'] * len(clips))
+        self.assertEqual(calls.generated, [])
 
     def test_nothing_the_app_writes_is_ever_spoken(self):
         scope, _, _ = load()
@@ -181,6 +272,18 @@ class VoiceSpeakTests(unittest.TestCase):
         self.assertEqual([c['url'] for c in again['clips']], [c['url'] for c in first['clips']])
         self.assertEqual(len(calls.generated), 2)  # nothing paid for twice
 
+    def test_new_option_words_replace_only_the_changed_clips(self):
+        scope, storage, calls = load()
+        key = scope['clip_key']
+        storage[key('Alpha.')] = b'old option'
+        storage[key('Choose one.')] = b'unchanged'
+        clips = [{'phrase': 'option', 'args': {'letter': 'A'}}, {'phrase': 'choose_one'}]
+        first = scope['speak_clips'](request(clips))['clips']
+        self.assertEqual([(c['text'], c['new']) for c in first], [('Option A.', True), ('Choose one.', False)])
+        again = scope['speak_clips'](request(clips, account=8))['clips']
+        self.assertEqual([c['new'] for c in again], [False, False])
+        self.assertEqual(calls.generated, ['Option A.'])
+
     def test_the_same_words_asked_twice_are_made_once(self):
         scope, _, calls = load()
         clip = {'phrase': 'did_not_catch'}
@@ -216,24 +319,12 @@ class VoiceSpeakTests(unittest.TestCase):
         self.assertEqual(off['speak_clips'](request([{'phrase': 'sending'}]))['status'], 503)
         self.assertEqual(calls.generated + off_calls.generated, [])
 
-    def test_the_daily_limit_counts_new_clips_only(self):
-        cache = FakeCache()
-        scope, _, _ = load(cache=cache)
-        scope['DAILY_LIMIT'] = 2
-        self.assertEqual(scope['speak_clips'](request([{'phrase': 'sending'}, {'phrase': 'kept'}]))['status'], 200)
-        # Clips already kept are free.
-        self.assertEqual(scope['speak_clips'](request([{'phrase': 'sending'}]))['status'], 200)
-        self.assertEqual(scope['speak_clips'](request([{'phrase': 'paused'}]))['code'], 'voice_limit_reached')
-
-    def test_a_cache_outage_never_stops_the_journey(self):
-        scope, _, _ = load(cache=FakeCache(broken=True))
-        self.assertFalse(scope['over_daily_limit']('a7', 5))
-
-    def test_the_limit_resets_on_the_uk_day(self):
-        scope, _, _ = load()
-        night = datetime(2026, 12, 16, 23, 30, tzinfo=ZoneInfo('Europe/London')).timestamp()
-        self.assertEqual(scope['daily_key']('a7', night), 'voice-speak:a7:20261216')
-        self.assertEqual(scope['daily_key']('a7', night + 3600), 'voice-speak:a7:20261217')
+    def test_no_daily_limit_on_new_clips(self):
+        scope, _, calls = load()
+        for n in range(1, 40):
+            result = scope['speak_clips'](request([{'phrase': 'question_of', 'args': {'at': n, 'total': 40}}]))
+            self.assertEqual(result['status'], 200)
+        self.assertEqual(len(calls.generated), 39)
 
     def test_a_clip_is_kept_only_when_the_model_read_it_exactly(self):
         scope, _, _ = load()

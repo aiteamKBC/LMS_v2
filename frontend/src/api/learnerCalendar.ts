@@ -15,6 +15,7 @@ const calendarResource = createCachedResource<LearnerCalendarResponse>('learner-
 subscribeLearnerReadInvalidation(() => calendarResource.invalidate());
 
 export interface LearnerCalendarEvent {
+  organizerManaged?: boolean;
   id: string;
   bookingOnly?: boolean;
   /** Server-derived once the booked time has passed: learner attended (completed) or not (ended). */

@@ -42,6 +42,8 @@ export interface EvidenceRecord {
    *  clean while no coach has ever seen it. Use this, not `status`, for
    *  anything the learner reads as validation. */
   markingStatus?: string;
+  /** Library only. The attempt's saved clock is shared by its attachments. */
+  completedActivity?: { timeTaken: string | null; reviewRequired: boolean } | null;
 }
 
 export interface UploadEvidenceResult {
@@ -95,11 +97,12 @@ export async function uploadEvidence(
 export async function fetchEvidence(
   kind: LearnerKind,
   id: string,
-  opts: { sectionRef?: string; status?: string; signal?: AbortSignal } = {},
+  opts: { sectionRef?: string; status?: string; includeActivity?: boolean; signal?: AbortSignal } = {},
 ): Promise<EvidenceRecord[]> {
   const params = new URLSearchParams();
   if (opts.sectionRef) params.set('section_ref', opts.sectionRef);
   if (opts.status) params.set('status', opts.status);
+  if (opts.includeActivity) params.set('include_activity', '1');
   const qs = params.toString() ? `?${params.toString()}` : '';
   const data = await readLearnerJson<{ results: EvidenceRecord[] }>(`${BASE}/${kind}/${id}/${qs}`, { signal: opts.signal });
   return data.results;

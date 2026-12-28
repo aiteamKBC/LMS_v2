@@ -41,7 +41,7 @@ import {
   type CalendarStatusKey,
   type MeetingTypeKey,
 } from '@/pages/coach/timetable/calendarColors';
-import { aptemBookingSnapshot, isAptemReview, meetingBookingWarning } from '../reviews/meetingBooking';
+import { aptemBookingSnapshot, isAptemReview, meetingBookingWarning, organizerBookingNotice } from '../reviews/meetingBooking';
 import { useImportedMeetingBooking } from '../reviews/useImportedMeetingBooking';
 import { LearnerReviewInstanceForm } from '../reviews/LearnerReviewInstanceForm';
 import { useLearnerReviewInstance } from "../reviews/LearnerReviewInstanceForm.helpers";
@@ -51,7 +51,7 @@ import { BUSINESS_TIME_ZONE } from '@/lib/timeZones';
 import { coachSessionTimeError } from '@/pages/coach/shared/bookingHours';
 import styles from './calendarHeader.module.css';
 
-type CalendarEvent = SharedCalendarEvent & Pick<ICSEvent, 'timeZone' | 'startsAt' | 'endsAt'> & { needsInitialReviewBooking?: boolean; isTimeEstimated?: boolean; bookingOnly?: boolean };
+type CalendarEvent = SharedCalendarEvent & Pick<ICSEvent, 'timeZone' | 'startsAt' | 'endsAt'> & { needsInitialReviewBooking?: boolean; isTimeEstimated?: boolean; bookingOnly?: boolean; organizerManaged?: boolean };
 
 function hasCalendarExportTime(event: CalendarEvent): boolean {
   return !event.timeToBeConfirmed && (!event.isTimeEstimated || Boolean(event.startsAt && event.endsAt));
@@ -259,6 +259,7 @@ function mapCoachEvent(ev: LearnerCalendarEvent): CalendarEvent | null {
     meetingOutcome: ev.meetingOutcome ?? null,
     watchedRecording: Boolean(ev.watchedRecording),
     bookingOnly: ev.bookingOnly,
+    organizerManaged: ev.organizerManaged,
     bookingSessionType: !ev.bookingOnly && BOOKABLE_COACH_SESSION_TYPES.has(ev.source as BookableSessionType)
       ? ev.source as CalendarEvent['bookingSessionType']
       : undefined,
@@ -882,6 +883,7 @@ function LearnerCalendarBody() {
     setShowBookModal(true);
   }, [bookingToday, bookingCalendar]);
   const openRescheduleSession = useCallback((event: CalendarEvent) => {
+    if (event.organizerManaged) { setSchedulingError(organizerBookingNotice); return; }
     if (event.needsInitialReviewBooking) {
       openBookSession(event.isoDate, event);
       return;
@@ -939,6 +941,10 @@ function LearnerCalendarBody() {
       const matches = myEvents.filter(item => eventKey ? item.eventKey === eventKey || item.id === eventKey
         : item.source === params.get('source') && item.isoDate === params.get('date') && item.timeToBeConfirmed);
       if (matches.length === 1) event = matches[0];
+    }
+    if (event?.organizerManaged) {
+      setSchedulingError(organizerBookingNotice);
+      return;
     }
     if (!event || !event.bookingSessionType) {
       setSchedulingError('This meeting is no longer available. Return to your meetings and refresh the list.');
@@ -1152,6 +1158,7 @@ function LearnerCalendarBody() {
   }, [bookDate, bookType, bookingSourceEvent?.id, bookingSourceEvent?.reviewTemplateId, myEvents, rescheduleEvent?.id, rescheduleEvent?.reviewTemplateId]);
 
   const canRescheduleTimeConflict = Boolean(
+    !selectedLmsConflict?.organizerManaged &&
     !rescheduleEvent
     && !bookingSourceEvent
     && selectedLmsConflict?.bookingStatus === 'scheduled'
@@ -1538,9 +1545,9 @@ function LearnerCalendarBody() {
                       <p className="text-xs font-semibold">
                         {rescheduleEvent
                           ? <>Another {sessionTypeLabel(bookType)} is already booked in this week. The same session type can only be booked once per week, so choose a different week.</>
-                          : <>You already have a {sessionTypeLabel(bookType)} booked in this week. Would you like to reschedule it?</>}
+                          : <>You already have a {sessionTypeLabel(bookType)} booked in this week. {sameWeekSession.organizerManaged ? organizerBookingNotice : 'Would you like to reschedule it?'}</>}
                       </p>
-                      {!rescheduleEvent && (
+                      {!rescheduleEvent && !sameWeekSession.organizerManaged && (
                         <div className="mt-2 flex flex-wrap gap-2">
                           <button type="button" onClick={() => openRescheduleSession(sameWeekSession)} className="inline-flex items-center gap-1.5 rounded-lg bg-amber-100 px-3 py-1.5 text-xs font-bold text-amber-900 transition-smooth hover:bg-amber-200 cursor-pointer">
                             <AppIcon className="ri-calendar-schedule-line" />
@@ -1564,7 +1571,7 @@ function LearnerCalendarBody() {
                         {canRescheduleTimeConflict
                           ? 'That time is already occupied by one of your coach-session bookings. Would you like to reschedule it?'
                           : 'That time is unavailable because it overlaps another calendar event. Choose another time.'}
-                        {!canRescheduleTimeConflict && isProgrammeCycleSessionType(selectedLmsConflict.bookingSessionType) ? ' Official Monthly Coaching Meeting and Progress Review sessions are scheduled from their own calendar cards.' : ''}
+                        {selectedLmsConflict.organizerManaged ? ` ${organizerBookingNotice}` : !canRescheduleTimeConflict && isProgrammeCycleSessionType(selectedLmsConflict.bookingSessionType) ? ' Official Monthly Coaching Meeting and Progress Review sessions are scheduled from their own calendar cards.' : ''}
                       </p>
                       {canRescheduleTimeConflict && (
                         <div className="mt-2 flex flex-wrap gap-2">
@@ -1669,7 +1676,8 @@ function LearnerCalendarBody() {
               {showEventDetails.meetingLink && !showEventDetails.meetingOutcome && (
                 <a href={showEventDetails.meetingLink} target="_blank" rel="noreferrer" className="meeting-join-action inline-flex flex-1 items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-smooth cursor-pointer whitespace-nowrap text-center"><AppIcon className="ri-video-chat-line h-4 w-4 shrink-0"></AppIcon><span>Join Meeting</span></a>
               )}
-              {showEventDetails.bookingStatus === 'scheduled' && !showEventDetails.needsInitialReviewBooking && showEventDetails.bookingSessionType && (
+              {showEventDetails.organizerManaged && <p className="text-sm text-foreground-600">{organizerBookingNotice}</p>}
+              {!showEventDetails.organizerManaged && showEventDetails.bookingStatus === 'scheduled' && !showEventDetails.needsInitialReviewBooking && showEventDetails.bookingSessionType && (
                 <button type="button" disabled={showEventDetails.changeClosed} title={showEventDetails.changeClosed ? 'Catch-ups can be changed up to 12 hours before they start.' : undefined} onClick={() => openRescheduleSession(showEventDetails)} className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-primary-200 bg-primary-50 px-4 py-2.5 text-sm font-semibold text-primary-700 transition-smooth hover:bg-primary-100 cursor-pointer whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-60"><AppIcon className="ri-calendar-schedule-line h-4 w-4 shrink-0" /><span>Reschedule</span></button>
               )}
               {showEventDetails.bookingStatus === 'scheduled' && showEventDetails.source === 'catch-up' && (

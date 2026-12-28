@@ -6,6 +6,7 @@ import { type CoachCalendarEvent, eventIdentity } from './calendarEvents';
 import { isSuppressedCoachMcmBooking } from './coachMcmVisibility';
 import { normalizeResolvedReviews } from './resolvedReviewRows';
 import { presentMcmCaseTimeline } from '@/pages/shared/mcmCasePresentation';
+import { confirmedAptemMcmAppointment } from '@/pages/shared/nextReviewBooking';
 
 export type CoachTimelineCategory = 'mcr' | 'progress-review' | 'review';
 
@@ -14,6 +15,7 @@ export type CoachTimelineItem = TimelineReview & {
   plannedDate: string | null;
   scheduledDate: string | null;
   scheduledTime: string | null;
+  appointmentSource: 'lms' | 'aptem' | null;
 };
 
 /** Follow the learner timeline's planned order and displayed appointment date. */
@@ -31,17 +33,21 @@ export function coachLearnerTimeline(events: CoachCalendarEvent[], learnerId: st
       && event.status !== 'not-scheduled'
       && (!(event.reviewSource === 'aptem' || event.aptemReviewId)
         || event.calendarEventKey || event.calendarEventId));
+    const aptemAppointment = booked ? null : confirmedAptemMcmAppointment(event);
+    const scheduledDate = booked ? event.scheduledDate || null : aptemAppointment?.date || null;
+    const scheduledTime = booked ? event.scheduledTime || null : aptemAppointment?.time || null;
     groups[category].push({
       id: eventIdentity(event),
       title: reviewDisplayLabel(event) ? reviewDisplayTitle(event, 'Review', category !== 'mcr') : event.reviewTypeName || event.title,
       topic: reviewDisplayTopic(event),
-      date: (booked ? event.scheduledDate : event.targetDate) || event.scheduledDate || event.date || null,
+      date: scheduledDate || event.targetDate || event.scheduledDate || event.date || null,
       status: category === 'mcr' || event.source === 'progress-review'
         ? completedReviewTimelineStatus(event) : reviewTimelineStatus(event),
       sequence: category === 'mcr' ? event.occurrenceNumber ?? event.sequence : undefined,
       plannedDate: event.targetDate || null,
-      scheduledDate: booked ? event.scheduledDate || null : null,
-      scheduledTime: booked ? event.scheduledTime || null : null,
+      scheduledDate,
+      scheduledTime,
+      appointmentSource: booked ? 'lms' : aptemAppointment ? 'aptem' : null,
     });
   }
   for (const category of Object.keys(groups) as CoachTimelineCategory[]) {

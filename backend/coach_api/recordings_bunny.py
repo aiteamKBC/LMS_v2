@@ -10,7 +10,7 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
-from django.db import router, transaction
+from django.db import connection, router, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -18,6 +18,7 @@ from curriculum_api.bunny_stream import BunnyStream, MissingProgrammeCollection,
 from curriculum_api.models import CurriculumVideoImport
 from curriculum_api.recordings_external_policy import event_join_url
 from curriculum_api.session_bunny_policy import signed_embed
+from . import graph_delivery
 from .graph_transport import GraphRequestError
 from .models import CoachingRecordingJob
 from .recordings_calendar import _instant
@@ -306,6 +307,8 @@ def _missing_caption_delay(artifact, now):
     if not finish or finish > now:
         return 3600
     age = (now - finish).total_seconds()
+    if graph_delivery.enabled():
+        return min(21600, graph_delivery.next_check(finish, now))
     return 300 if age < 3600 else 3600 if age < 86400 else 21600
 
 
@@ -479,18 +482,20 @@ def playback(job, artifact):
             'libraryId': asset.library_id, 'videoId': asset.video_id}
 
 
-def run_pending(limit=10):
-    """Invoked by the existing session worker; also discovers newly added coaches."""
-    if not enabled():
-        return 0
-    limit = max(1, min(limit, 100))
+def _discover_windows(start, now):
     from .recordings_api import _coaches
-    from .recordings_jobs import ensure_jobs, run_one
-    from curriculum_api.recording_retry import run_pending as retry_recordings
-    now = timezone.now()
-    start = datetime.combine(CUTOVER_DAY, time.min, ZoneInfo(settings.TIME_ZONE))
+    from .recordings_jobs import ensure_jobs
+    scheduled = graph_delivery.enabled()
+    if scheduled and connection.vendor == 'postgresql':
+        with connection.cursor() as cursor:
+            cursor.execute("""UPDATE "Feedback".graph_discovery SET next_scan=now()+%s
+                WHERE singleton AND next_scan<=now() RETURNING singleton""", [timedelta(seconds=graph_delivery.GRAPH_RECOVERY)])
+            if not cursor.fetchone():
+                return
     # Monthly windows bound Graph scans and include all unobserved days since
     # cutover. Saved jobs continue refreshing, even if nobody opens Quality.
+    windows = []
+    horizon = now + timedelta(seconds=graph_delivery.GRAPH_RECOVERY) if scheduled else now
     for coach in _coaches(active_only=True):
         row = queue_coach(coach)
         try:
@@ -499,10 +504,33 @@ def run_pending(limit=10):
             row.error = str(failure)
             row.save(update_fields=['error', 'updated_at'])
         cursor = start
-        while cursor <= now:
+        while cursor <= horizon:
             end = cursor + timedelta(days=28)
-            ensure_jobs([('calendar', {'owner': coach['email'], 'start': cursor.isoformat(), 'end': end.isoformat()})])
+            window = ('calendar', {'owner': coach['email'], 'start': cursor.isoformat(), 'end': end.isoformat()})
+            if scheduled:
+                windows.append(window)
+            else:
+                ensure_jobs([window])
             cursor += timedelta(days=28)
+    for offset in range(0, len(windows), 200):
+        ensure_jobs(windows[offset:offset+200], background=True, include_result=False)
+
+
+def run_pending(limit=10):
+    """Always drain due imports, even between calendar discovery sweeps."""
+    if not enabled():
+        return 0
+    limit = max(1, min(limit, 100))
+    from .recordings_jobs import run_one
+    from curriculum_api.recording_retry import run_pending as retry_recordings
+    now = timezone.now()
+    start = datetime.combine(CUTOVER_DAY, time.min, ZoneInfo(settings.TIME_ZONE))
+    try:
+        _discover_windows(start, now)
+    except Exception as exc:
+        if not graph_delivery.enabled():
+            raise
+        log.warning('Coach calendar discovery deferred (%s).', type(exc).__name__)
     for index in range(limit):
         options = {'not_before': _instant(start)}
         if index % 5 == 4:

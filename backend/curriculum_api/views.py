@@ -4040,15 +4040,17 @@ def graph_item_with_occurrence_link(item, occurrence, launch=None):
 
 
 def attendance_identity(record):
-    identity = record.get('identity') if isinstance(record.get('identity'), dict) else {}
-    for key in ('user', 'guest', 'phone', 'encrypted'):
-        value = identity.get(key)
-        if isinstance(value, dict):
-            display_name = clean_str(value.get('displayName') or value.get('name'))
-            identity_id = clean_str(value.get('id'))
-            if display_name or identity_id:
-                return display_name, identity_id
-    return '', ''
+    """Read the identity through the reader the matching layer already uses.
+
+    Graph reports both a signed-in user and an anonymous joiner with a flat
+    ``identity {id, displayName}``; only older rows nest user/guest/phone.
+    Reading the nested shape alone stored an empty display name for every
+    anonymous joiner, so their real attendance could never be matched to a
+    learner and was published as an absence.
+    """
+    from .session_results_policy import attendance_identity as read_identity
+
+    return read_identity(record)
 
 
 def attendance_display_name(record):
@@ -4272,7 +4274,7 @@ def with_schedule_change_notice(response, live_session_id, before, request=None,
 
 
 @csrf_exempt
-def curriculum_teams_meeting_schedule(request, live_session_id):
+def curriculum_teams_meeting_schedule(request, live_session_id, *, tutor_change=None):
     """Update the calendar-backed Teams event when the module schedule shifts."""
     from coach_api.views import get_graph_settings, has_graph_credentials, microsoft_graph_request
 
@@ -4294,6 +4296,8 @@ def curriculum_teams_meeting_schedule(request, live_session_id):
     if request.method != 'PATCH':
         return json_error('Method not allowed.', status=405)
     from .teams_original_calendar import calendar_authorized, original_calendar_request
+    if tutor_change and series_rows[0].get('meeting_type') == 'linked-external':
+        return json_error('Review this tutor change in the original calendar.', status=409)
     if series_rows[0].get('meeting_type') == 'linked-external' and not calendar_authorized(live_session_id):
         return original_calendar_request(curriculum_teams_meeting_schedule)(request, live_session_id)
     if module_has_external_teams_calendar(clean_str(series_rows[0].get('module_catalogue_id')), series_rows[0]) and not calendar_authorized(live_session_id):
@@ -4305,7 +4309,14 @@ def curriculum_teams_meeting_schedule(request, live_session_id):
     if not has_graph_credentials():
         return json_error('Microsoft Graph credentials are not configured.', status=503)
 
-    payload = json_body(request)
+    if tutor_change:
+        from .teams_tutor_change import make_payload
+        settings = teams_schedule_settings(get_graph_settings(), series=series_rows[0])
+        payload = make_payload(series_rows[0], tutor_change, settings)
+        if payload is None:
+            return JsonResponse({'skipped': True})
+    else:
+        payload = json_body(request)
     if not isinstance(payload, dict):
         return json_error('A valid JSON body is required.')
     # The browser sends the author's announcement choice. People/settings-only
@@ -20408,10 +20419,8 @@ def curriculum_module_teams_links_replace(request, module_catalogue_id):
 # Nothing in here writes: it never touches the stored occurrence dates, which
 # stay the record of what the Teams calendar was last known to hold.
 
-#: Occurrence statuses that no longer stand for a meeting on the calendar.
-#: `replace_live_session_occurrences` marks a shrunk series' trailing rows
-#: `cancelled` rather than deleting them, so counting those as extras would
-#: report every shortened module as out of sync forever.
+#: Exclude from teaching dates and counts. A superseded invitation may still
+#: exist in Microsoft and must remain visible to the archive and calendar checks.
 TEAMS_OFF_CALENDAR_OCCURRENCE_STATUSES = {'cancelled', 'canceled', 'declined', 'deleted', 'removed', 'superseded'}
 
 #: How many differing dates a verdict names before it stops listing them. The
@@ -20790,15 +20799,7 @@ def curriculum_teams_meeting_summary(request):
             continue
         seen_modules.add(module_id)
         session_id = clean_str(row.get('id'))
-        # A cancelled row is what the calendar *used* to hold. Shrinking a
-        # series marks its leftover rows cancelled rather than deleting them
-        # (see `replace_live_session_occurrences`), and the sync verdict has
-        # always excluded them for exactly that reason -- but nothing reported
-        # here excluded them anywhere. So one leftover row stayed in
-        # `occurrenceDates` for ever, shifting the caller's session-by-session
-        # comparison by a slot: the drawer said "Teams still holds <the
-        # previous session's date>" on every row after it, and pressing Update
-        # could never clear it, however correctly the push itself had run.
+        # The counts and dates must use the same rows as the teaching plan.
         occurrences = [
             item for item in occurrences_by_session.get(session_id, [])
             if clean_str(item.get('status')).lower() not in TEAMS_OFF_CALENDAR_OCCURRENCE_STATUSES
@@ -24016,6 +24017,65 @@ def soft_delete_authoring_ids(table, ids):
         authoring_soft_delete(table, f'id in ({placeholders})', chunk, deleted_by='module-save')
 
 
+def supersede_withdrawn_sessions(module_id, stored_components, saved_components):
+    """Retire future bookings removed from teaching, without cancelling invitations.
+
+    Compare the final structure with the pre-save rows. A full save temporarily
+    withdraws every component, and a move can change its week or position.
+    """
+    live = [row for row in saved_components if row['type'] == 'live_session']
+    kept_ids = {row['id'] for row in live}
+    removed = defaultdict(set)
+    for row in stored_components:
+        if (row['id'] in kept_ids or normalise_component_type(row.get('type')) != 'live_session'
+                or not authoring_row_is_active(row) or is_library_row(row)):
+            continue
+        settings = component_builder_settings(row)
+        series = clean_str(settings.get('teamsLiveSessionId'))
+        occurrence = clean_str(settings.get('teamsOccurrenceId'))
+        if (series and occurrence and live_session_meeting_scope(settings) == 'main'
+                and settings.get('teamsCalendarBinding') not in ('unverified', 'ambiguous', 'missing')):
+            removed[series].add(occurrence)
+    if not removed:
+        return
+
+    # A replacement card may still own the booking. Older cards sometimes
+    # carry only a series and session number, so protect those slots as well.
+    retained = [component_builder_settings(row) for row in live]
+    retained_ids = {clean_str(item.get('teamsOccurrenceId')) for item in retained}
+    now = datetime.utcnow()
+    for series, ids in removed.items():
+        clause, values = curriculum_in_clause('id', sorted(ids - retained_ids))
+        if not clause:
+            continue
+        numbers = {parse_int(item.get('teamsSessionNumber'), 0) for item in retained
+                   if clean_str(item.get('teamsLiveSessionId')) == series}
+        slots, params = curriculum_in_clause('session_number', sorted(numbers - {0}))
+        if slots:
+            clause += f' AND NOT ({slots})'
+            values.extend(params)
+        # Check ownership and evidence in the write itself. Never let a copied
+        # component retire another module's occurrence or a shared calendar.
+        occurrences = authoring_table_name(LIVE_SESSION_OCCURRENCES_TABLE)
+        update_authoring_rows(LIVE_SESSION_OCCURRENCES_TABLE, f"""
+            {clause} AND live_session_id = %s AND status = 'scheduled' AND scheduled_start > %s
+            AND actual_start IS NULL AND actual_end IS NULL AND participant_count = 0
+            AND coalesce(attendance_report_id, '') = ''
+            AND NOT EXISTS (SELECT 1 FROM {authoring_table_name(LIVE_SESSION_ATTENDANCE_TABLE)}
+                            WHERE occurrence_id = {occurrences}.id)
+            AND NOT EXISTS (SELECT 1 FROM {authoring_table_name(LIVE_SESSION_ARTIFACTS_TABLE)}
+                            WHERE occurrence_id = {occurrences}.id)
+            AND EXISTS (SELECT 1 FROM {authoring_table_name(LIVE_SESSIONS_TABLE)}
+                        WHERE id = %s AND module_catalogue_id = %s AND status = 'active'
+                          AND lower(trim(provider)) = 'microsoft teams')
+            AND NOT EXISTS (SELECT 1 FROM {authoring_table_name(MODULE_TEAMS_SHARES_TABLE)}
+                            WHERE source_module_catalogue_id = %s)
+            AND NOT EXISTS (SELECT 1 FROM {authoring_table_name(AUTHORING_MODULES_TABLE)}
+                            WHERE teams_shared_source_module_id = %s)
+        """, [*values, series, now, series, module_id, module_id, module_id],
+            {'status': 'superseded', 'updated_at': now})
+
+
 def write_changed_authoring_rows(module_catalogue_id, week_payloads, component_payloads, mapping_payloads, stored_components_by_id, *, stored_rows=None):
     """Write only what differs from the stored module; withdraw only what left it.
 
@@ -24627,6 +24687,9 @@ def save_module_authoring_structure(
             authoring_bulk_upsert(AUTHORING_WEEKS_TABLE, ['id'], week_payloads)
             authoring_bulk_upsert(AUTHORING_COMPONENTS_TABLE, ['id'], component_payloads)
             authoring_bulk_upsert(AUTHORING_KSB_MAPPINGS_TABLE, ['id'], mapping_payloads)
+        if (has_explicit_weeks and not is_free_course and not is_programme_deleted
+                and not teams_shared_source_module_id and not stored_teams_share):
+            supersede_withdrawn_sessions(module_catalogue_id, stored_components_by_id.values(), component_payloads)
         # Learner progress carries a snapshot of each component's KSBs. A light
         # save re-syncs only the components whose mappings it changed: the rest
         # already match, and each one costs a read of learner progress.
@@ -33413,6 +33476,9 @@ def curriculum_module_detail(request, identifier):
         payload = json_body(request)
         if payload is None:
             return json_error('Invalid JSON body.')
+        tutor_mode = payload.get('teamsTutorChange')
+        if tutor_mode is not None and (tutor_mode not in ('keep', 'replace') or not clean_str(payload.get('tutor'))):
+            return json_error('Choose a new tutor and a valid Teams cover option.', status=400)
         rename_only = curriculum_name_only_patch(payload, allow_title=True)
         try:
             module_week_starts_on(payload)
@@ -33596,6 +33662,7 @@ def curriculum_module_detail(request, identifier):
             lease_error = check_structure_save(request, module_catalogue_id, current, structure_payload, payload)
             if lease_error is not None:
                 return lease_error
+            tutor_before = authoring_module_exists(module_catalogue_id) if tutor_mode else None
             if rename_only:
                 # Do not re-save weeks/components or reconcile their dates for
                 # a display-name edit. The canonical id and all links stand.
@@ -33620,7 +33687,12 @@ def curriculum_module_detail(request, identifier):
                     result = save_module_authoring_structure(module_catalogue_id, structure_payload)
                 except ModuleAuthoringValidationError as exc:
                     return json_error(str(exc), fields=list(dict.fromkeys(error['path'] for error in exc.errors)), validationErrors=exc.errors)
+            tutor_after = authoring_module_exists(module_catalogue_id) if tutor_mode else None
             announce_saved(module_catalogue_id)
+        tutor_result = {}
+        if tutor_mode:
+            from .teams_tutor_change import sync
+            tutor_result['teamsTutorSync'] = sync(request, module_catalogue_id, tutor_before, tutor_after, tutor_mode)
         # A tutor change made straight against one module has to mirror onto the
         # raise the assignment notification, exactly as the tree save and the
         # group-modules endpoint do. Without this the module row carried the new
@@ -33640,6 +33712,7 @@ def curriculum_module_detail(request, identifier):
         return JsonResponse({
             'updated': True,
             'module': result,
+            **tutor_result,
             # Read after the commit, so the token handed back is the one a
             # reader would fingerprint now.
             'revision': module_structure_revision(module_catalogue_id),

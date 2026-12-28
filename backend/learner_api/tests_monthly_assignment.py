@@ -399,10 +399,27 @@ class MonthlyDraftPersistenceTests(SimpleTestCase):
         from .reflection_submissions import _submit_reflection
         cursor = MagicMock()
         cursor.fetchone.side_effect = [existing, ("submission-1",)]
-        with patch("learner_api.reflection_submissions.connections") as connections_mock, patch("learner_api.reflection_submissions.transaction.atomic"), patch("learner_api.reflection_submissions._reflection_lineage", return_value={}):
+        # The access check reads the authored type on its own connection.
+        # Supply the assignment row, keeping the real access decision in place.
+        with patch("learner_api.reflection_submissions.connections") as connections_mock, \
+             patch("learner_api.reflection_submissions.transaction.atomic"), \
+             patch("learner_api.reflection_submissions._reflection_lineage", return_value={}), \
+             patch("learner_api.live_session_access._read", return_value=[{"type": "assignment", "module_catalogue_id": "M1"}]):
             connections_mock.__getitem__.return_value.cursor.return_value.__enter__.return_value = cursor
             response = unwrap(_submit_reflection)(RequestFactory().post("/", data=json.dumps(payload), content_type="application/json"))
         return response, cursor
+
+    def test_draft_without_booking_keeps_presentation_and_defers_booking_decision(self):
+        monthly = {"version": 2, "month": "2026-09", "meetingKey": "", "timeEntries": [],
+                   "uploadedPresentation": {"id": "slides-1", "name": "Report.pptx"}, "presentationReviewed": True}
+        with patch("learner_api.monthly_assignment.assignment_checks") as checks:
+            response, cursor = self.post({"learnerKind": "commercial", "learnerId": "1", "activityId": "C1",
+                                          "activityType": "assignment", "submissionMode": "draft", "monthlyAssignment": monthly})
+        self.assertEqual(response.status_code, 201)
+        checks.assert_not_called()
+        stored = json.loads(cursor.execute.call_args.args[1][30])
+        self.assertEqual(stored["monthlyAssignment"], monthly)
+        self.assertNotIn("qualityChecks", stored)
 
     def test_partial_drafts_are_saved_without_new_submission_checks(self):
         payload = {"learnerKind": "commercial", "learnerId": "1", "activityId": "C1", "activityType": "assignment",

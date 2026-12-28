@@ -12,10 +12,13 @@ import './components/feature/WorkspaceChromeTheme.css'
 import './components/feature/WorkspaceEnrolmentTheme.css'
 import './styles/dropdowns.css'
 import './styles/search-fields.css'
+import './styles/pointer-focus.css'
 import { installAuditRequestContext } from './lib/auditRequestContext'
 import { installIdempotencyKeys } from './lib/idempotencyKey'
 import { installPerformanceDiagnostics } from './lib/performanceDiagnostics'
+import { installPointerFocus } from './lib/pointerFocus'
 
+installPointerFocus()
 installPerformanceDiagnostics()
 installAuditRequestContext()
 installIdempotencyKeys()

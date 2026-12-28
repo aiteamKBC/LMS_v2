@@ -12,6 +12,7 @@ from django.core import signing
 from django.core.exceptions import RequestDataTooBig, ValidationError
 from django.core.validators import validate_email
 from django.db import DatabaseError, ProgrammingError, transaction
+from django.db.models import Q
 from django.db.models.functions import Lower, Trim
 from django.http import JsonResponse
 from django.middleware.csrf import get_token
@@ -224,13 +225,16 @@ def _submit(form_type, email, token, answers):
     return JsonResponse({'submitted': True}, status=201)
 
 
-def response_summaries(*, form_id=None, status=None, respondent=None, submitted_from=None, submitted_until=None):
+def response_summaries(*, form_id=None, template_key=None, status=None, respondent=None, submitted_from=None, submitted_until=None):
     """Staff response listing, separate from assignment analytics."""
     if status and status != 'completed':
         return []
     rows = FeedbackQrResponse.objects.order_by('-submitted_at', '-id')
     if form_id:
-        rows = rows.filter(layout__sourceFormId=int(form_id))
+        match = Q(layout__sourceFormId=int(form_id))
+        if template_key:
+            match |= Q(layout__sourceTemplateKey=str(template_key))
+        rows = rows.filter(match)
     if respondent:
         rows = rows.filter(email__icontains=respondent)
     if submitted_from:

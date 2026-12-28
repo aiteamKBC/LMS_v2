@@ -4,6 +4,20 @@ beforeEach(() => vi.resetModules());
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Quality ticket transport', () => {
+  it('sends either the lecture speaker key or the original staff ID with the review revision and CSRF', async () => {
+    const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ csrfToken: 'synthetic-token' }) });
+    vi.stubGlobal('fetch', fetch);
+    const { feedbackApi } = await import('./feedback');
+    for (const choice of [17, { speakerKey: 'synthetic-key' }]) {
+      await feedbackApi.confirmLecturer(5, 3, choice);
+      const expected = typeof choice === 'number' ? { staffId: choice } : choice;
+      expect(fetch).toHaveBeenLastCalledWith('/engagement_api/feedback/lecture-reviews/', expect.objectContaining({
+        method: 'POST', credentials: 'include', body: JSON.stringify({ deliveryId: 5, revision: 3, ...expected }),
+        headers: expect.objectContaining({ 'X-CSRFToken': 'synthetic-token' }),
+      }));
+    }
+  });
+
   it('batches only the selected responses, including an empty report', async () => {
     const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ tickets: {} }) });
     vi.stubGlobal('fetch', fetch);

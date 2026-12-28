@@ -11,7 +11,9 @@ import os
 import re
 import socket
 
-from django.db.models import Q
+from django.db import connections
+from django.db.models import CharField, Exists, OuterRef, Q, Value
+from django.db.models.functions import Cast, Replace
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -38,7 +40,13 @@ def due(asset, now=None):
         next_at = parse_datetime(state.get('next_at') or '')
     except (TypeError, ValueError, AttributeError):
         next_at = None
-    return not next_at or timezone.is_naive(next_at) or next_at <= (now or clock())
+    if next_at and timezone.is_aware(next_at) and next_at > (now or clock()):
+        return False
+    # Archive discovery can call process() without passing through run_pending.
+    # Recheck the same journal under the parent lock before claiming a lease.
+    if asset.target_kind == 'live_session' and asset.scope.get('tutor_video_binding'):
+        return without_held_transfers(CurriculumVideoImport.objects.filter(pk=asset.pk)).exists()
+    return True
 
 
 def failure_details(failure, stage):
@@ -103,6 +111,38 @@ def schedule(asset, *, failure=None, stage='transfer'):
     asset.scope = scope
 
 
+def without_held_transfers(rows):
+    """A transfer poll cannot approve a held edit. Keep the slot for a runnable job.
+
+    resume_repaired_jobs changes the child to waiting before waking the parent.
+    A reviewed pre-lecture opening still needs the ordinary exclusion publisher.
+    This is only a scheduling filter, never a media approval.
+    """
+    from .tutor_video_evidence import PART_KIND
+    from .tutor_video_jobs import JOB_KIND, JOURNAL_STATUS, POST_ENCODE_REVIEWS
+    from .tutor_video_policy import VERSION
+
+    # Journal references use dashed UUID strings. SQLite stores UUIDs as hex.
+    parent = Cast(OuterRef('pk'), CharField())
+    related = CurriculumVideoImport.objects.filter(
+        status=JOURNAL_STATUS, component_id=OuterRef('component_id'),
+        scope__binding=OuterRef('scope__tutor_video_binding'))
+    if connections[rows.db].features.has_native_uuid_field:
+        related = related.filter(target_id=parent)
+    else:
+        related = related.alias(parent_hex=Replace('target_id', Value('-'))).filter(parent_hex=parent)
+    held = related.filter(target_kind=JOB_KIND, scope__state='review_required',
+                          scope__reason__in=POST_ENCODE_REVIEWS)
+    opening = related.filter(target_kind=PART_KIND, scope__revoked_at__isnull=True)
+    # The encoder finishes independently. A processing parent still has to
+    # publish the delay to the learner, as does an interrupted publication.
+    # Only suppress settled holds. Lease expiry and backoff are checked by
+    # the caller, and dispatch never relaunches a terminal review.
+    return rows.exclude(Exists(held), ~Exists(opening), target_kind='live_session',
+                        scope__tutor_video_version=VERSION, status__in=('failed', 'queued'),
+                        lease_until__isnull=True, scope__tutor_publication_pending__isnull=True)
+
+
 def run_pending(limit=10, *, kinds=KINDS, series_ids=()):
     from .video_imports import process
 
@@ -116,6 +156,8 @@ def run_pending(limit=10, *, kinds=KINDS, series_ids=()):
              | Q(scope__recording_retry__next_at__lte=_stamp(now)))
     if series_ids:
         rows = rows.filter(target_kind='live_session', target_id__in=series_ids)
+    if 'live_session' in kinds:
+        rows = without_held_transfers(rows)
     ids = list(rows.order_by('updated_at', 'id').values_list('pk', flat=True)[:max(1, min(limit, 100))])
     for import_id in ids:
         try:

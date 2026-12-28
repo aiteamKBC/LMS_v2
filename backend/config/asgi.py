@@ -30,6 +30,7 @@ from learner_api.catchup_reminders import CatchupReminderASGI
 from engagement_api.quality_ticket_runtime import FeedbackQualityASGI
 from coach_api.monthly_effectiveness_scheduler import MonthlyEffectivenessASGI
 from curriculum_api.module_collaboration_consumer import ModuleCollaborationASGI
+from learner_api.voice_live import VoiceLiveASGI
 
 
 # Outermost: requests in progress, reported for auto scaling
@@ -43,6 +44,6 @@ from curriculum_api.module_collaboration_consumer import ModuleCollaborationASGI
 application = with_load_metric(with_health_check(with_bulkhead(with_request_time_limit(ProtocolTypeRouter(
     {
         'http': MonthlyEffectivenessASGI(FeedbackQualityASGI(CountryCalendarASGI(CoachDashboardSnapshotASGI(CatchupReminderASGI(SessionSyncASGI(django_application)))))),
-        'websocket': ModuleCollaborationASGI(AuthMiddlewareStack(URLRouter(websocket_urlpatterns))),
+        'websocket': VoiceLiveASGI(ModuleCollaborationASGI(AuthMiddlewareStack(URLRouter(websocket_urlpatterns)))),
     }
 )))))

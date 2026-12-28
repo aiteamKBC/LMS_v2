@@ -2,6 +2,7 @@
 from copy import deepcopy
 from contextlib import ExitStack
 from datetime import datetime, timezone
+from inspect import unwrap
 import json
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -10,6 +11,7 @@ from django.test import RequestFactory, SimpleTestCase
 from curriculum_api.views import scoped_curriculum_read
 
 from . import views
+from .review_sources import standalone_review_records
 
 
 def training_row(module, group):
@@ -20,6 +22,48 @@ def training_row(module, group):
         "session_start_time": "09:00", "session_end_time": "10:00",
         "_meta": {"module_catalogue_id": module, "program_id": "programme-1", "cohort_id": "cohort-1", "group_id": group},
     }
+
+
+class CoachCalendarProjectionTests(SimpleTestCase):
+    def test_recording_recovery_stays_out_of_coach_events(self):
+        recording = SimpleNamespace(event_key="absence-recording:example", event_type="recorded-recovery")
+        meeting = SimpleNamespace(event_key="catch-up:example", event_type="catch-up")
+
+        self.assertEqual(standalone_review_records([recording, meeting], [], set()), [meeting])
+
+    def test_cached_dashboard_hides_recording_without_mutating_snapshot(self):
+        from .services.dashboard.service import CoachDashboardService
+
+        payload = {"meetings": {"events": [
+            {"source": "recorded-recovery", "eventKey": "absence-recording:example"},
+            {"source": "catch-up", "eventKey": "catch-up:example"},
+        ]}}
+        result = CoachDashboardService("coach@example.invalid").normalize_start_dates(payload)
+
+        self.assertEqual(result["meetings"]["events"], [payload["meetings"]["events"][1]])
+        self.assertEqual(len(payload["meetings"]["events"]), 2)
+
+    def test_all_coaches_calendar_hides_recording_from_saved_snapshot(self):
+        owner = "coach@example.invalid"
+        rows = [
+            (owner, datetime(2099, 1, 5, tzinfo=timezone.utc), {"source": "recorded-recovery"}),
+            (owner, datetime(2099, 1, 5, tzinfo=timezone.utc), {"source": "catch-up"}),
+        ]
+        request = RequestFactory().get("/coach_api/coaches/calendar", {
+            "start": "2099-01-05", "end": "2099-01-05",
+        })
+        with patch.object(views.StaffUser, "objects") as staff, \
+                patch.object(views.CoachDashboardSnapshot, "objects") as snapshots, \
+                patch.object(views, "connections") as connections, \
+                patch.object(views.router, "db_for_read", return_value="default"), \
+                patch("coach_api.directory_calendar.read_missing_bookings", return_value={}):
+            staff.annotate.return_value.filter.return_value.values_list.return_value = [owner]
+            snapshots.annotate.return_value.filter.return_value.values_list.return_value = [owner]
+            connections.__getitem__.return_value.cursor.return_value.__enter__.return_value.fetchall.return_value = rows
+            response = unwrap(views.coach_directory_calendar)(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.content)["calendars"][0]["events"], [rows[1][2]])
 
 
 class ScopedLiveSessionLoadingTests(SimpleTestCase):

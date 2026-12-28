@@ -26,6 +26,58 @@ it('shares concurrent forms, historical definitions and response reads without c
   expect(fetch).toHaveBeenCalledTimes(4);
 });
 
+it('shares only simultaneous feedback reads for the same learner and session', async () => {
+  const pending = deferred<ReturnType<typeof response>>();
+  const fetch = vi.fn().mockReturnValue(pending.promise);
+  vi.stubGlobal('fetch', fetch);
+  const reads = [feedbackApi.myForms(), feedbackApi.myForms(), feedbackApi.myForms('15'),
+    feedbackApi.myForms('15'), feedbackApi.myForms('16')];
+  expect(fetch).toHaveBeenCalledTimes(3);
+  clearAllCachedResources();
+  reads.push(feedbackApi.myForms());
+  expect(fetch).toHaveBeenCalledTimes(4);
+  pending.resolve(response({ forms: [] }));
+  await Promise.all(reads);
+  await feedbackApi.myForms();
+  expect(fetch).toHaveBeenCalledTimes(5);
+});
+
+it('only previews a recent feedback list for its learner and still fetches the latest data', async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(response({ forms: [{ id: 1 }] }))
+    .mockResolvedValueOnce(response({ forms: [{ id: 2 }] }))
+    .mockResolvedValueOnce(response({ forms: [] }))
+    .mockResolvedValueOnce({ ...response({ error: 'Forbidden' }, false), status: 403 });
+  vi.stubGlobal('fetch', fetch);
+  vi.useFakeTimers();
+  try {
+    await feedbackApi.myForms('15');
+    expect(feedbackApi.peekMyForms(15)).toEqual([{ id: 1 }]);
+    expect(feedbackApi.peekMyForms('16')).toBeUndefined();
+    expect(feedbackApi.peekMyForms()).toBeUndefined();
+    expect(await feedbackApi.myForms('15')).toEqual({ forms: [{ id: 2 }] });
+    expect(feedbackApi.peekMyForms('15')).toEqual([{ id: 2 }]);
+    vi.advanceTimersByTime(30_001);
+    expect(feedbackApi.peekMyForms('15')).toBeUndefined();
+    await feedbackApi.myForms();
+    expect(feedbackApi.peekMyForms()).toEqual([]);
+    await expect(feedbackApi.myForms()).rejects.toMatchObject({ status: 403 });
+    expect(feedbackApi.peekMyForms()).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('drops the Home feedback snapshot after a write or account switch', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string) => url.endsWith('/csrf/')
+    ? response({ csrfToken: 'synthetic' }) : response({ forms: [{ id: 1 }] })));
+  await feedbackApi.myForms();
+  await feedbackApi.updateForm(1, { title: 'Updated' });
+  expect(feedbackApi.peekMyForms()).toBeUndefined();
+  await feedbackApi.myForms('15');
+  clearAllCachedResources();
+  expect(feedbackApi.peekMyForms('15')).toBeUndefined();
+});
+
 it('requests compact classifications and isolates different reporting scopes', async () => {
   const pending = deferred<ReturnType<typeof response>>();
   const fetch = vi.fn().mockReturnValue(pending.promise);
@@ -108,4 +160,30 @@ it('does not join a read started before a successful feedback save', async () =>
   expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/forms/'))).toHaveLength(2);
   old.resolve(response({ forms: [] }));
   await Promise.all([previousRead, refreshed]);
+});
+
+it('reuses a report for Back, bypasses on refresh and drops it after a write or account change', async () => {
+  const fetch = vi.fn().mockImplementation(async (url: string) => url.endsWith('/csrf/')
+    ? response({ csrfToken: 'synthetic' }) : response({ analytics: { groups: [] } }));
+  vi.stubGlobal('fetch', fetch);
+  const filters = { includeForms: true, classificationsOnly: true } as const;
+  await feedbackApi.insightsDashboard(filters);
+  await feedbackApi.insightsDashboard(filters);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0][0]).toContain('includeForms=1&classificationsOnly=1');
+  await feedbackApi.insightsDashboard(filters, true);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await feedbackApi.duplicateForm(5);
+  await feedbackApi.insightsDashboard(filters);
+  clearAllCachedResources();
+  await feedbackApi.insightsDashboard(filters);
+  expect(fetch.mock.calls.filter(([url]) => url.includes('/analytics/insights/'))).toHaveLength(4);
+});
+
+it('requests a single form family including QR submissions only when selected', async () => {
+  const fetch = vi.fn().mockResolvedValue(response({ responses: [] }));
+  vi.stubGlobal('fetch', fetch);
+  await feedbackApi.responses({ formId: 15, includeVersions: true, includeQrResponses: true });
+  const params = new URL(fetch.mock.calls[0][0], 'http://localhost').searchParams;
+  expect(Object.fromEntries(params)).toEqual({ formId: '15', includeQrResponses: '1', includeVersions: '1' });
 });

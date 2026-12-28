@@ -36,7 +36,7 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 from login.permissions import require_role
 
-from .session_media_policy import artifact_metadata, prelecture_artifact
+from .session_media_policy import artifact_metadata, teaching_exclusion
 from .session_component_identity import TIMEZONE_ALIASES
 from .session_results import read, unavailable
 from .session_results_policy import instant
@@ -690,6 +690,7 @@ def build_library(recordings, weeks, components, attention=None, placement_revie
     for row in recordings:
         bunny_value = artifact_metadata(row).get('lmsBunnyRecording')
         bunny = bunny_value if isinstance(bunny_value, dict) else {}
+        exclusion = teaching_exclusion(row)
         uses_bunny = bool(bunny) or recording_uses_bunny(row, {'artifact_type': 'recording'})
         state = (bunny.get('state') or 'pending') if uses_bunny else (_text(row.get('archive_status')) or 'pending')
         key = same_recording_key(row)
@@ -732,7 +733,7 @@ def build_library(recordings, weeks, components, attention=None, placement_revie
             **({'playbackProvider': 'bunny'} if uses_bunny else {}),
             'placementReview': row['artifact_id'] in placement_reviews and not explicitly_placed,
             'hiddenFromLearners': artifact_metadata(row).get('lmsHiddenFromLearners') is True,
-            **({'teachingExclusion':'before_verified_teaching'} if prelecture_artifact(row) else {})}
+            **({'teachingExclusion':exclusion} if exclusion else {})}
         kept[key] = item
         bucket['recordings'].append(item)
     for module_id, entry in (attention or {}).items():

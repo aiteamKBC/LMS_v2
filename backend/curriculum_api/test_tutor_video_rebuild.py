@@ -69,6 +69,55 @@ class TutorVisualRebuildTests(TestCase):
         self.assertEqual(replacement_import(self.asset, include_pending=False).pk, self.asset.pk)
         self.assertEqual(self.queue().pk, replacement.pk)
 
+    def verify_player(self):
+        self.asset.scope.update(live_playback_verified_video_id=VIDEO,
+                                live_playback_verified_library_id=self.asset.library_id)
+        self.asset.save(update_fields=['scope'])
+
+    def test_fresh_wide_review_only_covers_the_new_replacement_and_keeps_the_ready_player(self):
+        from .tutor_video_layouts import approval_id, approved_wide_share
+        self.verify_player()
+        out = StringIO()
+        call_command('rebuild_tutor_recording', '--confirm-wide-share', import_id=str(self.asset.pk),
+                     expected_video_id=VIDEO, source_sha256='a'*64, task_definition=TASK, stdout=out)
+        self.asset.refresh_from_db()
+        child = replacement_import(self.asset)
+        self.assertEqual(str(child.pk), json.loads(out.getvalue())['replacement_import_id'])
+        self.assertEqual(child.status, 'queued')
+        self.assertEqual(self.queue(confirm_wide_share=True).pk, child.pk)
+        self.assertEqual(replacement_import(self.asset, include_pending=False).pk, self.asset.pk)
+        self.assertFalse(approved_wide_share(self.asset, 'a'*64))
+        self.assertTrue(approved_wide_share(child, 'a'*64))
+        self.assertFalse(approved_wide_share(child, 'b'*64))
+        review = CurriculumVideoImport.objects.get(pk=approval_id(child))
+        self.assertEqual(review.scope['reviewed_from_import_id'], str(self.asset.pk))
+        self.assertEqual(review.scope['reviewed_video_id'], VIDEO)
+        self.policy.scope['task_definition'] = TASK + '1'
+        self.policy.save(update_fields=['scope'])
+        self.assertFalse(approved_wide_share(child, 'a'*64))
+
+    def test_fresh_review_cannot_override_a_prior_review_or_stale_player(self):
+        for options in ({}, {'source_sha256':'d'*64}, {'expected_video_id':'other'}, {'task_definition':TASK+'1'}):
+            with self.subTest(options=options), self.assertRaises(VideoImportError):
+                self.queue(confirm_wide_share=True, **options)
+        self.verify_player()
+        review = self.reviewed_wide_source()
+        review.scope['revoked_at'] = review.scope['approved_at']
+        review.save(update_fields=['scope'])
+        with self.assertRaises(VideoImportError):
+            self.queue(confirm_wide_share=True)
+        self.asset.refresh_from_db()
+        self.assertNotIn('live_replacement_import_id', self.asset.scope)
+        self.assertEqual(CurriculumVideoImport.objects.filter(target_kind='live_session').count(), 1)
+
+    def test_fresh_review_cannot_attach_to_an_existing_unreviewed_job(self):
+        from .tutor_video_layouts import approved_wide_share
+        self.verify_player()
+        child = self.queue()
+        with self.assertRaises(VideoImportError):
+            self.queue(confirm_wide_share=True)
+        self.assertFalse(approved_wide_share(child, 'a'*64))
+
     def test_rebuild_does_not_inherit_missing_or_changed_wide_source_review(self):
         from .tutor_video_layouts import WIDE_SHARE
         self.asset.scope['tutor_video_receipt']['layout_profile'] = WIDE_SHARE

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { feedbackApi, type FeedbackDashboardReport } from '@/api/feedback';
+import { MemoryRouter } from 'react-router-dom';
 import { ReviewList } from './FeedbackDashboard';
 
 vi.mock('@/api/feedback', () => ({ feedbackApi: {
@@ -31,6 +32,33 @@ describe('Insights review list', () => {
     expect(feedbackApi.qualityTickets).toHaveBeenCalledWith([1, 2, 3]);
     expect(feedbackApi.createQualityTicket).not.toHaveBeenCalled();
     expect(feedbackApi.qualityTicketStatus).not.toHaveBeenCalled();
+  });
+
+  it('includes neutral scores, keeps precise percentages and only requests visible uncached tickets', async () => {
+    const responses = [
+      { ...row(1), classification: 'neutral', score: 54.17 }, { ...row(2), score: 49.99 },
+      { ...row(3), classification: 'neutral', score: 50 },
+      { ...row(77), classification: 'positive', score: 75 }, { ...row(78), classification: 'unscored', score: null },
+      row(4), row(5), row(6),
+    ];
+    const mixed = { insights: { classification: { responses } } } as unknown as FeedbackDashboardReport;
+    render(<MemoryRouter><ReviewList report={mixed} active onViewResponse={() => {}} /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: 'Quality ticket: Open' })).toHaveAttribute('href', '/curriculum/quality-demo?view=feedbacks&response=1');
+    expect(screen.getAllByText('Neutral')).toHaveLength(2);
+    expect(screen.getByText('Negative')).toBeInTheDocument();
+    expect(screen.getByText('54.17%')).toBeInTheDocument();
+    expect(screen.getByText('49.99%')).toBeInTheDocument();
+    expect(screen.getByText('50%')).toBeInTheDocument();
+    expect(feedbackApi.qualityTickets).toHaveBeenLastCalledWith([1, 2, 3]);
+    fireEvent.click(screen.getByRole('button', { name: /View all 6/ }));
+    await waitFor(() => expect(screen.getAllByText('No Quality ticket yet')).toHaveLength(4));
+    expect(feedbackApi.qualityTickets).toHaveBeenLastCalledWith([4, 5]);
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByText('No Quality ticket yet');
+    expect(feedbackApi.qualityTickets).toHaveBeenLastCalledWith([6]);
+    fireEvent.click(screen.getByRole('button', { name: 'Previous' }));
+    expect(feedbackApi.qualityTickets).toHaveBeenCalledTimes(3);
+    expect(feedbackApi.createQualityTicket).not.toHaveBeenCalled();
   });
 
   it('does not read anything while the Insights tab is inactive', async () => {

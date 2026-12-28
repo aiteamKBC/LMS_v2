@@ -233,6 +233,25 @@ def coaching_meeting_booked(kind, learner_id, meeting_key):
     )
 
 
+def booking_exempt(payload):
+    """Only an explicit grant for a commercial learner's current assignment counts."""
+    if payload.get("learnerKind") != "commercial" or payload.get("activityType") != "assignment":
+        return False
+    with connections["enrolment"].cursor() as cur:
+        cur.execute('''
+            SELECT 1 FROM "Learner".assignment_booking_exemptions x
+            JOIN enrolment."Created_users" u ON u.id = x.enrolment_id
+            JOIN "Learner".learners l ON l.enrolment_id = u.id
+            JOIN "Learner".learner_training_plan_modules m ON m.learner_id = l.id
+            JOIN curriculum.components c ON c.id = x.component_id AND c.module_catalogue_id = m.module_ref
+            WHERE x.enrolment_id = %s AND x.component_id = %s
+              AND u."Learner_type" = 'commercial' AND l.learner_type = 'commercial'
+              AND c.type = 'assignment' AND c.deleted_at IS NULL
+            LIMIT 1
+        ''', [payload["learnerId"], payload["activityId"]])
+        return cur.fetchone() is not None
+
+
 def booked_coaching(payload):
     if resubmission_booking_satisfied(payload):
         return True
@@ -268,6 +287,7 @@ def resubmission_booking_satisfied(payload):
         and monthly.get("month") == mapping(payload.get("monthlyAssignment")).get("month")
         and text(monthly.get("meetingKey"))
         and any(mapping(check).get("key") == "meeting" and mapping(check).get("passed") is True
+                and not mapping(check).get("exempt")
                 for check in items(previous.get("qualityChecks")))
     )
 
@@ -317,6 +337,7 @@ def assignment_checks(payload, *, evidence_ids=None, meeting_booked=None, allowe
     except (TypeError, ValueError):
         hours = 0
     booked = booked_coaching(payload) if meeting_booked is None else meeting_booked
+    exempt = meeting_booked is None and not booked and booking_exempt(payload)
     # Personal study has its own account-owned storage; extra activities retain
     # their existing rules. Neither participates in official assignment claims.
     daily_limit = payload.get("activityType") == "assignment" and str(payload.get("learnerId", "")).isdigit()
@@ -346,7 +367,15 @@ def assignment_checks(payload, *, evidence_ids=None, meeting_booked=None, allowe
         ("meeting", "Coaching meeting booked", booked),
         ("presentation", "MCM PowerPoint uploaded or generated and exported; presentation reviewed", valid_presentation(payload)),
     ]
-    return [{"key": key, "label": label, "passed": bool(passed)} for key, label, passed in checks]
+    results = [{"key": key, "label": label, "passed": bool(passed)} for key, label, passed in checks]
+    if exempt:
+        # Keep the 13 checks and the submission month. Never manufacture a booking.
+        meeting = next(check for check in results if check["key"] == "meeting")
+        valid_month = bool(month_bounds(monthly.get("month"))[0])
+        meeting.update(exempt=True, passed=valid_month,
+                       label="No coaching booking required for this assignment" if valid_month
+                       else "Choose a valid submission month")
+    return results
 
 
 def parse_request(request):

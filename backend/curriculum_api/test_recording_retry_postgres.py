@@ -55,6 +55,76 @@ class SessionQueuePostgresTests(TestCase):
             cursor.execute(self.request_sql.replace('curriculum.', 'pg_temp.'), [key])
             return cursor.rowcount
 
+    def run_session_job(self, key, *, waiting=False, errors=()):
+        from django.http import JsonResponse
+        from .management.commands import process_session_results as worker
+        from .session_archive import ArchiveResult
+
+        def temporary_queue(execute, sql, params, many, context):
+            sql = sql.replace('curriculum.session_result_jobs', 'pg_temp.session_result_jobs')
+            return execute(sql, params, many, context)
+
+        archive = ArchiveResult(errors, pending_recordings=['VIDEO'] if waiting else [])
+        with connection.execute_wrapper(temporary_queue), \
+                patch.object(worker, 'archive_runtime_preflight', return_value='synthetic:instance:1:s3'), \
+                patch.object(worker, 'archive_series', return_value=archive), \
+                patch.object(worker, 'reconcile_component_links'), \
+                patch.object(worker, 'sync_post_lecture_feedback'), \
+                patch.object(worker, 'sync_unmatched_attendance'), \
+                patch('curriculum_api.session_attachment_import.sync_series_attachments', return_value=[]), \
+                patch('curriculum_api.session_captions.sync_pending_captions'), \
+                patch('curriculum_api.views.curriculum_teams_meeting_artifacts',
+                      return_value=JsonResponse({'errors': []})) as sync:
+            worker.Command(stdout=StringIO()).handle(limit=1, scheduled=False, provision_container=False,
+                                                    live_session_ids=[key])
+        return sync
+
+    def test_due_queued_job_at_retry_limit_runs_once_without_reopening_failed_or_deferred_jobs(self):
+        self.seed('OTHER', due_minutes=20)
+        self.seed('DUE', force=True)
+        self.seed('FAILED', state='failed')
+        self.seed('LATER', due_minutes=-5)
+        self.seed('ACTIVE', state='running')
+        with connection.cursor() as cursor:
+            cursor.execute('UPDATE pg_temp.session_result_jobs SET attempts=8')
+        untouched = {key: self.row(key) for key in ('OTHER', 'FAILED', 'LATER', 'ACTIVE')}
+        sync = self.run_session_job('DUE')
+        sync.assert_called_once()
+        self.assertEqual(sync.call_args.args[1], 'DUE')
+        self.assertTrue(sync.call_args.args[0].session_result_force)
+        self.assertEqual(self.row('DUE')[1], 'complete')
+        for key in ('DUE', 'FAILED', 'LATER', 'ACTIVE'):
+            self.run_session_job(key).assert_not_called()
+        self.assertEqual({key: self.row(key) for key in untouched}, untouched)
+
+    def test_expired_last_attempt_waiting_for_video_can_finish_on_next_due_pass(self):
+        self.seed('STALE', state='running', due_minutes=121)
+        with connection.cursor() as cursor:
+            cursor.execute('UPDATE pg_temp.session_result_jobs SET attempts=8')
+        self.run_session_job('STALE', waiting=True).assert_called_once()
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT state, attempts, next_attempt_at>now(), last_error FROM pg_temp.session_result_jobs')
+            self.assertEqual(cursor.fetchone(), ('queued', 7, True, ''))
+        self.run_session_job('STALE').assert_not_called()
+        with connection.cursor() as cursor:
+            cursor.execute('UPDATE pg_temp.session_result_jobs SET next_attempt_at=now()')
+        self.run_session_job('STALE').assert_called_once()
+        self.assertEqual(self.row('STALE')[1], 'complete')
+
+    def test_reclaimed_job_with_an_archive_error_keeps_the_failure_and_retry_limit(self):
+        from django.core.management.base import CommandError
+
+        self.seed('STALE', state='running', due_minutes=121)
+        with connection.cursor() as cursor:
+            cursor.execute('UPDATE pg_temp.session_result_jobs SET attempts=8')
+        with self.assertRaises(CommandError):
+            self.run_session_job('STALE', waiting=True, errors=['Video review required'])
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT state, attempts, next_attempt_at>now(), last_error FROM pg_temp.session_result_jobs')
+            self.assertEqual(cursor.fetchone(), ('failed', 8, True, 'Video review required'))
+            cursor.execute('UPDATE pg_temp.session_result_jobs SET next_attempt_at=now()')
+        self.run_session_job('STALE').assert_not_called()
+
     def test_waiting_batch_cannot_starve_a_later_unprocessed_session(self):
         from .management.commands import process_session_results as worker
         for index in range(10):

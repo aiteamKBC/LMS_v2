@@ -11,7 +11,7 @@ import { PointActivityRows } from './PointActivityRows';
 import { uniqueWeekActivities } from '@/utils/uniqueWeekActivities';
 import { useWebPointPlan } from '@/hooks/useWebPointPlan';
 import { ActivityPlanDetails } from './ActivityPlanDetails';
-import { allocatedActivityHours, requiredActivityRows } from '@/utils/activityPlan';
+import { isRequiredActivity, requiredActivityRows } from '@/utils/activityPlan';
 import {
   isNavigableComponent,
   toggleExpandedWeek,
@@ -164,11 +164,11 @@ export function ActivitySidebar({
   // straight into one of its activities; it now opens under the row it belongs
   // to and whatever is on screen stays there.
   const [expandedWeek, setExpandedWeek] = useState<string | null>(null);
-  const hasAllocatedHours = [...weekComponents, ...weeks.flatMap(week => week.components)]
-    .some(component => allocatedActivityHours(component.expectedOtjh) != null);
+  const hasRequiredActivities = [...weekComponents, ...weeks.flatMap(week => week.components)]
+    .some(isRequiredActivity);
   const filterScope = JSON.stringify([kind, id, [...moduleIds].sort(), moduleTitle]);
   const [filter, setFilter] = useState({ scope: filterScope, requiredOnly: false });
-  const requiredOnly = hasAllocatedHours && filter.scope === filterScope && filter.requiredOnly;
+  const requiredOnly = hasRequiredActivities && filter.scope === filterScope && filter.requiredOnly;
   const setRequiredOnly = (value: boolean) => setFilter({ scope: filterScope, requiredOnly: value });
 
   // Moving to another activity collapses the list: what was expanded belonged
@@ -271,7 +271,7 @@ export function ActivitySidebar({
           </p>
           {hasUnavailableContent && <p className="mt-2 text-[11px] leading-4 text-foreground-500">Locked activities have no learning content available yet.</p>}
           <HolidayNoteHint note={currentWeekNote} className="mt-2" />
-          {hasAllocatedHours && <div className="mt-3">
+          {hasRequiredActivities && <div className="mt-3">
             <div role="group" aria-label="Activity filter" className="flex flex-wrap gap-1 rounded-lg border border-emerald-200 bg-white p-1">
               {[false, true].map(value => <button key={String(value)} type="button" aria-pressed={requiredOnly === value}
                 onClick={() => setRequiredOnly(value)}
@@ -330,6 +330,7 @@ export function ActivitySidebar({
                       {sessionPart === 'live' ? 'Open live session' : sessionPart === 'recording' ? (contentAvailable ? 'Open recording' : 'Awaiting recording') : cm.detail || cm.label}
                     </span>
                     <ActivityPlanDetails hours={c.expectedOtjh} componentType={c.type}
+                      optionalVideo={c.optionalVideo}
                       kind={attendanceLearner?.kind ?? kind} learnerId={attendanceLearner?.id ?? id} />
                     {completionTime && (
                       <span className="mt-0.5 flex items-center gap-1 font-mono text-[10px] font-semibold tabular-nums text-emerald-700" title="Time taken">
@@ -474,6 +475,7 @@ export function ActivitySidebar({
                                   {sessionPart === 'live' ? 'Open live session' : sessionPart === 'recording' ? (openable ? 'Open recording' : 'Awaiting recording') : rowMeta.detail || rowMeta.label}
                                 </span>
                                 <ActivityPlanDetails hours={row.component.expectedOtjh} componentType={row.component.type}
+                                  optionalVideo={row.component.optionalVideo}
                                   kind={attendanceLearner?.kind ?? kind} learnerId={attendanceLearner?.id ?? id} />
                               </span>
                               {row.complete ? (

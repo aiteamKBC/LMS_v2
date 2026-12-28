@@ -22,7 +22,7 @@ function recordedSeconds(files: CoachingSessionDetails['media']['recordings']) {
   return total / 1000;
 }
 
-export default function SessionDetails({ eventKey, analysisContext, analysisEventKey, reference, occurrence, category, timeZone = 'UTC', onPreviewChange, activeTab, onTabChange, section }: { eventKey: string; analysisContext?: string; analysisEventKey?: string; reference?: string; occurrence?: RecordingOccurrence; category?: CoachingMeeting['category']; timeZone?: string; onPreviewChange?: (open: boolean) => void; activeTab?: EvidenceTab; onTabChange?: (tab: EvidenceTab) => void; section?: EvidenceTab }) {
+export default function SessionDetails({ eventKey, analysisContext, analysisEventKey, reference, occurrence, category, timeZone = 'UTC', onPreviewChange, activeTab, onTabChange, section, checkTranscriptOnOpen }: { eventKey: string; analysisContext?: string; analysisEventKey?: string; reference?: string; occurrence?: RecordingOccurrence; category?: CoachingMeeting['category']; timeZone?: string; onPreviewChange?: (open: boolean) => void; activeTab?: EvidenceTab; onTabChange?: (tab: EvidenceTab) => void; section?: EvidenceTab; checkTranscriptOnOpen?: boolean }) {
   const [data, setData] = useState<CoachingSessionDetails | null>(null);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
@@ -167,7 +167,7 @@ export default function SessionDetails({ eventKey, analysisContext, analysisEven
       </div>}
       </div>
       <div hidden={Boolean(section && section !== 'transcript' && section !== 'analysis')}>
-      <SavedMeetingEvidence key={`${data.eventKey}:${reference ?? ''}:${revision}`} evidence={data.evidence} eventKey={data.eventKey} reference={reference} category={category} onPreviewChange={onPreviewChange} activeTab={activeTab} onTabChange={onTabChange} />
+      <SavedMeetingEvidence key={`${data.eventKey}:${reference ?? ''}:${revision}`} evidence={data.evidence} eventKey={data.eventKey} reference={reference} category={category} onPreviewChange={onPreviewChange} activeTab={activeTab} onTabChange={onTabChange} checkTranscriptOnOpen={checkTranscriptOnOpen} />
       {analysisContext && <div className="mt-5 border-t border-background-200 pt-4">
         <RecordingButton className="text-xs font-semibold text-primary-700 underline" aria-expanded={showTypeReview} onClick={() => setShowTypeReview(value => !value)}>{showTypeReview ? 'Close optional meeting type check' : 'Optional meeting type check'}</RecordingButton>
         {showTypeReview && <QualitySuggestion key={`${eventKey}:${analysisContext}`} eventKey={analysisEventKey || eventKey} context={analysisContext} />}

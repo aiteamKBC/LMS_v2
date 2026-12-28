@@ -79,7 +79,7 @@ export function reviewActionMatrix(event: CoachCalendarEvent): ReviewActionMatri
   return {
     // Aptem source dates alone do not identify a local booking to reschedule.
     // The dialog loads the authoritative booking permissions before saving.
-    schedule: startedBooking ? 'Reschedule' : imported ? importedSchedulable ? status === 'scheduled' && event.calendarEventKey ? 'Reschedule' : 'Schedule' : null
+    schedule: event.organizerManaged ? null : startedBooking ? 'Reschedule' : imported ? importedSchedulable ? status === 'scheduled' && event.calendarEventKey ? 'Reschedule' : 'Schedule' : null
       : status === 'not-scheduled' ? 'Schedule' : status === 'scheduled' ? 'Reschedule' : null,
     view: true,
     // Imported reviews remain reachable through local progress and signature

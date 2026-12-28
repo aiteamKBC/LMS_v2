@@ -266,9 +266,9 @@ def _check_basis(overlay, record):
 def _check_writable(overlay, record, definition, *, allow_submitted_evidence=False):
     if not overlay or not record:
         return JsonResponse({'detail': 'Review ownership or meeting association changed. Reload the review.', 'code': 'MEETING_NOT_FOUND'}, status=409)
-    from .progress_review_completion import pending_summary
-    deferred_summary = pending_summary(overlay)
-    submitted = deferred_summary or (allow_submitted_evidence and overlay.status in {'awaiting-signature', 'completed'})
+    from .progress_review_completion import can_add_summary
+    preparing_addendum = can_add_summary(overlay)
+    submitted = preparing_addendum or (allow_submitted_evidence and overlay.status in {'awaiting-signature', 'completed'})
     if submitted and (record.status not in SCHEDULED_WORK_STATUSES | {'awaiting-signature', 'completed'}
                       or not definition.get('migratedForm')
                       or definition.get('instance', {}).get('status') != overlay.status):
@@ -282,7 +282,7 @@ def _check_writable(overlay, record, definition, *, allow_submitted_evidence=Fal
             or (definition.get('templateSync') or {}).get('status') == 'conflict'):
         return JsonResponse({'detail': 'Meeting intelligence is read-only at this review stage.'}, status=409)
     binding = binding_state(overlay)
-    if binding.get('status') == 'invalid-binding' and (not submitted or deferred_summary):
+    if binding.get('status') == 'invalid-binding' and (not submitted or preparing_addendum):
         return JsonResponse({'detail': binding['message'], 'code': 'INVALID_SUMMARY_BINDING'}, status=409)
     return None
 
@@ -446,11 +446,47 @@ def _single_call_ended(transcripts, reports, now):
     return True
 
 
+def fetch_verified_review_resources(record, *, native=False):
+    """Read the same verified Teams resources for a coach check or a background job."""
+    from .actual_session_resolution import review_meeting_target
+    from .graph_read_budget import graph_read_budget
+    from .migrated_session_scope import meeting_artifacts, validate_attendance_response
+    from .views import fetch_coach_meeting_graph_snapshot
+
+    identity = {}
+
+    def resolve(current):
+        return review_meeting_target(current, identity_out=identity, **({'native': True} if native else {}))
+
+    def transcript_ids(current, _reports, metadata):
+        target = identity.get('target')
+        if target is None:
+            return []
+        rows, _ = meeting_artifacts(current, {'artifacts': metadata}, target.online_meeting_id, trusted_fetch=True)
+        return [row['graph_artifact_id'] for row in rows if row.get('artifact_type') == 'transcript']
+
+    with graph_read_budget(40):
+        snapshot, error, status = fetch_coach_meeting_graph_snapshot(
+            record, target_error_handler=_graph_target_failure, transcript_collection_fetcher=_transcript_collection,
+            attendance_response_validator=validate_attendance_response, independent_resources=True,
+            target_resolver=resolve, transcript_content_selector=transcript_ids)
+    return snapshot, error, status, identity.get('target')
+
+
+def stamp_review_resources(record, snapshot, meeting_id, artifacts, reports):
+    from .migrated_session_scope import booking_fingerprint
+
+    markers = {'_lms_graph_event_id': record.graph_event_id, '_lms_verified_online_meeting_id': meeting_id,
+               '_lms_booking_fingerprint': booking_fingerprint(record)}
+    snapshot['artifacts'] = [{**row, 'metadata': {**(row.get('metadata') or {}), **markers}} for row in artifacts]
+    snapshot['attendanceReports'] = [{**row, **markers} for row in reports]
+
+
 @coach_access_required
 @require_POST
 def migrated_review_check_session(request, review_id):
     from coach_api.views import (
-        fetch_coach_meeting_graph_snapshot, openai_meeting_summary, meeting_summary_transcript_excerpt,
+        openai_meeting_summary, meeting_summary_transcript_excerpt,
         persist_coach_meeting_snapshots, stored_coach_meeting_snapshot, stored_coach_meeting_transcript_for_summary,
     )
 
@@ -496,27 +532,16 @@ def migrated_review_check_session(request, review_id):
     meeting_end = _meeting_end(record)
     if not meeting_end:
         return JsonResponse({'detail': 'The meeting needs a scheduled date and time before checking the session.'}, status=409)
-    from .migrated_session_scope import attendance_reports_for_refresh, snapshot_version, validate_attendance_response
+    from .migrated_session_scope import attendance_reports_for_refresh, snapshot_version
     previous = stored_coach_meeting_snapshot(record)
     expected_version = snapshot_version(previous)
     saved_generation = None
     if generate_summary:
         saved_generation = _saved_generation_context(
             record, previous, stored_coach_meeting_transcript_for_summary)
-    from .actual_session_resolution import review_meeting_target
     from .migrated_session_scope import (meeting_artifacts, meeting_reports,
                                          reconcile_meeting_reports)
-    verified_target = {}
-    def resolve_imported_target(current):
-        return review_meeting_target(current, identity_out=verified_target)
-    def meeting_transcript_ids(current, _attendance_reports, metadata_rows):
-        target = verified_target.get('target')
-        if target is None:
-            return []
-        selected_rows, _error = meeting_artifacts(current, {'artifacts': metadata_rows},
-            target.online_meeting_id, trusted_fetch=True)
-        return [row['graph_artifact_id'] for row in selected_rows
-                if row.get('artifact_type') == 'transcript']
+    target = None
     if saved_generation:
         # A verified saved transcript is sufficient for generation. Avoid all
         # Graph target resolution and resource refresh on this path.
@@ -527,16 +552,7 @@ def migrated_review_check_session(request, review_id):
         snapshot['partial'] = False
         error, status_code = None, 200
     else:
-        from .graph_read_budget import graph_read_budget
-
-        # Target verification and several independent Graph resources run in
-        # series. Keep their combined wait below the request gateway deadline;
-        # unavailable resources remain explicit partial results for retry.
-        with graph_read_budget(40):
-            snapshot, error, status_code = fetch_coach_meeting_graph_snapshot(
-                record, target_error_handler=_graph_target_failure, transcript_collection_fetcher=_transcript_collection,
-                attendance_response_validator=validate_attendance_response, independent_resources=True,
-                target_resolver=resolve_imported_target, transcript_content_selector=meeting_transcript_ids)
+        snapshot, error, status_code, target = fetch_verified_review_resources(record)
     if error:
         code = error.get('code')
         if code == 'coach_online_meeting_unresolved':
@@ -550,7 +566,6 @@ def migrated_review_check_session(request, review_id):
         return response
     from .imported_review_start import has_start_evidence, start_locked
     errors = list(snapshot.get('errors') or [])
-    target = verified_target.get('target')
     if target is None and not saved_generation:
         return JsonResponse({'detail': 'The linked Teams meeting identity is unavailable.',
                              'code': 'MEETING_TARGET_UNVERIFIED'}, status=409)
@@ -569,13 +584,7 @@ def migrated_review_check_session(request, review_id):
     if report_error:
         errors.append('Some Teams attendance reports were incomplete and were skipped.')
     from .migrated_session_scope import booking_fingerprint
-    snapshot['artifacts'] = [{**row, 'metadata': {**(row.get('metadata') or {}),
-        '_lms_graph_event_id': record.graph_event_id,
-        '_lms_verified_online_meeting_id': meeting_id,
-        '_lms_booking_fingerprint': booking_fingerprint(record)}} for row in selected_fresh]
-    snapshot['attendanceReports'] = [{**row, '_lms_graph_event_id': record.graph_event_id,
-        '_lms_verified_online_meeting_id': meeting_id,
-        '_lms_booking_fingerprint': booking_fingerprint(record)} for row in selected_reports]
+    stamp_review_resources(record, snapshot, meeting_id, selected_fresh, selected_reports)
     snapshot['partial'] = bool(snapshot.get('partial') or media_error or report_error)
     session = None  # Historical booked AI checks retain their existing contract.
 

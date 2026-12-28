@@ -1,0 +1,27 @@
+/* Retain the existing border, including validation colours, on pointer focus. */
+html[data-pointer-focus] :focus {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+html[data-pointer-focus] :is(input, textarea, select):focus:not([aria-invalid='true']):not(:invalid):not([class*='border-red-']):not([class*='border-rose-']):not([class*='border-destructive']) {
+  border-color: var(--pointer-focus-border, revert-layer) !important;
+}
+
+html[data-pointer-focus] [data-search-field]:focus-within {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* Important declarations in the enrolment layer take precedence over
+   unlayered important rules, so override its shared field treatment here. */
+@layer workspace-enrolment {
+  html[data-pointer-focus] .workspace-shell:not([data-workspace-role='curriculum']):not(:has([data-audit-home='/workspace/auditor-copy'])) .workspace-main :where(input, textarea, select):focus:not([aria-invalid='true']):not(:invalid):not([class*='border-red-']):not([class*='border-rose-']):not([class*='border-destructive']) {
+    border-color: var(--pointer-focus-border, var(--enrolment-ui-border)) !important;
+  }
+
+  html[data-pointer-focus] [data-search-field]:focus-within {
+    outline: none !important;
+    box-shadow: none !important;
+  }
+}

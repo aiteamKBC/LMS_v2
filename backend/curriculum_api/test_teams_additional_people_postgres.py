@@ -70,6 +70,37 @@ class AdditionalMeetingPeopleTests(CurriculumTeamsRequestTestCase):
     def component(self, identity='COMP-PEOPLE-OWN'):
         return views.authoring_fetch_all(views.AUTHORING_COMPONENTS_TABLE, 'id=%s', [identity], ensure_tables=False)[0]
 
+    def test_background_cadence_preserves_targeted_and_live_checks(self):
+        now = refresh.time.time()
+        saved = {'status': 'synced', 'attemptEpoch': now - 600}
+        self.cached.get_many.return_value = {f'teams-people-sync:{self.live_id}': saved}
+        with connection.cursor() as cursor:
+            cursor.execute("""UPDATE curriculum.live_sessions SET
+                start_datetime=timezone('UTC',now())-interval '1 day',
+                updated_at=timezone('UTC',now())-interval '1 day' WHERE id=%s""", [self.live_id])
+        with patch.object(refresh, 'refresh_people', return_value={}) as check:
+            refresh.sync_due_people()
+            self.assertNotIn(self.live_id, [call.args[0] for call in check.call_args_list])
+            refresh.sync_due_people(series_ids=[self.live_id])
+            check.assert_called_with(self.live_id, automatic=True)
+            check.reset_mock()
+            with connection.cursor() as cursor:
+                cursor.execute("""UPDATE curriculum.live_sessions SET
+                    start_datetime=timezone('UTC',now())-interval '20 minutes',
+                    duration_minutes=90 WHERE id=%s""", [self.live_id])
+            refresh.sync_due_people()
+            self.assertIn(self.live_id, [call.args[0] for call in check.call_args_list])
+
+    def test_only_unchanged_successes_wait_for_four_hour_reconciliation(self):
+        synced = {'status': 'synced', 'attemptEpoch': 1000}
+        self.assertFalse(refresh._roster_due(synced, 15399, urgent=False, updated=999))
+        self.assertTrue(refresh._roster_due(synced, 15400, urgent=False, updated=999))
+        self.assertTrue(refresh._roster_due(synced, 1300, urgent=False, updated=1050))
+        self.assertTrue(refresh._roster_due({'status': 'failed', 'attemptEpoch': 1000},
+                                            1300, urgent=False, updated=0))
+        self.assertFalse(refresh._roster_due(synced, 1299, urgent=True, updated=1050))
+        self.assertTrue(refresh._roster_due({}, 1500, urgent=False, updated=None))
+
     def test_scheduled_worker_covers_additional_meetings_without_enabling_inactive_series(self):
         for identity, status, kind in (('CANCELLED', 'cancelled', 'week-additional'),
                                        ('WRONG-TYPE', 'week-meeting', 'live-session'),

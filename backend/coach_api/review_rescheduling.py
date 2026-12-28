@@ -54,6 +54,11 @@ def historical_record(record, attempt):
     previous.scheduled_date = attempt.scheduled_date
     previous.scheduled_time = attempt.scheduled_time
     previous.duration_minutes = attempt.duration_minutes
+    manifest = getattr(attempt, 'evidence_manifest', None)
+    provider = manifest.get('provider') if isinstance(manifest, dict) else None
+    if isinstance(provider, dict) and all(isinstance(provider.get(field), str) for field in ('meetingLink', 'organizer')):
+        previous.meeting_link = provider['meetingLink']
+        previous.graph_organizer_email = provider['organizer']
     return previous
 
 
@@ -135,7 +140,7 @@ def require_imported_in_progress_reschedule(record, *, overlay):
         raise LearnerCalendarConflict('The learner attended this meeting. It cannot be rescheduled.')
 
 
-def archive_booking(record, candidate, *, overlay=None):
+def archive_booking(record, candidate, *, overlay=None, retain_provider=False):
     """Called in the same transaction as the slot update; retries are idempotent."""
     if (record.scheduled_date, record.scheduled_time, record.duration_minutes) == (
             candidate.scheduled_date, candidate.scheduled_time, candidate.duration_minutes):
@@ -159,6 +164,12 @@ def archive_booking(record, candidate, *, overlay=None):
         except EvidenceConflict:
             raise LearnerCalendarConflict(
                 'Previous meeting resources could not be verified. Retry before rescheduling.') from None
+    if retain_provider:
+        # The old meeting may keep running in Outlook under a different URL
+        # and organizer from the new one. Retain the inputs to its fingerprint.
+        if not manifest:
+            manifest = {'schemaVersion': 1, 'source': 'appointment', 'bookingFingerprint': booking_fingerprint(record)}
+        manifest['provider'] = {'meetingLink': record.meeting_link, 'organizer': record.graph_organizer_email}
     try:
         with transaction.atomic():
             ReviewBookingReschedule.objects.get_or_create(
@@ -181,7 +192,9 @@ def evidence_manifests(record, attempts):
     for attempt in attempts:
         if getattr(attempt, 'evidence_manifest', {}) in ({}, None):
             continue
-        result.append(validated_manifest(historical_record(record, attempt), attempt))
+        manifest = validated_manifest(historical_record(record, attempt), attempt)
+        if manifest is not None:
+            result.append(manifest)
     return result
 
 

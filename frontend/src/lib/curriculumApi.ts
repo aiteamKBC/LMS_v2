@@ -4323,6 +4323,7 @@ export type CurriculumProgrammeInput = Partial<Pick<CurriculumProgramme, 'name' 
   requiredOtjh?: number | string | null;
 };
 export type CurriculumModuleInput = Partial<Pick<CurriculumModule, 'name' | 'weeks' | 'color' | 'notes' | 'coverImage'>> & CoursePricing & {
+  teamsTutorChange?: 'keep' | 'replace';
   calendarPolicy?: DeliveryCalendarPolicy | null;
   programmeId?: string;
   programmeName?: string;
@@ -5052,7 +5053,7 @@ export interface StaleTeamsCalendar {
 }
 
 export function updateCurriculumModule(id: string, input: CurriculumModuleInput) {
-  return patchJson<{ updated: boolean; module: CurriculumModule; revision?: string; teamsCalendarsToUpdate?: StaleTeamsCalendar[] }>(`/curriculum/modules/${encodeURIComponent(id)}/`, input);
+  return patchJson<{ updated: boolean; module: CurriculumModule; revision?: string; teamsTutorSync?: { updated: number; needsReview: number }; teamsCalendarsToUpdate?: StaleTeamsCalendar[] }>(`/curriculum/modules/${encodeURIComponent(id)}/`, input);
 }
 
 export interface FreeCourseConversionDestination {

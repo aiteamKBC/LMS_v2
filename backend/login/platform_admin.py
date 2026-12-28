@@ -701,6 +701,8 @@ def account_action(request, pk):
     actor = getattr(request, "login_account", None)
 
     if action == "resend-invitation":
+        if account.subject_type == "learner" and not account.is_active:
+            return _error("Restore LMS access before sending a learner invitation.", 409)
         # Re-issue and re-send. `send_invitation` supersedes any earlier unused
         # invitation, so the previous link dies rather than leaving two live —
         # the same guarantee the original send made.

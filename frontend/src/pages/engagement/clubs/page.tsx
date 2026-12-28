@@ -360,7 +360,7 @@ export default function EngagementClubsPage() {
       pageTitle="Learner Clubs" pageSubtitle="Local community clubs that bring nearby learners together to meet, network, and connect"
       userName={operator.name} userRole={operator.role}
     >
-      <div className="ml-0 mr-auto w-full !max-w-7xl p-4 sm:p-6 space-y-5">
+      <div className="w-full min-w-0 p-4 sm:p-6 space-y-5">
         <WorkspaceHeroBanner
           className="[&_.workspace-hero-description]:max-w-[70ch] [&_.workspace-hero-banner__stats]:gap-2 [&_.workspace-hero-metric]:flex-1"
           title="Learner Clubs"
