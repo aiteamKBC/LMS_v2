@@ -2,10 +2,13 @@
 
 Moved from engagement_api/feedback.py unchanged.
 """
+import logging
+from time import perf_counter
+
 from azure.core.exceptions import AzureError
 
 from django.conf import settings
-from django.db.models import Q
+from django.db.models import F, FilteredRelation, Prefetch, Q
 from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 from engagement_api.feedback_delivery import QR_SCHEDULE_SOURCE, lecture_after_form_creation
@@ -31,6 +34,7 @@ from engagement_api.feedback_forms.infrastructure.response_reads import (
 )
 from engagement_api.helpers import json_error
 from engagement_api.models import (
+    FeedbackAssignment,
     FeedbackDeliveryRecipient,
     FeedbackEventCampaign,
     FeedbackEventRecipient,
@@ -51,8 +55,11 @@ from engagement_api.permissions import (
 from engagement_api.sync_throttle import run_sync
 from learner_api import evidence_storage
 
+logger = logging.getLogger('engagement_api.feedback')
+
 
 def learner_forms(request):
+    started = perf_counter()
     lecture_only = _learner_feedback_lecture_only(request)
     learner_id, error = learner_read_scope(request)
     if error:
@@ -66,32 +73,52 @@ def learner_forms(request):
     learner_id = str(learner_id)
     now = timezone.now()
     items = []
+    accessible_modules = None
+
+    def sync_learner_modules(member_id):
+        # Keep eligibility local to this request. A throttled sync or one
+        # without templates still needs the normal access check below.
+        nonlocal accessible_modules
+        accessible_modules = sync_module_feedback(member_id)
+
     if not lecture_only:
-        run_sync('module', sync_module_feedback, learner_id)
+        scope_ready = perf_counter()
+        run_sync('module', sync_learner_modules, learner_id)
+        modules_ready = perf_counter()
         run_sync('review', _sync_review_feedback_deliveries, learner_id)
-        forms = _forms_queryset().filter(status='published', form_type='general').filter(
-            Q(assignments__target_type='all_learners') |
-            Q(assignments__target_type='learner', assignments__target_id=learner_id),
-        ).distinct()
-        forms = forms.filter(Q(start_date__isnull=True) | Q(start_date__lte=now))
+        reviews_ready = perf_counter()
+        # Match _assignment_for's earliest applicable assignment in one read.
+        # The list needs neither the question bank nor other learners' responses.
+        assignments = FeedbackAssignment.objects.select_related('form').filter(
+            Q(target_type='all_learners') | Q(target_type='learner', target_id=learner_id),
+            Q(form__start_date__isnull=True) | Q(form__start_date__lte=now),
+            form__status='published', form__form_type='general',
+        ).only(
+            'assigned_at', 'due_date', 'form__title', 'form__description', 'form__due_date',
+        ).order_by('-form__updated_at', 'assigned_at', 'pk')
+        first_assignments = {}
+        for assignment in assignments:
+            first_assignments.setdefault(assignment.form_id, assignment)
         responses = {r.form_id: r for r in FeedbackResponse.objects.filter(
-            enrolment_id=learner_id, delivery__isnull=True, event_recipient__isnull=True,
+            enrolment_id=learner_id, form_id__in=first_assignments, delivery__isnull=True, event_recipient__isnull=True,
             rsvp_recipient__isnull=True, review_delivery__isnull=True,
         )}
-        for form in forms:
-            assignment = _assignment_for(form, learner_id)
+        for assignment in first_assignments.values():
+            form = assignment.form
             response = responses.get(form.id)
             items.append({
                 'id': form.id, 'deliveryId': None, 'eventRecipientId': None,
                 'formType': 'general', 'moduleName': '',
                 'title': form.title, 'description': form.description,
                 'sessionTitle': '', 'sessionStartsAt': None,
-                'assignedAt': _iso(assignment.assigned_at if assignment else None),
-                'dueDate': _iso((assignment.due_date if assignment else None) or form.due_date),
+                'assignedAt': _iso(assignment.assigned_at),
+                'dueDate': _iso(assignment.due_date or form.due_date),
                 'status': 'completed' if response and response.status == 'completed' else ('in_progress' if response else 'not_started'),
                 'responseId': response.id if response else None,
             })
-    recipients = list(FeedbackDeliveryRecipient.objects.select_related('delivery__form').filter(
+    # Each delivery has at most one response per learner. Keep the learner
+    # condition on the LEFT JOIN so unanswered requests stay in the list.
+    recipients = FeedbackDeliveryRecipient.objects.select_related('delivery__form').filter(
         enrolment_id=learner_id, revoked_at__isnull=True,
         delivery__status='open',
         delivery__form__status='published',
@@ -100,13 +127,16 @@ def learner_forms(request):
         (Q(delivery__form__start_date__isnull=True) | Q(delivery__form__start_date__lte=now))
         & (Q(delivery__form__form_type='post_lecture', delivery__available_at__lte=now)
            | Q(delivery__form__form_type__in=MODULE_FORM_TYPES, available_at__lte=now)),
-    ).order_by('-delivery__available_at', '-assigned_at'))
-    delivery_responses = {
-        r.delivery_id: r for r in FeedbackResponse.objects.filter(
-            enrolment_id=learner_id, delivery_id__in=[item.delivery_id for item in recipients],
-        )
-    }
-    accessible_modules = None
+    ).only(
+        'assigned_at', 'due_date', 'available_at', 'public_claimed_at', 'delivery__attendance_source',
+        'delivery__starts_at', 'delivery__module_catalogue_id', 'delivery__module_name', 'delivery__session_title',
+        'delivery__form__form_type', 'delivery__form__created_at', 'delivery__form__module_name',
+        'delivery__form__title', 'delivery__form__description', 'delivery__form__due_date',
+    ).alias(
+        own_response=FilteredRelation('delivery__responses', condition=Q(delivery__responses__enrolment_id=learner_id)),
+    ).annotate(
+        response_id=F('own_response__id'), response_status=F('own_response__status'),
+    ).order_by('-delivery__available_at', '-assigned_at')
     for recipient in recipients:
         delivery, form = recipient.delivery, recipient.delivery.form
         if form.form_type == 'post_lecture' and getattr(delivery, 'attendance_source', '') == QR_SCHEDULE_SOURCE:
@@ -123,7 +153,6 @@ def learner_forms(request):
                 accessible_modules = assigned_active_module_ids(learner_id)
             if delivery.module_catalogue_id not in accessible_modules:
                 continue
-        response = delivery_responses.get(delivery.id)
         items.append({
             'id': form.id, 'deliveryId': delivery.id,
             'formType': form.form_type,
@@ -133,29 +162,26 @@ def learner_forms(request):
             'sessionStartsAt': _iso(recipient.available_at if form.form_type in MODULE_FORM_TYPES else delivery.starts_at),
             'assignedAt': _iso(recipient.assigned_at),
             'dueDate': None if form.form_type in MODULE_FORM_TYPES else _iso(recipient.due_date or form.due_date),
-            'status': 'completed' if response and response.status == 'completed' else ('in_progress' if response else 'not_started'),
-            'responseId': response.id if response else None,
+            'status': recipient.response_status or 'not_started',
+            'responseId': recipient.response_id,
             'eventRecipientId': None,
         })
     if lecture_only:
         return JsonResponse({'forms': items})
-    review_deliveries = list(FeedbackReviewDelivery.objects.select_related('form').filter(
+    review_deliveries = FeedbackReviewDelivery.objects.select_related('form').filter(
         enrolment_id=learner_id, form__status='published',
     ).filter(
         Q(form__start_date__isnull=True) | Q(form__start_date__lte=now),
-    ).order_by('-completed_at', '-assigned_at'))
-    review_responses = {}
-    if review_deliveries:
-        review_responses = {
-            response.review_delivery_id: response
-            for response in FeedbackResponse.objects.filter(
-                enrolment_id=learner_id,
-                review_delivery_id__in=[item.id for item in review_deliveries],
-            )
-        }
+    ).only(
+        'review_name', 'review_type', 'completed_at', 'assigned_at', 'form__form_type',
+        'form__title', 'form__description', 'form__due_date',
+    ).alias(
+        own_response=FilteredRelation('responses', condition=Q(responses__enrolment_id=learner_id)),
+    ).annotate(
+        response_id=F('own_response__id'), response_status=F('own_response__status'),
+    ).order_by('-completed_at', '-assigned_at')
     for review_delivery in review_deliveries:
         form = review_delivery.form
-        response = review_responses.get(review_delivery.id)
         items.append({
             'id': form.id, 'deliveryId': None,
             'reviewDeliveryId': review_delivery.id, 'eventRecipientId': None,
@@ -165,10 +191,13 @@ def learner_forms(request):
             'sessionStartsAt': _iso(review_delivery.completed_at),
             'assignedAt': _iso(review_delivery.assigned_at),
             'dueDate': _iso(form.due_date),
-            'status': 'completed' if response and response.status == 'completed' else ('in_progress' if response else 'not_started'),
-            'responseId': response.id if response else None,
+            'status': review_delivery.response_status or 'not_started',
+            'responseId': review_delivery.response_id,
         })
-    event_recipients = list(FeedbackEventRecipient.objects.select_related('event').filter(
+    open_campaigns = FeedbackEventCampaign.objects.select_related('form').filter(
+        status='open', form__status='published', form__form_type='post_event',
+    ).only('event_id', 'created_at', 'form__title', 'form__description', 'form__due_date').order_by('form__title', 'form_id')
+    event_recipients = FeedbackEventRecipient.objects.select_related('event').filter(
         enrolment_id=learner_id, revoked_at__isnull=True,
         # Preparing an event roster is enough to assign its forms to an
         # authenticated learner. Only guests need the later email-publish step.
@@ -176,17 +205,15 @@ def learner_forms(request):
         event__feedback_campaigns__status='open',
         event__feedback_campaigns__form__status='published',
         event__feedback_campaigns__form__form_type='post_event',
-    ).distinct().order_by('-invitation_sent_at', '-updated_at'))
+    ).only(
+        'event__title', 'invitation_sent_at', 'updated_at', 'invite_status', 'created_at',
+    ).distinct().order_by('-invitation_sent_at', '-updated_at').prefetch_related(
+        Prefetch('event__feedback_campaigns', queryset=open_campaigns, to_attr='open_feedback_campaigns'),
+        Prefetch('responses', queryset=FeedbackResponse.objects.filter(enrolment_id=learner_id), to_attr='learner_responses'),
+    )
     for recipient in event_recipients:
-        campaigns = FeedbackEventCampaign.objects.select_related('form').filter(
-            event=recipient.event, status='open', form__status='published', form__form_type='post_event',
-        ).order_by('form__title', 'form_id')
-        responses = {
-            response.form_id: response for response in FeedbackResponse.objects.filter(
-                event_recipient=recipient, enrolment_id=learner_id,
-            )
-        }
-        for campaign in campaigns:
+        responses = {response.form_id: response for response in recipient.learner_responses}
+        for campaign in recipient.event.open_feedback_campaigns:
             form = campaign.form
             response = responses.get(form.id)
             items.append({
@@ -210,12 +237,15 @@ def learner_forms(request):
             })
     # These sources are queried independently. Keep newly assigned work at the
     # top instead of appending a new event below an older feedback backlog.
-    attendee_recipients = FeedbackEventRecipient.objects.select_related('form').filter(
+    attendee_recipients = list(FeedbackEventRecipient.objects.select_related('form').filter(
         enrolment_id=learner_id, revoked_at__isnull=True, form__form_type='attendee_feedback',
         form__status='published', form__is_current=True,
-    ).filter(Q(form__start_date__isnull=True) | Q(form__start_date__lte=now))
+    ).filter(Q(form__start_date__isnull=True) | Q(form__start_date__lte=now)).only(
+        'created_at', 'form__form_type', 'form__title', 'form__description', 'form__due_date',
+    ))
     attendee_responses = {row.event_recipient_id: row for row in FeedbackResponse.objects.filter(
-        enrolment_id=learner_id, form__form_type='attendee_feedback', event_recipient__isnull=False,
+        enrolment_id=learner_id, form__form_type='attendee_feedback',
+        event_recipient_id__in=[recipient.pk for recipient in attendee_recipients],
     )}
     for recipient in attendee_recipients:
         form, response = recipient.form, attendee_responses.get(recipient.id)
@@ -227,7 +257,17 @@ def learner_forms(request):
             'responseId': response.id if response else None,
         })
     items.sort(key=lambda item: item.get('assignedAt') or '', reverse=True)
-    return JsonResponse({'forms': items})
+    response = JsonResponse({'forms': items})
+    if settings.DEBUG:
+        finished = perf_counter()
+        total_ms = (finished - started) * 1000
+        if total_ms >= settings.SLOW_REQUEST_THRESHOLD_MS:
+            logger.info(
+                'Slow learner feedback total_ms=%.0f scope_ms=%.0f modules_ms=%.0f reviews_ms=%.0f list_ms=%.0f',
+                total_ms, (scope_ready - started) * 1000, (modules_ready - scope_ready) * 1000,
+                (reviews_ready - modules_ready) * 1000, (finished - reviews_ready) * 1000,
+            )
+    return response
 
 
 def learner_form_detail(request, pk=None, delivery_id=None, event_recipient_id=None, review_delivery_id=None):

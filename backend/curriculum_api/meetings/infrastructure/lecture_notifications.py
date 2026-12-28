@@ -107,7 +107,7 @@ def _receive_graph(cursor, item, tenant, authenticated=False):
             return _reject('unsupported_lifecycle')
         metric_event('graph_watch_alarm', stage=kind, reason=lifecycle)
         if kind in ('calls', 'calendar'):
-            from . import graph_watches
+            from curriculum_api import graph_watches
             graph_watches.lifecycle(cursor, sid, series, kind, lifecycle)
             if kind == 'calendar':
                 return graph_watches.calendar_hint(cursor, series, item)
@@ -121,10 +121,10 @@ def _receive_graph(cursor, item, tenant, authenticated=False):
         _save(cursor, fingerprint(str(sid), lifecycle, item.get('subscriptionExpirationDateTime')), series, 'lifecycle')
         return True
     if kind == 'calendar':
-        from .graph_watches import calendar_hint
+        from curriculum_api.graph_watches import calendar_hint
         return calendar_hint(cursor, series, item) or _reject('calendar_payload')
     if kind == 'calls':
-        from .graph_rich import call_event
+        from curriculum_api.graph_rich import call_event
         if not authenticated or item.get('changeType') != 'updated':
             return _reject('publisher')
         event = call_event(item.get('encryptedContent'))
@@ -165,7 +165,7 @@ def graph(request):
         tenant = settings['tenant_id']
         authenticated = False
         if graph_delivery.calls_enabled() and any(isinstance(i, dict) and 'encryptedContent' in i for i in items):
-            from .graph_rich import verified
+            from curriculum_api.graph_rich import verified
             authenticated = verified(body.get('validationTokens'), tenant, settings.get('client_id'))
         # Exact copies within one delivery require only one binding check.
         # Persistent keys still handle reordered objects and later replays.

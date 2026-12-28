@@ -14,7 +14,7 @@ def event_mailbox(record, default):
 def read_occurrence(mailbox, event_id):
     from coach_api.shared.infrastructure.graph_client import microsoft_graph_request
     path = f"users/{quote(mailbox, safe='')}/events/{quote(event_id, safe='')}"
-    event = microsoft_graph_request('GET', path + '?$select=id,iCalUId,subject,start,end,isCancelled,isAllDay,'
+    event = microsoft_graph_request('GET', path + '?$select=id,changeKey,iCalUId,subject,start,end,isCancelled,isAllDay,'
                                     'sensitivity,isOrganizer,organizer,attendees,onlineMeeting,onlineMeetingUrl,webLink',
                                     extra_headers={'Prefer': 'outlook.timezone="UTC", IdType="ImmutableId"'})
     if not isinstance(event, dict) or not event.get('id'):

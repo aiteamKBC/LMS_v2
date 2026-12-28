@@ -16,6 +16,7 @@ from engagement_api.helpers import json_error
 from engagement_api.models import FeedbackForm
 from engagement_api.module_feedback import MODULE_FORM_TYPES, sync_module_feedback
 from engagement_api.permissions import require_staff
+from engagement_api.review_feedback import EMPLOYER_REVIEW_FORM_TYPE
 from engagement_api.sync_throttle import run_sync
 from learner_api.models import EnrolmentUser
 
@@ -30,8 +31,8 @@ def form_recipients(request, pk):
         return json_error('Feedback form not found.', status=404)
     grouping = request.GET.get('groupBy')
     if grouping in {'coach', 'day'}:
-        if form.form_type != 'post_mcm_review':
-            return json_error('This grouping is available for Monthly Coaching Meeting feedback only.')
+        if form.form_type not in {'post_mcm_review', 'post_progress_review', EMPLOYER_REVIEW_FORM_TYPE}:
+            return json_error('This grouping is available for MCM and Progress Review feedback only.')
         try:
             page = max(int(request.GET.get('page', 1)), 1)
             page_size = min(max(int(request.GET.get('pageSize', 25)), 1), 100)
@@ -48,6 +49,10 @@ def form_recipients(request, pk):
             except (TypeError, ValueError) as exc:
                 return json_error(str(exc))
         rows = _form_recipient_rows(form)
+        if form.form_type == EMPLOYER_REVIEW_FORM_TYPE:
+            # Only line manager deliveries belong in this report. Keep the
+            # manager and the notification key pinned to each individual review.
+            rows = [row for row in rows if row.get('recipientType') == 'employer']
         # One scoped scalar lookup, including both learner types. No ownership,
         # review history, assignment or response records are changed by this view.
         learner_ids = {row['learnerId'] for row in rows}

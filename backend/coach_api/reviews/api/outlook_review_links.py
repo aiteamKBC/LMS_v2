@@ -20,8 +20,9 @@ from coach_api.reviews.domain.outlook_occurrence import (  # noqa: F401
     teams_url)
 from coach_api.reviews.infrastructure.outlook_occurrences import event_mailbox, read_occurrence  # noqa: F401
 from coach_api.reviews.application.outlook_review_linking import (  # noqa: F401
-    UK, assigned_profile, check_outlook_review_slot, imported_move_overlay, invites_another_learner,
-    learner_catchup_ids, link_review, log, refresh_booking, register_lms_review_bookings, review_booking_revision, slot)
+    UK, _calendar_evidence_keys, assigned_profile, bookings_for_occurrence, check_outlook_review_slot,
+    imported_move_overlay, invites_another_learner, learner_catchup_ids, link_review, lock_review_occurrence, log,
+    refresh_booking, register_lms_review_bookings, review_booking_revision, slot, verify_linkable_occurrence)
 
 
 @coach_access_required
@@ -44,6 +45,7 @@ def calendar_feed(request):
         catchups = learner_catchup_ids(owner, events)
         ids = [event.get('id') for event in events]
         keys = [key for event in events for key in occurrence_keys(event)]
+        evidence_keys = _calendar_evidence_keys(keys)
         rows = CoachCalendarEvent.objects.filter(owner_email__iexact=owner).filter(
             Q(graph_event_id__in=ids) | Q(idempotency_key__in=keys)
             | Q(scheduled_date__range=(first-timedelta(days=1), last))
@@ -79,6 +81,7 @@ def calendar_feed(request):
                 booking_slot = None
             hidden = event.get('sensitivity', 'normal') != 'normal'
             keypair = occurrence_keys(event)
+            evidence_linked = not hidden and evidence_keys is not None and bool(keypair and keypair[0] in evidence_keys)
             row = by_id.get(event['id']) or next((by_key[k] for k in keypair if k in by_key), None)
             matches = by_slot.get((teams_url(event), *booking_slot), []) if booking_slot else []
             if not row and len(matches) == 1:
@@ -101,11 +104,15 @@ def calendar_feed(request):
                 'eventKey': row['event_key'] if row else None,
                 'organizerManaged': bool(row and (row['idempotency_key'] or '').startswith(PREFIX + 'guest:')),
                 'meetingLink': '' if hidden else teams_url(event),
-                'reference': calendar_reference(context) if booking_slot and not row and not matches and kind != 'LECTURE' and linkable(event) else None,
+                'evidenceLinked': evidence_linked,
+                'bookingLinkAllowed': evidence_keys is not None and booking_slot is not None,
+                'reference': calendar_reference(context) if evidence_keys is not None and not evidence_linked and not row and not matches
+                and kind != 'LECTURE' and linkable(event) else None,
             })
         if jobs:
             ensure_jobs(jobs, include_result=False, background=True)
-        response = JsonResponse({'events': result, 'reviewBookingRevision': review_booking_revision(owner)})
+        response = JsonResponse({'events': result, 'reviewBookingRevision': review_booking_revision(owner),
+                                 'evidenceLinksAvailable': evidence_keys is not None})
         response['Cache-Control'] = 'private, no-store'
         return response
     except (RuntimeError, TimeoutError, ValueError, KeyError):
@@ -123,6 +130,7 @@ def link(request):
     from coach_api.shared.api.requests import parse_json_body
     from coach_api.shared.api.validation import ObjectValidator, ValidationError
     from coach_api.imported_meeting_ownership import MeetingOwnershipError
+    from coach_api.review_meeting_evidence import attach_evidence
     owner = authenticated_coach_email(request).strip().casefold()
     try:
         data = parse_json_body(request)
@@ -131,6 +139,9 @@ def link(request):
         key = validator.text('reviewKey', required=True, max_length=255)
         token = validator.text('reference', required=True, max_length=8192)
         validator.check()
+        purpose = data.get('purpose', 'booking')
+        if purpose not in ('booking', 'evidence'):
+            raise ValueError('Invalid meeting link purpose.')
         context = read_reference(token)
     except (ValidationError, signing.BadSignature, KeyError, ValueError, TypeError):
         return JsonResponse({'detail': 'Refresh the calendar and select a meeting and review.'}, status=400)
@@ -140,7 +151,10 @@ def link(request):
         mailbox = microsoft_user(owner)
         event = read_occurrence(mailbox, context['event'])
         admin_id = request.coach_view_as_admin.id if is_coach_view_as(request) else None
-        link_review(owner, learner_id, key, context, event, mailbox, linked_by_admin_id=admin_id)
+        if purpose == 'evidence':
+            attach_evidence(owner, learner_id, key, context, event, linked_by_admin_id=admin_id)
+        else:
+            link_review(owner, learner_id, key, context, event, mailbox, linked_by_admin_id=admin_id)
     except (ReviewIdentityConflict, IntegrityError, MeetingOwnershipError):
         return JsonResponse({'detail': 'The meeting association could not be confirmed. Refresh the timeline.'}, status=409)
     except (ValueError, LearnerCalendarConflict, ReviewCreationBlocked, ReviewTemplateUnavailableError) as exc:
