@@ -252,7 +252,7 @@ describe('learner loading and recovery', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: Parameters<typeof globalThis.fetch>[0]) => {
       const url = String(input);
       const data = isDashboardHeader(url)
-        ? { ...headerFixture(), modules: [], moduleLabel: 'Current module' }
+        ? { ...headerFixture(), modules: [], moduleLabel: 'Current module', initialWeeklyModuleId: 'PAST' }
         : payload(url);
       return new Response(JSON.stringify(data));
     }));
@@ -261,6 +261,8 @@ describe('learner loading and recovery', () => {
     const hero = within(await screen.findByLabelText('Learner programme'));
     expect(await hero.findByText('No current module')).toBeVisible();
     expect(hero.getByRole('link', { name: 'View all' })).toBeVisible();
+    expect(await screen.findByText(/Weekly learning will appear when your next module starts/)).toBeVisible();
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => /\/dashboard\/.*\/weekly\//.test(String(url)))).toBe(false);
   });
 
   it('uses the learner start date and SSOT planned end date in the learner programme header', async () => {
@@ -755,6 +757,8 @@ describe('learner loading and recovery', () => {
       const url = String(input);
       const fullDetail = url.includes('/learner-detail/') && !url.includes('content=summary');
       if (fullDetail) throw new Error('Dashboard must not load lesson graphs');
+      if (isDashboardHeader(url)) return new Response(JSON.stringify({ ...headerFixture(),
+        modules: [{ id: 'CURRENT', title: 'Current module' }], moduleLabel: 'Current module', initialWeeklyModuleId: 'CURRENT' }));
       if (/\/learner-(summary|detail)\//.test(url)) return new Response(JSON.stringify({ ...detail(), studentActivityAvailable: true }));
       if (url.includes('/student-activity/')) return new Response(JSON.stringify({ learner_name: 'Test learner', count: 0,
         unique_activity_count: 0, module_count: 0, completed_count: 0, actual_total: null, planned_total: null,

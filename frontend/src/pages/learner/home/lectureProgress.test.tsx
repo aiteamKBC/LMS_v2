@@ -45,26 +45,18 @@ describe('learner lecture progress cards', () => {
     expect(screen.getByRole('link', { name: /Activities completed/ })).toHaveTextContent('1 of 2');
   });
 
-  it('shows the same separate summary in Overview without adding free modules to the programme picker', () => {
-    const payload = { ...dashboardOverviewFixture(), freeCourses };
-    render(<OverviewCharts payload={payload} freeCoursesHref="/learner/my-learning?mode=free" />, { wrapper });
-    const free = within(screen.getByRole('region', { name: 'Free courses progress' }));
-    expect(free.getByText(/Modules completed/)).toHaveTextContent('0 of 3 Modules completed');
-    expect(free.getByText(/Activities completed/)).toHaveTextContent('3 of 146 Activities completed');
-    expect(within(screen.getByRole('combobox', { name: 'Select module' })).getAllByRole('option')).toHaveLength(payload.modules.length);
-    expect(free.getByRole('link')).toHaveAttribute('href', '/learner/my-learning?mode=free');
-  });
-
-  it('distinguishes known empty Free Courses from an older payload without a summary', () => {
-    const view = render(<OverviewCharts payload={dashboardOverviewFixture()} />, { wrapper });
+  it.each([
+    ['assigned', freeCourses],
+    ['empty', { modules: { completed: 0, total: 0 }, activities: { completed: 0, total: 0 } }],
+    ['unavailable', null],
+    ['omitted', undefined],
+  ] as const)('keeps Free Courses out of Programme progress when the summary is %s', (_state, summary) => {
+    const payload = { ...dashboardOverviewFixture(), freeCourses: summary };
+    render(<OverviewCharts payload={payload} />, { wrapper });
+    expect(screen.getByRole('heading', { name: 'Programme progress' })).toBeVisible();
     expect(screen.queryByRole('region', { name: 'Free courses progress' })).not.toBeInTheDocument();
-    view.rerender(<OverviewCharts payload={{ ...dashboardOverviewFixture(), freeCourses: {
-      modules: { completed: 0, total: 0 }, activities: { completed: 0, total: 0 },
-    } }} />);
-    const free = within(screen.getByRole('region', { name: 'Free courses progress' }));
-    expect(free.getByText(/Modules completed/)).toHaveTextContent('0 of 0');
-    expect(free.getByText(/Activities completed/)).toHaveTextContent('0 of 0');
-    expect(free.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.queryByText('Free Courses')).not.toBeInTheDocument();
+    expect(within(screen.getByRole('combobox', { name: 'Select module' })).getAllByRole('option')).toHaveLength(payload.modules.length);
   });
 
   it('labels shared activity and module counts as whole programme including undated learning', () => {

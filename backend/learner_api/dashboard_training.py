@@ -444,6 +444,10 @@ def read_training(source, kind, owner, profile, request, module_id=None):
     subjects, _ = learning_facts(source, owner, profile, records, ids, subject_id=request.GET.get('subject') or None)
     displayed = display_modules(subjects, with_legacy_targets(subjects, modules, links=links),
                                 links, bounds, owner=owner)
+    from .dashboard_course_visibility import without_free_course_modules
+    # This is a programme chart, not the historical course inventory. Filter
+    # before choosing its dates/default selection; stored learning is untouched.
+    displayed = without_free_course_modules(displayed, owner['id'])
     requested = module_id if module_id is not None else request.GET.get('subject')
     reviews = schedule.plan_reviews(source, profile, ('mcr', 'progress-review', 'student-support'), header_only=True)
     targets = canonical.targets_for(owner)
