@@ -23,6 +23,7 @@ from .quality_ticket_schema import automation_schema_ready
 
 logger = logging.getLogger(__name__)
 INTERVAL = 30
+QUALITY_RECOVERY_SECONDS = 4 * 3600
 BATCH_SIZE = 100
 _lock = threading.Lock()
 _wake = threading.Event()
@@ -107,7 +108,7 @@ def _closures():
 def _scheduled():
     due_names, wait = worker_clock.pending('quality', 'closures', 'portal')
     if not due_names:
-        return min(graph_wakeup.RECOVERY_SECONDS, wait)
+        return min(QUALITY_RECOVERY_SECONDS, wait)
     if not automation_schema_ready():
         return 120
     page = worker_clock.claim('quality') if 'quality' in due_names else None
@@ -117,7 +118,7 @@ def _scheduled():
             due = automation.FeedbackQualityTicket.objects.filter(
                 state__in=['pending', 'failed']).order_by('next_attempt_at').values_list(
                 'next_attempt_at', flat=True).first()
-            delay = graph_wakeup.RECOVERY_SECONDS
+            delay = QUALITY_RECOVERY_SECONDS
             if due:
                 delay = min(delay, max(5, (due-timezone.now()).total_seconds()))
             if not lecture_mail.deployed():
@@ -129,7 +130,7 @@ def _scheduled():
                     deadline = cursor.fetchone()[0]
                 if deadline:
                     delay = min(delay, max(5, (deadline-timezone.now()).total_seconds()))
-            page.finish(graph_wakeup.idle_wait(delay))
+            page.finish(delay)
         except Exception:
             page.finish(60)
             raise
@@ -137,7 +138,7 @@ def _scheduled():
         _portal_events()
     if 'closures' in due_names:
         _closures()
-    return min(graph_wakeup.RECOVERY_SECONDS, worker_clock.delay('quality', 'closures', 'portal'))
+    return min(QUALITY_RECOVERY_SECONDS, worker_clock.delay('quality', 'closures', 'portal'))
 
 
 def _loop():
@@ -149,7 +150,7 @@ def _loop():
             wait = 120 if graph_wakeup.enabled() else INTERVAL
             try:
                 if graph_wakeup.enabled():
-                    wait = graph_wakeup.idle_wait(_scheduled())
+                    wait = _scheduled()
                     if not listener.connected.is_set():
                         wait = min(wait, 120)
                 else:

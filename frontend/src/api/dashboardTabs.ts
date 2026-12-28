@@ -1,4 +1,5 @@
 import type { LearnerKind } from './learnerDetail';
+import type { FreeCourseProgress } from './learnerOverview';
 import { peekLearnerJson, readLearnerJson } from './learnerRead';
 
 type Count = { completed: number | null; total: number | null; percent: number | null };
@@ -34,6 +35,7 @@ export type DashboardOverviewPayload = {
   reviews: Count;
   modules: OverviewModule[];
   programme: Array<{ id: string; title: string; percent: number | null }>;
+  freeCourses?: FreeCourseProgress | null;
   hours: { months: Array<{ key: string; target: number | null; submitted: number | null; completed: number | null; verification?: number }>;
     planned: number | null; end: string };
   programmeStartDate: string | null; programmeEndDate: string | null;

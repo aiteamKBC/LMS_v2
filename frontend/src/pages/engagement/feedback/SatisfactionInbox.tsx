@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { feedbackApi, type SatisfactionRow } from '@/api/feedback';
-import { positiveId, useFeedbackNavigation } from '@/features/feedback/useFeedbackNavigation';
+import { positiveId, useFeedbackNavigation, useFeedbackOverlay } from '@/features/feedback/useFeedbackNavigation';
 import { useFeedbackTabResource } from '@/features/feedback/useFeedbackTabResource';
 
 const colours = {
@@ -76,8 +76,9 @@ function Review({ id, back, changed }: { id: number; back: () => void; changed: 
 }
 
 export function SatisfactionInbox() {
-  const { params, change, open, close } = useFeedbackNavigation();
+  const { params, change, open } = useFeedbackNavigation();
   const id = positiveId(params.get('satisfactionId'));
+  const close = useFeedbackOverlay(id !== null, 'satisfactionId');
   const page = positiveId(params.get('satPage')) ?? 1;
   const source = params.get('satSource') || 'all';
   const band = params.get('satBand') || 'all';
@@ -86,7 +87,7 @@ export function SatisfactionInbox() {
   const query = new URLSearchParams({ page: String(page), source, band, status }).toString();
   const load = useCallback(() => feedbackApi.satisfaction(query), [query]);
   const { data, error, reload } = useFeedbackTabResource(load, !id, revision, query);
-  if (id) return <Review key={id} id={id} back={() => close('satisfactionId')} changed={() => setRevision(value => value + 1)} />;
+  if (id) return <Review key={id} id={id} back={close} changed={() => setRevision(value => value + 1)} />;
 
   function filter(label: string, key: string, value: string, options: Record<string, string>) {
     return <label className="flex flex-col gap-1 text-xs font-semibold">{label}

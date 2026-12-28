@@ -194,12 +194,10 @@ def canonical_module_facts(source, profile, *, read_projection=None, as_of=None,
     return _module_progress_facts(activity, detail, current, progress, titles)
 
 
-def canonical_module_progress(source, profile, *, read_projection=None,
-                              attendance_register=None, attendance_module_ids=None):
-    """Keep the existing Dashboard/Coach response and counting rule unchanged."""
-    return canonical_module_facts(source, profile, read_projection=read_projection,
-        **({'attendance_register': attendance_register, 'attendance_module_ids': attendance_module_ids}
-           if attendance_register is not None else {}))['modules']
+def canonical_module_progress(source, profile):
+    """Use My Learning's visible catalogue for every live module summary."""
+    from .learning_progress import read_learning_progress
+    return read_learning_progress(source, profile)['modules']
 
 
 def compact_module_progress(rows):

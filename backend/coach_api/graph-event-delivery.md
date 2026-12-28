@@ -79,7 +79,7 @@ Use `python manage.py graph_worker_report --before before.jsonl --after after.js
 | Session scheduler | 96 quiet passes daily without earlier deadlines, previously 1,440. Active work can still need a 60-second follow-up | Compare time to processing, including weekend classes and missed signals. |
 | Recording integrity | Four sweep starts daily instead of 288 five-minute slices | Count pages, provider reads, confirmed repairs and transient failures. |
 | Video health | About 120 successful quiet heartbeats per day instead of 288 when enabled | Count incident reports separately. Heartbeats can advance the next session pass. |
-| Mail | A connected owner follows the earliest saved deadline, capped at 15 minutes. Fallback and active retries can run sooner. | Measure notices, accepted submissions, delays and uncertain outcomes separately. |
+| Mail | The lecture worker and its standby replicas follow the earliest saved mail deadline. Quiet periods use one recovery window every four hours. Finalised attendance signals the worker as soon as new or restored lecture assignments are saved. Earlier saved deadlines also wake the worker sooner. | Measure notices, accepted submissions, delays and uncertain outcomes separately. |
 
 These are schedule calculations. Empty Graph windows can still include renewals and late changes. Lower application traffic does not by itself eliminate ECS capacity charges or guarantee that the database can suspend.
 

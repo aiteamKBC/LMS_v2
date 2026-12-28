@@ -77,9 +77,9 @@ def module_memberships(wanted, learner_id=None):
         if learner is None:
             return {}
         return {str(learner.pk): set(plans._effective_plan_ids(learner, {})) & wanted}
-    from curriculum_api.learner_assignment_counts_sql import fetch_plan_facts, _effective_ids_from_fact
+    from curriculum_api.learner_assignment_counts_sql import fetch_plan_facts, _effective_ids_from_fact, _fact_key
     facts = fetch_plan_facts(wanted)
-    cache = dict(plans.group_module_ids_bulk({(fact['programme'], fact['grp']) for fact in facts}))
+    cache = dict(plans.group_module_ids_bulk({_fact_key(fact) for fact in facts}))
     result = {}
     for fact in facts:
         learner_id = str(fact['learner_id'])
@@ -106,6 +106,8 @@ def sync_module_feedback(learner_id=None):
     A module-specific published template overrides an all-modules template.
     The globally unique occurrence key prevents a version edit or retry from
     delivering the same module phase twice. Started responses keep their dates.
+    Return the learner's active module IDs if resolved during this sync, so
+    the calling list can use the same plan without a second directory read.
     """
     now = timezone.now()
     with transaction.atomic():
@@ -217,3 +219,5 @@ def sync_module_feedback(learner_id=None):
                         recipient.save(update_fields=['available_at'])
         if revoke_ids:
             FeedbackDeliveryRecipient.objects.filter(pk__in=revoke_ids, revoked_at__isnull=True).update(revoked_at=now)
+        if learner_id is not None:
+            return memberships.get(str(learner_id), set())

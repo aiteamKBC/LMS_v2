@@ -225,6 +225,7 @@ def sync_post_lecture_feedback(occurrence, attendees, *, attendance_finalized=Fa
                     delivery.tutor_name = ''
                     delivery.save(update_fields=['tutor_name'])
                 enqueue(delivery, scheduled_name)
+                wake_mail = True
             if created:
                 _pin_delivery_questions(delivery, form)
             else:
@@ -238,9 +239,12 @@ def sync_post_lecture_feedback(occurrence, attendees, *, attendance_finalized=Fa
                     cursor.execute('''SELECT 1 FROM "Feedback".lecture_mail_activation
                                       WHERE starts_at <= %s''', [delivery.starts_at])
                     dedicated_mail = cursor.fetchone() is not None
-            revoked_count += FeedbackDeliveryRecipient.objects.filter(
-                delivery=delivery, revoked_at__isnull=True, public_claimed_at__isnull=True,
-            ).exclude(learner_id__in=learners).update(revoked_at=timezone.now())
+            recipients = FeedbackDeliveryRecipient.objects.filter(delivery=delivery, public_claimed_at__isnull=True)
+            if use_evidence and not wake_mail and learners:
+                wake_mail = recipients.filter(learner_id__in=learners, revoked_at__isnull=False).exists()
+            revoked_count += recipients.filter(revoked_at__isnull=True).exclude(
+                learner_id__in=learners,
+            ).update(revoked_at=timezone.now())
             for learner_id, learner in learners.items():
                 attendee = attendees_by_id[learner_id]
                 recipient, added = FeedbackDeliveryRecipient.objects.update_or_create(
@@ -255,7 +259,7 @@ def sync_post_lecture_feedback(occurrence, attendees, *, attendance_finalized=Fa
                 )
                 if added and delivery.attendance_source != QR_SCHEDULE_SOURCE and not dedicated_mail:
                     queue_delivery_recipient(recipient, delivery, occurrence.ends_at or occurrence.starts_at)
-                if dedicated_mail and (added or provisional):
+                if use_evidence and added:
                     wake_mail = True
                 recipient_count += 1
     if wake_mail:

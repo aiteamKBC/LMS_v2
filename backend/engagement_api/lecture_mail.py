@@ -4,7 +4,6 @@ from datetime import timedelta
 import logging
 import os
 import threading
-import time
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -186,30 +185,34 @@ def _loop():
     listener = graph_wakeup.Listener(mail=wake.set).start()
     owner = uuid4()
     while deployed():
-        delay = 30
+        delay = lecture_clock.MIN_MAIL_WAIT_SECONDS
         try:
             mode = lecture_clock.claim(owner)
             if mode == 'standby':
-                delay = 900 if listener.connected.is_set() else 150
+                # Keep the standby backoff if reading the deadlines fails.
+                delay = graph_wakeup.RECOVERY_SECONDS if listener.connected.is_set() else 150
+                delay = lecture_clock.idle_delay(standby=True)
                 continue
+            retry_soon = False
             try:
                 from .learner_review_mail import tick
                 tick(os.environ['FRONTEND_URL'])
             except Exception as exc:
+                retry_soon = True
                 logger.warning('Learner review mail will retry (%s).', type(exc).__name__)
             if mode == 'idle':
-                if listener.connected.is_set():
+                if not retry_soon:
                     delay = lecture_clock.idle_delay()
                 continue
             try:
                 process_pending(limit=5)
             except Exception as exc:
+                retry_soon = True
                 logger.warning('Lecture matching will retry (%s).', type(exc).__name__)
             result = dispatch(origin=os.environ['FRONTEND_URL'], send=True)
             if mode == 'active':
-                lecture_clock.finish(owner, result)
-                if listener.connected.is_set():
-                    delay = lecture_clock.idle_delay()
+                lecture_clock.finish(owner, result, retry_soon=retry_soon)
+                delay = lecture_clock.idle_delay()
             if any(result.get(k) for k in ('failed', 'uncertain', 'mail_not_configured')):
                 logger.warning('Lecture feedback email outcomes %s', result)
             elif result.get('sent') or result.get('retry'):
@@ -218,7 +221,7 @@ def _loop():
             logger.warning('Lecture dispatch will retry (%s).', type(exc).__name__)
         finally:
             connections.close_all()
-            wake.wait(graph_wakeup.idle_wait(delay) if listener.connected.is_set() else delay)
+            wake.wait(delay)
             wake.clear()
     listener.close()
 

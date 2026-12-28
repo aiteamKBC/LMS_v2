@@ -203,8 +203,8 @@ describe('Feedbacks workspace', () => {
     expect(feedbackApi.createQualityTicket).not.toHaveBeenCalled();
   });
 
-  it('refreshes external closure in the table and idle detail panel', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  it('refreshes the open ticket and checks stale table states after returning to the list', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
     show(); await loaded(); const panel = await openTicket();
     await within(panel).findByLabelText('Ticket status');
@@ -212,6 +212,9 @@ describe('Feedbacks workspace', () => {
     vi.mocked(feedbackApi.qualityTicketDetail).mockResolvedValue({ ticket: summary(1, 'Closed'), assignees: [] });
     await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
     expect(within(panel).getByLabelText('Ticket status')).toHaveValue('Closed');
+    expect(feedbackApi.qualityTickets).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Close Feedback response' }));
+    await waitFor(() => expect(feedbackApi.qualityTickets).toHaveBeenCalledTimes(2));
     fireEvent.click(screen.getByRole('button', { name: /Closed tickets/ }));
     expect(screen.getByText('Synthetic Learner One')).toBeInTheDocument();
     expect(screen.getByText('Synthetic Employer Two')).toBeInTheDocument();
@@ -388,6 +391,18 @@ it('loads only one ticket and its answers from a direct link', async () => {
   await loaded();
   expect(feedbackApi.insightsDashboard).toHaveBeenCalledWith({ includeForms: true, classificationsOnly: true });
   expect(screen.queryByText('Synthetic Learner Three')).not.toBeInTheDocument();
+});
+
+it('returns from a pasted ticket to its filtered Quality list on browser Back', async () => {
+  render(<MemoryRouter initialEntries={['/curriculum/quality-demo?view=feedbacks&scope=open&response=1']}>
+    <HistoryControls /><FeedbacksPage />
+  </MemoryRouter>);
+  await screen.findByLabelText('Ticket status');
+  expect(feedbackApi.insightsDashboard).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Browser back'));
+  await loaded();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByTestId('url').textContent).toBe('?view=feedbacks&scope=open');
 });
 
 it('restores the ticket list and private search after Back, protecting a draft first', async () => {
