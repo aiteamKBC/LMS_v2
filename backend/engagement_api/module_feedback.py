@@ -77,9 +77,9 @@ def module_memberships(wanted, learner_id=None):
         if learner is None:
             return {}
         return {str(learner.pk): set(plans._effective_plan_ids(learner, {})) & wanted}
-    from curriculum_api.learner_assignment_counts_sql import fetch_plan_facts, _effective_ids_from_fact
+    from curriculum_api.learner_assignment_counts_sql import fetch_plan_facts, _effective_ids_from_fact, _fact_key
     facts = fetch_plan_facts(wanted)
-    cache = dict(plans.group_module_ids_bulk({(fact['programme'], fact['grp']) for fact in facts}))
+    cache = dict(plans.group_module_ids_bulk({_fact_key(fact) for fact in facts}))
     result = {}
     for fact in facts:
         learner_id = str(fact['learner_id'])
