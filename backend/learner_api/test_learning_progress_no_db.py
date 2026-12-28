@@ -236,6 +236,52 @@ class LearningProgressTests(SimpleTestCase):
         self.assertIsNone(result['modules'][0]['percent'])
         self.assertEqual(cards, before)
 
+    def test_module_id_only_caller_plan_keeps_unstarted_native_activities_for_both_kinds(self):
+        from .learning_plan import install_canonical_training_plan_modules
+        from .learner_detail import _plan_owned_placements
+
+        for kind, owner_id, source_id in (('commercial', 51, 401), ('apprenticeship', 52, 402)):
+            with self.subTest(kind=kind):
+                context = list(deepcopy(learning_context()))
+                module_ids = ['M100', 'M101', 'M102', 'NEW']
+                context[1] = module_ids
+                context[3]['components'] = [c for c in context[3]['components'] if c['moduleId'] in module_ids]
+                context[3]['componentProgress'] = []
+                context[4] = context[4][:3]
+                context[5] = [d for d in context[5] if d['source_course_ref'] in {'100', '101', '102'}]
+                context[9]['current_subjects'] = [m for m in context[9]['current_subjects'] if m['id'] in module_ids]
+                cursor = MagicMock()
+                cursor.__enter__.return_value = cursor
+                cursor.fetchall.return_value = [
+                    (index, mid, mid, index, f'W-{mid}', 'Teaching week', f'{mid}-{i}', f'{mid}-{i}')
+                    for index, mid in enumerate(module_ids, 1) for i in (1, 2)]
+                profile = SimpleNamespace(pk=owner_id, enrolment_id=source_id)
+                cached_plan = [{'moduleId': mid} for mid in module_ids]
+                source = SimpleNamespace(pk=source_id, learner_type=kind, _canonical_training_plan=cached_plan)
+
+                def load(projected_source, owner, **kwargs):
+                    # Reproduce the real installer and content ownership boundary:
+                    # an id-only plan otherwise short-circuits the tree read.
+                    plan = install_canonical_training_plan_modules(projected_source, profile)
+                    owned = set(_plan_owned_placements(plan)[0])
+                    data = deepcopy(context)
+                    data[3]['components'] = [c for c in data[3]['components'] if c['componentId'] in owned]
+                    return data
+
+                with patch('learner_api.learning_plan.connections', {'enrolment': SimpleNamespace(cursor=lambda: cursor)}), \
+                     patch.object(my_learning, 'load_context', side_effect=load), \
+                     patch('learner_api.course_catalogue_display.read_export_placements', return_value=[]), \
+                     patch.object(my_learning.canonical, 'query', return_value=[]):
+                    snapshot = learning_progress.read_learning_progress(source, profile, owner={'id': owner_id})
+                self.assertEqual(snapshot['activities'], {'completed': 1, 'total': 8})
+                self.assertEqual(snapshot['moduleTotals'], {'completed': 0, 'total': 4})
+                native = next(m for m in snapshot['modules'] if m['id'] == 'current:NEW')
+                self.assertEqual((native['completed'], native['total']), (0, 2))
+                cursor.execute.assert_called_once()
+                self.assertEqual(cursor.execute.call_args.args[1], [owner_id])
+                self.assertIs(source._canonical_training_plan, cached_plan)
+                self.assertEqual(cached_plan, [{'moduleId': mid} for mid in module_ids])
+
 
 class HomeProgrammeProgressTests(SimpleTestCase):
     def test_home_uses_catalogue_counts_including_undated_and_preserves_other_metrics(self):
