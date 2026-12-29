@@ -15,6 +15,8 @@ const BASE = '/learner_api/commercial-users';
 const UNIFIED_ENROLMENT_BASE = '/learner_api/enrolment-users';
 
 export interface CommercialUserRow extends AptemUserFields {
+  /** Set when a placement was just saved but its group could not be matched. */
+  groupCheck?: import('@/api/groupChecks').GroupCheck | null;
   id: string;
   username: string;
   /** Type/Status columns this table gained with the shared Aptem create form. */

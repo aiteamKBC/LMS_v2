@@ -1,5 +1,5 @@
 import type { SidebarNavItem } from '@/components/feature/Sidebar';
-import { CHAT_ENABLED, LEARNER_FEEDBACK_ENABLED, LEARNER_POST_LECTURE_FEEDBACK_ENABLED } from '@/lib/featureFlags';
+import { CHAT_ENABLED, COACH_MESSAGING_ENABLED, LEARNER_FEEDBACK_ENABLED, LEARNER_POST_LECTURE_FEEDBACK_ENABLED } from '@/lib/featureFlags';
 import { inclusionLoginUrl } from '@/features/inclusion/navigation';
 
 const inclusionLoginHref = inclusionLoginUrl();
@@ -103,6 +103,7 @@ export const coachNavItems: SidebarNavItem[] = [
       { id: 'coach-recordings', label: 'Meetings & Recordings', icon: 'ri-video-line', href: '/coach/recordings' },
     ],
   },
+  ...(COACH_MESSAGING_ENABLED ? [{ id: 'coach-messages', label: 'Messages', icon: 'ri-chat-3-line', href: '/coach/messages' }] : []),
   {
     id: 'coach-attendance',
     label: 'Attendance',
@@ -388,6 +389,7 @@ export const apprenticeNavItems: SidebarNavItem[] = [
   { id: 'enrolment-progress-transfers', label: 'Transfer Progress', icon: 'ri-arrow-left-right-line', href: '/users/progress-transfers' },
   { id: 'apprenticeNavItems-coach-directory', label: 'Coach directory', icon: 'ri-team-line', href: '/users/coach-directory' },
   { id: 'apprenticeNavItems-first-sessions', label: 'First sessions', icon: 'ri-calendar-check-line', href: '/users/first-sessions' },
+  { id: 'apprenticeNavItems-group-checks', label: 'Group checks', icon: 'ri-alert-line', href: '/users/group-checks' },
   { id: 'apprentice-users', label: 'Users', icon: 'ri-group-line', href: '/users', statusDot: 'blue' },
 ];
 
@@ -399,6 +401,7 @@ export const enrolmentNavItems: SidebarNavItem[] = [
   { id: 'enrolment-progress-transfers', label: 'Transfer Progress', icon: 'ri-arrow-left-right-line', href: '/users/progress-transfers' },
   { id: 'enrolmentNavItems-coach-directory', label: 'Coach directory', icon: 'ri-team-line', href: '/users/coach-directory' },
   { id: 'enrolmentNavItems-first-sessions', label: 'First sessions', icon: 'ri-calendar-check-line', href: '/users/first-sessions' },
+  { id: 'enrolmentNavItems-group-checks', label: 'Group checks', icon: 'ri-alert-line', href: '/users/group-checks' },
   { id: 'enrolment-users', label: 'Users', icon: 'ri-group-line', href: '/users', statusDot: 'blue' },
 ];
 

@@ -1,6 +1,6 @@
 import type { RouteObject } from "react-router-dom";
 import { Navigate } from "react-router-dom";
-import { CHAT_ENABLED, LEARNER_FEEDBACK_ENABLED, LEARNER_POST_LECTURE_FEEDBACK_ENABLED } from "@/lib/featureFlags";
+import { CHAT_ENABLED, COACH_MESSAGING_ENABLED, LEARNER_FEEDBACK_ENABLED, LEARNER_POST_LECTURE_FEEDBACK_ENABLED } from "@/lib/featureFlags";
 import { RequireAuth } from "@/components/feature/RequireAuth";
 import { RecordingControlsProvider } from "@/components/feature/RecordingControls";
 import { lazyRoute } from "./lazyRoute";
@@ -71,6 +71,7 @@ const ClubsPage = lazyRoute(() => import("../pages/learner/clubs/page"));
 const CoachAiMarking = lazyRoute(() => import("../pages/coach/ai-marking/page"));
 const CoachAttendance = lazyRoute(() => import("../pages/coach/attendance/page"));
 const CoachUnmatchedAttendance = lazyRoute(() => import("../pages/coach/unmatched-attendance/page"));
+const CoachMessagesPage = lazyRoute(() => import("../pages/coach/messages/page"));
 const CoachSupportTickets = lazyRoute(() => import("../pages/coach/support-tickets/page"));
 const CoachInfoSource = lazyRoute(() => import("../pages/coach/info-source/page"));
 const CoachAttendanceProfile = lazyRoute(() => import("../pages/coach/attendance-profile/page"));
@@ -322,6 +323,8 @@ const TutorSessionsPage = lazyRoute(() => import("../pages/tutor/sessions/page")
 const UserGuidePage = lazyRoute(() => import("../pages/user-guide/page"));
 const UsersListPage = lazyRoute(() => import("../pages/users/page"));
 const FirstSessionBookingsPage = lazyRoute(() => import("../pages/users/first-sessions/page"));
+const GroupChecksPage = lazyRoute(() => import("../pages/users/group-checks/page"));
+const MessageReportsPage = lazyRoute(() => import("../pages/safeguarding/message-reports/page"));
 const EnrolmentCoursesPage = lazyRoute(() => import("../pages/users/my-courses/page"));
 const VideoWatchPage = lazyRoute(() => import("../pages/learner/video-watch/page"));
 const VoucherClaimsPage = lazyRoute(() => import("../pages/engagement/voucher-claims/page"));
@@ -984,6 +987,10 @@ const routes: RouteObject[] = [
     element: <CoachAttendanceProfile />,
   },
   {
+    path: "/coach/messages",
+    element: COACH_MESSAGING_ENABLED ? <CoachMessagesPage /> : <Navigate to="/workspace/coach" replace />,
+  },
+  {
     path: "/coach/support-tickets",
     element: <CoachSupportTickets />,
   },
@@ -1118,6 +1125,14 @@ const routes: RouteObject[] = [
   {
     path: "/users/first-sessions",
     element: <FirstSessionBookingsPage />,
+  },
+  {
+    path: "/users/group-checks",
+    element: <GroupChecksPage />,
+  },
+  {
+    path: "/safeguarding/message-reports",
+    element: <MessageReportsPage />,
   },
   {
     path: "/users/my-courses",
