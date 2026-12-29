@@ -68,6 +68,8 @@ MESSAGING_REALTIME_SECRET = os.environ.get("MESSAGING_REALTIME_SECRET", "").stri
 MESSAGING_REPORT_REVIEWERS = {
     value.strip().lower() for value in os.environ.get("MESSAGING_REPORT_REVIEWERS", "").split(",") if value.strip()
 }
+# Telling enrolment staff when a learner's new group could not be matched. The site also needs VITE_GROUP_CHECKS.
+GROUP_CHECKS_ENABLED = os.environ.get("GROUP_CHECKS_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 KBC_MOBILE_PUSH_ENABLED = os.environ.get("KBC_MOBILE_PUSH_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 KBC_MOBILE_FCM_PROJECT = os.environ.get("KBC_MOBILE_FCM_PROJECT", "kbc-learn-mobile")
 KBC_MOBILE_FCM_CREDENTIAL = os.environ.get("KBC_MOBILE_FCM_CREDENTIAL", "/etc/kbc-mobile/notification-sender.json")

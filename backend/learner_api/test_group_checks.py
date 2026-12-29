@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.db import DatabaseError, connection
+from django.test import override_settings
 
 from messaging import test_messaging as chat
 
@@ -19,6 +20,7 @@ LIST = '/learner_api/group-checks/'
 class GroupCheckTests(chat.People):
     def setUp(self):
         super().setUp()
+        self.enterContext(override_settings(GROUP_CHECKS_ENABLED=True))
         # Progression and delivery dates have their own tests and tables.
         for name in ('views.advance_learner', 'views.stamp_cohort_window'):
             self.enterContext(patch(f'learner_api.{name}'))
@@ -61,6 +63,13 @@ class GroupCheckTests(chat.People):
 
     def group_of(self, number):
         return LearnerProfile.objects.get(enrolment_id=number).group_id
+
+    def test_switched_off_changes_nothing(self):
+        with override_settings(GROUP_CHECKS_ENABLED=False):
+            self.assertIsNone(self.save(group='Group X')['groupCheck'])
+            self.assertEqual(self.request(self.officer, 'get', LIST).status_code, 503)
+            self.assertEqual(self.request(self.officer, 'post', f'{LIST}1/retry/').status_code, 503)
+        self.assertEqual(self.group_of(1), 'G1')
 
     def test_known_group_moves_the_learner_without_a_check(self):
         self.assertIsNone(self.save(group='Group B')['groupCheck'])

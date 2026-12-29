@@ -11,9 +11,12 @@ see no change. Staff are told instead: on the save itself, and in this list.
 Nothing is stored. A check is worked out from the records as they stand, so it
 appears for moves made before this existed and disappears once the group is
 fixed, whichever screen fixed it. Staff only; nothing here contacts a learner.
+
+Off until GROUP_CHECKS_ENABLED is set: saves then behave exactly as before.
 """
 import logging
 
+from django.conf import settings
 from django.db import DatabaseError, connections
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
@@ -121,7 +124,7 @@ def check_after_save(learner_id):
     The placement is already saved, so a failure here must not fail the request;
     the list still reports the learner.
     """
-    if not learner_id:
+    if not settings.GROUP_CHECKS_ENABLED or not learner_id:
         return None
     try:
         return next(iter(find_checks(learner_id)), None)
@@ -135,9 +138,15 @@ def _unavailable():
     return JsonResponse({"error": "Group checks could not be loaded. Please try again."}, status=502)
 
 
+def _switched_off():
+    return JsonResponse({"error": "Group checks are not enabled yet."}, status=503)
+
+
 @csrf_exempt
 @require_access(ACCESS_ENROLMENT)
 def group_checks(request):
+    if not settings.GROUP_CHECKS_ENABLED:
+        return _switched_off()
     if request.method != "GET":
         return JsonResponse({"error": "Method not allowed."}, status=405)
     try:
@@ -151,6 +160,8 @@ def group_checks(request):
 @require_access(ACCESS_ENROLMENT)
 def retry_group_check(request, pk):
     """Match the saved group again, for one created or corrected after the move."""
+    if not settings.GROUP_CHECKS_ENABLED:
+        return _switched_off()
     if request.method != "POST":
         return JsonResponse({"error": "Method not allowed."}, status=405)
     try:

@@ -1,6 +1,6 @@
 import type { RouteObject } from "react-router-dom";
 import { Navigate } from "react-router-dom";
-import { CHAT_ENABLED, COACH_MESSAGING_ENABLED, LEARNER_FEEDBACK_ENABLED, LEARNER_POST_LECTURE_FEEDBACK_ENABLED } from "@/lib/featureFlags";
+import { CHAT_ENABLED, COACH_MESSAGING_ENABLED, GROUP_CHECKS_ENABLED, LEARNER_FEEDBACK_ENABLED, LEARNER_POST_LECTURE_FEEDBACK_ENABLED } from "@/lib/featureFlags";
 import { RequireAuth } from "@/components/feature/RequireAuth";
 import { RecordingControlsProvider } from "@/components/feature/RecordingControls";
 import { lazyRoute } from "./lazyRoute";
@@ -1128,11 +1128,11 @@ const routes: RouteObject[] = [
   },
   {
     path: "/users/group-checks",
-    element: <GroupChecksPage />,
+    element: GROUP_CHECKS_ENABLED ? <GroupChecksPage /> : <Navigate to="/users" replace />,
   },
   {
     path: "/safeguarding/message-reports",
-    element: <MessageReportsPage />,
+    element: COACH_MESSAGING_ENABLED ? <MessageReportsPage /> : <Navigate to="/" replace />,
   },
   {
     path: "/users/my-courses",

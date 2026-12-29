@@ -20,7 +20,7 @@
 export const CHAT_ENABLED = false;
 
 /**
- * Coach messages (/coach/messages), on the separate `backend/messaging` API.
+ * Coach messages (/coach/messages) and reported messages, on the separate `backend/messaging` API.
  *
  * Off unless the site is built with VITE_COACH_MESSAGING=true, so a trial site
  * can have it before production. The server must also have MESSAGING_ENABLED.
@@ -37,3 +37,9 @@ export const LEARNER_FEEDBACK_ENABLED = true;
 
 /** Release assigned Live Sessions Feedback in production as well as locally. */
 export const LEARNER_POST_LECTURE_FEEDBACK_ENABLED = true;
+
+/**
+ * Group checks (/users/group-checks) for enrolment staff. Off unless the site is
+ * built with VITE_GROUP_CHECKS=true. The server must also have GROUP_CHECKS_ENABLED.
+ */
+export const GROUP_CHECKS_ENABLED = import.meta.env.VITE_GROUP_CHECKS === 'true';
