@@ -1,8 +1,9 @@
 """Current OTJ allocations from the resolved register, without changing history.
 
 One completed, present occurrence earns 150 minutes per learner. Saved recording
-time remains authoritative when there is no presence. Signed/locked months are
-excluded from recalculation. All reads are bounded across an entire caseload.
+time remains authoritative when there is no presence. Current totals reconcile
+occurrences independently of signatures; signed captures and database write
+protection remain historical authorities. Reads are bounded across a caseload.
 """
 from collections import defaultdict
 
@@ -11,7 +12,7 @@ from django.utils import timezone
 
 from .live_session_policy import LIVE_SESSION_CREDIT_SECONDS
 from .monthly_log_attendance import SOURCE, UK, instant, metadata, represented, unique_attendance_titles
-from .monthly_log_sources import number, row
+from .monthly_log_sources import row
 
 
 # Signatures can contain images and every activity in the signed month. This
@@ -187,7 +188,7 @@ def read_bulk(owners, read, *, now=None):
         WHERE r.learner_profile_id IN ({slots})
           AND lower(coalesce(o.status,'')) NOT IN ('cancelled','canceled','deleted','failed','superseded')
           AND lower(coalesce(s.status,'')) NOT IN ('cancelled','canceled','deleted','failed','superseded')
-        ORDER BY row_kind,sort_at NULLS LAST,sort_id''', ids * 5)
+        ORDER BY row_kind,sort_at NULLS LAST,sort_id,learner_profile_id,module_catalogue_id''', ids * 5)
     frozen = defaultdict(dict)
     lectures = []
     for item in base_rows:
@@ -217,7 +218,7 @@ def read_bulk(owners, read, *, now=None):
         day = str(lecture['session_date'] or start.astimezone(UK).date())
         registers[ident].append(lecture)
         occurrences_by_day[ident, str(lecture['module_catalogue_id']), day].add(str(lecture['occurrence_id']))
-        if lecture['attendance_status'] != 'present' or end > now or day[:7] in frozen.get(ident, {}):
+        if lecture['attendance_status'] != 'present' or end > now:
             continue
         candidates[ident].append({**lecture, 'session_date': day, 'start': start, 'end': end})
     if not candidates:
@@ -324,21 +325,17 @@ def projection(records, facts, *, preserved_record_ids=()):
     # Only top-level projection fields change; evidence bodies remain shared,
     # immutable inputs rather than being copied for every dashboard request.
     result = [dict(record) for record in records]
-    protected = facts.get('protected', {})
     preserved = set(map(str, preserved_record_ids))
     by_id = {str(record['id']): record for record in result}
     for lecture in facts.get('lectures', []):
         matches = [by_id[str(record['id'])] for record in lecture['records'] if str(record['id']) in by_id]
-        # A captured allocation cannot be moved or replaced, even when the
-        # occurrence's own date belongs to an open month.
-        # Raw facts carry restoration timestamps even when a compact consumer
-        # omits them. Projected values still own the hours, not these raw facts.
-        raw_by_id = {str(record['id']): record for record in lecture['records']}
-        protection_records = [{**record, 'ssot_updated_at': raw_by_id[str(record['id'])].get(
-            'ssot_updated_at', record.get('ssot_updated_at'))} for record in matches]
-        if any(record_is_protected(record, protected) for record in [*protection_records, *lecture['records']]):
-            continue
+        # This is a read projection, not a signed-report or progress write.
+        # Reconcile the same occurrence before and after signature restoration.
+        # Captured rows must never become an additional current allocation.
         occurrence = str(lecture['occurrence_id'])
+        for record in result:
+            if str(record.get('attendance_occurrence_id') or '') == occurrence and record not in matches:
+                matches.append(record)
         existing_credit = by_id.get(f'attendance:{occurrence}')
         if existing_credit is not None and existing_credit not in matches:
             matches.insert(0, existing_credit)
@@ -378,17 +375,6 @@ def projection(records, facts, *, preserved_record_ids=()):
             reporting_month=lecture['session_date'][:7], reporting_started_at=start, reporting_ended_at=end,
             reporting_timestamp_label=label, completion_reporting_date=lecture['session_date'],
             submitted_at=end, declared_completed_at=end)
-    existing = {str(record['id']) for record in result}
-    existing.update(f"attendance:{record['attendance_occurrence_id']}" for record in result
-                    if record.get('attendance_occurrence_id'))
-    for item in facts.get('frozen_rows', []):
-        if item['source_ref'] in existing:
-            continue
-        result.append({'id': item['source_ref'], 'kind': 'attendance', 'component_type': 'live_session',
-            'actual_seconds': number(item['actual_hours']) * 3600, 'accepted': item['accepted'],
-            'completed': True, 'hours_only': True, 'ksbs': [], 'sources': [], 'segments': [],
-            'reporting_month': item['reporting_month'], 'attendance_row': dict(item), 'source_system': SOURCE})
-        existing.add(item['source_ref'])
     return result
 
 

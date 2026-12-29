@@ -96,18 +96,10 @@ def represented(lecture, records):
 def read_rows(owner, *, now):
     """Add fixed live credit for Present, completed occurrences only.
 
-    The first signature freezes this supplement. Older signed months have no
-    register rows in their capture and remain unchanged; newly signed months
-    retain exactly the attendance reviewed, even if the register later changes.
+    This supplies current totals only. Historical attendance stays in each
+    immutable signature capture and is never an extra current allocation.
     """
-    from .attendance_otjh import protected_months
-    protected = protected_months([owner['id']], query, attendance_only=True).get(int(owner['id']), {})
-    signed, result = set(protected), []
-    for month, capture in protected.items():
-        for item in capture.get('rows') or []:
-            if (isinstance(item, dict) and item.get('source_system') == SOURCE
-                    and item.get('reporting_month') == month):
-                result.append(dict(item))
+    result = []
 
     lectures = query('''SELECT r.occurrence_id,r.module_catalogue_id,
         (o.scheduled_start AT TIME ZONE 'Europe/London')::date AS session_date,
@@ -131,8 +123,6 @@ def read_rows(owner, *, now):
         if start is None or end is None or end <= start or end > now:
             continue
         day = str(lecture['session_date'] or start.astimezone(UK).date())
-        if day[:7] in signed:
-            continue
         candidates.append({**lecture, 'session_date': day, 'start': start, 'end': end,
                            'kbc_titles': titles[day, str(lecture['occurrence_id'])]})
     if not candidates:

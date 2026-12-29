@@ -137,7 +137,8 @@ class ModuleHoursTests(TestCase):
         saved = self.record(component_ref='LIVE', actual_seconds=None, claimed_seconds=7200,
                             time_tracking_source='session:input')
         facts = {'protected': {}, 'frozen_rows': [], 'lectures': [{
-            'records': [saved], 'occurrence_id': 'OCC', 'start': datetime(2026, 11, 4, 10, tzinfo=timezone.utc),
+            'records': [saved], 'occurrence_id': 'OCC', 'module_catalogue_id': 'M1',
+            'start': datetime(2026, 11, 4, 10, tzinfo=timezone.utc),
             'end': datetime(2026, 11, 4, 12, tzinfo=timezone.utc), 'session_date': '2026-11-04'}]}
         summary = module_hours.module_hour_summary(self.project([saved], facts=facts)[1], self.module, self.components)
         self.assertEqual(summary['actual'], 2.5)

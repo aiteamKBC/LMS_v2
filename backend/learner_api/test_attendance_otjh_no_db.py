@@ -117,10 +117,11 @@ class AttendanceHoursTests(TestCase):
         self.assertEqual([row['id'] for row in facts[1]['lectures'][0]['records']], [10])
         self.assertEqual(facts[2]['lectures'], [])
 
-    def test_signed_month_and_transferred_time_stay_unchanged(self):
+    def test_signed_month_reconciles_current_time_but_transfer_snapshot_stays_unchanged(self):
         facts = self.read_facts()[1]
         frozen = {**facts, 'protected': {self.day[:7]: {}}}
-        self.assertEqual(attendance_otjh.projection([self.saved], frozen), [self.saved])
+        self.assertEqual(attendance_otjh.projection([self.saved], frozen),
+                         attendance_otjh.projection([self.saved], facts))
         self.assertEqual(attendance_otjh.projection([self.saved], facts, preserved_record_ids=[10]), [self.saved])
 
     def test_inactive_date_only_card_does_not_claim_current_attendance(self):

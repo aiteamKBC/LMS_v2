@@ -20,7 +20,21 @@ def planned_module_sql(module_alias='m'):
     return module_expected_otjh_sql(module_alias)
 
 
-def module_record_index(records, modules):
+def attendance_module_ref(record):
+    """Current hour ownership supplied by verified occurrence reconciliation.
+
+    This never changes the saved module/component or its KSB evidence identity.
+    Ordinary records cannot acquire a new owner from a title or an alias alone.
+    """
+    if (record.get('actual_basis') == 'live_attendance_credit'
+            and record.get('attendance_occurrence_id')
+            and record.get('accepted') is True
+            and float(record.get('actual_seconds') or 0) > 0):
+        return str(record.get('attendance_module_id') or '').strip()
+    return ''
+
+
+def module_record_index(records, modules, *, for_hours=False):
     by_id = {str(module['id']): module for module in modules}
     by_title = defaultdict(list)
     def title(value):
@@ -30,7 +44,7 @@ def module_record_index(records, modules):
             by_title[title(module['title'])].append(mid)
     grouped = defaultdict(list)
     for position, record in enumerate(records):
-        mid = str(record.get('module_ref') or '').strip()
+        mid = (attendance_module_ref(record) if for_hours else '') or str(record.get('module_ref') or '').strip()
         if mid and mid not in by_id:
             continue
         if not mid:
@@ -49,7 +63,7 @@ def module_hour_summary(records, module, components):
     from .canonical_learning import counts_as_actual, recorded_seconds, main_programme_records
     from .current_learning import is_unsynchronised_direct_save
     mid = str(module['id'])
-    _, grouped = module_record_index(main_programme_records(records), [module])
+    _, grouped = module_record_index(main_programme_records(records), [module], for_hours=True)
     current = {str(c['id']) for c in components}
     quizzes = defaultdict(set)
     for component in components:
@@ -89,7 +103,7 @@ def read_hour_records(owners, read):
     if not ids:
         return []
     columns = ','.join('p.' + field for field in PROGRESS_FIELDS if field not in ('source_payload', 'actual_basis'))
-    columns += ",p.free_course_ref,p.free_component_ref,to_jsonb(p)->>'actual_basis' AS actual_basis"
+    columns += ",to_jsonb(p)->>'actual_basis' AS actual_basis"
     slots = ','.join(['%s'] * len(ids))
     return read(f'''WITH selected AS (
         SELECT {columns},p.curriculum_component_ref,

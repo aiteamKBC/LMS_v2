@@ -28,7 +28,8 @@ def main():
         raise ValueError('Bounded scope required')
     os.environ['CURRICULUM_BATCHED_READS'] = 'false'
     runtime_paths = [ROOT / 'backend/learner_api' / name for name in
-                     ('attendance_otjh.py', 'live_session_progress.py', 'monthly_actuals.py')]
+                     ('attendance_otjh.py', 'live_session_progress.py', 'monthly_actuals.py',
+                      'monthly_log_attendance.py', 'canonical_learning.py', 'signature_references.py')]
     runtime_hashes = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in runtime_paths}
     revision = subprocess.check_output(['git', 'rev-parse',
         'origin/main' if args.environment == 'production' else 'HEAD'], text=True).strip()

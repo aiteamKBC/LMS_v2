@@ -479,6 +479,7 @@ class CanonicalLearningTests(unittest.TestCase):
         self.assertIs(record, records[0])
         self.scope['entries_for'].assert_called_once_with(self.owner)
         self.scope['rows_for'].assert_called_once_with(self.owner, records)
+        self.query.return_value = []  # No verified historical alias in this fixture.
         with self.assertRaises(ServiceError):
             self.scope['content_row'](self.owner, '2025-08', 7)
         with self.assertRaises(ServiceError):

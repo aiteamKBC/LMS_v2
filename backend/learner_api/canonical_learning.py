@@ -279,7 +279,7 @@ def _entry_facts_bulk(owners, *, overview_only=False, entry_ids=None, lineage_on
     # unsynchronised saves; historical source identities still match attempts.
     if hours_only:
         catalogue_summary = True
-    progress_fields = PROGRESS_FIELDS + (('free_course_ref', 'free_component_ref') if hours_only else ())
+    progress_fields = PROGRESS_FIELDS
     if catalogue_summary:
         training_summary = True
     monthly_log_summary = monthly_summary and not dashboard_metadata and not catalogue_summary
@@ -921,7 +921,17 @@ def content_row(owner, month, row_id):
     item = next((r for r in rows_for(owner, records)
                  if r['id'] == row_id and str(r.get('reporting_month')) == month), None)
     if item is None:
-        raise ServiceError('Activity not found.', 'not_found', 404)
+        from .signature_references import reference_for_row
+        progress_id = reference_for_row(owner, month, row_id, query)
+        record = next((r for r in records if r['id'] == progress_id), None)
+        if record is None:
+            raise ServiceError('Activity not found.', 'not_found', 404)
+        # Only the content link is resolved. Neither signer's captured report
+        # is regenerated from current progress or from the other signature.
+        current = rows_for(owner, [record])
+        if len(current) != 1:
+            raise ServiceError('Activity reference needs review.', 'not_found', 404)
+        return {**current[0], 'id': row_id}, record
     record = next(r for r in records if r['id'] == item.get('progress_id', item.get('source_ref')))
     return item, record
 
