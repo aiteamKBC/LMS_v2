@@ -11,6 +11,7 @@ import {
 } from '@/api/learningPlan';
 import { fetchProgrammes, fetchCohorts, fetchGroups } from '@/api/curriculum';
 import { updateEnrolmentUser } from '@/api/enrolmentUsers';
+import { groupCheckMessage, groupCheckPosition } from '@/api/groupChecks';
 import { fetchFreeProgrammeModules } from '@/lib/curriculumApi';
 import type { FreeCourseAssignment } from '@/api/trainingPlan';
 import { Modal } from './Modal';
@@ -430,7 +431,7 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
     placingRef.current = true;
     setError('');
     try {
-      await updateEnrolmentUser(learnerId, {
+      const saved = await updateEnrolmentUser(learnerId, {
         programme: place.programme,
         cohort: place.cohort,
         group: place.group,
@@ -439,7 +440,8 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
       setData(res);
       setPlan(res.plan);
       setPickerProgramme(res.learner.programmeId || '');
-      toast.success('Learner placed', `${place.programme} · ${place.cohort} · ${place.group}`);
+      if (saved?.groupCheck) toast.warning('Saved, but the group needs checking', `${groupCheckMessage(saved.groupCheck)} ${groupCheckPosition(saved.groupCheck)}`);
+      else toast.success('Learner placed', `${place.programme} · ${place.cohort} · ${place.group}`);
       // The directory shows programme and group in their own columns.
       onSaved?.();
     } catch (err) {

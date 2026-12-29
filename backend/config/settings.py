@@ -59,6 +59,17 @@ load_env_file(BASE_DIR / '.env')
 # New LMS mobile pilot: explicit default-off release gates.
 KBC_MOBILE_API_ENABLED = os.environ.get("KBC_MOBILE_API_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 KBC_MOBILE_COMMS_ENABLED = os.environ.get("KBC_MOBILE_COMMS_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+# Learner, coach and group chat (messaging app). Never on together with KBC_MOBILE_COMMS_ENABLED.
+MESSAGING_ENABLED = os.environ.get("MESSAGING_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+# Instant delivery of its messages; off unless both are set. See messaging/deploy/README.md.
+MESSAGING_APPSYNC_HOST = os.environ.get("MESSAGING_APPSYNC_HOST", "").strip().lower()
+MESSAGING_REALTIME_SECRET = os.environ.get("MESSAGING_REALTIME_SECRET", "").strip()
+# Sign-in emails of the staff who review reported messages, separated by commas. Nobody until named.
+MESSAGING_REPORT_REVIEWERS = {
+    value.strip().lower() for value in os.environ.get("MESSAGING_REPORT_REVIEWERS", "").split(",") if value.strip()
+}
+# Telling enrolment staff when a learner's new group could not be matched. The site also needs VITE_GROUP_CHECKS.
+GROUP_CHECKS_ENABLED = os.environ.get("GROUP_CHECKS_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 KBC_MOBILE_PUSH_ENABLED = os.environ.get("KBC_MOBILE_PUSH_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 KBC_MOBILE_FCM_PROJECT = os.environ.get("KBC_MOBILE_FCM_PROJECT", "kbc-learn-mobile")
 KBC_MOBILE_FCM_CREDENTIAL = os.environ.get("KBC_MOBILE_FCM_CREDENTIAL", "/etc/kbc-mobile/notification-sender.json")
@@ -428,6 +439,7 @@ INSTALLED_APPS = [
     'knowledge_base',
     'chat',
     'mobile_comms',
+    'messaging',
     'integrations',
     # One shared projection table, one transactional outbox and one short-lived
     # performance-sample table for aggregate screens across every workspace.

@@ -1,0 +1,202 @@
+// ============================================================================
+// One live chat connection and one conversation list per browser tab, shared by
+// the coach sidebar's unread count and the Messages page.
+//
+// Outside React because the workspace shell is remounted on every route change,
+// which would otherwise reconnect and reload each time. Nothing here polls.
+// ============================================================================
+import { fetchDirectory, fetchThreads, openThread, postMessage, postRead, ChatError, type ChatDirectory, type ChatMessage, type ChatThread } from '@/api/messaging';
+import { listenForMessages, type RealtimeMessage, type RealtimeStatus } from '@/api/messagingRealtime';
+
+/** A group or a learner. It may not have a conversation yet. */
+export interface ChatTarget { key: string; groupId?: string; recipientId?: string }
+
+export interface OutgoingMessage { clientId: string; body: string; failed: string | null }
+
+export interface MessagingState {
+  status: RealtimeStatus;
+  threads: ChatThread[] | null;
+  threadsError: string | null;
+  directory: ChatDirectory | null;
+  directoryError: string | null;
+  /** Messages not saved yet, by target key. */
+  outbox: Record<string, OutgoingMessage[]>;
+}
+
+/** `message` is absent when the conversation should be reloaded: something may have been missed. */
+type Listener = (update: { threadId?: string; message?: ChatMessage; previousId?: number | null }) => void;
+
+const FIRST_LOAD_MS = 1500;
+const LINGER_MS = 5000;
+const EMPTY: MessagingState = { status: 'connecting', threads: null, threadsError: null, directory: null, directoryError: null, outbox: {} };
+
+let state = EMPTY;
+let account: string | null = null;
+let generation = 0; // a reply for an earlier account is dropped
+let users = 0;
+let stop: (() => void) | null = null;
+let linger: number | undefined;
+let loading: Promise<void> | null = null;
+let outdated = false; // something changed while the list was loading
+let sending: Record<string, Promise<void>> = {};
+const views = new Set<() => void>();
+const listeners = new Set<Listener>();
+
+/** Unsent text by target key. Not in `state`, so typing does not redraw the list. */
+export const drafts = new Map<string, string>();
+
+function set(change: Partial<MessagingState>) {
+  state = { ...state, ...change };
+  views.forEach(view => view());
+}
+
+const text = (reason: unknown) => (reason instanceof Error ? reason.message : 'Please try again.');
+const emit: Listener = update => listeners.forEach(listener => listener(update));
+
+export const messagingState = () => state;
+export function subscribeMessaging(view: () => void) { views.add(view); return () => { views.delete(view); }; }
+export function onChatUpdate(listener: Listener) { listeners.add(listener); return () => { listeners.delete(listener); }; }
+
+export const targetKey = (thread: ChatThread) =>
+  (thread.kind === 'group' ? `group:${thread.groupId}` : `learner:${thread.recipientId}`);
+
+export function refreshThreads(): Promise<void> {
+  if (loading) { outdated = true; return loading; }
+  const mine = generation;
+  const current = (async () => {
+    // Repeated when a message arrived meanwhile, but never endlessly.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      outdated = false;
+      try {
+        const threads = await fetchThreads();
+        if (mine !== generation) return;
+        set({ threads, threadsError: null });
+      } catch (reason) {
+        if (mine === generation) set({ threadsError: text(reason) });
+        return;
+      }
+      if (!outdated) return;
+    }
+  })().finally(() => { if (loading === current) loading = null; });
+  loading = current;
+  return current;
+}
+
+export async function refreshDirectory() {
+  const mine = generation;
+  try {
+    const directory = await fetchDirectory();
+    if (mine === generation) set({ directory, directoryError: null });
+  } catch (reason) {
+    if (mine === generation) set({ directoryError: text(reason) });
+  }
+}
+
+const update = (threadId: string, change: (thread: ChatThread) => Partial<ChatThread>) => {
+  if (loading) outdated = true;
+  set({ threads: state.threads?.map(thread => (thread.id === threadId ? { ...thread, ...change(thread) } : thread)) ?? null });
+};
+
+const latest = ({ id, body, sender, isMine, createdAt }: ChatMessage) =>
+  ({ lastMessage: { id, body, sender, isMine, createdAt }, updatedAt: createdAt });
+
+function receive({ threadId, previousId, message }: RealtimeMessage) {
+  emit({ threadId, message, previousId });
+  if (loading) outdated = true;
+  if (!state.threads) return;
+  const thread = state.threads.find(item => item.id === threadId);
+  const last = thread?.lastMessage?.id ?? null;
+  if (last !== null && message.id <= last) return; // already counted
+  if (!thread || last !== previousId) { void refreshThreads(); return; }
+  update(threadId, ({ unread }) => ({ ...latest(message), unread: unread + (message.isMine ? 0 : 1) }));
+}
+
+function listen() {
+  // Usually the first sync loads the list. Do not wait for a slow connection.
+  const first = window.setTimeout(() => { if (!state.threads) void refreshThreads(); }, FIRST_LOAD_MS);
+  const end = listenForMessages({
+    onMessage: receive,
+    onSync: () => { window.clearTimeout(first); void refreshThreads(); emit({}); },
+    onStatus: status => {
+      if (status !== state.status) set({ status });
+      if (status === 'off') { window.clearTimeout(first); if (!state.threads) void refreshThreads(); }
+    },
+  });
+  stop = () => { window.clearTimeout(first); end(); stop = null; };
+}
+
+/** Keep the connection open until the returned function is called. */
+export function connectMessaging(accountId: string): () => void {
+  window.clearTimeout(linger);
+  if (accountId !== account) {
+    stop?.();
+    generation += 1;
+    [account, loading, outdated, sending] = [accountId, null, false, {}];
+    drafts.clear();
+    set(EMPTY);
+  }
+  users += 1;
+  if (!stop) listen();
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    users -= 1;
+    // Changing page drops the last user for a moment.
+    if (!users) linger = window.setTimeout(() => stop?.(), LINGER_MS);
+  };
+}
+
+/** The Refresh button: also tries the connection again if it had given up. */
+export function refreshMessaging() {
+  if (state.status === 'off' && stop) { stop(); listen(); }
+  emit({});
+  return Promise.all([refreshThreads(), refreshDirectory()]);
+}
+
+export function markRead(threadId: string, messageId: number) {
+  update(threadId, () => ({ unread: 0 }));
+  // If this fails, the next load of the list shows it as unread again.
+  postRead(threadId, messageId).then(() => { if (loading) outdated = true; }, () => {});
+}
+
+function setOutgoing(key: string, change: (items: OutgoingMessage[]) => OutgoingMessage[]) {
+  set({ outbox: { ...state.outbox, [key]: change(state.outbox[key] ?? []) } });
+}
+
+export const discardMessage = (key: string, clientId: string) =>
+  setOutgoing(key, items => items.filter(item => item.clientId !== clientId));
+
+/** Send, or try again when `clientId` is one that failed. Messages to one target go in order. */
+export function sendMessage(target: ChatTarget, body: string, clientId: string = crypto.randomUUID()): Promise<void> {
+  const { key } = target;
+  const mine = generation;
+  setOutgoing(key, items => (items.some(item => item.clientId === clientId)
+    ? items.map(item => (item.clientId === clientId ? { ...item, failed: null } : item))
+    : [...items, { clientId, body, failed: null }]));
+  const attempt = async () => {
+    if (mine !== generation) return;
+    try {
+      let thread = state.threads?.find(item => targetKey(item) === key);
+      if (!thread) {
+        const opened = await openThread(target);
+        if (mine !== generation) return;
+        thread = opened;
+        if (loading) outdated = true;
+        if (!state.threads?.some(item => item.id === opened.id)) set({ threads: [opened, ...(state.threads ?? [])] });
+      }
+      const { id } = thread;
+      const saved = await postMessage(id, body, clientId);
+      if (mine !== generation) return;
+      emit({ threadId: id, message: saved });
+      update(id, ({ lastMessage }) => (lastMessage && lastMessage.id >= saved.id ? {} : latest(saved)));
+      discardMessage(key, clientId);
+    } catch (reason) {
+      if (mine !== generation) return;
+      setOutgoing(key, items => items.map(item => (item.clientId === clientId ? { ...item, failed: text(reason) } : item)));
+      if (reason instanceof ChatError && reason.status === 403) void refreshThreads(); // no longer a member
+    }
+  };
+  sending[key] = (sending[key] ?? Promise.resolve()).then(attempt);
+  return sending[key];
+}

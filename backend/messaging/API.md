@@ -1,0 +1,620 @@
+# Messaging API for the Kent Learner app
+
+For the Flutter developer. It covers what the app needs for group, coach and
+classmate chat. The JSON responses were captured from the API running with
+made-up people.
+
+**Status, 29 December 2026:** the API works and is tested on a local machine. It
+is not deployed, so there is no server to call yet. You can build the models,
+screens and API client from this file now. The staging address and test accounts
+will follow. Push notifications are not built yet (see the end).
+
+## Contents
+
+1. [Rules for every request](#1-rules-for-every-request)
+2. [Signing in](#2-signing-in)
+3. [Endpoints at a glance](#3-endpoints-at-a-glance)
+4. [Who am I, and who can I talk to](#4-who-am-i-and-who-can-i-talk-to)
+5. [Conversations](#5-conversations)
+6. [Messages](#6-messages)
+7. [Report and block](#7-report-and-block)
+8. [Instant delivery](#8-instant-delivery)
+9. [Errors](#9-errors)
+10. [Not available yet](#10-not-available-yet)
+
+## 1. Rules for every request
+
+- Every chat path starts with `/learner_api/messaging/`. Keep the final `/`.
+- Send the session cookie: `Cookie: kbc_session=<value>`.
+- On `POST` and `DELETE`, also send `X-Requested-With: XMLHttpRequest`.
+- On `POST`, send JSON with `Content-Type: application/json`.
+- Do not send an `Origin` header.
+- Do not send fields that are not listed here. Unknown fields are refused with 400.
+- Never send who the sender is. The server knows from the session.
+
+**IDs**
+
+| ID | JSON type |
+|---|---|
+| Account, person, group and conversation | string |
+| Message and report | number |
+
+A person's `id` in `directory/` is the value to send as `recipientId`. It is not
+the same as `accountId`.
+
+**Times** are ISO 8601 in UTC. Convert them to local time for display.
+
+**Do not poll.** Do not reload conversations or messages on a timer. Load them
+once, then use [instant delivery](#8-instant-delivery).
+
+## 2. Signing in
+
+If the app already signs in to the LMS and holds `kbc_session`, use that session
+and skip this section.
+
+`POST /login_api/login/` (with the `X-Requested-With` header)
+
+```json
+{"email": "learner1@example.test", "password": "...", "remember": true}
+```
+
+The response has the user, and the session arrives in a `Set-Cookie` header:
+
+```
+Set-Cookie: kbc_session=<value>; HttpOnly; Max-Age=1209600; Path=/; SameSite=Lax; Secure
+```
+
+```json
+{
+  "user": {
+    "id": 2,
+    "email": "learner1@example.test",
+    "displayName": null,
+    "role": "learner",
+    "subjectType": "learner",
+    "subjectId": 1,
+    "hasPassword": true,
+    "lastLoginAt": "2026-12-29T09:02:15.905146+00:00",
+    "permissions": [
+      "self.read",
+      "documents.sign"
+    ],
+    "learnerType": "apprenticeship",
+    "programme": null,
+    "hasLegacyRecord": false
+  }
+}
+```
+
+- Keep the cookie in secure storage, such as Keychain or Keystore. Never log it.
+- Later responses may send `Set-Cookie` again to extend the session. Store the new value and expiry.
+- **A 200 does not always mean signed in.** A learner who has never set a password may get
+  `{"passwordSetupRequired": true, "setPasswordPath": "..."}` and no cookie. Open that path on the LMS website.
+- Failures: 401 wrong details, 423 account locked, 429 too many attempts.
+
+`POST /login_api/logout/` ends the session. No body is needed. Close the live
+connection and clear chat data from the phone when the user signs out.
+
+## 3. Endpoints at a glance
+
+| Method | Path after `/learner_api/messaging/` | Use |
+|---|---|---|
+| GET | `session/` | The signed-in person |
+| GET | `directory/` | Classmates, coach and groups |
+| GET | `threads/` | All conversations |
+| POST | `threads/` | Open a conversation |
+| GET | `threads/{threadId}/messages/` | Read messages |
+| POST | `threads/{threadId}/messages/` | Send a message |
+| POST | `threads/{threadId}/read/` | Mark as read |
+| POST | `messages/{messageId}/report/` | Report a message |
+| GET | `blocks/` | People I blocked |
+| POST | `blocks/` | Block a classmate |
+| DELETE | `blocks/{learnerId}/` | Unblock |
+| GET | `realtime/` | Details for the live connection |
+
+There are also `reports/` endpoints. They are for staff on the website, not the app.
+
+## 4. Who am I, and who can I talk to
+
+### `GET session/`
+
+```json
+{
+  "accountId": "2",
+  "role": "learner",
+  "name": "Learner 1",
+  "cohortId": "C1",
+  "groupId": "G1",
+  "groupName": "Group A"
+}
+```
+
+`role` is `learner` or `coach`. `groupId` and `groupName` are `""` when the
+learner has no group, and always `""` for a coach.
+
+### `GET directory/`
+
+```json
+{
+  "people": [
+    {
+      "id": "2",
+      "name": "Learner 2"
+    }
+  ],
+  "coach": {
+    "id": "900",
+    "name": "Coach 900"
+  },
+  "groups": [
+    {
+      "id": "G1",
+      "name": "Group A",
+      "memberCount": 3
+    }
+  ]
+}
+```
+
+- `people`: active classmates in the same group. The learner is not in the list.
+- `coach`: `null` when no coach is confirmed.
+- `memberCount`: learners and coaches together, including this learner.
+
+A learner with no group gets empty lists. This is not an error; coach chat still
+works if they have a coach:
+
+```json
+{
+  "people": [],
+  "coach": null,
+  "groups": []
+}
+```
+
+Show group names from the API. Do not keep your own copy: a learner can move to
+another group, and the server then changes what they can see.
+
+## 5. Conversations
+
+There are three kinds:
+
+| `kind` | Who is in it |
+|---|---|
+| `group` | Active learners in one group, and their coaches |
+| `coach` | One learner and their coach |
+| `peer` | Two active learners from the same group |
+
+### `POST threads/`: open a conversation
+
+| Conversation | Body |
+|---|---|
+| My group | `{"kind": "group"}` |
+| My coach | `{"kind": "coach"}` |
+| A classmate | `{"kind": "peer", "recipientId": "2"}` |
+
+This creates the conversation the first time and returns the same one after
+that, always with 200. It is safe to call again. Response for a classmate:
+
+```json
+{
+  "id": "2ee8a800-d377-4313-80f5-13155119cb64",
+  "kind": "peer",
+  "name": "Learner 2",
+  "unread": 0,
+  "updatedAt": "2026-12-29T09:02:17.015410+00:00",
+  "lastMessage": null,
+  "canSend": true,
+  "recipientId": "2",
+  "blockedByMe": false
+}
+```
+
+### `GET threads/`: list conversations
+
+Newest activity first. A conversation is listed only after somebody has opened
+it with `POST threads/`, so also offer the group, coach and classmates from
+`directory/`.
+
+```json
+{
+  "threads": [
+    {
+      "id": "2ee8a800-d377-4313-80f5-13155119cb64",
+      "kind": "peer",
+      "name": "Learner 2",
+      "unread": 1,
+      "updatedAt": "2026-12-29T09:02:18.971216+00:00",
+      "lastMessage": {
+        "id": 3,
+        "body": "Hi, can we study together?",
+        "sender": "Learner 2",
+        "isMine": false,
+        "createdAt": "2026-12-29T09:02:18.971216+00:00"
+      },
+      "canSend": true,
+      "recipientId": "2",
+      "blockedByMe": false
+    },
+    {
+      "id": "e8d3932f-659f-466a-a296-5948dc7b1146",
+      "kind": "group",
+      "name": "Group A",
+      "unread": 1,
+      "updatedAt": "2026-12-29T09:02:18.319572+00:00",
+      "lastMessage": {
+        "id": 2,
+        "body": "Welcome to the group",
+        "sender": "Coach 900",
+        "isMine": false,
+        "createdAt": "2026-12-29T09:02:18.319572+00:00"
+      },
+      "groupId": "G1",
+      "canSend": true
+    },
+    {
+      "id": "9a1230cb-899f-4dc0-b1f2-874c052d4156",
+      "kind": "coach",
+      "name": "Coach 900",
+      "unread": 0,
+      "updatedAt": "2026-12-29T09:02:16.915569+00:00",
+      "lastMessage": null,
+      "canSend": true
+    }
+  ]
+}
+```
+
+| Field | Notes |
+|---|---|
+| `name` | The group's name, or the other person's name |
+| `unread` | Messages from other people that this person has not read |
+| `lastMessage` | `null` when there are no messages. Its `id` lets you compare it with a live message |
+| `canSend` | `false` when either classmate has blocked the other. Hide the message box |
+| `groupId` | Only in `group` |
+| `recipientId`, `blockedByMe` | Only in `peer`. A coach also gets `recipientId`, the learner, in `coach` |
+
+## 6. Messages
+
+### `GET threads/{threadId}/messages/`
+
+Returns up to 50 messages, oldest first.
+
+```json
+{
+  "messages": [
+    {
+      "id": 1,
+      "body": "Hello everyone",
+      "sender": "Learner 1",
+      "senderRole": "learner",
+      "isMine": true,
+      "createdAt": "2026-12-29T09:02:17.619801+00:00",
+      "clientId": "48b59afd-b086-47f4-a548-2e5dceedcb95"
+    },
+    {
+      "id": 2,
+      "body": "Welcome to the group",
+      "sender": "Coach 900",
+      "senderRole": "coach",
+      "isMine": false,
+      "createdAt": "2026-12-29T09:02:18.319572+00:00",
+      "clientId": null
+    }
+  ],
+  "before": null
+}
+```
+
+To load older messages, pass the `before` number you received:
+`?before=12`. When `before` is `null`, there is nothing older.
+
+### `POST threads/{threadId}/messages/`
+
+```json
+{"body": "Hello everyone", "clientId": "0b8f7f0e-6f0f-4c4e-9d53-0b0c5b6f2a11"}
+```
+
+```json
+{
+  "id": 1,
+  "body": "Hello everyone",
+  "sender": "Learner 1",
+  "senderRole": "learner",
+  "isMine": true,
+  "createdAt": "2026-12-29T09:02:17.619801+00:00",
+  "clientId": "48b59afd-b086-47f4-a548-2e5dceedcb95"
+}
+```
+
+- `body`: up to 4000 characters. Spaces at the start and end are removed. An empty message is refused.
+- `clientId`: a new UUID for each message. **Save it with the pending message and reuse it on every retry.**
+  The first save returns 201. A retry of a saved message returns 200 with the same message, so nothing is sent twice.
+- `clientId` is returned on the person's own messages, here, in the message list and live. It is `null` on everyone else's.
+- The limit is 30 messages a minute for each person.
+
+If the network fails, show the message as not sent and retry with the same
+`clientId` and the same text. Reusing a `clientId` with different text returns 409.
+
+### `POST threads/{threadId}/read/`
+
+Call it when the user has seen the newest message in an open conversation.
+
+```json
+{"messageId": 2}
+```
+
+```json
+{
+  "readThrough": 2
+}
+```
+
+Everything up to that message is marked as read. An older `messageId` never makes
+messages unread again. Call it once for the newest message, not for each one.
+There is no "seen by" information for other people.
+
+## 7. Report and block
+
+### `POST messages/{messageId}/report/`
+
+```json
+{"reason": "inappropriate", "note": "Please check this"}
+```
+
+```json
+{
+  "id": 1,
+  "createdAt": "2026-12-29T09:02:19.503809+00:00"
+}
+```
+
+- `reason`: `bullying`, `inappropriate`, `spam`, `safety` or `other`.
+- `note`: optional, up to 500 characters.
+- The first report returns 201. Reporting the same message again returns 200 and keeps the first report.
+- A person cannot report their own message (400). Hide the option when `isMine` is `true`.
+
+### `POST blocks/`
+
+```json
+{"recipientId": "2"}
+```
+
+```json
+{
+  "id": "2",
+  "blocked": true
+}
+```
+
+Only learners can block, and only a classmate in the same group. Neither person
+can then send in their private chat. Old messages stay visible. Group and coach
+chats do not change. Blocking again returns 200.
+
+If `blockedByMe` is `true`, offer Unblock. If `canSend` is `false` and
+`blockedByMe` is `false`, say only that messages cannot be sent. Do not say that
+the other person blocked them.
+
+### `GET blocks/`
+
+```json
+{
+  "blocks": [
+    {
+      "id": "2",
+      "name": "Learner 2",
+      "createdAt": "2026-12-29T09:02:19.765371+00:00"
+    }
+  ]
+}
+```
+
+### `DELETE blocks/{learnerId}/`
+
+Use the `id` from `blocks/`. It works even if one of them has changed group.
+
+```json
+{
+  "id": "2",
+  "blocked": false
+}
+```
+
+## 8. Instant delivery
+
+New messages arrive over a WebSocket on AWS AppSync Events. The live connection
+only receives; sending always uses `POST`.
+
+The API is the record. If a live message is missed, it is still in the API.
+
+### Step 1: `GET realtime/`
+
+```json
+{
+  "enabled": true,
+  "url": "wss://example123.appsync-realtime-api.eu-west-2.amazonaws.com/event/realtime",
+  "host": "example123.appsync-api.eu-west-2.amazonaws.com",
+  "channel": "/messaging/<40 characters>",
+  "token": "<token>",
+  "expiresAt": 1798535836,
+  "renewAfterSeconds": 600
+}
+```
+
+If the answer is `{"enabled": false}`, do not connect. Chat still works; load
+messages when a screen opens or the user pulls to refresh. **This is the answer
+until AWS is set up**, so build this case first.
+
+The channel belongs to this sign-in and the token lasts 15 minutes. Do not save
+or log either one.
+
+### Step 2: connect
+
+Open `url` with two WebSocket subprotocols:
+
+1. `aws-appsync-event-ws`
+2. `header-` followed by this JSON in base64url, without `=` at the end:
+   `{"host": "<host>", "Authorization": "<token>"}`
+
+Then exchange these messages:
+
+| Direction | Message |
+|---|---|
+| App sends | `{"type": "connection_init"}` |
+| App receives | `{"type": "connection_ack", ...}` |
+| App sends | `{"type": "subscribe", "id": "messages", "channel": "<channel>", "authorization": {"host": "<host>", "Authorization": "<token>"}}` |
+| App receives | `{"type": "subscribe_success", "id": "messages"}` |
+| App receives | `{"type": "ka"}` about once a minute. Ignore it |
+| App receives | `{"type": "data", "id": "messages", "event": [...]}` for each new message |
+
+A `type` ending in `error` means it failed. Close and reconnect as in step 4.
+
+### Step 3: load, then listen
+
+After **every** `subscribe_success`, including reconnects, load `threads/` and
+the open conversation once. This picks up anything sent while disconnected.
+
+`event` is a list of JSON **strings**, so decode each item again. One decoded item:
+
+```json
+{
+  "type": "message",
+  "threadId": "e8d3932f-659f-466a-a296-5948dc7b1146",
+  "previousId": 1,
+  "message": {
+    "id": 2,
+    "body": "Welcome to the group",
+    "sender": "Coach 900",
+    "senderRole": "coach",
+    "isMine": false,
+    "createdAt": "2026-12-29T09:02:18.319572+00:00",
+    "clientId": null
+  }
+}
+```
+
+For each one:
+
+1. If you already hold `message.id`, ignore it. The same message can arrive twice.
+2. If you do not know `threadId`, reload `threads/`.
+3. If `previousId` is not the last message you hold in that conversation, reload its messages.
+4. Otherwise add it, keep messages sorted by `id`, and update `lastMessage` and `unread`.
+
+**Your own messages arrive here too**, sometimes before the `POST` response. If
+`clientId` matches a message still waiting on the screen, replace the waiting one.
+Otherwise the user sees the message twice.
+
+Only new messages arrive live. A block, a read on another phone or a change of
+group does not. You see those the next time you load `threads/`.
+
+### Step 4: keep it healthy
+
+| When | Do |
+|---|---|
+| Every `renewAfterSeconds` (10 minutes) | Call `realtime/` again and keep the connection open. **Without this, messages stop arriving after about 20 minutes** |
+| The renewal returns a different `channel` | Reconnect with the new details |
+| The connection closes or fails | Call `realtime/` for a new token, then reconnect after about 1, 2, 4, 8... seconds, up to 30. Add some randomness |
+| No message of any type for 5 minutes | Treat the connection as lost and reconnect |
+| 401 or 403 from `realtime/` | Stop. Do not retry until the user signs in again |
+| The app goes to the background | Close the connection |
+| The app returns | Start again from step 1 |
+| The user signs out | Close the connection |
+
+Use one connection for the whole app, not one for each conversation.
+
+### Flutter example
+
+This shows steps 1 to 3 with the `web_socket_channel` package. It has not been
+run: there is no Flutter setup on the machine where this was written. It does not
+include renewal or reconnecting, which step 4 describes.
+
+```dart
+import 'dart:convert';
+import 'package:web_socket_channel/io.dart';
+
+/// [details] is the decoded response of GET realtime/, with enabled == true.
+IOWebSocketChannel listen(
+  Map<String, dynamic> details, {
+  required void Function() onReady,
+  required void Function(Map<String, dynamic>) onMessage,
+  required void Function() onLost,
+}) {
+  final authorization = {
+    'host': details['host'],
+    'Authorization': details['token'],
+  };
+  final header = base64Url
+      .encode(utf8.encode(jsonEncode(authorization)))
+      .replaceAll('=', '');
+
+  final socket = IOWebSocketChannel.connect(
+    Uri.parse(details['url'] as String),
+    protocols: ['aws-appsync-event-ws', 'header-$header'],
+  );
+
+  socket.stream.listen((raw) {
+    final frame = jsonDecode(raw as String) as Map<String, dynamic>;
+    final type = frame['type'] as String;
+    if (type == 'connection_ack') {
+      socket.sink.add(jsonEncode({
+        'type': 'subscribe',
+        'id': 'messages',
+        'channel': details['channel'],
+        'authorization': authorization,
+      }));
+    } else if (type == 'subscribe_success') {
+      onReady(); // load threads/ and the open conversation
+    } else if (type == 'data') {
+      for (final item in frame['event'] as List) {
+        final event = jsonDecode(item as String) as Map<String, dynamic>;
+        if (event['type'] == 'message') onMessage(event);
+      }
+    } else if (type.endsWith('error')) {
+      socket.sink.close(); // onDone runs next
+    }
+  }, onDone: onLost, onError: (_) {}); // onDone also runs after an error
+
+  socket.sink.add(jsonEncode({'type': 'connection_init'}));
+  return socket;
+}
+```
+
+`onLost` also runs when the app closes the connection itself. Reconnect only if
+the app still wants to be connected.
+
+The website's version, with renewal and reconnecting, is
+[messagingRealtime.ts](../../frontend/src/api/messagingRealtime.ts).
+
+## 9. Errors
+
+Errors look like this:
+
+```json
+{
+  "error": "This conversation is not available."
+}
+```
+
+Decide by the status code, not by the text, which may change.
+
+| Status | Meaning | What the app should do |
+|---|---|---|
+| 400 | Invalid request: a wrong or unknown field, an empty message, or text that is too long | Fix the request. Do not retry |
+| 401 | Not signed in, or the session ended | Go to sign-in |
+| 403 | Not allowed, or no longer a member. A wrong ID also gives 403 | Reload `threads/`. If the conversation is gone, close it. If it is there with `canSend: false`, it is blocked |
+| 403 on `session/` | This account cannot use chat, for example a learner who is not active | Hide chat |
+| 409 on `POST threads/` | The learner's coach is not confirmed yet | Show that coach chat is not available yet |
+| 409 on sending | This `clientId` was used for different text | Use a new `clientId` for new text |
+| 429 | More than 30 messages in a minute | Keep the message and let the user retry after a minute |
+| 503 | Chat is switched off, or there is a temporary problem | Show "not available now" and a retry button |
+
+A 403 on every `POST` and `DELETE` usually means `X-Requested-With` is missing.
+
+A conversation can disappear while the app is open, for example when a learner
+moves group or gets a new coach. Treat this as normal, not as an error screen.
+
+## 10. Not available yet
+
+- **Push notifications.** They are a later step and this file will be updated then.
+  To set them up we need from you: the Android package name, the iOS bundle ID and the Firebase project.
+- **Staging address and test accounts.** Passwords will be sent privately, not in this file.
+- **Not planned for this version:** attachments, voice notes, editing or deleting messages, "seen" marks and typing indicators.

@@ -2,6 +2,7 @@ import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useToast } from "@/hooks/useToast";
+import { groupCheckMessage, groupCheckPosition } from '@/api/groupChecks';
 import { reviewHandoverMessage } from '@/api/reviewHandover';
 import { fetchProgrammes, fetchCohorts, fetchGroups } from '@/api/curriculum';
 import { fetchCaseOwners } from '@/api/staffUsers';
@@ -488,7 +489,8 @@ export function CreateUserModal({ onClose, onCreated, editing, onSaved }: {
         });
         const handoverMessage = reviewHandoverMessage(updated.reviewHandover);
         if (handoverMessage) warning('Coach assignment saved; handover incomplete', handoverMessage);
-        else success('Learner updated', `${name}'s record was saved.`);
+        else if (!updated.groupCheck) success('Learner updated', `${name}'s record was saved.`);
+        if (updated.groupCheck) warning('Saved, but the group needs checking', `${groupCheckMessage(updated.groupCheck)} ${groupCheckPosition(updated.groupCheck)}`);
         onClose();
       } catch (err) {
         if (err instanceof EnrolmentUserApiError && err.existingUser) setEmailConflict(err.existingUser);

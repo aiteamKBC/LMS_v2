@@ -66,6 +66,7 @@ from .constants import (
     LEARNER_TYPE_CHOICES,
 )
 from .first_session import book_first_session, parse_slot, record_start_date_only, validate_slot
+from .group_checks import check_after_save
 from .mappers import (
     ValidationError,
     _s,
@@ -1016,7 +1017,15 @@ def enrolment_user_detail(request, pk):
             return _error(str(exc), 400)
         except DatabaseError as exc:
             return _error(f"Database error: {exc}", 502)
-        return JsonResponse({**to_board(user), **(handover or {})})
+        board = {**to_board(user), **(handover or {})}
+        # For the staff member saving, never the learner: they stay in their
+        # previous group until this is sorted out, and are not to notice.
+        if (
+            not getattr(request, "learner_self_write", False)
+            and any(field in fields for field in PLACEMENT_SOURCE_FIELDS)
+        ):
+            board["groupCheck"] = check_after_save(user.pk)
+        return JsonResponse(board)
     return _error("Method not allowed.", 405)
 
 
@@ -1267,5 +1276,8 @@ def commercial_user_detail(request, pk):
             return _error(str(exc), 400)
         except DatabaseError as exc:
             return _error(f"Database error: {exc}", 502)
-        return JsonResponse(_profile_commercial_row(profile))
+        row = _profile_commercial_row(profile)
+        if any(key in payload for key in ("programme", "cohort", "group")):
+            row["groupCheck"] = check_after_save(profile.enrolment_id)
+        return JsonResponse(row)
     return _error("Method not allowed.", 405)
