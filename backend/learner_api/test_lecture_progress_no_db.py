@@ -176,7 +176,9 @@ class LectureProgressEndpointTests(SimpleTestCase):
                     self.assertEqual(set(json.loads(response.content)), {'programme', 'modules'})
                     model.all_learners.filter.assert_called_once_with(pk=101)
                     read.assert_called_once()
-                    sync.assert_called_once_with(learner_email='synthetic@example.test')
+                    # Home summaries are explicitly read-only; settlement stays
+                    # in the existing attendance workflows.
+                    sync.assert_not_called()
 
     def test_other_learner_employer_and_signed_out_are_denied_before_reads(self):
         for role, subject, status in [('learner', 102, 404), ('employer', 101, 403), (None, 101, 401)]:

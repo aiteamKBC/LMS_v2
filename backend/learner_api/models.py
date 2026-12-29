@@ -1315,7 +1315,7 @@ class LearnerFreeCourseProgress(models.Model):
     enrolment id must be resolved before this model is queried.
     Migration 0026 translates legacy enrolment IDs. Attempts remain in the
     canonical attempts relation. Actual is derived from completed rows here and
-    authored component allocations, never from main programme progress.
+    historical seconds or authored allocations, never from main programme progress.
     """
     learner = models.ForeignKey(
         LearnerProfile,
@@ -1325,6 +1325,7 @@ class LearnerFreeCourseProgress(models.Model):
     )
     component_ref = models.TextField()
     free_course_ref = models.TextField()
+    historical_actual_seconds = models.IntegerField(null=True, blank=True)
     # Completion is explicit; historical completed rows may have no timestamp.
     completed_at = models.DateTimeField(null=True, blank=True)
     is_completed = models.BooleanField(default=False)
@@ -1340,6 +1341,10 @@ class LearnerFreeCourseProgress(models.Model):
         managed = False
         db_table = 'Learner"."learner_free_course_progress'
         unique_together = (("learner", "component_ref"),)
+        constraints = [models.CheckConstraint(
+            condition=models.Q(historical_actual_seconds__gte=0),
+            name="free_progress_historical_actual_seconds_nonnegative",
+        )]
 
 
 class LearnerFreeCourseProgressKsb(models.Model):

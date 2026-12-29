@@ -20,7 +20,7 @@ from .monthly_actual_policy import eligible
 from .monthly_log_sources import decoded
 
 # Bump when canonical hour allocation or signed-row digest rules change.
-VERSION = 1
+VERSION = 2
 CHANNEL = 'lms_monthly_actuals_changed'
 MONTH_FIELDS = (
     'row_count', 'planned_hours', 'estimated_hours', 'not_accepted_hours',

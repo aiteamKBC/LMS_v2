@@ -307,6 +307,17 @@ class AttendanceOtjhTests(SimpleTestCase):
         self.assertEqual(rows, captured)
         self.assertEqual(monthly_logs.additional_attendance(self.learner, rows), [])
 
+    def test_frozen_attendance_is_not_added_twice_under_a_canonical_progress_identity(self):
+        self.lecture()
+        captured = monthly_logs.attendance_rows(self.learner)
+        self.signature(rows=captured)
+        facts = self.facts()
+        saved = [{'id': 91, 'actual_seconds': 9000, 'accepted': True,
+                  'attendance_occurrence_id': 'O1', 'reporting_month': '2026-10'}]
+        self.assertEqual(policy.projection(saved, facts), saved)
+        duplicate = {**facts, 'frozen_rows': facts['frozen_rows'] * 2}
+        self.assertEqual(self.hours(policy.projection([], duplicate)), 2.5)
+
     def test_reopened_finalization_uses_current_policy(self):
         self.lecture()
         self.db.execute("INSERT INTO Learner.learner_monthly_targets VALUES (70,'2026-10','open')")
@@ -326,6 +337,80 @@ class AttendanceOtjhTests(SimpleTestCase):
         self.allocation(settings={'teamsOccurrenceId': 'O1'}, seconds=None, accepted=False)
         pending = [{**self.saved()[0], 'actual_seconds': 4517, 'accepted': True}]
         self.assertEqual(policy.aggregate_delta(self.facts(), pending), 9000 - 4517)
+
+    def restored_after_signature(self, *, captured=False):
+        self.lecture(start='2026-10-30T09:00:00Z', end='2026-10-30T11:00:00Z')
+        self.allocation(settings={'teamsOccurrenceId': 'O1'}, seconds=1800)
+        self.db.execute("""UPDATE Learner.learner_progress_entries SET
+            reporting_month='2026-11',submitted_at='2026-11-03T12:35:00Z',
+            ssot_updated_at='2026-12-16T08:42:00Z'""")
+        saved = self.saved()
+        refs = [{'progress_id': saved[0]['id'], 'source_ref': f"canonical:{saved[0]['id']}"}] if captured else []
+        self.signature(month='2026-11', rows=refs)
+        self.db.execute("UPDATE Learner.learner_monthly_signatures SET signed_at='2026-12-07T13:20:00Z'")
+        return saved
+
+    def test_post_signature_restoration_credits_attendance_date_once_without_changing_snapshot(self):
+        saved = self.restored_after_signature()
+        before = list(self.db.iterdump())
+        facts = self.facts()
+        projected = policy.projection(saved, facts)
+        self.assertEqual(self.hours(projected), 2.5)
+        self.assertEqual(projected[0]['reporting_month'], '2026-10')
+        self.assertEqual(projected[0]['completion_reporting_date'], '2026-10-30')
+        self.assertEqual(policy.aggregate_delta(facts, []), 7200)
+        deltas = policy.monthly_deltas(facts, [])
+        self.assertEqual(deltas['2026-10']['hours'], 2.5)
+        self.assertEqual(deltas['2026-11']['hours'], -0.5)
+        self.assertEqual(policy.projection(projected, facts), projected)
+        self.assertEqual(list(self.db.iterdump()), before)
+
+    def test_later_update_of_captured_record_is_still_protected(self):
+        saved = self.restored_after_signature(captured=True)
+        self.assertEqual(policy.projection(saved, self.facts()), saved)
+
+    def test_compact_raw_read_does_not_erase_a_protected_completion_date(self):
+        saved = self.restored_after_signature()
+        facts = self.facts()
+        facts['protected']['2026-09'] = {}
+        saved[0]['declared_completed_at'] = '2026-09-30T12:00:00Z'
+        self.assertEqual(policy.projection(saved, facts), saved)
+
+    def test_second_signer_capture_also_protects_record_missing_from_first(self):
+        saved = self.restored_after_signature()
+        self.signature(month='2026-11', ident=2, rows=[{'source_ref': f"canonical:{saved[0]['id']}"}])
+        self.assertEqual(policy.projection(saved, self.facts()), saved)
+
+    def test_missing_restoration_time_or_incomplete_capture_keeps_protection(self):
+        saved = self.restored_after_signature()
+        self.db.execute('UPDATE Learner.learner_progress_entries SET ssot_updated_at=NULL')
+        self.assertEqual(policy.projection(self.saved(), self.facts()), self.saved())
+        self.db.execute("UPDATE Learner.learner_progress_entries SET ssot_updated_at='2026-12-16T08:42:00Z'")
+        self.db.execute("UPDATE Learner.learner_monthly_signatures SET signature_data='{}'")
+        self.assertEqual(policy.projection(saved, self.facts()), saved)
+
+    def test_restored_credit_and_module_supplement_use_same_capture_membership(self):
+        from .live_session_progress import protect_credit_hours
+        saved = self.restored_after_signature()
+        facts = self.facts()
+        credit = {'componentId': saved[0]['component_ref'], 'sessionDate': '2026-10-30', 'hours': 2.5}
+        with patch('learner_api.live_session_progress._credit_profile', return_value=SimpleNamespace(pk=70)), \
+             patch.object(policy, 'protected_months', return_value={70: facts['protected']}), \
+             patch('old_otjh.repository.query', return_value=saved):
+            self.assertEqual(protect_credit_hours(SimpleNamespace(pk=7), [credit]), [credit])
+
+    def test_missing_signature_does_not_invent_frozen_hours_or_duplicate_live_credit(self):
+        self.lecture()
+        self.allocation(settings={'teamsOccurrenceId': 'O1'}, seconds=900)
+        before = list(self.db.iterdump())
+        facts = self.facts()
+        self.assertFalse(facts['protected'])
+        records = policy.projection(self.saved(), facts)
+        self.assertEqual(self.hours(records), 2.5)
+        with patch.object(canonical, 'query', return_value=[]):
+            rows = canonical.rows_for(self.owner, records)
+        self.assertEqual(monthly_logs.additional_attendance(self.learner, rows), [])
+        self.assertEqual(list(self.db.iterdump()), before)
 
     def test_future_active_cancelled_and_invalid_occurrences_get_no_credit(self):
         for occurrence, kwargs in (

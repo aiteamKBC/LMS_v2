@@ -155,20 +155,20 @@ def protect_credit_hours(source, credits):
     if profile is None:
         return credits
     from old_otjh.repository import query
-    from .attendance_otjh import protected_months
+    from .attendance_otjh import protected_months, record_is_protected
     months = protected_months([profile.pk], query).get(int(profile.pk), {})
     candidates = {str(cid) for credit in credits
                   if str(credit.get('sessionDate') or credit.get('submittedAt') or '')[:7] not in months
                   for cid in credit.get('creditComponentIds', [credit['componentId']])} if months else set()
     frozen_components = set()
     if candidates:
-        from .canonical_learning import allocations
         slots = ','.join(['%s'] * len(candidates))
-        saved = query(f'''SELECT component_ref,reporting_month,submitted_at,declared_completed_at
+        saved = query(f'''SELECT id,component_ref,reporting_month,submitted_at,declared_completed_at,
+            ssot_updated_at,source_payload
             FROM "Learner".learner_progress_entries WHERE learner_id=%s
             AND component_ref IN ({slots}) AND deleted_at IS NULL''', [profile.pk, *sorted(candidates)])
         frozen_components = {str(record['component_ref']) for record in saved
-            if record.get('reporting_month') in months or any(part.get('reporting_month') in months for part in allocations(record))}
+            if record_is_protected(record, months)}
     return [{**credit, 'otjhFrozen': True} if str(credit.get('sessionDate') or credit.get('submittedAt') or '')[:7] in months
             or frozen_components.intersection(str(cid) for cid in credit.get('creditComponentIds', [credit['componentId']]))
             else credit for credit in credits]

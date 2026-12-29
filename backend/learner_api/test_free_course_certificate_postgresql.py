@@ -4,6 +4,7 @@ No catalogue, mapper, identity, completion or certificate-progress mocks. The
 certificate gate's enrolment adapter alone uses a synthetic source identity.
 """
 import os
+import importlib
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -97,6 +98,9 @@ class FreeCourseCertificatePostgreSQLTests(unittest.TestCase):
             else:
                 assert CLUSTER_DATABASE == name
             cursor.execute(DDL)
+        migration = importlib.import_module('learner_api.migrations.0053_free_course_historical_actual_seconds')
+        with cls.db.schema_editor() as editor:
+            migration.forward(None, editor)
 
     def sql(self,query,params=None):
         with self.db.cursor() as cursor:
@@ -218,6 +222,16 @@ class FreeCourseCertificatePostgreSQLTests(unittest.TestCase):
         self.assertEqual(accepted_activity_seconds(2,['A']),{('A','READ'):3600})
         self.assertEqual(self.sql('SELECT count(*),sum(actual_seconds) FROM "Learner".learner_progress_entries')[0],before)
         self.assertEqual(self.sql('SELECT count(*) FROM "Learner".learner_free_course_progress WHERE learner_id=2 AND component_ref=\'READ\'')[0][0],1)
+
+    def test_completion_retry_preserves_historical_seconds(self):
+        self._complete()
+        self.sql('''UPDATE "Learner".learner_free_course_progress
+            SET historical_actual_seconds=17590 WHERE learner_id=2 AND component_ref='READ' ''')
+        before = self.sql('SELECT count(*),sum(actual_seconds) FROM "Learner".learner_progress_entries')
+        self._complete()
+        self._complete()
+        self.assertEqual(accepted_activity_seconds(2, ['A']), {('A', 'READ'): 17590})
+        self.assertEqual(self.sql('SELECT count(*),sum(actual_seconds) FROM "Learner".learner_progress_entries'), before)
 
     def test_concurrent_completion_counts_expected_hours_once(self):
         def worker():

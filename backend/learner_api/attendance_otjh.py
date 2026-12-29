@@ -19,12 +19,58 @@ from .monthly_log_sources import number, row
 # even when its signature is an old image string or has no attendance capture.
 SIGNED_ATTENDANCE_CAPTURE_SQL = """CASE WHEN pg_input_is_valid(s.signature_data,'jsonb') THEN
     CASE WHEN jsonb_typeof(s.signature_data::jsonb->'rows')='array' THEN
-        jsonb_build_object('rows',(SELECT coalesce(jsonb_agg(captured),'[]'::jsonb)
+        jsonb_build_object('record_refs',(SELECT coalesce(jsonb_agg(jsonb_build_object(
+                'progress_id',captured->'progress_id','source_ref',captured->'source_ref')),'[]'::jsonb)
+            FROM jsonb_array_elements(s.signature_data::jsonb->'rows') captured),
+            'rows',(SELECT coalesce(jsonb_agg(captured),'[]'::jsonb)
             FROM jsonb_array_elements(s.signature_data::jsonb->'rows') captured
             WHERE captured->>'source_system'='live_session_learner_attendance'
               AND captured->>'reporting_month'=s.report_month))::text
     ELSE s.signature_data END
     ELSE NULL END"""
+
+
+def merge_capture(months, month, value, signed_at):
+    """Retain the first frozen rows and identity evidence from every signature."""
+    capture = metadata(value)
+    target = months.setdefault(month, dict(capture))
+    refs = capture.get('record_refs', capture.get('rows'))
+    complete = isinstance(refs, list) and all(isinstance(r, dict) and
+        (r.get('progress_id') is not None or r.get('source_ref')) for r in refs)
+    at = instant(signed_at)
+    target['_capture_complete'] = target.get('_capture_complete', True) and complete and at is not None
+    target['_capture_signed_at'] = max(filter(None, [instant(target.get('_capture_signed_at')), at]), default=None)
+    identities = set(target.get('_capture_refs', ()))
+    if complete:
+        for item in refs:
+            if item.get('progress_id') is not None:
+                identities.add(f"canonical:{item['progress_id']}")
+            if item.get('source_ref'):
+                identities.add(str(item['source_ref']))
+    target['_capture_refs'] = sorted(identities)
+
+
+def record_is_protected(record, protected):
+    """Missing/legacy capture evidence freezes conservatively.
+
+    A later restoration absent from every complete signature is not a signed
+    allocation merely because its reflection date falls in that month.
+    Updated timestamps alone never override membership in a signed capture.
+    """
+    from .canonical_learning import allocations
+    months = {record.get('reporting_month'), *(p.get('reporting_month') for p in allocations(record))}
+    for month in months.intersection(protected):
+        capture = protected[month]
+        updated = instant(record.get('ssot_updated_at'))
+        signed = instant(capture.get('_capture_signed_at'))
+        refs = {f"canonical:{record.get('id')}", str(record.get('id') or '')}
+        original = metadata(record.get('source_payload')).get('original_source_ref')
+        if original:
+            refs.add(str(original))
+        if (not capture.get('_capture_complete') or updated is None or signed is None
+                or updated <= signed or refs.intersection(capture.get('_capture_refs', ()))):
+            return True
+    return False
 
 
 def attendance_capture_projection():
@@ -64,13 +110,13 @@ def protected_months(profile_ids, read, table=None, *, attendance_only=False):
     else:
         audit_scopes = audit_protected_months_sql()
     capture = attendance_capture_projection() if attendance_only else 'signature_data'
-    rows = read(f'''SELECT learner_id,report_month,{capture}
+    rows = read(f'''SELECT learner_id,report_month,{capture},signed_at
         FROM "Learner".learner_monthly_signatures
         WHERE learner_id IN ({slots}) AND review_confirmed IS TRUE
         ORDER BY signed_at,id''', ids)
     result = defaultdict(dict)
     for item in rows:
-        result[int(item['learner_id'])].setdefault(item['report_month'], metadata(item.get('signature_data')))
+        merge_capture(result[int(item['learner_id'])], item['report_month'], item.get('signature_data'), item.get('signed_at'))
     locks = read(f'''SELECT learner_id,report_month FROM "Learner".learner_monthly_targets
         WHERE learner_id IN ({slots}) AND month_status IN ('partially_signed','locked')
         UNION
@@ -147,7 +193,10 @@ def read_bulk(owners, read, *, now=None):
     for item in base_rows:
         ident = int(item['learner_profile_id'])
         if item['row_kind'] == 'protected':
-            frozen[ident].setdefault(item['report_month'], metadata(item.get('signature_data')))
+            if item.get('sort_at') is not None:
+                merge_capture(frozen[ident], item['report_month'], item.get('signature_data'), item.get('sort_at'))
+            else:
+                frozen[ident].setdefault(item['report_month'], {})
         else:
             lectures.append(item)
     frozen = dict(frozen)
@@ -177,7 +226,7 @@ def read_bulk(owners, read, *, now=None):
     slots = ','.join(['%s'] * len(ids))
     records = read(f'''SELECT p.id,p.learner_id,p.source_payload,p.time_tracking_session_ref,p.module_ref,
         p.component_ref,p.curriculum_component_ref,p.actual_seconds,p.accepted,p.actual_basis,p.reporting_month,
-        p.submitted_at,p.declared_completed_at,p.source_system,p.component_link_source,p.kind,
+        p.submitted_at,p.declared_completed_at,p.source_system,p.component_link_source,p.kind,p.ssot_updated_at,
         a.source_key AS kbc_attendance_key,c.settings_json,c.type AS activity_type
         FROM "Learner".learner_progress_entries p
         JOIN "Learner".learners l ON l.id=p.learner_id
@@ -272,7 +321,6 @@ def read_bulk(owners, read, *, now=None):
 
 def projection(records, facts, *, preserved_record_ids=()):
     """Replace a live allocation once; keep saved records and captures immutable."""
-    from .canonical_learning import allocations
     # Only top-level projection fields change; evidence bodies remain shared,
     # immutable inputs rather than being copied for every dashboard request.
     result = [dict(record) for record in records]
@@ -281,10 +329,14 @@ def projection(records, facts, *, preserved_record_ids=()):
     by_id = {str(record['id']): record for record in result}
     for lecture in facts.get('lectures', []):
         matches = [by_id[str(record['id'])] for record in lecture['records'] if str(record['id']) in by_id]
-        # A saved allocation in a protected month cannot be moved or replaced,
-        # even when the occurrence's own date belongs to an open month.
-        if any(record.get('reporting_month') in protected or any(part.get('reporting_month') in protected for part in allocations(record))
-               for record in [*matches, *lecture['records']]):
+        # A captured allocation cannot be moved or replaced, even when the
+        # occurrence's own date belongs to an open month.
+        # Raw facts carry restoration timestamps even when a compact consumer
+        # omits them. Projected values still own the hours, not these raw facts.
+        raw_by_id = {str(record['id']): record for record in lecture['records']}
+        protection_records = [{**record, 'ssot_updated_at': raw_by_id[str(record['id'])].get(
+            'ssot_updated_at', record.get('ssot_updated_at'))} for record in matches]
+        if any(record_is_protected(record, protected) for record in [*protection_records, *lecture['records']]):
             continue
         occurrence = str(lecture['occurrence_id'])
         existing_credit = by_id.get(f'attendance:{occurrence}')
@@ -327,6 +379,8 @@ def projection(records, facts, *, preserved_record_ids=()):
             reporting_timestamp_label=label, completion_reporting_date=lecture['session_date'],
             submitted_at=end, declared_completed_at=end)
     existing = {str(record['id']) for record in result}
+    existing.update(f"attendance:{record['attendance_occurrence_id']}" for record in result
+                    if record.get('attendance_occurrence_id'))
     for item in facts.get('frozen_rows', []):
         if item['source_ref'] in existing:
             continue
@@ -334,6 +388,7 @@ def projection(records, facts, *, preserved_record_ids=()):
             'actual_seconds': number(item['actual_hours']) * 3600, 'accepted': item['accepted'],
             'completed': True, 'hours_only': True, 'ksbs': [], 'sources': [], 'segments': [],
             'reporting_month': item['reporting_month'], 'attendance_row': dict(item), 'source_system': SOURCE})
+        existing.add(item['source_ref'])
     return result
 
 

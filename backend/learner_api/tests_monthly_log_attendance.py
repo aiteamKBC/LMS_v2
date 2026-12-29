@@ -43,7 +43,8 @@ class MonthlyLogAttendanceTests(SimpleTestCase):
                 source_payload text,time_tracking_session_ref text,module_ref text,component_ref text,
                 curriculum_component_ref text,learner_id integer,deleted_at text,actual_seconds integer,
                 source_system text,component_link_source text,kind text,submitted_at text,accepted boolean,actual_basis text,
-                id integer PRIMARY KEY,reporting_month text,declared_completed_at text,component_type text);
+                id integer PRIMARY KEY,reporting_month text,declared_completed_at text,component_type text,
+                ssot_updated_at text);
             CREATE TABLE Learner.learner_monthly_signatures (
                 id integer,learner_id integer,report_month text,signature_data text,review_confirmed boolean,signed_at text);
             CREATE TABLE Learner.learner_monthly_targets(learner_id bigint,report_month text,month_status text);

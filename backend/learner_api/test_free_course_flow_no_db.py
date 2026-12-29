@@ -90,6 +90,35 @@ class AssignedFreeCourseReadTests(SimpleTestCase):
             response = self.call(view.free_courses, self.factory.get('/'), kind='commercial', pk=19)
         self.assertEqual(response.status_code, 503)
 
+    def test_historical_awards_agree_on_cards_details_and_home(self):
+        from .free_course_hours import activity_seconds
+        from .home_free_courses import actual_hours, combined_seconds
+
+        for historical in (17590, 0):
+            awards = activity_seconds([('FREE-1', 'C-1', '10.0', historical)])
+            for kind in ('commercial', 'apprenticeship'):
+                with self.subTest(historical=historical, kind=kind), \
+                     patch.object(view, '_resolve_source', return_value=(source(kind), None)), \
+                     patch.object(view, 'assigned_course_ids', return_value=['FREE-1']), \
+                     patch.object(view, '_scoped_rows', return_value=catalogue_rows()), \
+                     patch.object(view, '_completed_refs', return_value={('FREE-1', 'C-1')}), \
+                     patch.object(view, 'accepted_activity_seconds', return_value=awards), \
+                     patch('learner_api.home_free_courses.assigned_course_ids', return_value=['FREE-1']), \
+                     patch('learner_api.home_free_courses.accepted_activity_seconds', return_value=awards):
+                    summary = self.call(view.free_courses, self.factory.get('/'), kind=kind, pk=19)
+                    detail = self.call(view.free_course_detail, self.factory.get('/'),
+                                       kind=kind, pk=19, course_id='FREE-1')
+                    card = json.loads(summary.content)['freeCourses'][0]
+                    course = json.loads(detail.content)['freeCourse']
+                    self.assertEqual(card['acceptedActualSeconds'], historical)
+                    self.assertEqual(course['acceptedActualSeconds'], historical)
+                    self.assertEqual(card['completedActivities'], 1)
+                    self.assertEqual(combined_seconds([], awards), historical)
+                    self.assertEqual(actual_hours({'id': 501}, []), round(historical / 3600, 4))
+                    record = dict(id='session', accepted=True, actual_seconds=historical,
+                                  free_course_ref='FREE-1', free_component_ref='C-1')
+                    self.assertEqual(combined_seconds([record, dict(record)], awards), historical)
+
     def test_summary_route_returns_only_current_assigned_courses_without_component_settings(self):
         courses, weeks, components = catalogue_rows()
         summary_components = [
