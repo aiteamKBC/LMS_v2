@@ -3,7 +3,7 @@ from collections import defaultdict
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from coach_api.quality.api.quality_review_api import effectiveness_summary
+from coach_api.quality.application.effectiveness import effectiveness_summary
 from coach_api.quality.infrastructure import quality_review_store as store
 
 

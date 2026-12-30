@@ -20,7 +20,7 @@ PENDING = 'direct_fetch_requested_at'
 
 
 def resolve_source(source, token, artifact):
-    from coach_api.views import get_graph_settings, microsoft_graph_request
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_request
     from .meetings.infrastructure.session_cloud_archive import matched_recording_download
     organizer = artifact.get('organizer_email')
     # The verified recording URL already names the Teams owner. Calendar SMTP
@@ -118,7 +118,7 @@ def transfer_direct(asset, client, source, artifact):
             return shared.use_reference(asset)
         asset.status = 'processing'
         return _remember(asset, client, client.video(owner.video_id)) if owner.video_id else None
-    from coach_api.views import microsoft_graph_token
+    from coach_api.shared.infrastructure.graph_client import microsoft_graph_token
     download, identity = resolve_source(source, microsoft_graph_token(), artifact)
     owner = source_owner(asset, identity)
     owner = shared.claim(asset, identity, preferred=owner)

@@ -52,7 +52,12 @@ class OutlookReviewLinkTests(TestCase):
         self.graph = self.enterContext(patch.object(views, 'microsoft_graph_request'))
         self.enterContext(patch('coach_api.recordings_jobs.start_workers', return_value=False))
         self.enterContext(patch.object(links, 'lecture_occurrences', return_value=[]))
+        self.enterContext(patch(
+            'coach_api.reviews.application.outlook_review_linking.lecture_occurrences', return_value=[]))
         self.enterContext(patch.object(views, 'require_native_review_creation'))
+        # The linking code reads it from its owner, which views does not forward to.
+        self.enterContext(patch(
+            'coach_api.reviews.infrastructure.review_sources.require_native_review_creation'))
         self.enterContext(patch('coach_api.imported_meeting_ownership.enabled_for', return_value=False))
         self.profile = SimpleNamespace(pk=7, id=7, full_name='Jamie H (Test)', email='learner@example.invalid',
                                        enrolment_id=70, aptem_id=None, coach_email=self.owner, learner_type='apprenticeship')

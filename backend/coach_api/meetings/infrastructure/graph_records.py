@@ -1,11 +1,11 @@
 """Teams meeting records as Graph returns them: endpoints and tables for artifacts, attendance and summaries, and turning Graph payloads into our shape."""
 
 from coach_api.shared.domain.values import clean_text
-from curriculum_api.views import attendance_display_name
-from curriculum_api.views import attendance_identity
-from curriculum_api.views import attendance_interval_seconds
-from curriculum_api.views import parse_graph_datetime
-from curriculum_api.views import parse_int
+from curriculum_api.meetings.domain.attendance_policy import attendance_display_name
+from curriculum_api.meetings.domain.attendance_policy import attendance_identity
+from curriculum_api.meetings.infrastructure.session_runtime import attendance_interval_seconds
+from curriculum_api.meetings.domain.instants import parse_graph_datetime
+from curriculum_api.catalogue.domain.values import parse_int
 
 
 COACH_MEETING_ARTIFACT_ENDPOINTS = {

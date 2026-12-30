@@ -1,8 +1,31 @@
-"""Calendar validation with no database, Django or transport side effects."""
+"""Calendar validation with no database, Django or transport side effects.
+
+The invitation-list helpers (comparing attendee lists and publishing them) live in
+``curriculum_api/calendar_attendees/`` and are re-exported here, so callers keep
+importing them from this module. ``CalendarMismatch``, ``utc_datetime``,
+``event_instant`` and what depends on them stay in this file:
+``meetings/tests/test_teams_imported_calendar_update_no_db.py`` reads those three
+from this file's text, and ``meetings/tests/test_calendar_checks_no_db.py`` loads
+this file by path as a standalone module. Nothing patches names here, so there is
+no attribute forwarding.
+"""
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode, urlparse
 from zoneinfo import ZoneInfo
 from config.time_zones import local_clock_to_utc
+
+from curriculum_api.calendar_attendees.domain.attendee_lists import (  # noqa: F401 - compatibility exports
+    attendee_addresses,
+    attendee_differences,
+    attendees_already_match,
+    event_organizer_address,
+    unconfirmed_attendee_detail,
+)
+from curriculum_api.calendar_attendees.infrastructure.attendee_publishing import (  # noqa: F401 - compatibility exports
+    SILENT_INVITE_HEADERS,
+    publish_attendees,
+    remove_attendees_silently,
+)
 
 
 class CalendarMismatch(RuntimeError):
@@ -276,135 +299,3 @@ def verify_calendar(request, owner, event_id, targets, expected_join_url='', rec
         ]}
     return event
 
-
-def attendee_addresses(items):
-    """The email addresses on an invitation list, however each entry is written."""
-    found = set()
-    for item in items or []:
-        raw = (item.get('emailAddress') or {}).get('address') if isinstance(item, dict) else item
-        address = str(raw or '').strip().lower()
-        if address:
-            found.add(address)
-    return found
-
-
-def event_organizer_address(event):
-    """The mailbox that owns an event, as Microsoft reports it."""
-    organizer = (event or {}).get('organizer') or {}
-    return str((organizer.get('emailAddress') or {}).get('address') or '').strip().lower()
-
-
-def attendees_already_match(requested, confirmed, organizer=''):
-    """Whether an event already holds exactly the people a save wants on it.
-
-    Strict, because this decides whether to write at all: swapping one invitee
-    for another is a real change to make, and only the organizer -- who is
-    never an attendee of their own event -- is left out of the comparison.
-    """
-    owner = {str(organizer or '').strip().lower()} - {''}
-    return attendee_addresses(requested) - owner == attendee_addresses(confirmed) - owner
-
-
-def attendee_differences(requested, confirmed, organizer=''):
-    """What is really missing from, or extra on, Microsoft's copy of a list.
-
-    Microsoft does not always store an address exactly as it was sent. An
-    internal alias comes back as that mailbox's primary address, and a
-    meeting's own organizer is never listed among its attendees. Neither means
-    an invitation was lost, yet a character-by-character comparison read both
-    as a failed publish -- so one pasted alias could block every later people
-    save on that module, including removing somebody.
-
-    So the organizer is not expected back, and each requested address
-    Microsoft answered with an address of its own is paired with it: one
-    mailbox under the spelling Microsoft chose, not a lost learner and not a
-    gate-crasher. Whatever is still unaccounted for is returned, and it is
-    genuinely wrong.
-    """
-    owner = {str(organizer or '').strip().lower()} - {''}
-    wanted = attendee_addresses(requested) - owner
-    held = attendee_addresses(confirmed) - owner
-    missing, extra = sorted(wanted - held), sorted(held - wanted)
-    paired = min(len(missing), len(extra))
-    return missing[paired:], extra[paired:]
-
-
-def unconfirmed_attendee_detail(missing, extra):
-    """Name the addresses, so a real failure can be acted on from the message."""
-    parts = []
-    if missing:
-        parts.append('not invited: ' + ', '.join(missing))
-    if extra:
-        parts.append('invited but not requested: ' + ', '.join(extra))
-    return '; '.join(parts)
-
-
-SILENT_INVITE_HEADERS = {'Prefer': 'outlook.send-invitations="none"'}
-
-
-def remove_attendees_silently(request, owner, event, attendees):
-    """Take the people a save drops off a meeting without Microsoft telling them.
-
-    Exchange sends a cancellation to anyone removed by a write it announces, so
-    an update that emails everyone would also cancel the meeting for whoever it
-    dropped -- a cancellation nobody pressed Cancel for. Removing them first,
-    under the silent preference, leaves the announced write with only the
-    people still on the meeting. Returns the event as it now stands and
-    whether anybody was removed.
-    """
-    organizer = event_organizer_address(event)
-    wanted = attendee_addresses(attendees) | ({organizer} - {''})
-    current = [item for item in (event or {}).get('attendees') or [] if attendee_addresses([item])]
-    remaining = [item for item in current if attendee_addresses([item]) <= wanted]
-    if len(remaining) == len(current):
-        return event, False
-    payload = []
-    for item in remaining:
-        address = item.get('emailAddress') or {}
-        entry = {'address': address.get('address')}
-        if address.get('name'):
-            entry['name'] = address['name']
-        payload.append({'emailAddress': entry, 'type': item.get('type') or 'required'})
-    request('PATCH', f'users/{owner}/events/{quote(event["id"], safe="")}',
-            payload={'attendees': payload}, extra_headers=SILENT_INVITE_HEADERS)
-    return {**event, 'attendees': remaining}, True
-
-
-def publish_attendees(request, owner, event, attendees, *, extra_headers=None, always=False):
-    """An attendee-only patch avoids reapplying the recurrence on people saves.
-
-    Returns whether the invitation list was actually written. A caller that
-    re-verifies the calendar afterwards only has to do so when something was
-    sent; an unchanged list leaves the calendar exactly as the verification
-    before this call found it -- and, because nothing is written, Microsoft has
-    nothing to mail either.
-
-    ``extra_headers`` carries the caller's invitation preference, so that
-    correcting who belongs to a meeting and deciding whether Microsoft announces
-    it stay two separate decisions. Membership is never traded for silence.
-
-    ``always`` writes even when the list already matches. A session created
-    silently already has its people on it, and skipping the write there would
-    leave a meeting whose attendees are correct and whose attendees were never
-    told -- Microsoft only delivers a meeting to someone when something is sent.
-    """
-    if extra_headers is None:
-        # Announced: anybody it drops goes first, silently, and the write that
-        # follows still announces itself to everyone who stays.
-        event, removed = remove_attendees_silently(request, owner, event, attendees)
-        always = always or removed
-    organizer = event_organizer_address(event)
-    if not always and attendees_already_match(attendees, event.get('attendees'), organizer):
-        return False
-    path = f'users/{owner}/events/{quote(event["id"], safe="")}'
-    request('PATCH', path, payload={'attendees': attendees}, extra_headers=extra_headers)
-    confirmed = request('GET', path)
-    missing, extra = attendee_differences(
-        attendees, confirmed.get('attendees'), organizer or event_organizer_address(confirmed),
-    )
-    if missing or extra:
-        raise RuntimeError(
-            'Microsoft did not confirm the full invitation list '
-            f'({unconfirmed_attendee_detail(missing, extra)}). Check the calendar before retrying.'
-        )
-    return True

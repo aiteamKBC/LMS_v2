@@ -41,7 +41,7 @@ def start_locked(overlay, calendar, family, *, source_completed=False):
 
 def has_start_evidence(record, snapshot, *, session=None, meeting_id=None):
     """Fresh verified evidence only; tracker labels and stored recaps are not proof."""
-    from coach_api.views import coach_attendance_record_confirms_expected
+    from coach_api.meetings.domain.attendance import coach_attendance_record_confirms_expected
 
     now = timezone.now()
     failures = snapshot.get('resourceErrors') or {}

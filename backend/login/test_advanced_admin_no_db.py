@@ -715,7 +715,7 @@ class AdvancedAdminScopeTests(SimpleTestCase):
         read.assert_not_called()
         with patch('login.advanced_admin._profile_in_scope', return_value=profile), \
              patch('learner_api.student_activity.student_activity', return_value=JsonResponse(history)), \
-             patch('curriculum_api.views.curriculum_uploaded_file') as serve:
+             patch('curriculum_api.catalogue.api.adapters.curriculum_uploaded_file') as serve:
             learner_cover.__wrapped__.__wrapped__(request, 42, 'legacy:1')
             self.assertEqual(learner_cover.__wrapped__.__wrapped__(request, 42, 'legacy:3').status_code, 404)
             self.assertEqual(learner_cover.__wrapped__.__wrapped__(request, 42, 'legacy:2').status_code, 404)
@@ -752,7 +752,7 @@ class AdvancedAdminScopeTests(SimpleTestCase):
         material.assert_not_called()
         with patch('login.advanced_admin._profile_in_scope', return_value=SimpleNamespace(enrolment_id=7)), \
              patch('login.advanced_admin._legacy_material_response', return_value=response), \
-             patch('curriculum_api.views.curriculum_uploaded_file') as serve:
+             patch('curriculum_api.catalogue.api.adapters.curriculum_uploaded_file') as serve:
             learner_material_media.__wrapped__.__wrapped__(request, 42, 2, 3, 0)
             self.assertEqual(learner_material_media.__wrapped__.__wrapped__(request, 42, 2, 3, 1).status_code, 404)
             self.assertEqual(learner_material_media.__wrapped__.__wrapped__(request, 42, 2, 3, 2).status_code, 404)
@@ -773,7 +773,7 @@ class AdvancedAdminScopeTests(SimpleTestCase):
         with patch('login.advanced_admin._profile_in_scope', return_value=profile), \
              patch('login.advanced_admin._scoped_component',
                    return_value=(SimpleNamespace(), {'resourceUrl': '/curriculum_api/curriculum/uploads/owned.pdf'})), \
-             patch('curriculum_api.views.curriculum_uploaded_file') as serve:
+             patch('curriculum_api.catalogue.api.adapters.curriculum_uploaded_file') as serve:
             learner_component_file.__wrapped__.__wrapped__(request, 42, 'a', 'resource')
         serve.assert_called_once_with(request, 'owned.pdf')
 

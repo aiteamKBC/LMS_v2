@@ -38,7 +38,8 @@ def prepare_learner_personal_support(request, review_id):
         return JsonResponse({"detail": "Personal Support Plan not found."}, status=404)
     owner = (profile.coach_email or "").strip().casefold()
 
-    from coach_api.views import _imported_review_definition, lock_learner_calendar
+    from coach_api.reviews.application.definitions import _imported_review_definition
+    from coach_api.calendar_booking.application.reservations import lock_learner_calendar
     try:
         with transaction.atomic():
             # Match the Coach initializer/handover lock order. A stale first

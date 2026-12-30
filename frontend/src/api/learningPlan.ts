@@ -122,8 +122,9 @@ export interface LearningPlanResponse {
   freeCourses: FreeCourseAssignment[];
   /** Opaque optimistic-concurrency token for the ordered assignment list. */
   freeCourseAssignmentVersion: string;
-  /** Builder courses use `plan` module ids for assignment and hours. */
-  standaloneCourses?: { freeCourseId: string; moduleId: string; courseName: string }[];
+  /** Courses with a module id are assigned through `plan`; the rest by freeCourseId.
+   * An archived course stays with learners already on it but takes no new ones. */
+  standaloneCourses?: { freeCourseId: string; moduleId: string; courseName: string; archived?: boolean }[];
   /** The learner's group's modules, for "reset to group default". */
   preset: LearningPlanModule[];
   /** Every catalogue module not already on the plan, for the add picker. */

@@ -21,7 +21,8 @@ from coach_api.migrated_signature_rules import WAIVER_KEY, requirements_for_over
 from coach_api.migrated_template_sync import active_answers
 from coach_api.models import ImportedReviewInstance
 from coach_api.review_sources import booking_for_overlay
-from coach_api.views import get_learner_db_alias, lock_learner_calendar
+from coach_api.shared.infrastructure.databases import get_learner_db_alias
+from coach_api.calendar_booking.application.reservations import lock_learner_calendar
 from learner_api.models import LearnerProfile
 
 

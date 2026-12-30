@@ -132,7 +132,8 @@ class PersonalSupportRefreshSourceTests(SimpleTestCase):
             status='scheduled', sync_state='synced', graph_event_id='existing-graph',
             meeting_link='https://example.invalid/existing-meeting',
             scheduled_date=date(2026, 10, 24), scheduled_time=time(10), duration_minutes=60)
-        with patch('coach_api.personal_support_booking.booking_for_imported_review', return_value=record):
+        with patch('coach_api.personal_support_booking.booking_for_imported_review', return_value=record), \
+                patch('coach_api.support.application.support_booking.booking_for_imported_review', return_value=record):
             self.assertTrue(can_refresh_meeting(record.owner_email, record))
             record.learner_profile_id = 99
             self.assertFalse(can_refresh_meeting(record.owner_email, record))

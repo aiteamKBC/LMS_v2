@@ -111,7 +111,7 @@ def _live_child_sql():
     return f"{current_status_sql('c')} AND {current_status_sql('w')}"
 
 
-def reconcile_component_links(series_id):
+def reconcile_component_links(series_id, *, invalidate_curriculum_cache):
     """Fill missing identity fields on unambiguous, already booked components.
 
     Runs after Graph discovery. It never creates a component, changes a meeting
@@ -173,7 +173,6 @@ def reconcile_component_links(series_id):
                 changed += cursor.rowcount
     if changed:
         from curriculum_api.catalogue.infrastructure import content_cache
-        from curriculum_api.views import invalidate_curriculum_cache
         # Components updated by raw SQL above: retire this module's content.
         content_cache.note_modules([module_id])
         invalidate_curriculum_cache()

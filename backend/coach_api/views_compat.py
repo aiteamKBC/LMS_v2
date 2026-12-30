@@ -16,12 +16,13 @@ import re
 import sys
 import types
 
-from ._moved_modules import MOVED
+from ._moved_modules import MOVED, MOVED_SPLITS
 
 _LAYER_MODULE = re.compile(r"^coach_api\.[a-z_]+\.(domain|application|infrastructure|api)\.[a-z_]+$")
 _MISSING = object()
-# Whole root modules that moved into a context keep their own bindings, as they did at the root.
-_WHOLE_MODULES = frozenset(MOVED.values())
+# Whole root modules that moved into a context keep their own bindings, as they did at the root;
+# so do the layer modules later carved out of them.
+_WHOLE_MODULES = frozenset(MOVED.values()) | MOVED_SPLITS
 
 
 def _layer_modules():

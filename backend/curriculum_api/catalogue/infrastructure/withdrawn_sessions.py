@@ -1,16 +1,31 @@
-"""Retire future unclaimed occurrences when their teaching content is withdrawn."""
+"""Retire future bookings a structure save removed from teaching.
+
+Ported from main (42ab96cf3). The occurrence becomes ``superseded``: it drops
+out of teaching dates and counts, but the invitation is never cancelled and the
+row stays visible to the archive and calendar checks. Only Cancel cancels.
+"""
 from collections import defaultdict
 from datetime import datetime
-from curriculum_api.catalogue.domain.component_types import normalise_component_type
+
 from curriculum_api.catalogue.domain.component_policy import component_builder_settings
+from curriculum_api.catalogue.domain.component_types import normalise_component_type
 from curriculum_api.catalogue.domain.row_values import authoring_row_is_active
 from curriculum_api.catalogue.domain.values import clean_str, parse_int
-from curriculum_api.catalogue.infrastructure.database_reads import authoring_table_name, curriculum_in_clause, AUTHORING_MODULES_TABLE
-from curriculum_api.catalogue.infrastructure.authoring_storage import update_authoring_rows
 from curriculum_api.catalogue.infrastructure.authoring_schema_runtime import MODULE_TEAMS_SHARES_TABLE
+from curriculum_api.catalogue.infrastructure.authoring_storage import update_authoring_rows
+from curriculum_api.catalogue.infrastructure.database_reads import (
+    AUTHORING_MODULES_TABLE, authoring_table_name, curriculum_in_clause)
+from curriculum_api.meetings.domain.read_contracts import (
+    LIVE_SESSIONS_TABLE, LIVE_SESSION_ARTIFACTS_TABLE, LIVE_SESSION_OCCURRENCES_TABLE)
 from curriculum_api.meetings.infrastructure.session_runtime import live_session_meeting_scope
 from curriculum_api.meetings.infrastructure.tracking_runtime import LIVE_SESSION_ATTENDANCE_TABLE
-from curriculum_api.meetings.domain.read_contracts import LIVE_SESSION_OCCURRENCES_TABLE, LIVE_SESSION_ARTIFACTS_TABLE, LIVE_SESSIONS_TABLE
+
+LIBRARY_STATE_DETACHED = 'detached'
+
+
+def is_library_row(row):
+    """True when this week/component is detached and held for reuse."""
+    return clean_str((row or {}).get('library_state')) == LIBRARY_STATE_DETACHED
 
 
 def supersede_withdrawn_sessions(module_id, stored_components, saved_components):
@@ -24,7 +39,7 @@ def supersede_withdrawn_sessions(module_id, stored_components, saved_components)
     removed = defaultdict(set)
     for row in stored_components:
         if (row['id'] in kept_ids or normalise_component_type(row.get('type')) != 'live_session'
-                or not authoring_row_is_active(row) or clean_str(row.get('library_state')) == 'detached'):
+                or not authoring_row_is_active(row) or is_library_row(row)):
             continue
         settings = component_builder_settings(row)
         series = clean_str(settings.get('teamsLiveSessionId'))

@@ -28,8 +28,11 @@ django.setup()
 logging.disable(logging.CRITICAL)
 from django.db import connections
 from django.test import RequestFactory
-from coach_api import attendance_loading as loading, views
-from coach_api import attendance_group, attendance_context, attendance_recent, bulk_attendance
+from coach_api import attendance_loading as loading
+from coach_api.attendance.application import learners as attendance_learners
+from coach_api.attendance.infrastructure import curriculum_groups, delivery_occurrences as occurrence_reads
+from coach_api.caseload.infrastructure import profiles as caseload_profiles
+from coach_api import attendance_group, attendance_context, attendance_recent
 from learner_api.models import LearnerProfile
 
 original_connect = psycopg.connect
@@ -121,14 +124,17 @@ if __name__ == '__main__':
             _, placements = loading.attendance_placements(owner)
             placement = next(row for row in placements if row['id'] == str(profile.id))
             request = RequestFactory().get('/', {'programmeId': placement['programmeId'], 'groupId': placement['groupId']})
-            stack.enter_context(patch.object(views, 'authenticated_coach_email', return_value=owner))
+            for module in (loading, attendance_context):
+                stack.enter_context(patch.object(module, 'authenticated_coach_email', return_value=owner))
             for module, names in (
-                (views, ('fetch_attendance_caseload_rows', 'fetch_source_schedule_rows', 'apply_curriculum_attendance_placements', 'authoring_fetch_all')),
+                (caseload_profiles, ('fetch_attendance_caseload_rows', 'fetch_source_schedule_rows')),
+                (attendance_learners, ('apply_curriculum_attendance_placements',)),
+                (curriculum_groups, ('authoring_fetch_all',)),
                 (loading, ('selected_context', 'group_contracts', 'delivery_occurrences')),
-                (attendance_group, ('fetch_kbc_attendance_rows_bulk', 'fetch_verified_teams_attendance_rows')),
+                (attendance_group, ('fetch_kbc_attendance_rows_bulk',)),
                 (attendance_context, ('assigned_modules_by_source', 'recent_attendance')),
                 (attendance_recent, ('recent_candidates', 'fetch_kbc_attendance_rows_bulk', 'fetch_verified_teams_attendance_rows')),
-                (bulk_attendance, ('assigned_module_ids',)),
+                (occurrence_reads, ('assigned_module_ids',)),
             ):
                 for name in names:
                     stack.enter_context(patch.object(module, name, measured(name, getattr(module, name))))

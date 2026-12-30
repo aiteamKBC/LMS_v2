@@ -104,7 +104,7 @@ def programme_ksb_source(programme, codes, alternative):
     LMS's own ``split_ksb_source``, so the mapping endpoint's "code belongs to the
     selected source" check agrees with this one.
     """
-    from curriculum_api.views import split_ksb_source
+    from curriculum_api.reporting.domain.source_values import split_ksb_source
 
     if not _s(programme.get("id")):
         # Only a free course has no programme (FREE_COURSE_PROGRAMME).

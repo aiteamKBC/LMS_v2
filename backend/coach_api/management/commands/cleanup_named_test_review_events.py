@@ -26,11 +26,9 @@ from coach_api.management.commands.cleanup_legacy_reviews import (
     needs_external_action,
 )
 from coach_api.models import CoachCalendarEvent
-from coach_api.views import (
-    clean_text,
-    delete_calendar_event_from_graph_detailed,
-    has_graph_credentials,
-)
+from coach_api.shared.domain.values import clean_text
+from coach_api.calendar_booking.infrastructure.graph_events import delete_calendar_event_from_graph_detailed
+from coach_api.shared.infrastructure.graph_client import has_graph_credentials
 
 
 APPROVED_TEST_EVENTS = {

@@ -217,8 +217,9 @@ class ReviewBookingStatusTests(unittest.TestCase):
     def prepare_coach_endpoint(self):
         ns = self.coach.__dict__
         ns.update(json=json, re=re, timedelta=timedelta, JsonResponse=self.response)
+        load(BACKEND / 'coach_api/shared/domain/month_validation.py', {'ValidationError'}, ns)
         load(BACKEND / 'coach_api/shared/api/validation.py',
-             {'ObjectValidator', 'ValidationError', 'parse_json_object', 'validation_error_response'}, ns)
+             {'ObjectValidator', 'parse_json_object', 'validation_error_response'}, ns)
         ns.update(
             parse_int=lambda value, default=0: int(value) if value is not None else default,
             authenticated_coach_email=lambda _: 'coach@example.invalid',

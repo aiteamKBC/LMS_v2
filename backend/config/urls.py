@@ -20,6 +20,7 @@ from django.contrib import admin
 from django.urls import include, path
 
 from .batch import api_get_batch
+from curriculum_api import lecture_notifications
 from curriculum_api.openapi_docs import curriculum_openapi_json, curriculum_swagger_ui
 from curriculum_api import lecture_notifications
 from mcp_api import views as mcp_views

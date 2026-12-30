@@ -271,7 +271,7 @@ class CreateCohort(_StructureTool):
     }, "required": ["programme_id", "name", "start_date"], "additionalProperties": False}
 
     def validate(self, request, arguments):
-        from curriculum_api.views import cohort_practical_end_date
+        from curriculum_api.catalogue.domain.hierarchy_dates import cohort_practical_end_date
 
         _enabled()
         programme = _programme_by_id(request, arguments.get("programme_id"))
@@ -437,7 +437,7 @@ class CreateModule(_StructureTool):
     }, "required": ["programme_id", "title"], "additionalProperties": False}
 
     def validate(self, request, arguments):
-        from curriculum_api.views import default_completion_payload
+        from curriculum_api.catalogue.application.authoring_metadata import default_completion_payload
 
         _enabled()
         title = _clean_name(arguments.get("title"), "module")

@@ -282,7 +282,7 @@ def verified_message(live_id, added=None):
     under another spelling must not stop a newly added co-organiser hearing
     about the dates, when that learner is not being emailed anyway.
     """
-    from coach_api.views import get_graph_settings
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings
     from . import views as v
     series_rows = v.authoring_fetch_all(v.LIVE_SESSIONS_TABLE, 'id = %s', [live_id], ensure_tables=False)
     if not series_rows or series_rows[0].get('status') != 'active':
@@ -347,7 +347,7 @@ def send_creation_emails(live_id, ledger=None, send=None, added=None, key=None):
 
 def verify_saved_calendar(v, series, rows, recipients):
     """Microsoft holds exactly these rows, on these links, with every participant invited."""
-    from coach_api.views import microsoft_graph_request
+    from coach_api.shared.infrastructure.graph_client import microsoft_graph_request
     manifest = v.stored_calendar_series(series)
     if not manifest:
         manifest = [{'eventId': series.get('graph_event_id'), 'joinUrl': series.get('join_url'),
@@ -402,7 +402,7 @@ def verified_change_messages(live_id, notice):
     notice. Learners get a copy with the shared schedule and nothing else; the
     organiser and co-organisers get the same change plus the invited learners.
     """
-    from coach_api.views import get_graph_settings
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings
     from . import views as v
     from .teams_schedule_notice import as_occurrences, same_schedule, schedule_snapshot
     series_rows = v.authoring_fetch_all(v.LIVE_SESSIONS_TABLE, 'id = %s', [live_id], ensure_tables=False)
@@ -622,7 +622,7 @@ def week_meeting_message(live_id):
       learners. `learner_recipients`/`organiser_recipients` read the invitation
       columns off the row, which is exactly what those hold.
     """
-    from coach_api.views import get_graph_settings
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings
     from . import views as v
     series_rows = v.authoring_fetch_all(v.LIVE_SESSIONS_TABLE, 'id = %s', [live_id], ensure_tables=False)
     if not series_rows or v.clean_str(series_rows[0].get('status')) != 'week-meeting':
@@ -691,7 +691,7 @@ def send_week_meeting_change_emails(series_before, series_after=None, exclude=()
     Never raises: the meeting is already changed in Microsoft and saved here.
     """
     try:
-        from coach_api.views import get_graph_settings
+        from coach_api.shared.infrastructure.graph_client import get_graph_settings
         from login import email_azure
         from . import views as v
         ledger = ledger or DeliveryLedger(connection)

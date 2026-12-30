@@ -46,11 +46,11 @@ def get_store():
 
 
 def resolve_module(module_id):
-    from ... import views as v
+    from curriculum_api.catalogue.infrastructure import catalogue_resolution
     if not isinstance(module_id, str) or len(module_id) > 140:
         return ''
-    resolved = v.resolve_stored_module_catalogue_id(module_id)
-    return resolved if resolved and v.authoring_module_exists(resolved) else ''
+    resolved = catalogue_resolution.resolve_stored_module_catalogue_id(module_id)
+    return resolved if resolved and catalogue_resolution.authoring_module_exists(resolved) else ''
 
 
 def staff_only(view):
@@ -87,13 +87,14 @@ def claim(module_id, actor, key):
 
 
 def _claim(module_id, actor, key):
-    from ... import views as v
+    from django import db
+    from curriculum_api.catalogue.infrastructure import revision_runtime
     kind, identifier, _ = parse_field_key(key)
     with transaction.atomic():
-        if v.connection.vendor == 'postgresql':
-            with v.connection.cursor() as cursor:
+        if db.connection.vendor == 'postgresql':
+            with db.connection.cursor() as cursor:
                 cursor.execute("SET LOCAL lock_timeout = '1s'")
-        v.lock_module_structure_row(module_id)
+        revision_runtime.lock_module_structure_row(module_id)
         # New, unsaved records also need reservations. Other record IDs have
         # no effect outside this module's room; the normal save validates them.
         if kind == 'module' and identifier != module_id:
@@ -155,8 +156,8 @@ def check_removal(request, module_id, kind, identifier, payload):
     """Legacy/archive paths must respect reservations too; caller holds row lock."""
     if not enabled(module_id):
         return None
-    from ... import views as v
-    stored = v.get_authoring_structure_payload(module_id) if kind == 'week' else {}
+    from curriculum_api.catalogue.api import structure_composition
+    stored = structure_composition.get_authoring_structure_payload(module_id) if kind == 'week' else {}
     return check_structure_save(request, module_id, stored or {}, {}, payload, removed=(kind, identifier))
 
 

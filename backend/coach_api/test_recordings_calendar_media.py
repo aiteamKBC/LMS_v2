@@ -8,6 +8,7 @@ from unittest.mock import patch
 from django.core import signing
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase
+from curriculum_api.catalogue.tests.parity.composition_test_support import composition_patch
 from django.core.cache import cache
 
 from coach_api import recordings_calendar_media as media
@@ -291,7 +292,7 @@ class CalendarGraphSnapshotTests(SimpleTestCase):
         cache.clear()
         self.enterContext(patch('socket.socket', side_effect=AssertionError('Live network forbidden')))
         self.enterContext(patch.object(views, 'get_graph_settings', return_value={'base_url': 'https://graph.microsoft.com/v1.0'}))
-        self.enterContext(patch('curriculum_api.views.teams_online_meeting_owner_id', return_value=OWNER))
+        self.enterContext(composition_patch('curriculum_api.views.teams_online_meeting_owner_id', return_value=OWNER))
         self.enterContext(patch(
             'curriculum_api.recording_identities.microsoft_user',
             return_value=OWNER,

@@ -21,6 +21,25 @@ LOCAL = {'id': '12', 'label': 'Synthetic closure', 'start_date': '2026-12-20',
          'end_date': '2026-12-21', 'type': 'Staff', 'color': '#123456', 'notes': 'Keep', 'is_archived': False}
 
 
+# run_sync and auto_sync_if_due now receive the cache invalidator from the API
+# composition instead of fetching it from curriculum_api.views. The legacy
+# handlers never passed it, so it is taken out of the recorded call before the
+# old/new comparison and checked on its own in
+# test_sync_calls_receive_the_composed_cache_invalidator.
+INJECTED_INVALIDATOR = 'invalidate_curriculum_cache'
+
+
+def provider_call(events, name, result=None, injected=None):
+    def operation(*args, **kwargs):
+        if INJECTED_INVALIDATOR in kwargs:
+            invalidator = kwargs.pop(INJECTED_INVALIDATOR)
+            if injected is not None:
+                injected.append(invalidator)
+        events.append((name, copy.deepcopy(args), copy.deepcopy(kwargs)))
+        return copy.deepcopy(result)
+    return Mock(side_effect=operation)
+
+
 def request(method, payload=None, *, query='', raw=None):
     return RequestFactory().generic(method, '/holiday/' + query,
                                    data=raw if raw is not None else json.dumps(payload or {}),
@@ -60,7 +79,7 @@ def original_holidays():
 
 
 @contextmanager
-def holiday_scope(old, events, *, normalized=True, values=None):
+def holiday_scope(old, events, *, normalized=True, values=None, injected=None):
     with ExitStack() as stack:
         ports = dict(datetime=FrozenClock, authored_holiday_table_name=Mock(return_value='' if normalized else 'holidays'),
                      table_exists=Mock(return_value=not normalized), table_name=Mock(side_effect=lambda t: 'fixture.' + t),
@@ -83,8 +102,8 @@ def holiday_scope(old, events, *, normalized=True, values=None):
                 update_local=recording(events, 'update-local', 1), archive_local=recording(events, 'archive-local', 1),
                 official_exists=Mock(return_value=False)).items():
             stack.enter_context(patch.object(calendar, name, value))
-        for name, value in dict(auto_sync_if_due=recording(events, 'auto-sync'),
-                run_sync=recording(events, 'sync', {'status': 'ok'}),
+        for name, value in dict(auto_sync_if_due=provider_call(events, 'auto-sync', injected=injected),
+                run_sync=provider_call(events, 'sync', {'status': 'ok'}, injected),
                 reset_auto_sync_state=recording(events, 'reset'),
                 sync_status=Mock(return_value={'lastStatus': 'ok'}),
                 recent_syncs=recording(events, 'recent', [])).items():
@@ -172,13 +191,23 @@ class HolidayBoundaryParity(SimpleTestCase):
         for query, payload, status in [('', {}, 'ok'), ('?dryRun=1', {}, 'ok'), ('', {'dryRun': True}, 'error')]:
             def scenario(old):
                 events = []
-                with holiday_scope(old, events), patch.object(england_holidays, 'run_sync', recording(events, 'sync', {'status': status})):
+                with holiday_scope(old, events), patch.object(england_holidays, 'run_sync', provider_call(events, 'sync', {'status': status})):
                     result = views.curriculum_england_holidays_refresh(request('POST', payload, query=query))
                 return response(result), events
             result, events = self.compare(scenario)
             self.assertEqual(result[0], 200 if status == 'ok' else 502)
             self.assertEqual(events[0][2], {'source': 'manual', 'apply': not (query or payload)})
             self.assertEqual(events[1][0], 'reset')
+
+    def test_sync_calls_receive_the_composed_cache_invalidator(self):
+        for endpoint, method in ((views.curriculum_holiday_collection, 'GET'),
+                                 (views.curriculum_england_holidays_refresh, 'POST')):
+            injected = []
+            with holiday_scope(False, [], injected=injected):
+                invalidator = views.invalidate_curriculum_cache
+                endpoint(request(method))
+            self.assertEqual(len(injected), 1)
+            self.assertIs(injected[0], invalidator)
 
     def test_malformed_or_non_object_refresh_never_dispatches_sync(self):
         for raw in ('{broken', '[]', 'null', 'false', '1', '"text"'):

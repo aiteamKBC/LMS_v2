@@ -11,7 +11,8 @@ def propagate_cohort_name(cohort, name):
     # The canonical name lives in curriculum.cohorts. "Learner".learners and
     # enrolment."Created_users" keep only the cohort id and read the name
     # through it, so no learner or enrolment row is written here.
-    from ... import views
+    from curriculum_api.catalogue.infrastructure import authoring_schema_runtime
+    from curriculum_api.catalogue.infrastructure import database_reads
     from ...catalogue.infrastructure.placement_rename import placed_learners, _refresh
     from ...canonical_read_sql import current_status_sql
 
@@ -25,7 +26,7 @@ def propagate_cohort_name(cohort, name):
     visibility = current_status_sql('c')
     with connection.cursor() as cursor:
         cursor.execute(
-            f'''SELECT cohort_id FROM {views.authoring_table_name(views.COHORT_AUTHORING_DETAILS_TABLE)} c
+            f'''SELECT cohort_id FROM {database_reads.authoring_table_name(authoring_schema_runtime.COHORT_AUTHORING_DETAILS_TABLE)} c
                WHERE c.programme_id = %s AND cohort_name IN (%s, %s)
                  AND cohort_id <> %s AND {visibility}
                  {'FOR UPDATE' if connection.vendor == 'postgresql' else ''}''',

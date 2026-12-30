@@ -6,6 +6,8 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connections, transaction
 
+from curriculum_api.catalogue.api.authoring_composition import save_module_authoring_structure
+from curriculum_api.catalogue.api.cache_lifecycle import invalidate_curriculum_cache
 from curriculum_api.catalogue.application.legacy_free_course_adoption import (
     adoption_snapshot, adopt_course, adopt_learners, save_backup, snapshot_counts,
 )
@@ -66,8 +68,9 @@ class Command(BaseCommand):
         if not options['backup']:
             raise CommandError('--backup is required for an application-database write.')
         save_backup(snapshot, options['backup'])
-        created = sum(adopt_course(payload) for payload in snapshot['payloads'])
-        result = adopt_learners(snapshot)
+        created = sum(adopt_course(payload, save_module_authoring_structure=save_module_authoring_structure)
+                      for payload in snapshot['payloads'])
+        result = adopt_learners(snapshot, invalidate_curriculum_cache=invalidate_curriculum_cache)
         self.stdout.write(json.dumps({'coursesCreated': created, **result}))
         # Re-read the normal catalogue and the remaining old assignments.
         with read_only_databases():

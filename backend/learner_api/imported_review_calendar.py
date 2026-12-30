@@ -13,7 +13,8 @@ def imported_events_for_learner(source, profile, aptem_id, records, *, month=Non
     status and dates, but without the review history fields (``importedReview``,
     review type and reviewer), so only each review row's id is read.
     """
-    from coach_api.views import fetch_aptem_review_events, overlay_calendar_record
+    from coach_api.timetable.application.events import overlay_calendar_record
+    from coach_api.timetable.application.review_events import fetch_aptem_review_events
 
     if profile is None:
         return []

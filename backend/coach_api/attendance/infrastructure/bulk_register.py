@@ -144,7 +144,7 @@ def group_contracts(profiles):
 
 
 def selected_rows(profiles, occurrence_id, timing):
-    from coach_api.bulk_attendance import attendance_version
+    from coach_api.attendance.application.attendance_version import attendance_version
     with timing.stage('attendance_state'):
         rows = register_rows(profiles, occurrence_id=occurrence_id)
         if not rows:

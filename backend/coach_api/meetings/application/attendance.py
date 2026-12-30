@@ -5,8 +5,8 @@ from coach_api.meetings.infrastructure.graph_snapshot import coach_meeting_expec
 from coach_api.models import CoachCalendarEvent
 from coach_api.reviews.application.status_sync import _sync_calendar_record_to_review_instance_status
 from coach_api.shared.domain.values import clean_text
-from curriculum_api.views import parse_graph_datetime
-from curriculum_api.views import parse_int
+from curriculum_api.meetings.domain.instants import parse_graph_datetime
+from curriculum_api.catalogue.domain.values import parse_int
 from datetime import datetime
 from django.utils import timezone
 import curriculum_api.review_management.application.instance_lifecycle as review_application_instance_lifecycle

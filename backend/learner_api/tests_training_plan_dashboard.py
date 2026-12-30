@@ -503,8 +503,8 @@ class TrainingPlanDashboardTests(SimpleTestCase):
         client.get_blob_properties.return_value.size = 100
         client.download_blob.return_value.readall.return_value = contract_pdf()
         try:
-            with patch('audit_api.views._azure_service_client') as storage, \
-                 patch('audit_api.views._parse_contract_azure_path', return_value=('contracts', 'plan.pdf')):
+            with patch('audit_api.contract_storage.azure_service_client') as storage, \
+                 patch('audit_api.contract_storage.parse_contract_azure_path', return_value=('contracts', 'plan.pdf')):
                 storage.return_value.__enter__.return_value = service
                 first = read_contract('stored', 30, 'version-1')
                 self.assertEqual(read_contract('stored', 30, 'version-1'), first)
@@ -522,8 +522,8 @@ class TrainingPlanDashboardTests(SimpleTestCase):
         client = service.get_blob_client.return_value
         client.get_blob_properties.return_value.size = 31 * 1024 * 1024
         try:
-            with patch('audit_api.views._azure_service_client') as storage, \
-                 patch('audit_api.views._parse_contract_azure_path', return_value=('contracts', 'plan.pdf')):
+            with patch('audit_api.contract_storage.azure_service_client') as storage, \
+                 patch('audit_api.contract_storage.parse_contract_azure_path', return_value=('contracts', 'plan.pdf')):
                 storage.return_value.__enter__.return_value = service
                 self.assertIsNone(read_contract('oversize', None, '1'))
                 client.download_blob.assert_not_called()

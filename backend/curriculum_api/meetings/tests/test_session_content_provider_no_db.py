@@ -24,7 +24,7 @@ class LegacyRecordingProviderTests(unittest.TestCase):
         archive.archived_live_session_recording_url = self.azure
         bunny = types.ModuleType('curriculum_api.session_bunny')
         bunny.recording_player = self.player
-        modules = patch.dict(sys.modules, {'coach_api.views': coach, 'coach_api.recording_archive': archive,
+        modules = patch.dict(sys.modules, {'coach_api.views': coach, 'coach_api.shared.infrastructure.graph_client': coach, 'coach_api.recording_archive': archive,
                                           'curriculum_api.session_bunny': bunny})
         modules.start()
         self.addCleanup(modules.stop)

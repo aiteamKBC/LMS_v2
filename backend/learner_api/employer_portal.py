@@ -1687,7 +1687,8 @@ def employer_portal_review_artifacts(request, employer_id, kind, learner_id, eve
     from .imported_meeting_resources import is_imported_meeting, stored_resources
     if is_imported_meeting(record):
         return stored_resources(record)
-    from coach_api.views import fetch_coach_meeting_graph_snapshot, persist_coach_meeting_snapshots
+    from coach_api.meetings.infrastructure.graph_snapshot import fetch_coach_meeting_graph_snapshot
+    from coach_api.meetings.infrastructure.stored_snapshots import persist_coach_meeting_snapshots
 
     snapshot, error_payload, status_code = fetch_coach_meeting_graph_snapshot(record)
     if error_payload:
@@ -1727,7 +1728,7 @@ def employer_portal_review_artifact_content(request, employer_id, kind, learner_
     from .imported_meeting_resources import is_imported_meeting, stored_recording
     if is_imported_meeting(record):
         return stored_recording(request, record, artifact_id)
-    from coach_api.views import coach_meeting_artifact_content_response
+    from coach_api.meetings.api.views import coach_meeting_artifact_content_response
 
     # The archived copy is keyed by the calendar event, not by the review key
     # the employer's portal uses to address it.

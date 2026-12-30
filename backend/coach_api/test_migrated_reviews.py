@@ -517,6 +517,7 @@ class MigratedPreviewTests(SimpleTestCase):
         self._patch('curriculum_api.review_management.application.instance_progress.progress_review_rag_history', return_value=[])
         self._patch("learner_api.booking_calendar.booking_calendar_payload", return_value={})
         self._patch("coach_api.personal_support_booking.booking_state", return_value=(None, {}))
+        self._patch("coach_api.support.application.support_booking.booking_state", return_value=(None, {}))
         completed_at = timezone.now()
         for source_type, family in (("Monthly Coaching Meeting", "MCM"), ("Progress Review", "PR"),
                                    ("Progress Review (+ Skills Radar)", "PR_SKILLS_RADAR"), ("Personal Support Plan", "PSP")):

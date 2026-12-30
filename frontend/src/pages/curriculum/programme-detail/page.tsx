@@ -3924,7 +3924,14 @@ function ProgrammeDetailContent() {
                   // toggle looked like it had done nothing at all.
                   <>
                     <KsbHeatmapLegend />
-                    <KsbHeatmapMatrix rows={filteredKsbHeatmap} moduleNames={coverageModuleNames} />
+                    <KsbHeatmapMatrix
+                      rows={filteredKsbHeatmap}
+                      moduleNames={coverageModuleNames}
+                      builderHrefFor={(moduleLabel, item) => {
+                        const mod = moduleByLabel.get(moduleLabel);
+                        return mod ? moduleBuilderUrl(mod, PROGRAMME, { weekId: item.weekId, componentId: item.componentId }) : '';
+                      }}
+                    />
                   </>
                 ) : (
                   <KsbCoverageTable
@@ -5778,31 +5785,72 @@ function DeliveryScopeFilter({
   );
 }
 
+// The key says what a cell means in words, because the colours alone never
+// did: three swatches with no numbers left the reader guessing where "dark"
+// began, and whether an empty cell was a gap or a zero.
 function KsbHeatmapLegend() {
+  const swatches: Array<{ label: string; className: string }> = [
+    { label: 'Under 35%', className: heatCellClass(10) },
+    { label: '35–74%', className: heatCellClass(50) },
+    { label: '75% and over', className: heatCellClass(80) },
+    { label: 'Linked, no weight set', className: 'border-dashed border-primary-200 bg-background-50 text-primary-600' },
+  ];
   return (
-    <div className="mb-3 flex flex-col gap-3 rounded-2xl border border-background-200 bg-background-50 px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
-      <div className="flex flex-wrap items-center gap-2">
-        {(['knowledge', 'skill', 'behaviour'] as KsbKind[]).map(kind => (
-          <span key={kind} className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold ${ksbTone(kind)}`}>
-            {ksbKindLabel(kind)}
+    <div className="mb-3 flex flex-col gap-2 rounded-2xl border border-background-200 bg-background-50 px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
+      <p className="text-[11px] font-medium text-foreground-600">
+        Each cell is the weight this KSB carries in that module, with the number of components behind it.
+        <span className="text-foreground-400"> Select a cell to see the weeks and components. A dash means the module does not teach it.</span>
+      </p>
+      <div className="flex flex-wrap items-center gap-3 text-[10px] font-semibold text-foreground-500">
+        {swatches.map(swatch => (
+          <span key={swatch.label} className="inline-flex items-center gap-1.5">
+            <span className={`h-3.5 w-5 rounded border ${swatch.className}`}></span>
+            {swatch.label}
           </span>
         ))}
-      </div>
-      <div className="flex flex-wrap items-center gap-2 text-[10px] font-semibold text-foreground-500">
-        <span>Coverage intensity</span>
-        <span className="h-5 w-9 rounded border border-primary-100 bg-primary-50"></span>
-        <span className="h-5 w-9 rounded border border-primary-200 bg-primary-200"></span>
-        <span className="h-5 w-9 rounded border border-primary-300 bg-primary-600"></span>
-        <span className="ml-1 text-foreground-400">weighted cells come from Module Builder; No weight means linked with 0/not set weight</span>
       </div>
     </div>
   );
 }
 
-function KsbHeatmapMatrix({ rows, moduleNames }: { rows: KsbHeatmapRow[]; moduleNames: string[] }) {
-  const gridTemplateColumns = `minmax(250px, 1.3fr) repeat(${Math.max(moduleNames.length, 1)}, minmax(220px, 0.9fr)) minmax(180px, 0.7fr) minmax(340px, 1.4fr)`;
+const KSB_KIND_ORDER: KsbKind[] = ['knowledge', 'skill', 'behaviour', 'other'];
+
+const KSB_KIND_SECTION_LABEL: Record<KsbKind, string> = {
+  knowledge: 'Knowledge',
+  skill: 'Skills',
+  behaviour: 'Behaviours',
+  other: 'Other outcomes',
+};
+
+/** Which part of the matrix is open: one module of a KSB, or all of them. */
+type KsbMatrixSelection = { rowId: string; moduleName: string | null };
+
+/** Where a placement opens in the Module Builder, or '' when its module is not in this programme. */
+type KsbBuilderHrefFor = (moduleLabel: string, item: KsbEvidenceItem) => string;
+
+function KsbHeatmapMatrix({ rows, moduleNames, builderHrefFor }: { rows: KsbHeatmapRow[]; moduleNames: string[]; builderHrefFor: KsbBuilderHrefFor }) {
+  const [selection, setSelection] = useState<KsbMatrixSelection | null>(null);
+  const [collapsedKinds, setCollapsedKinds] = useState<KsbKind[]>([]);
+  // Narrow cells, so the whole programme reads in one screen. The detail a
+  // cell used to unfold inline - every component, stacked - made a single
+  // taught KSB as tall as the window; it now opens beneath the row on request.
+  const gridTemplateColumns = `minmax(240px, 2fr) repeat(${Math.max(moduleNames.length, 1)}, minmax(104px, 1fr)) minmax(96px, 0.8fr)`;
   // The banner above the table names the source when there is only one of them.
   const showSourceLabels = ksbSourceLabelsOf(rows).length > 1;
+
+  const sections = KSB_KIND_ORDER
+    .map(kind => ({ kind, rows: rows.filter(row => ksbKind(row.ksb) === kind) }))
+    .filter(section => section.rows.length > 0);
+
+  const toggleSelection = (rowId: string, moduleName: string | null) => {
+    setSelection(current => (
+      current && current.rowId === rowId && current.moduleName === moduleName ? null : { rowId, moduleName }
+    ));
+  };
+
+  const toggleKind = (kind: KsbKind) => {
+    setCollapsedKinds(current => (current.includes(kind) ? current.filter(item => item !== kind) : [...current, kind]));
+  };
 
   return (
     // The matrix scrolls in its own box on both axes rather than pushing the
@@ -5811,58 +5859,105 @@ function KsbHeatmapMatrix({ rows, moduleNames }: { rows: KsbHeatmapRow[]; module
     // below the last KSB - unreachable until you had scrolled past every row.
     // Bounding the height puts it back under the reader's eye and gives the
     // header something to stick to.
-    <div className="max-h-[70vh] overflow-auto rounded-2xl border border-background-200 bg-background-50 shadow-sm">
-      <div className="min-w-[980px]">
-        <div className="sticky top-0 z-30 grid items-center gap-3 border-b border-background-200 bg-background-100 px-4 py-3" style={{ gridTemplateColumns }}>
+    <div className="max-h-[72vh] overflow-auto rounded-2xl border border-background-200 bg-background-50 shadow-sm">
+      <div className="min-w-[760px]">
+        <div className="sticky top-0 z-30 grid items-end gap-2 border-b border-background-200 bg-background-100 px-4 py-2.5" style={{ gridTemplateColumns }}>
           {/* Frozen in both directions: the column headings have to survive
               scrolling down, and "KSB outcome" has to survive scrolling right,
-              or the module columns lose the row they belong to. The negative
-              margin lets the cell cover the grid's own left padding as it
-              parks, so nothing slides through the gap. */}
+              or the module columns lose the row they belong to. */}
           <span className="sticky left-0 z-10 -ml-4 bg-background-100 pl-4 text-[10px] font-bold uppercase text-foreground-400 shadow-[6px_0_8px_-8px_rgba(15,23,42,0.35)]">KSB outcome</span>
           {moduleNames.map(moduleName => (
-            <span key={moduleName} className="text-center text-[10px] font-bold uppercase text-foreground-400">{moduleName}</span>
+            <span key={moduleName} title={moduleName} className="line-clamp-2 text-center text-[10px] font-bold uppercase leading-tight text-foreground-500">{moduleName}</span>
           ))}
-          <span className="text-center text-[10px] font-bold uppercase text-foreground-400">Total weight</span>
-          <span className="text-[10px] font-bold uppercase text-foreground-400">Evidence trail</span>
+          <span className="text-center text-[10px] font-bold uppercase text-foreground-400">Total</span>
         </div>
-        <div className="divide-y divide-background-200">
-          {rows.map(row => {
-            const kind = ksbKind(row.ksb);
-            const rowWeight = ksbRowWeight(row);
-            const rowId = ksbRowId(row);
-            return (
-              // Opaque row tints, because the frozen column inherits this
-              // background to hide the cells passing beneath it - and a
-              // translucent one would let them show through.
-              <div key={rowId} className={`grid items-stretch gap-3 px-4 py-3 transition-smooth ${ksbRowIsMapped(row) ? 'bg-background-50 hover:bg-background-100' : 'bg-amber-50 hover:bg-amber-100'}`} style={{ gridTemplateColumns }}>
-                <div className="sticky left-0 z-10 -ml-4 min-w-0 bg-inherit pl-4 shadow-[6px_0_8px_-8px_rgba(15,23,42,0.35)]">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <KsbBadge code={row.ksb} />
-                    <span className={`rounded-full border px-2 py-0.5 text-[9px] font-bold ${ksbTone(kind)}`}>{ksbKindLabel(kind)}</span>
-                    {showSourceLabels && ksbSourceLabel(row) && (
-                      <span className="rounded-full bg-background-100 px-2 py-0.5 text-[9px] font-bold text-foreground-500">{ksbSourceLabel(row)}</span>
-                    )}
-                  </div>
-                  <p className="mt-1 line-clamp-2 text-[11px] font-medium leading-relaxed text-foreground-700">{row.title}</p>
+
+        {sections.map(section => {
+          const collapsed = collapsedKinds.includes(section.kind);
+          const taught = section.rows.filter(ksbRowIsMapped).length;
+          return (
+            <section key={section.kind} aria-label={KSB_KIND_SECTION_LABEL[section.kind]}>
+              <button
+                type="button"
+                onClick={() => toggleKind(section.kind)}
+                aria-expanded={!collapsed}
+                className="flex w-full items-center gap-2 border-b border-background-200 bg-background-100/95 px-4 py-2 text-left transition-smooth hover:bg-background-200/70"
+              >
+                <AppIcon className={`${collapsed ? 'ri-arrow-right-s-line' : 'ri-arrow-down-s-line'} text-base text-foreground-500`}></AppIcon>
+                <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${ksbTone(section.kind)}`}>{KSB_KIND_SECTION_LABEL[section.kind]}</span>
+                <span className="text-[11px] font-semibold text-foreground-500">
+                  {taught} of {section.rows.length} taught
+                </span>
+              </button>
+
+              {!collapsed && (
+                <div className="divide-y divide-background-200">
+                  {section.rows.map(row => {
+                    const rowWeight = ksbRowWeight(row);
+                    const rowId = ksbRowId(row);
+                    const mapped = ksbRowIsMapped(row);
+                    const modulesTeaching = moduleNames.filter(name => {
+                      const value = row.coverage[name];
+                      return (value !== null && value !== undefined) || Number(row.counts?.[name] || 0) > 0;
+                    }).length;
+                    const openHere = selection?.rowId === rowId ? selection : null;
+                    return (
+                      <div key={rowId}>
+                        {/* Opaque row tints, because the frozen column inherits
+                            this background to hide the cells passing beneath it. */}
+                        <div className={`grid items-center gap-2 px-4 py-2 transition-smooth ${openHere ? 'bg-primary-50/60' : mapped ? 'bg-background-50 hover:bg-background-100' : 'bg-amber-50 hover:bg-amber-100'}`} style={{ gridTemplateColumns }}>
+                          <button
+                            type="button"
+                            onClick={() => toggleSelection(rowId, null)}
+                            aria-expanded={Boolean(openHere && openHere.moduleName === null)}
+                            title="Show every component carrying this KSB"
+                            className="sticky left-0 z-10 -ml-4 flex min-w-0 items-start gap-2 bg-inherit py-0.5 pl-4 text-left shadow-[6px_0_8px_-8px_rgba(15,23,42,0.35)]"
+                          >
+                            <KsbBadge code={row.ksb} />
+                            <span className="min-w-0">
+                              <span className="line-clamp-2 text-[11px] font-medium leading-snug text-foreground-700">{row.title}</span>
+                              {showSourceLabels && ksbSourceLabel(row) && (
+                                <span className="mt-0.5 inline-block rounded-full bg-background-100 px-2 py-0.5 text-[9px] font-bold text-foreground-500">{ksbSourceLabel(row)}</span>
+                              )}
+                            </span>
+                          </button>
+                          {moduleNames.map(moduleName => (
+                            <KsbHeatCell
+                              key={`${rowId}-${moduleName}`}
+                              ksb={row.ksb}
+                              moduleName={moduleName}
+                              value={row.coverage[moduleName]}
+                              count={row.counts?.[moduleName] || 0}
+                              selected={openHere?.moduleName === moduleName}
+                              onSelect={() => toggleSelection(rowId, moduleName)}
+                            />
+                          ))}
+                          <div className="flex flex-col items-center justify-center gap-0.5">
+                            <KsbWeightTotal weight={rowWeight} mapped={mapped} />
+                            {mapped && (
+                              <span className="text-[10px] font-semibold text-foreground-400">
+                                {modulesTeaching} module{modulesTeaching === 1 ? '' : 's'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        {openHere && (
+                          <KsbMatrixDetail
+                            row={row}
+                            moduleName={openHere.moduleName}
+                            moduleNames={moduleNames}
+                            builderHrefFor={builderHrefFor}
+                            onClose={() => setSelection(null)}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-                {moduleNames.map(moduleName => (
-                  <KsbHeatCell
-                    key={`${rowId}-${moduleName}`}
-                    value={row.coverage[moduleName]}
-                    count={row.counts?.[moduleName] || 0}
-                    evidence={row.evidence?.[moduleName] || []}
-                  />
-                ))}
-                <div className="flex flex-col items-center justify-center gap-1">
-                  <KsbWeightTotal weight={rowWeight} />
-                  <span className="text-[10px] font-semibold text-foreground-400">{row.totalOccurrences || 0} time{Number(row.totalOccurrences || 0) === 1 ? '' : 's'}</span>
-                </div>
-                <KsbEvidenceList evidence={row.evidence || {}} />
-              </div>
-            );
-          })}
-        </div>
+              )}
+            </section>
+          );
+        })}
       </div>
     </div>
   );
@@ -5878,70 +5973,135 @@ function groupedKsbEvidenceByWeek(evidence: KsbEvidenceItem[]) {
   return [...weekMap.entries()].map(([week, items]) => ({ week, items }));
 }
 
-function KsbHeatCell({ value, count, evidence }: { value: number | null | undefined; count: number; evidence: KsbEvidenceItem[] }) {
+function KsbHeatCell({
+  ksb,
+  moduleName,
+  value,
+  count,
+  selected,
+  onSelect,
+}: {
+  ksb: string;
+  moduleName: string;
+  value: number | null | undefined;
+  count: number;
+  selected: boolean;
+  onSelect: () => void;
+}) {
   const hasValue = value !== null && value !== undefined;
-  const groupedEvidence = groupedKsbEvidenceByWeek(evidence);
+  if (!hasValue && count <= 0) {
+    return (
+      <span className="flex h-11 items-center justify-center rounded-lg border border-background-200 bg-background-50 text-[13px] font-semibold text-foreground-300" aria-label={`${formatKsbCode(ksb)} is not taught in ${moduleName}`}>
+        –
+      </span>
+    );
+  }
+  const components = count || 1;
   return (
-    <div className={`flex min-h-20 flex-col justify-between rounded-xl border px-3 py-2 ${heatCellClass(value)}`}>
-      {hasValue || count > 0 ? (
-        <>
-          <div className="flex items-center justify-between gap-2 text-center">
-            <span className="text-[15px] font-heading font-bold leading-none">{hasValue ? `${value}%` : 'No weight'}</span>
-            <span className="rounded-full bg-white/70 px-2 py-0.5 text-[10px] font-bold leading-none">x{count || 1}</span>
-          </div>
-          {hasValue && (
-            <span className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/60">
-              <span className="block h-full rounded-full bg-current" style={{ width: `${Math.min(Math.max(Number(value || 0), 4), 100)}%` }}></span>
-            </span>
-          )}
-          {groupedEvidence.length > 0 && (
-            <div className="mt-2 space-y-1 text-left">
-              {groupedEvidence.map(({ week, items }) => (
-                <div key={week} className="rounded-lg bg-white/70 px-2 py-1">
-                  <div className="flex items-center gap-1 text-[9px] font-black uppercase text-foreground-500">
-                    <AppIcon className="ri-calendar-check-line"></AppIcon>
-                    <span className="truncate">{week}</span>
-                  </div>
-                  <div className="mt-1 flex flex-wrap gap-1">
-                    {items.map((item, index) => (
-                      <span key={`${week}-${item.component || item.scope}-${index}`} className="rounded-md border border-background-200 bg-background-50 px-1.5 py-0.5 text-[9px] font-semibold text-foreground-700">
-                        {clean(item.component, item.scope)}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </>
-      ) : (
-        <span className="m-auto text-center text-[18px] font-semibold leading-none">-</span>
-      )}
-    </div>
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-expanded={selected}
+      aria-label={`${formatKsbCode(ksb)} in ${moduleName}: ${hasValue ? `${value}% weight` : 'no weight set'}, ${components} component${components === 1 ? '' : 's'}`}
+      className={`flex h-11 flex-col items-center justify-center rounded-lg border leading-none transition-smooth hover:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 ${
+        hasValue ? heatCellClass(value) : 'border-dashed border-primary-200 bg-background-50 text-primary-600'
+      } ${selected ? 'ring-2 ring-primary-500 ring-offset-1' : ''}`}
+    >
+      <span className="text-[13px] font-heading font-bold">{hasValue ? `${value}%` : 'No weight'}</span>
+      <span className="mt-1 text-[9px] font-bold opacity-80">{components} component{components === 1 ? '' : 's'}</span>
+    </button>
   );
 }
 
-function KsbEvidenceList({ evidence }: { evidence: Record<string, KsbEvidenceItem[]> }) {
-  const items = Object.entries(evidence)
-    .flatMap(([moduleLabel, entries]) => entries.map(entry => ({ ...entry, moduleLabel })))
-    .slice(0, 4);
-  const total = Object.values(evidence).reduce((count, entries) => count + entries.length, 0);
-
-  if (!total) return <span className="text-[10px] font-semibold text-foreground-300">No evidence mapped</span>;
+// What sits behind a cell, or behind the whole row: the module, the week and
+// the component, with the weight each placement carries. It opens under the
+// row rather than inside the cell, so one busy KSB no longer stretches the row
+// to the height of the window.
+function KsbMatrixDetail({
+  row,
+  moduleName,
+  moduleNames,
+  builderHrefFor,
+  onClose,
+}: {
+  row: KsbHeatmapRow;
+  moduleName: string | null;
+  moduleNames: string[];
+  builderHrefFor: KsbBuilderHrefFor;
+  onClose: () => void;
+}) {
+  const modules = (moduleName ? [moduleName] : moduleNames)
+    .map(name => ({ name, evidence: row.evidence?.[name] || [] }))
+    .filter(entry => entry.evidence.length > 0);
+  const total = modules.reduce((sum, entry) => sum + entry.evidence.length, 0);
 
   return (
-    <div className="flex max-w-md flex-col gap-1">
-      {items.map((item, index) => (
-        <span key={`${item.moduleLabel}-${index}`} className="rounded-md border border-background-200 bg-background-50 px-2 py-1 text-[10px] leading-snug text-foreground-600">
-          <span className="font-bold text-foreground-900">{item.moduleLabel}</span>
-          <span className="mx-1 text-foreground-300">/</span>
-          <span className="font-semibold capitalize">{item.scope}</span>
-          {item.week && <span> - {item.week}</span>}
-          {item.component && <span> - {item.component}</span>}
-          <span className="ml-1 font-bold text-primary-700">{item.weight > 0 ? `${item.weight}%` : 'no weight'}</span>
-        </span>
-      ))}
-      {total > items.length && <span className="text-[10px] font-semibold text-foreground-400">+{total - items.length} more evidence item{total - items.length === 1 ? '' : 's'}</span>}
+    <div className="border-t border-primary-100 bg-primary-50/40 px-4 py-3">
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <p className="text-[11px] font-semibold text-foreground-600">
+          <span className="font-bold text-foreground-900">{formatKsbCode(row.ksb)}</span>
+          {' '}{moduleName ? `in ${moduleName}` : 'across every module in view'}
+          <span className="text-foreground-400"> · {total} component{total === 1 ? '' : 's'}</span>
+        </p>
+        <button
+          type="button"
+          onClick={onClose}
+          className="inline-flex h-7 items-center gap-1 rounded-md border border-background-200 bg-background-50 px-2 text-[11px] font-bold text-foreground-600 transition-smooth hover:bg-background-100"
+        >
+          <AppIcon className="ri-close-line"></AppIcon>
+          Close
+        </button>
+      </div>
+      {total === 0 ? (
+        <p className="text-[11px] font-semibold text-foreground-400">No component carries this KSB here.</p>
+      ) : (
+        <div className="space-y-3">
+          {modules.map(entry => (
+            <div key={entry.name}>
+              {!moduleName && <p className="mb-1 text-[10px] font-bold uppercase text-foreground-500">{entry.name}</p>}
+              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                {groupedKsbEvidenceByWeek(entry.evidence).map(({ week, items }) => (
+                  <div key={week} className="rounded-lg border border-background-200 bg-background-50 px-3 py-2">
+                    <div className="mb-1.5 flex items-center gap-1 text-[10px] font-bold uppercase text-foreground-500">
+                      <AppIcon className="ri-calendar-check-line"></AppIcon>
+                      <span className="truncate" title={week}>{week}</span>
+                    </div>
+                    <ul className="space-y-1">
+                      {items.map((item, index) => {
+                        const label = clean(item.component, item.scope);
+                        const weight = <span className="shrink-0 font-bold text-primary-700">{item.weight > 0 ? `${item.weight}%` : 'no weight'}</span>;
+                        // Each placement opens where it is edited: the component's
+                        // own editor in the Module Builder, through the same
+                        // week/component deep link the builder reads on load.
+                        const href = builderHrefFor(entry.name, item);
+                        return (
+                          <li key={`${week}-${item.componentId || item.component || item.scope}-${index}`}>
+                            {href ? (
+                              <Link
+                                to={href}
+                                title={`Open ${label} in the Module Builder`}
+                                className="group -mx-1 flex items-start justify-between gap-2 rounded px-1 py-0.5 text-[11px] leading-snug text-foreground-700 transition-smooth hover:bg-primary-50 hover:text-primary-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400"
+                              >
+                                <span className="min-w-0 group-hover:underline">{label}</span>
+                                {weight}
+                              </Link>
+                            ) : (
+                              <span className="flex items-start justify-between gap-2 py-0.5 text-[11px] leading-snug text-foreground-700">
+                                <span className="min-w-0">{label}</span>
+                                {weight}
+                              </span>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

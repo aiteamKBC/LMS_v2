@@ -1394,8 +1394,6 @@ function ModuleBuilderContent() {
     return () => controller.abort();
   }, [tutorReadVersion]);
 
-
-
   const deliveryUsages = useMemo(
     () => catalogueModules.flatMap(module => module.deliveryUsages || []),
     [catalogueModules],

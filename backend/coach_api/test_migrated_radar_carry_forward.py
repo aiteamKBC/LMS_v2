@@ -7,6 +7,7 @@ from unittest.mock import patch
 from django.test import TestCase
 
 from . import migrated_previous, migrated_radar_carry_forward as carry, views
+from coach_api.reviews.infrastructure import previous_review_sources as previous_sources
 from .migrated_skills_radar import build_section, rating_status
 from .migrated_summary_binding import answer_version
 from .migrated_template_sync import synchronize_locked, synchronize_on_open
@@ -28,6 +29,7 @@ class RadarContinuationTests(TestCase):
         self.mock(views, 'fetch_caseload_dashboard_profiles', return_value=self.profiles)
         self.mock(views, 'resolve_effective_aptem_ids', return_value=({42: 902}, set()))
         self.mock(migrated_previous, '_sources', side_effect=lambda *args: self.rows)
+        self.mock(previous_sources, '_sources', side_effect=lambda *args: self.rows)
         self.reader = self.mock(views, '_imported_review_definition', side_effect=self.definition)
 
     def mock(self, obj, name, **kwargs):

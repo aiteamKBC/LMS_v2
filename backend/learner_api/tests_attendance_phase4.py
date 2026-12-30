@@ -126,7 +126,9 @@ class AttendanceWriteReadTests(TestCase):
         with patch.object(bulk, 'context_profiles', return_value={'42': self.profile}), \
              patch.object(bulk, 'delivery_occurrences', return_value=[(object(), object())]), \
              patch('coach_api.views.authenticated_coach_email', return_value='coach@example.test'), \
+             patch.object(bulk, 'authenticated_coach_email', return_value='coach@example.test'), \
              patch('coach_api.views.is_coach_view_as', return_value=False), \
+             patch.object(bulk, 'is_coach_view_as', return_value=False), \
              patch.object(bulk.transaction, 'atomic', side_effect=lambda **kwargs: nullcontext()):
             return unwrap(bulk.coach_bulk_attendance)(request)
 
@@ -227,7 +229,8 @@ class AttendanceWriteReadTests(TestCase):
             request = RequestFactory().get('/', {'programmeId': 'p', 'groupId': 'g', 'sessionOccurrenceId': 'occ'})
             with patch.object(bulk, 'context_profiles', return_value={'42': self.profile}), \
                  patch.object(bulk, 'delivery_occurrences', return_value=[(object(), object())]), \
-                 patch('coach_api.views.authenticated_coach_email', return_value='coach@example.test'):
+                 patch('coach_api.views.authenticated_coach_email', return_value='coach@example.test'), \
+                 patch.object(bulk, 'authenticated_coach_email', return_value='coach@example.test'):
                 payload = json.loads(unwrap(bulk.coach_bulk_attendance)(request).content)
             self.assertEqual(payload['learners'][0]['status'], status)
 
@@ -267,7 +270,8 @@ class AttendanceWriteReadTests(TestCase):
             request = RequestFactory().get('/', {'programmeId': 'p', 'groupId': 'g', 'sessionOccurrenceId': 'occ'})
             with patch.object(bulk, 'context_profiles', return_value={'42': self.profile}), \
                  patch.object(bulk, 'delivery_occurrences', return_value=[(object(), object())]), \
-                 patch('coach_api.views.authenticated_coach_email', return_value='coach@example.test'):
+                 patch('coach_api.views.authenticated_coach_email', return_value='coach@example.test'), \
+                 patch.object(bulk, 'authenticated_coach_email', return_value='coach@example.test'):
                 payload = json.loads(unwrap(bulk.coach_bulk_attendance)(request).content)
             self.assertEqual(len(payload['learners']), 1)
             self.assertEqual(payload['learners'][0]['status'], 'present')

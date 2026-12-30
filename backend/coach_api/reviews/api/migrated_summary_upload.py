@@ -40,7 +40,9 @@ def _binding_error(overlay):
 @coach_access_required
 @require_POST
 def migrated_review_summary_upload(request, review_id):
-    from coach_api.views import _owned_migrated_overlay, MeetingSummaryContext, meeting_summary_transcript_excerpt
+    from coach_api.calendar_booking.application.reservations import _owned_migrated_overlay
+    from coach_api.meetings.domain.summaries import MeetingSummaryContext
+    from coach_api.meetings.application.summary_payload import meeting_summary_transcript_excerpt
 
     owner, definition = _coach_review(request, review_id)
     overlay = _owned_migrated_overlay(owner, definition) if definition else None
@@ -86,7 +88,8 @@ def migrated_review_summary_upload(request, review_id):
 
 
 def _generate_upload(request, review_id, overlay, owner, context, transcript, provenance, original_fingerprint, token, *, revalidate=None):
-    from coach_api.views import _owned_migrated_overlay, openai_meeting_summary
+    from coach_api.calendar_booking.application.reservations import _owned_migrated_overlay
+    from coach_api.meetings.application.summaries import openai_meeting_summary
 
     summary, model = None, None
     generation_error = None

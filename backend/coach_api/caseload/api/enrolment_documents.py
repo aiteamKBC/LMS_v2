@@ -27,7 +27,7 @@ def _s(value):
 def _enrolment_learner(request, learner_id):
     """(kind, enrolment id) for a learner on this coach's caseload, or (None, None)."""
     # Imported here: coach_api.views is large and imports this app's neighbours.
-    from coach_api.views import fetch_case_file_shell
+    from coach_api.caseload.infrastructure.profiles import fetch_case_file_shell
 
     profile, source = fetch_case_file_shell(authenticated_coach_email(request), learner_id)
     if profile is None or not profile.enrolment_id:

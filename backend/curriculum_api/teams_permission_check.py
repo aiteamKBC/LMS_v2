@@ -225,7 +225,7 @@ def permission_report(series, *, graph_request, graph_settings, token, owner_id,
 
 def check_live_session(live_session_id):
     """Run the report for one saved series (module calendar or additional week meeting)."""
-    from coach_api.views import get_graph_settings, microsoft_graph_request, microsoft_graph_token
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_request, microsoft_graph_token
     from . import views as v
     from .teams_original_calendar import current_calendar
 
@@ -257,7 +257,7 @@ def check_live_session(live_session_id):
 @original_calendar_read
 def teams_meeting_permission_check(request, live_session_id):
     """Staff-only, read-only Microsoft permission check for one meeting."""
-    from coach_api.views import has_graph_credentials
+    from coach_api.shared.infrastructure.graph_client import has_graph_credentials
 
     if not has_graph_credentials():
         return JsonResponse({'error': 'Microsoft Graph credentials are not configured.',

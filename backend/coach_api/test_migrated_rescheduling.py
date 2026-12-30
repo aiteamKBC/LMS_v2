@@ -55,6 +55,9 @@ class RescheduleFixtures:
             mock = self.stack.enter_context(patch.object(views, name, **kwargs))
             if name == "coach_learner_personal_calendar_conflicts":
                 self.personal = mock
+        # migrated_rescheduling imports the identity helper itself.
+        self.stack.enter_context(patch("coach_api.migrated_rescheduling.authenticated_coach_email",
+                                       return_value="coach@example.invalid"))
         self.graph = self.stack.enter_context(patch.object(views, "sync_calendar_event_to_graph", return_value=""))
         self.native = self.stack.enter_context(patch.object(views, "ensure_review_instance_for_calendar_record", side_effect=AssertionError("No Native creation")))
 

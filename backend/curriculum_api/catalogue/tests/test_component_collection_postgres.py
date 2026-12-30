@@ -7,6 +7,7 @@ from django.test import RequestFactory
 from django.core.cache import cache
 from curriculum_api.catalogue.api.content_command_composition import curriculum_component_collection
 from curriculum_api.catalogue.infrastructure import component_collection as selected
+from curriculum_api.catalogue.api import component_collection_http as collection_http
 
 
 class ComponentCollectionPostgres(unittest.TestCase):
@@ -46,7 +47,7 @@ class ComponentCollectionPostgres(unittest.TestCase):
     def read(self, query, legacy=False):
         request = RequestFactory().get('/curriculum_api/curriculum/components/', query)
         if legacy:
-            with patch.object(selected, 'optimized_collection_response', return_value=None):
+            with patch.object(collection_http, 'optimized_collection_response', return_value=None):
                 response = curriculum_component_collection(request)
         else:
             response = curriculum_component_collection(request)
@@ -83,5 +84,5 @@ class ComponentCollectionPostgres(unittest.TestCase):
 
     def test_full_editor_read_is_not_intercepted(self):
         request = RequestFactory().get('/x')
-        self.assertIsNone(selected.optimized_collection_response(request))
-        self.assertIsNone(selected.optimized_collection_response(RequestFactory().post('/x', {})))
+        self.assertIsNone(collection_http.optimized_collection_response(request))
+        self.assertIsNone(collection_http.optimized_collection_response(RequestFactory().post('/x', {})))

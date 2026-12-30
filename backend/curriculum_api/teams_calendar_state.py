@@ -21,7 +21,7 @@ def calendar_reader(*, budget=None):
     if original:
         yield original.read
         return
-    from coach_api.views import get_graph_settings, microsoft_graph_token
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_token
     if budget:
         from .recording_backoff import header_delay
 

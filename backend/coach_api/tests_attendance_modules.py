@@ -66,6 +66,7 @@ class AttendanceModuleOptionsTests(SimpleTestCase):
         self.read()
         self.history.assert_called_once_with(self.profiles['2']._caseload_source, 2)
 
+    @patch('coach_api.attendance_loading.authenticated_coach_email', new=lambda _request: 'coach@example.test')
     @patch('coach_api.views.authenticated_coach_email', return_value='coach@example.test')
     def test_opt_in_options_require_an_authorised_programme_before_reading_history(self, owner):
         with patch.object(loading, 'attendance_placements', return_value=(self.profiles, self.placements)):

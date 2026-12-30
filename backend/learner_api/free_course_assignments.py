@@ -17,6 +17,7 @@ from login.permissions import require_access
 
 from .constants import ACCESS_ENROLMENT
 from .free_course_selectors import assignment_version
+from .free_courses_view import INACTIVE_COURSE_STATUSES
 from .mappers import _s
 from .models import EnrolmentUser, LearnerFreeCourse, LearnerProfile
 from .response_cache import bump_learner
@@ -29,6 +30,10 @@ class AssignmentConflict(Exception):
 
 
 class InvalidCourses(Exception):
+    pass
+
+
+class ArchivedCourses(Exception):
     pass
 
 
@@ -84,6 +89,19 @@ def _canonical_course_names(course_ids):
         return {_s(course_id): _s(course_name) for course_id, course_name in cursor.fetchall()}
 
 
+def _has_archived_course(course_ids):
+    """True when any of these courses is archived. Call after the rows are locked."""
+    if not course_ids:
+        return False
+    placeholders = ", ".join(["%s"] * len(course_ids))
+    with connections[ASSIGNMENT_DB].cursor() as cursor:
+        cursor.execute(
+            f"SELECT status FROM curriculum.free_courses WHERE id IN ({placeholders})",
+            list(course_ids),
+        )
+        return any(_s(status).lower() in INACTIVE_COURSE_STATUSES for (status,) in cursor.fetchall())
+
+
 def _replace_assignment_rows(learner_id, course_ids, course_names):
     manager = LearnerFreeCourse.objects.using(ASSIGNMENT_DB)
     existing = {
@@ -122,6 +140,10 @@ def _update_assignments(enrolment_id, learner_type, course_ids, expected_version
         course_names = _canonical_course_names(course_ids)
         if any(course_id not in course_names for course_id in course_ids):
             raise InvalidCourses
+        # Only new assignments are refused: a learner already on a course that
+        # was archived later keeps it, and can still reorder or remove it.
+        if _has_archived_course([ref for ref in course_ids if ref not in current_ids]):
+            raise ArchivedCourses
 
         _replace_assignment_rows(profile.pk, course_ids, course_names)
         version = assignment_version(profile.pk, course_ids)
@@ -193,6 +215,8 @@ def free_course_assignments(request, pk):
             "Free Course assignments changed in another session. Reload and review them before saving.",
             409,
         )
+    except ArchivedCourses:
+        return _error("This free course is archived. Restore it before assigning learners.", 409)
     except InvalidCourses:
         return _error("One or more Free Courses are unavailable.", 400)
     except DatabaseError:

@@ -89,7 +89,7 @@ def saved_copy_of_same_recording(artifact):
 
 
 def archive_series(series_id, *, lease_id=None, artifact_ids=None):
-    from coach_api.views import get_graph_settings, microsoft_graph_request, microsoft_graph_token
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_request, microsoft_graph_token
     from learner_api.evidence_storage import upload_blob
     from .views import teams_online_meeting_owner_id
     series = read('SELECT * FROM curriculum.live_sessions WHERE id=%s', [series_id])[0]

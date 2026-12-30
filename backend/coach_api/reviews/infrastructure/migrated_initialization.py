@@ -40,7 +40,7 @@ def initialize_imported_review(owner_email, definition):
     family = review_family((definition.get("historicalReview") or {}).get("type"))
     source_id = int(definition["historicalReview"]["id"])
     with transaction.atomic():
-        from coach_api.views import lock_learner_calendar
+        from coach_api.calendar_booking.application.reservations import lock_learner_calendar
         from learner_api.models import LearnerProfile
         learner_id = definition['instance']['learnerId']
         lock_learner_calendar(learner_id)

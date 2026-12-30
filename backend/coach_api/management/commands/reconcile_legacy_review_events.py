@@ -37,12 +37,9 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from coach_api.models import CoachCalendarEvent
-from coach_api.views import (
-    ReviewTemplateUnavailableError,
-    clean_text,
-    ensure_review_instance_for_calendar_record,
-    resolve_caseload_source_row,
-)
+from coach_api.reviews.application.instances import ReviewTemplateUnavailableError, ensure_review_instance_for_calendar_record
+from coach_api.shared.domain.values import clean_text
+from coach_api.caseload.infrastructure.profiles import resolve_caseload_source_row
 
 #: The only ids this command will ever act on -- seven confirmed-real MCM
 #: bookings created before the generic-request linkage guard existed. Every

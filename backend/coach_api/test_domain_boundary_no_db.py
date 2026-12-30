@@ -63,9 +63,9 @@ class SharedDomainBoundaryTests(unittest.TestCase):
         import importlib
 
         from coach_api import views
-        from coach_api._moved_modules import MOVED
+        from coach_api._moved_modules import MOVED, MOVED_SPLITS
 
-        whole_modules = set(MOVED.values())
+        whole_modules = set(MOVED.values()) | MOVED_SPLITS
         for path in LAYER_FILES:
             if path.name == "__init__.py":
                 continue

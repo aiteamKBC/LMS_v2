@@ -7,7 +7,7 @@ from coach_api.reviews.infrastructure.migrated_template_sync import active_answe
 
 
 def initial_answers(source_id, learner_id, snapshot):
-    from coach_api.views import get_learner_db_alias
+    from coach_api.shared.infrastructure.databases import get_learner_db_alias
     with connections[get_learner_db_alias()].cursor() as cursor:
         cursor.execute('SELECT review_data, status, completed_date FROM "Learner".reviews '
                        'WHERE id = %s AND learner_id = %s AND review_type = %s',

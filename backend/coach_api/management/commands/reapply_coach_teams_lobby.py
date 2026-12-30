@@ -12,12 +12,10 @@ calendar event or resend invitations.
 from django.core.management.base import BaseCommand, CommandError
 
 from coach_api.models import CoachCalendarEvent
-from coach_api.views import (
-    apply_teams_meeting_options,
-    clean_text,
-    graph_organizer_mailbox,
-    has_graph_credentials,
-)
+from coach_api.views import apply_teams_meeting_options
+from coach_api.shared.domain.values import clean_text
+from coach_api.calendar_booking.infrastructure.graph_events import graph_organizer_mailbox
+from coach_api.shared.infrastructure.graph_client import has_graph_credentials
 
 
 class Command(BaseCommand):

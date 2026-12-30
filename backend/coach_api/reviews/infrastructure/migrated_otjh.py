@@ -92,7 +92,7 @@ def require_credit_month(overlay, owner, month, source_type):
         raise ValueError('The original review type could not be verified for Activity Log credit. Ask your coach to check the review in Aptem.')
     if family == 'MCM':
         return require_mcm_credit_month(owner, month)
-    from curriculum_api.learner_activity_status import require_open_month
+    from curriculum_api.reporting.infrastructure.open_month import require_open_month
     from old_otjh.service import ServiceError
     try:
         require_open_month(owner, month)

@@ -209,11 +209,8 @@ def _save(account, learner, owner_email, owner_name, day, at, note):
     the operation, and ``_sync`` then puts it in Teams.
     """
     from coach_api.models import CoachCalendarEvent
-    from coach_api.views import (
-        normalize_email,
-        persist_calendar_sync_reservation,
-        reserve_coach_calendar_booking,
-    )
+    from coach_api.shared.domain.values import normalize_email
+    from coach_api.calendar_booking.application.reservations import persist_calendar_sync_reservation, reserve_coach_calendar_booking
 
     learner_id = calendar_learner_id(learner)
     if learner_id is None:
@@ -253,7 +250,9 @@ def _save(account, learner, owner_email, owner_name, day, at, note):
 def _sync(record):
     """Put the booking in Teams. Returns (record, learner-facing warning or '')."""
     from coach_api.models import CoachCalendarEvent
-    from coach_api.views import CalendarSyncInProgress, build_booked_calendar_event, synchronize_reserved_calendar_event
+    from coach_api.calendar_booking.application.reservations import CalendarSyncInProgress
+    from coach_api.timetable.application.events import build_booked_calendar_event
+    from coach_api.calendar_booking.application.reserved_events import synchronize_reserved_calendar_event
     from learner_api.calendar import _friendly_sync_warning
 
     try:
@@ -322,7 +321,7 @@ def public_request(request):
             return _error("Invalid JSON body.", 400)
     token = payload.get("token") if request.method == "POST" else request.GET.get("token")
 
-    from coach_api.views import CalendarSyncInProgress, LearnerCalendarConflict
+    from coach_api.calendar_booking.application.reservations import CalendarSyncInProgress, LearnerCalendarConflict
     from learner_api.coach_availability import AvailabilityUnavailable
 
     try:

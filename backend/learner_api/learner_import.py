@@ -180,7 +180,8 @@ def read_students(upload):
 
 def load_references():
     """Read authored choices without invoking curriculum's setup/write paths."""
-    from curriculum_api.views import curriculum_row_effectively_deleted, is_archived_program_config
+    from curriculum_api.catalogue.domain.programme_values import is_archived_program_config
+    from curriculum_api.catalogue.infrastructure.lifecycle_runtime import curriculum_row_effectively_deleted
 
     connection = connections["enrolment"]
     rows = {}

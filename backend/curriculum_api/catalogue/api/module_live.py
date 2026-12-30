@@ -62,11 +62,6 @@ def live_poll_ms():
 MAX_WATCHED_SCOPES = 8
 
 
-def _views():
-    from ... import views
-    return views
-
-
 # --- write side -------------------------------------------------------------
 
 
@@ -95,7 +90,8 @@ def curriculum_live(request):
         return JsonResponse({'error': 'Name between one and eight module: or group: scopes to watch.'}, status=400)
     try:
         epochs = watched_epochs(names)
-        epoch = _views().shared_curriculum_epoch()
+        from ...catalogue.infrastructure import cache_composition
+        epoch = cache_composition.shared_curriculum_epoch()
     except Exception:
         logger.warning('Unable to read module live-sync counters.', exc_info=True)
         return JsonResponse({'enabled': True, 'error': 'unavailable'}, status=503)
@@ -145,22 +141,29 @@ def curriculum_module_changes(request, module_catalogue_id):
     """
     if request.method != 'POST':
         return JsonResponse({'error': 'Method not allowed.'}, status=405)
-    views = _views()
-    body = views.json_body(request)
+    from curriculum_api.catalogue.infrastructure import cache_runtime
+    from curriculum_api.catalogue.infrastructure import catalogue_resolution
+    from curriculum_api.catalogue.domain import values as catalogue_values
+    from curriculum_api.catalogue.domain import read_contracts
+    from curriculum_api.catalogue.api import responses
+    from curriculum_api.catalogue.infrastructure import revision_runtime
+    from curriculum_api.catalogue.api import structure_composition
+    from curriculum_api.catalogue.infrastructure import structure_runtime
+    body = responses.json_body(request)
     if not isinstance(body, dict):
         return JsonResponse({'error': 'Invalid JSON body.'}, status=400)
-    catalogue_id = views.resolve_stored_module_catalogue_id(views.clean_str(module_catalogue_id))
+    catalogue_id = catalogue_resolution.resolve_stored_module_catalogue_id(catalogue_values.clean_str(module_catalogue_id))
     if not catalogue_id:
         return JsonResponse({'error': 'Module not found.'}, status=404)
-    known_revision = views.clean_str(body.get('revision'))
+    known_revision = catalogue_values.clean_str(body.get('revision'))
     try:
-        with views.curriculum_read_scope(targeted_child_reads=True):
-            source_rows = views.module_structure_source_rows(catalogue_id)
-            revision = views.module_structure_revision(catalogue_id, source_rows=source_rows) \
-                or views.STRUCTURE_REVISION_UNAVAILABLE
+        with cache_runtime.curriculum_read_scope(targeted_child_reads=True):
+            source_rows = structure_runtime.module_structure_source_rows(catalogue_id)
+            revision = revision_runtime.module_structure_revision(catalogue_id, source_rows=source_rows) \
+                or read_contracts.STRUCTURE_REVISION_UNAVAILABLE
             if known_revision and revision == known_revision:
                 return JsonResponse({'revision': revision, 'unchanged': True})
-            payload = views.get_authoring_structure_payload(catalogue_id, source_rows=source_rows)
+            payload = structure_composition.get_authoring_structure_payload(catalogue_id, source_rows=source_rows)
     except Exception:
         logger.exception('Unable to read the changes for module %s.', catalogue_id)
         return JsonResponse({'error': 'Unable to read the saved module.'}, status=500)

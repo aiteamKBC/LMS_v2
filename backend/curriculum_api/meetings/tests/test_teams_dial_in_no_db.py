@@ -72,7 +72,7 @@ def load(fake_views, graph):
     coach_views.has_graph_credentials = lambda: True
     fake_views.graph = graph
     modules = {'curriculum_api': package, 'curriculum_api.views': fake_views,
-               'coach_api': coach, 'coach_api.views': coach_views}
+               'coach_api': coach, 'coach_api.views': coach_views, 'coach_api.shared.infrastructure.graph_client': coach_views}
     with patch.dict(sys.modules, modules):
         spec = importlib.util.spec_from_file_location('curriculum_api.teams_dial_in', ROOT / 'teams_dial_in.py')
         module = importlib.util.module_from_spec(spec)

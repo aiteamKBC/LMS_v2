@@ -496,7 +496,7 @@ class PureTests(unittest.TestCase):
         series = {'organizer_email': 'owner@example.invalid'}
         command = {'eventId': 'exact/occurrence', 'joinUrl': 'synthetic-link', 'etag': 'version-1',
                    'action': 'reschedule', 'start': '2026-11-01T12:00:00Z', 'end': '2026-11-01T14:00:00Z'}
-        with patch.dict(sys.modules, {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': graph}):
+        with patch.dict(sys.modules, {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': graph, 'coach_api.shared.infrastructure.graph_client': graph}):
             self.assertTrue(ns['graph_action'](series, command, ''))
             path, = client.patch.call_args.args
             self.assertIn('exact%2Foccurrence', path)
@@ -543,7 +543,7 @@ class PureTests(unittest.TestCase):
         functions(ROOT / 'teams_directory.py', ['search_teams_directory'], ns)
         graph = types.ModuleType('coach_api.views')
         graph.microsoft_graph_request = Mock(return_value={'value': []})
-        with patch.dict(sys.modules, {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': graph}):
+        with patch.dict(sys.modules, {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': graph, 'coach_api.shared.infrastructure.graph_client': graph}):
             for role, code in [(None, 401), ('learner', 403), ('employer', 403), ('coach', 403), ('staff', 200), ('admin', 200)]:
                 account = types.SimpleNamespace(role=role, pk='ACTOR') if role else None
                 request = types.SimpleNamespace(account=account, login_account=account, method='POST', body=b'{"stage":"review"}', GET={'q': 'Alex'})
@@ -574,7 +574,7 @@ class PureTests(unittest.TestCase):
         for failure, message in cases:
             graph = types.ModuleType('coach_api.views')
             graph.microsoft_graph_request = Mock(side_effect=failure)
-            with self.subTest(failure=str(failure)), patch.dict(sys.modules, {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': graph}):
+            with self.subTest(failure=str(failure)), patch.dict(sys.modules, {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': graph, 'coach_api.shared.infrastructure.graph_client': graph}):
                 response = ns['search_teams_directory'](request)
                 self.assertEqual(response.status_code, 502)
                 self.assertIn(message, response['error'])

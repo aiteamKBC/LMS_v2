@@ -23,7 +23,7 @@ def original_stream(source, token, artifact, progress):
         except VideoImportError as failure:
             if not any(code in str(failure) for code in ('HTTP 404', 'HTTP 410')):
                 raise
-            from coach_api.views import get_graph_settings, microsoft_graph_request
+            from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_request
             from ...meetings.infrastructure.session_cloud_archive import matched_recording_download
             try:
                 matched = matched_recording_download(artifact, artifact.get('organizer_email'), source, token,
@@ -58,7 +58,7 @@ def _adopt_owned(asset, owner, client):
 
 def transfer_original(asset, client, source, artifact, *, lease_id=None):
     """Returns ready/processing media or None while the existing owner is busy."""
-    from coach_api.views import microsoft_graph_token
+    from coach_api.shared.infrastructure.graph_client import microsoft_graph_token
     from ...session_bunny import _prepare_and_upload
     if asset.scope.get('source_content_sha256'):
         owner = original_source_owner(asset)

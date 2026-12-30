@@ -74,7 +74,7 @@ def claims(token):
 
 
 def access_for(request, live_id):
-    from coach_api.views import microsoft_graph_token
+    from coach_api.shared.infrastructure.graph_client import microsoft_graph_token
     from .teams_imported_calendar_auth import delegated_calendar_access
     from .teams_organization_calendar import for_series
 

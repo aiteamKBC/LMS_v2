@@ -15,7 +15,7 @@ from coach_api.timetable.domain.events import BOOKED_EVENT_TITLES
 from coach_api.timetable.domain.events import TIMETABLE_DEFAULT_DURATION_MINUTES
 from coach_api.timetable.infrastructure.calendar_records import imported_review_calendar_rows
 from config.performance import stage as performance_stage
-from curriculum_api.views import england_non_delivery_reason
+from coach_api.calendar_booking.infrastructure.curriculum_calendar import england_non_delivery_reason
 from datetime import date
 from datetime import datetime
 from datetime import time
@@ -525,7 +525,7 @@ def persist_calendar_sync_reservation(
     with transaction.atomic():
         lock_learner_calendar(candidate.learner_profile_id)
         record = CoachCalendarEvent.objects.select_for_update().get(pk=candidate.pk)
-        from coach_api.outlook_review_links import ORGANIZER_NOTICE, guest_booking
+        from coach_api.reviews.domain.outlook_occurrence import ORGANIZER_NOTICE, guest_booking
         if guest_booking(record):
             raise LearnerCalendarConflict(ORGANIZER_NOTICE)
         from coach_api.reconciliation_links import require_schedulable

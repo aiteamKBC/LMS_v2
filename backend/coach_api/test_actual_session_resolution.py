@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
+from curriculum_api.catalogue.tests.parity.composition_test_support import composition_patch
 
 from .actual_session_resolution import VerifiedMeetingTarget, strict_imported_meeting_target
 
@@ -20,8 +21,8 @@ class StrictImportedTargetTests(SimpleTestCase):
         with patch('coach_api.views.microsoft_graph_request', side_effect=[
                 self.event if event is None else event,
                 {'value': [self.meeting]} if collection is None else collection]) as graph, \
-             patch('curriculum_api.views.teams_online_meeting_owner_id', return_value='coach@example.invalid'), \
-             patch('curriculum_api.views.teams_meeting_base_path', return_value='verified-base'):
+             composition_patch('curriculum_api.views.teams_online_meeting_owner_id', return_value='coach@example.invalid'), \
+             composition_patch('curriculum_api.views.teams_meeting_base_path', return_value='verified-base'):
             result = strict_imported_meeting_target(self.record)
         self.assertEqual(graph.call_count, 2)
         return result
@@ -56,7 +57,7 @@ class StrictImportedTargetTests(SimpleTestCase):
     def test_provider_organizer_conflict_is_rejected(self):
         self.meeting['participants'] = {'organizer': {'identity': {'user': {'id': '00000000-0000-0000-0000-000000000002'}}}}
         with patch('coach_api.views.microsoft_graph_request', side_effect=[self.event, {'value': [self.meeting]}]), \
-             patch('curriculum_api.views.teams_online_meeting_owner_id',
+             composition_patch('curriculum_api.views.teams_online_meeting_owner_id',
                    return_value='00000000-0000-0000-0000-000000000001'):
             base, error = strict_imported_meeting_target(self.record)
         self.assertEqual(base, '')
@@ -83,9 +84,9 @@ class StrictImportedTargetTests(SimpleTestCase):
         output = {}
         with patch('coach_api.views.microsoft_graph_request', side_effect=[
                 self.event, {'value': [self.meeting]}, {'id': organizer}]) as graph, \
-             patch('curriculum_api.views.teams_online_meeting_owner_id',
+             composition_patch('curriculum_api.views.teams_online_meeting_owner_id',
                    return_value='coach@example.invalid'), \
-             patch('curriculum_api.views.teams_meeting_base_path', return_value='verified-base'):
+             composition_patch('curriculum_api.views.teams_meeting_base_path', return_value='verified-base'):
             self.assertEqual(strict_imported_meeting_target(self.record, identity_out=output),
                              ('verified-base', None))
         self.assertEqual(graph.call_count, 3)
@@ -101,7 +102,7 @@ class StrictImportedTargetTests(SimpleTestCase):
                 output = {}
                 with patch('coach_api.views.microsoft_graph_request', side_effect=[
                         self.event, {'value': [meeting]}, {'id': 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'}]), \
-                     patch('curriculum_api.views.teams_online_meeting_owner_id',
+                     composition_patch('curriculum_api.views.teams_online_meeting_owner_id',
                            return_value='coach@example.invalid'):
                     base, error = strict_imported_meeting_target(self.record, identity_out=output)
                 self.assertEqual(base, '')

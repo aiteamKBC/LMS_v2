@@ -143,7 +143,7 @@ class CalendarViewValidationTests(unittest.TestCase):
         normalization.graph_event_utc = lambda item: item
         external = types.ModuleType('curriculum_api.meetings.api.recordings_external')
         external.event_reference = lambda *args: 'signed-event-reference'
-        with patch.dict(sys.modules, {'coach_api.views': graph, 'curriculum_api.teams_weekly_calendar': normalization, 'curriculum_api.meetings.api.recordings_external': external}):
+        with patch.dict(sys.modules, {'coach_api.views': graph, 'coach_api.shared.infrastructure.graph_client': graph, 'curriculum_api.teams_weekly_calendar': normalization, 'curriculum_api.meetings.api.recordings_external': external}):
             result = self.ns['calendar_matches'](self.request())
         return result, graph.microsoft_graph_request
 

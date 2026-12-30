@@ -17,17 +17,20 @@ from ...legacy_free_course_migration import SOURCE_SYSTEM, adopted_id, completio
 
 
 def adopted_courses():
-    from ... import views
-    rows = views.authoring_fetch_all(views.AUTHORING_MODULES_TABLE,
+    from curriculum_api.catalogue.infrastructure import authoring_runtime
+    from curriculum_api.catalogue.infrastructure import course_schema_runtime
+    from curriculum_api.catalogue.infrastructure import database_reads
+    from curriculum_api.catalogue.infrastructure import free_course_persistence
+    rows = authoring_runtime.authoring_fetch_all(database_reads.AUTHORING_MODULES_TABLE,
         "source_type in ('free_course', 'module_authoring') and source_id is not null",
         columns=['module_catalogue_id', 'source_id'])
     result = {row['source_id']: row['module_catalogue_id'] for row in rows
               if row['module_catalogue_id'] == adopted_id('MOD', row['source_id'], row['source_id'])}
     # Includes newly authored courses and converted/archived records. They must
     # not also appear through the old self-enrolment/content API.
-    if views.has_column(views.FREE_COURSES_TABLE, 'managed_by_builder'):
-        result.update({row['id']: row['module_catalogue_id'] for row in views.free_programme_fetch_all(
-            views.FREE_COURSES_TABLE, 'managed_by_builder = true', columns=['id', 'module_catalogue_id'])})
+    if database_reads.has_column(course_schema_runtime.FREE_COURSES_TABLE, 'managed_by_builder'):
+        result.update({row['id']: row['module_catalogue_id'] for row in free_course_persistence.free_programme_fetch_all(
+            course_schema_runtime.FREE_COURSES_TABLE, 'managed_by_builder = true', columns=['id', 'module_catalogue_id'])})
     return result
 
 
@@ -65,29 +68,35 @@ def canonical_assignments(course_ids):
 
 
 def adoption_snapshot(include=None, exclude=None):
-    from ... import views
+    from curriculum_api.catalogue.domain import archive_policy
+    from curriculum_api.catalogue.infrastructure import content_validation_runtime
+    from curriculum_api.catalogue.domain import content_values
+    from curriculum_api.catalogue.infrastructure import course_schema_runtime
+    from curriculum_api.catalogue.infrastructure import free_course_persistence
+    from curriculum_api.catalogue.domain import read_contracts
+    from curriculum_api.catalogue.infrastructure import structure_runtime
     from learner_api.models import EnrolmentUser, LearnerFreeCourseProgress, LearnerProfile
-    courses = views.free_programme_fetch_all(views.FREE_COURSES_TABLE, order_sql='display_order, id')
+    courses = free_course_persistence.free_programme_fetch_all(course_schema_runtime.FREE_COURSES_TABLE, order_sql='display_order, id')
     # Builder-native records have no legacy adoption to replay. Previously
     # adopted records stay available for resuming learner/history migration.
     courses = [row for row in courses if not row.get('managed_by_builder') or
                row.get('module_catalogue_id') == adopted_id('MOD', row['id'], row['id'])]
     courses = select_courses(courses, include, exclude)
-    weeks = views.free_programme_fetch_all(views.FREE_PROGRAMME_MODULES_TABLE, order_sql='display_order, week_number, id')
-    components = views.free_programme_fetch_all(views.FREE_PROGRAMME_COMPONENTS_TABLE,
+    weeks = free_course_persistence.free_programme_fetch_all(course_schema_runtime.FREE_PROGRAMME_MODULES_TABLE, order_sql='display_order, week_number, id')
+    components = free_course_persistence.free_programme_fetch_all(read_contracts.FREE_PROGRAMME_COMPONENTS_TABLE,
         'programme_id = %s', ['FREE-COURSES'], 'display_order, id')
     by_week = defaultdict(list)
-    for component in views.active_component_rows(components):
+    for component in content_values.active_component_rows(components):
         by_week[component['free_module_id']].append(component)
     by_course = defaultdict(list)
     course_by_id = {course['id']: course for course in courses}
-    for week in views.active_week_rows(weeks):
+    for week in archive_policy.active_week_rows(weeks):
         if week['course_id'] not in course_by_id:
             continue
-        by_course[week['course_id']].append(views.free_programme_module_response(
+        by_course[week['course_id']].append(structure_runtime.free_programme_module_response(
             week, by_week[week['id']], course_by_id.get(week['course_id'])))
     payloads = [course_payload(course, by_course[course['id']], preserve_live=True) for course in courses]
-    errors = [error for payload in payloads for error in views.validate_module_authoring_payload(deepcopy(payload))]
+    errors = [error for payload in payloads for error in content_validation_runtime.validate_module_authoring_payload(deepcopy(payload))]
     if errors:
         raise ValueError('Legacy content validation failed: ' + json.dumps(Counter(error['message'] for error in errors)))
     course_ids = set(course_by_id)
@@ -156,33 +165,33 @@ def save_backup(snapshot, path):
         json.dump(snapshot, stream, cls=DjangoJSONEncoder)
 
 
-def adopt_course(payload):
-    from ... import views
+def adopt_course(payload, *, save_module_authoring_structure):
+    from curriculum_api.catalogue.infrastructure import catalogue_resolution
+    from curriculum_api.catalogue.domain import content_validation
     course_id, module_id = payload['sourceId'], payload['catalogueId']
     with transaction.atomic():
         with connection.cursor() as cursor:
             cursor.execute('SELECT id FROM curriculum.free_courses WHERE id=%s FOR UPDATE', [course_id])
             if not cursor.fetchone():
                 raise ValueError('Legacy course disappeared during adoption.')
-        existing = views.authoring_module_exists(module_id)
+        existing = catalogue_resolution.authoring_module_exists(module_id)
         if existing:
             if existing.get('source_type') not in {'free_course', 'module_authoring'} or existing.get('source_id') != course_id:
                 raise ValueError('Adoption identity is already owned by a different module.')
             return False  # Never replay old content over an edit in Module Builder.
         live_ids = {component['id'] for week in payload['weekStructure'] for component in week['components']
-                    if views.stored_component_type(component.get('type')) == 'live_session'}
-        views.save_module_authoring_structure(module_id, deepcopy(payload), repair_links=False,
-                                              build_result=False, _legacy_live_ids=live_ids)
+                    if content_validation.stored_component_type(component.get('type')) == 'live_session'}
+        save_module_authoring_structure(module_id, deepcopy(payload), repair_links=False,
+                                        build_result=False, _legacy_live_ids=live_ids)
     return True
 
 
-def adopt_learners(snapshot):
+def adopt_learners(snapshot, *, invalidate_curriculum_cache):
     from learner_api.models import (
         EnrolmentUser, LearnerFreeCourse, LearnerProfile, LearnerProgressEntry, LearnerFreeCourseProgress,
     )
     from learner_api.active_users import current_component_fk
     from ... import learner_assignments as assignments
-    from ... import views
     alias = EnrolmentUser.all_learners.db
     mapping = {p['sourceId']: p for p in snapshot['payloads']}
     content = {c['settings']['legacyFreeComponentId']: (p, w, c)
@@ -191,7 +200,7 @@ def adopt_learners(snapshot):
     owner_ids = sorted({row['id'] for row in snapshot['learners']} | set(assignments_by_owner)
                        | set(history_owners(snapshot['progress']).values()))
     # The modules adopted just before this call must be in the catalogue read.
-    views.invalidate_curriculum_cache()
+    invalidate_curriculum_cache()
     catalogue = {entry['moduleId']: entry for entry in assignments.plans._all_modules()}
     changed, imported, moved_rows = 0, 0, 0
     for owner_id in owner_ids:
@@ -250,5 +259,5 @@ def adopt_learners(snapshot):
                     learner_id__in=profile_ids, free_course_ref__in=course_ids).delete()
                 moved_rows += deleted
                 changed += 1
-    views.invalidate_curriculum_cache()
+    invalidate_curriculum_cache()
     return {'learnersUpdated': changed, 'completionsImported': imported, 'assignmentRowsMoved': moved_rows}

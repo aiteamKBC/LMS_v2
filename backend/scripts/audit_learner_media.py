@@ -303,7 +303,7 @@ def browser_fixtures():
     logging.getLogger('azure').setLevel(logging.WARNING)
     from learner_api import evidence_storage
     from curriculum_api.pptx_slides import _pdf_model, _deck_model
-    from curriculum_api.views import curriculum_uploaded_file
+    from curriculum_api.catalogue.api.adapters import curriculum_uploaded_file
     from django.test import RequestFactory
 
     cases = []

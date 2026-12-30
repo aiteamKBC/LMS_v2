@@ -217,7 +217,9 @@ class BulkRegisterTests(SimpleTestCase):
              patch.object(bulk, 'delivery_occurrences', return_value=[(SimpleNamespace(id='occ-1'), None)]), \
              patch.object(bulk.transaction, 'atomic', side_effect=lambda **kwargs: nullcontext()), \
              patch('coach_api.views.authenticated_coach_email', return_value='coach@example.test'), \
+             patch.object(bulk, 'authenticated_coach_email', return_value='coach@example.test'), \
              patch('coach_api.views.is_coach_view_as', return_value=False), \
+             patch.object(bulk, 'is_coach_view_as', return_value=False), \
              patch('coach_api.attendance_context.clear_context_cache'):
             for desired, expected in [('present', 'present'), ('reset', 'absent')]:
                 version = bulk.current_row(self.profiles[0], 'occ-1')[2]

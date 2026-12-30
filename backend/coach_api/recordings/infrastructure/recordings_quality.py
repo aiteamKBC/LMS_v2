@@ -142,7 +142,7 @@ def keyword_suggestion(record, context, *, verified_transcript=None):
 
 def prepare_analysis(record, context):
     title, transcript, references, unknown = _analysis_evidence(record, context)
-    from coach_api.views import COACH_MEETING_SUMMARY_MODEL
+    from coach_api.meetings.application.summary_payload import COACH_MEETING_SUMMARY_MODEL
     model = COACH_MEETING_SUMMARY_MODEL
     digest_input = {'version': VERSION, 'model': model, 'title': title, 'graphEventId': record.graph_event_id,
                     'window': [value.isoformat() for value in session_window(record)],

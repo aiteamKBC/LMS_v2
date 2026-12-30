@@ -115,7 +115,7 @@ class BreakoutCommandTests(unittest.TestCase):
             return {'id': 'owner-id' if owner else 'tutor-id', 'userType': 'Member', 'accountEnabled': True,
                     'userPrincipalName': 'owner@example.invalid' if owner else 'tutor@example.invalid'}
         transport.microsoft_graph_request = graph
-        self.modules = {'curriculum_api.views': v, 'coach_api.views': transport}
+        self.modules = {'curriculum_api.views': v, 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport}
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
 
