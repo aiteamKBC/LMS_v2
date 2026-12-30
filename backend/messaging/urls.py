@@ -11,6 +11,7 @@ urlpatterns = [
     path('threads/<uuid:thread_id>/messages/', views.messages),
     path('threads/<uuid:thread_id>/read/', views.read),
     path('threads/<uuid:thread_id>/mute/', views.mute),
+    path('threads/<uuid:thread_id>/search/', views.search),
     path('messages/<int:message_id>/', views.delete),
     path('images/<uuid:image_id>/', views.image),
     path('messages/<int:message_id>/voice/', views.voice),

@@ -42,15 +42,21 @@ async function api(url: string, init: RequestInit = {}) {
   }
   if (init.method === 'DELETE') return reply(message(Number(path.split('/')[1]), '', { deleted: true, isMine: true }));
   const [, id, action, query] = path.match(/^(?:threads|messages)\/([^/]+)\/(\w+)\/(.*)$/)!;
+  if (action === 'search') {
+    const matches = server.messages[id].filter(item => item.body.toLowerCase().includes(body.text.toLowerCase())).reverse();
+    return reply({ messages: matches.map(summary), before: null });
+  }
   if (action === 'mute') return reply({ muted: body.muted });
   if (action === 'read') return reply({ readThrough: body.messageId });
   if (action === 'report') return reply({ id: 1 }, 201);
   const all = server.messages[id];
   if (!body) {
-    const before = Number(query.replace('?before=', '')) || Infinity;
+    const asked = new URLSearchParams(query);
+    const before = Number(asked.get('before')) || Infinity;
     const older = all.filter(item => item.id < before);
-    const page = older.slice(-50);
-    return reply({ messages: page, before: older.length > 50 ? page[0].id : null });
+    const size = asked.has('through') ? older.filter(item => item.id >= Number(asked.get('through'))).length + 10 : 50;
+    const page = older.slice(-size);
+    return reply({ messages: page, before: older.length > size ? page[0].id : null });
   }
   await server.hold;
   const existing = all.find(item => item.clientId === body.clientId);
@@ -396,6 +402,35 @@ it('loads older messages on request', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Load older messages' }));
   expect(await screen.findByText('Text 1.')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Load older messages' })).toBeNull();
+});
+
+it('finds an old message, loads back to it once, and marks it', async () => {
+  // jsdom has no layout: message 5 is 700px down the list, everything else is at the top.
+  const layout = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return new DOMRect(0, this.getAttribute('data-message') === '5' ? 700 - screen.getByRole('log').scrollTop : 0, 0, 0);
+  });
+  server.messages.g = Array.from({ length: 60 }, (_, index) => message(index + 1, `Text ${index + 1}.`));
+  server.messages.g[4] = message(5, 'About the Portfolio deadline');
+  await show();
+  await open(/^Group A/);
+  await screen.findByText('Text 60.');
+  choose('Options for Group A', 'Search');
+  const box = screen.getByRole('textbox', { name: 'Search messages' });
+  expect(document.activeElement).toBe(box);
+  const before = server.calls.length;
+  fireEvent.change(box, { target: { value: 'p' } });
+  fireEvent.change(box, { target: { value: 'portfolio' } });
+  const results = within(await screen.findByRole('list', { name: 'Messages found' }));
+  expect(results.getByText('Portfolio').tagName).toBe('MARK');
+  fireEvent.click(results.getByRole('button'));
+  await waitFor(() => expect(screen.getByRole('log').scrollTop).toBe(700));
+  layout.mockRestore();
+  expect(server.calls.slice(before)).toEqual(['POST threads/g/search/', 'GET threads/g/messages/?before=11&through=5']);
+  expect(screen.queryByRole('list', { name: 'Messages found' })).toBeNull(); // out of the way of the message
+  fireEvent.change(box, { target: { value: 'zebra' } });
+  await screen.findByText('No messages with “zebra”.');
+  fireEvent.keyDown(box, { key: 'Escape' });
+  expect(screen.queryByRole('search')).toBeNull();
 });
 
 it('reports a message from somebody else', async () => {

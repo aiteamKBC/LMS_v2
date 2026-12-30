@@ -443,6 +443,38 @@ class MessagingTests(People):
         with override_settings(KBC_MOBILE_COMMS_ENABLED=True):
             self.assertEqual([item.id for item in one_chat_only(None)], ['messaging.E001'])
 
+    def test_search_covers_the_whole_conversation_for_members_only(self):
+        thread, private = self.open(self.a, kind='group'), self.open(self.a, kind='coach')
+        first = self.say(self.a, thread, 'The Deadline is 100% final').json()['id']
+        arabic = self.say(self.b, thread, 'موعد التسليم بكرة').json()['id']
+        self.say(self.a, private, 'Deadline in private')
+        gone = self.say(self.a, thread, 'deadline withdrawn').json()['id']
+        self.delete(self.a, gone)
+        find = lambda account, text, **extra: self.post(account, f'threads/{thread}/search/', {'text': text, **extra})
+        [found] = find(self.b, ' deadline ').json()['messages']
+        self.assertEqual((found['id'], found['body'], found['isMine'], found['sender']), (first, 'The Deadline is 100% final', False, 'Learner 1'))
+        self.assertEqual([row['id'] for row in find(self.coach1, 'التسليم').json()['messages']], [arabic])
+        self.assertEqual([len(find(self.b, text).json()['messages']) for text in ('0%', '%%', '__', 'nothing')], [1, 0, 0, 0])
+        for data in ({}, {'text': 'x'}, {'text': '  x  '}, {'text': 'x' * 101}, {'text': 5}, {'text': 'ab', 'before': 'z'}, {'text': 'ab', 'q': 1}):
+            self.assertEqual(self.post(self.b, f'threads/{thread}/search/', data).status_code, 400, data)
+        self.assertEqual(find(self.c, 'deadline').status_code, 403)
+
+    def test_going_straight_to_an_old_message(self):
+        thread = self.open(self.a, kind='group')
+        Message.objects.bulk_create([Message(thread_id=thread, account_id=self.a.pk, sender_name='Learner 1', sender_role='learner',
+                                             body=f'Note {number}', client_id=uuid.uuid4()) for number in range(200)])
+        ids = list(Message.objects.order_by('id').values_list('id', flat=True))
+        page = lambda query: self.get(self.b, f'threads/{thread}/messages/?{query}').json()
+        old = page(f'before={ids[150]}&through={ids[30]}')
+        self.assertEqual(([row['id'] for row in old['messages']], old['before']), (ids[20:150], ids[20]))
+        near = page(f'before={ids[150]}&through={ids[149]}')
+        self.assertEqual((len(near['messages']), page(f'through={ids[0]}')['before']), (50, None))
+        with patch('messaging.views.LONG_PAGE', 60):
+            self.assertEqual(len(page(f'through={ids[0]}')['messages']), 60)
+        results = self.post(self.b, f'threads/{thread}/search/', {'text': 'note'}).json()
+        more = self.post(self.b, f'threads/{thread}/search/', {'text': 'note', 'before': results['before']}).json()
+        self.assertEqual([row['id'] for row in results['messages'] + more['messages']], ids[:99:-1])
+
     def test_mute_is_personal_and_changes_nothing_else(self):
         thread = self.open(self.a, kind='group')
         self.assertFalse(self.listed(self.b)[thread]['muted'])

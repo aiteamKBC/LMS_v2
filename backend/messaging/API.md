@@ -11,7 +11,8 @@ will follow. Push notifications are not built yet (see the end).
 
 **Added on 30 December:** `GET members/`, `replyTo` on messages, read ticks
 (`seenThrough` and the live `read` event), deleting a message (`deleted`), pictures (`images`),
-voice messages (`voice`), and muting (`muted`).
+voice messages (`voice`), muting (`muted`),
+and search.
 
 ## Contents
 
@@ -112,6 +113,7 @@ connection and clear chat data from the phone when the user signs out.
 | POST | `threads/{threadId}/messages/` | Send a message |
 | POST | `threads/{threadId}/read/` | Mark as read |
 | POST | `threads/{threadId}/mute/` | Mute or unmute |
+| POST | `threads/{threadId}/search/` | Search one conversation |
 | GET | `messages/{messageId}/voice/` | One voice message |
 | GET | `images/{imageId}/` | One picture |
 | DELETE | `messages/{messageId}/` | Delete my own message |
@@ -477,6 +479,22 @@ request. Download the whole file and then play it: the server does not send
 parts of a file, which the iPhone player needs when it streams from an address.
 It never changes, so keep it on the phone, and remove it as for pictures.
 403 means the same as for a picture.
+
+### `POST threads/{threadId}/search/`
+
+```json
+{"text": "deadline"}
+```
+
+Finds messages containing the text, 2 to 100 characters, in any letter case.
+Returns up to 50, newest first, in the same form as `lastMessage`, with `before`.
+For older results send the same text with `"before": <that number>`. Deleted
+messages are not found. Wait until the user stops typing before searching.
+
+To show a result that is not loaded yet, call
+`GET threads/{threadId}/messages/?before={oldest loaded id}&through={result id}`.
+It returns one longer page, up to 500 messages, reaching back to that message.
+If it is still not there, repeat with the new `before`.
 
 ### `POST threads/{threadId}/mute/`
 

@@ -23,6 +23,7 @@ MAX_BODY = 4000
 MAX_REQUEST_BYTES = 64_000  # 4000 characters, even when every one is JSON-escaped
 MAX_UPLOAD_BYTES = images.MAX_IMAGES * images.MAX_BYTES + MAX_REQUEST_BYTES
 PAGE_SIZE = 50
+LONG_PAGE, ABOVE = 500, 10  # for going straight to an old message, with a few before it
 QUOTE_LENGTH = 200
 DELETE_WITHIN = timedelta(hours=1)
 SENDS_PER_MINUTE = 30
@@ -391,10 +392,30 @@ def messages(request, person, directory, thread_id):
     rows = thread.messages.order_by('-id')
     if before:
         rows = rows.filter(id__lt=before)
-    rows = list(rows[:PAGE_SIZE + 1])
-    more, rows = len(rows) > PAGE_SIZE, rows[:PAGE_SIZE]
+    through = number(request.GET.get('through') or 0)
+    size = max(PAGE_SIZE, min(LONG_PAGE, rows.filter(id__gte=through).count() + ABOVE)) if through else PAGE_SIZE
+    rows = list(rows[:size + 1])
+    more, rows = len(rows) > size, rows[:size]
     extra = related(rows)
     return JsonResponse({'messages': [message_data(message, person, extra) for message in reversed(rows)],
+                         'before': rows[-1].pk if more else None})
+
+
+@endpoint('POST')
+def search(request, person, directory, thread_id):
+    """Messages with these words, newest first. A POST, so the words stay out of the request logs."""
+    thread = thread_for(thread_id, person, directory)
+    data = read_json(request)
+    only(data, 'text', 'before')
+    text = data['text']
+    if not isinstance(text, str) or not 2 <= len(text.strip()) <= 100 or '\x00' in text:
+        raise ValueError
+    rows = thread.messages.filter(deleted_at=None, body__icontains=text.strip()).order_by('-id')
+    if data.get('before') is not None:
+        rows = rows.filter(id__lt=number(data['before']))
+    rows = list(rows[:PAGE_SIZE + 1])
+    more, rows = len(rows) > PAGE_SIZE, rows[:PAGE_SIZE]
+    return JsonResponse({'messages': [{**preview(row, person), 'createdAt': row.created_at.isoformat()} for row in rows],
                          'before': rows[-1].pk if more else None})
 
 

@@ -97,5 +97,27 @@ export function useConversation(threadId: string | undefined) {
     }
   };
 
-  return { ...conversation, loading, error, reload: load, loadOlder, loadingOlder, olderError };
+  /** Load back to one message, leaving no gap. False when it could not be reached. */
+  const loadThrough = async (id: number): Promise<boolean> => {
+    setLoadingOlder(true);
+    setOlderError(null);
+    try {
+      for (;;) {
+        const { messages, before } = held.current;
+        if (messages.some(message => message.id === id)) return true;
+        if (!threadId || !before || before <= id) return false;
+        const page = await fetchMessages(threadId, before, id);
+        if (!mounted.current) return false;
+        // A reload may have replaced the list meanwhile: then look again from where it is now.
+        if (held.current.before === before) save({ messages: join(page.messages, held.current.messages), before: page.before });
+      }
+    } catch (reason) {
+      if (mounted.current) setOlderError(reason instanceof Error ? reason.message : 'Please try again.');
+      return false;
+    } finally {
+      if (mounted.current) setLoadingOlder(false);
+    }
+  };
+
+  return { ...conversation, loadThrough, loading, error, reload: load, loadOlder, loadingOlder, olderError };
 }

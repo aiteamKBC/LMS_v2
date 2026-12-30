@@ -91,8 +91,15 @@ export const fetchGroupMembers = async (groupId: string) =>
 export const openThread = ({ kind, groupId, recipientId }: { kind: ChatThread['kind']; groupId?: string; recipientId?: string }) =>
   request<ChatThread>('threads/', { kind, groupId, recipientId }); // absent ones are left out of the JSON
 
-export const fetchMessages = (threadId: string, before?: number) =>
-  request<{ messages: ChatMessage[]; before: number | null }>(`threads/${threadId}/messages/${before ? `?before=${before}` : ''}`);
+/** The newest page, or the one before `before`. With `through`, a longer one that reaches that message if it can. */
+export const fetchMessages = (threadId: string, before?: number, through?: number) =>
+  request<{ messages: ChatMessage[]; before: number | null }>(`threads/${threadId}/messages/${before ? `?before=${before}${through ? `&through=${through}` : ''}` : ''}`);
+
+export type FoundMessage = QuotedMessage & { createdAt: string };
+
+/** Newest first. */
+export const searchMessages = (threadId: string, text: string, before?: number) =>
+  request<{ messages: FoundMessage[]; before: number | null }>(`threads/${threadId}/search/`, { text, before });
 
 /** Safe to repeat with the same `clientId`: the message is saved once. */
 export function postMessage(threadId: string, { body, clientId, replyTo, images, voice }: {

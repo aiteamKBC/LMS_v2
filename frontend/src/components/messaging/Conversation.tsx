@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
-import { ArrowDown, ArrowLeft, Ban, Bell, BellOff, Check, CheckCheck, ChevronDown, Clock, Flag, ImagePlus, Info, Mic, MoreVertical, Reply, Send, Settings, Trash2, X } from 'lucide-react';
-import { imageUrl, voiceUrl, type ChatMessage, type ChatThread, type QuotedMessage } from '@/api/messaging';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { ArrowDown, ArrowLeft, Ban, Bell, BellOff, ChevronDown, Clock, ImagePlus, Info, Mic, MoreVertical, Search, Send, Settings, Trash2, X } from 'lucide-react';
+import { type ChatMessage, type ChatThread, type QuotedMessage } from '@/api/messaging';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useToast } from '@/hooks/useToast';
 import { setViewing } from '@/lib/chatAlerts';
@@ -9,28 +9,26 @@ import { Avatar } from './Avatar';
 import { BlockLearner } from './BlockLearner';
 import { ChatMenu, type ChatAction } from './ChatMenu';
 import styles from './Chat.module.css';
-import { clock, dayOf, timeOf } from './dates';
-import { DeleteMessage } from './DeleteMessage';
+import { clock, dayOf } from './dates';
 import { EmojiButton } from './EmojiButton';
 import { GroupMembers } from './GroupMembers';
-import { LocalPicture, Pictures } from './Pictures';
-import { DELETED, previewText } from './preview';
+import { MessageRow } from './MessageRow';
+import { LocalPicture } from './Pictures';
+import { previewText } from './preview';
 import { Quote } from './Quote';
-import { ReportMessage } from './ReportMessage';
-import { toneOf } from './tones';
+import { SearchMessages } from './SearchMessages';
 import { useConversation } from './useConversation';
 import { canRecord, MAX_VOICE_SECONDS, useRecorder } from './useRecorder';
-import { VoiceMessage } from './VoiceMessage';
 
 const MAX_BODY = 4000;
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const MAX_IMAGES = 5;
 const MAX_IMAGE_MB = 10;
 const NEAR_END = 80;
+/** The newest page. Beyond it, hundreds of messages would make typing slow. */
+const ALWAYS_DRAWN = 50;
 const link = 'rounded font-semibold text-primary-700 underline underline-offset-2 hover:text-primary-900 disabled:opacity-60';
 
-/** The server decides; this only hides a button that would be refused. */
-const DELETE_MS = 60 * 60_000;
 const RUN_MS = 5 * 60_000;
 /** Whether this message carries on from the one above: same person, same day, minutes apart. */
 const follows = (above: ChatMessage | undefined, message: ChatMessage) => Boolean(above
@@ -61,13 +59,11 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
   canOpen: (key: string) => boolean;
   onOpen: (key: string) => void;
 }) {
-  const { messages, before, loading, error, reload, loadOlder, loadingOlder, olderError } = useConversation(thread?.id);
+  const { messages, before, loading, error, reload, loadOlder, loadThrough, loadingOlder, olderError } = useConversation(thread?.id);
   const [draft, setDraft] = useState(() => drafts.get(target.key)?.body ?? '');
   const [replyTo, setReplyTo] = useState(() => drafts.get(target.key)?.replyTo ?? null);
   const [images, setImages] = useState(() => drafts.get(target.key)?.images ?? []);
   const [found, setFound] = useState<number | null>(null);
-  const [reporting, setReporting] = useState<number | null>(null);
-  const [deleting, setDeleting] = useState<number | null>(null);
   const [showMembers, setShowMembers] = useState(false);
   const [atEnd, setAtEnd] = useState(true);
   const visible = useVisible();
@@ -77,7 +73,7 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
   const list = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLOListElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
-  const shown = useRef({ first: 0, height: 0 });
+  const shown = useRef({ first: 0, top: 0 });
 
   // A saved message can arrive live before its own request has finished.
   const saved = new Set(messages.map(message => message.clientId));
@@ -85,15 +81,28 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
   const newest = messages[messages.length - 1];
   const first = messages[0]?.id ?? 0;
 
+  // Messages far up get their real height only once near the screen, so a place among them is set again for a few frames.
+  const settling = useRef(0);
+  const settle = (move: () => void, frames = 3) => {
+    window.cancelAnimationFrame(settling.current);
+    move();
+    if (frames) settling.current = window.requestAnimationFrame(() => settle(move, frames - 1));
+  };
+  useEffect(() => () => window.cancelAnimationFrame(settling.current), []);
+
   const toEnd = () => { if (list.current) list.current.scrollTop = list.current.scrollHeight; };
 
   useLayoutEffect(() => {
     const box = list.current;
     if (!box) return;
-    // Older messages were added above: keep the same ones in view.
-    if (shown.current.first && first < shown.current.first) box.scrollTop += box.scrollHeight - shown.current.height;
-    else if (atEnd) toEnd();
-    shown.current = { first, height: box.scrollHeight };
+    const row = (id: number) => box.querySelector<HTMLElement>(`[data-message="${id}"]`);
+    const { first: last, top } = shown.current;
+    if (last && first < last) {
+      // Older messages were added above: keep the same one in place.
+      const place = top - box.scrollTop;
+      settle(() => { box.scrollTop = (row(last)?.offsetTop ?? 0) - place; });
+    } else if (atEnd) toEnd();
+    shown.current = { first, top: row(first)?.offsetTop ?? 0 };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the messages change, not on scrolling
   }, [first, newest?.id, waiting.length]);
 
@@ -136,18 +145,12 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
 
   const actions: ChatAction[] = [
     ...(target.groupId ? [{ label: showMembers ? 'Hide members' : 'Group members', icon: Info, onChoose: () => setShowMembers(!showMembers) }] : []),
+    ...(threadId ? [{ label: 'Search', icon: Search, onChoose: () => setSearching(true) }] : []),
     { label: muted ? 'Unmute' : 'Mute', icon: muted ? Bell : BellOff, disabled: busy, onChoose: () => void change(setMuted(target, !muted), muted ? 'Still muted' : 'Not muted') },
     { label: 'Chat settings', icon: Settings, onChoose: onSettings },
     ...(target.kind === 'peer' ? [{ label: blocked ? 'Unblock' : 'Block', icon: Ban, danger: !blocked, disabled: busy, onChoose: blocked ? unblock : () => setAsking(true) }] : []),
     { label: 'Close chat', icon: X, onChoose: onBack },
   ];
-  const actionsFor = (message: ChatMessage): ChatAction[] => [
-    ...(canSend && !message.deleted ? [{ label: 'Reply', icon: Reply, onChoose: () => reply(message) }] : []),
-    ...(message.isMine && !message.deleted && Date.now() - Date.parse(message.createdAt) < DELETE_MS
-      ? [{ label: 'Delete', icon: Trash2, danger: true, onChoose: () => setDeleting(message.id) }] : []),
-    ...(message.isMine ? [] : [{ label: 'Report', icon: Flag, danger: true, onChoose: () => setReporting(message.id) }]),
-  ];
-
   const write = (body: string, answering: QuotedMessage | null = replyTo, pictures: File[] = images) => {
     setDraft(body);
     setReplyTo(answering);
@@ -177,13 +180,52 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
     box.current?.focus();
   };
 
-  const goTo = (id: number) => {
-    list.current?.querySelector(`[data-message="${id}"]`)?.scrollIntoView({ block: 'center' });
-    setFound(id);
+  const [searching, setSearching] = useState(false);
+  const [going, setGoing] = useState<number | null>(null);
+  const goTo = async (id: number) => {
+    if (loadingOlder) return;
+    if (await loadThrough(id)) setGoing(id); else toast.error('That message could not be shown', 'Please try again.');
   };
+  // The same functions for as long as the conversation is open, so typing does not draw every message again.
+  const newestActions = useRef({ reply, goTo });
+  newestActions.current = { reply, goTo };
+  const [forRows] = useState(() => ({
+    reply: (message: ChatMessage) => newestActions.current.reply(message),
+    goTo: (id: number) => void newestActions.current.goTo(id),
+  }));
+  const today = new Date().toDateString();
+  const rows = useMemo(() => messages.map((message, index) => {
+    const above = messages[index - 1];
+    const heading = dayOf(message.createdAt);
+    return { message, heading: above && dayOf(above.createdAt) === heading ? null : heading, first: !follows(above, message) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `today` turns into `Yesterday` at midnight
+  }), [messages, today]);
+
+  // Kept between key presses: even skipping each message takes time when there are hundreds.
+  const isGroup = Boolean(target.groupId);
+  const seenThrough = thread?.seenThrough ?? 0;
+  const drawn = useMemo(() => rows.map(({ message, heading, first }, index) => <Fragment key={message.id}>
+    {heading && <li className="flex justify-center py-3"><span className={`${styles.day} text-foreground-600`}>{heading}</span></li>}
+    <MessageRow message={message} old={index < rows.length - ALWAYS_DRAWN} first={first} group={isGroup} threadId={threadId} canReply={canSend} marked={found === message.id}
+      read={message.isMine && message.id <= seenThrough} onReply={forRows.reply} onGoTo={forRows.goTo} />
+  </Fragment>), [rows, isGroup, threadId, canSend, found, seenThrough, forRows]);
+
+  // Once the messages just loaded are on the page.
+  useLayoutEffect(() => {
+    const box = list.current;
+    const message = going && box?.querySelector(`[data-message="${going}"]`);
+    if (!box || !message) return;
+    following.current = false;
+    // Not scrollIntoView: that also scrolls the card around the chat, which hides the header.
+    settle(() => { box.scrollTop += message.getBoundingClientRect().top - box.getBoundingClientRect().top - (box.clientHeight - message.clientHeight) / 2; });
+    setAtEnd(box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_END);
+    setFound(going);
+    setGoing(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `settle` only uses refs
+  }, [going, first]);
   useEffect(() => {
     if (!found) return;
-    const timer = window.setTimeout(() => setFound(null), 1500);
+    const timer = window.setTimeout(() => setFound(null), 2500);
     return () => window.clearTimeout(timer);
   }, [found]);
 
@@ -229,7 +271,6 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
     submit();
   };
 
-  const held = new Set(messages.map(message => message.id));
   const blank = !messages.length && !waiting.length;
 
   return (
@@ -250,6 +291,7 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
         {asking && !blocked && <BlockLearner target={target} name={name} onClose={() => setAsking(false)} />}
       </header>
       {showMembers && target.groupId && <GroupMembers groupId={target.groupId} canOpen={canOpen} onOpen={onOpen} />}
+      {searching && threadId && <SearchMessages threadId={threadId} onChoose={id => void goTo(id)} onClose={() => { setSearching(false); box.current?.focus(); }} />}
 
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div ref={list} role="log" aria-label="Messages" tabIndex={0} className={`${styles.paper} min-h-0 flex-1 overflow-y-auto px-3 py-3 md:px-6`}
@@ -265,41 +307,7 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
           </div>}
 
           <ol ref={content}>
-            {messages.map((message, index) => {
-              const above = messages[index - 1];
-              const heading = dayOf(message.createdAt);
-              const first = !follows(above, message);
-              const other = Boolean(target.groupId) && !message.isMine;
-              const options = actionsFor(message);
-              const read = message.isMine && message.id <= (thread?.seenThrough ?? 0);
-              return <Fragment key={message.id}>
-                {(!above || dayOf(above.createdAt) !== heading) && <li className="flex justify-center py-3"><span className={`${styles.day} text-foreground-600`}>{heading}</span></li>}
-                <li data-message={message.id} className={`flex flex-col ${message.isMine ? 'items-end' : 'items-start'} ${first ? 'mt-3' : 'mt-0.5'}`}>
-                  <div className={`${styles.line} flex max-w-[90%] items-start gap-2 md:max-w-[75%] ${message.isMine ? 'flex-row-reverse' : ''}`}>
-                    {other && (first ? <Avatar name={message.sender} small /> : <span className="w-[1.9rem] shrink-0" />)}
-                    <div className={`${styles.bubble} ${message.isMine ? styles.mine : 'text-foreground-900'} ${first ? styles.first : ''} ${message.images.length ? styles.framed : ''} ${found === message.id ? styles.found : ''}`}>
-                      {other && first
-                        ? <p dir="auto" className={`${styles.name} ${toneOf(message.sender)} w-full truncate`}>{message.sender}{message.senderRole === 'coach' && ' · Coach'}</p>
-                        : <span className="sr-only">{message.isMine ? 'You' : message.sender}</span>}
-                      {message.replyTo && <Quote message={message.replyTo} onOpen={held.has(message.replyTo.id) ? () => goTo(message.replyTo!.id) : undefined} />}
-                      {message.images.length > 0 && <Pictures images={message.images} sender={message.isMine ? 'you' : message.sender} urlOf={imageUrl} />}
-                      {message.voice && <VoiceMessage url={voiceUrl(message.id)} seconds={message.voice.seconds} sender={message.isMine ? 'you' : message.sender} />}
-                      {message.deleted
-                        ? <p className="flex min-w-0 items-center gap-1.5 italic opacity-80"><Ban size={14} aria-hidden="true" />{DELETED}</p>
-                        : message.body && <p dir="auto" className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{message.body}</p>}
-                      <span className={styles.meta}><time dateTime={message.createdAt}>{timeOf(message.createdAt)}</time>
-                        {message.isMine && !message.deleted && (read
-                          ? <span title={target.groupId ? 'Read by everyone' : 'Read'}><CheckCheck size={14} aria-hidden="true" className={styles.read} /><span className="sr-only">Read</span></span>
-                          : <span title="Sent"><Check size={13} aria-hidden="true" /><span className="sr-only">Sent</span></span>)}</span>
-                    </div>
-                    {options.length > 0 && <ChatMenu label={message.isMine ? 'Options for your message' : `Options for this message from ${message.sender}`} actions={options}
-                      trigger={<ChevronDown size={17} aria-hidden="true" />} triggerClassName={`${styles.round} ${styles.tiny} ${styles.onHover} self-center text-foreground-500 hover:bg-primary-50 hover:text-primary-700`} />}
-                  </div>
-                  {deleting === message.id && !message.deleted && threadId && <DeleteMessage threadId={threadId} message={message} onClose={() => setDeleting(null)} />}
-                  {reporting === message.id && <ReportMessage message={message} onClose={() => setReporting(null)} />}
-                </li>
-              </Fragment>;
-            })}
+            {drawn}
             {waiting.map(item => <li key={item.clientId} className="mt-0.5 flex flex-col items-end">
               <div className={`${styles.bubble} ${styles.mine} max-w-[90%] md:max-w-[70%]`}>
                 {item.replyTo && <Quote message={item.replyTo} />}

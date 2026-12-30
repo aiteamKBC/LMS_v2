@@ -5,9 +5,9 @@ import styles from './Chat.module.css';
 
 export interface ChatAction { label: string; icon: LucideIcon; onChoose: () => void; danger?: boolean; disabled?: boolean }
 
-/** One button with everything that can be done to a conversation or a message. */
-export function ChatMenu({ label, trigger, triggerClassName, actions }: { label: string; trigger: ReactNode; triggerClassName: string; actions: ChatAction[] }) {
-  return <FloatingMenu label={label} panelLabel={label} trigger={trigger} triggerClassName={triggerClassName}>{close => actions.map(({ label: name, icon: Icon, onChoose, danger, disabled }) =>
+/** One button with everything that can be done to a conversation or a message. A function is asked again each time it opens. */
+export function ChatMenu({ label, trigger, triggerClassName, actions }: { label: string; trigger: ReactNode; triggerClassName: string; actions: ChatAction[] | (() => ChatAction[]) }) {
+  return <FloatingMenu label={label} panelLabel={label} trigger={trigger} triggerClassName={triggerClassName}>{close => (typeof actions === 'function' ? actions() : actions).map(({ label: name, icon: Icon, onChoose, danger, disabled }) =>
     // What was chosen decides where the focus goes next.
     <button key={name} type="button" disabled={disabled} onClick={() => { close({ restoreFocus: false }); onChoose(); }} className={`${styles.action} ${danger ? styles.danger : ''}`}>
       <Icon size={16} aria-hidden="true" />{name}</button>)}</FloatingMenu>;
