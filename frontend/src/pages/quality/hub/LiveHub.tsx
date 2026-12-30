@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { SessionList } from './SessionList';
 import { SessionDetail } from './SessionDetail';
 import detail from './SessionDetail.module.css';
-import { X } from 'lucide-react';
+import { ArrowLeft, X } from 'lucide-react';
 import { readLearnerJson } from '@/api/learnerRead';
-import { LiveContext, distinct, type LiveData, type Session, type Booking, type SessionAssessment,
+import { LiveContext, distinct, PR_MCM_START_DAY, type LiveData, type Session, type Booking, type SessionAssessment,
   type LectureCall, type LectureLinks } from './liveData';
-import { type hubLocation, useHubQuery } from './location';
+import { type hubLocation, useHubQuery, useReportOrigin } from './location';
 import { SessionAnalytics, FeedbackAnalytics, CallAnalytics } from './Analytics';
 import { CallQueue } from './Operations';
 import { TeachingAnalysis } from './TeachingAnalysis';
@@ -35,14 +35,18 @@ type Route = NonNullable<ReturnType<typeof hubLocation>>;
 type UpdateAssessment = (id: string, assessment: SessionAssessment) => void;
 
 function Detail({ id, data, updateAssessment }: { id: string; data: LiveData; updateAssessment: UpdateAssessment }) {
+  const origin = useReportOrigin();
   const { update } = useHubQuery();
+  const navigate = useNavigate();
   const dialog = useRef<HTMLDialogElement>(null);
   const s = data.sessions?.find((r) => r.id === id);
   const call = data.calls?.find((r) => r.id === id);
   const lectures = data.lectureLinks?.byCall.get(id);
   const response = data.responses?.find((r) => r.id === id);
   const lesson = data.teaching?.find((r) => r.id === id);
-  const close = () => update({ record: null, detail: null, criterion: null });
+  const close = () => origin?.direct
+    ? navigate({ search: origin.search }, { replace: true })
+    : update({ record: null, detail: null, criterion: null });
   useEffect(() => {
     const element = dialog.current;
     const previous = document.activeElement as HTMLElement;
@@ -52,7 +56,8 @@ function Detail({ id, data, updateAssessment }: { id: string; data: LiveData; up
       previous?.focus();
     };
   }, []);
-  if (s) return <SessionDetail session={s} start={data.start} dialog={dialog} close={close} updateAssessment={updateAssessment} />;
+  if (s) return <SessionDetail session={s} start={data.start} dialog={dialog} close={close} updateAssessment={updateAssessment}
+    returnLabel={origin && (origin.direct ? origin.label : 'Back to reports')} />;
   if (lesson) {
     const links = data.lectureLinks;
     const calls = links ? links.byLecture.get(id) ?? [] : links === null ? null : undefined;
@@ -288,6 +293,7 @@ function Actions({ data, location }: { data: LiveData; location: Route }) {
   );
 }
 function sources({ page, tab }: Pick<Route, 'page' | 'tab'>) {
+  if (page === 'iqa') return ['sessions'];
   if (page === 'overview') return ['sessions', 'calls', 'feedback', 'actions'];
   if (page === 'calls' || tab === 'calls') return ['calls', 'actions'];
   if (page === 'feedback' && tab !== 'findings') return ['feedback'];
@@ -300,7 +306,16 @@ function sources({ page, tab }: Pick<Route, 'page' | 'tab'>) {
 export function LiveHub({ location }: { location: Route }) {
   const [data, setData] = useState<LiveData>();
   const [errors, setErrors] = useState<string[]>([]);
+  const [attempt, setAttempt] = useState(0);
+  const [wait, setWait] = useState<'loading' | 'slow' | 'timeout'>('loading');
   const { mode, page, tab, record } = location;
+  const teamIqa = mode === 'team' && page === 'iqa';
+  const origin = useReportOrigin();
+  const back = origin && (
+    <Link className={styles.secondaryButton} to={{ search: origin.search }} replace>
+      <ArrowLeft size={15} aria-hidden="true" /> {origin.label}
+    </Link>
+  );
   const [lectureLinks, setLectureLinks] = useState<LectureLinks | null>();
   useEffect(() => {
     if (page !== 'teaching' && !(page === 'reports' && tab === 'calls') && !(mode === 'team' && page === 'calls')) return;
@@ -338,11 +353,23 @@ export function LiveHub({ location }: { location: Route }) {
   useEffect(() => {
     const controller = new AbortController();
     const required = sources({ page, tab });
+    const timer = teamIqa ? window.setTimeout(() => setWait('slow'), 5000) : undefined;
+    const deadline = teamIqa ? window.setTimeout(() => {
+      controller.abort();
+      setWait('timeout');
+      setErrors(['sessions']);
+    }, 30_000) : undefined;
+    const stopTimers = () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(deadline);
+    };
     Promise.allSettled(
       required.map((source) =>
-        readLearnerJson<Partial<LiveData>>('/coach_api/qms/hub/' + source + '/', {
+        readLearnerJson<Partial<LiveData>>('/coach_api/qms/hub/' + source + '/' +
+          (mode === 'team' && source === 'sessions' ? '?scope=team' : ''), {
           signal: controller.signal,
           cache: 'no-store',
+          ...(attempt > 0 && { force: true }),
         }),
       ),
     ).then((results) => {
@@ -363,20 +390,39 @@ export function LiveHub({ location }: { location: Route }) {
           c.review = response.signed.some((s) => s.source_type === 'engagement_call' && s.source_id === c.id)
             ? 'Signed'
             : 'Not started';
+      if (teamIqa) {
+        if (!Array.isArray(response.sessions) || !response.start ||
+            response.sessions.some(row => !row?.id || !row.date || !Array.isArray(row.answers))) {
+          setErrors(['sessions']);
+          return;
+        }
+        response.sessions = response.sessions.filter(s => s.date >= PR_MCM_START_DAY && s.endedLms && s.matched)
+          .map(s => ({ ...s, old: null }));
+        response.unmatched = [];
+      }
       setData(response);
-    });
-    return () => controller.abort();
-  }, [page, tab]);
+    }).finally(stopTimers);
+    return () => { stopTimers(); controller.abort(); };
+  }, [mode, page, tab, teamIqa, attempt]);
   if (errors.length)
     return (
       <div className={styles.notice} role="alert">
-        Unable to load {errors.join(', ')}. No sample records are substituted. <Refresh />
+        Unable to load {errors.join(', ')}. {teamIqa ? <>
+          {wait === 'timeout' && 'The session request took too long. '}
+          <button type="button" className={styles.secondaryButton} onClick={() => {
+            setErrors([]);
+            setWait('loading');
+            setAttempt(n => n + 1);
+          }}>Retry sessions</button>
+        </> : <>No sample records are substituted. <Refresh /></>}
+        {back}
       </div>
     );
   if (!data)
     return (
       <div className={styles.card} role="status">
-        Loading quality records…
+        {teamIqa ? wait === 'slow' ? 'Still waiting for session reports…' : 'Loading session reports…' : 'Loading quality records…'}
+        {back}
       </div>
     );
   const executive = mode === 'executive';
@@ -396,30 +442,32 @@ export function LiveHub({ location }: { location: Route }) {
     ) : page === 'coverage' ? (
       <Coverage data={data} />
     ) : ['reports', 'analytics', 'iqa', 'sessions'].includes(page) ? (
-      <Reports data={data} location={location} />
+      <Reports data={data} location={location} inspection={!!origin} />
     ) : (
       <Actions data={data} location={location} />
     );
   const live = { ...data, lectureLinks };
   return (
     <LiveContext.Provider value={live}>
+      {back}
       {content}
       {record && <Detail key={record} id={record} data={live} updateAssessment={updateAssessment} />}
     </LiveContext.Provider>
   );
 }
 
-function Reports({ data, location }: { data: LiveData; location: Route }) {
+function Reports({ data, location, inspection }: { data: LiveData; location: Route; inspection: boolean }) {
   const { params, href } = useHubQuery();
   const executive = location.mode === 'executive';
   const detail = ['reports', 'iqa'].includes(location.page);
-  const old = params.get('criteria') === 'old';
-  const all = params.get('criteria') === 'all';
+  const team = location.mode === 'team';
+  const old = !team && params.get('criteria') === 'old';
+  const all = !team && params.get('criteria') === 'all';
   const human = location.tab === 'human';
   const managerReports = location.mode === 'manager' && location.page === 'reports';
   const scope = params.get('meetings') ?? 'ended';
   const scoped = !old && !all && !human;
-  const completedOnly = !old && !human && params.get('status') === 'completed';
+  const completedOnly = inspection || (!old && !human && params.get('status') === 'completed');
   const completedLink =
     '?' +
     new URLSearchParams({ mode: location.mode, page: location.page, criteria: 'new', status: 'completed', meetings: 'any' });
@@ -444,7 +492,7 @@ function Reports({ data, location }: { data: LiveData; location: Route }) {
           ))}
         </nav>
       )}
-      {!human && <Filter label="Assessment criteria" name="criteria" options={options} defaultValue="new" />}
+      {!team && !human && <Filter label="Assessment criteria" name="criteria" options={options} defaultValue="new" />}
       {scoped && (
         <Filter label="Meeting scope" name="meetings" defaultValue="ended" options={[
           ['ended', 'Ended in LMS'], ['native', 'LMS-created only'], ['any', 'All sources'],
@@ -471,14 +519,14 @@ function Reports({ data, location }: { data: LiveData; location: Route }) {
     inPeriod(r.date || '', params);
   const filter = (
     <div className={styles.filters}>
-      {!managerReports && <Filter label="Session type" name="kind" all="PR and MCM" options={['PR', 'MCM']} />}
+      {!managerReports && !inspection && <Filter label="Session type" name="kind" all="PR and MCM" options={['PR', 'MCM']} />}
       <Filter
         label="Coach"
         name="coach"
         all="All coaches"
         options={distinct((data.sessions ?? data.history).map((r) => r.coach))}
       />
-      {!human && !managerReports && <SearchFilter />}
+      {!human && !managerReports && !inspection && <SearchFilter />}
       <DateFilters prefix="Session" />
       <ResetFilters />
       {!executive && <Refresh />}
@@ -529,12 +577,19 @@ function Reports({ data, location }: { data: LiveData; location: Route }) {
   const rows = data.sessions.filter(
     (s) =>
       matchText(s) &&
-      (!scoped || scope === 'any' || (s.endedLms && (scope !== 'native' || s.nativeLms))) &&
+      (inspection || !scoped || scope === 'any' || (s.endedLms && (scope !== 'native' || s.nativeLms))) &&
       (!completedOnly || s.answers.length > 0) &&
       (old ? !!s.old : all ? true : s.date >= data.start) &&
       (!old || !params.get('rag') || s.old?.rag === params.get('rag')),
   );
   const done = rows.filter((s) => s.answers.length);
+  if (inspection) return (
+    <>
+      <PageHeading title="Session reports" description={'Read-only · New criteria · UK meetings from ' + dateLabel(PR_MCM_START_DAY)} />
+      {filter}
+      <SessionList sessions={rows} />
+    </>
+  );
   const answers = done.flatMap((r) => r.answers);
   const values = (list: typeof answers) =>
     ['red', 'amber', 'green'].map((t) => list.filter((a) => a.rag === t).length);
@@ -578,11 +633,11 @@ function Reports({ data, location }: { data: LiveData; location: Route }) {
       {!old && !managerReports && (
         <>
           <div className={styles.scopeNote}>
-            New Criteria · From 1 Oct 2026 · AI suggestions only.{' '}
+            New Criteria · From {team ? dateLabel(PR_MCM_START_DAY) + ' · UK meeting start' : '1 Oct 2026'} · AI suggestions only.{' '}
             {all
               ? 'One row per session, with original scores shown separately.'
               : scope === 'any' ? 'Only verified sessions can be assessed.' : 'LMS bookings with recorded meeting start and end times.'}{' '}
-            <Link to={href({ criteria: 'old', offset: null })}>View Old Criteria</Link>
+            {!team && <Link to={href({ criteria: 'old', offset: null })}>View Old Criteria</Link>}
           </div>
           <div className={styles.metrics3}>
             <Metric title="Completed AI reports" value={done.length} note="New Criteria · PR 18 / MCM 15" />
@@ -632,7 +687,7 @@ function Reports({ data, location }: { data: LiveData; location: Route }) {
                 </p>
               )}
               <p>
-                Historical scores are available under Old Criteria. Open a session to check its evidence
+                {!team && 'Historical scores are available under Old Criteria. '}Open a session to check its evidence
                 status.
               </p>
             </Panel>

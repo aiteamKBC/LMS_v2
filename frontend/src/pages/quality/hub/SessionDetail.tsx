@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  ArrowLeft,
   Bot,
   BookOpen,
   CalendarDays,
@@ -20,8 +21,11 @@ import {
 } from 'lucide-react';
 import type { HubEvidence } from './contracts';
 import { readLearnerJson } from '@/api/learnerRead';
+import { coachingRecordingUrl } from '@/api/coachingRecordings';
+import { categories, clock, filters, reasons, type Category, type Passage } from './video/momentLabels';
 import type { LectureCall, Session, SessionAssessment, SessionDetailData } from './liveData';
 import { useHubQuery } from './location';
+import { ReportDetailsLink } from './ReportDetailsLink';
 import { dateLabel, rubrics } from './previewData';
 import { Badge } from './ui';
 import hub from './QualityHub.module.css';
@@ -89,7 +93,7 @@ function Fields({ rows }: { rows: [string, ReactNode][] }) {
 }
 
 function Summary({ s, info }: Props) {
-  const { href } = useHubQuery();
+  const { href, params, inspectionNav } = useHubQuery();
   const timing = s.answers
     .find((a) => a.id === s.kind.toLowerCase() + '.duration')
     ?.evidence.find((e) => e.id === 'actual');
@@ -133,7 +137,7 @@ function Summary({ s, info }: Props) {
             ['Session type', <Badge>{kindName(s)}</Badge>],
             ['Source status', info?.status],
             ['IQA reviewer', info?.assigned === false ? 'Not assigned' : info?.reviewer],
-            ['IQA review', <Link to={href({ detail: 'human-review' })}>View checklist</Link>],
+            ['IQA review', <Link {...inspectionNav} to={href({ detail: 'human-review' })}>View checklist</Link>],
           ]}
         />
       </Card>
@@ -156,12 +160,11 @@ function Summary({ s, info }: Props) {
             ['Learner attendance', presence('Learner')],
             ['Manager attendance', presence('Manager')],
             ['Transcript', s.transcript ? <Badge tone="green">Synced</Badge> : 'Unavailable'],
-            ['New Criteria', <Link to={href({ detail: 'ai-report' })}>{s.state}</Link>],
-            [
-              'Old Criteria',
-              s.old ? <Badge tone={s.old.rag || 'neutral'}>Original report</Badge> : undefined,
-            ],
-            ['Participants', <Link to={href({ detail: 'attendance' })}>View attendance</Link>],
+            ['New Criteria', <Link {...inspectionNav} to={href({ detail: 'ai-report' })}>{s.state}</Link>],
+            ...(params.get('mode') === 'team' ? [] : [[
+              'Old Criteria', s.old ? <Badge tone={s.old.rag || 'neutral'}>Original report</Badge> : undefined,
+            ] as [string, ReactNode]]),
+            ['Participants', <Link {...inspectionNav} to={href({ detail: 'attendance' })}>View attendance</Link>],
           ]}
         />
       </Card>
@@ -369,10 +372,12 @@ function Transcript({ s, info, selected }: Props & { selected?: string }) {
   );
 }
 
-function Evidence({ e, jump }: { e: HubEvidence; jump?: () => void }) {
+function Evidence({ e, jump, seek }: { e: HubEvidence; jump?: () => void; seek?: () => void }) {
   return (
     <blockquote className={css.quote}>
-      <p>{e.text}</p>
+      {seek ? <button type="button" className={css.seek} onClick={seek}>
+        <Play size={15} /> <span>{e.text}</span>
+      </button> : <p>{e.text}</p>}
       <small>{[e.speaker, e.timestamp || 'Time not recorded'].filter(Boolean).join(' · ')}</small>
       {jump && (
         <button type="button" onClick={jump}>
@@ -383,24 +388,189 @@ function Evidence({ e, jump }: { e: HubEvidence; jump?: () => void }) {
   );
 }
 
-function Moments({ s, jump }: { s: Session; jump: (id: string) => void }) {
+type Recording = {
+  sessionId: string;
+  eventKey: string;
+  reference?: string;
+  parts: {
+    recordingId: string;
+    clockKey?: string;
+    offsetMs?: number;
+    durationMs?: number;
+    cues: Record<string, { timestamp: string; sourceReference: string; startMs: number }>;
+  }[];
+};
+
+type Target = { index: number; startMs: number };
+type PositiveData = { sessionId: string; state: 'ready' | 'unverified'; clockKey?: string; items: Passage[] };
+
+function criterionTarget(recording: Recording | undefined, e: HubEvidence): Target | undefined {
+  if (!recording || e.sessionId !== recording.sessionId || !e.timestamp || !/^C\d+$/.test(e.id)) return;
+  const matches = recording.parts.flatMap((p, index) => {
+    const cue = p.cues[e.id];
+    return cue && cue.timestamp === e.timestamp && cue.sourceReference === e.sourceReference &&
+      Number.isSafeInteger(cue.startMs) && cue.startMs >= 0 ? [{ index, startMs: cue.startMs }] : [];
+  });
+  if (matches.length === 1) return matches[0];
+}
+
+function positiveTarget(recording: Recording | undefined, data: PositiveData, m: Passage): Target | undefined {
+  if (!recording || data.sessionId !== recording.sessionId || !data.clockKey) return;
+  const matches = recording.parts.flatMap(({ clockKey, offsetMs, durationMs }, index) => {
+    if (clockKey !== data.clockKey || offsetMs == null || durationMs == null ||
+        !Number.isSafeInteger(offsetMs) || !Number.isSafeInteger(durationMs)) return [];
+    const startMs = m.start + offsetMs;
+    return startMs >= 0 && m.end + offsetMs <= durationMs ? [{ index, startMs }] : [];
+  });
+  if (matches.length === 1) return matches[0];
+}
+
+function PositiveMoments({ sessionId, recording, play }: {
+  sessionId: string; recording?: Recording; play: (target: Target) => void;
+}) {
+  const [data, setData] = useState<PositiveData | null>();
+  const [category, filter] = useState<Category | ''>('');
+  const [retry, refresh] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    readLearnerJson<PositiveData>('/coach_api/qms/hub/session-moments/?id=' + encodeURIComponent(sessionId),
+      { signal, cache: 'no-store' }).then(result => {
+      if (result?.sessionId !== sessionId || !Array.isArray(result.items) ||
+          result.items.some(m => !m.quote || !Array.isArray(m.categories) || !Number.isSafeInteger(m.start) ||
+            !Number.isSafeInteger(m.end) || m.start < 0 || m.end <= m.start)) throw Error('Invalid moments');
+      if (!signal.aborted) setData(result);
+    }).catch(() => { if (!signal.aborted) setData(null); });
+    return () => controller.abort();
+  }, [sessionId, retry]);
+  if (data === undefined) return <p role="status">Checking positive moments…</p>;
+  if (!data) return <p role="alert">Positive moments unavailable. <button className={css.inline}
+    onClick={() => { setData(undefined); refresh(n => n + 1); }}>Retry moments</button></p>;
+  if (data.state !== 'ready') return <p>No verified New Era transcript for this report.</p>;
+  const matching = (tag: Category | '') => tag ? data.items.filter(m => m.categories.includes(tag)) : data.items;
+  const visible = matching(category);
+  return <>
+    <div className={css.nav} role="group" aria-label="Positive moment categories">
+      {filters.map(tag => <button key={tag} type="button" aria-pressed={category === tag} onClick={() => filter(tag)}>
+        {tag ? categories[tag] : 'All clips'} {matching(tag).length}
+      </button>)}
+    </div>
+    {!visible.length && <p>{category ? 'No positive moments in this category.' : 'No positive moments found in this transcript.'}</p>}
+    {visible.map(m => {
+      const target = positiveTarget(recording, data, m);
+      return <article key={m.quoteKey} className={css.item}>
+        <strong>{reasons[m.kind]}</strong>
+        <p className={css.muted}>{m.categories.map(tag => categories[tag]).join(' · ')}</p>
+        <Evidence e={{ id: m.quoteKey, sessionId, sourceReference: data.clockKey ?? '', text: m.quote,
+          speaker: m.speaker, timestamp: clock(m.start) + ' – ' + clock(m.end) }}
+          seek={target && (() => play(target))} />
+        {recording && !target && <p className={css.muted}>Video timing could not be verified for this quote.</p>}
+      </article>;
+    })}
+  </>;
+}
+
+function useRecording(sessionId: string, enabled: boolean) {
+  const [recording, setRecording] = useState<Recording>();
+  const [failed, setFailed] = useState(false);
+  const [retry, refresh] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    readLearnerJson<Recording>('/coach_api/qms/hub/session-recording/?id=' + encodeURIComponent(sessionId),
+      { signal, cache: 'no-store' }).then(data => {
+      if (!data || data.sessionId !== sessionId || !data.eventKey || !data.parts?.length ||
+          data.parts.some(p => !p.recordingId || !p.cues)) throw Error('Unverified recording');
+      if (!signal.aborted) setRecording(data);
+    }).catch(() => {
+      if (!signal.aborted) setFailed(true);
+    });
+    return () => { controller.abort(); setRecording(undefined); setFailed(false); };
+  }, [enabled, sessionId, retry]);
+  return { recording: enabled && recording?.sessionId === sessionId ? recording : undefined,
+    failed, reload: () => refresh(n => n + 1) };
+}
+
+type PlaybackProps = {
+  jump: (id: string) => void;
+  team: boolean;
+  media: ReturnType<typeof useRecording>;
+};
+
+function useMeetingPlayer(team: boolean, media: PlaybackProps['media']) {
+  const { recording, failed, reload } = media;
+  const [part, select] = useState(0);
+  const [message, setError] = useState('');
+  const error = failed ? 'Recording unavailable. Check access or retry.' : message;
+  const player = useRef<HTMLVideoElement>(null);
+  const pending = useRef<number | null>(null);
+  function playPending(video: HTMLVideoElement) {
+    const time = pending.current;
+    if (time === null) return;
+    pending.current = null;
+    if (!Number.isFinite(video.duration) || time >= video.duration) {
+      setError('This timestamp is outside the recording.');
+      return;
+    }
+    video.currentTime = time;
+    void video.play().catch(() => {
+      if (player.current === video && video.paused) setError('Press play to continue from this quote.');
+    });
+  }
+  function play({ index, startMs }: Target) {
+    setError('');
+    pending.current = startMs / 1000;
+    const video = player.current;
+    video?.scrollIntoView?.({ block: 'nearest' });
+    if (part !== index) select(index);
+    else if (video?.readyState) playPending(video);
+    else video?.load();
+  }
+  function seek(e: HubEvidence) {
+    const target = criterionTarget(recording, e);
+    return target && (() => play(target));
+  }
+  const playerCard = (
+    <Card
+      icon={Video}
+      title="Meeting recording"
+      tone="blue"
+      description={team ? 'Select a quote to play the full recording from that point.' : 'Use the transcript links to inspect cited moments.'}
+    >
+      {!team ? <Playback label="Play meeting recording" /> : <>
+        {recording ? <>
+          {recording.parts.length > 1 && <label>Recording part <select value={part}
+            onChange={event => { pending.current = null; setError(''); select(Number(event.target.value)); }}>
+            {recording.parts.map((p,i) => <option key={p.recordingId} value={i}>Part {i+1}</option>)}
+          </select></label>}
+          <video ref={player} controls playsInline controlsList="nodownload" preload="metadata"
+            aria-label="Full meeting recording" className={css.recording} key={part}
+            src={coachingRecordingUrl(recording.eventKey, recording.parts[part].recordingId, true, recording.reference)}
+            onLoadedMetadata={event => playPending(event.currentTarget)}
+            onError={() => setError('Recording unavailable. Check access or retry.')} />
+        </> : !error && <p role="status">Checking recording access…</p>}
+        {error && <p role="alert">{error} <button className={css.inline} onClick={() => {
+          pending.current = null; select(0); setError(''); reload();
+        }}>Retry</button></p>}
+      </>}
+    </Card>
+  );
+  return { playerCard, play, seek };
+}
+
+function Moments({ s, jump, team, media }: PlaybackProps & { s: Session }) {
+  const { playerCard, play, seek } = useMeetingPlayer(team, media);
   const [negative, setNegative] = useState(false);
   const criteria = s.answers.filter((a) => !negative || a.rag === 'red');
   return (
     <>
       <div className={css.item}>
-        <strong>Meeting evidence & potential concerns</strong>
+        <strong>{team ? 'Positive and negative moments' : 'Meeting evidence & potential concerns'}</strong>
         <p className={css.muted}>Check the original words and context before making a judgement.</p>
       </div>
       <div className={css.grid}>
-        <Card
-          icon={Video}
-          title="Meeting recording"
-          tone="blue"
-          description="Use the transcript links to inspect cited moments."
-        >
-          <Playback label="Play meeting recording" />
-        </Card>
+        {playerCard}
         <div>
           <div className={css.nav}>
             {[false, true].map((v) => (
@@ -410,11 +580,13 @@ function Moments({ s, jump }: { s: Session; jump: (id: string) => void }) {
                 aria-pressed={negative === v}
                 onClick={() => setNegative(v)}
               >
-                {v ? 'Negative moments' : 'Criteria moments'}
+                {v ? 'Negative moments' : team ? 'Positive moments' : 'Criteria moments'}
               </button>
             ))}
           </div>
           <div className={css.cues}>
+            {team && !s.answers.length ? <p>No current assessment available for this session.</p>
+              : team && !negative ? <PositiveMoments sessionId={s.id} recording={media.recording} play={play} /> : <>
             {negative && (
               <p className={css.muted}>
                 Red criteria only. Missing evidence does not establish a negative incident.
@@ -428,14 +600,15 @@ function Moments({ s, jump }: { s: Session; jump: (id: string) => void }) {
                 </div>
                 {a.evidence.some((e) => e.timestamp) ? (
                   a.evidence
-                    .filter((e) => e.timestamp)
-                    .map((e) => <Evidence key={e.id} e={e} jump={() => jump(e.id)} />)
+                    .filter((e) => e.timestamp && (!team || e.sessionId === s.id))
+                    .map((e) => <Evidence key={e.id} e={e} seek={seek(e)} jump={() => jump(e.id)} />)
                 ) : (
                   <p className={css.muted}>No time-stamped passage for this criterion.</p>
                 )}
               </article>
             ))}
-            {!criteria.length && <p>No matching criteria in this report.</p>}
+            {!criteria.length && <p>{team ? 'No red criteria in this report.' : 'No matching criteria in this report.'}</p>}
+            </>}
           </div>
         </div>
       </div>
@@ -443,12 +616,12 @@ function Moments({ s, jump }: { s: Session; jump: (id: string) => void }) {
   );
 }
 
-function AIReport({ s, info, start }: Props & { start: string }) {
+function AIReport({ s, info, start, team, media, jump }: Props & PlaybackProps & { start: string }) {
+  const { playerCard, seek } = useMeetingPlayer(team, media);
   const { params } = useHubQuery();
   const [old, setOld] = useState(Boolean(s.old) && (params.get('criteria') === 'old' || s.date < start));
   const original = old ? s.old : null;
-  return (
-    <>
+  const header = (
       <Card
         icon={Bot}
         title={original ? 'Original AI report' : 'New Criteria · AI suggestions'}
@@ -479,10 +652,12 @@ function AIReport({ s, info, start }: Props & { start: string }) {
           )}
         </div>
         {!original && !s.answers.length && (
-          <p className={css.note}>No verified AI answers. The original assessment remains separate.</p>
+          <p className={css.note}>{params.get('mode') === 'team' ? 'No verified assessment with the new criteria yet.' : 'No verified AI answers. The original assessment remains separate.'}</p>
         )}
       </Card>
-
+  );
+  const criteria = (
+    <>
       {original
         ? original.metrics.map(([label, rating], i) => (
             <Card
@@ -524,7 +699,8 @@ function AIReport({ s, info, start }: Props & { start: string }) {
                     {a.evidence
                       .filter((e) => e.sessionId === s.id && e !== form)
                       .map((e) => (
-                        <Evidence key={e.id} e={e} />
+                        <Evidence key={e.id} e={e} seek={seek(e)}
+                          jump={team && e.timestamp && /^C\d+$/.test(e.id) ? () => jump(e.id) : undefined} />
                       ))}
                     {a.limitations.map((v, j) => (
                       <p key={j} className={css.muted}>
@@ -581,6 +757,14 @@ function AIReport({ s, info, start }: Props & { start: string }) {
       )}
     </>
   );
+  if (!team) return <>{header}{criteria}</>;
+  return <>
+    {header}
+    <div className={css.grid + ' ' + css.reportGrid}>
+      {playerCard}
+      <section className={css.reportCriteria} aria-label="Criteria moments">{criteria}</section>
+    </div>
+  </>;
 }
 
 function Review({ s, info }: Props) {
@@ -675,20 +859,24 @@ export function SessionDetail({
   start,
   dialog,
   close,
+  returnLabel,
 }: {
   session: Session;
+  returnLabel?: string;
   updateAssessment: (id: string, assessment: SessionAssessment) => void;
   start: string;
   dialog: RefObject<HTMLDialogElement | null>;
   close: () => void;
 }) {
-  const { params, href, update } = useHubQuery();
+  const { params, href, update, inspectionNav } = useHubQuery();
+  const team = params.get('mode') === 'team';
   const active = tabs.find(([key]) => key === params.get('detail'))?.[0] || 'summary';
   const [loaded, setLoaded] = useState<SessionDetailData | null>();
   const fetchDetail = s.matched && s.detailAvailable && !s.detail;
   const [refresh, setRefresh] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const reportOpen = active === 'ai-report';
+  const media = useRecording(s.id, team && (reportOpen || active === 'moments'));
   useEffect(() => {
     if (!fetchDetail) return;
     const controller = new AbortController();
@@ -701,12 +889,12 @@ export function SessionDetail({
       try {
         const options = { signal, cache: 'no-store' as const };
         const result = await readLearnerJson<SessionDetailData>(
-          '/coach_api/qms/hub/session/?id=' + encodeURIComponent(s.id), options,
+          '/coach_api/qms/hub/session/?id=' + encodeURIComponent(s.id) + (team ? '&scope=team' : ''), options,
         );
         if (result?.sessionId !== s.id) throw new Error('Session mismatch');
         let assessment = result.assessment;
         // Older API processes return the written form without the saved assessment.
-        if (!assessment && result.satisfaction?.length) {
+        if (!team && !assessment && result.satisfaction?.length) {
           const latest = await readLearnerJson<{ sessions: Session[] }>('/coach_api/qms/hub/sessions/', options);
           assessment = latest.sessions.find((row) => row.id === s.id);
           if (!assessment) throw new Error('Assessment unavailable');
@@ -727,11 +915,15 @@ export function SessionDetail({
       controller.abort();
       window.removeEventListener('focus', read);
     };
-  }, [fetchDetail, s.id, updateAssessment, refresh, reportOpen]);
+  }, [fetchDetail, s.id, updateAssessment, refresh, reportOpen, team]);
   const detail = s.detail ?? (fetchDetail ? loaded : undefined);
   const info = detail?.sessionId === s.id ? detail : undefined;
   const pending = fetchDetail && loaded === undefined;
   const [selected, setSelected] = useState<string>();
+  function jump(id: string) {
+    setSelected(id);
+    update({ detail: 'transcript' });
+  }
   const nav = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const criterion = params.get('criterion');
@@ -777,7 +969,14 @@ export function SessionDetail({
               {info?.status || (s.old && params.get('criteria') === 'old' ? 'Original report' : s.state)}
             </Badge>
             {s.programme}
+            {team && <Badge>Quality Team · Read-only</Badge>}
           </div>
+          {!team && <ReportDetailsLink session={s} className={css.teamLink} />}
+          {returnLabel && (
+            <button type="button" className={css.teamLink} onClick={close}>
+              <ArrowLeft size={16} aria-hidden="true" /> {returnLabel}
+            </button>
+          )}
           {reportOpen && fetchDetail && (
             <button type="button" className={css.switcher} onClick={() => setRefresh((n) => n + 1)} disabled={refreshing}>
               {refreshing ? 'Checking report…' : 'Refresh report'}
@@ -797,6 +996,7 @@ export function SessionDetail({
       <nav ref={nav} aria-label="Session details" className={css.nav}>
         {tabs.map(([key, label, Icon]) => (
           <Link
+            {...inspectionNav}
             key={key}
             to={href({ detail: key, criterion: null })}
             aria-current={key === active ? 'page' : undefined}
@@ -815,16 +1015,12 @@ export function SessionDetail({
         {!pending && active === 'attendance' && <Attendance s={s} info={info} />}
         {!pending && active === 'calls' && <SessionCalls calls={info?.calls} />}
         {active === 'moments' && (
-          <Moments
-            s={s}
-            jump={(id) => {
-              setSelected(id);
-              update({ detail: 'transcript' });
-            }}
-          />
+          <Moments key={s.id} media={media} team={team} s={s} jump={jump} />
         )}
         {active === 'transcript' && <Transcript s={s} info={info} selected={selected} />}
-        {reportOpen && !pending && loaded !== null && <AIReport s={s} info={info} start={start} />}
+        {reportOpen && !pending && loaded !== null && (
+          <AIReport key={s.id} s={s} info={info} start={start} team={team} media={media} jump={jump} />
+        )}
         {active === 'human-review' && <Review s={s} info={info} />}
         {active === 'history' && <SessionHistory s={s} info={info} />}
       </div>

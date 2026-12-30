@@ -43,6 +43,8 @@ from django.contrib.auth.hashers import check_password as dj_check_password
 from django.contrib.auth.hashers import make_password as dj_make_password
 from django.utils import timezone
 
+from .local_preview import local_store
+
 logger = logging.getLogger("request_throttle")
 
 
@@ -286,6 +288,8 @@ def user_agent(request):
 
 def is_locked(account):
     """Whether the account is currently refusing passwords."""
+    if (store := local_store()) and store.locked(account):
+        return True
     return bool(account.locked_until and account.locked_until > timezone.now())
 
 
@@ -303,6 +307,8 @@ def register_failure(account):
     Saves only the affected columns so it cannot clobber a concurrent write to
     the rest of the row.
     """
+    if store := local_store():
+        return store.failure(account, lock_duration_for)
     account.failed_attempts = (account.failed_attempts or 0) + 1
     minutes = lock_duration_for(account.failed_attempts)
     if minutes:
@@ -317,6 +323,9 @@ def register_success(account, ip=None):
     account.locked_until = None
     account.last_login_at = timezone.now()
     account.last_login_ip = ip
+    if store := local_store():
+        store.success(account)
+        return
     account.save(
         update_fields=[
             "failed_attempts", "locked_until",
@@ -377,18 +386,21 @@ def failed_accounts_from_ip(ip, window=THROTTLE_WINDOW):
     """Distinct addresses that failed to sign in from ``ip`` within ``window``."""
     from .models import EVENT_LOGIN, LoginAudit
 
-    return (
+    since = timezone.now() - window
+    attempts = (
         LoginAudit.objects.filter(
-            created_at__gte=timezone.now() - window,
+            created_at__gte=since,
             ip_address=ip,
             event=EVENT_LOGIN,
             succeeded=False,
         )
         .exclude(reason__in=["ip_throttled", "default_password_setup"])
-        .values("email")
+        .values_list("email", flat=True)
         .distinct()
-        .count()
     )
+    if store := local_store():
+        return len(set(attempts) | store.failed_emails(ip, since))
+    return attempts.count()
 
 
 def ip_is_throttled(ip):

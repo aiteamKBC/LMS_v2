@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, ClipboardCheck, Maximize2, Minus, X } from 'lucide-react';
 import { useHubQuery } from './location';
+import { ReportDetailsLink } from './ReportDetailsLink';
 import { rubrics } from './previewData';
 import type { Session } from './liveData';
 import { Badge } from './ui';
@@ -32,9 +33,10 @@ function columns(rows: Session[], old: boolean, kind: Session['kind']) {
     : rubrics[kind].criteria;
 }
 export function SessionList({ sessions }: { sessions: Session[] }) {
-  const { params, update, href } = useHubQuery();
-  const old = params.get('criteria') === 'old';
-  const all = params.get('criteria') === 'all';
+  const { params, update, href, inspectionNav } = useHubQuery();
+  const team = params.get('mode') === 'team';
+  const old = !team && params.get('criteria') === 'old';
+  const all = !team && params.get('criteria') === 'all';
   const full = params.get('list') === 'expanded';
   const coach = params.get('coach');
   const requestedKind = params.get('kind');
@@ -142,7 +144,7 @@ export function SessionList({ sessions }: { sessions: Session[] }) {
       <div className={css.top}>
         <nav aria-label="Session list type">
           {['PR', 'MCM'].map((k) => (
-            <Link key={k} to={href({ kind: k, offset: null })} aria-current={kind === k ? 'page' : undefined}>
+            <Link {...inspectionNav} key={k} to={href({ kind: k, offset: null })} aria-current={kind === k ? 'page' : undefined}>
               {k}
             </Link>
           ))}
@@ -243,7 +245,7 @@ export function SessionList({ sessions }: { sessions: Session[] }) {
                         {info?.subject || (s.kind === 'PR' ? 'Progress Review' : 'Monthly Coaching Meeting')}
                       </strong>
                       <p>
-                        <Link to={open('summary')}>{s.learner || 'View session'}</Link> · {s.coach}
+                        <Link {...inspectionNav} to={open('summary')}>{s.learner || 'View session'}</Link> · {s.coach}
                       </p>
                       <p>{s.programme}</p>
                       <div className={css.tags}>
@@ -264,8 +266,8 @@ export function SessionList({ sessions }: { sessions: Session[] }) {
                         )}
                       </div>
                       <div className={css.actions}>
-                        {!!calls?.count && <Link to={open('calls')}>Open calls ({calls.count})</Link>}
-                        <Link to={open(report ? 'ai-report' : 'summary')}>
+                        {!!calls?.count && <Link {...inspectionNav} to={open('calls')}>Open calls ({calls.count})</Link>}
+                        <Link {...inspectionNav} to={open(report ? 'ai-report' : 'summary')}>
                           <ClipboardCheck size={14} />
                           {report
                             ? old
@@ -273,6 +275,7 @@ export function SessionList({ sessions }: { sessions: Session[] }) {
                               : 'Open ' + s.kind + ' report · ' + s.answers.length + ' criteria'
                             : 'Open session'}
                         </Link>
+                        {!team && <ReportDetailsLink session={s} />}
                       </div>
                     </td>
                     {cols.map((c) => {
@@ -285,6 +288,7 @@ export function SessionList({ sessions }: { sessions: Session[] }) {
                           {mark && Icon ? (
                             <>
                               <Link
+                                {...inspectionNav}
                                 className={css.mark}
                                 data-rag={rag}
                                 title={c.label + ' · ' + mark[1]}
@@ -295,6 +299,7 @@ export function SessionList({ sessions }: { sessions: Session[] }) {
                               </Link>
                               {a?.evidence.some((e) => e.sessionId === s.id) && (
                                 <Link
+                                  {...inspectionNav}
                                   className={css.mark}
                                   to={open('ai-report', c.id)}
                                   aria-label={'Evidence for ' + c.label}

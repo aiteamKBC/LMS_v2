@@ -2,6 +2,8 @@ import { createContext } from 'react';
 import type { HubAnswer, AssessmentKind, HubEvidence } from './contracts';
 import type { PreviewCall, responses, teaching } from './previewData';
 
+export const PR_MCM_START_DAY = '2026-12-14';
+
 export interface Booking {
   id: string;
   kind: AssessmentKind;

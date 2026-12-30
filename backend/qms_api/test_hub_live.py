@@ -1,12 +1,13 @@
 """Synthetic only. No DB, network, AI jobs, or login writes."""
 from types import SimpleNamespace
-from datetime import date
+from datetime import date, datetime, timedelta
 from unittest.mock import patch, Mock
 import json
 
 from django.test import RequestFactory, SimpleTestCase
 
-from .hub_sources import apply_attendance, matched
+from .hub_sources import apply_attendance, inventory, matched, UK
+from .hub_team import START_DAY
 from .hub_views import hub, sessions
 from .hub_pilot import pilot, checked_response, submit, verified_context
 from .hub_assessment import AssessmentUnavailable, InvalidAssessment
@@ -14,6 +15,42 @@ from .test_hub_assessment import fixture
 
 
 class HubLiveTests(SimpleTestCase):
+    def test_team_loads_only_eligible_analysis_ids_and_preserves_call_counts(self):
+        now = datetime.combine(START_DAY, datetime.min.time(), UK)
+        row = dict(self.attendance_row('PR', 'attended'), actual_start_at=now, date=START_DAY)
+        with patch('qms_api.hub_views.inventory', return_value=[
+                row, dict(row, id='missed', block='Missed'), dict(row, id='ambiguous', uniqueMeeting=False)
+        ]) as read, patch('qms_api.hub_detail.HubAnalysis.objects') as jobs, \
+                patch('qms_api.hub_views.linked_calls', return_value={'one': [{'recordings': ['1:00']}]}) as links:
+            jobs.order_by.return_value.filter.return_value = []
+            result = sessions(team=True)
+        read.assert_called_once_with(since=START_DAY)
+        jobs.order_by.return_value.filter.assert_called_once_with(session_id__in=['one'])
+        links.assert_called_once_with([row])
+        self.assertEqual([item['id'] for item in result['sessions']], ['one'])
+        self.assertEqual(result['sessions'][0]['callSummary'], {'count': 1, 'recorded': 1})
+        self.assertIsNone(result['sessions'][0]['old'])
+
+    def test_team_conflicting_historical_meeting_blocks_current_match_before_attendance(self):
+        start = datetime.combine(START_DAY, datetime.min.time(), UK)
+        booking = dict(self.attendance_row('PR', 'attended')['lms'], event_key='key',
+                       enrolment_id=1, ksb_profile_source_id=1, programme_id=1,
+                       instance_programme=1, target_date=START_DAY, native=False)
+        current = dict(id='one', meeting_id='shared', event_id='graph', owner='coach', is_cancelled=False,
+                       booking='2', learner_key='3', component_type='progress_review',
+                       actual_start_at=start, actual_end_at=start+timedelta(hours=1),
+                       begins=start, ends=start+timedelta(hours=1), attendance_count=1,
+                       attendance_ref='a', latest=start, n=1, synced=True, planned_date=START_DAY)
+        earlier = dict(current, id='earlier', booking='other', actual_start_at=start-timedelta(days=1))
+        with patch('qms_api.hub_sources.lms', side_effect=[[], [booking], []]), \
+                patch('qms_api.hub_sources.external', return_value=[current, earlier]) as read, \
+                patch('qms_api.hub_sources.read_evidence') as attendance:
+            rows = list(inventory(since=START_DAY))
+        self.assertEqual(read.call_args.args[2], [start, start, []])
+        self.assertEqual([row['id'] for row in rows], ['one'])
+        self.assertFalse(rows[0]['uniqueMeeting'])
+        attendance.assert_not_called()
+
     def attendance_row(self, kind, verdict, *, source=True, learner=3):
         day = date(2026, 10, 5)
         event = 'mcr' if kind == 'MCM' else 'progress-review'
@@ -81,6 +118,17 @@ class HubLiveTests(SimpleTestCase):
                     self.assertEqual(result.status_code,expected)
                     self.assertIn('no-store',result['Cache-Control'])
             reader.assert_called_once_with()
+
+    def test_team_detail_routes_refuse_writes_even_with_admin_access(self):
+        with patch('login.permissions.authenticate_request',return_value=SimpleNamespace(role='admin')), \
+                patch('login.permissions._accesses_of',return_value={'super-admin'}):
+            for source in ('sessions','session','session-recording','session-moments'):
+                for method in ('POST','PUT','PATCH','DELETE'):
+                    with self.subTest(source=source, method=method):
+                        request=RequestFactory().generic(method, f'/coach_api/qms/hub/{source}/?scope=team&id=lms-1')
+                        response=hub(request,source)
+                        self.assertEqual(response.status_code,405)
+                        self.assertEqual(response['Allow'],'GET')
 
     def test_failure_does_not_expose_details_or_report_zero(self):
         request=RequestFactory().get('/')

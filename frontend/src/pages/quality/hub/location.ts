@@ -1,10 +1,38 @@
-import type { HubMode } from './contracts';
-import { useSearchParams } from 'react-router-dom';
+import type { AssessmentKind, HubMode } from './contracts';
+import { useLocation, useSearchParams } from 'react-router-dom';
+
+// Keep dashboard filters in navigation state, separate from the Team query.
+// Only ever return to a search string on this same route.
+export function useReportOrigin() {
+  const { state, search } = useLocation();
+  if (typeof state?.reportOrigin !== 'string') return;
+  const current = new URLSearchParams(search);
+  if (current.get('mode') !== 'team' || current.get('page') !== 'iqa') return;
+  const source = new URLSearchParams(state.reportOrigin);
+  const label = source.has('record') ? 'Back to report'
+    : source.get('focus') === 'highlights' ? 'Back to Quality & Impact'
+    : source.get('mode') === 'executive' && !source.has('classic') ? 'Back to Internal Quality'
+    : 'Back to session list';
+  return { search: '?' + source.toString(), label, direct: state.direct === true };
+}
 
 export function useHubQuery() {
   const [params, setParams] = useSearchParams();
-  return { params, update: (values: Record<string, string | null>) => setParams(changeHubLocation(params, values)),
+  const { state } = useLocation();
+  const inspectionNav = useReportOrigin() ? { state, replace: true } : undefined;
+  return { params, inspectionNav, update: (values: Record<string, string | null>) => setParams(changeHubLocation(params, values), inspectionNav),
     href: (values: Record<string, string | null>) => `?${changeHubLocation(params, values)}` };
+}
+
+/** Start a fresh Team query so legacy criteria and dashboard filters cannot change the report. */
+export function teamReports(kind?: AssessmentKind, record?: string) {
+  const query = new URLSearchParams({ mode: 'team', page: 'iqa', status: 'completed', meetings: 'any' });
+  if (kind) query.set('kind', kind);
+  if (record) {
+    query.set('record', record);
+    query.set('detail', 'ai-report');
+  }
+  return '?' + query;
 }
 
 export const HUB_MODES: { id: HubMode; label: string }[] = [

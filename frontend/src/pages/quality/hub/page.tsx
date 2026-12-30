@@ -1,5 +1,7 @@
 import { LiveHub } from './LiveHub';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Internal } from './internal/Internal';
+import { isInternal } from './internal/data';
 import { useAuth } from '@/hooks/useAuth';
 import { mayAccessRoute } from '@/lib/routeAccess';
 import { WorkspaceSwitcher } from '@/components/feature/WorkspaceSwitcher';
@@ -19,6 +21,7 @@ import styles from './QualityHub.module.css';
 
 export default function QualityHub({ preview = false }: { preview?: boolean } = {}) {
   const { auth, isInitialized, logout } = useAuth();
+  const [params] = useSearchParams();
   if (!isInitialized)
     return (
       <main className={styles.root}>
@@ -38,11 +41,15 @@ export default function QualityHub({ preview = false }: { preview?: boolean } = 
       </main>
     );
   }
+  if (!preview && isInternal(params)) {
+    return <Internal userName={auth.account.displayName || 'Super admin'} onLogout={logout} />;
+  }
   return (
     <QualityHubShell
       preview={preview}
       onLogout={logout}
       userName={auth.account.displayName || 'Super admin'}
+      identity={{ email: auth.account.email, role: auth.account.role }}
       workspaceSwitcher={<WorkspaceSwitcher />}
       capabilities={{
         modes: ['executive', 'manager', 'team'],

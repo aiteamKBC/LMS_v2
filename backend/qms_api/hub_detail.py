@@ -138,10 +138,12 @@ def participant(record, meeting_roles):
                 attended=record['attended'], seconds=record['seconds'], status=record['status'])
 
 
-def current_analyses(session_id=None):
+def current_analyses(session_id=None, *, session_ids=None):
     jobs = HubAnalysis.objects.order_by('-created_at')
     if session_id is not None:
         jobs = jobs.filter(session_id=session_id)
+    if session_ids is not None:
+        jobs = jobs.filter(session_id__in=session_ids)
     latest = {}
     for job in jobs:
         if job.pilot_slot == SATISFACTION_SLOT and job.status != 'completed':
@@ -165,10 +167,14 @@ def assessment(row, jobs):
     return dict(state=state, version=version, answers=[])
 
 
-def session_detail(session_id):
+def session_detail(session_id, *, team=False):
     row = next(inventory(session_id), None)
     if not row or not row['lms'] or not row['uniqueMeeting']:
         return None
+    if team:
+        from .hub_team import eligible
+        if not eligible(row):
+            return None
     review, items, support = review_for(row)
     records = lms(ATTENDANCE, params(row))
     if row.get('report_key'):

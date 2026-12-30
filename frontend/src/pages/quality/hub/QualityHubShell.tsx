@@ -21,13 +21,17 @@ import {
   ClipboardList,
 } from 'lucide-react';
 import type { HubCapabilities } from './contracts';
-import { changeHubLocation, HUB_MODES, HUB_PAGES, hubLocation } from './location';
+import { changeHubLocation, HUB_MODES, HUB_PAGES, hubLocation, useReportOrigin } from './location';
 import styles from './QualityHub.module.css';
+import { Impact } from './impact/Impact';
+import { impactLink } from './impact/impactData';
+import type { Identity } from './impact/centreLinks';
 
 export function QualityHubShell({
   preview = true,
   capabilities,
   userName,
+  identity,
   children,
   onLogout,
   workspaceSwitcher,
@@ -35,11 +39,13 @@ export function QualityHubShell({
   preview?: boolean;
   capabilities: HubCapabilities;
   userName: string;
+  identity?: Identity;
   onLogout?: () => void;
   workspaceSwitcher?: ReactNode;
   children: (location: NonNullable<ReturnType<typeof hubLocation>>) => ReactNode;
 }) {
   const [params] = useSearchParams();
+  const origin = useReportOrigin();
   const location = hubLocation(params, capabilities.modes);
   if (!location)
     return (
@@ -70,6 +76,16 @@ export function QualityHubShell({
   const href = (changes: Record<string, string | null>) => `?${changeHubLocation(params, changes)}`;
   const executive = location.mode === 'executive';
   const manager = location.mode === 'manager';
+  const positive = !preview && capabilities.modes.includes('executive')
+    && params.get('focus') === 'highlights' && (executive || !params.has('mode'));
+  if (positive) return <Impact identity={identity} onLogout={onLogout} canViewTeam={capabilities.modes.includes('team')} />;
+  if (!preview && origin && location.mode === 'team') return (
+    <div className={styles.root} data-mode="team" data-page="iqa">
+      <main className={styles.container} id="quality-hub-content" tabIndex={-1}>
+        {children(location)}
+      </main>
+    </div>
+  );
   const modes = (
     <nav className={styles.modeNav} aria-label="Quality workspace">
       {HUB_MODES.filter((row) => capabilities.modes.includes(row.id)).map((row) => {
@@ -157,7 +173,12 @@ export function QualityHubShell({
             </div>}
           </div>
           {teaching ? null : executive ? (
-            pages
+            preview ? pages : <div className={styles.executivePages}>
+              {pages}
+              <Link className={styles.impactLink} to={impactLink(params, 'overview')}>
+                <BarChart3 size={15} aria-hidden="true" /> Quality &amp; Impact
+              </Link>
+            </div>
           ) : (
             <>
               <div className={styles.roleRow}>

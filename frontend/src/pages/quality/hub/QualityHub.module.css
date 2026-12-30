@@ -175,6 +175,41 @@
   border-bottom-color: currentColor;
   font-weight: 650;
 }
+.executivePages {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.executivePages .pageNav { min-width: 0; }
+.executivePages .impactLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  white-space: nowrap;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  font-size: 13px;
+  background: #f4effb;
+  color: #5a3585;
+}
+.executivePages .impactLink:hover { background: #ece0fa; }
+@media (max-width: 1120px) {
+  .root .executivePages .pageNav { flex-wrap: wrap; gap: 0 4px; }
+  .executivePages .pageNav a { font-size: 13px; gap: 5px; padding: 10px 8px; }
+}
+@media (max-width: 900px) {
+  .executivePages { flex-direction: column; align-items: stretch; gap: 0; }
+  .executivePages .impactLink { order: -1; align-self: flex-end; }
+}
+@media (max-width: 560px) {
+  .root .executivePages .pageNav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .executivePages .pageNav a { font-size: 12px; padding-inline: 5px; }
+}
 .root main {
   padding-top: 30px;
 }

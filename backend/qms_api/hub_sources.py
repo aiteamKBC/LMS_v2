@@ -101,12 +101,7 @@ DETAIL_FIELDS = """
   FROM public.attendance_records ar WHERE ar.report_id::text=att.ref
     AND att.n=1 AND ar.graph_record_id IS NOT NULL) AS meeting_roles,
 """
-OCCURRENCES = """
-SELECT /* detail */ s.id::text AS id,s.component_type,s.actual_start_at,s.actual_end_at,s.planned_date,
- s.meeting_id::text,s.learner_attended,lr.booking_id::text booking,lr.learner_lms_id::text learner_key,
- m.event_id, lower(trim(m.coach_email)) AS owner, m.is_cancelled,
- t.n, t.latest, t.synced, s.learner_name,s.coach_name,s.program_name,
- att.n AS attendance_count, att.begins, att.ends, att.ref AS attendance_ref,
+LEGACY_COLUMNS = """,
  a.ai_status, a.prompt_version, a.id::text AS report_id,
  (a.ai_status='completed' AND jsonb_typeof(a.report)='object' AND a.report<>'{}'::jsonb) completed,
  lower(a.report #>> '{overall_rating,rag}') rag,
@@ -114,6 +109,13 @@ SELECT /* detail */ s.id::text AS id,s.component_type,s.actual_start_at,s.actual
  CASE WHEN jsonb_typeof(a.metrics)='array' THEN
  (select jsonb_agg(jsonb_build_array(x->>'metric',lower(x->>'rag'))) from jsonb_array_elements(a.metrics) x)
  END metrics
+"""
+OCCURRENCE_QUERY = """
+SELECT /* detail */ s.id::text AS id,s.component_type,s.actual_start_at,s.actual_end_at,s.planned_date,
+ s.meeting_id::text,s.learner_attended,lr.booking_id::text booking,lr.learner_lms_id::text learner_key,
+ m.event_id, lower(trim(m.coach_email)) AS owner, m.is_cancelled,
+ t.n, t.latest, t.synced, s.learner_name,s.coach_name,s.program_name,
+ att.n AS attendance_count, att.begins, att.ends, att.ref AS attendance_ref /* legacy */
 FROM public.all_sessions_cache_v2 s
 JOIN public.all_sessions_cache b ON b.id=s.id AND b.superseded_by_id IS NULL
 LEFT JOIN public.lms_reviews lr ON lr.id=b.lms_review_id
@@ -127,7 +129,22 @@ LEFT JOIN public.report_ai a ON a.session_id=s.id AND a.component_type=s.compone
 WHERE s.component_type IN ('progress_review','monthly_coaching')
 AND s.actual_start_at IS NOT NULL
 """
+OCCURRENCES = OCCURRENCE_QUERY.replace('/* legacy */', LEGACY_COLUMNS)
 ORDER = ' ORDER BY s.actual_start_at DESC,s.id'
+
+# Keep conflicts outside the window, including meetings that would prevent a
+# separate LMS-only occurrence. Old unrelated rows need not cross the network.
+RECENT_OCCURRENCES = f"""
+WITH candidates AS MATERIALIZED ({OCCURRENCE_QUERY}),
+recent AS (SELECT meeting_id, booking FROM candidates WHERE actual_start_at >= %s)
+SELECT * FROM candidates
+WHERE actual_start_at >= %s
+   OR meeting_id IN (SELECT meeting_id FROM recent)
+   OR booking IN (SELECT booking FROM recent)
+   OR event_id = ANY(%s)
+   OR id IN (SELECT id FROM candidates GROUP BY id HAVING count(*) > 1)
+ORDER BY actual_start_at DESC,id
+"""
 
 # A planned slot or a completed form alone cannot establish a meeting. Match
 # saved reports to the actual booking, excluding prior uses of a moved link.
@@ -230,16 +247,16 @@ def apply_attendance(rows):
             row['block'] = row['block'] or 'Check attendance'
 
 
-def inventory(session_id=None):
+def inventory(session_id=None, *, since=None):
     excluded = {r['learner_key'] for r in excluded_profiles()}
     # Match before filtering so duplicate bookings/meetings remain ambiguous.
-    rows = [r for r in _occurrences(session_id)
+    rows = [r for r in _occurrences(session_id, since=since)
             if r.get('learner_key') not in excluded and (r.get('lms') or {}).get('learner_key') not in excluded]
     apply_attendance(rows)
     yield from rows
 
 
-def _occurrences(session_id):
+def _occurrences(session_id, *, since=None):
     now = datetime.now(UK)
     today = now.date()
     local_id = session_id and session_id.startswith('lms-')
@@ -253,8 +270,14 @@ def _occurrences(session_id):
         reports = []
     else:
         booking_rows = lms(BOOKINGS, [today])
-        records = external('sessions', OCCURRENCES + ORDER)
         reports = lms(LMS_REPORTS, [datetime.combine(START,datetime.min.time(),UK), now])
+        if since is None:
+            records = external('sessions', OCCURRENCES + ORDER)
+        else:
+            cutoff = datetime.combine(since, datetime.min.time(), UK)
+            local_keys = {r['booking'] for r in reports if r['begins'] >= cutoff}
+            events = [b['graph_event_id'] for b in booking_rows if b['booking'] in local_keys]
+            records = external('sessions', RECENT_OCCURRENCES, [cutoff, cutoff, events])
     # Lookup keys and scope flags must not invalidate existing report versions.
     keys_by_booking = {r['booking']: r.pop('event_key') for r in booking_rows}
     call_keys = {r['booking']: (r.pop('call_learner', None), r.pop('call_review', None))
@@ -280,7 +303,7 @@ def _occurrences(session_id):
             b = None
         if b:
             used.add(b['booking'])
-        if local_id:
+        if local_id or (since is not None and day < since):
             continue
         r['lms'] = b
         if b:
@@ -315,13 +338,15 @@ def _occurrences(session_id):
         if key not in used and b['scheduled_date'] >= START:
             report = by_booking.get(key)
             if report and (b['graph_event_id'], b['owner']) not in events:
+                if since is not None and report['begins'].astimezone(UK).date() < since:
+                    continue
                 occurrence = local_occurrence(b, report)
                 occurrence['call_learner'], occurrence['call_review'] = call_keys[key]
                 occurrence['event_key'] = keys_by_booking[key]
                 if not local_id or occurrence['id'] == session_id:
                     yield occurrence
                 continue
-            if local_id:
+            if local_id or since is not None:
                 continue
             yield {'unlinked': True, 'lms': b, 'date': b['scheduled_date'],
                    'kind': 'PR' if b['event_type']=='progress-review' else 'MCM'}

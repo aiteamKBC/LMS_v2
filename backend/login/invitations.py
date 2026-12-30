@@ -19,6 +19,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from . import email_azure
+from .local_preview import local_store
 from .models import (
     EVENT_INVITE_ACCEPTED,
     EVENT_INVITE_SENT,
@@ -89,6 +90,9 @@ def record(event, *, email=None, account_id=None, succeeded=False, reason=None,
            ip=None, user_agent=None):
     """Write one audit row. Never raises — auditing must not break the flow."""
     try:
+        if store := local_store():
+            store.audit(event, email, succeeded, reason, ip)
+            return
         LoginAudit.objects.create(
             event=event,
             email=(email or "").strip().lower() or None,

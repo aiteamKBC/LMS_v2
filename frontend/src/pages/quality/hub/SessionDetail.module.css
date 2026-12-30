@@ -103,6 +103,7 @@
   border-color: #d8c2fa;
 }
 .print,
+.teamLink,
 .switcher,
 .play button {
   padding: 7px 13px;
@@ -110,6 +111,18 @@
   border: 1px solid #d3cdec;
   background: #fafaff;
   box-shadow: 0 2px 3px #21124a14;
+}
+.head .teamLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--violet);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.teamLink:hover, .teamLink:focus-visible {
+  text-decoration: underline;
 }
 .print {
   color: white;
@@ -182,6 +195,20 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
   gap: 18px;
+}
+.reportCriteria {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+@media screen and (min-width: 801px) {
+  .reportGrid > .card {
+    position: sticky;
+    top: 0;
+  }
+  .reportGrid .recording {
+    max-height: min(56dvh, max(180px, 100dvh - 380px));
+  }
 }
 .card {
   border-top: 3px solid var(--accent);
@@ -289,6 +316,10 @@
   max-height: 60vh;
   margin-top: 12px;
 }
+.cues .nav {
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
 .table {
   width: 100%;
   border-collapse: collapse;
@@ -356,6 +387,28 @@
 .quote small {
   display: block;
   margin-top: 4px;
+}
+.recording {
+  width: 100%;
+  max-height: 56vh;
+  background: #141324;
+  border-radius: 12px;
+}
+.dialog .quote button.seek {
+  display: flex;
+  justify-content: flex-start;
+  gap: 8px;
+  text-align: left;
+  width: 100%;
+  color: var(--ink);
+  padding: 0;
+}
+.seek svg {
+  flex: none;
+  color: var(--violet);
+}
+.seek:hover span, .seek:focus-visible span {
+  text-decoration: underline;
 }
 .quote button,
 .inline {
@@ -519,10 +572,18 @@
     box-shadow: none;
   }
   .dialog::backdrop,
+  .dialog .head .teamLink,
+  .reportGrid > .card,
   .dialog .nav,
   .dialog button,
   .dialog .search {
     display: none !important;
+  }
+  .reportCriteria, .dialog .reportCriteria button.seek {
+    display: block !important;
+  }
+  .reportCriteria .seek svg {
+    display: none;
   }
   .card,
   .item {

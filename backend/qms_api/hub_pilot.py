@@ -16,6 +16,7 @@ from .hub_detail import satisfaction_cue
 from .hub_deterministic import covered_seconds, duration_result, timeframe_result
 from .hub_sources import external, inventory, digest, lms, START, UK
 from .models import HubAnalysis
+from .video import moments
 
 
 SATISFACTION = 'mcm.satisfaction'
@@ -93,6 +94,9 @@ def verified_context(row, *, read_files=True, include_coursework=True, index=Fal
                 deterministicResults=locked, programme=dict(verified=True, id=b['programme_id'],
                 relationshipReference=f"enrolment:{b['enrolment_id']}/booking:{b['booking']}",
                 version=catalogue.source_id, catalogueVersion=digest(catalogue.items), ksbs=catalogue.items))
+    if moments.enabled(start, kind=kind):
+        ctx['momentDay'] = str(start.astimezone(UK).date())
+        ctx['momentVersion'] = moments.VERSION
     if kind == 'MCM' and include_coursework:
         ctx['coursework'] = _references(row, ctx, read_files=read_files, index=index)
         ctx['filesChecked'] = read_files
@@ -190,6 +194,9 @@ when assessing application and feedback. Never deduct for these omissions."""
 For MCM only use firstCue and otherCues for scores 3/5, never quote text. For 1 return
 a nonempty evidenceLimitation explaining what is not established. Do not return any
 KSB findings. Write a nonempty, criterion-specific explanation for every score."""
+    if ctx.get('momentDay'):
+        moments.extend(schema)
+        system += moments.GUIDANCE + ' Use C-prefixed cue IDs only.'
     body = dict(model=ctx['model'], messages=[dict(role='system',content=system),
         dict(role='user', content=json.dumps(content,ensure_ascii=False))],store=False,
         max_completion_tokens=16000, response_format=dict(type='json_schema',
@@ -210,6 +217,9 @@ def mcm_answer(value, require_form):
 
 
 def checked_response(data, form, ctx):
+    if ctx.get('momentDay'):
+        data = dict(data)
+        proposals = data.pop('positiveMoments',None)
     locked = ctx['deterministicResults']
     if form['kind'] == 'MCM':
         if set(data) != {'answers'}:
@@ -229,8 +239,11 @@ def checked_response(data, form, ctx):
             raise InvalidAssessment('Metadata is not qualitative evidence')
         if a['id'] not in locked and a['score']>1 and not a['evidenceIds']:
             raise InvalidAssessment('Missing cue citations')
-    return validate_result(dict(answers=answers,formVersion=form['version'],
+    result = validate_result(dict(answers=answers,formVersion=form['version'],
                                 ksbFindings=data['ksbFindings']), form, ctx)
+    if ctx.get('momentDay'):
+        moments.attach(result,proposals,ctx,form['kind'])
+    return result
 
 
 def select_pilot(kind, rows, model, *, read_files=False):

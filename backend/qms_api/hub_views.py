@@ -11,6 +11,7 @@ from login.permissions import require_access
 from engagement_api.feedback import QUALITY_DASHBOARD_HIDDEN_FORM_TITLE_PATTERN
 from engagement_api.feedback_analytics import question_analytics
 from .hub_detail import assessment, current_analyses, session_detail
+from . import hub_impact, hub_internal, hub_team
 from .hub_calls import duration, lecture_calls, linked_calls
 from .hub_teaching import VERSION as TEACHING_VERSION, lecture_detail, lecture_id, saved_lectures
 from .models import HubAnalysis
@@ -25,11 +26,15 @@ def number(value):
         return None
 
 
-def sessions():
-    jobs = current_analyses()
+def sessions(*, include_calls=True, team=False):
     rows, unmatched = [], []
-    records = list(inventory())
-    linked = linked_calls(records)
+    if team:
+        records = [r for r in inventory(since=hub_team.START_DAY) if hub_team.eligible(r)]
+        jobs = current_analyses(session_ids=[r['id'] for r in records]) if records else {}
+    else:
+        jobs = current_analyses()
+        records = list(inventory())
+    linked = linked_calls(records) if include_calls else {}
     for r in records:
         b = r['lms']
         if r.get('unlinked'):
@@ -43,14 +48,14 @@ def sessions():
                    endedLms=r['ended'], nativeLms=r['native'],
                    active=bool(b and (b['lifecycle_status'] or '').lower()=='active'),
                    old=dict(rag=r['rag'],score=number(r['score']),version=r['prompt_version'] or 'Unversioned',
-                            metrics=r['metrics'] or []) if r['completed'] and r['block'] != MISSED else None)
+                            metrics=r['metrics'] or []) if not team and r['completed'] and r['block'] != MISSED else None)
         if r['id'] in linked:
             calls_for_session = linked[r['id']]
             row['callSummary'] = dict(count=len(calls_for_session),
                                       recorded=sum(bool(c['recordings']) for c in calls_for_session))
         rows.append(row)
     rows.sort(key=lambda row: row['date'], reverse=True)
-    return dict(sessions=rows,unmatched=unmatched,start=START)
+    return dict(sessions=rows,unmatched=unmatched,start=hub_team.START_DAY if team else START)
 
 
 def quality_records(rows):
@@ -133,13 +138,13 @@ def actions():
           where signed_at is not null and status='signed'"""))
 
 
-def calls():
+def calls(*, internal=False):
     rows=external('calls',"""
     WITH line AS (SELECT num,dense_rank() OVER (ORDER BY first_id) AS n FROM
         (SELECT btrim(zoom_phone_number) num,min(id) first_id FROM public.callcenter_agent
          WHERE nullif(btrim(zoom_phone_number),'') IS NOT NULL GROUP BY 1) x),
     ck AS (SELECT zoom_account_id,call_id,count(*) AS n FROM public.dashboard_zoom_phone_call GROUP BY 1,2),
-    rec AS (SELECT r.zoom_account_id,r.call_id,jsonb_agg(jsonb_build_object('transcript',r.transcript_status,
+    rec AS (SELECT r.zoom_account_id,r.call_id,jsonb_agg(jsonb_build_object('transcript',r.transcript_status,'state',a.state,
         'rating',CASE WHEN a.state='ready' THEN a.result->>'call_rating' END,
         'score',CASE WHEN a.state='ready' AND a.result->>'call_rating' IS NULL
         THEN a.result->>'agent_quality_score' END) ORDER BY r.started_at,r.id) items
@@ -166,6 +171,8 @@ def calls():
         r['duration']=duration(r.pop('seconds'))
         r['transcript']=any(a['transcript']=='ready' for a in r['recordings'])
         for a in r['recordings']:
+            if not internal:
+                a.pop('state', None)
             a['score']=number(a['score'])
             a['rating']={'excellent':'Excellent','good':'Good','bad':'Bad','not_rated':'Not rated'}.get(a['rating'])
         r['rating']=', '.join(a['rating'] for a in r['recordings'] if a['rating']) or '—'
@@ -180,9 +187,24 @@ READERS = {'sessions':sessions, 'history':history, 'feedback':feedback, 'teachin
 @require_GET
 @require_access('super-admin')
 def hub(request, source):
-    if source not in READERS and source not in ('session', 'lecture'):
+    if source not in READERS and source not in ('session', 'lecture', 'session-recording', 'session-moments'):
         return JsonResponse({'error':'Unknown source'},status=404)
     try:
+        if request.GET.get('focus') == 'internal':
+            if source not in hub_internal.SOURCES:
+                return JsonResponse({'error': 'Unknown source'}, status=404)
+            if source == 'sessions':
+                data = sessions(include_calls=False)
+            elif source == 'calls':
+                data = calls(internal=True)
+            else:
+                data = READERS[source]()
+            return JsonResponse(hub_internal.summarise(source, data))
+        if request.GET.get('focus') == 'highlights':
+            if source not in hub_impact.SOURCES:
+                return JsonResponse({'error': 'Unknown source'}, status=404)
+            data = sessions(include_calls=False) if source == 'sessions' else READERS[source]()
+            return JsonResponse(hub_impact.highlights(source, data))
         if source == 'lecture' or (source == 'lecture-calls' and 'id' in request.GET):
             key = request.GET.get('id', '')
             if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', key):
@@ -193,11 +215,20 @@ def hub(request, source):
             if not report:
                 return JsonResponse({'error': 'Lecture unavailable'}, status=404)
             return JsonResponse(report)
-        if source == 'session':
+        if source == 'sessions' and request.GET.get('scope') == 'team':
+            return JsonResponse(sessions(team=True))
+        if source in ('session', 'session-recording', 'session-moments'):
             key = request.GET.get('id', '')
             if not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|lms-[1-9][0-9]{0,18}', key):
                 return JsonResponse({'error':'Invalid session'},status=400)
-            result = session_detail(key)
+            if source == 'session-moments':
+                from .video.reports import team_moments
+                return JsonResponse(team_moments(key))
+            if source == 'session-recording':
+                from .hub_recording import recording
+                return recording(request.login_account, key)
+            result = (session_detail(key, team=True) if request.GET.get('scope') == 'team'
+                      else session_detail(key))
             if not result:
                 return JsonResponse({'error':'No verified session'},status=404)
             return JsonResponse(result)

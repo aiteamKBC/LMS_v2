@@ -29,6 +29,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from . import session_cache
+from .local_preview import local_store
 from .models import LoginSession
 from .security import (
     generate_token,
@@ -38,7 +39,7 @@ from .security import (
 
 #: Distinct from Django's own ``sessionid`` so the two auth systems cannot be
 #: confused for one another while the legacy admin session still exists.
-COOKIE_NAME = "kbc_session"
+COOKIE_NAME = "kbc_quality_preview" if local_store() else "kbc_session"
 
 #: Its own logger, so the volume can be tuned without touching the rest of the
 #: login app -- and so these events can be routed somewhere that counts them.
@@ -104,7 +105,9 @@ def issue_session(account, *, remember=False, ip=None, user_agent=None):
     token = generate_token()
     now = timezone.now()
 
-    session = LoginSession.objects.create(
+    store = local_store()
+    create = store.issue if store else LoginSession.objects.create
+    session = create(
         account=account,
         token_hash=hash_token(token),
         expires_at=now + ttl,
@@ -148,6 +151,8 @@ def resolve_session(token):
     if not token:
         return None
     token_hash = hash_token(token)
+    if store := local_store():
+        return store.resolve(token_hash)
 
     def read():
         return (
@@ -293,6 +298,8 @@ def touch_session(session):
         return None
 
     target = renewal_target(session, now)
+    if store := local_store():
+        return store.touch(session, now, target)
     # The account is known: the version bump these updates owe the session
     # cache needs no extra read to find it.
     live = LoginSession.objects.filter(
@@ -391,7 +398,10 @@ def refresh_session_cookie(request, response):
 def revoke_session(session):
     if session.revoked_at is None:
         session.revoked_at = timezone.now()
-        session.save(update_fields=["revoked_at"])
+        if store := local_store():
+            store.revoke(session)
+        else:
+            session.save(update_fields=["revoked_at"])
         _event("session.revoked", session, reason="signed_out")
 
 
@@ -401,6 +411,8 @@ def revoke_all_for_account(account, *, except_session_id=None):
     Called on password change and on deactivation: a credential that has been
     replaced must not leave live sessions behind that were established with it.
     """
+    if store := local_store():
+        return store.revoke_all(account, except_session_id)
     qs = LoginSession.objects.filter(account=account, revoked_at__isnull=True)
     if except_session_id:
         qs = qs.exclude(pk=except_session_id)
@@ -487,7 +499,8 @@ def _refresh_staff_role(account):
         derived = role_for_staff(row.position, row.access)
         if derived != account.role:
             account.role = derived
-            account.save(update_fields=["role", "updated_at"])
+            if not local_store():
+                account.save(update_fields=["role", "updated_at"])
         # Reuse this freshly checked row only within the current request.
         # /me needs these same fields to render its identity document.
         return row

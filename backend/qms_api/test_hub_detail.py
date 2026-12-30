@@ -16,6 +16,123 @@ from .test_hub_assessment import fixture
 
 
 class SessionTests(SimpleTestCase):
+    def test_team_moments_only_reveal_verified_passages_for_the_requested_report(self):
+        from .video import reports
+        from .hub_team import transcript_clock
+        key = '12345678-1234-1234-1234-123456789abc'
+        start = datetime(2026,12,24,10,tzinfo=timezone.utc)
+        row = dict(sid=key, ref='report', meeting_id=1, actual=start.date(),
+                   learner_key='2', learner_name='Learner', email=None)
+        source = dict(status='synced', exact=True, recorded_at=start, date_mismatch=False,
+                      ref='transcript', updated_at=start, correlation_id='pair',
+                      content='WEBVTT\n\n00:00:01.000 --> 00:00:02.250\n<v Learner>I can now apply this at work.</v>\n')
+        request = RequestFactory().get('/', {'id': key})
+        request.login_account = SimpleNamespace(role='admin')
+        with patch('login.permissions.authenticate_request',return_value=request.login_account), \
+                patch('login.permissions._accesses_of',return_value=set()) as grants, \
+                patch.object(reports,'reader') as read, \
+                patch.object(reports,'excluded_profiles',return_value=[]) as excluded, \
+                patch.object(reports,'current_reports',return_value={key:[{}]}) as current:
+            self.assertEqual(hub(request,'session-moments').status_code,403)
+            read.assert_not_called()
+            grants.return_value={'super-admin'}
+            db = read.return_value.__enter__.return_value
+            db.execute.return_value.fetchall.side_effect=[[row],[source],[row],[source,source],[row],[row]]
+            response = hub(request,'session-moments')
+            self.assertIn('no-store',response['Cache-Control'])
+            result = json.loads(response.content)
+            self.assertEqual(result['sessionId'],key)
+            self.assertEqual(result['state'],'ready')
+            self.assertEqual(result['items'][0]['start'],1000)
+            self.assertEqual(result['clockKey'],transcript_clock(key,'transcript',start,'pair'))
+            self.assertNotEqual(result['clockKey'],transcript_clock(key,'transcript',start+timedelta(seconds=1),'pair'))
+            current.assert_called_once_with([row],session_id=key)
+            self.assertEqual(reports.team_moments(key)['state'],'unverified')
+            current.return_value={}
+            self.assertEqual(reports.team_moments(key)['items'],[])
+            excluded.return_value=[dict(learner_key='2',email=None)]
+            self.assertEqual(reports.team_moments(key)['items'],[])
+            current.assert_called_with([],session_id=key)
+            self.assertEqual(db.execute.call_count,6)
+
+    def test_team_scope_and_current_reports_require_actual_time_and_verified_rubric(self):
+        from . import hub_team
+        start = datetime(2026,12,14,tzinfo=timezone.utc)
+        session = dict(id='id', meeting_id='meeting', component_type='monthly_coaching',
+                       kind='MCM', actual_start_at=start, date=start.date(), ended=True,
+                       uniqueMeeting=True, lms={'learner_key':'1'}, sourceVersion='v', block='')
+        self.assertTrue(hub_team.eligible(session))
+        self.assertFalse(hub_team.eligible(dict(session, actual_start_at=start-timedelta(seconds=1),
+                                                planned_date=start.date())))
+        self.assertFalse(hub_team.eligible(dict(session, uniqueMeeting=False)))
+        self.assertFalse(hub_team.eligible(dict(session, ended=False)))
+        row = dict(sid='id', meeting_id='meeting', learner_key='1', actual=start.date(),
+                   component_type='monthly_coaching')
+        job = SimpleNamespace(source_version='v', form_version=VERSIONS['MCM'][0], status='completed',
+                              result=dict(answers=[{'id':'a'}], programme={'version':'A'}, ksbFindings=[]))
+        with patch.object(hub_team, 'inventory', return_value=[session]), \
+                patch.object(hub_team, 'current_analyses', return_value={'id':job}):
+            self.assertEqual(hub_team.current_reports([row]), {'id':[{'id':'a'}]})
+            self.assertEqual(hub_team.current_reports([dict(row, learner_key='2')]), {})
+            self.assertEqual(hub_team.current_reports([dict(row, meeting_id='different')]), {})
+            job.form_version = 'old'
+            self.assertEqual(hub_team.current_reports([row]), {})
+
+    def test_team_recording_checks_permission_and_offsets_on_the_original_clock(self):
+        from . import hub_recording as video
+        from django.http import JsonResponse
+        key='lms-15'
+        start=datetime(2026,12,14,10,tzinfo=timezone.utc)
+        end=start+timedelta(hours=1)
+        owner='coach@example.invalid'
+        row=dict(id=key, actual_start_at=start, begins=start, ends=end, uniqueMeeting=True,
+                 ended=True, event_key='booking', synced=True, latest=start,
+                 lms=dict(booking='5', owner=owner, learner_key='2', graph_event_id='event'))
+        transcript=dict(origin=start+timedelta(seconds=2), correlation='match', ref='transcript',updated_at=start)
+        record=SimpleNamespace(pk=5, learner_id=2, event_key='booking', graph_event_id='event',
+                               owner_email=owner, calendar_window=(start,end))
+        context=video.calendar_context(owner,'event',start,end)
+        event=dict(id='event',start={'dateTime':context['start']},end={'dateTime':context['end']})
+        part=dict(graph_artifact_id='rec',content_correlation_id='match',created_datetime=start,end_datetime=end)
+        job=SimpleNamespace(kind='evidence',context=context,owner_email=owner,result=dict(event=event,artifacts=[part]))
+        cue=dict(id='C1', sourceReference='transcript', sessionId=key, timestamp='00:00:10.250')
+        evidence=[cue, dict(cue,id='C2',sessionId='other'),dict(cue,id='C3',timestamp='01:00:00.000'),
+                  dict(cue,id='C4',sourceReference='other'),dict(cue,id='F1')]
+        request=RequestFactory().get('/', {'id':key, 'recordingId':'untrusted'})
+        request.login_account=SimpleNamespace(role='admin')
+        with patch('login.permissions.authenticate_request',return_value=request.login_account), \
+                patch('login.permissions._accesses_of',return_value=set()) as grants, \
+                patch.object(video,'inventory',side_effect=lambda k: iter([row])), \
+                patch.object(video,'_source',return_value=({'eventKey':'booking'},[transcript])), \
+                patch.object(video.recordings_api,'_authorised_record') as auth, \
+                patch.object(video.recordings_api,'source_details',return_value=job) as details, \
+                patch.object(video,'current_analyses',return_value={}), \
+                patch.object(video,'assessment',return_value={'answers':[dict(evidence=evidence)]}):
+            def read():
+                return hub(request,'session-recording')
+            self.assertEqual(read().status_code,403)
+            auth.assert_not_called()
+            grants.return_value={'super-admin'}
+            auth.return_value=(None,JsonResponse({},status=403))
+            self.assertEqual(read().status_code,403)
+            details.assert_not_called()
+            auth.return_value=(record,None)
+            response=read()
+            self.assertIn('no-store', response['Cache-Control'])
+            item,=json.loads(response.content)['parts']
+            self.assertEqual(item['recordingId'],'rec')
+            self.assertEqual((item['offsetMs'],item['durationMs']),(2000,3600000))
+            self.assertEqual(item['clockKey'],video.transcript_clock(key,'transcript',start,'match'))
+            self.assertEqual(list(item['cues']),['C1'])
+            self.assertEqual(item['cues']['C1']['startMs'],12250)
+            details.assert_called_once_with(record,discover=False)
+            transcript['correlation']='different'
+            mismatch=json.loads(read().content)['parts'][0]
+            self.assertEqual(mismatch['cues'],{})
+            self.assertNotIn('clockKey',mismatch)
+            row['actual_start_at']=start-timedelta(days=1)
+            self.assertEqual(read().status_code,404)
+
     def test_report_and_list_select_the_same_completed_revision(self):
         row = dict(id='one', kind='MCM', block='', sourceVersion='v')
         def job(slot, score):

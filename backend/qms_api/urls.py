@@ -3,9 +3,11 @@ from django.urls import path
 from . import views
 from . import feedback_findings
 from . import hub_views
+from .video.views import endpoint as video_endpoint
 
 
 urlpatterns = [
+    path("hub/video/<str:action>/", video_endpoint, name="quality-hub-video"),
     path("hub/<str:source>/", hub_views.hub, name="quality-hub-source"),
     path("feedback-findings/", feedback_findings.feedback_findings, name="feedback-findings"),
     path("feedback-findings/<int:response_id>/", feedback_findings.feedback_finding_detail, name="feedback-finding-detail"),
