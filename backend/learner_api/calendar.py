@@ -367,7 +367,9 @@ def _generated_cycle_events(learner, mirror, stored_by_key, *, month=None):
     if anchor is None:
         log_review_anchor_skip(mirror, reason, programme_id=programme_id, template_cache={})
         return []
-    start_date, end_date = resolve_schedule_window(mirror.id, {}, source_rows, mirror)
+    start_date, end_date = resolve_schedule_window(
+        mirror.id, {}, source_rows, mirror, prefer_learner_dates=True,
+    )
     if not start_date or not end_date or end_date <= start_date:
         return []
     if month:

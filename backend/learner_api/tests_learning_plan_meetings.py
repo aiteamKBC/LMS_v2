@@ -38,7 +38,7 @@ MEETING = {
 def _learner(programme='Final Test', start='2026-08-03', end='2027-08-02', status='Active'):
     return SimpleNamespace(
         pk=99, programme=programme, programme_id='PROG-FINAL' if programme else '', programme_status=status,
-        start_date=start, end_date=end,
+        start_date=start, end_date=end, learner_start_date=start, learner_end_date=end,
     )
 
 

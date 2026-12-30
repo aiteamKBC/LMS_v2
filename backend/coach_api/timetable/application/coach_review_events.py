@@ -189,7 +189,7 @@ def resolve_coach_review_events(
             continue
 
         learner_start_date, learner_end_date = resolve_schedule_window(
-            learner.id, commercial_rows, enrolment_rows, learner,
+            learner.id, commercial_rows, enrolment_rows, learner, prefer_learner_dates=True,
         )
         if not learner_start_date or not learner_end_date or learner_end_date <= learner_start_date:
             issues.append({"learnerId": str(learner.id), "code": "review_schedule_unavailable"})
@@ -199,8 +199,10 @@ def resolve_coach_review_events(
         employer_attendee = learner_employer_attendee(learner, source_row, employers_by_id=employers_by_id)
         counts["learnersWithDates"] += 1
         learner_status = clean_text(getattr(learner, "programme_status", None) or getattr(learner, "status", None))
-        window_start = start_date or learner_start_date
-        window_end = end_date or learner_end_date
+        window_start = max(start_date or learner_start_date, learner_start_date)
+        window_end = min(end_date or learner_end_date, learner_end_date)
+        if window_end < window_start:
+            continue
         for occurrence in resolve_curriculum_review_occurrences(
             programme_id=programme_id,
             learner_id=learner.id,
