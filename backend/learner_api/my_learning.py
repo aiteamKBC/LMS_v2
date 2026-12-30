@@ -246,7 +246,9 @@ def next_title(items, today):
     return next((i['title'] for i in entries if not i['completed']), None)
 
 
-def assemble_cards(native, current, courses, definitions, done, started, hours, metadata, records, modules, credits, *, search=None, include_activity_items=False, show_current_replacements=False, ksb_mappings=None):
+def assemble_cards(native, current, courses, definitions, done, started, hours, metadata, records, modules, credits,
+                   *, search=None, include_activity_items=False, show_current_replacements=False,
+                   ksb_mappings=None, mark_replacement_history=False):
     """Programme-wide counts with the same explicit import/replacement identities as My Learning."""
     from .progress_transfer_policy import merged_percent
     from .progress_demo import credit as demo_credit
@@ -391,6 +393,8 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
         group = metadata['previous_learning_groups'].get(subject['id']) or replacement_groups.get(subject['id'])
         if subject['source'] == 'legacy' and group in by_id and by_id[group]['source'] == 'current':
             subject['previousLearningFor'] = group
+            if mark_replacement_history and replacement_groups.get(subject['id']) == group:
+                subject['replacementHistory'] = True
         if metadata['imported_courses'].get(subject['id']):
             subject['importedCourseRef'] = metadata['imported_courses'][subject['id']]
         historical_ref = (approved.get(subject['id']) or {}).get('courseRef') or links.get(subject['id']) or subject['id']
@@ -645,13 +649,13 @@ def historical_free_course_ids(cards):
 @weekly_read_scope()
 @request_read_scope()
 @schedule_read_scope()
-def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_only=False):
+def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_only=False, progress_only=False):
     from .subject_store import covers_for
     assigned, ids, records, native, courses, definitions, done, started, hours, metadata, credits = load_context(
         source, owner, approved_replacements_only=True)
     modules = metadata['modules']
     ksb_mappings = None
-    if not upcoming_only:
+    if not upcoming_only and not progress_only:
         from .my_learning_ksbs import read_card_ksb_mappings
         # Hidden Free courses still participate in global identity/lineage
         # reconciliation above, but their card percentages are never returned.
@@ -677,21 +681,40 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_onl
                 ksb_mappings = {**read_catalogue_ksb_mappings(owner, definitions), **ksb_mappings}
     with projection_stage('card_aggregation'):
         cards, summary = assemble_cards(native, metadata['current_subjects'], courses, definitions, done, started, hours, metadata, records, modules, credits,
-                                       show_current_replacements=True, ksb_mappings=ksb_mappings)
-        planned_modules = with_legacy_targets(cards, modules)
-        for card in cards:
-            module = planned_modules.get(card.get('moduleId') or card['id'].removeprefix('current:')) or {}
-            if is_imported_module(card['id'], module):
-                card['plannedHours'] = planned_hours(card['id'], module, owner)
-                if card.get('planModule') is not None:
-                    card['planModule'] = {**card['planModule'], 'total_otjh': card['plannedHours']}
+                                       show_current_replacements=True, ksb_mappings=ksb_mappings,
+                                       mark_replacement_history=progress_only)
+        if not progress_only:
+            planned_modules = with_legacy_targets(cards, modules)
+            for card in cards:
+                module = planned_modules.get(card.get('moduleId') or card['id'].removeprefix('current:')) or {}
+                if is_imported_module(card['id'], module):
+                    card['plannedHours'] = planned_hours(card['id'], module, owner)
+                    if card.get('planModule') is not None:
+                        card['planModule'] = {**card['planModule'], 'total_otjh': card['plannedHours']}
         # Standalone assignments open from Free courses. Keep their ownership,
         # content and actual-hours records intact; this is only the My courses list.
         free_ids = set(metadata.get('free_course_module_ids', []))
+        free_cards = []
         if free_ids:
+            free_cards = [card for card in cards if (card.get('moduleId') or (
+                card['id'][8:] if card['id'].startswith('current:') else None)) in free_ids]
             cards = [card for card in cards if (card.get('moduleId') or (
                 card['id'][8:] if card['id'].startswith('current:') else None)) not in free_ids]
             summary = card_totals(cards)
+    if progress_only:
+        # Match My Learning's main catalogue, including its historical Free
+        # Course routing. Counts include undated work and use the very same
+        # import/transfer/completion calculation above, without covers, KSBs,
+        # upcoming links or a second programme-hours response.
+        historical_ids = historical_free_course_ids(cards)
+        def compact(card):
+            return {key: card[key] for key in (
+                'id', 'moduleId', 'title', 'source', 'previousLearningFor', 'replacementHistory',
+                'freeCourseId', 'activityCount', 'completedActivityCount', 'progress') if key in card}
+        free_cards.extend({**card, 'freeCourseId': historical_ids[card['id']]}
+                          for card in cards if card['id'] in historical_ids)
+        return {'modules': [compact(card) for card in cards if card['id'] not in historical_ids],
+                'freeCourseCards': [compact(card) for card in free_cards], 'assignedModuleIds': ids}
     if card_metrics_only:
         # Employer observers need the exact learner card activities, points and hours,
         # without covers, upcoming navigation or programme-wide hour reads.

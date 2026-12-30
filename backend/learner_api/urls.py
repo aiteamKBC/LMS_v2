@@ -32,6 +32,7 @@ from .attendance_confirmation import confirm_attendance
 from .meeting_attendance import meeting_attendance, confirm_meeting_attendance
 from .attendance_mode import attendance_mode, attendance_modes, review_attendance_mode
 from .first_session_bookings import first_session_bookings
+from .group_checks import group_checks, retry_group_check
 from .first_login_details import first_login_details
 from .review_sessions import learner_review_sessions
 
@@ -113,6 +114,8 @@ urlpatterns = [
     path("tutor-learners/", views.tutor_learners, name="tutor-learners"),
     # Enrolment workspace: every learner's first-session booking, read only.
     path("first-session-bookings/", first_session_bookings, name="first-session-bookings"),
+    path("group-checks/", group_checks, name="group-checks"),
+    path("group-checks/<int:pk>/retry/", retry_group_check, name="group-check-retry"),
     path("first-login-details/<int:pk>/", first_login_details, name="first-login-details"),
     path("enrolment-users/", views.enrolment_users, name="enrolment-users"),
     path("enrolment-users/import-template/", learner_import.import_template, name="enrolment-users-import-template"),

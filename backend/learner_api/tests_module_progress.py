@@ -141,19 +141,21 @@ class SharedModuleProgressTests(SimpleTestCase):
         observed = []
         def catalogue(*args, **kwargs):
             observed.append(journal_sources.enabled())
-            return {'subjects': [], 'activities': [], 'progress_basis': 'catalogue_activities'}
+            return {'modules': []}
         self.assertFalse(journal_sources.enabled())
         with patch.object(canonical_learning, 'require_profile', return_value={'id': 101}), \
-             patch.object(canonical_learning, 'source_subjects', side_effect=catalogue) as read, \
+             patch('learner_api.my_learning.read_catalogue', side_effect=catalogue) as read, \
              patch.object(module_progress, 'read_native_progress', return_value=({'components': [], 'quizAttempts': []}, [], [], {})):
             self.assertEqual(module_progress.canonical_module_progress(source, profile), [])
         self.assertEqual(observed, [True])
         self.assertFalse(journal_sources.enabled())
-        self.assertEqual(read.call_args.kwargs, {'owner': {'id': 101}})
+        self.assertEqual(read.call_args.args[2], {'id': 101})
+        self.assertEqual(read.call_args.kwargs, {'progress_only': True})
+        self.assertIsNot(read.call_args.args[0], source)
 
     def test_identity_mismatch_stops_before_any_plan_read(self):
         with patch.object(canonical_learning, 'require_profile', return_value={'id': 999}), \
-             patch.object(module_progress, 'read_native_progress') as read:
+             patch('learner_api.my_learning.read_catalogue') as read:
             with self.assertRaises(module_progress.ServiceError):
                 module_progress.canonical_module_progress(SimpleNamespace(pk=201), SimpleNamespace(pk=101, enrolment_id=201))
         read.assert_not_called()
@@ -161,41 +163,38 @@ class SharedModuleProgressTests(SimpleTestCase):
     def test_compact_reader_reuses_final_calculation_without_loading_student_content(self):
         source = SimpleNamespace(pk=201, aptem_id=123)
         profile = SimpleNamespace(pk=101, enrolment_id=201)
-        inputs = (None, {'components': [
-            {'moduleId': 'M1', 'module': 'Module', 'componentId': 'C1'},
-            {'moduleId': 'M1', 'module': 'Module', 'componentId': 'C2'},
-            {'moduleId': 'M1', 'module': 'Module', 'componentId': 'C3'}], 'quizAttempts': []},
-            [{'id': 'M1', 'title': 'Module'}],
-            [{'kind': 'component', 'component_ref': 'C1', 'passed': None}], {})
+        cards = [{'id': 'current:M1', 'title': 'Module', 'activityCount': 3,
+                  'completedActivityCount': 1, 'progress': 33.33}]
         observed = []
-        def narrow():
+        def narrow(*args, **kwargs):
             observed.append(journal_sources.enabled())
-            return inputs
+            return {'modules': cards}
         with patch.object(canonical_learning, 'require_profile', return_value={'id': 101}), \
              patch.object(canonical_learning, 'source_subjects', side_effect=AssertionError('Broad historical reader')), \
-             patch.object(module_progress, 'read_native_progress', side_effect=AssertionError('Content reader')):
-            result = module_progress.canonical_module_progress(source, profile, read_projection=narrow)
-        self.assertEqual(result, module_progress.aggregate_module_progress(*inputs))
+             patch.object(module_progress, 'read_native_progress', side_effect=AssertionError('Content reader')), \
+             patch('learner_api.my_learning.read_catalogue', side_effect=narrow):
+            result = module_progress.canonical_module_progress(source, profile)
+        self.assertEqual(result, [{'id': 'current:M1', 'title': 'Module', 'total': 3, 'completed': 1, 'percent': 33.33}])
         self.assertEqual(result[0]['percent'], 33.33)
         self.assertEqual(observed, [True])
         self.assertFalse(journal_sources.enabled())
 
 
 class ModuleProgressEndpointTests(SimpleTestCase):
-    def call(self, account, *, error=None, method='get'):
-        source, profile = SimpleNamespace(pk=201), SimpleNamespace(pk=101)
+    def call(self, account, *, error=None, method='get', kind='commercial', source_id=201):
+        source, profile = SimpleNamespace(pk=source_id), SimpleNamespace(pk=101, enrolment_id=source_id)
         model = MagicMock()
         model.DoesNotExist = type('Missing', (Exception,), {})
         model.all_learners.get.return_value = source
-        request = getattr(RequestFactory(), method)('/learner_api/module-progress/commercial/201/')
+        request = getattr(RequestFactory(), method)(f'/learner_api/module-progress/{kind}/{source_id}/')
         request.login_account = account
         rows = [{'id': 'current:M1', 'title': 'Synthetic', 'completed': 1, 'total': 4, 'percent': 25}]
         with patch('login.permissions.authenticate_request', return_value=account), \
-             patch.dict('learner_api.learner_detail.SOURCE_MODELS', {'commercial': model}), \
+             patch.dict('learner_api.learner_detail.SOURCE_MODELS', {kind: model}), \
              patch('learner_api.models.LearnerProfile.objects') as manager, \
              patch.object(module_progress, 'canonical_module_progress', return_value=rows, side_effect=error) as shared:
             manager.using.return_value.get.return_value = profile
-            response = module_progress.learner_module_progress(request, kind='commercial', pk=201)
+            response = module_progress.learner_module_progress(request, kind=kind, pk=source_id)
         return response, shared, rows, source, profile
 
     def test_student_endpoint_uses_shared_final_counts_and_percent_without_projection(self):
@@ -209,6 +208,19 @@ class ModuleProgressEndpointTests(SimpleTestCase):
         response, shared, *_ = self.call(SimpleNamespace(role='staff', subject_id=1))
         self.assertEqual(response.status_code, 200)
         shared.assert_called_once()
+
+    def test_both_learner_routes_use_each_requested_identity_and_keep_other_learners_denied(self):
+        for kind in ('commercial', 'apprenticeship'):
+            for source_id in (401, 402):
+                with self.subTest(kind=kind, source_id=source_id):
+                    account = SimpleNamespace(role='learner', subject_id=source_id)
+                    response, shared, rows, source, profile = self.call(account, kind=kind, source_id=source_id)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(json.loads(response.content), {'modules': rows})
+                    shared.assert_called_once_with(source, profile)
+                    response, shared, *_ = self.call(account, kind=kind, source_id=source_id + 1)
+                    self.assertEqual(response.status_code, 404)
+                    shared.assert_not_called()
 
     def test_other_learner_signed_out_employer_and_post_never_read(self):
         for account, method, status in [(SimpleNamespace(role='learner', subject_id=202), 'get', 404),

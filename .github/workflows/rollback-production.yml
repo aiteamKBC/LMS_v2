@@ -1,0 +1,177 @@
+# ------------------------------------------------------------
+# The rollback button: Actions > Rollback production > Run workflow.
+#
+#   preview         show the live version, the proven versions and what a
+#                   rollback would do; changes nothing
+#   rollback        put a proven version back (empty version = the one before
+#                   the live one) and pause deploys, so the next merge does not
+#                   bring the problem back
+#   resume deploys  allow deploys again once main holds the fix or the revert;
+#                   then start CI/CD > Run workflow with an empty "ref"
+#
+# It reuses the stored image, so nothing is rebuilt. Only the application goes
+# back: the database, uploaded files, settings, AWS setup and the separate
+# lecture video processor stay as they are.
+#
+# Approval: the "production-rollback" environment (Settings > Environments)
+# must have a required reviewer; without one, rollback and resume refuse to run.
+# The AWS sign-in uses aws-staging, the environment the deploy role trusts.
+# ------------------------------------------------------------
+name: Rollback production
+run-name: "Rollback production: ${{ inputs.action }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "What to do (preview changes nothing)"
+        type: choice
+        options: [preview, rollback, resume deploys]
+        default: preview
+      version:
+        description: "Commit to go back to (empty = the previous proven version)"
+        required: false
+        default: ""
+      reason:
+        description: "Why (public: do not name learners)"
+        required: false
+        default: ""
+      confirm:
+        description: "Type ROLLBACK to confirm a rollback"
+        required: false
+        default: ""
+      database_checked:
+        description: "Database changes checked (needed when migrations differ)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+  ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+  IMAGE_TAG: ${{ vars.IMAGE_TAG }}
+  BUCKET: ${{ vars.FRONTEND_BUCKET }}
+  DISTRIBUTION: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+  SITE_URL: ${{ vars.SITE_URL }}
+  ALB_METRIC_ID: ${{ vars.ALB_METRIC_ID }}
+
+jobs:
+  plan:
+    name: Check and show the plan
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    outputs:
+      target: ${{ steps.plan.outputs.target }}
+      commit: ${{ steps.plan.outputs.commit }}
+      live_digest: ${{ steps.plan.outputs.live_digest }}
+      live_index: ${{ steps.plan.outputs.live_index }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTION: ${{ inputs.action }}
+          VERSION: ${{ inputs.version }}
+          REASON: ${{ inputs.reason }}
+          CONFIRM: ${{ inputs.confirm }}
+          DATABASE_CHECKED: ${{ inputs.database_checked }}
+        run: python3 .github/ci/rollback_release.py plan
+
+  approve:
+    name: Wait for approval
+    needs: plan
+    if: inputs.action != 'preview'
+    runs-on: ubuntu-latest
+    environment: production-rollback
+    permissions: {}
+    steps:
+      - env:
+          REASON: ${{ inputs.reason }}
+        run: printf 'Approved. Reason given - %s\n' "$REASON"
+
+  rollback:
+    name: Roll back production
+    needs: [plan, approve]
+    if: inputs.action == 'rollback'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    environment: aws-staging
+    # The deploy lock: a rollback never runs at the same time as a deploy.
+    # GitHub keeps one waiting job, so a newer deploy that starts waiting can
+    # cancel a waiting rollback; if this shows "cancelled", run it again.
+    concurrency:
+      group: deploy-aws
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TARGET: ${{ needs.plan.outputs.target }}
+      COMMIT: ${{ needs.plan.outputs.commit }}
+      LIVE_DIGEST: ${{ needs.plan.outputs.live_digest }}
+      LIVE_INDEX: ${{ needs.plan.outputs.live_index }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: .github/ci
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Recheck the plan and pause deploys
+        run: python3 .github/ci/rollback_release.py prepare
+      - name: Put the version back and wait until every service is healthy
+        run: bash .github/ci/deploy.sh switch-release
+      - name: Smoke test the live site
+        run: bash .github/ci/deploy.sh smoke
+      - name: Watch errors and response time for 5 minutes
+        run: bash .github/ci/deploy.sh watch
+      - name: Mark this image as last-good
+        run: bash .github/ci/deploy.sh mark-good
+      - name: What to do next
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          if [ "$RESULT" = success ]; then
+            echo 'Rolled back. Deploys are **paused**: fix or revert the problem on main, then run this workflow with "resume deploys".' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'The rollback did **not** finish. Read the failed step, then run it again (an empty version continues with the same target) or choose another version. If the plan recheck passed, deploys are paused.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  resume:
+    name: Allow deploys again
+    needs: [plan, approve]
+    if: inputs.action == 'resume deploys'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: aws-staging
+    concurrency:
+      group: deploy-aws
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: .github/ci
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - run: python3 .github/ci/rollback_release.py resume

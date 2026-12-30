@@ -284,6 +284,8 @@ export interface AimRow {
 
 export interface EnrolmentBoard {
   reviewHandover?: import('@/api/reviewHandover').ReviewHandover;
+  /** Set when a placement was just saved but its group could not be matched. */
+  groupCheck?: import('@/api/groupChecks').GroupCheck | null;
   user: {
     id: string;
     name: string;

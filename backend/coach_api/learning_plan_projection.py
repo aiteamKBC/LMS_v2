@@ -399,8 +399,7 @@ def read_timeline(context):
             AND (o.id IS NOT NULL OR s.repeat_pattern IS NULL OR s.repeat_pattern IN ('none',''))
             GROUP BY s.module_catalogue_id''', [ids])
         session_dates = {row['module_id']: row for row in rows(cur)}
-    progress = canonical_module_progress(context.source, context.profile,
-        read_projection=lambda: canonical_progress_facts(context))
+    progress = canonical_module_progress(context.source, context.profile)
     # Exact canonical course identity supplies historical/current association.
     courses = query('''SELECT c.source_course_ref,c.curriculum_module_ref FROM "Learner".learner_source_course_memberships m
         JOIN curriculum.source_courses c ON c.id=m.source_course_id AND c.deleted_at IS NULL

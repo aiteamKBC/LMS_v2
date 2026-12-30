@@ -1,0 +1,89 @@
+"""Chat storage in its own ``messaging`` schema.
+
+People and groups are referenced by id only. Their records stay in the LMS
+tables that own them, and access is decided from those on every request.
+"""
+import uuid
+
+from django.db import models
+from django.utils import timezone
+
+
+class Thread(models.Model):
+    GROUP, COACH, PEER = 'group', 'coach', 'peer'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    # One conversation per group or pair: group:<group>, coach:<learner>:<coach>,
+    # peer:<group>:<lower learner>:<higher learner>.
+    key = models.CharField(max_length=240, unique=True)
+    kind = models.CharField(max_length=12)
+    group_id = models.CharField(max_length=64, blank=True, db_index=True)
+    learner_a = models.BigIntegerField(null=True, db_index=True)
+    learner_b = models.BigIntegerField(null=True, db_index=True)
+    coach_id = models.BigIntegerField(null=True, db_index=True)
+    # Kept here so a conversation list never has to search the messages table.
+    last_message_id = models.BigIntegerField(null=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'messaging"."threads'
+
+
+class Message(models.Model):
+    thread = models.ForeignKey(Thread, on_delete=models.PROTECT, related_name='messages', db_index=False)
+    account_id = models.BigIntegerField()
+    sender_name = models.CharField(max_length=200)
+    sender_role = models.CharField(max_length=12)
+    body = models.TextField()
+    client_id = models.UUIDField()
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'messaging"."messages'
+        constraints = [models.UniqueConstraint(fields=['account_id', 'client_id'], name='messaging_message_retry')]
+        indexes = [
+            models.Index(fields=['thread', 'id'], name='messaging_thread_message'),
+            models.Index(fields=['account_id', 'created_at'], name='messaging_sender_recent'),
+        ]
+
+
+class ReadCursor(models.Model):
+    thread = models.ForeignKey(Thread, on_delete=models.CASCADE, db_index=False)
+    account_id = models.BigIntegerField()
+    message_id = models.BigIntegerField(default=0)
+
+    class Meta:
+        db_table = 'messaging"."read_cursors'
+        constraints = [models.UniqueConstraint(fields=['thread', 'account_id'], name='messaging_read_cursor')]
+
+
+class Block(models.Model):
+    """One learner stopping private messages with another, by enrolment id."""
+
+    blocker_id = models.BigIntegerField()
+    blocked_id = models.BigIntegerField(db_index=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'messaging"."blocks'
+        constraints = [models.UniqueConstraint(fields=['blocker_id', 'blocked_id'], name='messaging_one_block')]
+
+
+class Report(models.Model):
+    REASONS = ('bullying', 'inappropriate', 'spam', 'safety', 'other')
+
+    message = models.ForeignKey(Message, on_delete=models.PROTECT, db_index=False)
+    account_id = models.BigIntegerField()
+    reporter_name = models.CharField(max_length=200)
+    reason = models.CharField(max_length=20)
+    note = models.CharField(max_length=500, blank=True)
+    # The text as it was when reported.
+    body = models.TextField()
+    created_at = models.DateTimeField(default=timezone.now)
+    closed_at = models.DateTimeField(null=True)
+    closed_by = models.BigIntegerField(null=True)
+
+    class Meta:
+        db_table = 'messaging"."reports'
+        constraints = [models.UniqueConstraint(fields=['message', 'account_id'], name='messaging_one_report')]

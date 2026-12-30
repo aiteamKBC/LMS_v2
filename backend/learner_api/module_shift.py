@@ -63,6 +63,7 @@ from .active_users import (
 from .identity import learner_profile_for_source
 from .learner_progression import advance_learner
 from .learning_plan import (
+    _cohort_kwargs,
     _group_module_ids,
     _module_payload,
     _programme_modules,
@@ -949,7 +950,9 @@ def _base_plan(learner):
     ids = placement_ids(learner)
     programme = _s(learner.programme)
     catalogue = {m["moduleId"]: m for m in _programme_modules(programme, ids["programme_id"])}
-    preset_ids = _group_module_ids(programme, _s(learner.group), group_id=ids["group_id"])
+    preset_ids = _group_module_ids(
+        programme, _s(learner.group), group_id=ids["group_id"], **_cohort_kwargs(learner, ids),
+    )
     return [catalogue[i] for i in preset_ids if i in catalogue]
 
 
@@ -959,8 +962,9 @@ def _shifted_plan(learner, plan, target, from_id):
         target if _s(module.get("moduleId")) == from_id else module
         for module in plan
     ]
+    ids = placement_ids(learner)
     preset_ids = set(_group_module_ids(
-        _s(learner.programme), _s(learner.group), group_id=placement_ids(learner)["group_id"],
+        _s(learner.programme), _s(learner.group), group_id=ids["group_id"], **_cohort_kwargs(learner, ids),
     ))
     if from_id in preset_ids:
         # The omission is deliberate: without an explicit assignment the

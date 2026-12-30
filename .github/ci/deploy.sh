@@ -264,6 +264,24 @@ PY
     echo "last-good = $COMMIT"
     ;;
 
+  switch-release)
+    # Rollback button (rollback-production.yml): make a stored release live.
+    # rollback_release.py prepare has verified and downloaded it.
+    digest=$(cat "$STATE/target-digest")
+    [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] && [ -s "$STATE/target-index.html" ] \
+      || { echo '::error::No prepared rollback target' >&2; exit 1; }
+    manifest=$(aws ecr batch-get-image --repository-name "$ECR_REPOSITORY" \
+      --image-ids imageDigest="$digest" --query 'images[0].imageManifest' --output text)
+    [ -n "$manifest" ] && [ "$manifest" != None ] || { echo '::error::Stored image missing' >&2; exit 1; }
+    tag_manifest "$IMAGE_TAG" "$manifest"
+    restart_all
+    wait_stable
+    # Old bundles are never deleted, so the older page keeps working
+    aws s3 cp "$STATE/target-index.html" "s3://$BUCKET/index.html" \
+      --content-type text/html --cache-control "no-cache" --only-show-errors
+    invalidate
+    ;;
+
   rollback)
     if [ -f "$STATE/pushed" ]; then
       good=$(manifest_of last-good)

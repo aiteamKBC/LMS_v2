@@ -57,6 +57,23 @@ beforeEach(() => {
 afterEach(() => { cleanup(); clearAllCachedResources(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('compact My Learning route', () => {
+  it.each(['commercial', 'apprenticeship'] as const)('uses whole-programme totals and excludes free courses (%s)', async kind => {
+    const catalogue = makeCatalogue(kind);
+    catalogue.modules.push({ ...catalogue.modules[1], id: 'legacy:FREE', title: 'Free course',
+      freeCourseId: 'FREE', activityCount: 10, completedActivityCount: 10, progress: 100 });
+    vi.mocked(fetch).mockImplementation(async input => String(input).includes('/certificates/')
+      ? reply({ template: null, csrfToken: '' }) : reply(catalogue));
+    route(`/learner/my-learning/${kind}/7`);
+    expect(await screen.findByText('2 of 5 activities completed')).toBeVisible();
+    expect(screen.getByRole('progressbar', { name: 'Programme progress' })).toHaveAttribute('aria-valuenow', '40');
+    expect(screen.getByText('Programme modules').parentElement).toHaveTextContent('2');
+    expect(screen.getByText('Learning activities').parentElement).toHaveTextContent('5');
+    expect(screen.getByText('Completed activities').parentElement).toHaveTextContent('2');
+    expect(screen.queryByRole('heading', { name: 'Free course' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'New LMS' }));
+    expect(screen.getByText('2 of 5 activities completed')).toBeVisible();
+  });
+
   it.each(['commercial', 'apprenticeship'] as const)('loads the quizzes tab without the full learner summary (%s)', async kind => {
     vi.mocked(fetch).mockImplementation(async input => {
       const url = String(input);
@@ -338,7 +355,7 @@ describe('compact My Learning route', () => {
     expect(urls().filter(url => url.includes('/my-learning/'))).toEqual([`/learner_api/my-learning/${kind}/7/`]);
     expect(urls().filter(url => url.includes('/certificates/'))).toHaveLength(1);
     expect(urls().some(url => /learner-detail|student-activity|subject-covers|metrics|training-plan-dashboard/.test(url))).toBe(false);
-    expect(screen.getByText('1 of 2 activities completed')).toBeVisible();
+    expect(screen.getByText('2 of 5 activities completed')).toBeVisible();
     expect(screen.getByText(/1 of 3 previous activities completed/)).toBeVisible();
     expect(within(screen.getByRole('navigation', { name: 'My Learning section' })).getByRole('button', { name: 'Modules' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Quizzes' })).toBeVisible();
@@ -364,15 +381,15 @@ describe('compact My Learning route', () => {
     vi.mocked(fetch).mockImplementation(async input => String(input).includes('/certificates/')
       ? reply({ template: null, csrfToken: '' }) : new Promise(resolve => { finish = resolve; }));
     act(() => invalidateLearnerReads());
-    expect(screen.getByText('1 of 2 activities completed')).toBeVisible();
+    expect(screen.getByText('2 of 5 activities completed')).toBeVisible();
     expect(search).toHaveValue('Quiet lesson');
     const updated = makeCatalogue();
     updated.summary.current = { subjects: 1, total: 3, completed: 2, percent: 66.67 };
     updated.modules[0] = { ...updated.modules[0], activityCount: 3, completedActivityCount: 2, progress: 66.67 };
     await act(async () => finish(reply(updated)));
-    expect(screen.getByText('2 of 3 activities completed')).toBeVisible();
+    expect(screen.getByText('3 of 6 activities completed')).toBeVisible();
     expect(search).toHaveValue('Quiet lesson');
-    expect(screen.queryByText('1 of 2 activities completed')).not.toBeInTheDocument();
+    expect(screen.queryByText('2 of 5 activities completed')).not.toBeInTheDocument();
   });
 
   it('retains complete saved cards and exposes a genuine refresh failure', async () => {
@@ -382,7 +399,7 @@ describe('compact My Learning route', () => {
     act(() => invalidateLearnerReads());
     expect(await screen.findByRole('alert')).toHaveTextContent('Your subjects could not be refreshed');
     expect(screen.getByRole('heading', { name: 'One' })).toBeVisible();
-    expect(screen.getByText('1 of 2 activities completed')).toBeVisible();
+    expect(screen.getByText('2 of 5 activities completed')).toBeVisible();
   });
 
   it.each(['current-only', 'legacy-only', 'mixed'])('keeps %s counts and source filters', async variant => {
@@ -399,7 +416,8 @@ describe('compact My Learning route', () => {
     vi.mocked(fetch).mockImplementation(async input => String(input).includes('/certificates/') ? reply({ template: null, csrfToken: '' }) : reply(fixture));
     route();
     await screen.findByRole('heading', { name: variant === 'legacy-only' ? 'Old' : 'One' });
-    expect(screen.getByText(`${fixture.summary.current.completed} of ${fixture.summary.current.total} activities completed`)).toBeVisible();
+    const expected = variant === 'current-only' ? '1 of 2' : variant === 'legacy-only' ? '1 of 3' : '2 of 5';
+    expect(screen.getByText(`${expected} activities completed`)).toBeVisible();
     fireEvent.click(screen.getByRole('tab', { name: 'Old LMS' }));
     expect(screen.queryByRole('heading', { name: 'One' })).not.toBeInTheDocument();
     if (variant !== 'current-only') expect(screen.getByRole('heading', { name: 'Old' })).toBeVisible();
