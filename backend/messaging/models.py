@@ -39,6 +39,10 @@ class Message(models.Model):
     client_id = models.UUIDField()
     # The message this one answers, always in the same conversation.
     reply_to_id = models.BigIntegerField(null=True)
+    # Deleted by its sender. The text stays here for complaints; the chat never returns it.
+    deleted_at = models.DateTimeField(null=True)
+    # So a list of conversations need not look for pictures.
+    image_count = models.SmallIntegerField(default=0, db_default=0)
     created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
@@ -48,6 +52,22 @@ class Message(models.Model):
             models.Index(fields=['thread', 'id'], name='messaging_thread_message'),
             models.Index(fields=['account_id', 'created_at'], name='messaging_sender_recent'),
         ]
+
+
+class Attachment(models.Model):
+    """One picture. The file itself is in the LMS storage: see images.py."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    message = models.ForeignKey(Message, on_delete=models.PROTECT, related_name='images', db_index=False)
+    position = models.SmallIntegerField()
+    width = models.IntegerField()
+    height = models.IntegerField()
+    # Of the file as uploaded, to recognise a repeated send.
+    digest = models.CharField(max_length=64)
+
+    class Meta:
+        db_table = 'messaging"."attachments'
+        constraints = [models.UniqueConstraint(fields=['message', 'position'], name='messaging_attachment_order')]
 
 
 class ReadCursor(models.Model):

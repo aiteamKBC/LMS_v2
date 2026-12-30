@@ -5,8 +5,9 @@ from django.utils import timezone
 
 from login.models import LoginAccount
 
+from . import images
 from .members import LEARNER, AccessError, authenticate_reviewer
-from .models import Block, Message, Report, Thread
+from .models import Attachment, Block, Message, Report, Thread
 from .views import PAGE_SIZE, endpoint, error, number, only, read_json, thread_for
 
 
@@ -68,10 +69,11 @@ def _describe(rows, directory):
     groups = directory.group_names({row.message.thread.group_id for row in rows})
     closers = dict(LoginAccount.objects.filter(pk__in={row.closed_by for row in rows if row.closed_by})
                    .values_list('pk', 'display_name'))
+    pictures = images.for_messages([row.message for row in rows])
     return [{
         'id': row.pk, 'reason': row.reason, 'note': row.note, 'reportedBy': row.reporter_name,
         'createdAt': row.created_at.isoformat(),
-        'message': {'body': row.body, 'sender': row.message.sender_name, 'senderRole': row.message.sender_role,
+        'message': {'body': row.body, 'images': pictures.get(row.message_id, []), 'sender': row.message.sender_name, 'senderRole': row.message.sender_role,
                     'createdAt': row.message.created_at.isoformat()},
         'conversation': {'kind': row.message.thread.kind, 'group': groups.get(row.message.thread.group_id, '')},
         'closedAt': row.closed_at.isoformat() if row.closed_at else None,
@@ -104,3 +106,13 @@ def close(request, account, directory, report_id):
     Report.objects.filter(pk=report_id, closed_at__isnull=True).update(closed_at=timezone.now(), closed_by=account.pk)
     row.refresh_from_db(fields=['closed_at', 'closed_by'])
     return JsonResponse(_describe([row], directory)[0])
+
+
+@endpoint('GET', who=authenticate_reviewer)
+def image(request, account, directory, report_id, image_id):
+    """A picture in a reported message, also after its sender deleted it."""
+    row = Report.objects.filter(pk=report_id).first()
+    found = row and Attachment.objects.select_related('message').filter(pk=image_id, message_id=row.message_id).first()
+    if not found:
+        return error('Picture not found.', 404)
+    return images.respond(found, request.GET.get('size') == 'small', cache=False)

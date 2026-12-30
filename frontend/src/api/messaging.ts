@@ -1,12 +1,18 @@
 // Chat between learners and coaches (backend/messaging, described in its API.md).
 // Not the switched-off demo chat in api/chat.ts.
 
+/** Sizes are of the large copy, so its space can be kept before it loads. */
+export interface ChatImage { id: string; width: number; height: number }
+
 /** The start of a message that another one answers. */
-export interface QuotedMessage { id: number; body: string; sender: string; isMine: boolean }
+export interface QuotedMessage { id: number; body: string; deleted: boolean; imageCount: number; sender: string; isMine: boolean }
 
 export interface ChatMessage {
   id: number;
+  /** Empty when deleted, and possibly when there are pictures. */
   body: string;
+  deleted: boolean;
+  images: ChatImage[];
   sender: string;
   senderRole: 'learner' | 'coach';
   isMine: boolean;
@@ -22,7 +28,7 @@ export interface ChatThread {
   name: string;
   unread: number;
   updatedAt: string;
-  lastMessage: { id: number; body: string; sender: string; isMine: boolean; createdAt: string } | null;
+  lastMessage: { id: number; body: string; deleted: boolean; imageCount: number; sender: string; isMine: boolean; createdAt: string } | null;
   groupId?: string;
   recipientId?: string;
   canSend: boolean;
@@ -57,8 +63,9 @@ async function request<T>(path: string, body?: unknown, method = body === undefi
     response = await fetch(`/learner_api/messaging/${path}`, {
       method,
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      // The browser writes a form's own Content-Type.
+      headers: { ...(body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), 'X-Requested-With': 'XMLHttpRequest' },
+      body: body instanceof FormData ? body : body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
     throw new ChatError('Could not reach the server.', 0);
@@ -83,8 +90,21 @@ export const fetchMessages = (threadId: string, before?: number) =>
   request<{ messages: ChatMessage[]; before: number | null }>(`threads/${threadId}/messages/${before ? `?before=${before}` : ''}`);
 
 /** Safe to repeat with the same `clientId`: the message is saved once. */
-export const postMessage = (threadId: string, body: string, clientId: string, replyTo?: number) =>
-  request<ChatMessage>(`threads/${threadId}/messages/`, { body, clientId, replyTo });
+export function postMessage(threadId: string, { body, clientId, replyTo, images }: { body: string; clientId: string; replyTo?: number; images: File[] }) {
+  const path = `threads/${threadId}/messages/`;
+  if (!images.length) return request<ChatMessage>(path, { body, clientId, replyTo });
+  const form = new FormData();
+  form.set('body', body);
+  form.set('clientId', clientId);
+  if (replyTo) form.set('replyTo', String(replyTo));
+  images.forEach(image => form.append('images', image));
+  return request<ChatMessage>(path, form);
+}
+
+export const imageUrl = (id: string, small = false) => `/learner_api/messaging/images/${id}/${small ? '?size=small' : ''}`;
+
+/** Own messages, within an hour of sending. */
+export const deleteMessage = (messageId: number) => request<ChatMessage>(`messages/${messageId}/`, undefined, 'DELETE');
 
 export const postRead = (threadId: string, messageId: number) =>
   request<{ readThrough: number }>(`threads/${threadId}/read/`, { messageId });

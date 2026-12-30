@@ -17,8 +17,8 @@ vi.mock('@/components/feature/WorkspaceShell', () => ({ WorkspaceShell: ({ child
 
 const at = (minute: number) => `2026-12-29T10:${String(minute).padStart(2, '0')}:00+00:00`;
 const message = (id: number, body: string, extra: Partial<ChatMessage> = {}): ChatMessage =>
-  ({ id, body, sender: 'Learner One', senderRole: 'learner', isMine: false, createdAt: at(id % 60), clientId: null, replyTo: null, ...extra });
-const summary = ({ id, body, sender, isMine, createdAt }: ChatMessage) => ({ id, body, sender, isMine, createdAt });
+  ({ id, body, deleted: false, images: [], sender: 'Learner One', senderRole: 'learner', isMine: false, createdAt: at(id % 60), clientId: null, replyTo: null, ...extra });
+const summary = ({ id, body, deleted, images, sender, isMine, createdAt }: ChatMessage) => ({ id, body, deleted, imageCount: images.length, sender, isMine, createdAt });
 
 /** A small stand-in for the API. */
 let server: { threads: ChatThread[]; messages: Record<string, ChatMessage[]>; fail: string | null; calls: string[]; hold: Promise<void> | null };
@@ -26,7 +26,8 @@ let account = 100;
 
 async function api(url: string, init: RequestInit = {}) {
   const path = url.replace('/learner_api/messaging/', '');
-  const body = init.body ? JSON.parse(String(init.body)) : null;
+  const form = init.body instanceof FormData ? init.body : null;
+  const body = form ? Object.fromEntries(form) : init.body ? JSON.parse(String(init.body)) : null;
   server.calls.push(`${init.method} ${path}`);
   const reply = (data: unknown, status = 200) => ({ ok: status < 300, status, json: async () => data });
   if (server.fail && path.includes(server.fail)) return reply({ error: 'It broke.' }, 503);
@@ -39,6 +40,7 @@ async function api(url: string, init: RequestInit = {}) {
     server.messages.new = [];
     return reply(opened);
   }
+  if (init.method === 'DELETE') return reply(message(Number(path.split('/')[1]), '', { deleted: true, isMine: true }));
   const [, id, action, query] = path.match(/^(?:threads|messages)\/([^/]+)\/(\w+)\/(.*)$/)!;
   if (action === 'read') return reply({ readThrough: body.messageId });
   if (action === 'report') return reply({ id: 1 }, 201);
@@ -54,7 +56,8 @@ async function api(url: string, init: RequestInit = {}) {
   if (existing) return reply(existing);
   const quoted = all.find(item => item.id === body.replyTo);
   const saved = message(900 + server.calls.length, body.body, { isMine: true, sender: 'Coach', senderRole: 'coach', clientId: body.clientId,
-    replyTo: quoted ? { id: quoted.id, body: quoted.body, sender: quoted.sender, isMine: quoted.isMine } : null });
+    images: (form?.getAll('images') ?? []).map((_, index) => ({ id: `p${index}`, width: 40, height: 20 })),
+    replyTo: quoted ? { id: quoted.id, body: quoted.body, deleted: false, imageCount: 0, sender: quoted.sender, isMine: quoted.isMine } : null });
   all.push(saved);
   return reply(saved, 201);
 }
@@ -204,6 +207,59 @@ it('cancels a reply with Escape and keeps the text', async () => {
   fireEvent.keyDown(box, { key: 'Escape' });
   expect(screen.queryByRole('group', { name: 'Replying to' })).toBeNull();
   expect(box.value).toBe('Keep me');
+});
+
+it('deletes my recent message after asking, and hides one deleted by somebody else', async () => {
+  const now = new Date().toISOString();
+  const quote = { id: 3, body: 'Their words', deleted: false, imageCount: 0, sender: 'Learner One', isMine: false };
+  server.messages.g = [message(2, 'Mine but old', { isMine: true, createdAt: new Date(Date.now() - 61 * 60_000).toISOString() }), message(3, 'Their words', { createdAt: now }),
+    message(4, 'Mine and new', { isMine: true, createdAt: now, replyTo: quote })];
+  server.threads[0] = { ...server.threads[0], lastMessage: summary(server.messages.g[2]) };
+  await show();
+  await open(/^Group A/);
+  const log = within(await screen.findByRole('log'));
+  await log.findByText('Mine and new');
+  fireEvent.click(log.getByRole('button', { name: 'Delete your message' })); // only the new one offers it
+  expect(server.calls.some(call => call.startsWith('DELETE'))).toBe(false);
+  fireEvent.click(within(log.getByRole('group', { name: 'Delete this message?' })).getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(screen.queryByText('Mine and new')).toBeNull()); // nor in the list
+  expect(server.calls).toContain('DELETE messages/4/');
+  const before = server.calls.length;
+  await arrive('g', 4, message(6, 'A reply', { replyTo: quote }));
+  expect(log.getAllByText('Their words')).toHaveLength(2);
+  await act(async () => live.handlers.onDeleted({ type: 'deleted', threadId: 'g', messageId: 3 }));
+  expect(log.queryByText('Their words')).toBeNull();
+  expect(log.getAllByText('This message was deleted')).toHaveLength(3);
+  expect(log.getAllByRole('button', { name: 'Report this message from Learner One' })).toHaveLength(2); // what it said can still be reported
+  expect(server.calls.slice(before)).toEqual(['POST threads/g/read/']);
+});
+
+it('sends chosen pictures without text, and retries them with the same reference', async () => {
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:test', revokeObjectURL: () => {} }));
+  const file = (name: string, type = 'image/png') => new File(['x'], name, { type });
+  await show();
+  await open(/^Group A/);
+  const picker = () => screen.getByLabelText('Choose pictures');
+  fireEvent.change(picker(), { target: { files: [file('one.png'), file('two.png'), file('notes.pdf', 'application/pdf')] } });
+  const chosen = () => screen.queryByRole('list', { name: 'Pictures to send' });
+  expect(within(chosen()!).getAllByRole('img').map(item => item.getAttribute('alt'))).toEqual(['one.png', 'two.png']);
+  await open(/^Learner One/);
+  expect(chosen()).toBeNull();
+  await open(/^Group A/);
+  fireEvent.click(screen.getByRole('button', { name: 'Remove picture 1' }));
+  server.fail = 'g/messages/';
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  expect(chosen()).toBeNull();
+  await screen.findByText(/Not sent. It broke./);
+  server.fail = null;
+  fireEvent.click(within(screen.getByText(/Not sent/)).getByRole('button', { name: 'Try again' }));
+  const picture = await screen.findByRole('button', { name: 'Open picture from you' });
+  expect(picture.querySelector('img')?.getAttribute('src')).toBe('/learner_api/messaging/images/p0/?size=small');
+  const forms = vi.mocked(fetch).mock.calls.map(([, init]) => init).filter(init => init?.body instanceof FormData);
+  expect(forms.map(init => (init!.body as FormData).getAll('images').map(item => (item as File).name))).toEqual([['two.png'], ['two.png']]);
+  expect(new Set(forms.map(init => (init!.body as FormData).get('clientId'))).size).toBe(1);
+  expect(Object.keys(forms[0]!.headers!)).toEqual(['X-Requested-With']);
+  expect(rows().find(row => row?.includes('Group A'))).toContain('📷 Photo');
 });
 
 it('marks my messages as read when everyone has read them', async () => {

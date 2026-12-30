@@ -1,23 +1,32 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { ArrowDown, ArrowLeft, Check, CheckCheck, ChevronDown, Clock, Flag, Reply, Send, X } from 'lucide-react';
-import type { ChatMessage, ChatThread, QuotedMessage } from '@/api/messaging';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { ArrowDown, ArrowLeft, Ban, Check, CheckCheck, ChevronDown, Clock, Flag, ImagePlus, Reply, Send, Trash2, X } from 'lucide-react';
+import { imageUrl, type ChatMessage, type ChatThread, type QuotedMessage } from '@/api/messaging';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { useToast } from '@/hooks/useToast';
 import { discardMessage, drafts, markRead, sendMessage, type ChatTarget, type OutgoingMessage } from '@/lib/messagingStore';
 import { Avatar } from './Avatar';
 import { BlockLearner } from './BlockLearner';
 import styles from './Chat.module.css';
 import { dayOf, timeOf } from './dates';
+import { DeleteMessage } from './DeleteMessage';
 import { EmojiButton } from './EmojiButton';
 import { GroupMembers } from './GroupMembers';
+import { LocalPicture, Pictures } from './Pictures';
+import { DELETED } from './preview';
 import { Quote } from './Quote';
 import { ReportMessage } from './ReportMessage';
 import { toneOf } from './tones';
 import { useConversation } from './useConversation';
 
 const MAX_BODY = 4000;
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const MAX_IMAGES = 5;
+const MAX_IMAGE_MB = 10;
 const NEAR_END = 80;
 const link = 'rounded font-semibold text-primary-700 underline underline-offset-2 hover:text-primary-900 disabled:opacity-60';
 
+/** The server decides; this only hides a button that would be refused. */
+const DELETE_MS = 60 * 60_000;
 const RUN_MS = 5 * 60_000;
 /** Whether this message carries on from the one above: same person, same day, minutes apart. */
 const follows = (above: ChatMessage | undefined, message: ChatMessage) => Boolean(above
@@ -50,12 +59,17 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
   const { messages, before, loading, error, reload, loadOlder, loadingOlder, olderError } = useConversation(thread?.id);
   const [draft, setDraft] = useState(() => drafts.get(target.key)?.body ?? '');
   const [replyTo, setReplyTo] = useState(() => drafts.get(target.key)?.replyTo ?? null);
+  const [images, setImages] = useState(() => drafts.get(target.key)?.images ?? []);
   const [found, setFound] = useState<number | null>(null);
   const [reporting, setReporting] = useState<number | null>(null);
+  const [deleting, setDeleting] = useState<number | null>(null);
   const [showMembers, setShowMembers] = useState(false);
   const [atEnd, setAtEnd] = useState(true);
   const visible = useVisible();
+  const toast = useToast();
+  const picker = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLOListElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const shown = useRef({ first: 0, height: 0 });
 
@@ -77,6 +91,18 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the messages change, not on scrolling
   }, [first, newest?.id, waiting.length]);
 
+  // Pictures, or a taller message box, can push the end out of view without a new message.
+  const following = useRef(atEnd);
+  following.current = atEnd;
+  useEffect(() => {
+    const box = list.current;
+    if (!box || typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(() => { if (following.current) toEnd(); });
+    watch.observe(box);
+    if (content.current) watch.observe(content.current);
+    return () => watch.disconnect();
+  }, []);
+
   const unread = thread?.unread ?? 0;
   const threadId = thread?.id;
   const newestId = newest?.id;
@@ -84,14 +110,32 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
     if (threadId && newestId && unread && atEnd && visible) markRead(threadId, newestId);
   }, [threadId, newestId, unread, atEnd, visible]);
 
-  const write = (body: string, answering: QuotedMessage | null = replyTo) => {
+  const write = (body: string, answering: QuotedMessage | null = replyTo, pictures: File[] = images) => {
     setDraft(body);
     setReplyTo(answering);
-    if (body || answering) drafts.set(target.key, { body, replyTo: answering }); else drafts.delete(target.key);
+    setImages(pictures);
+    if (body || answering || pictures.length) drafts.set(target.key, { body, replyTo: answering, images: pictures }); else drafts.delete(target.key);
   };
 
-  const reply = ({ id, body, sender, isMine }: ChatMessage) => {
-    write(draft, { id, body, sender, isMine });
+  const attach = (files: File[]) => {
+    const usable = files.filter(file => IMAGE_TYPES.includes(file.type) && file.size > 0 && file.size <= MAX_IMAGE_MB * 1024 ** 2);
+    const next = [...images, ...usable].slice(0, MAX_IMAGES);
+    if (usable.length < files.length) toast.error('Some pictures were not added', `Choose JPG, PNG or WebP pictures up to ${MAX_IMAGE_MB} MB each.`);
+    else if (images.length + usable.length > MAX_IMAGES) toast.error('Some pictures were not added', `You can send ${MAX_IMAGES} pictures in one message.`);
+    write(draft, replyTo, next);
+    box.current?.focus();
+  };
+
+  const onPaste = (event: ClipboardEvent) => {
+    const files = [...event.clipboardData.files].filter(file => file.type.startsWith('image/'));
+    // Copying from Word or Excel carries a picture of the text as well: then the text is what is wanted.
+    if (!files.length || event.clipboardData.getData('text/plain')) return;
+    event.preventDefault();
+    attach(files);
+  };
+
+  const reply = ({ id, body, deleted, images: pictures, sender, isMine }: ChatMessage) => {
+    write(draft, { id, body, deleted, imageCount: pictures.length, sender, isMine });
     box.current?.focus();
   };
 
@@ -124,11 +168,11 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     const body = draft.trim();
-    if (!body) return;
+    if (!body && !images.length) return;
     setAtEnd(true);
     toEnd();
-    write('', null);
-    void sendMessage(target, body, replyTo);
+    write('', null, []);
+    void sendMessage(target, { body, replyTo, images });
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -171,7 +215,7 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
             <button type="button" disabled={loadingOlder} onClick={() => void loadOlder()} className={link}>{loadingOlder ? 'Loading…' : 'Load older messages'}</button>
           </div>}
 
-          <ol>
+          <ol ref={content}>
             {messages.map((message, index) => {
               const above = messages[index - 1];
               const heading = dayOf(message.createdAt);
@@ -183,26 +227,33 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
                 <li data-message={message.id} className={`flex flex-col ${message.isMine ? 'items-end' : 'items-start'} ${first ? 'mt-3' : 'mt-0.5'}`}>
                   <div className={`${styles.line} flex max-w-[90%] items-start gap-2 md:max-w-[75%] ${message.isMine ? 'flex-row-reverse' : ''}`}>
                     {other && (first ? <Avatar name={message.sender} small /> : <span className="w-[1.9rem] shrink-0" />)}
-                    <div className={`${styles.bubble} ${message.isMine ? styles.mine : 'text-foreground-900'} ${first ? styles.first : ''} ${found === message.id ? styles.found : ''}`}>
+                    <div className={`${styles.bubble} ${message.isMine ? styles.mine : 'text-foreground-900'} ${first ? styles.first : ''} ${message.images.length ? styles.framed : ''} ${found === message.id ? styles.found : ''}`}>
                       {other && first
                         ? <p dir="auto" className={`${styles.name} ${toneOf(message.sender)} w-full truncate`}>{message.sender}{message.senderRole === 'coach' && ' · Coach'}</p>
                         : <span className="sr-only">{message.isMine ? 'You' : message.sender}</span>}
                       {message.replyTo && <Quote message={message.replyTo} onOpen={held.has(message.replyTo.id) ? () => goTo(message.replyTo!.id) : undefined} />}
-                      <p dir="auto" className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{message.body}</p>
+                      {message.images.length > 0 && <Pictures images={message.images} sender={message.isMine ? 'you' : message.sender} urlOf={imageUrl} />}
+                      {message.deleted
+                        ? <p className="flex min-w-0 items-center gap-1.5 italic opacity-80"><Ban size={14} aria-hidden="true" />{DELETED}</p>
+                        : message.body && <p dir="auto" className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{message.body}</p>}
                       <span className={styles.meta}><time dateTime={message.createdAt}>{timeOf(message.createdAt)}</time>
-                        {message.isMine && (read
+                        {message.isMine && !message.deleted && (read
                           ? <span title={target.groupId ? 'Read by everyone' : 'Read'}><CheckCheck size={14} aria-hidden="true" className={styles.read} /><span className="sr-only">Read</span></span>
                           : <span title="Sent"><Check size={13} aria-hidden="true" /><span className="sr-only">Sent</span></span>)}</span>
                     </div>
                     <div className="flex shrink-0 self-center">
-                    {canSend && <button type="button" onClick={() => reply(message)} title="Reply"
+                    {canSend && !message.deleted && <button type="button" onClick={() => reply(message)} title="Reply"
                       aria-label={`Reply to ${message.isMine ? 'your message' : message.sender}`}
                       className={`${styles.round} ${styles.tiny} ${styles.onHover} text-foreground-500 hover:bg-primary-50 hover:text-primary-700`}><Reply size={15} aria-hidden="true" /></button>}
+                    {message.isMine && !message.deleted && Date.now() - Date.parse(message.createdAt) < DELETE_MS && <button type="button"
+                      onClick={() => setDeleting(deleting === message.id ? null : message.id)} aria-expanded={deleting === message.id} aria-label="Delete your message" title="Delete"
+                      className={`${styles.round} ${styles.tiny} ${styles.onHover} text-foreground-500 hover:bg-primary-50 hover:text-red-700`}><Trash2 size={14} aria-hidden="true" /></button>}
                     {!message.isMine && <button type="button" onClick={() => setReporting(reporting === message.id ? null : message.id)} aria-expanded={reporting === message.id}
                       aria-label={`Report this message from ${message.sender}`} title="Report"
                       className={`${styles.round} ${styles.tiny} ${styles.onHover} text-foreground-500 hover:bg-primary-50 hover:text-primary-700`}><Flag size={14} aria-hidden="true" /></button>}
                     </div>
                   </div>
+                  {deleting === message.id && !message.deleted && threadId && <DeleteMessage threadId={threadId} message={message} onClose={() => setDeleting(null)} />}
                   {reporting === message.id && <ReportMessage message={message} onClose={() => setReporting(null)} />}
                 </li>
               </Fragment>;
@@ -210,11 +261,12 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
             {waiting.map(item => <li key={item.clientId} className="mt-0.5 flex flex-col items-end">
               <div className={`${styles.bubble} ${styles.mine} max-w-[90%] md:max-w-[70%]`}>
                 {item.replyTo && <Quote message={item.replyTo} />}
-                <p dir="auto" className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{item.body}</p>
+                {item.images.length > 0 && <div className="flex flex-wrap gap-1 py-1">{item.images.map((file, index) => <LocalPicture key={index} file={file} className={styles.chosen} />)}</div>}
+                {item.body && <p dir="auto" className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{item.body}</p>}
                 {item.failed === null && <span className={styles.meta}><Clock size={12} aria-hidden="true" /><span className="sr-only">Sending…</span></span>}
               </div>
               {item.failed !== null && <p role="alert" className="mt-1 text-right text-xs text-red-700">Not sent. {item.failed}{' '}
-                <button type="button" className={link} onClick={() => void sendMessage(target, item.body, item.replyTo, item.clientId)}>Try again</button>{' '}
+                <button type="button" className={link} onClick={() => void sendMessage(target, item)}>Try again</button>{' '}
                 <button type="button" className={link} onClick={() => discardMessage(target.key, item.clientId)}>Remove</button></p>}
             </li>)}
           </ol>
@@ -226,16 +278,27 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
 
       <form onSubmit={submit} className="border-t border-[var(--kbc-border)] px-3 py-2">
         {replyTo && canSend && <div role="group" aria-label="Replying to" className="mb-1.5 flex items-center gap-2">
-          <Quote message={replyTo} />
+          <Quote message={messages.some(message => message.id === replyTo.id && message.deleted) ? { ...replyTo, deleted: true } : replyTo} />
           <button type="button" aria-label="Cancel reply" title="Cancel reply" onClick={() => { write(draft, null); box.current?.focus(); }}
             className={`${styles.round} ${styles.tiny} text-foreground-600 hover:bg-primary-50`}><X size={16} aria-hidden="true" /></button>
         </div>}
-        <div className="flex items-end gap-1.5">
+        {images.length > 0 && canSend && <ul aria-label="Pictures to send" className="mb-1.5 flex flex-wrap gap-2">
+          {images.map((file, index) => <li key={index} className="relative">
+            <LocalPicture file={file} className={styles.chosen} />
+            <button type="button" aria-label={`Remove picture ${index + 1}`} title="Remove" onClick={() => write(draft, replyTo, images.filter((_, other) => other !== index))}
+              className={`${styles.round} ${styles.remove} absolute -right-1.5 -top-1.5 bg-black/70 text-white hover:bg-black`}><X size={13} aria-hidden="true" /></button>
+          </li>)}
+        </ul>}
+        <div className="flex items-end gap-1">
           <EmojiButton disabled={!canSend} onPick={addEmoji} />
-          <textarea ref={box} dir="auto" rows={1} maxLength={MAX_BODY} value={draft} onChange={event => write(event.target.value)} onKeyDown={onKeyDown}
+          <input ref={picker} type="file" multiple hidden accept={IMAGE_TYPES.join(',')} aria-label="Choose pictures"
+            onChange={event => { attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
+          <button type="button" disabled={!canSend || images.length >= MAX_IMAGES} aria-label="Add pictures" title="Add pictures" onClick={() => picker.current?.click()}
+            className={`${styles.round} text-foreground-600 hover:bg-primary-50 disabled:opacity-60`}><ImagePlus size={21} aria-hidden="true" /></button>
+          <textarea ref={box} dir="auto" rows={1} maxLength={MAX_BODY} value={draft} onChange={event => write(event.target.value)} onKeyDown={onKeyDown} onPaste={onPaste}
             disabled={!canSend} aria-label={`Message to ${name}`} placeholder="Write a message"
             className={`${styles.box} min-w-0 flex-1 border border-[var(--kbc-border)] bg-[var(--kbc-surface)] text-foreground-900`} />
-          <button type="submit" disabled={!draft.trim() || !canSend} aria-label="Send" title="Send"
+          <button type="submit" disabled={(!draft.trim() && !images.length) || !canSend} aria-label="Send" title="Send"
             className={`${styles.round} bg-primary-700 text-white hover:bg-primary-800 disabled:cursor-not-allowed disabled:opacity-60`}>
             <Send size={18} aria-hidden="true" /></button>
         </div>

@@ -37,7 +37,7 @@ async function api(url: string, init: RequestInit = {}) {
     server.threads = server.threads.map(item => (item.kind === 'peer' ? { ...item, blockedByMe: blocked, canSend: !blocked } : item));
     return reply({ blocked });
   }
-  if (path.endsWith('/messages/') && body) return reply({ id: 90, body: body.body, sender: 'Me', senderRole: 'learner', isMine: true, createdAt: time, clientId: body.clientId, replyTo: null }, 201);
+  if (path.endsWith('/messages/') && body) return reply({ id: 90, body: body.body, deleted: false, images: [], sender: 'Me', senderRole: 'learner', isMine: true, createdAt: time, clientId: body.clientId, replyTo: null }, 201);
   return reply({ messages: [], before: null });
 }
 

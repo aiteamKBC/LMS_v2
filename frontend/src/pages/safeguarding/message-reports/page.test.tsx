@@ -9,7 +9,7 @@ vi.mock('@/hooks/useToast', () => ({ useToast: () => toast }));
 
 const report = (id: number, extra = {}) => ({
   id, reason: 'bullying', note: 'Please look', reportedBy: 'Learner Two', createdAt: '2026-12-01T10:00:00Z',
-  message: { body: `Text ${id}`, sender: 'Learner One', senderRole: 'learner', createdAt: '2026-12-01T09:00:00Z' },
+  message: { body: `Text ${id}`, images: [], sender: 'Learner One', senderRole: 'learner', createdAt: '2026-12-01T09:00:00Z' },
   conversation: { kind: 'group', group: 'Group A' }, closedAt: null, closedBy: null, ...extra,
 });
 const reply = (body: unknown, status = 200) => ({ ok: status === 200, status, json: async () => body });
@@ -39,6 +39,14 @@ it('shows reports, loads older ones, and closes one', async () => {
   fireEvent.click(screen.getAllByRole('button', { name: /Close the report/ })[0]);
   await waitFor(() => expect(screen.queryByText('Text 9')).toBeNull());
   expect(screen.getByText('Text 3')).toBeTruthy();
+});
+
+it('shows the pictures of a reported message', async () => {
+  const message = { body: '', images: [{ id: 'p1', width: 40, height: 20 }], sender: 'Learner One', senderRole: 'learner', createdAt: '2026-12-01T09:00:00Z' };
+  fetchMock.mockResolvedValueOnce(reply({ reports: [report(9, { message })], before: null }));
+  render(<MessageReportsPage />);
+  const open = await screen.findByRole('button', { name: 'Open picture from learner one' });
+  expect(open.querySelector('img')?.getAttribute('src')).toBe('/learner_api/messaging/reports/9/images/p1/?size=small');
 });
 
 it('shows why access is refused, and who closed a report', async () => {

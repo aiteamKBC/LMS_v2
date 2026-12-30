@@ -11,13 +11,19 @@ interface Conversation {
 const join = (...lists: ChatMessage[][]) =>
   [...new Map(lists.flat().map(message => [message.id, message])).values()].sort((a, b) => a.id - b.id);
 
+/** Blank a deleted message, and any reply's copy of it. */
+const without = (messages: ChatMessage[], id: number) => messages.map(message => {
+  if (message.id === id) return { ...message, body: '', deleted: true, images: [], replyTo: null };
+  return message.replyTo?.id === id ? { ...message, replyTo: { ...message.replyTo, body: '', deleted: true, imageCount: 0 } } : message;
+});
+
 /** Add the newest page to what is held, dropping held messages from before a gap. */
 export function withNewestPage(held: Conversation, page: Conversation): Conversation {
   const first = page.messages[0]?.id ?? 0;
   const last = page.messages[page.messages.length - 1]?.id ?? 0;
   const touching = held.messages.some(message => message.id >= first && message.id <= last);
   if (!touching) return { messages: join(page.messages, held.messages.filter(message => message.id > last)), before: page.before };
-  return { messages: join(page.messages, held.messages), before: held.messages[0].id < first ? held.before : page.before };
+  return { messages: join(held.messages, page.messages), before: held.messages[0].id < first ? held.before : page.before };
 }
 
 /** One conversation's messages. `threadId` is undefined until the first message is sent. */
@@ -59,7 +65,13 @@ export function useConversation(threadId: string | undefined) {
 
   useEffect(() => { void load(); }, [load]);
 
-  useEffect(() => onChatUpdate(({ threadId: changed, message, previousId }) => {
+  useEffect(() => onChatUpdate(({ threadId: changed, message, previousId, deletedId }) => {
+    if (deletedId) {
+      if (changed !== threadId) return;
+      save({ ...held.current, messages: without(held.current.messages, deletedId) });
+      if (busy.current) again.current = true;
+      return;
+    }
     if (!message) { void load(); return; }
     if (changed !== threadId) return;
     const { messages, before } = held.current;

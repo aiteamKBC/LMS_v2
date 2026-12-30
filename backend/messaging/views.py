@@ -13,16 +13,18 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
-from . import realtime
+from . import images, realtime
 from .members import COACH, LEARNER, AccessError, Directory, authenticate
-from .models import Block, Message, ReadCursor, Thread
+from .models import Attachment, Block, Message, ReadCursor, Thread
 
 logger = logging.getLogger(__name__)
 
 MAX_BODY = 4000
 MAX_REQUEST_BYTES = 64_000  # 4000 characters, even when every one is JSON-escaped
+MAX_UPLOAD_BYTES = images.MAX_IMAGES * images.MAX_BYTES + MAX_REQUEST_BYTES
 PAGE_SIZE = 50
 QUOTE_LENGTH = 200
+DELETE_WITHIN = timedelta(hours=1)
 SENDS_PER_MINUTE = 30
 SEND_LOCK = 0x4D534753  # advisory-lock namespace for one account's sends
 
@@ -45,7 +47,7 @@ def endpoint(*methods, who=authenticate):
             except DatabaseError:
                 logger.exception('Messaging database request failed.')
                 response = error('Messaging is temporarily unavailable.', 503)
-            response['Cache-Control'] = 'private, no-store'
+            response.setdefault('Cache-Control', 'private, no-store')
             return response
 
         def handle(request, *args, **kwargs):
@@ -166,6 +168,14 @@ def seen_through(thread, members, marks, account_id):
     return min((marks.get((thread.pk, member.account_id), 0) for member in members if member.account_id != account_id), default=0)
 
 
+def preview(message, person):
+    """A message as shown in the list of conversations or above a reply."""
+    hidden = bool(message.deleted_at)
+    return {'id': message.pk, 'body': '' if hidden else message.body, 'deleted': hidden,
+            'imageCount': 0 if hidden else message.image_count, 'sender': message.sender_name,
+            'isMine': message.account_id == person.account_id}
+
+
 def describe(threads, person, directory):
     """The conversations this person may open now, with unread counts and last messages."""
     directory.preload(threads)
@@ -187,9 +197,7 @@ def describe(threads, person, directory):
             'name': (directory.group_names([thread.group_id])[thread.group_id] if thread.kind == Thread.GROUP
                      else next(member.name for member in members if member.account_id != person.account_id)),
             'unread': unread.get(thread.pk, 0), 'updatedAt': thread.updated_at.isoformat(),
-            'lastMessage': {'id': last.pk, 'body': last.body, 'sender': last.sender_name,
-                            'isMine': last.account_id == person.account_id,
-                            'createdAt': last.created_at.isoformat()} if last else None,
+            'lastMessage': {**preview(last, person), 'createdAt': last.created_at.isoformat()} if last else None,
             'seenThrough': seen_through(thread, members, marks, person.account_id),
         }
         if thread.kind == Thread.GROUP:
@@ -265,23 +273,35 @@ def thread_for(thread_id, person, directory):
     return thread
 
 
-def quotes(rows):
-    """The messages that these ones answer, by id."""
-    return Message.objects.in_bulk({row.reply_to_id for row in rows if row.reply_to_id})
+def related(rows):
+    """The messages that these ones answer, and these ones' pictures, by message id."""
+    return (Message.objects.in_bulk({row.reply_to_id for row in rows if row.reply_to_id}),
+            images.for_messages([row for row in rows if not row.deleted_at]))
 
 
-def message_data(message, person, quoted):
+def message_data(message, person, related):
+    quoted, pictures = related
     answered = quoted.get(message.reply_to_id)
-    mine = message.account_id == person.account_id
-    return {'id': message.pk, 'body': message.body, 'sender': message.sender_name,
+    if answered:
+        answered = preview(answered, person)
+        answered['body'] = answered['body'][:QUOTE_LENGTH]
+    mine, hidden = message.account_id == person.account_id, bool(message.deleted_at)
+    return {'id': message.pk, 'body': '' if hidden else message.body, 'deleted': hidden,
+            'images': pictures.get(message.pk, []), 'sender': message.sender_name,
             'senderRole': message.sender_role, 'isMine': mine, 'createdAt': message.created_at.isoformat(),
             # Lets the sender match a message to the one still waiting on their screen.
-            'clientId': str(message.client_id) if mine else None,
-            'replyTo': {'id': answered.pk, 'body': answered.body[:QUOTE_LENGTH], 'sender': answered.sender_name,
-                        'isMine': answered.account_id == person.account_id} if answered else None}
+            'clientId': str(message.client_id) if mine else None, 'replyTo': answered}
 
 
-def send(thread, person, text, client_id, reply_to):
+def sending_too_fast(person):
+    return Message.objects.filter(account_id=person.account_id,
+                                  created_at__gt=timezone.now() - timedelta(minutes=1)).count() >= SENDS_PER_MINUTE
+
+
+TOO_FAST = 'Please wait a minute before sending another message.'
+
+
+def send(thread, person, text, client_id, reply_to, digests=(), pictures=()):
     with transaction.atomic():
         # One account's sends take turns, so parallel requests cannot pass the limit together.
         with connection.cursor() as cursor:
@@ -292,50 +312,110 @@ def send(thread, person, text, client_id, reply_to):
         members = Directory().participants(thread, person)
         saved = Message.objects.filter(account_id=person.account_id, client_id=client_id).first()
         if saved:
-            if (saved.thread_id, saved.body, saved.reply_to_id) != (thread.pk, text, reply_to):
+            sent = list(saved.images.order_by('position').values_list('digest', flat=True)) if saved.image_count else []
+            if (saved.thread_id, saved.body, saved.reply_to_id, sent) != (thread.pk, text, reply_to, list(digests)):
                 return error('This send reference was already used for a different message.', 409)
-            return JsonResponse(message_data(saved, person, quotes([saved])))
+            return JsonResponse(message_data(saved, person, related([saved])))
         if thread.kind == Thread.PEER and Block.objects.filter(
                 Q(blocker_id=thread.learner_a, blocked_id=thread.learner_b)
                 | Q(blocker_id=thread.learner_b, blocked_id=thread.learner_a)).exists():
             return error('Messages cannot be sent in this conversation.', 403)
-        if Message.objects.filter(account_id=person.account_id,
-                                  created_at__gt=timezone.now() - timedelta(minutes=1)).count() >= SENDS_PER_MINUTE:
-            return error('Please wait a minute before sending another message.', 429)
+        if sending_too_fast(person):
+            return error(TOO_FAST, 429)
         if reply_to is not None and not thread.messages.filter(pk=reply_to).exists():
             raise ValueError
         saved = Message.objects.create(thread=thread, account_id=person.account_id, client_id=client_id, body=text,
-                                       reply_to_id=reply_to, sender_name=person.name, sender_role=person.kind)
+                                       reply_to_id=reply_to, image_count=len(pictures), sender_name=person.name, sender_role=person.kind)
+        for picture in pictures:
+            picture.message = saved
+        Attachment.objects.bulk_create(pictures)
         previous = thread.last_message_id
         thread.last_message_id, thread.updated_at = saved.pk, saved.created_at
         thread.save(update_fields=['last_message_id', 'updated_at'])
-    quoted = quotes([saved])
+    extra = related([saved])
     # previousId lets a client notice that it missed one and fetch it.
     realtime.announce(members, lambda member: {
-        'type': 'message', 'threadId': str(thread.pk), 'previousId': previous, 'message': message_data(saved, member, quoted)})
-    return JsonResponse(message_data(saved, person, quoted), status=201)
+        'type': 'message', 'threadId': str(thread.pk), 'previousId': previous, 'message': message_data(saved, member, extra)})
+    return JsonResponse(message_data(saved, person, extra), status=201)
+
+
+def send_images(uploads, thread, person, text, client_id, reply_to):
+    contents = images.read(uploads)
+    details = (thread, person, text, client_id, reply_to, [images.digest(content) for content in contents])
+    if Message.objects.filter(account_id=person.account_id, client_id=client_id).exists():
+        return send(*details)  # a repeat: nothing to store
+    if sending_too_fast(person):
+        return error(TOO_FAST, 429)
+    # Stored first, so a message never appears without its pictures.
+    pictures, sent = images.store(thread.pk, contents), None
+    try:
+        sent = send(*details, pictures)
+        return sent
+    finally:
+        if sent is None or sent.status_code != 201:
+            images.discard(thread.pk, pictures)
+
+
+def read_message(request):
+    """The fields and pictures: JSON, or a form when there are pictures."""
+    if request.content_type != 'multipart/form-data':
+        return read_json(request), []
+    if number(request.META.get('CONTENT_LENGTH') or 0) > MAX_UPLOAD_BYTES:
+        raise AccessError('These pictures are too large to send together.', 400)
+    only(request.FILES, 'images')
+    return request.POST.dict(), request.FILES.getlist('images')
 
 
 @endpoint('GET', 'POST')
 def messages(request, person, directory, thread_id):
     thread = thread_for(thread_id, person, directory)
     if request.method == 'POST':
-        data = read_json(request)
+        data, uploads = read_message(request)
         only(data, 'body', 'clientId', 'replyTo')
-        text, reply_to = data['body'], data.get('replyTo')
-        if not isinstance(text, str) or len(text) > MAX_BODY or not text.strip() or '\x00' in text:
+        text, reply_to = data.get('body', '') if uploads else data['body'], data.get('replyTo')
+        if (not isinstance(text, str) or len(text) > MAX_BODY or '\x00' in text
+                or not (text.strip() or uploads)):
             raise ValueError
-        return send(thread, person, text.strip(), uuid.UUID(str(data['clientId'])),
-                    None if reply_to is None else number(reply_to))
+        details = (thread, person, text.strip(), uuid.UUID(str(data['clientId'])), None if reply_to is None else number(reply_to))
+        return send_images(uploads, *details) if uploads else send(*details)
     before = number(request.GET.get('before') or 0)
     rows = thread.messages.order_by('-id')
     if before:
         rows = rows.filter(id__lt=before)
     rows = list(rows[:PAGE_SIZE + 1])
     more, rows = len(rows) > PAGE_SIZE, rows[:PAGE_SIZE]
-    quoted = quotes(rows)
-    return JsonResponse({'messages': [message_data(message, person, quoted) for message in reversed(rows)],
+    extra = related(rows)
+    return JsonResponse({'messages': [message_data(message, person, extra) for message in reversed(rows)],
                          'before': rows[-1].pk if more else None})
+
+
+@endpoint('GET')
+def image(request, person, directory, image_id):
+    found = Attachment.objects.select_related('message').filter(pk=image_id, message__deleted_at=None).first()
+    if found is None:
+        raise AccessError()
+    thread_for(found.message.thread_id, person, directory)
+    return images.respond(found, request.GET.get('size') == 'small', cache=True)
+
+
+@endpoint('DELETE')
+def delete(request, person, directory, message_id):
+    """Hide the sender's own recent message from everyone. The row and its text are kept."""
+    with transaction.atomic():
+        message = Message.objects.select_for_update().filter(pk=message_id, account_id=person.account_id).first()
+        if message is None:  # a missing message and somebody else's look the same
+            raise AccessError()
+        thread = thread_for(message.thread_id, person, directory)
+        first = message.deleted_at is None
+        if first:
+            if message.created_at < timezone.now() - DELETE_WITHIN:
+                return error('This message is too old to delete.', 409)
+            message.deleted_at = timezone.now()
+            message.save(update_fields=['deleted_at'])
+    if first:
+        realtime.announce(directory.participants(thread, person), lambda member: {
+            'type': 'deleted', 'threadId': str(thread.pk), 'messageId': message.pk})
+    return JsonResponse(message_data(message, person, related([message])))
 
 
 def announce_read(thread, members, person, before, through):

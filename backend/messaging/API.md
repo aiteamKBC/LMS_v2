@@ -9,8 +9,8 @@ is not deployed, so there is no server to call yet. You can build the models,
 screens and API client from this file now. The staging address and test accounts
 will follow. Push notifications are not built yet (see the end).
 
-**Added on 30 December:** `GET members/`, `replyTo` on messages, and read ticks
-(`seenThrough` and the live `read` event).
+**Added on 30 December:** `GET members/`, `replyTo` on messages, read ticks
+(`seenThrough` and the live `read` event), deleting a message (`deleted`), and pictures (`images`).
 
 ## Contents
 
@@ -110,6 +110,8 @@ connection and clear chat data from the phone when the user signs out.
 | GET | `threads/{threadId}/messages/` | Read messages |
 | POST | `threads/{threadId}/messages/` | Send a message |
 | POST | `threads/{threadId}/read/` | Mark as read |
+| GET | `images/{imageId}/` | One picture |
+| DELETE | `messages/{messageId}/` | Delete my own message |
 | POST | `messages/{messageId}/report/` | Report a message |
 | GET | `blocks/` | People I blocked |
 | POST | `blocks/` | Block a classmate |
@@ -249,6 +251,8 @@ it with `POST threads/`, so also offer the group, coach and classmates from
       "lastMessage": {
         "id": 3,
         "body": "Hi, can we study together?",
+        "deleted": false,
+        "imageCount": 0,
         "sender": "Learner 2",
         "isMine": false,
         "createdAt": "2026-12-29T09:02:18.971216+00:00"
@@ -267,6 +271,8 @@ it with `POST threads/`, so also offer the group, coach and classmates from
       "lastMessage": {
         "id": 2,
         "body": "Welcome to the group",
+        "deleted": false,
+        "imageCount": 0,
         "sender": "Coach 900",
         "isMine": false,
         "createdAt": "2026-12-29T09:02:18.319572+00:00"
@@ -311,6 +317,8 @@ Returns up to 50 messages, oldest first.
     {
       "id": 1,
       "body": "Hello everyone",
+      "deleted": false,
+      "images": [],
       "sender": "Learner 1",
       "senderRole": "learner",
       "isMine": true,
@@ -321,6 +329,8 @@ Returns up to 50 messages, oldest first.
     {
       "id": 2,
       "body": "Welcome to the group",
+      "deleted": false,
+      "images": [],
       "sender": "Coach 900",
       "senderRole": "coach",
       "isMine": false,
@@ -329,6 +339,8 @@ Returns up to 50 messages, oldest first.
       "replyTo": {
         "id": 1,
         "body": "Hello everyone",
+        "deleted": false,
+        "imageCount": 0,
         "sender": "Learner 1",
         "isMine": true
       }
@@ -351,6 +363,8 @@ To load older messages, pass the `before` number you received:
 {
   "id": 1,
   "body": "Hello everyone",
+  "deleted": false,
+  "images": [],
   "sender": "Learner 1",
   "senderRole": "learner",
   "isMine": true,
@@ -374,6 +388,61 @@ You do not need to have the original message loaded.
 
 If the network fails, show the message as not sent and retry with the same
 `clientId`, text and `replyTo`. Reusing a `clientId` with a different text or `replyTo` returns 409.
+
+### Sending pictures
+
+Use the same `POST threads/{threadId}/messages/`, but as a form
+(`multipart/form-data`) instead of JSON:
+
+| Form field | Value |
+|---|---|
+| `images` | The file. Repeat the field for each picture, up to 5 |
+| `clientId` | As above. A retry must send the same pictures |
+| `body` | Optional when there are pictures |
+| `replyTo` | Optional. Leave it out when it is not a reply |
+
+- JPG, PNG or WebP, up to 10 MB each. Convert HEIC from an iPhone to JPG first.
+- The server saves each picture again as a JPG of up to 2048 pixels. Resizing to
+  that before sending makes sending faster and loses nothing.
+- The location and other details stored in the photo are removed.
+- 400 means a picture was refused; `error` says why and can be shown. 503 means that
+  pictures cannot be saved at the moment; let the user retry.
+
+In a message, `images` lists its pictures in order, and `body` may be empty:
+
+```json
+{
+  "images": [
+    {"id": "5b0c7a52-6f0e-4d0e-9a44-0c1f7a3a6f11", "width": 2048, "height": 1536}
+  ]
+}
+```
+
+`lastMessage` and `replyTo` have only `imageCount`. If `body` is empty, show
+something like "Photo".
+
+### `GET images/{imageId}/`
+
+Returns the picture itself (`image/jpeg`), with the session cookie like every
+other request. Add `?size=small` for a copy of up to 640 pixels: use it in the
+conversation, and load the large one only when the user opens it.
+
+A picture never changes, so keep it on the phone instead of loading it again.
+Remove it when its message is deleted and when the user signs out. 403 means that
+the message was deleted or the person is no longer in the conversation.
+
+### `DELETE messages/{messageId}/`
+
+Deletes the person's own message for everyone. Allowed for one hour after
+sending. Ask the user to confirm first, and say that the college keeps a copy.
+
+Returns 200 with the message in its new form: `"deleted": true`, `"body": ""`, `"images": []`.
+Deleting it again returns the same.
+
+A deleted message stays in its place in the list. Wherever `deleted` is `true`
+(messages, `lastMessage` and `replyTo`), show "This message was deleted" instead
+of the text, without ticks or a reply button. Other people can still report it:
+staff see the original text, but the person reporting does not get it back.
 
 ### `POST threads/{threadId}/read/`
 
@@ -517,7 +586,7 @@ Then exchange these messages:
 | App sends | `{"type": "subscribe", "id": "messages", "channel": "<channel>", "authorization": {"host": "<host>", "Authorization": "<token>"}}` |
 | App receives | `{"type": "subscribe_success", "id": "messages"}` |
 | App receives | `{"type": "ka"}` about once a minute. Ignore it |
-| App receives | `{"type": "data", "id": "messages", "event": [...]}` for each new message or read tick |
+| App receives | `{"type": "data", "id": "messages", "event": [...]}` for each new message, read tick or deletion |
 
 A `type` ending in `error` means it failed. Close and reconnect as in step 4.
 
@@ -536,6 +605,8 @@ the open conversation once. This picks up anything sent while disconnected.
   "message": {
     "id": 2,
     "body": "Welcome to the group",
+    "deleted": false,
+    "images": [],
     "sender": "Coach 900",
     "senderRole": "coach",
     "isMine": false,
@@ -544,6 +615,8 @@ the open conversation once. This picks up anything sent while disconnected.
     "replyTo": {
       "id": 1,
       "body": "Hello everyone",
+      "deleted": false,
+      "imageCount": 0,
       "sender": "Learner 1",
       "isMine": true
     }
@@ -573,8 +646,22 @@ people whose own messages have just been read:
 }
 ```
 
-Keep the larger of this and the `seenThrough` you hold. Ignore any `type` you do
-not know, because more may be added.
+Keep the larger of this and the `seenThrough` you hold.
+
+**Deleted messages** arrive for everyone in the conversation:
+
+```json
+{
+  "type": "deleted",
+  "threadId": "e8d3932f-659f-466a-a296-5948dc7b1146",
+  "messageId": 2
+}
+```
+
+Set `deleted` on that message, on `lastMessage` if it is the same one, and on any
+`replyTo` that quotes it. Remove the text and pictures from the phone's storage too.
+
+Ignore any `type` you do not know, because more may be added.
 
 Nothing else arrives live. A block, a read on another phone or a change of
 group does not. You see those the next time you load `threads/`.
@@ -610,6 +697,7 @@ IOWebSocketChannel listen(
   required void Function() onReady,
   required void Function(Map<String, dynamic>) onMessage,
   required void Function(Map<String, dynamic>) onRead,
+  required void Function(Map<String, dynamic>) onDeleted,
   required void Function() onLost,
 }) {
   final authorization = {
@@ -642,6 +730,7 @@ IOWebSocketChannel listen(
         final event = jsonDecode(item as String) as Map<String, dynamic>;
         if (event['type'] == 'message') onMessage(event);
         if (event['type'] == 'read') onRead(event);
+        if (event['type'] == 'deleted') onDeleted(event);
       }
     } else if (type.endsWith('error')) {
       socket.sink.close(); // onDone runs next
@@ -678,7 +767,8 @@ Decide by the status code, not by the text, which may change.
 | 403 | Not allowed, or no longer a member. A wrong ID also gives 403 | Reload `threads/`. If the conversation is gone, close it. If it is there with `canSend: false`, it is blocked |
 | 403 on `session/` | This account cannot use chat, for example a learner who is not active | Hide chat |
 | 409 on `POST threads/` | The learner's coach is not confirmed yet | Show that coach chat is not available yet |
-| 409 on sending | This `clientId` was used for a different text or `replyTo` | Use a new `clientId` for a new message |
+| 409 on sending | This `clientId` was used for a different text, `replyTo` or pictures | Use a new `clientId` for a new message |
+| 409 on `DELETE messages/` | More than an hour has passed | Say that it is too late to delete |
 | 429 | More than 30 messages in a minute | Keep the message and let the user retry after a minute |
 | 503 | Chat is switched off, or there is a temporary problem | Show "not available now" and a retry button |
 
@@ -692,4 +782,4 @@ moves group or gets a new coach. Treat this as normal, not as an error screen.
 - **Push notifications.** They are a later step and this file will be updated then.
   To set them up we need from you: the Android package name, the iOS bundle ID and the Firebase project.
 - **Staging address and test accounts.** Passwords will be sent privately, not in this file.
-- **Not planned for this version:** attachments, voice notes, editing or deleting messages and typing indicators.
+- **Not planned for this version:** files other than pictures, voice notes, editing messages and typing indicators.

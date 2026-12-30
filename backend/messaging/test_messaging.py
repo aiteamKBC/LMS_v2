@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection, connections
 from django.test import Client, override_settings
 from django.test.utils import CaptureQueriesContext
@@ -20,6 +21,7 @@ from learner_api.models import EnrolmentUser, LearnerProfile, StaffUser
 from login.models import LoginAccount
 from login.sessions import COOKIE_NAME, issue_session, revoke_session
 
+from . import images
 from .apps import one_chat_only
 from .models import Message, ReadCursor, Thread
 
@@ -38,11 +40,15 @@ class People(unittest.TestCase):
         self.addCleanup(self.clear)
         cache.clear()
         self.clients, self.sessions = {}, {}
+        self.files = {}  # instead of the LMS file storage
+        for name, replacement in (('_save', self.files.__setitem__), ('_load', self.files.__getitem__), ('_remove', self.files.pop)):
+            self.enterContext(patch.object(images, name, replacement))
+        self.enterContext(patch.object(images.evidence_storage, 'azure_configured', return_value=True))
 
     def clear(self):
         with connection.cursor() as cursor:
             cursor.execute('''TRUNCATE messaging.threads, messaging.messages, messaging.read_cursors, messaging.blocks,
-                messaging.reports, curriculum.groups,
+                messaging.reports, messaging.attachments, curriculum.groups,
                 login."Login_accounts", login."Login_sessions", enrolment."Created_users", enrolment."Staff_users",
                 "Learner".learners''')
         cache.clear()
@@ -90,9 +96,18 @@ class People(unittest.TestCase):
     def say(self, account, thread, text='Hello', client_id=None, **extra):
         return self.post(account, f'threads/{thread}/messages/', {'body': text, 'clientId': client_id or str(uuid.uuid4()), **extra})
 
+    def send_images(self, account, thread, *contents, client_id=None, **data):
+        return self.clients[account.pk].post(f'{BASE}threads/{thread}/messages/', {
+            'clientId': client_id or str(uuid.uuid4()), **data,
+            'images': [SimpleUploadedFile('photo.jpg', content) for content in contents]},
+            headers={'X-Requested-With': 'XMLHttpRequest'})
+
     def read(self, account, thread, message):
         response = self.post(account, f'threads/{thread}/read/', {'messageId': message})
         self.assertEqual(response.status_code, 200, response.content)
+
+    def delete(self, account, message):
+        return self.clients[account.pk].delete(f'{BASE}messages/{message}/', headers={'X-Requested-With': 'XMLHttpRequest'})
 
     def listed(self, account):
         response = self.get(account, 'threads/')
@@ -277,7 +292,7 @@ class MessagingTests(People):
         reference = str(uuid.uuid4())
         answer = self.say(self.b, thread, 'Yes', reference, replyTo=question['id'])
         self.assertEqual(answer.status_code, 201)
-        quote = {'id': question['id'], 'body': 'س' * 200, 'sender': 'Learner 1', 'isMine': False}
+        quote = {'id': question['id'], 'body': 'س' * 200, 'deleted': False, 'imageCount': 0, 'sender': 'Learner 1', 'isMine': False}
         self.assertEqual(answer.json()['replyTo'], quote)
         self.assertEqual([row['replyTo'] for row in self.get(self.a, f'threads/{thread}/messages/').json()['messages']],
                          [None, {**quote, 'isMine': True}])
@@ -289,6 +304,39 @@ class MessagingTests(People):
             self.assertEqual(self.say(self.b, thread, 'Look', replyTo=wrong).status_code, 400, wrong)
         self.assertEqual(self.say(self.b, thread, 'No quote', replyTo=None).status_code, 201)
         self.assertEqual(Message.objects.count(), 4)
+
+    def test_deleted_message_is_hidden_everywhere_but_kept(self):
+        thread = self.open(self.a, kind='group')
+        message = self.say(self.a, thread, 'Regretted').json()['id']
+        self.say(self.b, thread, 'Reply', replyTo=message)
+        self.say(self.a, thread, 'Also regretted')
+        last = self.listed(self.b)[thread]['lastMessage']['id']
+        for account in (self.b, self.coach1, self.c):
+            self.assertEqual(self.delete(account, message).status_code, 403)
+        self.assertEqual(self.delete(self.a, 999_999).status_code, 403)
+        self.assertEqual(self.clients[self.a.pk].delete(f'{BASE}messages/{message}/').status_code, 403)
+        for item in (message, last, last):  # the second time changes nothing
+            answer = self.delete(self.a, item)
+            self.assertEqual((answer.status_code, answer.json()['body'], answer.json()['deleted']), (200, '', True))
+        page = self.get(self.b, f'threads/{thread}/messages/')
+        self.assertEqual([row['deleted'] for row in page.json()['messages']], [True, False, True])
+        self.assertEqual(page.json()['messages'][1]['replyTo'], {'id': message, 'body': '', 'deleted': True, 'imageCount': 0, 'sender': 'Learner 1', 'isMine': False})
+        listing = self.get(self.b, 'threads/')
+        self.assertTrue(next(row for row in listing.json()['threads'] if row['id'] == thread)['lastMessage']['deleted'])
+        self.assertNotIn(b'egretted', page.content + listing.content)
+        self.assertEqual(Message.objects.get(pk=message).body, 'Regretted')
+
+    def test_only_a_recent_message_in_an_open_conversation_can_be_deleted(self):
+        thread = self.open(self.a, kind='group')
+        old, recent = (self.say(self.a, thread).json()['id'] for _ in range(2))
+        Message.objects.filter(pk=old).update(created_at=timezone.now() - timedelta(minutes=61))
+        Message.objects.filter(pk=recent).update(created_at=timezone.now() - timedelta(minutes=59))
+        self.assertEqual(self.delete(self.a, old).status_code, 409)
+        move(1, group_id='G3')
+        self.assertEqual(self.delete(self.a, recent).status_code, 403)
+        move(1, group_id='G1')
+        self.assertEqual(self.delete(self.a, recent).status_code, 200)
+        self.assertEqual(Message.objects.filter(deleted_at=None).count(), 1)
 
     def test_seen_when_everyone_else_has_read(self):
         thread = self.open(self.a, kind='group')

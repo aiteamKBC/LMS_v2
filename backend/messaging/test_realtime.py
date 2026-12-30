@@ -81,6 +81,17 @@ class RealtimeTests(chat.People):
         self.say(self.b, thread, 'Next')
         self.assertEqual(self.delivered()[details['a']['channel']]['previousId'], saved['id'])
 
+    def test_deletion_reaches_everyone_once(self):
+        thread = self.open(self.a, kind='group')
+        channels = {self.connect(account)['channel'] for account in (self.a, self.b, self.tutor)}
+        self.connect(self.c)
+        message = self.say(self.a, thread, 'Hello').json()['id']
+        self.delivered()
+        self.delete(self.a, message)
+        self.assertEqual(self.delivered(), dict.fromkeys(channels, {'type': 'deleted', 'threadId': thread, 'messageId': message}))
+        self.delete(self.a, message)
+        self.assertEqual(self.delivered(), {})
+
     def test_read_is_announced_once_everyone_has_read(self):
         thread = self.open(self.a, kind='group')
         channels = {name: self.connect(account)['channel'] for name, account in

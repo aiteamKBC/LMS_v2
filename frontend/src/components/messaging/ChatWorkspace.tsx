@@ -13,6 +13,7 @@ import { Avatar } from './Avatar';
 import styles from './Chat.module.css';
 import { Conversation } from './Conversation';
 import { whenOf } from './dates';
+import { previewText } from './preview';
 
 type Viewer = 'coach' | 'learner';
 
@@ -114,7 +115,7 @@ export function ChatWorkspace({ viewer }: { viewer: Viewer }) {
                     <span className="flex items-center gap-2">
                       <span className="flex min-w-0 flex-1 gap-1 text-xs text-foreground-500">
                         {last && (last.isMine || chat.groupId) && <span className="max-w-[50%] shrink-0 truncate">{last.isMine ? 'You' : last.sender}:</span>}
-                        <span dir="auto" className="min-w-0 truncate">{last ? last.body : chat.detail}</span>
+                        <span dir="auto" className="min-w-0 truncate">{last ? previewText(last) : chat.detail}</span>
                       </span>
                       {unread > 0 && <span className="shrink-0 rounded-full bg-[#4f2d7f] px-2 py-0.5 text-[11px] font-bold text-white">{unread}<span className="sr-only"> unread</span></span>}
                     </span>

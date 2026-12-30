@@ -1,5 +1,7 @@
 // Reported chat messages, for the staff named as reviewers (backend/messaging/safety.py).
 
+import type { ChatImage } from './messaging';
+
 export type ReportStatus = 'open' | 'closed';
 
 export interface MessageReport {
@@ -8,7 +10,7 @@ export interface MessageReport {
   note: string;
   reportedBy: string;
   createdAt: string;
-  message: { body: string; sender: string; senderRole: 'learner' | 'coach'; createdAt: string };
+  message: { body: string; images: ChatImage[]; sender: string; senderRole: 'learner' | 'coach'; createdAt: string };
   conversation: { kind: 'group' | 'coach' | 'peer'; group: string };
   closedAt: string | null;
   closedBy: string | null;
@@ -35,3 +37,7 @@ export const fetchMessageReports = (status: ReportStatus, before?: number | null
   request<{ reports: MessageReport[]; before: number | null }>(`?status=${status}${before ? `&before=${before}` : ''}`, { signal });
 
 export const closeMessageReport = (id: number) => request<MessageReport>(`${id}/close/`, { method: 'POST', body: '{}' });
+
+/** Works after the sender deleted the message too. */
+export const reportImageUrl = (reportId: number, imageId: string, small = false) =>
+  `/learner_api/messaging/reports/${reportId}/images/${imageId}/${small ? '?size=small' : ''}`;

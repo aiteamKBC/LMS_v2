@@ -3,7 +3,8 @@
 // everybody else, administrators included, and this page then shows its reason.
 // ============================================================================
 import { useEffect, useRef, useState } from 'react';
-import { closeMessageReport, fetchMessageReports, type MessageReport, type ReportStatus } from '@/api/messageReports';
+import { closeMessageReport, fetchMessageReports, reportImageUrl, type MessageReport, type ReportStatus } from '@/api/messageReports';
+import { Pictures } from '@/components/messaging/Pictures';
 import { useToast } from '@/hooks/useToast';
 import { formatSystemTimestamp } from '@/lib/format';
 import { AdminPage, DataPanel, StatusBadge } from '@/pages/admin/_shared/AdminPage';
@@ -102,7 +103,8 @@ export default function MessageReportsPage() {
               <p className="mt-2 text-xs text-foreground-500">
                 {report.message.sender} ({report.message.senderRole}) wrote on {time(report.message.createdAt)}:
               </p>
-              <blockquote dir="auto" className="mt-1 whitespace-pre-wrap break-words border-l-2 border-primary-300 pl-3 text-foreground-900">{report.message.body}</blockquote>
+              {report.message.body && <blockquote dir="auto" className="mt-1 whitespace-pre-wrap break-words border-l-2 border-primary-300 pl-3 text-foreground-900">{report.message.body}</blockquote>}
+              {report.message.images.length > 0 && <div className="mt-2"><Pictures images={report.message.images} sender={report.message.sender} urlOf={(id, small) => reportImageUrl(report.id, id, small)} /></div>}
               <p className="mt-2 text-xs text-foreground-500">Reported by {report.reportedBy} on {time(report.createdAt)}</p>
               {report.note && <p dir="auto" className="mt-1 whitespace-pre-wrap break-words">{report.note}</p>}
               {report.closedAt
