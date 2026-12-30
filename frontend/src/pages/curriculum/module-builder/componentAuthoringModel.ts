@@ -528,7 +528,7 @@ export function allowedSettingKeysForType(type: ModuleComponentType) {
     ...Object.keys(definition.defaultSettings),
     ...WEEK_BUILDER_SHARED_KEYS,
     ...(['live-session', 'video', 'recording-placeholder'].includes(type) ? RECORDING_SOURCE_SETTING_KEYS : []),
-    ...(type === 'live-session' ? [...LIVE_SESSION_TRACKING_SETTING_KEYS, ...ADDITIONAL_TEAMS_MEETING_SETTING_KEYS] : []),
+    ...(type === 'live-session' ? ['readingWeekApproval', 'readingWeekRequest', ...LIVE_SESSION_TRACKING_SETTING_KEYS, ...ADDITIONAL_TEAMS_MEETING_SETTING_KEYS] : []),
     'legacySettings',
     'legacySourceType',
     'legacyUnsupportedSource',
