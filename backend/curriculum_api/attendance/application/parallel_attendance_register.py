@@ -86,13 +86,16 @@ def revoke_parallel_credit(row, *, database):
         'parallel_source_module_id', 'parallel_previous_status', 'parallel_previous_basis', 'parallel_created', 'updated_at'])
 
 
-def reconcile_parallel_attendance(occurrence_ids, *, database=None):
+def reconcile_parallel_attendance(occurrence_ids, *, database=None, learner_profile_ids=None):
     """Apply saved QR or verified raw Teams evidence for the specified deliveries.
 
     Called within the source write transaction. No Graph calls or fabricated
     Teams durations; absent or ambiguous identities never create attendance.
     """
     database = database or router.db_for_write(LiveSessionLearnerAttendance) or 'default'
+    scope = None if learner_profile_ids is None else {int(value) for value in learner_profile_ids}
+    if scope == set():
+        return 0
     ids = {str(value) for value in occurrence_ids if value}
     if not ids:
         return 0
@@ -128,6 +131,8 @@ def reconcile_parallel_attendance(occurrence_ids, *, database=None):
         module_id = guest_sessions.get(occurrences[occurrence_id]['live_session_id'])
         if len(ids_for_email) == 1 and module_id:
             evidence.setdefault((ids_for_email[0], occurrence_id, str(module_id)), 'present')
+    if scope is not None:
+        evidence = {key: value for key, value in evidence.items() if key[0] in scope}
     for key in evidence:
         if str(occurrences[key[1]].get('status') or '').strip().lower() in {
                 'cancelled', 'canceled', 'deleted', 'failed', 'superseded'}:
@@ -136,6 +141,8 @@ def reconcile_parallel_attendance(occurrence_ids, *, database=None):
     linked = list(LiveSessionLearnerAttendance.objects.using(database).filter(
         parallel_source_occurrence_id__in=occurrences).values(
             'id', 'learner_profile_id', 'parallel_source_occurrence_id', 'parallel_source_module_id'))
+    if scope is not None:
+        linked = [row for row in linked if row['learner_profile_id'] in scope]
     source_ids = {value for profile_id, occurrence_id, module_id in evidence
                   for value in (occurrence_id, f'{occurrence_id}:{module_id}')}
     source_ids.update(value for row in linked for value in (str(row['parallel_source_occurrence_id']),
@@ -201,7 +208,10 @@ def reconcile_parallel_attendance(occurrence_ids, *, database=None):
             decisions = CoachAttendanceSourceAdjustment.objects.using(database).filter(
                 learner_profile_id=profile_id, source='microsoft-teams',
                 source_id__in=[original_id, f'{original_id}:{original_module}'])
-            if any(row['is_deleted'] or row['status'] for row in decisions.values('is_deleted', 'status')):
+            # A positive coach decision agrees with verified recovery. Keep the
+            # decision intact while supplying its missing register provenance.
+            if any(row['is_deleted'] or row['status'] not in {'', 'present', None}
+                   for row in decisions.values('is_deleted', 'status')):
                 continue
             row = LiveSessionLearnerAttendance.objects.using(database).select_for_update().filter(
                 learner_profile_id=profile_id, occurrence_id=original_id, module_catalogue_id=original_module).first()
@@ -210,6 +220,10 @@ def reconcile_parallel_attendance(occurrence_ids, *, database=None):
                 continue
             now = timezone.now()
             if row:
+                if (row.parallel_source_occurrence_id == guest_id
+                        and row.parallel_source_module_id == guest_module
+                        and row.attendance_status == 'present'):
+                    continue
                 if not row.parallel_source_occurrence_id:
                     row.parallel_previous_status = row.attendance_status
                     row.parallel_previous_basis = row.attendance_basis

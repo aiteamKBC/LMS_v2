@@ -69,6 +69,27 @@ class AttendanceOtjhTests(SimpleTestCase):
         self.assertEqual(list(self.db.iterdump()), before)
         self.assertEqual(policy.projection(records, facts), records)
 
+    def test_two_recovered_lectures_add_five_ledger_hours_without_adding_manual_card_hours_twice(self):
+        from .live_session_progress import supplement_module_hours
+        self.lecture('O1')
+        self.lecture('O2', start='2026-10-22T09:00:00+00:00', end='2026-10-22T11:00:00+00:00')
+        credits = [{'componentId': cid, 'moduleId': 'M1', 'occurrenceId': occurrence,
+                    'hours': 2.5, 'timeTrackingSource': 'manual_attendance'}
+                   for cid, occurrence in [('C1', 'O1'), ('C2', 'O2')]]
+        for credit in credits:
+            import json
+            self.db.execute('INSERT INTO curriculum.components (id,settings_json,module_catalogue_id,type) VALUES (?,?,?,?)',
+                [credit['componentId'], json.dumps({'teamsOccurrenceId': credit['occurrenceId']}), 'M1', 'live_session'])
+        facts = self.facts()
+        records = policy.projection([], facts)
+        self.assertEqual(policy.aggregate_delta(facts, []), 18000)
+        self.assertEqual(policy.projection(records, facts), records)
+        before = supplement_module_hours({'M1': {'hours': {'actual': 7}}}, [], credits)
+        after = supplement_module_hours({'M1': {'hours': {'actual': 12}}}, records, credits)
+        self.assertEqual(before, after)
+        self.assertEqual(after['M1']['hours']['actual'], 12)
+        self.assertEqual(policy.monthly_deltas(facts, [])['2026-10']['hours'], 5)
+
     def test_current_single_and_bulk_charts_share_the_register_allocation(self):
         self.lecture()
         self.allocation(settings={'teamsOccurrenceId': 'O1'}, seconds=4517)

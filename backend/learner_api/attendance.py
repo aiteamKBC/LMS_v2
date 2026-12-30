@@ -510,6 +510,7 @@ def _live_register_rows(source, *, occurrence_ids=None):
                 'occurrence_id', 'live_session_id', 'module_catalogue_id',
                 'attendance_status', 'attended_seconds', 'attendance_report_id',
                 'attendance_basis', 'attendance_source_occurrence_id',
+                'teams_attendance_status', 'parallel_source_occurrence_id', 'parallel_previous_status',
                 'qr_attendance_id', 'qr_confirmed_at', 'updated_at',
             )
         )
@@ -577,6 +578,9 @@ def _live_register_rows(source, *, occurrence_ids=None):
             'attended_seconds': max(int(row.get('attended_seconds') or 0), 0),
             'attendance_report_id': str(row.get('attendance_report_id') or '').strip(),
             'attendance_basis': str(row.get('attendance_basis') or '').strip(),
+            'teams_attendance_status': row.get('teams_attendance_status'),
+            'parallel_source_occurrence_id': row.get('parallel_source_occurrence_id'),
+            'parallel_previous_status': row.get('parallel_previous_status'),
             'attendance_source_occurrence_id': str(
                 row.get('attendance_source_occurrence_id') or row['occurrence_id']
             ),

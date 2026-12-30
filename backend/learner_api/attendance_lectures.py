@@ -499,6 +499,18 @@ def lecture_register(
                     }
                     if not projected.get('attendance_report_id') and row.get('attendance_report_id'):
                         projected['attendance_report_id'] = row['attendance_report_id']
+                    if (row.get('attendance_basis') == 'parallel'
+                            and row.get('parallel_source_occurrence_id')
+                            and row['attendance_status'] == 'present'):
+                        # Resolved credit is not a Teams visit to the missed
+                        # occurrence. Preserve its raw evidence and recovery UI.
+                        raw = row.get('teams_attendance_status') or row.get('parallel_previous_status') or 'unmarked'
+                        projected.update(
+                            attendance_status=raw, raw_attendance_status=raw,
+                            catchup_completed=True, excused=True, effective_attendance=1,
+                            effective_attendance_status='made_up', final_outcome='made_up',
+                            attendance_basis='parallel_delivery',
+                            recovery_occurrence_id=row['parallel_source_occurrence_id'])
                 elif schedule['scheduled_end'] > now:
                     projected = schedule
                 else:
@@ -688,7 +700,11 @@ def _apply_coach_source_adjustments(rows, learner_profile_id, *, adjustments=Non
         if adjustment.session_title:
             updated['session_title'] = adjustment.session_title
             updated['title_adjusted'] = True
-        if adjustment.status:
+        recovered_present = (adjustment.status == 'present'
+                             and row.get('attendance_basis') == 'parallel_delivery'
+                             and row.get('recovery_occurrence_id')
+                             and row.get('catchup_completed'))
+        if adjustment.status and not recovered_present:
             updated.pop('attendance_basis', None)
             updated['attendance_status'] = adjustment.status
             updated['effective_attendance'] = 1 if adjustment.status == 'present' else 0

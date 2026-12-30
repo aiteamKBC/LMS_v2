@@ -65,6 +65,30 @@ class AttendanceLectureTests(SimpleTestCase):
         self.assertEqual(result['monthlyLog'], {'month': '2026-08', 'sourceRef': f"att:{row['session_id']}"})
         self.assertEqual(result['date'], '2026-09-01')
 
+    def test_saved_parallel_credit_keeps_raw_absence_and_covered_missed_with_positive_override(self):
+        from .attendance_lectures import _apply_coach_source_adjustments
+        now = timezone.now()
+        scheduled = register_row(source='microsoft-teams', session_id='original', occurrence_id='original',
+            module_catalogue_id='assigned-module', session_number=2,
+            scheduled_start=now-timedelta(days=2, hours=2), scheduled_end=now-timedelta(days=2))
+        saved = {**scheduled, 'source': 'live-register', 'attendance_status': 'present',
+                 'attendance_basis': 'parallel', 'teams_attendance_status': 'absent',
+                 'parallel_previous_status': 'absent', 'parallel_source_occurrence_id': 'guest'}
+        projected = lecture_register(SimpleNamespace(id=12), records=[saved], scheduled=[scheduled], apply_adjustments=False)
+        decision = SimpleNamespace(is_deleted=False, session_date=None, module_name='', session_title='',
+                                   status='present', updated_at=now)
+        projected = _apply_coach_source_adjustments(projected, 10, adjustments={('microsoft-teams', 'original'): decision})
+        row = projected[0]
+        self.assertEqual(row['raw_attendance_status'], 'absent')
+        self.assertEqual(row['final_outcome'], 'made_up')
+        self.assertEqual(row['recovery_occurrence_id'], 'guest')
+        self.assertEqual(row['resolved_attendance_status'], 'present')
+        display = build_lectures(projected, {}, [], [], 'apprenticeship', 12)[0]
+        self.assertEqual(display['rawAttendanceStatus'], 'absent')
+        self.assertEqual(display['catchupStatus'], 'completed')
+        self.assertEqual(display['attendanceBasis'], 'parallel_delivery')
+        self.assertEqual(saved['teams_attendance_status'], 'absent')
+
     def test_cancelled_native_session_suppresses_one_stale_kbc_mirror(self):
         legacy = register_row(
             module_title='PMI-SP Scheduling Professional',
