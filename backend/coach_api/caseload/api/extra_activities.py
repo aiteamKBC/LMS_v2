@@ -161,10 +161,9 @@ def activity_detail(request, activity_id):
                                'resubmission_required', 409)
         enrolment_id = int(row['enrolment_id'])
         if decision == 'accepted':
+            from learner_api.extra_activity_duration import approval_minutes
             raw_minutes = payload.get('approvedMinutes', row['requested_minutes'])
-            if type(raw_minutes) is not int or not 1 <= raw_minutes <= int(row['requested_minutes']):
-                raise ValueError('Approved minutes must be a whole number within the submitted duration.')
-            status, approved_minutes = 'approved', raw_minutes
+            status, approved_minutes = 'approved', approval_minutes(row, raw_minutes)
         else:
             status, approved_minutes = 'returned', None
         no_op = (row['status'] == status and row.get('approved_minutes') == approved_minutes
@@ -180,7 +179,7 @@ def activity_detail(request, activity_id):
                     history=history || %s::jsonb,version=version+1,updated_at=%s
                 WHERE id=%s AND learner_id=%s RETURNING *''', [
                     status, approved_minutes, feedback, reviewed_by, now,
-                    json.dumps(event), now, row['id'], row['learner_id'],
+                    json.dumps(event, default=str), now, row['id'], row['learner_id'],
                 ])
             saved = cursor.fetchone()
             row = dict(zip((item[0] for item in cursor.description), saved))

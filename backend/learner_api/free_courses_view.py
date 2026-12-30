@@ -300,6 +300,29 @@ def _course_detail(course_id, course_row, week_rows, component_rows, completed_r
     }
 
 
+def course_activity_counts(week_rows, component_rows, completed_refs, historical):
+    """Count the same native/history population for cards and progress summaries."""
+    course_by_week = {
+        clean_str(week.get("id")): clean_str(week.get("course_id"))
+        for week in week_rows
+    }
+    reused = {row["existing_free_component_ref"] for row in historical if row["existing_free_component_ref"]}
+    totals, completed = {}, {}
+    for row in component_rows:
+        component_id = clean_str(row.get("id"))
+        course_id = course_by_week.get(clean_str(row.get("free_module_id")))
+        if not component_id or not course_id or component_id in reused:
+            continue
+        totals[course_id] = totals.get(course_id, 0) + 1
+        if (course_id, component_id) in completed_refs:
+            completed[course_id] = completed.get(course_id, 0) + 1
+    for row in historical:
+        course_id = row["free_course_ref"]
+        totals[course_id] = totals.get(course_id, 0) + 1
+        completed[course_id] = completed.get(course_id, 0) + int(row["completed"])
+    return totals, completed
+
+
 @require_GET
 @learner_self_or_staff(kwarg="pk")
 def free_courses(request, kind, pk):
@@ -353,8 +376,9 @@ def free_courses(request, kind, pk):
         course_times[course_id] = max(at, course_times.get(course_id, at))
 
     reused = {r["existing_free_component_ref"] for r in historical if r["existing_free_component_ref"]}
-    activity_totals = {}
-    completed_totals = {}
+    activity_totals, completed_totals = course_activity_counts(
+        week_rows, component_rows, completed_refs, historical,
+    )
     accepted_totals = {}
     planned_totals = {}
     for row in component_rows:
@@ -362,22 +386,14 @@ def free_courses(request, kind, pk):
         course_id = course_by_week.get(clean_str(row.get("free_module_id")))
         if not component_id or not course_id or component_id in reused:
             continue
-        activity_totals[course_id] = activity_totals.get(course_id, 0) + 1
         try:
             planned = Decimal(str(row.get("expected_otjh")))
             if planned.is_finite() and planned >= 0:
                 planned_totals[course_id] = planned_totals.get(course_id, Decimal("0")) + planned
         except (InvalidOperation, TypeError, ValueError):
             pass
-        if (course_id, component_id) in completed_refs:
-            completed_totals[course_id] = completed_totals.get(course_id, 0) + 1
         if (course_id, component_id) in accepted_seconds:
             accepted_totals[course_id] = accepted_totals.get(course_id, 0) + accepted_seconds[(course_id, component_id)]
-
-    for row in historical:
-        course_id = row["free_course_ref"]
-        activity_totals[course_id] = activity_totals.get(course_id, 0) + 1
-        completed_totals[course_id] = completed_totals.get(course_id, 0) + int(row["completed"])
 
     week_totals = {}
     for week in week_rows:

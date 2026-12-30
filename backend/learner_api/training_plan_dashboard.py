@@ -323,6 +323,8 @@ def module_record_index(records, modules):
 
 def _canonical_module_progress(records, modules, *, record_index=None):
     """Project learner-progress-entry facts onto the assigned module ids."""
+    from .module_hours import module_record_index as hour_record_index
+    records, modules = list(records), list(modules)
     by_id,grouped = module_record_index(records,modules) if record_index is None else record_index
 
     result = {
@@ -330,14 +332,16 @@ def _canonical_module_progress(records, modules, *, record_index=None):
                     'attendance': {'attended': 0, 'total': 0}}
         for module_id in by_id
     }
+    # Current occurrence hours have verified module ownership. Evidence/KSBs
+    # retain the original saved attribution, including historical titles.
+    _, hour_groups = hour_record_index(records, modules, for_hours=True)
+    for module_id, items in hour_groups.items():
+        result[module_id]['hours']['actual'] = sum(
+            canonical_learning.recorded_seconds(record) / 3600
+            for _, record in items if canonical_learning.counts_as_actual(record))
     achieved_codes = defaultdict(set)
     for module_id,record in ((mid,record) for mid,items in grouped.items() for _,record in items):
         metric = result[module_id]
-        if canonical_learning.counts_as_actual(record):
-            metric['hours']['actual'] += sum(
-                canonical_learning.number(allocation.get('actual_seconds')) / 3600
-                for allocation in canonical_learning.allocations(record)
-            )
         for code in set(record.get('ksbs') or []):
             if not str(code).strip():
                 continue

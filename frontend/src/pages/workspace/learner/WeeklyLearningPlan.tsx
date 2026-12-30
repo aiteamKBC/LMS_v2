@@ -44,6 +44,8 @@ type WeeklyLearningPlanProps = {
   kind: LearnerKind; learnerId: string;
   canOpenActivities?: boolean;
   initialModuleId?: string | null;
+  /** Dashboard supplies the header's current modules; other viewers retain full navigation. */
+  allowedModuleIds?: string[];
   active?: boolean;
 };
 
@@ -54,13 +56,16 @@ export function WeeklyLearningPlan(props: WeeklyLearningPlanProps) {
 
 function ModuleWeeklyLearningPlan(props: WeeklyLearningPlanProps) {
   const [moduleId, setModuleId] = useState<string | null>(null);
-  const read = useWeeklyLearning(props.kind, props.learnerId, true, moduleId || props.initialModuleId,
-    props.active, true, moduleId === null);
+  const selectedModule = props.allowedModuleIds
+    ? props.allowedModuleIds.find(id => id === (moduleId || props.initialModuleId)) || props.allowedModuleIds[0]
+    : moduleId || props.initialModuleId;
+  const read = useWeeklyLearning(props.kind, props.learnerId, true, selectedModule,
+    props.active, true, props.allowedModuleIds === undefined && moduleId === null);
   return <WeeklyLearningPlanView {...props} read={read} onModuleChange={setModuleId} />;
 }
 export { WeeklyLearningPlan as DashboardWeeklyLearningPlan };
 
-function WeeklyLearningPlanView({ kind, learnerId, canOpenActivities = true, active = true, read, onModuleChange }: WeeklyLearningPlanProps & {
+function WeeklyLearningPlanView({ kind, learnerId, canOpenActivities = true, active = true, allowedModuleIds, read, onModuleChange }: WeeklyLearningPlanProps & {
   read: { real: WeeklyLearningDetail | null; loading: boolean; loadError: string | null; refresh: () => void };
   onModuleChange: (moduleId: string) => void;
 }) {
@@ -74,13 +79,14 @@ function WeeklyLearningPlanView({ kind, learnerId, canOpenActivities = true, act
     return () => window.clearInterval(timer);
   }, [active]);
   const today = learningToday();
-  const candidateModules = real?.modules || [];
+  const candidateModules = useMemo(() => (real?.modules || []).filter(module => !allowedModuleIds || allowedModuleIds.includes(module.id)), [real, allowedModuleIds]);
   const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null);
-  const initialNavigation = real ? selectedNavigation(real) : undefined;
+  const selectedNavigationRow = real ? selectedNavigation(real) : undefined;
+  const initialNavigation = candidateModules.some(module => module.id === selectedNavigationRow?.moduleId) ? selectedNavigationRow : undefined;
   // A retained/header-selected module may be from an earlier teaching period.
   // Prefer the canonical current week on entry, while retaining manual choices.
   const currentNavigation = real?.weeks.find(week => week.moduleId === initialNavigation?.moduleId && week.status === 'current')
-    || real?.weeks.find(week => week.status === 'current');
+    || real?.weeks.find(week => week.status === 'current' && candidateModules.some(module => module.id === week.moduleId));
   const resolvedModuleId = (selectedModuleId && candidateModules.some(module => module.id === selectedModuleId) ? selectedModuleId : null)
     || currentNavigation?.moduleId || initialNavigation?.moduleId || candidateModules[0]?.id || null;
   const canonicalNavigation = useMemo(() => real?.weeks.filter(week => week.moduleId === resolvedModuleId) || [], [real, resolvedModuleId]);

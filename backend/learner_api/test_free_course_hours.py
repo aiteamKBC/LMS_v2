@@ -17,7 +17,7 @@ class FreeCourseHoursTests(unittest.TestCase):
     def test_scopes_to_owner_and_selected_courses(self):
         course = min(hours.INCLUSION_COURSES)
         cursor = MagicMock()
-        cursor.fetchall.return_value = [(course, 'C1', '1.00'), (course, 'C2', '0.25')]
+        cursor.fetchall.return_value = [(course, 'C1', '1.00', None), (course, 'C2', '0.25', None)]
         connection = MagicMock()
         connection.cursor.return_value.__enter__.return_value = cursor
         with patch.object(hours, 'connections', {'enrolment': connection}):
@@ -25,24 +25,42 @@ class FreeCourseHoursTests(unittest.TestCase):
         cursor.execute.assert_called_once_with(hours.HOURS_SQL, [12, sorted([course, 'OTHER'])])
 
     def test_repeated_reads_do_not_add_seconds(self):
-        rows = [('FREE', 'C1', '38.14')]
+        rows = [('FREE', 'C1', '38.14', None)]
         self.assertEqual(hours.activity_seconds(rows), hours.activity_seconds(rows))
         self.assertEqual(sum(hours.activity_seconds(rows).values()), 137304)
 
     def test_repeated_progress_identity_fails_closed(self):
         with self.assertRaises(DatabaseError):
-            hours.activity_seconds([('FREE', 'C1', '1.00'), ('FREE', 'C1', '1.00')])
+            hours.activity_seconds([('FREE', 'C1', '1.00', None), ('FREE', 'C1', '1.00', None)])
 
     def test_distinct_components_are_counted_once(self):
         self.assertEqual(hours.activity_seconds([
-            ('FREE', 'C1', '1.25'), ('FREE', 'C2', '0.00'),
+            ('FREE', 'C1', '1.25', None), ('FREE', 'C2', '0.00', None),
         ]), {('FREE', 'C1'): 4500, ('FREE', 'C2'): 0})
 
     def test_negative_or_inexact_hours_fail_closed(self):
         with self.assertRaises(DatabaseError):
-            hours.activity_seconds([('FREE', 'C1', '-1.00')])
+            hours.activity_seconds([('FREE', 'C1', '-1.00', None)])
         with self.assertRaises(DatabaseError):
-            hours.activity_seconds([('FREE', 'C1', '0.0001')])
+            hours.activity_seconds([('FREE', 'C1', '0.0001', None)])
+
+    def test_historical_seconds_replace_authored_awards_including_zero(self):
+        self.assertEqual(hours.activity_seconds([
+            ('FREE', 'C1', '10.00', 17590),
+            ('FREE', 'C2', '1.00', 0),
+            ('OTHER', 'C3', '0.25', None),
+            ('FREE', 'C4', None, 30),
+        ]), {('FREE', 'C1'): 17590, ('FREE', 'C2'): 0,
+             ('OTHER', 'C3'): 900, ('FREE', 'C4'): 30})
+
+    def test_invalid_historical_seconds_fail_closed(self):
+        for value in (-1, 1.5, '10', True):
+            with self.subTest(value=value), self.assertRaises(DatabaseError):
+                hours.activity_seconds([('FREE', 'C1', '1.00', value)])
+
+    def test_repeated_historical_identity_is_not_double_counted(self):
+        with self.assertRaises(DatabaseError):
+            hours.activity_seconds([('FREE', 'C1', '1.00', 10)] * 2)
 
 
 @unittest.skipUnless(os.environ.get('RUN_MY_LEARNING_READ_ONLY_TESTS') == '1',
@@ -75,12 +93,14 @@ class FreeCourseHoursSQLTests(unittest.TestCase):
 
     def synthetic(self, *, completed=True, enrolled=True, duplicate_enrollment=False,
                   deleted=False, owner=12, course='FREE', expected='0.25',
-                  archived_component=False, inactive_week=False, archived_course=False):
+                  archived_component=False, inactive_week=False, archived_course=False,
+                  historical=None, inactive_progress=False):
         from psycopg.types.json import Jsonb
         tables = [
             ('"Learner".learner_free_course_progress', [{
                 'learner_id': owner, 'free_course_ref': 'FREE', 'component_ref': 'C1',
-                'is_completed': completed, 'status': 'active',
+                'is_completed': completed, 'status': 'inactive' if inactive_progress else 'active',
+                'historical_actual_seconds': historical,
                 'deleted_at': '2026-01-01T00:00:00Z' if deleted else None}]),
             ('"Learner".learners', [{'id': 12}]),
             ('curriculum.free_programme_components', [{
@@ -110,6 +130,15 @@ class FreeCourseHoursSQLTests(unittest.TestCase):
         self.assertEqual(self.synthetic(deleted=True), [])
         self.assertEqual(self.synthetic(enrolled=False), [])
         self.assertEqual(self.synthetic(completed=False), [])
+
+    def test_historical_seconds_follow_the_same_eligibility_rules(self):
+        self.assertEqual(hours.activity_seconds(self.synthetic(historical=17590)),
+                         {('FREE', 'C1'): 17590})
+        self.assertEqual(hours.activity_seconds(self.synthetic(historical=0)),
+                         {('FREE', 'C1'): 0})
+        for options in ({'completed': False}, {'deleted': True}, {'inactive_progress': True},
+                        {'enrolled': False}, {'owner': 13}):
+            self.assertEqual(self.synthetic(historical=17590, **options), [])
 
     def test_current_attempt_identity_constraint_preserves_legacy_and_canonical_paths(self):
         definitions = self.connection.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='\"Learner\".subject_activity_attempts'::regclass AND conname='subject_attempt_identity_required'").fetchone()

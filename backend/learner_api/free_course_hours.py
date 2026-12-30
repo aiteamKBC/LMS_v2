@@ -1,8 +1,8 @@
 """Independent Free Course actual-hours projection.
 
 Completed, active rows in ``learner_free_course_progress`` are the only state
-that can award Free Course actual. The authored component allocation supplies
-the exact decimal hours. Main programme progress is deliberately absent from
+that can award Free Course actual. Preserved historical seconds take precedence
+over the authored component allocation. Main programme progress is absent from
 this reader so the historical Free Course ledger can be retired independently.
 """
 from decimal import Decimal, InvalidOperation
@@ -26,7 +26,7 @@ REMAINING_COURSES = frozenset({'FREECOURSE-MM-MOD-202608229EA79025AB55'})
 SUPPORTED_COURSES = INCLUSION_COURSES | ADDITIONAL_COURSES | REMAINING_COURSES
 
 HOURS_SQL = '''SELECT progress.free_course_ref,progress.component_ref,
-        component.expected_otjh
+        component.expected_otjh,progress.historical_actual_seconds
     FROM "Learner".learner_free_course_progress progress
     JOIN "Learner".learners learner ON learner.id=progress.learner_id
     JOIN "Learner".learner_free_courses assignment
@@ -60,12 +60,17 @@ def accepted_activity_seconds(learner_id, course_ids):
 
 
 def activity_seconds(rows):
-    """Convert exact authored hours to seconds without float arithmetic."""
+    """Use historical seconds once, otherwise convert exact authored hours."""
     result = {}
-    for course_id, component_id, expected_otjh in rows:
+    for course_id, component_id, expected_otjh, historical_actual_seconds in rows:
         key = (course_id, component_id)
         if key in result:
             raise DatabaseError('Repeated Free Course progress identity.')
+        if historical_actual_seconds is not None:
+            if type(historical_actual_seconds) is not int or historical_actual_seconds < 0:
+                raise DatabaseError('Invalid Free Course historical seconds.')
+            result[key] = historical_actual_seconds
+            continue
         try:
             hours = Decimal(str(expected_otjh))
             seconds = hours * Decimal(3600)

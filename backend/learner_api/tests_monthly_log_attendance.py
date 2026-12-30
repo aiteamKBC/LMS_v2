@@ -43,7 +43,8 @@ class MonthlyLogAttendanceTests(SimpleTestCase):
                 source_payload text,time_tracking_session_ref text,module_ref text,component_ref text,
                 curriculum_component_ref text,learner_id integer,deleted_at text,actual_seconds integer,
                 source_system text,component_link_source text,kind text,submitted_at text,accepted boolean,actual_basis text,
-                id integer PRIMARY KEY,reporting_month text,declared_completed_at text,component_type text);
+                id integer PRIMARY KEY,reporting_month text,declared_completed_at text,component_type text,
+                ssot_updated_at text);
             CREATE TABLE Learner.learner_monthly_signatures (
                 id integer,learner_id integer,report_month text,signature_data text,review_confirmed boolean,signed_at text);
             CREATE TABLE Learner.learner_monthly_targets(learner_id bigint,report_month text,month_status text);
@@ -274,10 +275,12 @@ class MonthlyLogAttendanceTests(SimpleTestCase):
         self.assertEqual(dst['actual_hours'], 2.5)
         self.assertEqual(dst['timestamp_label'], '01:30:00 - 02:30:00')
 
-    def test_existing_signed_month_gets_no_new_attendance(self):
+    def test_existing_signed_month_keeps_current_attendance_without_changing_signature(self):
         self.lecture()
         self.signature()
-        self.assertEqual(self.rows(), [])
+        before = list(self.db.iterdump())
+        self.assertEqual(self.rows()[0]['actual_hours'], 2.5)
+        self.assertEqual(list(self.db.iterdump()), before)
         self.assertEqual(self.db.execute('SELECT count(*) FROM Learner.learner_monthly_signatures').fetchone()[0], 1)
 
     def test_unconfirmed_capture_does_not_freeze_month(self):
@@ -294,7 +297,9 @@ class MonthlyLogAttendanceTests(SimpleTestCase):
         self.db.execute("UPDATE curriculum.live_session_occurrences SET scheduled_end='2026-10-15T14:00:00Z'")
         self.lecture('later-report')
         self.signature(rows=[{**reviewed[0], 'actual_hours': 99}], ident=2)
-        self.assertEqual(self.rows(), original)
+        before = list(self.db.iterdump())
+        self.assertEqual([r['source_ref'] for r in self.rows()], ['attendance:later-report'])
+        self.assertEqual(list(self.db.iterdump()), before)
         self.assertEqual(reviewed, original)
 
     def test_a_later_capture_cannot_add_rows_to_an_already_signed_month(self):
@@ -302,7 +307,9 @@ class MonthlyLogAttendanceTests(SimpleTestCase):
         item, = self.rows()
         self.signature()
         self.signature(rows=[item], ident=2)
-        self.assertEqual(self.rows(), [])
+        before = list(self.db.iterdump())
+        self.assertEqual(self.rows(), [item])
+        self.assertEqual(list(self.db.iterdump()), before)
 
     def test_summary_detail_and_coach_year_include_the_same_attendance(self):
         self.lecture()

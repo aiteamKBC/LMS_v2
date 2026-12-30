@@ -11,7 +11,13 @@ from django.utils import timezone
 HISTORY_SQL = '''SELECT a.id,a.score_percent,a.passed,a.completed,a.submitted_at
  FROM "Learner".subject_activity_attempts a
  WHERE a.learner_id=%s AND (a.submitted_at IS NOT NULL OR (
-   a.free_component_ref IS NOT NULL AND a.kind='quiz' AND a.completed IS TRUE
+   a.free_component_ref IS NOT NULL AND a.kind='quiz' AND (
+     a.completed IS TRUE OR (
+       a.passed IS FALSE AND a.completed IS FALSE
+       AND a.definition->'historical_attempt_finalized'='true'::jsonb
+       AND a.source_activity_snapshot->>'origin'='production_old_lms_quiz_history'
+       AND a.source_activity_snapshot #>> '{original_attempt,status}'='failed'
+       AND a.source_activity_snapshot #>> '{original_attempt,attempt_id}' ~ '^[0-9]+$'))
    AND a.definition->>'source_system'='old_lms'
    AND a.definition->'historical_import'='true'::jsonb))
  AND a.free_component_ref=%s

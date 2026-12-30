@@ -20,6 +20,22 @@ function response(moduleId: string): WeeklyLearningResponse {
 
 afterEach(() => { cleanup(); clearAllCachedResources(); vi.unstubAllGlobals(); });
 
+it.each(['commercial', 'apprenticeship'] as const)('restricts dashboard %s navigation to header current modules', async kind => {
+  const requests: URL[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), 'http://localhost');
+    requests.push(url);
+    return new Response(JSON.stringify(response(url.searchParams.get('moduleId') || 'M2')));
+  }));
+  render(<MemoryRouter><WeeklyLearningPlan kind={kind} learnerId="125" initialModuleId="M2" allowedModuleIds={['M1']} /></MemoryRouter>);
+  expect(await screen.findByText('Reading for M1')).toBeVisible();
+  expect(screen.queryByRole('combobox', { name: 'Module' })).not.toBeInTheDocument();
+  expect(screen.queryByText('Reading for M2')).not.toBeInTheDocument();
+  expect(requests).toHaveLength(1);
+  expect(requests[0].searchParams.get('moduleId')).toBe('M1');
+  expect(requests[0].searchParams.get('preferCurrent')).toBe('0');
+});
+
 it.each(['commercial', 'apprenticeship'] as const)('loads %s module rails on selection and keeps the complete picker', async kind => {
   const requests: URL[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {

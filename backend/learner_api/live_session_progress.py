@@ -148,29 +148,34 @@ def _with_completed_live_credits(source, components, credits):
 
 
 def protect_credit_hours(source, credits):
-    """Completion may update; closed-month OTJ allocations must stay unchanged."""
+    """Current verified occurrences reconcile; other saved credits stay frozen.
+
+    Signature captures and write locks are independent of this display helper.
+    """
     if not credits:
         return credits
     profile = _credit_profile(source)
     if profile is None:
         return credits
     from old_otjh.repository import query
-    from .attendance_otjh import protected_months
+    from .attendance_otjh import protected_months, record_is_protected
     months = protected_months([profile.pk], query).get(int(profile.pk), {})
     candidates = {str(cid) for credit in credits
                   if str(credit.get('sessionDate') or credit.get('submittedAt') or '')[:7] not in months
                   for cid in credit.get('creditComponentIds', [credit['componentId']])} if months else set()
     frozen_components = set()
     if candidates:
-        from .canonical_learning import allocations
         slots = ','.join(['%s'] * len(candidates))
-        saved = query(f'''SELECT component_ref,reporting_month,submitted_at,declared_completed_at
+        saved = query(f'''SELECT id,component_ref,reporting_month,submitted_at,declared_completed_at,
+            ssot_updated_at,source_payload
             FROM "Learner".learner_progress_entries WHERE learner_id=%s
             AND component_ref IN ({slots}) AND deleted_at IS NULL''', [profile.pk, *sorted(candidates)])
         frozen_components = {str(record['component_ref']) for record in saved
-            if record.get('reporting_month') in months or any(part.get('reporting_month') in months for part in allocations(record))}
-    return [{**credit, 'otjhFrozen': True} if str(credit.get('sessionDate') or credit.get('submittedAt') or '')[:7] in months
-            or frozen_components.intersection(str(cid) for cid in credit.get('creditComponentIds', [credit['componentId']]))
+            if record_is_protected(record, months)}
+    return [{**credit, 'otjhFrozen': True} if not (credit.get('occurrenceId') and (
+                'verifiedSeconds' in credit or credit.get('timeTrackingSource') == 'manual_attendance'))
+            and (str(credit.get('sessionDate') or credit.get('submittedAt') or '')[:7] in months
+            or frozen_components.intersection(str(cid) for cid in credit.get('creditComponentIds', [credit['componentId']])))
             else credit for credit in credits]
 
 
@@ -335,7 +340,7 @@ def read_catalogue_live_credits(source, components):
         verified = [{
             'componentId': str(component_id), 'moduleId': str(module_id),
             'title': title or 'Live session', 'occurrenceId': str(occurrence_id),
-            'hours': 2, 'verifiedSeconds': max(0, float(seconds or 0)),
+            'hours': LIVE_SESSION_CREDIT_MINUTES / 60, 'verifiedSeconds': max(0, float(seconds or 0)),
             'submittedAt': ended.isoformat(),
         } for component_id, module_id, title, occurrence_id, ended, seconds in cur.fetchall()]
 
@@ -458,8 +463,11 @@ def supplement_module_hours(metrics, records, credits):
     corrected = set()
     projected_occurrences = set()
     for record in records:
-        if record.get('attendance_occurrence_id'):
-            projected_occurrences.add((str(record['attendance_occurrence_id']), str(record.get('module_ref'))))
+        if (record.get('attendance_occurrence_id') and canonical.counts_as_actual(record)
+                and canonical.number(record.get('actual_seconds')) > 0):
+            # Shared delivery can register one learner under multiple modules.
+            # The positive ledger allocation already chose the owning module.
+            projected_occurrences.add(str(record['attendance_occurrence_id']))
         component_id = str(record.get('component_ref') or '')
         if component_id not in component_ids:
             continue
@@ -478,7 +486,7 @@ def supplement_module_hours(metrics, records, credits):
         if credit_ids & corrected and not presence:
             continue
         seconds = sum(seconds_by_component[identity] for identity in credit_ids)
-        if (str(credit.get('occurrenceId')), str(module_id)) in projected_occurrences:
+        if str(credit.get('occurrenceId')) in projected_occurrences:
             # The shared ledger has already applied this occurrence, including
             # when its saved allocation used another linked component card.
             continue

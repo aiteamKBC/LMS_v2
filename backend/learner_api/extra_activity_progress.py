@@ -7,6 +7,7 @@ from django.core.serializers.json import DjangoJSONEncoder
 from old_otjh.service import ServiceError
 
 from .ksb_definition_links import assigned_definition_ids, attach_definition_ids
+from .extra_activity_duration import approved_seconds
 
 
 SOURCE_SYSTEM = 'extra_activities'
@@ -43,10 +44,14 @@ def _reporting_month(activity):
 
 
 def _source_payload(activity):
+    minutes = activity.get('approved_minutes')
+    if minutes is not None:
+        minutes = Decimal(str(minutes))
+        minutes = int(minutes) if minutes == minutes.to_integral_value() else str(minutes)
     result = {
         'extra_activity_id': str(activity['id']),
         'activity_date': activity['activity_date'].isoformat(),
-        'approved_minutes': activity.get('approved_minutes'),
+        'approved_minutes': minutes,
         'reviewed_by': activity.get('reviewed_by') or '',
         'reviewed_at': activity['reviewed_at'].isoformat() if activity.get('reviewed_at') else None,
     }
@@ -193,14 +198,12 @@ def sync_locked_activity(cursor, activity, owner):
 
     existing = _existing_progress(cursor, activity)
     approved = activity['status'] == 'approved'
-    if approved and not isinstance(activity.get('approved_minutes'), int):
+    try:
+        seconds = approved_seconds(activity) if approved else (
+            existing.get('actual_seconds') if existing else None)
+    except ValueError:
         raise ServiceError('Approved Extra Activity minutes are invalid.',
-                           'invalid_approved_duration', 409)
-    if approved and not 1 <= activity['approved_minutes'] <= activity['requested_minutes']:
-        raise ServiceError('Approved Extra Activity minutes are invalid.',
-                           'invalid_approved_duration', 409)
-    seconds = int(activity['approved_minutes'] or 0) * 60 if approved else (
-        existing.get('actual_seconds') if existing else None)
+                           'invalid_approved_duration', 409) from None
     month = _reporting_month(activity)
     desired_status = 'accepted' if approved else activity['status']
     source_id = f"extra:{activity['id']}"

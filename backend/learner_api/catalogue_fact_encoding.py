@@ -13,6 +13,7 @@ PROGRESS_FIELDS = (
     'actual_seconds', 'accepted', 'reporting_started_at', 'reporting_ended_at',
     'reporting_month', 'achieved_score', 'total_score', 'activity_status',
     'source_payload', 'feed_kind', 'actual_basis',
+    'free_course_ref', 'free_component_ref',
 )
 
 SOURCE_FIELDS = (

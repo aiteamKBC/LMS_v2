@@ -11,6 +11,55 @@ from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
 
 
 class TrainingProjectionTests(SimpleTestCase):
+    def setUp(self):
+        super().setUp()
+        # Existing projection fixtures contain programme modules only.
+        self.enterContext(patch('learner_api.dashboard_course_visibility.connections', {'enrolment': MagicMock()}))
+        self.enterContext(patch('learner_api.dashboard_course_visibility.free_course_exclusions', return_value=(set(), set())))
+        self.enterContext(patch('learner_api.dashboard_course_visibility.historical_free_course_ids', return_value={}))
+
+    def test_timeline_excludes_free_courses_before_counting_and_selecting_for_both_kinds(self):
+        from copy import deepcopy
+        from . import dashboard_course_visibility as visibility
+
+        subjects = [{'id': f'current:M{i}', 'title': 'Same title', 'activities': [
+            {'id': f'A{i}', 'date': '2026-10-01', 'completed': i == 1}]} for i in range(1, 5)]
+        subjects.extend([
+            {'id': 'legacy:10', 'title': 'Same title', 'activities': []},
+            {'id': 'current:FREE-1', 'title': 'Standalone', 'activities': []},
+        ])
+        original = deepcopy(subjects)
+        for kind, owner_id in (('commercial', 51), ('apprenticeship', 52)):
+            with self.subTest(kind=kind):
+                owner = {'id': owner_id}
+                source = SimpleNamespace(pk=265, email='', _canonical_profile=owner)
+                reviews = [{'id': 'REVIEW', 'date': '2026-10-01'}]
+                connection = MagicMock()
+                request = RequestFactory().get('/', {
+                    'subject': 'legacy:10', 'month': '2026-10', 'deferSelected': '1'})
+                with patch.object(training, 'connections', {'enrolment': connection}), \
+                     patch.object(training.canonical, 'entries_for', return_value=[]), \
+                     patch.object(training.canonical, 'targets_for', return_value={}), \
+                     patch.object(training.schedule, 'plan_module_ids', return_value=([], {})), \
+                     patch.object(training, 'module_rows', return_value={}), \
+                     patch.object(training, 'learning_facts', return_value=(subjects, {})), \
+                     patch.object(training.schedule, 'plan_reviews', return_value=reviews), \
+                     patch.object(training.schedule, 'current_coach', return_value={'coach_name': 'Coach'}), \
+                     patch.object(training, 'selected_detail') as details, \
+                     patch.object(visibility, 'connections', {'enrolment': connection}), \
+                     patch.object(visibility, 'free_course_exclusions', return_value=({'FREE-1'}, set())) as classify, \
+                     patch.object(visibility, 'historical_free_course_ids', return_value={'legacy:10': 'FREE-OLD'}):
+                    result = training.read_training(source, kind, owner, None, request)
+                self.assertEqual([row['id'] for row in result['timeline']['modules']],
+                                 [f'current:M{i}' for i in range(1, 5)])
+                self.assertEqual(result['selectedModuleId'], 'current:M1')
+                self.assertIsNone(result['selectedModule'])
+                self.assertEqual(result['timeline']['modules'][0]['progress'], 100)
+                self.assertIs(result['timeline']['reviews'], reviews)
+                self.assertEqual(classify.call_args.args[1], owner_id)
+                details.assert_not_called()
+                self.assertEqual(subjects, original)
+
     def test_timeline_identity_read_limits_rich_facts_to_selected_card(self):
         from . import weekly_learning, student_activity_access, student_activity, builder_activity_dates
         detail = {'modules': ['One'], 'components': [{
@@ -77,12 +126,12 @@ class TrainingProjectionTests(SimpleTestCase):
              patch.object(training, 'selected_detail', side_effect=lambda *args: {'id': args[4]['id']}) as details:
             for requested, expected in (('', 'current:M'), ('legacy:1', 'legacy:1')):
                 request = RequestFactory().get('/', {'subject': requested, 'month': '2026-10'})
-                result = training.read_training(SimpleNamespace(pk=265, email=''), 'commercial', {}, None, request)
+                result = training.read_training(SimpleNamespace(pk=265, email=''), 'commercial', {'id': 8}, None, request)
                 self.assertEqual(result['selectedModuleId'], expected)
                 self.assertEqual(facts.call_args.kwargs['subject_id'], requested or None)
             details.reset_mock()
             request = RequestFactory().get('/', {'month': '2026-10', 'deferSelected': '1'})
-            deferred = training.read_training(SimpleNamespace(pk=265, email=''), 'commercial', {}, None, request)
+            deferred = training.read_training(SimpleNamespace(pk=265, email=''), 'commercial', {'id': 8}, None, request)
             self.assertEqual(deferred['selectedModuleId'], 'current:M')
             self.assertIsNone(deferred['selectedModule'])
             self.assertIs(deferred['selectedModuleDeferred'], True)
@@ -156,7 +205,7 @@ class TrainingProjectionTests(SimpleTestCase):
              patch.object(training.schedule, 'plan_reviews', return_value=[]), \
              patch.object(training.schedule, 'current_coach', return_value={'coach_name': 'Coach', 'coach_email': ''}), \
              patch.object(training, 'selected_detail', side_effect=lambda *args: {'id': args[4]['id']}) as details:
-            result = training.read_training(SimpleNamespace(pk=265, email=''), 'commercial', {}, None, request)
+            result = training.read_training(SimpleNamespace(pk=265, email=''), 'commercial', {'id': 8}, None, request)
         self.assertEqual(len(result['timeline']['modules']), 2)
         self.assertEqual(result['selectedModule'], {'id': 'current:M2'})
         self.assertEqual(result['selectedModuleId'], 'current:M2')

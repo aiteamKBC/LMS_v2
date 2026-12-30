@@ -1,19 +1,13 @@
-"""Free Course separation for the learner Overview's two module charts only."""
+"""Identity-based Free Course separation for programme chart projections."""
 from django.db import connections
 
 from .my_learning import free_course_exclusions, historical_free_course_ids
 
 
-def without_free_course_charts(payload, source):
-    """Use My Courses' verified identities, without altering totals or history.
-
-    The canonical source catalogue deliberately includes previous learning.
-    That does not make its standalone courses programme modules. Filter both
-    chart collections together so the picker and programme list agree.
-    """
-    rows = [*payload.get('modules', []), *payload.get('programme', [])]
+def without_free_course_modules(rows, learner_id):
+    """Keep programme rows using My Courses' verified learner/course identities."""
     if not rows:
-        return payload
+        return rows
     identities = set()
     legacy = {}
     for row in rows:
@@ -29,7 +23,7 @@ def without_free_course_charts(payload, source):
             identities.add(identity.removeprefix('current:'))
     with connections['enrolment'].cursor() as cursor:
         free_ids, legacy_refs = free_course_exclusions(
-            cursor, source._canonical_profile['id'], sorted(identities),
+            cursor, learner_id, sorted(identities),
             [identity.removeprefix('legacy:') for identity in legacy],
         )
     hidden_subjects = {f'legacy:{ref}' for ref in legacy_refs}
@@ -41,7 +35,16 @@ def without_free_course_charts(payload, source):
         if (identity.removeprefix('current:') in free_ids
                 or str(row.get('moduleId') or '') in free_ids):
             hidden_subjects.add(identity)
+    return [row for row in rows if str(row['id']) not in hidden_subjects]
+
+
+def without_free_course_charts(payload, source):
+    """Filter Overview's two collections together without changing metrics/history."""
+    rows = [*payload.get('modules', []), *payload.get('programme', [])]
+    if not rows:
+        return payload
+    visible = {str(row['id']) for row in without_free_course_modules(rows, source._canonical_profile['id'])}
     return {**payload, **{
-        section: [row for row in payload[section] if str(row['id']) not in hidden_subjects]
+        section: [row for row in payload[section] if str(row['id']) in visible]
         for section in ('modules', 'programme') if section in payload
     }}

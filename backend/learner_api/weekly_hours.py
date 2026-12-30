@@ -8,7 +8,7 @@ def module_activity_hours(records, modules):
     """Keep module and activity identities; never infer time from completion."""
     from .module_hours import module_record_index
     result = {str(module['id']): {'components': {}, 'quizzes': {}} for module in modules}
-    _, grouped = module_record_index(canonical_learning.main_programme_records(records), modules)
+    _, grouped = module_record_index(canonical_learning.main_programme_records(records), modules, for_hours=True)
     for module_id, record in ((mid, record) for mid, items in grouped.items() for _, record in items):
         if not canonical_learning.counts_as_actual(record):
             continue

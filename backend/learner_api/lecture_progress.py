@@ -14,10 +14,11 @@ from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
 from login.permissions import learner_self_or_staff
 from . import journal_sources
 from .attendance_lectures import (
-    ATTENDANCE_SOURCE_FIELDS, _component_for, _key, lecture_register,
+    ATTENDANCE_SOURCE_FIELDS, _component_for, _key,
     read_assigned_modules, session_key,
 )
 from .attendance_rules import attendance_outcome
+from .lecture_attendance_source import lecture_register
 from .dashboard_metrics import as_json
 from .dashboard_overview import _attendance_module_name
 from .learner_detail import SOURCE_MODELS
@@ -145,10 +146,8 @@ def lecture_progress(request, kind, learner_id):
         source = model.all_learners.filter(pk=learner_id).only(*ATTENDANCE_SOURCE_FIELDS).first()
         if source is None:
             return JsonResponse({'error': 'Learner not found.'}, status=404)
-        if getattr(source, 'email', ''):
-            # Preserve the existing workspace's scoped catch-up settlement.
-            from .catchup_outcomes import sync_catchup_outcomes
-            sync_catchup_outcomes(learner_email=source.email)
+        # A dashboard read must not settle catch-ups or write attendance credits.
+        # Existing attendance workflows retain their settlement lifecycle.
         payload = read_lecture_progress(source)
     except Exception:
         log.exception('Could not read lecture progress for learner %s', learner_id)

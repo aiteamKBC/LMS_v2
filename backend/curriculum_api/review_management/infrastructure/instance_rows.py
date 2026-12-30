@@ -220,7 +220,12 @@ def get_review_instance_answers(instance_id):
         f'select * from {table_name(REVIEW_INSTANCE_ANSWERS_TABLE)} where review_instance_id = %s',
         [instance_id],
     )
-    return {row.get('field_id'): row for row in rows}
+    return {row.get('field_id'): _answer_payload(row) for row in rows}
+
+
+def _answer_payload(row):
+    """Keep the generated FK routing column out of existing answer contracts."""
+    return {key: value for key, value in row.items() if key != 'catalogue_field_id'}
 
 
 def get_review_instance_signatures(instance_id):
@@ -257,6 +262,8 @@ def list_review_instances_for_learners(learner_ids):
 def _rows_by_instance(table, instance_ids, key):
     grouped = {}
     for row in _fetch_rows_in(table, 'review_instance_id', instance_ids):
+        if table == REVIEW_INSTANCE_ANSWERS_TABLE:
+            row = _answer_payload(row)
         grouped.setdefault(row.get('review_instance_id'), {})[row.get(key)] = row
     return grouped
 
@@ -354,11 +361,11 @@ def _clear_review_instance_signatures(instance_id):
 
 def find_review_instance_answer_rows(instance_id, field_id):
     """The existing exact row lookup used by the guarded writer."""
-    return fetch_all(
+    return [_answer_payload(row) for row in fetch_all(
             f'select * from {table_name(REVIEW_INSTANCE_ANSWERS_TABLE)} '
             f'where review_instance_id = %s and field_id = %s',
             [instance_id, field_id],
-        )
+        )]
 
 
 def find_review_instance_signature_rows(instance_id, role):

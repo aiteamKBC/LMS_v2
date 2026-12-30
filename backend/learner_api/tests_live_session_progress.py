@@ -265,7 +265,7 @@ class LiveSessionProgressTests(SimpleTestCase):
 
         self.assertEqual(credits, [{
             'componentId': 'C1', 'moduleId': 'M1', 'title': 'Synthetic live session',
-            'occurrenceId': 'O1', 'hours': 2, 'verifiedSeconds': 7200,
+            'occurrenceId': 'O1', 'hours': 2.5, 'verifiedSeconds': 7200,
             'submittedAt': NOW.isoformat(),
         }])
         register.assert_not_called()

@@ -45,13 +45,20 @@ def read_learning_progress(source, profile, *, owner=None, include_free_courses=
         raise ServiceError('The consolidated learner identity needs review.', 'identity_review_required', 409)
     # Caller caches and Coach's independent hours perspective must survive this
     # Student catalogue read. No persistent or cross-request cache is added.
+    catalogue_source = copy(source)
+    plan = getattr(catalogue_source, '_canonical_training_plan', None)
+    if plan and any('weeks' not in module for module in plan):
+        # Home/Upcoming may have resolved module identities only. Content counts
+        # need the owned week/component tree; otherwise every native activity is
+        # filtered out as unassigned. Reload on our copy, preserving the caller.
+        del catalogue_source._canonical_training_plan
     with learner_journal_reads():
-        result = read_catalogue(copy(source), getattr(source, 'learner_type', None), owner, progress_only=True)
+        result = read_catalogue(catalogue_source, getattr(source, 'learner_type', None), owner, progress_only=True)
     snapshot = catalogue_progress(result['modules'])
     if include_free_courses:
         from .free_course_summary import read_free_course_summary
         try:
-            snapshot['freeCourses'] = read_free_course_summary(source, result['freeCourseCards'], result['assignedModuleIds'])
+            snapshot['freeCourses'] = read_free_course_summary(profile)
         except (DatabaseError, ServiceError):
             log.warning('Free course summary unavailable for the verified learner.')
             snapshot['freeCourses'] = None
