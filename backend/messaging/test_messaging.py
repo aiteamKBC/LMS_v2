@@ -309,7 +309,7 @@ class MessagingTests(People):
         thread = self.open(self.a, kind='group')
         message = self.say(self.a, thread, 'Regretted').json()['id']
         self.say(self.b, thread, 'Reply', replyTo=message)
-        self.say(self.a, thread, 'Also regretted')
+        self.say(self.a, thread, 'Also regretted', replyTo=message)
         last = self.listed(self.b)[thread]['lastMessage']['id']
         for account in (self.b, self.coach1, self.c):
             self.assertEqual(self.delete(account, message).status_code, 403)
@@ -321,6 +321,7 @@ class MessagingTests(People):
         page = self.get(self.b, f'threads/{thread}/messages/')
         self.assertEqual([row['deleted'] for row in page.json()['messages']], [True, False, True])
         self.assertEqual(page.json()['messages'][1]['replyTo'], {'id': message, 'body': '', 'deleted': True, 'imageCount': 0, 'sender': 'Learner 1', 'isMine': False})
+        self.assertIsNone(page.json()['messages'][2]['replyTo'])
         listing = self.get(self.b, 'threads/')
         self.assertTrue(next(row for row in listing.json()['threads'] if row['id'] == thread)['lastMessage']['deleted'])
         self.assertNotIn(b'egretted', page.content + listing.content)

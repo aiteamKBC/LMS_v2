@@ -281,11 +281,11 @@ def related(rows):
 
 def message_data(message, person, related):
     quoted, pictures = related
-    answered = quoted.get(message.reply_to_id)
+    mine, hidden = message.account_id == person.account_id, bool(message.deleted_at)
+    answered = None if hidden else quoted.get(message.reply_to_id)
     if answered:
         answered = preview(answered, person)
         answered['body'] = answered['body'][:QUOTE_LENGTH]
-    mine, hidden = message.account_id == person.account_id, bool(message.deleted_at)
     return {'id': message.pk, 'body': '' if hidden else message.body, 'deleted': hidden,
             'images': pictures.get(message.pk, []), 'sender': message.sender_name,
             'senderRole': message.sender_role, 'isMine': mine, 'createdAt': message.created_at.isoformat(),

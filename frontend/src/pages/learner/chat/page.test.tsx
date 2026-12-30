@@ -120,3 +120,16 @@ it('stays private when staff look at a learner workspace', () => {
   expect(screen.queryByRole('link', { name: /Messages/ })).toBeNull();
   expect([live.starts, server.calls.length]).toEqual([0, 0]);
 });
+
+it('shows only groups when asked, and closes the open conversation without losing a draft', async () => {
+  await show();
+  fireEvent.click(screen.getByRole('button', { name: 'Groups' }));
+  expect(list().getAllByRole('button')).toHaveLength(1);
+  await open(/Group A/);
+  fireEvent.change(screen.getByRole('textbox', { name: /^Message to/ }), { target: { value: 'half written' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Close conversation' }));
+  expect(screen.queryByRole('region', { name: /^Conversation with/ })).toBeNull();
+  expect(list().getByRole('button', { name: /Group A/ }).getAttribute('aria-current')).toBeNull();
+  await open(/Group A/);
+  expect((screen.getByRole('textbox', { name: /^Message to/ }) as HTMLTextAreaElement).value).toBe('half written');
+});

@@ -95,7 +95,7 @@ export function ChatWorkspace({ viewer }: { viewer: Viewer }) {
               className="min-h-10 w-full rounded-full border border-[var(--kbc-border)] bg-[var(--kbc-surface)] pl-9 pr-3 text-sm text-foreground-900" />
           </div>
           <div role="group" aria-label="Show" className="flex gap-1.5 px-3 pb-2">
-            {FILTERS.filter(([value]) => viewer === 'coach' || value !== 'groups').map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}
+            {FILTERS.map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}
               className={`${styles.chip} text-foreground-700`}>{label}</button>)}
           </div>
           {!matches.length && <p role="status" className="px-4 py-6 text-center text-sm text-foreground-500">{wanted ? `${text.none} “${search.trim()}”.` : filter === 'unread' ? 'No unread messages.' : 'No groups yet.'}</p>}

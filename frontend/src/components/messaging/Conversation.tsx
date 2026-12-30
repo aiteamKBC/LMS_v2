@@ -199,6 +199,7 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
             : <p className="text-xs text-foreground-500">{detail}</p>}
         </div>
         {target.kind === 'peer' && <BlockLearner target={target} name={name} blocked={Boolean(thread?.blockedByMe)} />}
+        <div className="hidden lg:block"><button type="button" onClick={onBack} aria-label="Close conversation" title="Close" className="flex h-9 w-9 items-center justify-center rounded-full text-foreground-500 hover:bg-primary-50 hover:text-primary-700"><X size={18} aria-hidden="true" /></button></div>
       </header>
       {showMembers && target.groupId && <GroupMembers groupId={target.groupId} canOpen={canOpen} onOpen={onOpen} />}
 

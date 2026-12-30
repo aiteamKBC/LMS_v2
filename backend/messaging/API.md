@@ -436,7 +436,7 @@ the message was deleted or the person is no longer in the conversation.
 Deletes the person's own message for everyone. Allowed for one hour after
 sending. Ask the user to confirm first, and say that the college keeps a copy.
 
-Returns 200 with the message in its new form: `"deleted": true`, `"body": ""`, `"images": []`.
+Returns 200 with the message in its new form: `"deleted": true`, `"body": ""`, `"images": []`, `"replyTo": null`.
 Deleting it again returns the same.
 
 A deleted message stays in its place in the list. Wherever `deleted` is `true`
