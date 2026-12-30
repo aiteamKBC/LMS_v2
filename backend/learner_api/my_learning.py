@@ -1142,7 +1142,7 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_onl
         historical_ids = historical_free_course_ids(cards)
         def compact(card):
             return {key: card[key] for key in (
-                'id', 'moduleId', 'title', 'source', 'previousLearningFor',
+                'id', 'moduleId', 'title', 'source', 'previousLearningFor', 'importedCourseRef',
                 'freeCourseId', 'activityCount', 'completedActivityCount', 'progress') if key in card}
         free_cards.extend({**card, 'freeCourseId': historical_ids[card['id']]}
                           for card in cards if card['id'] in historical_ids)

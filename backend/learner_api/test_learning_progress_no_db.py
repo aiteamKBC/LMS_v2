@@ -204,14 +204,65 @@ class LearningProgressTests(SimpleTestCase):
         self.assertEqual(result['legacy:100']['total'], 3)
         self.assertNotIn('current:M100', result)
 
-    def test_successor_group_retains_old_and_new_activities_in_one_module(self):
+    def test_successor_progress_uses_current_activities_and_retains_history_in_programme(self):
         context = learning_context()
         context[9]['replacement_courses'] = {'current:NEW': 'legacy:105'}
+        for kind in ('commercial', 'apprenticeship'):
+            with self.subTest(kind=kind):
+                result = self.read(context, kind=kind)
+                self.assertEqual(result['moduleTotals'], {'completed': 0, 'total': 5})
+                self.assertEqual(result['activities'], {'completed': 2, 'total': 12})
+                module = next(m for m in result['modules'] if m['id'] == 'current:NEW')
+                self.assertEqual((module['total'], module['completed'], module['percent']), (2, 1, 50))
+                old = next(c for c in result['cards'] if c['id'] == 'legacy:105')
+                self.assertEqual(old['previousLearningFor'], 'current:NEW')
+                self.assertEqual((old['activityCount'], old['completedActivityCount']), (2, 0))
+
+    def test_completed_successor_is_complete_even_when_previous_learning_is_unfinished(self):
+        context = learning_context()
+        context[9]['replacement_courses'] = {'current:NEW': 'legacy:105'}
+        context[3]['componentProgress'].append({'componentId': 'NEW-2', 'kind': 'component', 'passed': True})
         result = self.read(context)
-        self.assertEqual(result['moduleTotals']['total'], 5)
-        self.assertEqual(result['activities'], {'completed': 2, 'total': 12})
+        self.assertEqual(result['moduleTotals'], {'completed': 1, 'total': 5})
+        self.assertEqual(result['activities'], {'completed': 3, 'total': 12})
+        module = next(m for m in result['modules'] if m['id'] == 'current:NEW')
+        self.assertEqual((module['total'], module['completed'], module['percent']), (2, 2, 100))
+
+    def test_empty_successor_does_not_inherit_previous_learning_completion(self):
+        context = learning_context()
+        context[9]['replacement_courses'] = {'current:NEW': 'legacy:105'}
+        context[3]['components'] = [c for c in context[3]['components'] if c['moduleId'] != 'NEW']
+        context[6].update({('105', 'material:1'), ('105', 'material:2')})
+        result = self.read(context)
+        module = next(m for m in result['modules'] if m['id'] == 'current:NEW')
+        self.assertEqual((module['total'], module['completed'], module['percent']), (0, 0, None))
+        self.assertEqual(result['moduleTotals'], {'completed': 0, 'total': 5})
+        self.assertEqual(result['activities'], {'completed': 3, 'total': 10})
+
+    def test_grouped_exact_import_keeps_its_existing_aggregate(self):
+        context = learning_context()
+        # An ambiguous import remains visible as native cards, not a successor.
+        context[9]['imported_courses'].update({'current:NEW': 'legacy:105', 'current:M100': 'legacy:105'})
+        context[9]['previous_learning_groups'] = {'legacy:105': 'current:NEW'}
+        result = self.read(context)
         module = next(m for m in result['modules'] if m['id'] == 'current:NEW')
         self.assertEqual((module['total'], module['completed'], module['percent']), (4, 1, 25))
+
+    def test_successor_counts_reproduce_reported_totals_without_mutating_cards(self):
+        cards = [
+            {'id': 'current:NEW', 'title': 'Current course', 'source': 'current',
+             'activityCount': 588, 'completedActivityCount': 527, 'progress': 89.63},
+            {'id': 'legacy:1', 'title': 'Previous course', 'source': 'legacy',
+             'previousLearningFor': 'current:NEW', 'activityCount': 560,
+             'completedActivityCount': 54, 'progress': 9.64},
+        ]
+        before = deepcopy(cards)
+        result = learning_progress.catalogue_progress(cards)
+        self.assertEqual(result['modules'], [{'id': 'current:NEW', 'title': 'Current course',
+                                             'total': 588, 'completed': 527, 'percent': 89.63}])
+        self.assertEqual(result['activities'], {'completed': 581, 'total': 1148})
+        self.assertEqual(result['cards'], before)
+        self.assertEqual(cards, before)
 
     def test_learner_results_are_not_cached_or_shared_and_undated_work_counts(self):
         original = learning_context()

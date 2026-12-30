@@ -12,7 +12,7 @@ log = logging.getLogger(__name__)
 
 
 def catalogue_progress(cards):
-    """Roll up visible cards, retaining explicitly grouped previous learning."""
+    """Count current successor progress while retaining programme history."""
     by_id = {card['id']: card for card in cards}
     cards = list(by_id.values())
     groups = {}
@@ -22,6 +22,11 @@ def catalogue_progress(cards):
         groups.setdefault(key, []).append(card)
     modules = []
     for key, members in groups.items():
+        parent = by_id[key]
+        if parent.get('source') == 'current' and not parent.get('importedCourseRef'):
+            # Previous Learning remains in the programme, but is not unfinished
+            # work in the authored successor. Exact imports keep their rollup.
+            members = [parent]
         total = sum(card['activityCount'] for card in members)
         completed = sum(card['completedActivityCount'] for card in members)
         percent = (round(sum(card['progress'] * card['activityCount'] for card in members) / total, 2)
@@ -30,8 +35,8 @@ def catalogue_progress(cards):
                         'completed': completed, 'percent': percent})
     modules.sort(key=lambda row: (row['title'].casefold(), row['id']))
     return {'modules': modules, 'cards': cards,
-            'activities': {'completed': sum(row['completed'] for row in modules),
-                           'total': sum(row['total'] for row in modules)},
+            'activities': {'completed': sum(card['completedActivityCount'] for card in cards),
+                           'total': sum(card['activityCount'] for card in cards)},
             'moduleTotals': {'completed': sum(row['total'] > 0 and row['completed'] == row['total']
                                              for row in modules), 'total': len(modules)}}
 
