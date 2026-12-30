@@ -2,14 +2,16 @@
 // Conversations on the left, one conversation on the right. Shared by the coach
 // and learner Messages pages.
 // ============================================================================
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Search } from 'lucide-react';
+import { BellOff, Search, Settings } from 'lucide-react';
 import type { ChatDirectory, ChatThread } from '@/api/messaging';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { useMessaging } from '@/hooks/useMessaging';
+import { useChatSettings, useMessaging } from '@/hooks/useMessaging';
+import { onOpenChat } from '@/lib/chatAlerts';
 import { refreshDirectory, refreshMessaging, targetKey, type ChatTarget } from '@/lib/messagingStore';
 import { Avatar } from './Avatar';
+import { ChatSettings } from './ChatSettings';
 import styles from './Chat.module.css';
 import { Conversation } from './Conversation';
 import { whenOf } from './dates';
@@ -58,6 +60,13 @@ export function ChatWorkspace({ viewer }: { viewer: Viewer }) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [refreshing, setRefreshing] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const gear = useRef<HTMLButtonElement>(null);
+  const { wallpaper, textSize } = useChatSettings();
+  // A click on a notification while this page is open.
+  const fromAlert = useRef(choose);
+  fromAlert.current = choose;
+  useEffect(() => onOpenChat(next => fromAlert.current(next)), []);
   useEffect(() => { void refreshDirectory(); }, []);
 
   const refresh = async () => { setRefreshing(true); await refreshMessaging(); setRefreshing(false); };
@@ -81,18 +90,21 @@ export function ChatWorkspace({ viewer }: { viewer: Viewer }) {
   const open = chats.find(chat => chat.key === key);
 
   return (
-    <div className={`${styles.chat} flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--kbc-border)] bg-[var(--kbc-surface)]`}>
+    <div data-wallpaper={wallpaper} data-text={textSize} className={`${styles.chat} flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--kbc-border)] bg-[var(--kbc-surface)]`}>
       {(status !== 'live' || error) && <div role="status" className="flex flex-wrap items-center gap-3 border-b border-[var(--kbc-border)] bg-primary-50 px-4 py-2 text-xs text-foreground-700">
         <span className="flex-1">{error ? `The list may be out of date. ${error}`
           : status === 'off' ? 'New messages will not appear by themselves. Refresh to check.' : 'Connecting to live updates…'}</span>
         {refreshButton('Refresh')}
       </div>}
       <div className="flex min-h-0 flex-1">
-        <div className={`${open ? 'hidden lg:flex' : 'flex'} min-h-0 w-full flex-col border-[var(--kbc-border)] lg:w-[22rem] lg:shrink-0 lg:border-r`}>
-          <div className="relative p-3">
-            <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-6 top-1/2 -translate-y-1/2 text-foreground-500" />
+        <div className={`${open && !showSettings ? 'hidden lg:flex' : 'flex'} min-h-0 w-full flex-col border-[var(--kbc-border)] lg:w-[22rem] lg:shrink-0 lg:border-r`}>
+          {showSettings ? <ChatSettings canBlock={viewer === 'learner'} onClose={() => { setShowSettings(false); window.setTimeout(() => gear.current?.focus(), 0); }} /> : <>
+          <div className="flex items-center gap-1 p-3 pr-2"><div className="relative min-w-0 flex-1">
+            <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-foreground-500" />
             <input type="search" value={search} onChange={event => setSearch(event.target.value)} aria-label={text.search} placeholder={text.search}
               className="min-h-10 w-full rounded-full border border-[var(--kbc-border)] bg-[var(--kbc-surface)] pl-9 pr-3 text-sm text-foreground-900" />
+          </div>
+            <button ref={gear} type="button" onClick={() => setShowSettings(true)} aria-label="Chat settings" title="Chat settings" className={`${styles.round} text-foreground-600 hover:bg-primary-50`}><Settings size={19} aria-hidden="true" /></button>
           </div>
           <div role="group" aria-label="Show" className="flex gap-1.5 px-3 pb-2">
             {FILTERS.map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}
@@ -117,17 +129,18 @@ export function ChatWorkspace({ viewer }: { viewer: Viewer }) {
                         {last && (last.isMine || chat.groupId) && <span className="max-w-[50%] shrink-0 truncate">{last.isMine ? 'You' : last.sender}:</span>}
                         <span dir="auto" className="min-w-0 truncate">{last ? previewText(last) : chat.detail}</span>
                       </span>
+                      {chat.thread?.muted && <span title="Muted" className="shrink-0 text-foreground-500"><BellOff size={13} aria-hidden="true" /><span className="sr-only">Muted</span></span>}
                       {unread > 0 && <span className="shrink-0 rounded-full bg-[#4f2d7f] px-2 py-0.5 text-[11px] font-bold text-white">{unread}<span className="sr-only"> unread</span></span>}
                     </span>
                   </span>
                 </button>
               </li>;
             })}
-          </ul>
+          </ul></>}
         </div>
         {open
-          ? <Conversation key={open.key} target={open} name={open.name} detail={open.detail} thread={open.thread} outgoing={outbox[open.key] ?? []} onBack={() => choose(null)}
-            canOpen={target => chats.some(chat => chat.key === target)} onOpen={choose} />
+          ? <div className={showSettings ? 'hidden lg:contents' : 'contents'}><Conversation key={open.key} target={open} name={open.name} detail={open.detail} thread={open.thread} outgoing={outbox[open.key] ?? []} onBack={() => choose(null)} onSettings={() => setShowSettings(true)}
+            canOpen={target => chats.some(chat => chat.key === target)} onOpen={choose} /></div>
           : <div className="hidden flex-1 items-center justify-center p-6 lg:flex"><p className="text-sm text-foreground-500">{key ? 'This conversation is no longer available. Choose another one.' : text.choose}</p></div>}
       </div>
     </div>

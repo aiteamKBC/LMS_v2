@@ -16,8 +16,8 @@ vi.mock('@/components/feature/WorkspaceShell', () => ({ WorkspaceShell: ({ child
   <Sidebar {...{ role: 'learner', look: 'learner', roleLabel: 'Learner', navItems, userName: '', userRole: '', mobileOpen: false, onCloseMobile: () => {} } as any} />{children}</> }));
 
 const time = '2026-12-30T10:00:00+00:00';
-const thread = (id: string, extra: Partial<ChatThread>): ChatThread => ({ id, kind: 'group', name: 'x', unread: 0, updatedAt: time, lastMessage: null, canSend: true, seenThrough: 0, ...extra });
-let server: { threads: ChatThread[]; calls: { call: string; body: any }[]; directory: object };
+const thread = (id: string, extra: Partial<ChatThread>): ChatThread => ({ id, kind: 'group', name: 'x', unread: 0, updatedAt: time, lastMessage: null, canSend: true, seenThrough: 0, muted: false, ...extra });
+let server: { threads: ChatThread[]; calls: { call: string; body: any }[]; directory: object; blocks: object[] };
 let account = 500;
 
 async function api(url: string, init: RequestInit = {}) {
@@ -32,17 +32,21 @@ async function api(url: string, init: RequestInit = {}) {
     server.threads = [...server.threads, opened];
     return reply(opened);
   }
+  if (path === 'blocks/' && !body) return reply({ blocks: server.blocks });
   if (path.startsWith('blocks/')) {
     const blocked = init.method === 'POST';
+    if (!blocked) server.blocks = [];
     server.threads = server.threads.map(item => (item.kind === 'peer' ? { ...item, blockedByMe: blocked, canSend: !blocked } : item));
     return reply({ blocked });
   }
+  if (path.endsWith('/mute/')) return reply({ muted: body.muted });
   if (path.endsWith('/messages/') && body) return reply({ id: 90, body: body.body, deleted: false, images: [], sender: 'Me', senderRole: 'learner', isMine: true, createdAt: time, clientId: body.clientId, replyTo: null }, 201);
   return reply({ messages: [], before: null });
 }
 
 beforeEach(() => {
-  server = { calls: [], directory: { groups: [{ id: 'G1', name: 'Group A', memberCount: 3 }], coach: { id: '9', name: 'Zed Coach' }, people: [{ id: '2', name: 'Amy Classmate' }] },
+  localStorage.clear();
+  server = { blocks: [{ id: '2', name: 'Amy Classmate' }], calls: [], directory: { groups: [{ id: 'G1', name: 'Group A', memberCount: 3 }], coach: { id: '9', name: 'Zed Coach' }, people: [{ id: '2', name: 'Amy Classmate' }] },
     threads: [thread('g', { groupId: 'G1', name: 'Group A', unread: 2 })] };
   who.account = { id: account += 1, role: 'learner', access: null };
   Object.assign(live, { handlers: null, starts: 0 });
@@ -66,6 +70,11 @@ const send = async (text: string) => {
 };
 const opened = () => server.calls.filter(({ call }) => call === 'POST threads/').map(({ body }) => body);
 
+const choose = (menu: string | RegExp, action: string) => {
+  fireEvent.click(screen.getByRole('button', { name: menu }));
+  fireEvent.click(within(screen.getByRole('group', { name: menu })).getByRole('button', { name: action }));
+};
+
 it('lists the group, the coach, then classmates, and counts unread in the sidebar', async () => {
   await show();
   expect(list().getAllByRole('button').map(row => row.textContent?.match(/Group A|Zed Coach|Amy Classmate/)?.[0])).toEqual(['Group A', 'Zed Coach', 'Amy Classmate']);
@@ -75,7 +84,8 @@ it('lists the group, the coach, then classmates, and counts unread in the sideba
 it('writes to the coach without naming one, and to a classmate by id', async () => {
   await show();
   await open(/^Zed Coach/);
-  expect(screen.queryByRole('button', { name: /^Block/ })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Options for Zed Coach' }));
+  expect(screen.queryByRole('button', { name: 'Block' })).toBeNull();
   await send('To my coach');
   await open(/^Amy Classmate/);
   await send('To a classmate');
@@ -87,12 +97,12 @@ it('writes to the coach without naming one, and to a classmate by id', async () 
 it('blocks a classmate after asking, and unblocks', async () => {
   await show();
   await open(/^Amy Classmate/);
-  fireEvent.click(screen.getByRole('button', { name: 'Block Amy Classmate' }));
+  choose('Options for Amy Classmate', 'Block');
   expect(server.calls.some(({ call }) => call.includes('blocks/'))).toBe(false);
   fireEvent.click(within(screen.getByRole('group', { name: 'Block Amy Classmate?' })).getByRole('button', { name: 'Block' }));
-  expect(await screen.findByText('You blocked Amy Classmate. Unblock to send messages.')).toBeTruthy();
+  expect(await screen.findByText(/^You blocked Amy Classmate/)).toBeTruthy();
   expect((screen.getByRole('textbox', { name: /^Message to/ }) as HTMLTextAreaElement).disabled).toBe(true);
-  const unblock = screen.getByRole('button', { name: 'Unblock Amy Classmate' }) as HTMLButtonElement;
+  const unblock = within(screen.getByText(/^You blocked/)).getByRole('button', { name: 'Unblock' }) as HTMLButtonElement;
   await waitFor(() => expect(unblock.disabled).toBe(false));
   fireEvent.click(unblock);
   await waitFor(() => expect((screen.getByRole('textbox', { name: /^Message to/ }) as HTMLTextAreaElement).disabled).toBe(false));
@@ -127,9 +137,64 @@ it('shows only groups when asked, and closes the open conversation without losin
   expect(list().getAllByRole('button')).toHaveLength(1);
   await open(/Group A/);
   fireEvent.change(screen.getByRole('textbox', { name: /^Message to/ }), { target: { value: 'half written' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Close conversation' }));
+  choose('Options for Group A', 'Close chat');
   expect(screen.queryByRole('region', { name: /^Conversation with/ })).toBeNull();
   expect(list().getByRole('button', { name: /Group A/ }).getAttribute('aria-current')).toBeNull();
   await open(/Group A/);
   expect((screen.getByRole('textbox', { name: /^Message to/ }) as HTMLTextAreaElement).value).toBe('half written');
+});
+
+it('keeps settings on this device, and unblocks from them', async () => {
+  await show();
+  const openSettings = () => fireEvent.click(screen.getByRole('button', { name: 'Chat settings' }));
+  openSettings();
+  const panel = within(screen.getByRole('region', { name: 'Chat settings' }));
+  fireEvent.click(panel.getByRole('switch', { name: 'Sound' }));
+  fireEvent.click(panel.getByRole('button', { name: 'Mint' }));
+  fireEvent.click(panel.getByRole('button', { name: 'Large' }));
+  fireEvent.click(await panel.findByRole('button', { name: 'Unblock Amy Classmate' }));
+  await panel.findByText(/You have not blocked anyone/);
+  expect(server.calls.some(({ call }) => call === 'DELETE blocks/2/')).toBe(true);
+  fireEvent.click(panel.getByRole('button', { name: 'Back to conversations' }));
+  expect(list().getAllByRole('button')).toHaveLength(3);
+  expect(document.querySelector('[data-wallpaper="mint"][data-text="large"]')).toBeTruthy();
+  expect(JSON.parse(localStorage.getItem(`kbc.chat.settings.${account}`)!)).toEqual({ sound: false, desktop: false, wallpaper: 'mint', textSize: 'large' });
+});
+
+it('turns browser notifications on only when the browser allows them', async () => {
+  const shown: any[] = [];
+  const Fake = Object.assign(function (this: any, title: string, options: object) { Object.assign(this, { title, ...options, close: () => {} }); shown.push(this); }, { permission: 'default', requestPermission: vi.fn(async () => { Fake.permission = 'denied'; return 'denied'; }) });
+  vi.stubGlobal('Notification', Fake);
+  await show();
+  fireEvent.click(screen.getByRole('button', { name: 'Chat settings' }));
+  const toggle = () => screen.getByRole('switch', { name: 'Browser notifications' });
+  await act(async () => { fireEvent.click(toggle()); });
+  expect([toggle().getAttribute('aria-checked'), shown.length]).toEqual(['false', 0]);
+  Fake.requestPermission.mockImplementation(async () => { Fake.permission = 'granted'; return 'granted'; });
+  await act(async () => { fireEvent.click(toggle()); });
+  expect([toggle().getAttribute('aria-checked'), shown[0].title]).toEqual(['true', 'Notifications are on']);
+
+  vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+  const arrive = (id: number, threadId = 'g') => live.handlers.onMessage({ type: 'message', threadId, previousId: null,
+    message: { id, body: 'Private words', deleted: false, images: [], voice: null, sender: 'Amy', senderRole: 'learner', isMine: false, createdAt: time, clientId: null, replyTo: null } });
+  await act(async () => { arrive(70); });
+  await waitFor(() => expect(shown).toHaveLength(2));
+  expect(JSON.stringify(shown[1])).not.toMatch(/Private|Amy/);
+  await act(async () => { shown[1].onclick(); });
+  expect(screen.getByRole('region', { name: 'Conversation with Group A' })).toBeTruthy();
+  // The first message of a conversation that was not in the list yet.
+  server.threads = [...server.threads, thread('c', { kind: 'coach', name: 'Zed Coach', unread: 1 })];
+  await act(async () => { arrive(80, 'c'); });
+  await waitFor(() => expect(shown).toHaveLength(3));
+  await act(async () => { shown[2].onclick(); });
+  expect(screen.getByRole('region', { name: 'Conversation with Zed Coach' })).toBeTruthy();
+  fireEvent.click(within(screen.getByRole('region', { name: 'Chat settings' })).getByRole('button', { name: 'Back to conversations' }));
+  await open(/^Group A/);
+
+  choose('Options for Group A', 'Mute');
+  await act(async () => {});
+  expect(server.calls.some(({ call, body }) => call === 'POST threads/g/mute/' && body.muted === true)).toBe(true);
+  await act(async () => { arrive(81); await new Promise(resolve => { setTimeout(resolve, 600); }); });
+  expect(shown).toHaveLength(3);
+  vi.mocked(document.hasFocus).mockRestore();
 });

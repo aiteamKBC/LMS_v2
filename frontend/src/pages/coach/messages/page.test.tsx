@@ -17,8 +17,8 @@ vi.mock('@/components/feature/WorkspaceShell', () => ({ WorkspaceShell: ({ child
 
 const at = (minute: number) => `2026-12-29T10:${String(minute).padStart(2, '0')}:00+00:00`;
 const message = (id: number, body: string, extra: Partial<ChatMessage> = {}): ChatMessage =>
-  ({ id, body, deleted: false, images: [], sender: 'Learner One', senderRole: 'learner', isMine: false, createdAt: at(id % 60), clientId: null, replyTo: null, ...extra });
-const summary = ({ id, body, deleted, images, sender, isMine, createdAt }: ChatMessage) => ({ id, body, deleted, imageCount: images.length, sender, isMine, createdAt });
+  ({ id, body, deleted: false, images: [], voice: null, sender: 'Learner One', senderRole: 'learner', isMine: false, createdAt: at(id % 60), clientId: null, replyTo: null, ...extra });
+const summary = ({ id, body, deleted, images, voice, sender, isMine, createdAt }: ChatMessage) => ({ id, body, deleted, imageCount: images.length, voice, sender, isMine, createdAt });
 
 /** A small stand-in for the API. */
 let server: { threads: ChatThread[]; messages: Record<string, ChatMessage[]>; fail: string | null; calls: string[]; hold: Promise<void> | null };
@@ -35,13 +35,14 @@ async function api(url: string, init: RequestInit = {}) {
   if (path === 'members/?groupId=G1') return reply({ members: [{ id: '9', name: 'Coach Me', role: 'coach', isMe: true }, { id: '1', name: 'Learner One', role: 'learner', isMe: false }, { id: '7', name: 'Not Mine', role: 'learner', isMe: false }] });
   if (path === 'threads/') {
     if (!body) return reply({ threads: server.threads });
-    const opened = { id: 'new', kind: 'coach', name: 'Learner Two', unread: 0, updatedAt: at(1), lastMessage: null, canSend: true, seenThrough: 0, recipientId: body.recipientId } as ChatThread;
+    const opened = { id: 'new', kind: 'coach', name: 'Learner Two', unread: 0, updatedAt: at(1), lastMessage: null, canSend: true, seenThrough: 0, muted: false, recipientId: body.recipientId } as ChatThread;
     server.threads = [...server.threads, opened];
     server.messages.new = [];
     return reply(opened);
   }
   if (init.method === 'DELETE') return reply(message(Number(path.split('/')[1]), '', { deleted: true, isMine: true }));
   const [, id, action, query] = path.match(/^(?:threads|messages)\/([^/]+)\/(\w+)\/(.*)$/)!;
+  if (action === 'mute') return reply({ muted: body.muted });
   if (action === 'read') return reply({ readThrough: body.messageId });
   if (action === 'report') return reply({ id: 1 }, 201);
   const all = server.messages[id];
@@ -55,15 +56,16 @@ async function api(url: string, init: RequestInit = {}) {
   const existing = all.find(item => item.clientId === body.clientId);
   if (existing) return reply(existing);
   const quoted = all.find(item => item.id === body.replyTo);
-  const saved = message(900 + server.calls.length, body.body, { isMine: true, sender: 'Coach', senderRole: 'coach', clientId: body.clientId,
+  const saved = message(900 + server.calls.length, body.body ?? '', { isMine: true, sender: 'Coach', senderRole: 'coach', clientId: body.clientId,
     images: (form?.getAll('images') ?? []).map((_, index) => ({ id: `p${index}`, width: 40, height: 20 })),
-    replyTo: quoted ? { id: quoted.id, body: quoted.body, deleted: false, imageCount: 0, sender: quoted.sender, isMine: quoted.isMine } : null });
+    voice: form?.has('voice') ? { seconds: 3 } : null,
+    replyTo: quoted ? { id: quoted.id, body: quoted.body, deleted: false, imageCount: 0, voice: quoted.voice, sender: quoted.sender, isMine: quoted.isMine } : null });
   all.push(saved);
   return reply(saved, 201);
 }
 
 const thread = (id: string, kind: 'group' | 'coach', other: string, unread: number, last: ChatMessage): ChatThread => ({
-  id, kind, name: other, unread, updatedAt: last.createdAt, lastMessage: summary(last), canSend: true, seenThrough: 0,
+  id, kind, name: other, unread, updatedAt: last.createdAt, lastMessage: summary(last), canSend: true, seenThrough: 0, muted: false,
   ...(kind === 'group' ? { groupId: other } : { recipientId: other }),
 });
 
@@ -93,6 +95,11 @@ const write = (text: string) => {
 };
 const arrive = (threadId: string, previousId: number | null, item: ChatMessage) => act(async () => live.handlers.onMessage({ type: 'message', threadId, previousId, message: item }));
 const badge = () => screen.getAllByRole('link', { name: /Messages/ })[0].textContent;
+
+const choose = (menu: string | RegExp, action: string, index = 0) => {
+  fireEvent.click(screen.getAllByRole('button', { name: menu })[index]);
+  fireEvent.click(within(screen.getByRole('group', { name: menu })).getByRole('button', { name: action }));
+};
 
 it('puts unread first, includes learners with no conversation, and searches', async () => {
   await show();
@@ -180,7 +187,7 @@ it('replies to a message, keeps the reply with the draft, and sends it once', as
   await show();
   await open(/^Group A/);
   await screen.findByText('Old group text');
-  fireEvent.click(screen.getAllByRole('button', { name: 'Reply to Learner One' })[0]);
+  choose('Options for this message from Learner One', 'Reply');
   const box = () => screen.getByRole('textbox', { name: /^Message to/ });
   fireEvent.change(box(), { target: { value: 'My answer' } });
   // The same text without its quote could mean something else, so both survive a change of conversation.
@@ -201,7 +208,8 @@ it('replies to a message, keeps the reply with the draft, and sends it once', as
 it('cancels a reply with Escape and keeps the text', async () => {
   await show();
   await open(/^Learner One/);
-  fireEvent.click(await screen.findByRole('button', { name: 'Reply to Learner One' }));
+  await screen.findByRole('button', { name: 'Options for this message from Learner One' });
+  choose('Options for this message from Learner One', 'Reply');
   const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: /^Message to/ });
   fireEvent.change(box, { target: { value: 'Keep me' } });
   fireEvent.keyDown(box, { key: 'Escape' });
@@ -211,7 +219,7 @@ it('cancels a reply with Escape and keeps the text', async () => {
 
 it('deletes my recent message after asking, and hides one deleted by somebody else', async () => {
   const now = new Date().toISOString();
-  const quote = { id: 3, body: 'Their words', deleted: false, imageCount: 0, sender: 'Learner One', isMine: false };
+  const quote = { id: 3, body: 'Their words', deleted: false, imageCount: 0, voice: null, sender: 'Learner One', isMine: false };
   server.messages.g = [message(2, 'Mine but old', { isMine: true, createdAt: new Date(Date.now() - 61 * 60_000).toISOString() }), message(3, 'Their words', { createdAt: now }),
     message(4, 'Mine and new', { isMine: true, createdAt: now, replyTo: quote })];
   server.threads[0] = { ...server.threads[0], lastMessage: summary(server.messages.g[2]) };
@@ -219,7 +227,10 @@ it('deletes my recent message after asking, and hides one deleted by somebody el
   await open(/^Group A/);
   const log = within(await screen.findByRole('log'));
   await log.findByText('Mine and new');
-  fireEvent.click(log.getByRole('button', { name: 'Delete your message' })); // only the new one offers it
+  fireEvent.click(log.getAllByRole('button', { name: 'Options for your message' })[0]);
+  expect(within(screen.getByRole('group', { name: 'Options for your message' })).queryByRole('button', { name: 'Delete' })).toBeNull(); // too old
+  fireEvent.click(log.getAllByRole('button', { name: 'Options for your message' })[0]);
+  choose('Options for your message', 'Delete', 1);
   expect(server.calls.some(call => call.startsWith('DELETE'))).toBe(false);
   fireEvent.click(within(log.getByRole('group', { name: 'Delete this message?' })).getByRole('button', { name: 'Delete' }));
   await waitFor(() => expect(screen.queryByText('Mine and new')).toBeNull()); // nor in the list
@@ -230,7 +241,7 @@ it('deletes my recent message after asking, and hides one deleted by somebody el
   await act(async () => live.handlers.onDeleted({ type: 'deleted', threadId: 'g', messageId: 3 }));
   expect(log.queryByText('Their words')).toBeNull();
   expect(log.getAllByText('This message was deleted')).toHaveLength(3);
-  expect(log.getAllByRole('button', { name: 'Report this message from Learner One' })).toHaveLength(2); // what it said can still be reported
+  expect(log.getAllByRole('button', { name: 'Options for this message from Learner One' })).toHaveLength(2); // what it said can still be reported
   expect(server.calls.slice(before)).toEqual(['POST threads/g/read/']);
 });
 
@@ -260,6 +271,48 @@ it('sends chosen pictures without text, and retries them with the same reference
   expect(new Set(forms.map(init => (init!.body as FormData).get('clientId'))).size).toBe(1);
   expect(Object.keys(forms[0]!.headers!)).toEqual(['X-Requested-With']);
   expect(rows().find(row => row?.includes('Group A'))).toContain('📷 Photo');
+});
+
+it('records a voice message, sends it once, and releases the microphone', async () => {
+  const track = { stop: vi.fn() };
+  class Recorder {
+    state = 'inactive'; mimeType = 'audio/webm'; ondataavailable: any; onstop: any; stream: any;
+    constructor(stream: any) { this.stream = stream; }
+    start() { this.state = 'recording'; }
+    stop() { this.state = 'inactive'; window.setTimeout(() => { this.ondataavailable({ data: new Blob(['sound']) }); this.onstop(); }); }
+  }
+  vi.stubGlobal('MediaRecorder', Recorder);
+  const ask = vi.fn(async () => ({ getTracks: () => [track] }));
+  vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { mediaDevices: { getUserMedia: ask } }));
+  const record = async (seconds: number) => {
+    fireEvent.click(screen.getByRole('button', { name: 'Record a voice message' }));
+    await screen.findByText(/^Recording…/);
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + seconds * 1000);
+  };
+  await show();
+  await open(/^Group A/);
+  await record(3);
+  fireEvent.click(screen.getByRole('button', { name: 'Discard recording' }));
+  expect(track.stop).toHaveBeenCalledTimes(1);
+  expect(server.calls.some(call => call === 'POST threads/g/messages/')).toBe(false);
+  vi.mocked(Date.now).mockRestore();
+  await record(3);
+  server.fail = 'g/messages/';
+  fireEvent.click(screen.getByRole('button', { name: 'Send voice message' }));
+  vi.mocked(Date.now).mockRestore();
+  await screen.findByText(/Not sent. It broke./);
+  expect(track.stop).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('🎤 Voice message (0:03)')).toBeTruthy();
+  server.fail = null;
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await screen.findByRole('group', { name: 'Voice message from you, 0:03' });
+  const forms = vi.mocked(fetch).mock.calls.map(([, init]) => init?.body).filter(body => body instanceof FormData);
+  expect(forms.map(form => [...form.keys()])).toEqual([['clientId', 'voice'], ['clientId', 'voice']]);
+  expect(forms[0].get('clientId')).toBe(forms[1].get('clientId'));
+  expect(rows().find(row => row?.includes('Group A'))).toContain('🎤 Voice message (0:03)');
+  fireEvent.change(screen.getByRole('textbox', { name: /^Message to/ }), { target: { value: 'text' } });
+  expect(screen.queryByRole('button', { name: 'Record a voice message' })).toBeNull();
 });
 
 it('marks my messages as read when everyone has read them', async () => {
@@ -348,7 +401,8 @@ it('loads older messages on request', async () => {
 it('reports a message from somebody else', async () => {
   await show();
   await open(/^Learner One/);
-  fireEvent.click(await screen.findByRole('button', { name: 'Report this message from Learner One' }));
+  await screen.findByRole('button', { name: 'Options for this message from Learner One' });
+  choose('Options for this message from Learner One', 'Report');
   fireEvent.change(screen.getByRole('combobox'), { target: { value: 'safety' } });
   fireEvent.click(screen.getByRole('button', { name: 'Send report' }));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Send report' })).toBeNull());

@@ -77,7 +77,7 @@ def _save(name, content):
     container = settings.AZURE_CHAT_IMAGES_CONTAINER
 
     def upload():
-        evidence_storage.upload_blob(BytesIO(content), container, name, 'image/jpeg', overwrite=False, retry_total=1)
+        evidence_storage.upload_blob(BytesIO(content), container, name, 'audio/mp4' if name.endswith('.m4a') else 'image/jpeg', overwrite=False, retry_total=1)
     try:
         upload()
     except ResourceNotFoundError:  # Azure only, the first time

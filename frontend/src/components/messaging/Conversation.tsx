@@ -1,22 +1,26 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
-import { ArrowDown, ArrowLeft, Ban, Check, CheckCheck, ChevronDown, Clock, Flag, ImagePlus, Reply, Send, Trash2, X } from 'lucide-react';
-import { imageUrl, type ChatMessage, type ChatThread, type QuotedMessage } from '@/api/messaging';
+import { ArrowDown, ArrowLeft, Ban, Bell, BellOff, Check, CheckCheck, ChevronDown, Clock, Flag, ImagePlus, Info, Mic, MoreVertical, Reply, Send, Settings, Trash2, X } from 'lucide-react';
+import { imageUrl, voiceUrl, type ChatMessage, type ChatThread, type QuotedMessage } from '@/api/messaging';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useToast } from '@/hooks/useToast';
-import { discardMessage, drafts, markRead, sendMessage, type ChatTarget, type OutgoingMessage } from '@/lib/messagingStore';
+import { setViewing } from '@/lib/chatAlerts';
+import { discardMessage, drafts, markRead, sendMessage, setBlocked, setMuted, type ChatTarget, type OutgoingMessage } from '@/lib/messagingStore';
 import { Avatar } from './Avatar';
 import { BlockLearner } from './BlockLearner';
+import { ChatMenu, type ChatAction } from './ChatMenu';
 import styles from './Chat.module.css';
-import { dayOf, timeOf } from './dates';
+import { clock, dayOf, timeOf } from './dates';
 import { DeleteMessage } from './DeleteMessage';
 import { EmojiButton } from './EmojiButton';
 import { GroupMembers } from './GroupMembers';
 import { LocalPicture, Pictures } from './Pictures';
-import { DELETED } from './preview';
+import { DELETED, previewText } from './preview';
 import { Quote } from './Quote';
 import { ReportMessage } from './ReportMessage';
 import { toneOf } from './tones';
 import { useConversation } from './useConversation';
+import { canRecord, MAX_VOICE_SECONDS, useRecorder } from './useRecorder';
+import { VoiceMessage } from './VoiceMessage';
 
 const MAX_BODY = 4000;
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -45,13 +49,14 @@ function useVisible() {
 }
 
 /** Mount one per target (`key={target.key}`). */
-export function Conversation({ target, name, detail, thread, outgoing, onBack, canOpen, onOpen }: {
+export function Conversation({ target, name, detail, thread, outgoing, onBack, onSettings, canOpen, onOpen }: {
   target: ChatTarget;
   name: string;
   detail: string;
   thread: ChatThread | undefined;
   outgoing: OutgoingMessage[];
   onBack: () => void;
+  onSettings: () => void;
   /** Whether this person can start a private conversation with that target. */
   canOpen: (key: string) => boolean;
   onOpen: (key: string) => void;
@@ -67,6 +72,7 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
   const [atEnd, setAtEnd] = useState(true);
   const visible = useVisible();
   const toast = useToast();
+  const recorder = useRecorder(message => toast.error('Voice message not recorded', message));
   const picker = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLOListElement>(null);
@@ -110,6 +116,38 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
     if (threadId && newestId && unread && atEnd && visible) markRead(threadId, newestId);
   }, [threadId, newestId, unread, atEnd, visible]);
 
+  useEffect(() => (threadId ? setViewing(threadId) : undefined), [threadId]);
+  const muted = Boolean(thread?.muted);
+  const canSend = thread?.canSend !== false;
+  const blocked = Boolean(thread?.blockedByMe);
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const change = async (action: Promise<void>, problem: string) => {
+    setBusy(true);
+    try {
+      await action;
+    } catch (failure) {
+      toast.error(problem, failure instanceof Error ? failure.message : 'Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const unblock = () => void change(setBlocked(target, false), 'Not unblocked');
+
+  const actions: ChatAction[] = [
+    ...(target.groupId ? [{ label: showMembers ? 'Hide members' : 'Group members', icon: Info, onChoose: () => setShowMembers(!showMembers) }] : []),
+    { label: muted ? 'Unmute' : 'Mute', icon: muted ? Bell : BellOff, disabled: busy, onChoose: () => void change(setMuted(target, !muted), muted ? 'Still muted' : 'Not muted') },
+    { label: 'Chat settings', icon: Settings, onChoose: onSettings },
+    ...(target.kind === 'peer' ? [{ label: blocked ? 'Unblock' : 'Block', icon: Ban, danger: !blocked, disabled: busy, onChoose: blocked ? unblock : () => setAsking(true) }] : []),
+    { label: 'Close chat', icon: X, onChoose: onBack },
+  ];
+  const actionsFor = (message: ChatMessage): ChatAction[] => [
+    ...(canSend && !message.deleted ? [{ label: 'Reply', icon: Reply, onChoose: () => reply(message) }] : []),
+    ...(message.isMine && !message.deleted && Date.now() - Date.parse(message.createdAt) < DELETE_MS
+      ? [{ label: 'Delete', icon: Trash2, danger: true, onChoose: () => setDeleting(message.id) }] : []),
+    ...(message.isMine ? [] : [{ label: 'Report', icon: Flag, danger: true, onChoose: () => setReporting(message.id) }]),
+  ];
+
   const write = (body: string, answering: QuotedMessage | null = replyTo, pictures: File[] = images) => {
     setDraft(body);
     setReplyTo(answering);
@@ -134,8 +172,8 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
     attach(files);
   };
 
-  const reply = ({ id, body, deleted, images: pictures, sender, isMine }: ChatMessage) => {
-    write(draft, { id, body, deleted, imageCount: pictures.length, sender, isMine });
+  const reply = ({ id, body, deleted, images: pictures, voice, sender, isMine }: ChatMessage) => {
+    write(draft, { id, body, deleted, imageCount: pictures.length, voice, sender, isMine });
     box.current?.focus();
   };
 
@@ -175,6 +213,15 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
     void sendMessage(target, { body, replyTo, images });
   };
 
+  const sendVoice = async () => {
+    const voice = await recorder.finish();
+    if (!voice) return;
+    setAtEnd(true);
+    toEnd();
+    write(draft, null);
+    void sendMessage(target, { body: '', replyTo, voice });
+  };
+
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'Escape' && replyTo) { write(draft, null); return; }
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -183,7 +230,6 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
   };
 
   const held = new Set(messages.map(message => message.id));
-  const canSend = thread?.canSend !== false;
   const blank = !messages.length && !waiting.length;
 
   return (
@@ -198,8 +244,10 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
               {detail}<ChevronDown size={14} aria-hidden="true" className={showMembers ? 'rotate-180' : ''} /></button>
             : <p className="text-xs text-foreground-500">{detail}</p>}
         </div>
-        {target.kind === 'peer' && <BlockLearner target={target} name={name} blocked={Boolean(thread?.blockedByMe)} />}
-        <div className="hidden lg:block"><button type="button" onClick={onBack} aria-label="Close conversation" title="Close" className="flex h-9 w-9 items-center justify-center rounded-full text-foreground-500 hover:bg-primary-50 hover:text-primary-700"><X size={18} aria-hidden="true" /></button></div>
+        {muted && <span title="Muted" className="text-foreground-500"><BellOff size={16} aria-hidden="true" /><span className="sr-only">Muted</span></span>}
+        <ChatMenu label={`Options for ${name}`} trigger={<MoreVertical size={19} aria-hidden="true" />} actions={actions}
+          triggerClassName={`${styles.round} text-foreground-600 hover:bg-primary-50`} />
+        {asking && !blocked && <BlockLearner target={target} name={name} onClose={() => setAsking(false)} />}
       </header>
       {showMembers && target.groupId && <GroupMembers groupId={target.groupId} canOpen={canOpen} onOpen={onOpen} />}
 
@@ -222,6 +270,7 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
               const heading = dayOf(message.createdAt);
               const first = !follows(above, message);
               const other = Boolean(target.groupId) && !message.isMine;
+              const options = actionsFor(message);
               const read = message.isMine && message.id <= (thread?.seenThrough ?? 0);
               return <Fragment key={message.id}>
                 {(!above || dayOf(above.createdAt) !== heading) && <li className="flex justify-center py-3"><span className={`${styles.day} text-foreground-600`}>{heading}</span></li>}
@@ -234,6 +283,7 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
                         : <span className="sr-only">{message.isMine ? 'You' : message.sender}</span>}
                       {message.replyTo && <Quote message={message.replyTo} onOpen={held.has(message.replyTo.id) ? () => goTo(message.replyTo!.id) : undefined} />}
                       {message.images.length > 0 && <Pictures images={message.images} sender={message.isMine ? 'you' : message.sender} urlOf={imageUrl} />}
+                      {message.voice && <VoiceMessage url={voiceUrl(message.id)} seconds={message.voice.seconds} sender={message.isMine ? 'you' : message.sender} />}
                       {message.deleted
                         ? <p className="flex min-w-0 items-center gap-1.5 italic opacity-80"><Ban size={14} aria-hidden="true" />{DELETED}</p>
                         : message.body && <p dir="auto" className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{message.body}</p>}
@@ -242,17 +292,8 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
                           ? <span title={target.groupId ? 'Read by everyone' : 'Read'}><CheckCheck size={14} aria-hidden="true" className={styles.read} /><span className="sr-only">Read</span></span>
                           : <span title="Sent"><Check size={13} aria-hidden="true" /><span className="sr-only">Sent</span></span>)}</span>
                     </div>
-                    <div className="flex shrink-0 self-center">
-                    {canSend && !message.deleted && <button type="button" onClick={() => reply(message)} title="Reply"
-                      aria-label={`Reply to ${message.isMine ? 'your message' : message.sender}`}
-                      className={`${styles.round} ${styles.tiny} ${styles.onHover} text-foreground-500 hover:bg-primary-50 hover:text-primary-700`}><Reply size={15} aria-hidden="true" /></button>}
-                    {message.isMine && !message.deleted && Date.now() - Date.parse(message.createdAt) < DELETE_MS && <button type="button"
-                      onClick={() => setDeleting(deleting === message.id ? null : message.id)} aria-expanded={deleting === message.id} aria-label="Delete your message" title="Delete"
-                      className={`${styles.round} ${styles.tiny} ${styles.onHover} text-foreground-500 hover:bg-primary-50 hover:text-red-700`}><Trash2 size={14} aria-hidden="true" /></button>}
-                    {!message.isMine && <button type="button" onClick={() => setReporting(reporting === message.id ? null : message.id)} aria-expanded={reporting === message.id}
-                      aria-label={`Report this message from ${message.sender}`} title="Report"
-                      className={`${styles.round} ${styles.tiny} ${styles.onHover} text-foreground-500 hover:bg-primary-50 hover:text-primary-700`}><Flag size={14} aria-hidden="true" /></button>}
-                    </div>
+                    {options.length > 0 && <ChatMenu label={message.isMine ? 'Options for your message' : `Options for this message from ${message.sender}`} actions={options}
+                      trigger={<ChevronDown size={17} aria-hidden="true" />} triggerClassName={`${styles.round} ${styles.tiny} ${styles.onHover} self-center text-foreground-500 hover:bg-primary-50 hover:text-primary-700`} />}
                   </div>
                   {deleting === message.id && !message.deleted && threadId && <DeleteMessage threadId={threadId} message={message} onClose={() => setDeleting(null)} />}
                   {reporting === message.id && <ReportMessage message={message} onClose={() => setReporting(null)} />}
@@ -263,6 +304,7 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
               <div className={`${styles.bubble} ${styles.mine} max-w-[90%] md:max-w-[70%]`}>
                 {item.replyTo && <Quote message={item.replyTo} />}
                 {item.images.length > 0 && <div className="flex flex-wrap gap-1 py-1">{item.images.map((file, index) => <LocalPicture key={index} file={file} className={styles.chosen} />)}</div>}
+                {item.voice && <p>{previewText({ ...item, deleted: false, imageCount: 0 })}</p>}
                 {item.body && <p dir="auto" className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{item.body}</p>}
                 {item.failed === null && <span className={styles.meta}><Clock size={12} aria-hidden="true" /><span className="sr-only">Sending…</span></span>}
               </div>
@@ -290,7 +332,15 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
               className={`${styles.round} ${styles.remove} absolute -right-1.5 -top-1.5 bg-black/70 text-white hover:bg-black`}><X size={13} aria-hidden="true" /></button>
           </li>)}
         </ul>}
-        <div className="flex items-end gap-1">
+        {recorder.state !== 'idle' && canSend ? <div role="group" aria-label="Voice recording" className="flex items-center gap-2">
+          <button type="button" onClick={recorder.cancel} aria-label="Discard recording" title="Discard" className={`${styles.round} text-red-700 hover:bg-primary-50`}><Trash2 size={20} aria-hidden="true" /></button>
+          {recorder.state === 'recording' && <span aria-hidden="true" className={styles.recording} />}
+          <span className="text-sm tabular-nums text-foreground-900">{clock(recorder.seconds)}</span>
+          <span role="status" className="min-w-0 flex-1 truncate text-sm text-foreground-600">{recorder.state === 'starting' ? 'Allow the microphone to start…'
+            : recorder.state === 'full' ? 'Recording stopped. Send it or discard it.' : `Recording… up to ${MAX_VOICE_SECONDS / 60} minutes`}</span>
+          <button type="button" disabled={recorder.state === 'starting'} onClick={() => void sendVoice()} aria-label="Send voice message" title="Send"
+            className={`${styles.round} bg-primary-700 text-white hover:bg-primary-800 disabled:opacity-60`}><Send size={18} aria-hidden="true" /></button>
+        </div> : <div className="flex items-end gap-1">
           <EmojiButton disabled={!canSend} onPick={addEmoji} />
           <input ref={picker} type="file" multiple hidden accept={IMAGE_TYPES.join(',')} aria-label="Choose pictures"
             onChange={event => { attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
@@ -299,12 +349,13 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, c
           <textarea ref={box} dir="auto" rows={1} maxLength={MAX_BODY} value={draft} onChange={event => write(event.target.value)} onKeyDown={onKeyDown} onPaste={onPaste}
             disabled={!canSend} aria-label={`Message to ${name}`} placeholder="Write a message"
             className={`${styles.box} min-w-0 flex-1 border border-[var(--kbc-border)] bg-[var(--kbc-surface)] text-foreground-900`} />
-          <button type="submit" disabled={(!draft.trim() && !images.length) || !canSend} aria-label="Send" title="Send"
+          {!draft.trim() && !images.length && canRecord() ? <button type="button" disabled={!canSend} onClick={() => void recorder.start()} aria-label="Record a voice message" title="Record a voice message"
+            className={`${styles.round} bg-primary-700 text-white hover:bg-primary-800 disabled:opacity-60`}><Mic size={19} aria-hidden="true" /></button> : <button type="submit" disabled={(!draft.trim() && !images.length) || !canSend} aria-label="Send" title="Send"
             className={`${styles.round} bg-primary-700 text-white hover:bg-primary-800 disabled:cursor-not-allowed disabled:opacity-60`}>
-            <Send size={18} aria-hidden="true" /></button>
-        </div>
+            <Send size={18} aria-hidden="true" /></button>}
+        </div>}
         {(!canSend || draft.length > MAX_BODY - 200) && <p role="status" className="mt-1 px-2 text-xs text-foreground-600">{!canSend
-          ? (thread?.blockedByMe ? `You blocked ${name}. Unblock to send messages.` : 'Messages cannot be sent in this conversation.')
+          ? (blocked ? <>You blocked {name}. <button type="button" disabled={busy} onClick={unblock} className={link}>Unblock</button> to send messages.</> : 'Messages cannot be sent in this conversation.')
           : `${MAX_BODY - draft.length} characters left`}</p>}
       </form>
     </section>

@@ -32,6 +32,8 @@ interface Handlers {
   /** Listening has just started or resumed: load what may have been missed. */
   onSync: () => void;
   onStatus?: (status: RealtimeStatus) => void;
+  /** How long to go on listening while the page is hidden. */
+  hiddenMs?: () => number;
 }
 
 interface Details {
@@ -65,7 +67,7 @@ async function fetchDetails(): Promise<Details> {
 const base64Url = (value: string) => btoa(value).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 /** Listen until the returned function is called. Pauses while the page stays hidden. */
-export function listenForMessages({ onMessage, onRead, onDeleted, onSync, onStatus }: Handlers): () => void {
+export function listenForMessages({ onMessage, onRead, onDeleted, onSync, onStatus, hiddenMs = () => HIDDEN_MS }: Handlers): () => void {
   let socket: WebSocket | null = null;
   let run = 0; // a newer run makes every callback of an older one do nothing
   let failures = 0;
@@ -165,7 +167,7 @@ export function listenForMessages({ onMessage, onRead, onDeleted, onSync, onStat
 
   const visibility = () => {
     window.clearTimeout(hidden);
-    if (document.hidden) hidden = window.setTimeout(close, HIDDEN_MS);
+    if (document.hidden) hidden = window.setTimeout(close, hiddenMs());
     else if (!running) void open();
   };
   document.addEventListener('visibilitychange', visibility);

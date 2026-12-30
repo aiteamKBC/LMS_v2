@@ -102,6 +102,11 @@ class People(unittest.TestCase):
             'images': [SimpleUploadedFile('photo.jpg', content) for content in contents]},
             headers={'X-Requested-With': 'XMLHttpRequest'})
 
+    def send_voice(self, account, thread, content, client_id=None, **data):
+        return self.clients[account.pk].post(f'{BASE}threads/{thread}/messages/', {
+            'clientId': client_id or str(uuid.uuid4()), **data, 'voice': SimpleUploadedFile('voice.webm', content)},
+            headers={'X-Requested-With': 'XMLHttpRequest'})
+
     def read(self, account, thread, message):
         response = self.post(account, f'threads/{thread}/read/', {'messageId': message})
         self.assertEqual(response.status_code, 200, response.content)
@@ -292,7 +297,7 @@ class MessagingTests(People):
         reference = str(uuid.uuid4())
         answer = self.say(self.b, thread, 'Yes', reference, replyTo=question['id'])
         self.assertEqual(answer.status_code, 201)
-        quote = {'id': question['id'], 'body': 'س' * 200, 'deleted': False, 'imageCount': 0, 'sender': 'Learner 1', 'isMine': False}
+        quote = {'id': question['id'], 'body': 'س' * 200, 'deleted': False, 'imageCount': 0, 'voice': None, 'sender': 'Learner 1', 'isMine': False}
         self.assertEqual(answer.json()['replyTo'], quote)
         self.assertEqual([row['replyTo'] for row in self.get(self.a, f'threads/{thread}/messages/').json()['messages']],
                          [None, {**quote, 'isMine': True}])
@@ -320,7 +325,7 @@ class MessagingTests(People):
             self.assertEqual((answer.status_code, answer.json()['body'], answer.json()['deleted']), (200, '', True))
         page = self.get(self.b, f'threads/{thread}/messages/')
         self.assertEqual([row['deleted'] for row in page.json()['messages']], [True, False, True])
-        self.assertEqual(page.json()['messages'][1]['replyTo'], {'id': message, 'body': '', 'deleted': True, 'imageCount': 0, 'sender': 'Learner 1', 'isMine': False})
+        self.assertEqual(page.json()['messages'][1]['replyTo'], {'id': message, 'body': '', 'deleted': True, 'imageCount': 0, 'voice': None, 'sender': 'Learner 1', 'isMine': False})
         self.assertIsNone(page.json()['messages'][2]['replyTo'])
         listing = self.get(self.b, 'threads/')
         self.assertTrue(next(row for row in listing.json()['threads'] if row['id'] == thread)['lastMessage']['deleted'])
@@ -437,6 +442,21 @@ class MessagingTests(People):
         self.assertEqual(one_chat_only(None), [])
         with override_settings(KBC_MOBILE_COMMS_ENABLED=True):
             self.assertEqual([item.id for item in one_chat_only(None)], ['messaging.E001'])
+
+    def test_mute_is_personal_and_changes_nothing_else(self):
+        thread = self.open(self.a, kind='group')
+        self.assertFalse(self.listed(self.b)[thread]['muted'])
+        self.assertEqual(self.post(self.b, f'threads/{thread}/mute/', {'muted': True}).json(), {'muted': True})
+        message = self.say(self.a, thread).json()['id']
+        mine, other = self.listed(self.b)[thread], self.listed(self.a)[thread]
+        self.assertEqual((mine['muted'], mine['unread'], other['muted'], other['seenThrough']), (True, 1, False, 0))
+        self.read(self.b, thread, message)
+        self.assertEqual((self.listed(self.b)[thread]['muted'], self.listed(self.b)[thread]['unread']), (True, 0))
+        self.post(self.b, f'threads/{thread}/mute/', {'muted': False})
+        self.assertEqual((self.listed(self.b)[thread]['muted'], self.listed(self.b)[thread]['unread']), (False, 0))
+        for data in ({}, {'muted': 1}, {'muted': 'yes'}, {'muted': True, 'accountId': 1}):
+            self.assertEqual(self.post(self.b, f'threads/{thread}/mute/', data).status_code, 400, data)
+        self.assertEqual(self.post(self.c, f'threads/{thread}/mute/', {'muted': True}).status_code, 403)
 
     def test_query_count_does_not_grow_with_the_caseload(self):
         def measure():

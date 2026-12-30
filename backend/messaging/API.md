@@ -10,7 +10,8 @@ screens and API client from this file now. The staging address and test accounts
 will follow. Push notifications are not built yet (see the end).
 
 **Added on 30 December:** `GET members/`, `replyTo` on messages, read ticks
-(`seenThrough` and the live `read` event), deleting a message (`deleted`), and pictures (`images`).
+(`seenThrough` and the live `read` event), deleting a message (`deleted`), pictures (`images`),
+voice messages (`voice`), and muting (`muted`).
 
 ## Contents
 
@@ -110,6 +111,8 @@ connection and clear chat data from the phone when the user signs out.
 | GET | `threads/{threadId}/messages/` | Read messages |
 | POST | `threads/{threadId}/messages/` | Send a message |
 | POST | `threads/{threadId}/read/` | Mark as read |
+| POST | `threads/{threadId}/mute/` | Mute or unmute |
+| GET | `messages/{messageId}/voice/` | One voice message |
 | GET | `images/{imageId}/` | One picture |
 | DELETE | `messages/{messageId}/` | Delete my own message |
 | POST | `messages/{messageId}/report/` | Report a message |
@@ -227,6 +230,7 @@ that, always with 200. It is safe to call again. Response for a classmate:
   "updatedAt": "2026-12-29T09:02:17.015410+00:00",
   "lastMessage": null,
   "seenThrough": 0,
+  "muted": false,
   "canSend": true,
   "recipientId": "2",
   "blockedByMe": false
@@ -253,11 +257,13 @@ it with `POST threads/`, so also offer the group, coach and classmates from
         "body": "Hi, can we study together?",
         "deleted": false,
         "imageCount": 0,
+        "voice": null,
         "sender": "Learner 2",
         "isMine": false,
         "createdAt": "2026-12-29T09:02:18.971216+00:00"
       },
       "seenThrough": 0,
+      "muted": false,
       "canSend": true,
       "recipientId": "2",
       "blockedByMe": false
@@ -273,11 +279,13 @@ it with `POST threads/`, so also offer the group, coach and classmates from
         "body": "Welcome to the group",
         "deleted": false,
         "imageCount": 0,
+        "voice": null,
         "sender": "Coach 900",
         "isMine": false,
         "createdAt": "2026-12-29T09:02:18.319572+00:00"
       },
       "seenThrough": 1,
+      "muted": false,
       "groupId": "G1",
       "canSend": true
     },
@@ -289,6 +297,7 @@ it with `POST threads/`, so also offer the group, coach and classmates from
       "updatedAt": "2026-12-29T09:02:16.915569+00:00",
       "lastMessage": null,
       "seenThrough": 0,
+      "muted": false,
       "canSend": true
     }
   ]
@@ -301,6 +310,7 @@ it with `POST threads/`, so also offer the group, coach and classmates from
 | `unread` | Messages from other people that this person has not read |
 | `lastMessage` | `null` when there are no messages. Its `id` lets you compare it with a live message |
 | `seenThrough` | The last message that everyone else in the conversation has read, or 0. See [Read ticks](#read-ticks) |
+| `muted` | This person muted the conversation. Show no alert for it, but still count it as unread |
 | `canSend` | `false` when either classmate has blocked the other. Hide the message box |
 | `groupId` | Only in `group` |
 | `recipientId`, `blockedByMe` | Only in `peer`. A coach also gets `recipientId`, the learner, in `coach` |
@@ -319,6 +329,7 @@ Returns up to 50 messages, oldest first.
       "body": "Hello everyone",
       "deleted": false,
       "images": [],
+      "voice": null,
       "sender": "Learner 1",
       "senderRole": "learner",
       "isMine": true,
@@ -331,6 +342,7 @@ Returns up to 50 messages, oldest first.
       "body": "Welcome to the group",
       "deleted": false,
       "images": [],
+      "voice": null,
       "sender": "Coach 900",
       "senderRole": "coach",
       "isMine": false,
@@ -341,6 +353,7 @@ Returns up to 50 messages, oldest first.
         "body": "Hello everyone",
         "deleted": false,
         "imageCount": 0,
+        "voice": null,
         "sender": "Learner 1",
         "isMine": true
       }
@@ -365,6 +378,7 @@ To load older messages, pass the `before` number you received:
   "body": "Hello everyone",
   "deleted": false,
   "images": [],
+  "voice": null,
   "sender": "Learner 1",
   "senderRole": "learner",
   "isMine": true,
@@ -431,12 +445,50 @@ A picture never changes, so keep it on the phone instead of loading it again.
 Remove it when its message is deleted and when the user signs out. 403 means that
 the message was deleted or the person is no longer in the conversation.
 
+### Sending a voice message
+
+Use the same `POST threads/{threadId}/messages/` as a form (`multipart/form-data`):
+
+| Form field | Value |
+|---|---|
+| `voice` | The recording, one file |
+| `clientId` | As above. A retry must send the same file |
+| `replyTo` | Optional. Leave it out when it is not a reply |
+
+- Up to 5 minutes and 10 MB. Stop recording at 5 minutes.
+- Send AAC (`.m4a`) or Opus (`.webm`, `.ogg`). The server converts every recording
+  to the same AAC `.m4a`, so each phone and browser can play it. WAV and MP3 are refused.
+- A voice message has no text or pictures. Sending `body` or `images` with it returns 400.
+- 400 means the recording was refused; `error` says why and can be shown. 503 means that it
+  cannot be saved at the moment; let the user retry.
+
+In messages, `lastMessage` and `replyTo`, `voice` is `null` or the length:
+
+```json
+{"voice": {"seconds": 12}}
+```
+
+`body` is then empty, so show something like "Voice message (0:12)".
+
+### `GET messages/{messageId}/voice/`
+
+Returns the recording (`audio/mp4`), with the session cookie like every other
+request. Download the whole file and then play it: the server does not send
+parts of a file, which the iPhone player needs when it streams from an address.
+It never changes, so keep it on the phone, and remove it as for pictures.
+403 means the same as for a picture.
+
+### `POST threads/{threadId}/mute/`
+
+Send `{"muted": true}` or `{"muted": false}`. Returns the same. It is only for this
+person, and applies on the website and in the app.
+
 ### `DELETE messages/{messageId}/`
 
 Deletes the person's own message for everyone. Allowed for one hour after
 sending. Ask the user to confirm first, and say that the college keeps a copy.
 
-Returns 200 with the message in its new form: `"deleted": true`, `"body": ""`, `"images": []`, `"replyTo": null`.
+Returns 200 with the message in its new form: `"deleted": true`, `"body": ""`, `"images": []`, `"voice": null`, `"replyTo": null`.
 Deleting it again returns the same.
 
 A deleted message stays in its place in the list. Wherever `deleted` is `true`
@@ -607,6 +659,7 @@ the open conversation once. This picks up anything sent while disconnected.
     "body": "Welcome to the group",
     "deleted": false,
     "images": [],
+    "voice": null,
     "sender": "Coach 900",
     "senderRole": "coach",
     "isMine": false,
@@ -617,6 +670,7 @@ the open conversation once. This picks up anything sent while disconnected.
       "body": "Hello everyone",
       "deleted": false,
       "imageCount": 0,
+      "voice": null,
       "sender": "Learner 1",
       "isMine": true
     }

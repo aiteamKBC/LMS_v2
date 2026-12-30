@@ -4,15 +4,18 @@
 /** Sizes are of the large copy, so its space can be kept before it loads. */
 export interface ChatImage { id: string; width: number; height: number }
 
+export interface ChatVoice { seconds: number }
+
 /** The start of a message that another one answers. */
-export interface QuotedMessage { id: number; body: string; deleted: boolean; imageCount: number; sender: string; isMine: boolean }
+export interface QuotedMessage { id: number; body: string; deleted: boolean; imageCount: number; voice: ChatVoice | null; sender: string; isMine: boolean }
 
 export interface ChatMessage {
   id: number;
-  /** Empty when deleted, and possibly when there are pictures. */
+  /** Empty when deleted or a voice message, and possibly when there are pictures. */
   body: string;
   deleted: boolean;
   images: ChatImage[];
+  voice: ChatVoice | null;
   sender: string;
   senderRole: 'learner' | 'coach';
   isMine: boolean;
@@ -28,12 +31,14 @@ export interface ChatThread {
   name: string;
   unread: number;
   updatedAt: string;
-  lastMessage: { id: number; body: string; deleted: boolean; imageCount: number; sender: string; isMine: boolean; createdAt: string } | null;
+  lastMessage: { id: number; body: string; deleted: boolean; imageCount: number; voice: ChatVoice | null; sender: string; isMine: boolean; createdAt: string } | null;
   groupId?: string;
   recipientId?: string;
   canSend: boolean;
   /** The last message that everyone else in the conversation has read, or 0. */
   seenThrough: number;
+  /** This person asked for no alerts here. It still counts as unread. */
+  muted: boolean;
   /** Only on a conversation between two learners. */
   blockedByMe?: boolean;
 }
@@ -90,18 +95,23 @@ export const fetchMessages = (threadId: string, before?: number) =>
   request<{ messages: ChatMessage[]; before: number | null }>(`threads/${threadId}/messages/${before ? `?before=${before}` : ''}`);
 
 /** Safe to repeat with the same `clientId`: the message is saved once. */
-export function postMessage(threadId: string, { body, clientId, replyTo, images }: { body: string; clientId: string; replyTo?: number; images: File[] }) {
+export function postMessage(threadId: string, { body, clientId, replyTo, images, voice }: {
+  body: string; clientId: string; replyTo?: number; images: File[]; voice?: File;
+}) {
   const path = `threads/${threadId}/messages/`;
-  if (!images.length) return request<ChatMessage>(path, { body, clientId, replyTo });
+  if (!images.length && !voice) return request<ChatMessage>(path, { body, clientId, replyTo });
   const form = new FormData();
-  form.set('body', body);
+  if (body) form.set('body', body);
   form.set('clientId', clientId);
   if (replyTo) form.set('replyTo', String(replyTo));
   images.forEach(image => form.append('images', image));
+  if (voice) form.set('voice', voice);
   return request<ChatMessage>(path, form);
 }
 
 export const imageUrl = (id: string, small = false) => `/learner_api/messaging/images/${id}/${small ? '?size=small' : ''}`;
+
+export const voiceUrl = (messageId: number) => `/learner_api/messaging/messages/${messageId}/voice/`;
 
 /** Own messages, within an hour of sending. */
 export const deleteMessage = (messageId: number) => request<ChatMessage>(`messages/${messageId}/`, undefined, 'DELETE');
@@ -109,10 +119,15 @@ export const deleteMessage = (messageId: number) => request<ChatMessage>(`messag
 export const postRead = (threadId: string, messageId: number) =>
   request<{ readThrough: number }>(`threads/${threadId}/read/`, { messageId });
 
+export const postMuted = (threadId: string, muted: boolean) => request<{ muted: boolean }>(`threads/${threadId}/mute/`, { muted });
+
 export const reportMessage = (messageId: number, reason: ReportReason, note: string) =>
   request<{ id: number }>(`messages/${messageId}/report/`, { reason, note });
 
 /** Learners only. Stops private messages both ways; the group and coach chats are not affected. */
 export const blockLearner = (recipientId: string) => request<{ blocked: boolean }>('blocks/', { recipientId });
+
+/** The learners this learner blocked. */
+export const fetchBlocks = async () => (await request<{ blocks: { id: string; name: string }[] }>('blocks/')).blocks;
 
 export const unblockLearner = (recipientId: string) => request<{ blocked: boolean }>(`blocks/${recipientId}/`, undefined, 'DELETE');

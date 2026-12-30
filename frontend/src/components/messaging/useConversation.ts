@@ -13,8 +13,8 @@ const join = (...lists: ChatMessage[][]) =>
 
 /** Blank a deleted message, and any reply's copy of it. */
 const without = (messages: ChatMessage[], id: number) => messages.map(message => {
-  if (message.id === id) return { ...message, body: '', deleted: true, images: [], replyTo: null };
-  return message.replyTo?.id === id ? { ...message, replyTo: { ...message.replyTo, body: '', deleted: true, imageCount: 0 } } : message;
+  if (message.id === id) return { ...message, body: '', deleted: true, images: [], voice: null, replyTo: null };
+  return message.replyTo?.id === id ? { ...message, replyTo: { ...message.replyTo, body: '', deleted: true, imageCount: 0, voice: null } } : message;
 });
 
 /** Add the newest page to what is held, dropping held messages from before a gap. */

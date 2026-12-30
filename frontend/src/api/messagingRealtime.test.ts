@@ -118,6 +118,18 @@ it('stops for good when signed out or switched off', async () => {
   expect(FakeSocket.all).toHaveLength(0);
 });
 
+it('listens for longer in a hidden page when asked to', async () => {
+  const end = listenForMessages({ onMessage: () => {}, onSync: () => {}, hiddenMs: () => 180_000 });
+  await settle();
+  socket().goLive();
+  setHidden(true);
+  await vi.advanceTimersByTimeAsync(170_000);
+  expect(socket().closed).toBe(false);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(socket().closed).toBe(true);
+  end();
+});
+
 it('pauses once hidden for a minute, resumes when shown, and ends when stopped', async () => {
   await start();
   socket().goLive();

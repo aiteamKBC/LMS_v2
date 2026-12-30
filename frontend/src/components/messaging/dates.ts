@@ -16,3 +16,6 @@ export function whenOf(value: string) {
   const label = near(value);
   return label === 'Today' ? timeOf(value) : label ?? formatSystemTimestamp(value, { day: 'numeric', month: 'short' });
 }
+
+/** Seconds as 1:05. */
+export const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;

@@ -5,13 +5,15 @@
 // Outside React because the workspace shell is remounted on every route change,
 // which would otherwise reconnect and reload each time. Nothing here polls.
 // ============================================================================
-import { blockLearner, deleteMessage, fetchDirectory, fetchThreads, openThread, postMessage, postRead, unblockLearner, ChatError, type ChatDirectory, type ChatMessage, type ChatThread, type QuotedMessage } from '@/api/messaging';
+import { blockLearner, deleteMessage, fetchDirectory, fetchThreads, openThread, postMessage, postMuted, postRead, unblockLearner, ChatError, type ChatDirectory, type ChatMessage, type ChatThread, type QuotedMessage } from '@/api/messaging';
 import { listenForMessages, type RealtimeMessage, type RealtimeStatus } from '@/api/messagingRealtime';
+import { alertFor, hiddenConnectionMs } from './chatAlerts';
+import { loadChatSettings } from './chatSettings';
 
 /** A group or a person. It may not have a conversation yet. */
 export interface ChatTarget { key: string; kind: ChatThread['kind']; groupId?: string; recipientId?: string }
 
-export interface OutgoingMessage { clientId: string; body: string; replyTo: QuotedMessage | null; images: File[]; failed: string | null }
+export interface OutgoingMessage { clientId: string; body: string; replyTo: QuotedMessage | null; images: File[]; voice: { file: File; seconds: number } | null; failed: string | null }
 
 export interface MessagingState {
   status: RealtimeStatus;
@@ -98,8 +100,8 @@ const update = (threadId: string, change: (thread: ChatThread) => Partial<ChatTh
   set({ threads: state.threads?.map(thread => (thread.id === threadId ? { ...thread, ...change(thread) } : thread)) ?? null });
 };
 
-const latest = ({ id, body, deleted, images, sender, isMine, createdAt }: ChatMessage) =>
-  ({ lastMessage: { id, body, deleted, imageCount: images.length, sender, isMine, createdAt }, updatedAt: createdAt });
+const latest = ({ id, body, deleted, images, voice, sender, isMine, createdAt }: ChatMessage) =>
+  ({ lastMessage: { id, body, deleted, imageCount: images.length, voice, sender, isMine, createdAt }, updatedAt: createdAt });
 
 function receive({ threadId, previousId, message }: RealtimeMessage) {
   emit({ threadId, message, previousId });
@@ -108,13 +110,17 @@ function receive({ threadId, previousId, message }: RealtimeMessage) {
   const thread = state.threads.find(item => item.id === threadId);
   const last = thread?.lastMessage?.id ?? null;
   if (last !== null && message.id <= last) return; // already counted
+  if (!message.isMine) {
+    const keyOf = () => { const found = state.threads?.find(item => item.id === threadId); return found && targetKey(found); };
+    void alertFor({ threadId, keyOf, messageId: message.id, muted: Boolean(thread?.muted) });
+  }
   if (!thread || last !== previousId) { void refreshThreads(); return; }
   update(threadId, ({ unread }) => ({ ...latest(message), unread: unread + (message.isMine ? 0 : 1) }));
 }
 
 function hide(threadId: string, messageId: number) {
   emit({ threadId, deletedId: messageId });
-  update(threadId, ({ lastMessage }) => (lastMessage?.id === messageId ? { lastMessage: { ...lastMessage, body: '', deleted: true, imageCount: 0 } } : {}));
+  update(threadId, ({ lastMessage }) => (lastMessage?.id === messageId ? { lastMessage: { ...lastMessage, body: '', deleted: true, imageCount: 0, voice: null } } : {}));
 }
 
 /** Delete one of this person's own messages for everyone. */
@@ -131,6 +137,7 @@ function listen() {
     onMessage: receive,
     onDeleted: ({ threadId, messageId }) => hide(threadId, messageId),
     onRead: ({ threadId, seenThrough }) => update(threadId, thread => ({ seenThrough: Math.max(thread.seenThrough, seenThrough) })),
+    hiddenMs: hiddenConnectionMs,
     onSync: () => { window.clearTimeout(first); void refreshThreads(); emit({}); },
     onStatus: status => {
       if (status !== state.status) set({ status });
@@ -148,6 +155,7 @@ export function connectMessaging(accountId: string): () => void {
     generation += 1;
     [account, loading, outdated, sending] = [accountId, null, false, {}];
     drafts.clear();
+    loadChatSettings(accountId);
     set(EMPTY);
   }
   users += 1;
@@ -206,22 +214,38 @@ export async function setBlocked(target: ChatTarget, blocked: boolean) {
   await refreshThreads();
 }
 
+/** From the settings, where the conversation may no longer exist. */
+export async function unblock(recipientId: string) {
+  const mine = generation;
+  await unblockLearner(recipientId);
+  if (mine === generation) await refreshThreads();
+}
+
+/** Stop or restart alerts for one conversation, for this person only. */
+export async function setMuted(target: ChatTarget, muted: boolean) {
+  const mine = generation;
+  const thread = await threadFor(target);
+  if (!thread) return;
+  await postMuted(thread.id, muted);
+  if (mine === generation) update(thread.id, () => ({ muted }));
+}
+
 /** Send, or try again when `clientId` is one that failed. Messages to one target go in order. */
-export function sendMessage(target: ChatTarget, { body, replyTo = null, images = [], clientId = crypto.randomUUID() }: {
-  body: string; replyTo?: QuotedMessage | null; images?: File[]; clientId?: string;
+export function sendMessage(target: ChatTarget, { body, replyTo = null, images = [], voice = null, clientId = crypto.randomUUID() }: {
+  body: string; replyTo?: QuotedMessage | null; images?: File[]; voice?: OutgoingMessage['voice']; clientId?: string;
 }): Promise<void> {
   const { key } = target;
   const mine = generation;
   setOutgoing(key, items => (items.some(item => item.clientId === clientId)
     ? items.map(item => (item.clientId === clientId ? { ...item, failed: null } : item))
-    : [...items, { clientId, body, replyTo, images, failed: null }]));
+    : [...items, { clientId, body, replyTo, images, voice, failed: null }]));
   const attempt = async () => {
     if (mine !== generation) return;
     try {
       const thread = await threadFor(target);
       if (!thread) return;
       const { id } = thread;
-      const saved = await postMessage(id, { body, clientId, replyTo: replyTo?.id, images });
+      const saved = await postMessage(id, { body, clientId, replyTo: replyTo?.id, images, voice: voice?.file });
       if (mine !== generation) return;
       emit({ threadId: id, message: saved });
       update(id, ({ lastMessage }) => ({ canSend: true, ...(lastMessage && lastMessage.id >= saved.id ? {} : latest(saved)) }));

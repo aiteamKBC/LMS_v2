@@ -43,6 +43,10 @@ class Message(models.Model):
     deleted_at = models.DateTimeField(null=True)
     # So a list of conversations need not look for pictures.
     image_count = models.SmallIntegerField(default=0, db_default=0)
+    # A voice message: the stored recording (see voices.py), its length, and a digest of the upload.
+    voice_id = models.UUIDField(null=True)
+    voice_seconds = models.SmallIntegerField(null=True)
+    voice_digest = models.CharField(max_length=64, null=True)
     created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
@@ -74,6 +78,8 @@ class ReadCursor(models.Model):
     thread = models.ForeignKey(Thread, on_delete=models.CASCADE, db_index=False)
     account_id = models.BigIntegerField()
     message_id = models.BigIntegerField(default=0)
+    # Asked for no alerts. Messages still arrive and count as unread.
+    muted = models.BooleanField(default=False, db_default=False)
 
     class Meta:
         db_table = 'messaging"."read_cursors'
