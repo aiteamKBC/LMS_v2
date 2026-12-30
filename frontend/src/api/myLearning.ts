@@ -10,6 +10,9 @@ import { readLearnerJson, peekLearnerJson } from './learnerRead';
 import { useLiveLearnerRead } from '@/hooks/useLiveLearnerRead';
 import type { TeachingActivities } from '@/pages/learner/my-learning/teachingActivity';
 import type { ProgressMetric } from './learnerMetrics';
+import type { LearningSummaryActivity, LearningSummaryDetail } from '@/pages/learner/my-learning/learningSummary';
+
+export type LearningProgressFacts = { detail: LearningSummaryDetail; activity: LearningSummaryActivity | null };
 
 export type MyLearningCard = Pick<Subject, 'id' | 'title' | 'source' | 'moduleId' | 'previousLearningFor' | 'importedCourseRef' | 'replacementCourseRef' | 'legacyProgressReference'> & SubjectCardSummary & {
   cover?: string | null; planModule?: Omit<PlanModule, 'id' | 'title' | 'description' | 'coach_name'> | null; actualHours?: number | null;
@@ -27,11 +30,15 @@ export type MyLearningCatalogue = {
   upcoming: UpcomingLearningLink[]; hasMoreUpcoming: boolean;
 };
 export type MyLearningModule = {
+  showRequiredActivitiesOnly?: boolean;
+  progressFacts?: LearningProgressFacts;
   subjectId: string; detail: LearnerDetail; activity: StudentActivityResponse | null;
   metadata: CoverMetadata; schedule: LearningSchedule; sessions: PlanSession[];
 };
 const cataloguePath = (kind: LearnerKind, id: string) => `/learner_api/my-learning/${kind}/${encodeURIComponent(id)}/`;
-const modulePath = (kind: LearnerKind, id: string, subject: string) => `${cataloguePath(kind, id)}modules/${encodeURIComponent(subject)}/`;
+const modulePath = (kind: LearnerKind, id: string, subject: string, presentation = false) => presentation
+  ? `/learner_api/my-learning-presentation/${kind}/${encodeURIComponent(id)}/modules/${encodeURIComponent(subject)}/`
+  : `${cataloguePath(kind, id)}modules/${encodeURIComponent(subject)}/`;
 
 function validCatalogue(result: MyLearningCatalogue | null | undefined, kind: LearnerKind, id: string): result is MyLearningCatalogue {
   return Boolean(result && result.learner?.id === id && result.learner.kind === kind
@@ -52,33 +59,34 @@ export const myLearningCatalogue = {
     }
     return result;
   },
-  peek: (kind: LearnerKind, id: string) => {
+  peek: (kind: LearnerKind, id: string): MyLearningCatalogue | undefined => {
     const result = peekLearnerJson<MyLearningCatalogue>(cataloguePath(kind, id));
     return validCatalogue(result, kind, id) ? result : undefined;
   },
 };
 
 export function useMyLearningCatalogue(kind?: LearnerKind, id?: string, enabled = true) {
-  return useLiveLearnerRead(kind, id, enabled, myLearningCatalogue.read, myLearningCatalogue.peek);
+  return useLiveLearnerRead<MyLearningCatalogue>(kind, id, enabled, myLearningCatalogue.read, myLearningCatalogue.peek);
 }
 
 /** Include the selected subject in both hook state and transport cache identity. */
-export function useMyLearningModule(kind?: LearnerKind, id?: string, subject?: string | null) {
-  const key = id && subject ? JSON.stringify([id, subject]) : undefined;
+export function useMyLearningModule(kind?: LearnerKind, id?: string, subject?: string | null, presentation = false) {
+  const key = id && subject ? JSON.stringify([id, subject, presentation]) : undefined;
   const read = useCallback(async (readKind: LearnerKind, identity: string, signal?: AbortSignal, fresh = false) => {
-    const [learner, selected] = JSON.parse(identity) as [string, string];
-    const result = await readLearnerJson<MyLearningModule>(modulePath(readKind, learner, selected), { signal, revalidate: fresh, ttlMs: 30_000 });
+    const [learner, selected, present] = JSON.parse(identity) as [string, string, boolean];
+    const result = await readLearnerJson<MyLearningModule>(modulePath(readKind, learner, selected, present), { signal, revalidate: present || fresh, ttlMs: present ? 0 : 30_000 });
     if (!validModule(result, learner)) {
       throw new Error('Could not load this subject. Please try again.');
     }
     return result;
   }, []);
-  const peek = useCallback((readKind: LearnerKind, identity: string) => {
-    const [learner, selected] = JSON.parse(identity) as [string, string];
+  const peek = useCallback((readKind: LearnerKind, identity: string): MyLearningModule | undefined => {
+    const [learner, selected, present] = JSON.parse(identity) as [string, string, boolean];
+    if (present) return undefined;
     const result = peekLearnerJson<MyLearningModule>(modulePath(readKind, learner, selected));
     return validModule(result, learner) ? result : undefined;
   }, []);
-  return useLiveLearnerRead(kind, key, !!key, read, peek);
+  return useLiveLearnerRead<MyLearningModule>(kind, key, !!key, read, peek);
 }
 
 /** Debounce activity search, abort superseded requests and hide stale identities. */

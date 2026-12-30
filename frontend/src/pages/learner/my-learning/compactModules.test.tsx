@@ -216,7 +216,7 @@ describe('compact My Learning route', () => {
     fireEvent.click(within(card).getByRole('button', { name: /Open course/ }));
     expect(await screen.findByRole('region', { name: 'Module progress' })).toBeVisible();
     expect(screen.getByRole('heading', { name: 'Quiet lesson', level: 5 })).toBeVisible();
-    expect(urls()).toContain(`/learner_api/my-learning/${kind}/7/modules/current%3AM1/`);
+    expect(urls()).toContain(`/learner_api/my-learning-presentation/${kind}/7/modules/current%3AM1/`);
   });
 
   it.each(['commercial', 'apprenticeship'] as const)('shows classified historical Free Courses only in Free courses (%s)', async kind => {
@@ -246,7 +246,7 @@ describe('compact My Learning route', () => {
     expect(free.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25');
     expect(screen.queryByRole('heading', { name: 'Old' })).not.toBeInTheDocument();
     fireEvent.click(free.getByRole('button', { name: /Open course/ }));
-    await waitFor(() => expect(urls()).toContain(`/learner_api/my-learning/${kind}/7/modules/legacy%3A80/`));
+    await waitFor(() => expect(urls()).toContain(`/learner_api/my-learning-presentation/${kind}/7/modules/legacy%3A80/`));
   });
 
   it.each(['commercial', 'apprenticeship'] as const)('resumes the most recently studied assigned module for %s', async kind => {
@@ -262,7 +262,7 @@ describe('compact My Learning route', () => {
       return reply(catalogue);
     });
     route(`/learner/my-learning/${kind}/7?resume=1`);
-    await waitFor(() => expect(urls()).toContain(`/learner_api/my-learning/${kind}/7/modules/current%3AM2/`));
+    await waitFor(() => expect(urls()).toContain(`/learner_api/my-learning-presentation/${kind}/7/modules/current%3AM2/`));
     expect(urls().some(url => url.includes('/modules/current%3AM1/'))).toBe(false);
   });
   it('keeps the catalogue available when all assigned learning is complete', async () => {
@@ -287,7 +287,7 @@ describe('compact My Learning route', () => {
       return reply(catalogue);
     });
     route(`/learner/my-learning/${kind}/7?resume=1`);
-    await waitFor(() => expect(urls()).toContain(`/learner_api/my-learning/${kind}/7/modules/current%3AM1/`));
+    await waitFor(() => expect(urls()).toContain(`/learner_api/my-learning-presentation/${kind}/7/modules/current%3AM1/`));
     expect(urls().some(url => url.includes('/modules/current%3AM2/'))).toBe(false);
   });
 
@@ -453,16 +453,16 @@ describe('compact My Learning route', () => {
     await waitFor(() => expect(urls().some(url => url.includes('/modules/legacy%3A50/'))).toBe(true));
   });
 
-  it('loads only the opened module and reuses its cache on revisits', async () => {
+  it('loads only the opened module and revalidates its presentation policy on revisits', async () => {
     route();
     fireEvent.click(await screen.findByRole('button', { name: /New LMS.*One.*Open subject/ }));
     await screen.findByRole('button', { name: 'All subjects' });
-    expect(urls().filter(url => url.includes('/modules/'))).toEqual(['/learner_api/my-learning/commercial/7/modules/current%3AM1/']);
+    expect(urls().filter(url => url.includes('/modules/'))).toEqual(['/learner_api/my-learning-presentation/commercial/7/modules/current%3AM1/']);
     expect(urls().some(url => /learner-detail|student-activity|subject-covers|metrics|training-plan-dashboard/.test(url))).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'All subjects' }));
     fireEvent.click(await screen.findByRole('button', { name: /New LMS.*One.*Open subject/ }));
     await screen.findByRole('button', { name: 'All subjects' });
-    expect(urls().filter(url => url.includes('/modules/'))).toHaveLength(1);
+    expect(urls().filter(url => url.includes('/modules/'))).toHaveLength(2);
   });
 
   it('shows an invalid module error without falling back to unrelated content', async () => {
