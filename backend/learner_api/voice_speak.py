@@ -76,7 +76,7 @@ INSTRUCTIONS = (
     "Do not greet, answer, explain or add anything:\n"
 )
 
-LETTERS = "ABCDEF"
+LETTERS = "ABCDEFGHIJ"
 NUMBER_NAMES = (
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
     "sixteen seventeen eighteen nineteen twenty"
@@ -192,9 +192,12 @@ def _int(args, key, low, high):
 
 
 def _letters(value):
-    letters = [c for c in str(value or "").upper() if c in LETTERS]
-    if not 1 <= len(letters) <= len(LETTERS) or len(set(letters)) != len(letters):
-        raise ClipRefused("letter must be A to F.")
+    # Keep separators valid, but never silently drop an out-of-range choice.
+    letters = re.findall(r"[A-Z]", str(value or "").upper())
+    if (not 1 <= len(letters) <= len(LETTERS)
+            or len(set(letters)) != len(letters)
+            or any(c not in LETTERS for c in letters)):
+        raise ClipRefused(f"letter must be {LETTERS[0]} to {LETTERS[-1]}.")
     return letters
 
 
