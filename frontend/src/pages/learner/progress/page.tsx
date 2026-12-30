@@ -38,7 +38,7 @@ export default function ProgressPage() {
   const { kind, id } = useResolvedLearner(urlKind, urlId);
   usePrefetchStudentActivity(kind, id);
   const { isRealMode, real, loading: realLoading, loadError, refresh } = useLearnerDetailParam(kind, id);
-  const metrics = useLearnerMetrics(kind, id, isRealMode);
+  const metrics = useLearnerMetrics(kind, id, isRealMode, 'learner-overview');
   const combinedLearning = useUnifiedLearningSummary(
     real,
     kind,

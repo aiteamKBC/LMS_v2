@@ -11,6 +11,7 @@
 // The backend reads the same rule in `live_session_meeting_scope` (views.py).
 // ============================================================================
 
+import { blockedException, exceptionalDate } from '../../module-builder/readingWeek';
 import type { ModuleCatalogueItem, ModuleWeekSessionPlan } from '../../module-builder/moduleAuthoringData';
 
 export type LiveSessionMeetingScope = 'main' | 'additional' | 'pending';
@@ -126,6 +127,27 @@ export function liveSessionPlan(module: ModuleCatalogueItem | null, plan: Module
     const liveCount = liveSessions.length;
     if (!liveCount) return;
     const byWeek = (plan.sessions || []).filter(session => Number(session.weekNumber) === Number(week.weekNumber) && !used.has(session));
+    // A reading-week exception owns exactly its approved date. A missing
+    // slot must not borrow the next week's meeting.
+    const closed = plan.closedWeeks?.some(window => window.weekNumber === Number(week.weekNumber));
+    if (closed || liveSessions.some(item => item.settings?.readingWeekApproval || item.settings?.readingWeekRequest)) {
+      const reserved = new Set(liveSessions.map(item => exceptionalDate(item, false, module)).filter(Boolean));
+      for (const live of liveSessions) {
+        if (live.settings.readingWeekRequest) continue;
+        const day = exceptionalDate(live, false, module);
+        if (live.settings.readingWeekApproval && blockedException(plan, day)) continue;
+        if (!day && closed) continue;
+        const candidate = day
+          ? plan.sessions.find(item => item.date === day && !used.has(item))
+          : byWeek.find(item => !used.has(item) && !reserved.has(item.date));
+        if (!candidate || liveSessionMeetingScope(live.settings, hasSeries) !== 'main') continue;
+        used.add(candidate);
+        selected.push(candidate);
+        const booked = Number(live.settings.teamsSessionNumber || 0);
+        bookedNumbers.push(bookedOnModuleSeries(live.settings) && booked > 0 ? booked : null);
+      }
+      return;
+    }
     const candidates = byWeek.length
       ? byWeek.slice(0, liveCount)
       : (plan.sessions || []).filter(session => !used.has(session)).slice(0, liveCount);

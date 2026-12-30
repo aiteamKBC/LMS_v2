@@ -59,6 +59,6 @@ class Command(BaseCommand):
                 if not isinstance(job.result.get('events'), list):
                     raise CommandError('Saved calendar is incomplete; projection was not replaced.')
                 meetings += publish_calendar_index(job.key, job.context, job.result['events'],
-                    job.last_success_at, using=database)
+                    job.last_success_at, using=database, preserve_recordings=not job.result.get('invalidEvents'))
                 windows += 1
         self.stdout.write(f'Indexed {meetings} meetings in {windows} saved windows; no Microsoft calls.')

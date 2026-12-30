@@ -101,7 +101,7 @@ PHRASES = {
         "and I'll ask which working day and time to record it for."
     ),
     "quiz_resume": "Let's finish {title}. You've answered {done} of {total}.",
-    "quiz_intro": "{title}. {count} After each, say the option you choose.",
+    "quiz_intro": "{title}. {count} After each, say the option you choose, or skip to come back to it later.",
     "speak_after_tone": "Speak after the tone.",
     "question_of": "Question {at} of {total}.",
     "choose_one": "Choose one.",

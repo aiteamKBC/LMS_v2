@@ -350,9 +350,13 @@ def coaching_recordings_calendar(request):
                            'invalidEvents': result['invalidEvents']})
         visible = [row for row in result['meetings'] if not learner_id or learner_id in row['learnerIds']]
         external = {}
-        events_by_id = {event['id']: event for event in events if isinstance(event, dict) and event.get('id')}
+        occurrences = {}
+        for event in events:
+            if isinstance(event, dict) and event.get('id'):
+                occurrences.setdefault((event['id'], _event_instant(event.get('start'))), event)
         for row in visible:
-            row['category'], row['categorySource'] = category(row, events_by_id[row['calendarEventId']], lectures)
+            event = occurrences[row['calendarEventId'], _instant(row['startsAt'])]
+            row['category'], row['categorySource'] = category(row, event, lectures)
             context = calendar_context(email, row['calendarEventId'], row['startsAt'], row['endsAt'])
             row['meetingId'] = occurrence_id(context)
             row['recordingsReference'] = calendar_reference(context)
@@ -680,8 +684,15 @@ def coaching_recording_content(request):
             return _response({'error': 'Recording not found.', 'code': 'not_found'}, 404)
         window = session_window(record)
         from .recordings_parts import occurrence_parts, artifact_metadata
+        from .recordings_recovery import verified_call
         anchors=[artifact_metadata(row) for row in job.result.get('artifacts',[])]
-        if not occurrence_parts([artifact_metadata(artifact)],window,anchors=anchors):
+        recovered = 'lmsOffSchedule' in artifact
+        if recovered:
+            requested = calendar_context(record.owner_email, record.graph_event_id, *window)
+            belongs = job.context == requested and verified_call(job, artifact)
+        else:
+            belongs = occurrence_parts([artifact_metadata(artifact)],window,anchors=anchors)
+        if not belongs:
             return _response({'error': 'Recording occurrence changed.', 'code': 'recording_session_mismatch'}, 409)
         if request.GET.get('format') == 'playback':
             from .recordings_bunny import playback
@@ -703,8 +714,11 @@ def coaching_recording_content(request):
             return _response({'error': 'Unsupported video range.', 'code': 'invalid_range'}, 416)
         def verify_identity():
             current = microsoft_graph_request('GET', f'{job.result["base"]}/recordings/{quote(artifact_id, safe="")}')
+            if recovered:
+                return bool(current) and verified_call(job, artifact, current=current)
             return current.get('id') == artifact_id and bool(occurrence_parts([current],window,anchors=anchors))
-        verified = recent_read('source-identity', [get_graph_settings(), record.event_key, artifact_id],
+        verified = recent_read('source-identity', [get_graph_settings(), record.event_key, artifact_id,
+                               artifact.get('lmsOffSchedule'), artifact.get('call_id')],
                                verify_identity, cache_if=lambda value: value is True)
         if not verified:
             return _response({'error': 'Recording occurrence could not be verified.', 'code': 'recording_session_mismatch'}, 409)

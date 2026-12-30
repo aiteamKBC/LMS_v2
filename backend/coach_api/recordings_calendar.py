@@ -169,7 +169,9 @@ def compare_coach_calendar(events, bookings, learners, *, coach_email, start, en
         for attendee in [event.get('organizer') or {}, *(event.get('attendees') or [])]:
             invited.update(by_email.get(_email((attendee.get('emailAddress') or {}).get('address')), []))
         link = event_meeting_key(event)
-        exact = [row for row in scoped if row.get('graph_event_id') == event['id']]
+        # A retained call must not inherit the new slot's learner or review.
+        exact = [row for row in scoped if row.get('graph_event_id') == event['id']
+                 and (not event.get('lmsHistoricalRecording') or _booking_times(row) == (begin, finish))]
         linked = [row for row in scoped if link and meeting_key(row.get('meeting_link')) == link
                   and _booking_times(row) == (begin, finish)]
         possible = [row for row in scoped if str(row['learner_id']) in invited
