@@ -70,11 +70,12 @@ def expected_words(value):
 
 def transcription_prompt(words):
     prompt = (
-        "The speaker is a UK apprentice answering a quiz question aloud in British English. "
-        "The answer is short, usually one of a few choices."
+        "Transcribe this short British English quiz response exactly as spoken. "
+        "Never turn short commands like 'repeat', 'again' or 'skip' into option letters. "
+        "Only write an option letter or number if the speaker actually said it."
     )
     if words:
-        prompt += " Expected words: " + ", ".join(words) + "."
+        prompt += " Use these as hints only. Expected words: " + ", ".join(words) + "."
     return prompt
 
 

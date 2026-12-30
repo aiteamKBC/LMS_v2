@@ -9,6 +9,9 @@ import { LearnerReviewInstanceForm } from './LearnerReviewInstanceForm';
 import { ReviewInstanceModal } from '@/pages/coach/shared/ReviewInstanceModal';
 import { NEXT_MCM_DELAY_REASON, NEXT_MEETING_QUESTION, NEXT_REVIEW_DELAY_REASON } from '@/pages/shared/nextReviewBooking';
 
+vi.mock('@/lib/coachFetch', async () => ({
+  coachFetch: (await import('@/test/reviewMeetingEvidence')).noLinkedMeeting,
+}));
 vi.mock('@/api/reviewInstances', async original => ({
   ...await original<typeof import('@/api/reviewInstances')>(), fetchReviewInstanceForm: vi.fn(), submitMigratedReview: vi.fn(),
   calculateMigratedReviewProgress: vi.fn(), calculateReviewInstanceProgress: vi.fn(), completeReviewInstance: vi.fn(), saveReviewInstanceAnswers: vi.fn(),

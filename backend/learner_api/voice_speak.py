@@ -15,6 +15,10 @@ title, its questions and options come from the LMS). Each clip is generated
 ONCE, kept in storage, and served to everyone after that: the first learner
 on a quiz pays for its audio, the rest hear it at once and for free.
 
+Option phrases use letters unless the app requests ``args.style="number"``.
+The app plays ``earphones_tip`` once after the welcome and ``speak_after_tone``
+once before the first quiz question. Both are separate, cacheable clips.
+
 Generation uses the Realtime API (``gpt-realtime-2.1-mini``): OpenAI's speech
 models (``tts-1``, ``gpt-4o-mini-tts``) shut down on 6 January 2027. The model
 is told to read the text exactly; its own transcript of what it said is
@@ -72,15 +76,21 @@ INSTRUCTIONS = (
     "Do not greet, answer, explain or add anything:\n"
 )
 
-LETTERS = "ABCDEF"
+LETTERS = "ABCDEFGHIJ"
+NUMBER_NAMES = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+    "sixteen seventeen eighteen nineteen twenty"
+).split()
 
 #: Match the option commands recognised on the learner's phone.
 OPTION_WORDS = {letter: f"Option {letter}" for letter in LETTERS}
+NUMBERED_OPTIONS = {letter: f"option {NUMBER_NAMES[i]}" for i, letter in enumerate(LETTERS, 1)}
 
 #: Every fixed line the app may ask for, word for word as the app's own
 #: (the phone speaks the same words when a clip can't be had).
 PHRASES = {
     "welcome": "Hello{name}. {week} Sit back and listen.",
+    "earphones_tip": "Tip: with earphones, I can hear you better.",
     "welcome_back": "Welcome back{name}. Picking up where you left off.",
     "week_done": "That's everything for this week. Well done{name}.",
     "mic_needed": "Quizzes need the microphone, so they will wait for you on the Learn page.",
@@ -92,12 +102,13 @@ PHRASES = {
     ),
     "quiz_resume": "Let's finish {title}. You've answered {done} of {total}.",
     "quiz_intro": "{title}. {count} After each, say the option you choose, or skip to come back to it later.",
+    "speak_after_tone": "Speak after the tone.",
     "question_of": "Question {at} of {total}.",
     "choose_one": "Choose one.",
     "choose_all": "Choose all that apply.",
     "option": "{word}.",
     "say_option": "Say {options}.",
-    "say_options_multiple": "Say every option you choose, like option A and option C.",
+    "say_options_multiple": "Say every option you choose, like {example}.",
     "did_not_catch": "Sorry, I didn't catch that.",
     "you_chose": "You chose {letters}.",
     "confirm_hint": "Say yes, or no to choose again.",
@@ -181,9 +192,12 @@ def _int(args, key, low, high):
 
 
 def _letters(value):
-    letters = [c for c in str(value or "").upper() if c in LETTERS]
-    if not 1 <= len(letters) <= len(LETTERS) or len(set(letters)) != len(letters):
-        raise ClipRefused("letter must be A to F.")
+    # Keep separators valid, but never silently drop an out-of-range choice.
+    letters = re.findall(r"[A-Z]", str(value or "").upper())
+    if (not 1 <= len(letters) <= len(LETTERS)
+            or len(set(letters)) != len(letters)
+            or any(c not in LETTERS for c in letters)):
+        raise ClipRefused(f"letter must be {LETTERS[0]} to {LETTERS[-1]}.")
     return letters
 
 
@@ -238,15 +252,23 @@ def phrase_text(key, args, *, name="", quiz_title=None, question_count=None):
     if key == "question_of":
         total = _int(args, "total", 1, 100)
         return template.format(at=_int(args, "at", 1, total), total=total)
+
+    # The phone still identifies choices by letter in either style.
+    numbered = args.get("style") == "number"
+    option_words = NUMBERED_OPTIONS if numbered else OPTION_WORDS
     if key == "option":
-        return template.format(word=OPTION_WORDS[_letters(args.get("letter"))[0]])
+        letter = _letters(args.get("letter"))[0]
+        word = f"Option {LETTERS.index(letter) + 1}" if numbered else OPTION_WORDS[letter]
+        return template.format(word=word)
     if key == "say_option":
         count = _int(args, "count", 1, len(LETTERS))
-        words = [OPTION_WORDS[c] for c in LETTERS[:count]]
+        words = [option_words[c] for c in LETTERS[:count]]
         options = words[0] if count == 1 else f"{', '.join(words[:-1])} or {words[-1]}"
         return template.format(options=options)
+    if key == "say_options_multiple":
+        return template.format(example="option one and option three" if numbered else "option A and option C")
     if key == "you_chose":
-        words = [OPTION_WORDS[c] for c in _letters(args.get("letters"))]
+        words = [option_words[c] for c in _letters(args.get("letters"))]
         said = words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
         return template.format(letters=said)
     if key == "skipped_left":
@@ -304,12 +326,7 @@ def pcm_to_wav(pcm, rate=SAMPLE_RATE):
     return out.getvalue()
 
 
-NUMBER_WORDS = {
-    word: str(i) for i, word in enumerate(
-        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
-        "sixteen seventeen eighteen nineteen twenty".split()
-    )
-}
+NUMBER_WORDS = {word: str(i) for i, word in enumerate(NUMBER_NAMES)}
 
 
 def _words(text):

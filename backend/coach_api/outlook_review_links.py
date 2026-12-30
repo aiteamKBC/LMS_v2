@@ -196,15 +196,15 @@ def imported_move_overlay(record, profile):
     return overlay
 
 
-def refresh_booking(context):
+def refresh_booking(context, *, checked=None):
     """Recheck the same immutable occurrence, even after it moves outside its original week."""
-    from . import views as v
+    from . import graph_delivery, views as v
     from learner_api.models import LearnerProfile
     from .booking_availability import CoachAvailabilityUnavailable, lock_coach_calendar
     from . import imported_meeting_ownership as ownership
     from .migrated_session_scope import booking_fingerprint
     from .review_rescheduling import archive_booking
-    from .graph_transport import GraphRequestError
+    from .graph_transport import GraphRequestError, UnresolvedOutlookIdentity
     from .outlook_review_reconciliation import _release_removed_review, _mark_conflict, REVIEW_REQUIRED
     query = CoachCalendarEvent.objects.filter(pk=context['record'], operation_id=context['operation'],
         owner_email__iexact=context['owner'], event_type__in=('mcr', 'progress-review'), status='scheduled')
@@ -222,48 +222,57 @@ def refresh_booking(context):
     snapshot = query.first()
     if not snapshot:
         return None
+    recheck = graph_delivery.GRAPH_RECOVERY if graph_delivery.enabled() else 300
     profile_id = snapshot.learner_id
     if not snapshot.review_instance_id and (snapshot.idempotency_key or '').startswith('learner-book:'):
         try:
             profile = meeting_profile(snapshot)
         except ReviewIdentityConflict:
             _mark_conflict(snapshot)
-            return 300
+            return recheck
         if not profile:
-            return 300
+            return recheck
         profile_id = profile.pk
     assigned = LearnerProfile.objects.using('default').filter(
         pk=profile_id, coach_email__iexact=snapshot.owner_email, lifecycle_status='active')
     profile = assigned.first()
     if not profile:
-        return 300
+        return recheck
     if snapshot.sync_state != 'synced' and not (snapshot.sync_state == 'reconciliation'
                                                 and snapshot.last_graph_sync_error == REVIEW_REQUIRED):
-        return 300
+        return recheck
     mailbox = context['mailbox']
     if legacy_id:
         # Establish the immutable identity before a missing event can ever release a slot.
+        missing = False
         try:
             try:
                 event = read_occurrence(mailbox, legacy_id)
             except GraphRequestError as exc:
-                if exc.status_code not in (404, 410):
+                if exc.status_code not in (404, 410) or exc.retry_after:
                     raise
+                missing = True
                 event = None
             if event is None or event['id'] == legacy_id:
                 stable_id = v.translate_outlook_event_id(mailbox, legacy_id, 'restId', 'restImmutableEntryId')
                 event = read_occurrence(mailbox, stable_id)
                 if event['id'] != stable_id:
                     raise ValueError('The immutable event identity could not be confirmed.')
-        except (RuntimeError, ValueError, TimeoutError):
-            _mark_conflict(snapshot)
+        except (RuntimeError, ValueError, TimeoutError) as error:
+            unchanged = _mark_conflict(snapshot)
+            if (unchanged and missing and isinstance(error, UnresolvedOutlookIdentity) and graph_delivery.enabled()
+                    and snapshot.sync_state == 'reconciliation' and snapshot.last_graph_sync_error == REVIEW_REQUIRED
+                    and snapshot.scheduled_date and snapshot.scheduled_time):
+                from .recordings_errors import MissingReviewOccurrence
+                start = datetime.combine(snapshot.scheduled_date, snapshot.scheduled_time, UK)
+                raise MissingReviewOccurrence(start) from error
             raise
         if (not linkable(event) or organizer(event) != mailbox or teams_url(event) != snapshot.meeting_link):
             _mark_conflict(snapshot)
-            return 300
+            return recheck
         with transaction.atomic():
             if not query.filter(updated_at=snapshot.updated_at).update(graph_immutable_event_id=event['id']):
-                return 300
+                return recheck
             register_lms_review_bookings(record_id=snapshot.pk)
         return None
     try:
@@ -285,21 +294,21 @@ def refresh_booking(context):
                   or organizer(event) != snapshot.graph_organizer_email.casefold()
                   or (not context.get('existing') and snapshot.idempotency_key not in occurrence_keys(event))):
         _mark_conflict(snapshot)
-        return 300
+        return recheck
     if event is None or event.get('isCancelled'):
         try:
             with transaction.atomic():
                 v.lock_learner_calendar(profile_id)
                 if not assigned.select_for_update().exists():
-                    return 300
-                return None if _release_removed_review(snapshot) else 300
+                    return recheck
+                return None if _release_removed_review(snapshot) else recheck
         except (ValueError, ReviewIdentityConflict):
             _mark_conflict(snapshot)
-            return 300
+            return recheck
     if (not linkable(event) or teams_url(event) != snapshot.meeting_link
             or invites_another_learner(snapshot.owner_email, snapshot.learner_email, event)):
         _mark_conflict(snapshot)
-        return 300
+        return recheck
     try:
         day, clock, duration = slot(event)
         if (day, clock, duration) != (snapshot.scheduled_date, snapshot.scheduled_time, snapshot.duration_minutes):
@@ -311,10 +320,10 @@ def refresh_booking(context):
             locked_profile = assigned.select_for_update().first()
             if (not locked_profile or locked_profile.enrolment_id != profile.enrolment_id
                     or locked_profile.aptem_id != profile.aptem_id or locked_profile.learner_type != profile.learner_type):
-                return 300
+                return recheck
             current = query.select_for_update().filter(updated_at=snapshot.updated_at).first()
             if not current:
-                return 300
+                return recheck
             if (day, clock, duration) != (current.scheduled_date, current.scheduled_time, current.duration_minutes):
                 if current.manager_signed_at or current.review_completed_at or current.review_responses:
                     raise ValueError('Review work has already started.')
@@ -336,7 +345,15 @@ def refresh_booking(context):
                     owned.booking_fingerprint = booking_fingerprint(current)
                     owned.save(update_fields=['booking_fingerprint'])
             elif current.sync_state == 'synced':
-                return 300 if _event_instant(event['end']) >= datetime.now(timezone.utc) else 86400
+                now = datetime.now(timezone.utc)
+                if _event_instant(event['end']) < now:
+                    return 86400
+                if checked is not None and event.get('changeKey') and context.get('existing'):
+                    from curriculum_api.lecture_notifications import fingerprint
+                    checked['version'] = fingerprint(event['changeKey'], current.updated_at.isoformat())
+                return graph_delivery.link_delay(_event_instant(event['start']), now) if graph_delivery.enabled() else recheck
+            if graph_delivery.enabled():
+                recheck = graph_delivery.link_delay(_event_instant(event['start']), datetime.now(timezone.utc))
             current.sync_state, current.last_graph_sync_error = 'synced', ''
             current.save(update_fields=['scheduled_date','scheduled_time','duration_minutes','sync_state','last_graph_sync_error','updated_at'])
     except (ValueError, ownership.MeetingOwnershipError, ReviewIdentityConflict):
@@ -344,7 +361,7 @@ def refresh_booking(context):
     except (CoachAvailabilityUnavailable, RuntimeError, TimeoutError):
         _mark_conflict(snapshot)
         raise
-    return 300
+    return recheck
 
 
 def organizer(event):
@@ -376,7 +393,7 @@ def linkable(event):
 def read_occurrence(mailbox, event_id):
     from .views import microsoft_graph_request
     path = f"users/{quote(mailbox, safe='')}/events/{quote(event_id, safe='')}"
-    event = microsoft_graph_request('GET', path + '?$select=id,iCalUId,subject,start,end,isCancelled,isAllDay,'
+    event = microsoft_graph_request('GET', path + '?$select=id,changeKey,iCalUId,subject,start,end,isCancelled,isAllDay,'
                                     'sensitivity,isOrganizer,organizer,attendees,onlineMeeting,onlineMeetingUrl,webLink',
                                     extra_headers={'Prefer': 'outlook.timezone="UTC", IdType="ImmutableId"'})
     if not isinstance(event, dict) or not event.get('id'):

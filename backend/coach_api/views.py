@@ -1094,6 +1094,8 @@ def microsoft_graph_request(
         return original.request(method, path, payload=payload, headers=extra_headers)
     if original:
         original.check_application_request(method, path)
+    from . import graph_delivery
+    graph_delivery.check_provider()
     started = perf_counter()
     settings = get_graph_settings()
     from .graph_read_budget import remaining_graph_read_budget
@@ -1102,8 +1104,10 @@ def microsoft_graph_request(
     try:
         token = microsoft_graph_token()
     except Exception:
+        graph_delivery.provider_response(0)
         metric_event(
             "graph_call",
+            **graph_delivery.call_dimensions(path),
             method=method.upper(),
             graph_status="token_error",
             latency_ms=round((perf_counter() - started) * 1000, 1),
@@ -1133,8 +1137,10 @@ def microsoft_graph_request(
                                   **({'timeout': min(25, remaining), 'max_elapsed': remaining}
                                      if remaining is not None else {})).decode("utf-8")
     except urllib_error.HTTPError as exc:
+        graph_delivery.provider_response(exc.code, retry_after_seconds(exc.headers))
         metric_event(
             "graph_call",
+            **graph_delivery.call_dimensions(path),
             method=method.upper(),
             graph_status=f"http_{exc.code}",
             latency_ms=round((perf_counter() - started) * 1000, 1),
@@ -1168,6 +1174,7 @@ def microsoft_graph_request(
                 or exc.headers.get("client-request-id")
                 or ""
             ).strip()
+        graph_delivery.record_failure(path, exc.code, graph_code)
         diagnostics = [f"HTTP {exc.code}"]
         if graph_code:
             diagnostics.append(f"code={graph_code}")
@@ -1181,8 +1188,10 @@ def microsoft_graph_request(
             uncertain=getattr(exc, 'graph_write_uncertain', method.upper() not in ('GET', 'HEAD') and exc.code >= 500),
         ) from exc
     except (urllib_error.URLError, TimeoutError) as exc:
+        graph_delivery.provider_response(0)
         metric_event(
             "graph_call",
+            **graph_delivery.call_dimensions(path),
             method=method.upper(),
             graph_status="network_error",
             latency_ms=round((perf_counter() - started) * 1000, 1),
@@ -1190,8 +1199,10 @@ def microsoft_graph_request(
         raise GraphRequestError(f"Microsoft Graph {method.upper()} {path} failed: Microsoft could not be reached.",
                                 uncertain=method.upper() not in ('GET', 'HEAD')) from exc
 
+    graph_delivery.provider_response(200)
     metric_event(
         "graph_call",
+        **graph_delivery.call_dimensions(path),
         method=method.upper(),
         graph_status="success",
         latency_ms=round((perf_counter() - started) * 1000, 1),
@@ -7042,6 +7053,8 @@ def with_progress_review_employer(record: CoachCalendarEvent, base_event: dict) 
 
 def translate_outlook_event_id(organizer_mailbox, source_id, source_type, target_type):
     """Translate one Outlook ID, rejecting missing or ambiguous responses."""
+    from .graph_transport import UnresolvedOutlookIdentity
+
     owner_key = urllib_parse.quote(organizer_mailbox, safe="")
     result = microsoft_graph_request(
         "POST", f"users/{owner_key}/translateExchangeIds",
@@ -7052,7 +7065,15 @@ def translate_outlook_event_id(organizer_mailbox, source_id, source_type, target
     matches = [row for row in values or [] if isinstance(row, dict)
                and row.get("sourceId") == source_id and clean_text(row.get("targetId"))]
     if len(matches) != 1:
-        raise RuntimeError("The saved Outlook meeting identity could not be resolved.")
+        message = "The saved Outlook meeting identity could not be resolved."
+        # Graph can return HTTP 200 with an error for an individual source ID.
+        # Do not slow down retries for outages, other IDs or ambiguous responses.
+        entry = values[0] if isinstance(values, list) and len(values) == 1 else None
+        details = entry.get("errorDetails") if isinstance(entry, dict) else None
+        if values == [] or (isinstance(details, dict) and entry.get("sourceId") == source_id
+                            and details.get("code") in {"NotFound", "ErrorItemNotFound", "ErrorInvalidIdMalformed"}):
+            raise UnresolvedOutlookIdentity(message)
+        raise RuntimeError(message)
     return clean_text(matches[0]["targetId"])
 
 

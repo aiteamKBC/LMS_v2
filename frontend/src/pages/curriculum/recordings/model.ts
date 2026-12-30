@@ -68,6 +68,7 @@ export function buildCalendarLectures(library: RecordingsLibrary, timeZone = TIM
   const lectures = new Map<string, Lecture>();
   const undated: { recording: LibraryRecording; archived: boolean; programmeActive: boolean }[] = [];
   const exclusions = new Map<string, number>();
+  const notices = new Set<string>();
   const deliveries = new Map(library.deliveries.map(item => [item.moduleId, item]));
 
   for (const session of library.sessions ?? []) {
@@ -154,6 +155,11 @@ export function buildCalendarLectures(library: RecordingsLibrary, timeZone = TIM
         // Fill missing saved identity without replacing the calendar occurrence.
         lecture.seriesId ||= recording.seriesId;
         lecture.sessionNumber ??= recording.sessionNumber;
+        if (recording.teachingExclusion === 'cancellation_notice' && recording.hiddenFromLearners
+            && recording.state !== 'ready' && recording.occurrenceId) {
+          notices.add(key);
+          continue;
+        }
         lecture.recordings.push(fileItem(recording, lecture.recordings.length, 1));
         lecture.status = lecture.recordings.every(item => item.status === 'ready') ? 'ready'
           : lecture.recordings.some(item => item.status === 'archiveFailed') ? 'archiveFailed' : 'pending';
@@ -184,6 +190,15 @@ export function buildCalendarLectures(library: RecordingsLibrary, timeZone = TIM
   }
 
   for (const lecture of lectures.values()) {
+    if (notices.has(lecture.id)) {
+      const note = 'Reviewed cancellation announcements are retained separately from teaching recordings.';
+      if (!lecture.recordings.length && !['upcoming', 'inProgress', 'planned', 'cancelled', 'unsynced'].includes(lecture.status)) {
+        lecture.status = 'unavailable';
+        lecture.statusReason = note;
+      } else {
+        lecture.statusReason = [lecture.statusReason, note].filter(Boolean).join(' ');
+      }
+    }
     const excluded = exclusions.get(lecture.id) ?? 0;
     if (excluded) {
       const note = `${excluded} pre-lecture ${excluded === 1 ? 'part was' : 'parts were'} excluded after source review. The original remains retained.`;

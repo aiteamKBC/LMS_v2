@@ -3,9 +3,11 @@ name: Recording checks
 on:
   pull_request:
     paths:
-      - 'backend/coach_api/recordings*.py'
-      - 'backend/coach_api/test_recordings*.py'
-      - 'backend/coach_api/run_recording_tests.py'
+      - 'backend/coach_api/**'
+      - 'backend/config/**'
+      - 'backend/engagement_api/**'
+      - 'backend/Dockerfile'
+      - 'backend/requirements.txt'
       - 'backend/curriculum_api/**'
       - '.github/workflows/recording-checks.yml'
       - '.github/workflows/deploy-aws.yml'
@@ -42,5 +44,9 @@ jobs:
         run: docker run --rm --network none -e DJANGO_SECRET_KEY=ci --entrypoint python lms-recordings:ci -m curriculum_api.run_video_import_tests
       - name: Coaching ownership, transcripts and protected playback
         run: docker run --rm --network none -e DJANGO_SECRET_KEY=ci --entrypoint python lms-recordings:ci -m coach_api.run_recording_tests
+      - name: Linux server startup and load metric batching
+        run: >-
+          docker run --rm --network none -e DJANGO_SECRET_KEY=ci --entrypoint python
+          lms-recordings:ci -m unittest config.test_serve_no_db config.test_load_batch_no_db
       - name: Preserve the existing archive contract
         run: docker run --rm --network none -e DJANGO_SECRET_KEY=ci --entrypoint python lms-recordings:ci -m unittest curriculum_api.test_session_cloud_archive_no_db

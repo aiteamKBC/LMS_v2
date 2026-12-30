@@ -130,6 +130,7 @@ def review_evidence(request):
 
 
 def refresh_linked_evidence(row):
+    from . import graph_delivery
     from .recordings_jobs import complete, ensure_jobs, source_details
     from .recordings_transcripts import microsoft_transcript
 
@@ -140,14 +141,15 @@ def refresh_linked_evidence(row):
         return
     now = timezone.now()
     start, end = _instant(context['start']), _instant(context['end'])
-    if start > now:
-        complete(row, {}, seconds=(start - now).total_seconds())
+    due = end if graph_delivery.enabled() else start
+    if due > now:
+        complete(row, {}, seconds=(due - now).total_seconds())
         return
 
     if not row.result.get('requested'):
         # A newly attached historical occurrence gets a fresh check regardless of its age.
         ensure_jobs([('evidence', context), ('attendance', context)], refresh=True, include_result=False)
-        complete(row, {'requested': True}, seconds=30)
+        complete(row, {'requested': True}, seconds=60 if graph_delivery.enabled() else 30)
         return
 
     record = calendar_record(context)
@@ -169,6 +171,8 @@ def refresh_linked_evidence(row):
     deadline = max(end, link.created_at) + timedelta(days=1)
     settled = result.get('transcript') and now >= end + timedelta(minutes=5)
     interval = 300 if has_source or (source and source.error_code) else 30
+    if graph_delivery.enabled():
+        interval = graph_delivery.next_check(max(end, link.created_at), now)
     retry = None if settled or now >= deadline else min(interval, (deadline - now).total_seconds())
     complete(row, result, seconds=retry)
 

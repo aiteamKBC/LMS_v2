@@ -12,7 +12,12 @@ class Command(BaseCommand):
         parser.add_argument('--full', action='store_true', help='Check every ready recording (operator audit).')
 
     def handle(self, *args, **options):
-        result = review_ready_recordings(full=options['full'])
+        from coach_api import graph_delivery
+        if graph_delivery.enabled() and not options['full']:
+            from curriculum_api.session_recording_review import review_due_page
+            result, _ = review_due_page()
+        else:
+            result = review_ready_recordings(full=options['full'])
         self.stdout.write(f"Checked {result['checked']} saved recordings; {result['queued']} queued for repair; "
                           f"{result['errors']} need review.")
         if result['errors']:

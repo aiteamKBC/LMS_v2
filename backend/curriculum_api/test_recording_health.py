@@ -164,6 +164,49 @@ class RecordingHealthTests(TestCase):
         self.assertEqual(client.return_value.put_object.call_count,1)
         self.assertEqual(CurriculumVideoImport.objects.values().get(pk=self.asset.pk),before)
 
+    def test_signal_mode_keeps_heartbeat_fresh_and_coalesces_incident_bursts(self):
+        from .session_deadlines import _incident
+        control = self.control()
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true', LMS_GRAPH_RECONCILE='true'), \
+                patch.object(health, 'snapshot', return_value={'schema': 1, 'rows': []}), \
+                patch('config.blob_storage.s3_enabled', return_value=True), \
+                patch('config.blob_storage.s3_bucket', return_value='synthetic'), \
+                patch('config.blob_storage.s3_client') as client, patch('coach_api.graph_wakeup.notify') as wake:
+            self.assertTrue(health.publish_if_due())
+            control.refresh_from_db()
+            self.assertAlmostEqual((control.lease_until-timezone.now()).total_seconds(), 720, delta=3)
+            _incident('default')
+            _incident('default')
+            self.assertFalse(health.publish_if_due())
+            control.refresh_from_db()
+            self.assertAlmostEqual((control.lease_until-timezone.now()).total_seconds(), 60, delta=3)
+            self.assertEqual(client.return_value.put_object.call_count, 1)
+            wake.assert_called_once_with('session', using='default')
+
+    def test_incident_during_s3_upload_requests_one_followup_and_keeps_the_lease(self):
+        from .session_deadlines import _incident
+        control = self.control()
+        def uploading(**kwargs):
+            control.refresh_from_db()
+            lease = control.lease_until
+            _incident('default')
+            _incident('default')
+            control.refresh_from_db()
+            self.assertEqual(control.lease_until, lease)
+            self.assertTrue(control.scope['incident_pending'])
+        with patch.dict('os.environ', TUTOR_VIDEO_DISPATCH_ENABLED='true', LMS_GRAPH_RECONCILE='true'), patch.object(
+                health, 'snapshot', return_value={'schema': 1, 'rows': []}), patch(
+                'config.blob_storage.s3_enabled', return_value=True), patch(
+                'config.blob_storage.s3_bucket', return_value='synthetic'), patch(
+                'config.blob_storage.s3_client') as client:
+            client.return_value.put_object.side_effect = uploading
+            self.assertTrue(health.publish_if_due())
+            control.refresh_from_db()
+            self.assertNotIn('incident_pending', control.scope)
+            self.assertAlmostEqual((control.lease_until-timezone.now()).total_seconds(), 60, delta=3)
+            self.assertFalse(health.publish_if_due())
+            client.return_value.put_object.assert_called_once()
+
     def test_reporting_failure_is_visible_and_cannot_fail_or_requeue_a_video(self):
         self.control()
         before=CurriculumVideoImport.objects.values().get(pk=self.asset.pk)

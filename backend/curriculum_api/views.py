@@ -4274,7 +4274,7 @@ def with_schedule_change_notice(response, live_session_id, before, request=None,
 
 
 @csrf_exempt
-def curriculum_teams_meeting_schedule(request, live_session_id):
+def curriculum_teams_meeting_schedule(request, live_session_id, *, tutor_change=None):
     """Update the calendar-backed Teams event when the module schedule shifts."""
     from coach_api.views import get_graph_settings, has_graph_credentials, microsoft_graph_request
 
@@ -4296,6 +4296,8 @@ def curriculum_teams_meeting_schedule(request, live_session_id):
     if request.method != 'PATCH':
         return json_error('Method not allowed.', status=405)
     from .teams_original_calendar import calendar_authorized, original_calendar_request
+    if tutor_change and series_rows[0].get('meeting_type') == 'linked-external':
+        return json_error('Review this tutor change in the original calendar.', status=409)
     if series_rows[0].get('meeting_type') == 'linked-external' and not calendar_authorized(live_session_id):
         return original_calendar_request(curriculum_teams_meeting_schedule)(request, live_session_id)
     if module_has_external_teams_calendar(clean_str(series_rows[0].get('module_catalogue_id')), series_rows[0]) and not calendar_authorized(live_session_id):
@@ -4307,7 +4309,14 @@ def curriculum_teams_meeting_schedule(request, live_session_id):
     if not has_graph_credentials():
         return json_error('Microsoft Graph credentials are not configured.', status=503)
 
-    payload = json_body(request)
+    if tutor_change:
+        from .teams_tutor_change import make_payload
+        settings = teams_schedule_settings(get_graph_settings(), series=series_rows[0])
+        payload = make_payload(series_rows[0], tutor_change, settings)
+        if payload is None:
+            return JsonResponse({'skipped': True})
+    else:
+        payload = json_body(request)
     if not isinstance(payload, dict):
         return json_error('A valid JSON body is required.')
     # The browser sends the author's announcement choice. People/settings-only
@@ -33467,6 +33476,9 @@ def curriculum_module_detail(request, identifier):
         payload = json_body(request)
         if payload is None:
             return json_error('Invalid JSON body.')
+        tutor_mode = payload.get('teamsTutorChange')
+        if tutor_mode is not None and (tutor_mode not in ('keep', 'replace') or not clean_str(payload.get('tutor'))):
+            return json_error('Choose a new tutor and a valid Teams cover option.', status=400)
         rename_only = curriculum_name_only_patch(payload, allow_title=True)
         try:
             module_week_starts_on(payload)
@@ -33650,6 +33662,7 @@ def curriculum_module_detail(request, identifier):
             lease_error = check_structure_save(request, module_catalogue_id, current, structure_payload, payload)
             if lease_error is not None:
                 return lease_error
+            tutor_before = authoring_module_exists(module_catalogue_id) if tutor_mode else None
             if rename_only:
                 # Do not re-save weeks/components or reconcile their dates for
                 # a display-name edit. The canonical id and all links stand.
@@ -33674,7 +33687,12 @@ def curriculum_module_detail(request, identifier):
                     result = save_module_authoring_structure(module_catalogue_id, structure_payload)
                 except ModuleAuthoringValidationError as exc:
                     return json_error(str(exc), fields=list(dict.fromkeys(error['path'] for error in exc.errors)), validationErrors=exc.errors)
+            tutor_after = authoring_module_exists(module_catalogue_id) if tutor_mode else None
             announce_saved(module_catalogue_id)
+        tutor_result = {}
+        if tutor_mode:
+            from .teams_tutor_change import sync
+            tutor_result['teamsTutorSync'] = sync(request, module_catalogue_id, tutor_before, tutor_after, tutor_mode)
         # A tutor change made straight against one module has to mirror onto the
         # raise the assignment notification, exactly as the tree save and the
         # group-modules endpoint do. Without this the module row carried the new
@@ -33694,6 +33712,7 @@ def curriculum_module_detail(request, identifier):
         return JsonResponse({
             'updated': True,
             'module': result,
+            **tutor_result,
             # Read after the commit, so the token handed back is the one a
             # reader would fingerprint now.
             'revision': module_structure_revision(module_catalogue_id),

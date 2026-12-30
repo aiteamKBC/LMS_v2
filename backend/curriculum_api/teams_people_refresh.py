@@ -205,6 +205,7 @@ def refresh_additional_component_people(v, series, values):
 
 def _refresh_people(live_id):
     from . import views as v
+    from coach_api import graph_delivery
 
     with _diagnostic_phase('load_state'):
         series, rows, _snapshot = load_calendar_state(live_id)
@@ -212,7 +213,8 @@ def _refresh_people(live_id):
     if series.get('status') != 'active' and not additional:
         raise _state_error('inactive_series', 'Only active Teams meetings can be refreshed.')
     before = digest([series, rows])
-    with _diagnostic_phase('read_roster'), calendar_reader() as read:
+    options = {'budget': graph_delivery} if graph_delivery.background() else {}
+    with _diagnostic_phase('read_roster'), calendar_reader(**options) as read:
         values = read_people(series, read)
     with _diagnostic_phase('verify_saved_state'), transaction.atomic():
         current, current_rows, _snapshot = load_calendar_state(live_id, lock=True)
@@ -284,6 +286,12 @@ def _roster_due(info, now, *, urgent, updated):
 
 def sync_due_people(*, limit=10, series_ids=()):
     """Bounded role phase of the existing worker; no new thread/job/queue."""
+    from coach_api import graph_delivery
+    if not series_ids and graph_delivery.curriculum_enabled() and connection.vendor == 'postgresql':
+        from .calendar_delivery import process
+        result = process(limit)
+        if result is not None:
+            return result
     with connection.cursor() as cursor:
         cursor.execute('''SELECT s.id, extract(epoch FROM s.updated_at)::double precision,
                 (s.start_datetime < timezone('UTC',now()) + interval '4 hours'

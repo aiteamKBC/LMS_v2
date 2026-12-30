@@ -24,6 +24,8 @@ class Command(BaseCommand):
         parser.add_argument('--following-import-id', required=True)
         parser.add_argument('--expected-following-video-id', required=True)
         parser.add_argument('--source-reviewed', action='store_true')
+        parser.add_argument('--approved-opening-ms', type=int,
+                            help='Explicit owner exception for this reviewed source at its exact duration only.')
 
     def handle(self, *args, **options):
         if not options['source_reviewed'] or not re.fullmatch('[a-f0-9]{64}', options['source_sha256']):
@@ -48,8 +50,14 @@ class Command(BaseCommand):
         part_row, lesson_row = current_recording(asset), current_recording(following)
         begin, end = instant(part_row['created_datetime']), instant(part_row['end_datetime'])
         lesson_begin = instant(lesson_row['created_datetime'])
-        if not begin or not end or not lesson_begin or not 0 < (end-begin).total_seconds() <= 600:
-            raise CommandError('Only a short, reviewed opening can be classified here.')
+        if not begin or not end or not lesson_begin or end <= begin:
+            raise CommandError('The opening needs valid start and end times.')
+        approved = options['approved_opening_ms']
+        if approved is not None:
+            if approved <= 600000 or end-begin != timedelta(milliseconds=approved):
+                raise CommandError('The approved duration must match this extended opening exactly.')
+        elif end-begin > timedelta(minutes=10):
+            raise CommandError('An opening over ten minutes requires explicit source-specific approval.')
         if not end <= lesson_begin <= end + timedelta(minutes=30):
             raise CommandError('The verified lesson must follow the reviewed opening without overlap.')
         part_data, lesson_data = evidence(asset, part_row), evidence(following, lesson_row)
@@ -75,6 +83,8 @@ class Command(BaseCommand):
                 'reason':'before_verified_teaching','source_reviewed':True,'approved_at':timezone.now().isoformat(),
                 'following_import_id':str(following.pk),'following_video_id':following.video_id,
                 'following_binding':binding(following)}
+            if approved is not None:
+                value['approved_opening_ms'] = approved
             journal, created = CurriculumVideoImport.objects.get_or_create(pk=identifier, defaults={
                 'target_kind':PART_KIND,'target_id':str(locked.pk),'component_id':locked.component_id,
                 'status':'reserved','fingerprint':hashlib.sha256(str(identifier).encode()).hexdigest(),'scope':value})

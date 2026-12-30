@@ -98,6 +98,17 @@ class IncidentTests(unittest.TestCase):
         value['rows'][0]['review_reason']='unknown'
         self.assertFalse(incidents.confirmed_delivery(value,['a'*24]))
 
+    def test_cancellation_review_needs_an_excluded_status_to_resolve(self):
+        value=snapshot()
+        row=value['rows'][0]
+        row.update(status='excluded',reason='none',review_reason='cancellation_excluded',published=False)
+        incidents.validate_snapshot(value,NOW)
+        self.assertEqual(incidents.group_incidents(value),{})
+        self.assertTrue(incidents.confirmed_delivery(value,['a'*24]))
+        row.update(status='failed',reason='privacy_review',age_seconds=900)
+        self.assertFalse(incidents.confirmed_delivery(value,['a'*24]))
+        self.assertTrue(incidents.group_incidents(value))
+
     def test_old_or_missing_diagnostics_require_attention_without_inventing_a_code_fix(self):
         value=snapshot();value['rows'][0].update(error_type='Unknown',locations=[],stage='unknown')
         self.assertFalse(next(iter(incidents.group_incidents(value).values()))['can_propose'])

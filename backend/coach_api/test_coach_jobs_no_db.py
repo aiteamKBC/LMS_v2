@@ -82,3 +82,32 @@ class RunCoachJobsTests(SimpleTestCase):
                 mock.patch.object(activity_plan_snapshots, 'start_worker'):
             with self.assertRaises(CommandError):
                 call_command('run_coach_jobs', check_seconds=0.01)
+
+    def test_health_ticks_do_not_poll_the_review_inbox_before_its_deadline(self):
+        from coach_api.management.commands import run_coach_jobs as runner
+
+        # Three liveness checks over 90 seconds. A signal interrupts the wait
+        # once, while the next durable inbox deadline is still 15 minutes away.
+        elapsed = [0]
+        stop, inbox = mock.Mock(), mock.Mock()
+        stop.is_set.side_effect = lambda: elapsed[0] >= 90
+        inbox.is_set.side_effect = lambda: elapsed[0] == 60
+        inbox.wait.side_effect = lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds)
+        listener = mock.Mock()
+        listener.connected.is_set.return_value = True
+        with mock.patch.object(runner, 'threading', mock.Mock(Event=mock.Mock(side_effect=[stop, inbox]))), \
+                mock.patch.object(runner, 'monotonic', side_effect=lambda: elapsed[0]), \
+                mock.patch('coach_api.graph_wakeup.Listener', return_value=listener), \
+                mock.patch('coach_api.graph_wakeup.enabled', return_value=True), \
+                mock.patch('coach_api.worker_capacity.coach.park', return_value=False), \
+                mock.patch('coach_api.graph_wakeup.idle_wait', side_effect=lambda delay: delay), \
+                mock.patch('coach_api.review_events.tick', return_value=900) as tick, \
+                mock.patch('coach_api.worker_capacity.scan_due', return_value=14400), \
+                mock.patch.object(recordings_jobs, 'start_workers', return_value=True), \
+                mock.patch.object(recordings_jobs, '_threads', [FakeThread('jobs')]), \
+                mock.patch.object(recordings_jobs, '_stop'), \
+                mock.patch.object(activity_plan_snapshots, 'start_worker'), \
+                mock.patch.object(activity_plan_snapshots, '_thread', FakeThread('snapshots')):
+            call_command('run_coach_jobs', check_seconds=30)
+        self.assertEqual(inbox.wait.call_args_list, [mock.call(30)] * 3)
+        self.assertEqual(tick.call_count, 2)

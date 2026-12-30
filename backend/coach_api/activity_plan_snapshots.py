@@ -15,12 +15,14 @@ import uuid
 
 from django.conf import settings
 from django.db import connections, transaction
-from django.db.models import Q
-from django.db.models.functions import Lower, Trim
+from django.db.models import DateTimeField, Min, Q
+from django.db.models.fields.json import KeyTextTransform
+from django.db.models.functions import Cast, Greatest, Lower, Trim
 from django.utils import timezone
 
 from learner_api.models import LearnerProfile, EnrolmentUser
 from read_models.models import ReadModel
+from . import graph_delivery, graph_wakeup
 
 log = logging.getLogger(__name__)
 MODEL = 'coach.activity-plan'
@@ -38,6 +40,25 @@ def store():
     return ReadModel.objects.using(ALIAS).filter(model_key=MODEL, scope_type=SCOPE)
 
 
+def _signal():
+    _wake.set()
+    graph_wakeup.notify('activity', using=ALIAS)
+
+
+def _next_snapshot():
+    # A failed build still owns its retry deadline. An early invalidation
+    # must not repeatedly claim a row while another builder owns the lease.
+    return store().filter(expires_at__isnull=False).aggregate(first=Min(Greatest(
+        'expires_at', Cast(KeyTextTransform('leaseUntil', 'source_revision'), DateTimeField())
+    )))['first']
+
+
+def _idle_seconds(now, until_reconcile):
+    due = _next_snapshot()
+    delay = (due-now).total_seconds() if due else graph_wakeup.RECOVERY_SECONDS
+    return max(1, min(max(5, delay), until_reconcile, graph_wakeup.RECOVERY_SECONDS))
+
+
 def ensure_profiles(ids):
     """Queue initial summaries; never replace an existing successful projection."""
     now = timezone.now()
@@ -45,7 +66,7 @@ def ensure_profiles(ids):
         ReadModel(model_key=MODEL, scope_type=SCOPE, scope_id=str(pk), schema_version=VERSION,
                   payload={}, expires_at=now) for pk in set(ids)
     ], ignore_conflicts=True)
-    _wake.set()
+    transaction.on_commit(_signal, using=ALIAS)
 
 
 def mark_dirty(ids=None, *, using=ALIAS):
@@ -55,8 +76,8 @@ def mark_dirty(ids=None, *, using=ALIAS):
             rows = store()
             if ids is not None:
                 rows = rows.filter(scope_id__in=[str(pk) for pk in ids])
-            rows.update(expires_at=timezone.now())
-            _wake.set()
+            if rows.update(expires_at=timezone.now()):
+                _signal()
         except Exception:
             log.warning('activity_plan_invalidation_failed', exc_info=True)
     transaction.on_commit(invalidate, using=using)
@@ -227,27 +248,73 @@ def claim_reconcile(interval):
         return True
 
 
-def _run():
+def _reconcile_due():
+    """The full interval starts after success. A crash only holds the short lease."""
     from .activity_plan_reconcile import reconcile
-    last_reconciled = 0
+    from engagement_api import worker_clock
+    if not graph_wakeup.enabled():
+        interval = reconcile_interval()
+        if claim_reconcile(interval):
+            reconcile()
+        return interval
+    page = worker_clock.claim('activity')
+    if not page:
+        return worker_clock.delay('activity')
+    try:
+        reconcile()
+    except Exception:
+        page.finish(120)
+        raise
+    if not page.finish(graph_delivery.SWEEP):
+        return worker_clock.delay('activity')
+    return graph_delivery.SWEEP
+
+
+def _snapshot_pass(pool, next_reconcile, connected):
+    if connected:
+        # Avoid taking the cross-replica transaction lock twice for an empty queue.
+        due = _next_snapshot()
+        now = timezone.now()
+        if due is None or due > now:
+            delay = (due-now).total_seconds() if due else graph_wakeup.RECOVERY_SECONDS
+            return graph_wakeup.idle_wait(max(1, min(delay, graph_wakeup.RECOVERY_SECONDS,
+                                                      next_reconcile-time.monotonic())))
+    jobs = [pool.submit(refresh_one) for _ in range(2)]
+    worked = [job.result() for job in jobs]
+    if any(worked):
+        return 0
+    if not graph_wakeup.enabled():
+        return 5
+    delay = _idle_seconds(timezone.now(), next_reconcile-time.monotonic())
+    return graph_wakeup.idle_wait(delay) if connected else min(delay, 60)
+
+
+def _run():
+    listener = graph_wakeup.Listener(activity=_wake.set).start()
+    next_reconcile = 0
     with ThreadPoolExecutor(max_workers=2, thread_name_prefix='activity-snapshot') as pool:
         while True:
+            _wake.clear()
+            delay = 5
             try:
-                interval = reconcile_interval()
-                if time.monotonic() - last_reconciled >= interval:
-                    last_reconciled = time.monotonic()
-                    if claim_reconcile(interval):
-                        try:
-                            reconcile()
-                        finally:
-                            connections.close_all()
-                worked = [job.result() for job in [pool.submit(refresh_one), pool.submit(refresh_one)]]
-                if any(worked):
-                    continue
+                connected = listener.connected.is_set()
+                if time.monotonic() >= next_reconcile:
+                    try:
+                        interval = _reconcile_due()
+                    except Exception as exc:
+                        interval = 120 if graph_wakeup.enabled() else reconcile_interval()
+                        log.warning('Activity reconciliation needs retry (%s).', type(exc).__name__)
+                    finally:
+                        connections.close_all()
+                    next_reconcile = time.monotonic() + interval
+                delay = _snapshot_pass(pool, next_reconcile, connected)
             except Exception:
                 log.warning('activity_plan_worker_failed', exc_info=True)
-            _wake.wait(5)
-            _wake.clear()
+            finally:
+                connections.close_all()
+            from .worker_capacity import coach
+            if coach.wait(_wake, delay):
+                return
 
 
 def start_worker():
