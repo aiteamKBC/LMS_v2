@@ -22,7 +22,7 @@ LEARNER = SimpleNamespace(role="learner", subject_type="learner", subject_id=19)
 
 
 class AssignmentServiceTests(SimpleTestCase):
-    def update(self, current, requested, *, learner_type="commercial", names=None):
+    def update(self, current, requested, *, learner_type="commercial", names=None, archived=()):
         profile = SimpleNamespace(pk=501)
         names = names if names is not None else {course_id: f"Course {course_id}" for course_id in requested}
         replace = Mock()
@@ -30,6 +30,7 @@ class AssignmentServiceTests(SimpleTestCase):
              patch.object(api, "_locked_profile", return_value=profile) as locked_profile, \
              patch.object(api, "_locked_assignment_ids", return_value=current), \
              patch.object(api, "_canonical_course_names", return_value=names), \
+             patch.object(api, "_has_archived_course", side_effect=lambda ids: bool(set(ids) & set(archived))), \
              patch.object(api, "_replace_assignment_rows", replace), \
              patch.object(LearnerFreeCourseProgress, "objects") as progress:
             result = api._update_assignments(
@@ -53,6 +54,23 @@ class AssignmentServiceTests(SimpleTestCase):
                 result, replace = self.update(current, requested)
                 self.assertEqual(result.course_ids, tuple(requested))
                 replace.assert_called_once_with(501, requested, result.course_names)
+
+    def test_archived_course_cannot_be_newly_assigned(self):
+        with self.assertRaises(api.ArchivedCourses):
+            self.update(["A"], ["A", "B"], archived=["B"])
+
+    def test_existing_archived_assignment_can_stay_reorder_and_be_removed(self):
+        for requested in (["B", "A"], ["A"], ["A", "B", "C"]):
+            with self.subTest(requested=requested):
+                result, _replace = self.update(["A", "B"], requested, archived=["B"])
+                self.assertEqual(result.course_ids, tuple(requested))
+
+    def test_archive_check_reads_the_stored_status(self):
+        for status, expected in (("active", False), ("inactive", True), (None, False)):
+            with self.subTest(status=status), patch.object(api, "connections") as connections:
+                cursor = connections.__getitem__.return_value.cursor.return_value.__enter__.return_value
+                cursor.fetchall.return_value = [(status,)]
+                self.assertIs(api._has_archived_course(["A"]), expected)
 
     def test_commercial_and_apprenticeship_use_the_same_canonical_identity_path(self):
         for kind in ("commercial", "apprenticeship"):
@@ -98,6 +116,7 @@ class AssignmentServiceTests(SimpleTestCase):
              patch.object(api, "_locked_profile", return_value=SimpleNamespace(pk=501)), \
              patch.object(api, "_locked_assignment_ids", return_value=[]), \
              patch.object(api, "_canonical_course_names", return_value={"A": "Course A"}), \
+             patch.object(api, "_has_archived_course", return_value=False), \
              patch.object(api, "_replace_assignment_rows", side_effect=DatabaseError("private SQL")), \
              self.assertRaises(DatabaseError):
             api._update_assignments(19, "commercial", ["A"], assignment_version(501, []))
@@ -191,6 +210,7 @@ class AssignmentEndpointTests(SimpleTestCase):
         errors = (
             (api.AssignmentConflict(), 409),
             (api.InvalidCourses(), 400),
+            (api.ArchivedCourses(), 409),
             (DatabaseError("private SQL and host"), 503),
         )
         for error, status in errors:

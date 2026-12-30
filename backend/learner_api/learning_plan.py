@@ -1548,7 +1548,7 @@ def _legacy_serialize(learner):
         "freeCourseAssignmentVersion": _canonical_free_course_assignment_version(
             learner, free_course_ids,
         ),
-        "standaloneCourses": builder_free_courses(include_content=False),
+        "standaloneCourses": builder_free_courses(include_content=False, include_archived_flag=True),
         "preset": preset,
         # Anything in the catalogue not already on the plan, whichever programme
         # it belongs to. The picker defaults to the learner's own programme and
@@ -1607,7 +1607,7 @@ def _serialize(learner, *, canonical_plan, plan_version):
         "freeCourseAssignmentVersion": _canonical_free_course_assignment_version(
             learner, free_course_ids,
         ),
-        "standaloneCourses": builder_free_courses(include_content=False),
+        "standaloneCourses": builder_free_courses(include_content=False, include_archived_flag=True),
         # The preset remains an explicit editor convenience only. It is never
         # merged into the displayed or saved canonical plan automatically.
         "preset": preset,

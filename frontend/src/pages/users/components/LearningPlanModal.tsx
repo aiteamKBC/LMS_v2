@@ -296,9 +296,14 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
     }),
     ...freeCourses.filter(course => !plan.some(module => standaloneByModule.get(module.moduleId)?.freeCourseId === course.freeCourseId)),
   ];
+  // A canonical course has no module id: it is assigned by freeCourseId, so it
+  // is always offered. Only a module-backed one must exist in the catalogue.
+  // Archived courses take no new learners; one already saved here can be put
+  // back after removing it in this session.
   const allFreeCourseOptions: FreeCourseOption[] = [
-    ...(data?.standaloneCourses ?? []).filter(course => [...(data?.available ?? []), ...(data?.plan ?? []), ...(data?.preset ?? [])]
-      .some(module => module.moduleId === course.moduleId && !module.orphaned)),
+    ...(data?.standaloneCourses ?? []).filter(course => !course.moduleId || [...(data?.available ?? []), ...(data?.plan ?? []), ...(data?.preset ?? [])]
+      .some(module => module.moduleId === course.moduleId && !module.orphaned))
+      .filter(course => !course.archived || (data?.freeCourses ?? []).some(saved => saved.freeCourseId === course.freeCourseId)),
     ...freeCourseOptions.filter(course => !(data?.standaloneCourses ?? []).some(item => item.freeCourseId === course.freeCourseId)),
   ];
 
@@ -761,11 +766,11 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
             <table className="w-full text-[13px]">
               <thead>
                 <tr className="bg-background-100/60 text-left">
-                  <th className="py-2 px-3 font-semibold text-foreground-600">Module</th>
-                  <th className="py-2 px-3 font-semibold text-foreground-600">Group</th>
-                  <th className="py-2 px-3 font-semibold text-foreground-600">Start</th>
-                  <th className="py-2 px-3 font-semibold text-foreground-600">End</th>
-                  <th className="py-2 px-3 font-semibold text-foreground-600 text-right">Hours</th>
+                  <th className="py-2 px-3 font-semibold !text-foreground-700">Module</th>
+                  <th className="py-2 px-3 font-semibold !text-foreground-700">Group</th>
+                  <th className="py-2 px-3 font-semibold !text-foreground-700">Start</th>
+                  <th className="py-2 px-3 font-semibold !text-foreground-700">End</th>
+                  <th className="py-2 px-3 font-semibold !text-foreground-700 text-right">Hours</th>
                   {!readOnly && <th className="py-2 px-3 w-10" />}
                 </tr>
               </thead>
@@ -1069,11 +1074,11 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
                 <table className="w-full text-[13px]">
                   <thead>
                     <tr className="bg-background-100/60 text-left">
-                      <th className="py-2 px-3 font-semibold text-foreground-600">Meeting</th>
-                      <th className="py-2 px-3 font-semibold text-foreground-600">Frequency</th>
-                      <th className="py-2 px-3 font-semibold text-foreground-600">Start</th>
-                      <th className="py-2 px-3 font-semibold text-foreground-600">End</th>
-                      <th className="py-2 px-3 font-semibold text-foreground-600 text-right">Hours</th>
+                      <th className="py-2 px-3 font-semibold !text-foreground-700">Meeting</th>
+                      <th className="py-2 px-3 font-semibold !text-foreground-700">Frequency</th>
+                      <th className="py-2 px-3 font-semibold !text-foreground-700">Start</th>
+                      <th className="py-2 px-3 font-semibold !text-foreground-700">End</th>
+                      <th className="py-2 px-3 font-semibold !text-foreground-700 text-right">Hours</th>
                       {!readOnly && <th className="py-2 px-3 w-10" />}
                     </tr>
                   </thead>
