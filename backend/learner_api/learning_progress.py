@@ -12,11 +12,15 @@ log = logging.getLogger(__name__)
 
 
 def catalogue_progress(cards):
-    """Roll up visible cards, retaining explicitly grouped previous learning."""
+    """Roll up module progress and retain the whole-programme activity totals."""
     by_id = {card['id']: card for card in cards}
     groups = {}
     for card in cards:
         parent = card.get('previousLearningFor')
+        # Replacement history stays visible in the catalogue and programme
+        # totals. The successor card already owns any approved credit.
+        if parent in by_id and card.get('replacementHistory'):
+            continue
         key = parent if parent in by_id else card['id']
         groups.setdefault(key, []).append(card)
     modules = []
@@ -29,8 +33,8 @@ def catalogue_progress(cards):
                         'completed': completed, 'percent': percent})
     modules.sort(key=lambda row: (row['title'].casefold(), row['id']))
     return {'modules': modules, 'cards': cards,
-            'activities': {'completed': sum(row['completed'] for row in modules),
-                           'total': sum(row['total'] for row in modules)},
+            'activities': {'completed': sum(card['completedActivityCount'] for card in cards),
+                           'total': sum(card['activityCount'] for card in cards)},
             'moduleTotals': {'completed': sum(row['total'] > 0 and row['completed'] == row['total']
                                              for row in modules), 'total': len(modules)}}
 

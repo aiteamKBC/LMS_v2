@@ -215,8 +215,18 @@ def read_home_progress(
         owner = owner or canonical_learning.require_profile(source.pk)
         records = (canonical_records if canonical_records is not None
                    else canonical_learning.entries_for(owner, lineage_only=True))
+        # Programme totals already include these occurrences even if a legacy
+        # attendance row has no module or component attribution.
+        recorded_occurrences = {
+            str(record['attendance_occurrence_id']) for record in records
+            if record.get('attendance_occurrence_id') and canonical_learning.counts_as_actual(record)
+            and canonical_learning.recorded_seconds(record) > 0
+        }
+        missing_credits = [credit for credit in credits
+                           if str(credit.get('occurrenceId') or '') not in recorded_occurrences]
         extra = supplement_module_hours(
-            {credit['moduleId']: {'hours': {'actual': 0}} for credit in credits}, records, credits)
+            {credit['moduleId']: {'hours': {'actual': 0}} for credit in missing_credits},
+            records, missing_credits)
         actual = round(result['otjh']['actual'] + sum(item['hours']['actual'] for item in extra.values()), 4)
         planned_hours = result['otjh']['planned']
         result['otjh'].update(actual=actual, percent=round(actual / planned_hours * 100, 2)
