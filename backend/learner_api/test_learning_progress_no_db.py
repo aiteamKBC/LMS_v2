@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 from django.test import SimpleTestCase
 
-from . import home_progress, learning_progress, my_learning
+from . import home_progress, learning_plan, learning_progress, my_learning
 
 
 def learning_context():
@@ -258,6 +258,94 @@ class LearningProgressTests(SimpleTestCase):
 
 
 class HomeProgrammeProgressTests(SimpleTestCase):
+    def test_home_counts_aptem_modules_once_without_changing_activity_progress(self):
+        programme_cards = [
+            {'id': 'current:M1', 'moduleId': 'M1', 'title': 'Current module',
+             'activityCount': 2, 'completedActivityCount': 2, 'progress': 100},
+            {'id': 'legacy:50', 'moduleId': 'M2', 'title': 'Previous learning',
+             'activityCount': 2, 'completedActivityCount': 1, 'progress': 50},
+            {'id': 'legacy:53', 'moduleId': 'A3', 'title': 'Grouped history',
+             'activityCount': 1, 'completedActivityCount': 1, 'progress': 100,
+             'previousLearningFor': 'current:M1', 'replacementHistory': True},
+        ]
+        aptem_rows = [
+            {'module_catalogue_id': module_id, 'source_type': 'mba-legacy', 'source_id': ref}
+            for module_id, ref in [('A1', '51'), ('A2', '52'), ('A3', '53'), ('A4', '54'),
+                                   ('M2', '55'), ('IMPORTED-COPY', '50')]
+        ] + [
+            {'module_catalogue_id': 'M1', 'source_type': 'module_authoring'},
+            {'module_catalogue_id': 'FREE', 'source_type': 'free_course'},
+            {'module_catalogue_id': 'BUILDER-FREE', 'source_type': 'module_authoring'},
+        ]
+        catalogue = {'modules': programme_cards, 'freeCourseCards': [], 'assignedModuleIds': ['M1', 'M2']}
+        free = {'modules': {'completed': 0, 'total': 1}, 'activities': {'completed': 0, 'total': 12}}
+        audit = MagicMock()
+        audit_cursor = audit.cursor.return_value.__enter__.return_value
+        audit_cursor.fetchall.return_value = [('Aptem subject',)]
+        metrics = {'programme': {'status': 'ready'}, 'otjh': {'actual': 0, 'planned': 10}}
+        for kind in ('commercial', 'apprenticeship'):
+            with self.subTest(kind=kind), \
+                 patch.object(home_progress, '_group_dates', return_value=(None, None, None)), \
+                 patch.object(home_progress, 'connections', {'enrolment': MagicMock()}), \
+                 patch.object(home_progress, 'rows', return_value=[]), \
+                 patch.object(home_progress, 'lecture_register', return_value=[]), \
+                 patch('learner_api.live_session_progress.read_live_credits', return_value=[]), \
+                 patch.object(learning_plan, '_audit_connection', return_value=audit), \
+                 patch.object(learning_plan, '_rows', return_value=aptem_rows), \
+                 patch.object(my_learning, 'read_catalogue', return_value=catalogue), \
+                 patch.object(home_progress, 'builder_free_courses',
+                              return_value=[{'moduleId': 'BUILDER-FREE'}]) as builder, \
+                 patch('learner_api.free_course_summary.read_free_course_summary', return_value=free):
+                source = SimpleNamespace(pk=401, learner_type=kind, aptem_id='AP-401',
+                                         learning_plan=[{'moduleId': 'M1'}], _canonical_profile={'id': 51})
+                result = home_progress.read_home_progress(
+                    source, kind, [], [], [], [], date(2026, 1, 1), canonical_metrics=metrics,
+                )
+                self.assertEqual(result['modules'], {'completed': 1, 'total': 6})
+                self.assertEqual(result['activities'], {'completed': 4, 'total': 5})
+                self.assertEqual(result['freeCourses'], free)
+                builder.assert_called_once_with(
+                    ['A1', 'A2', 'A3', 'A4', 'BUILDER-FREE', 'M1', 'M2'], include_content=False,
+                )
+                self.assertEqual(audit_cursor.execute.call_args.args[1], ['AP-401'])
+
+    def test_home_counts_aptem_rows_in_programme_until_their_free_course_copies_are_assigned(self):
+        source = SimpleNamespace(aptem_id='AP-401', free_courses=[])
+        learning = {
+            'moduleTotals': {'completed': 1, 'total': 2},
+            'modules': [{'id': 'current:M1'}, {'id': 'current:M2'}],
+            'cards': [{'id': 'current:M1'}, {'id': 'current:M2'}],
+            'assignedModuleIds': ['M1', 'M2'],
+        }
+        aptem = [{'module_catalogue_id': module_id, 'source_type': 'mba-legacy', 'source_id': ref}
+                 for ref, module_id in enumerate(('A1', 'A2', 'A3', 'A4'), 11)]
+        marketing = {'freeCourseId': 'FREECOURSE-MOVE-A3', 'moduleId': 'FREE-MARKETING'}
+        safeguarding = {'freeCourseId': 'FREECOURSE-MM-A4', 'moduleId': 'FREE-SAFEGUARDING'}
+        unrelated = {'freeCourseId': 'FREECOURSE-MM-OTHER', 'moduleId': 'FREE-OTHER'}
+
+        def assigned_courses(module_ids, **kwargs):
+            return [course for course in (marketing, safeguarding, unrelated)
+                    if course['moduleId'] in module_ids]
+
+        with patch.object(home_progress, 'read_aptem_subject_rows', return_value=aptem), \
+             patch.object(home_progress, 'builder_free_courses', side_effect=assigned_courses):
+            learning['assignedModuleIds'].append('FREE-OTHER')
+            self.assertEqual(home_progress.home_module_counts(source, learning), {'completed': 1, 'total': 6})
+            learning['assignedModuleIds'].append('FREE-MARKETING')
+            self.assertEqual(home_progress.home_module_counts(source, learning), {'completed': 1, 'total': 5})
+            learning['assignedModuleIds'].append('FREE-SAFEGUARDING')
+            self.assertEqual(home_progress.home_module_counts(source, learning), {'completed': 1, 'total': 4})
+            learning['assignedModuleIds'].remove('FREE-SAFEGUARDING')
+            source.free_courses = [{'freeCourseId': safeguarding['freeCourseId']}]
+            self.assertEqual(home_progress.home_module_counts(source, learning), {'completed': 1, 'total': 4})
+
+    def test_home_respects_explicit_module_selections(self):
+        source = SimpleNamespace(aptem_id='AP-401', training_plan=[{'moduleId': 'M1', 'assignmentMode': 'explicit'}])
+        totals = {'completed': 1, 'total': 1}
+        with patch.object(home_progress, 'read_aptem_subject_rows') as read:
+            self.assertEqual(home_progress.home_module_counts(source, {'moduleTotals': totals}), totals)
+        read.assert_not_called()
+
     def test_home_only_adds_live_credit_missing_from_the_programme_total(self):
         source = SimpleNamespace(pk=401, _canonical_profile={'id': 51})
         records = [{'attendance_occurrence_id': 'RECORDED', 'module_ref': None,
