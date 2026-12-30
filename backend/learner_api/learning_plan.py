@@ -1055,12 +1055,18 @@ def _meetings(learner):
     if not programme_id:
         return [], "no-programme"
 
-    start_date = _parse_day(learner.start_date)
-    # The plan is a lifetime commitment, so the projection runs to the end of
-    # the learner's programme. With no end date there is no window to project
-    # into, and an arbitrary horizon would invent hours -- so show none.
-    end_date = _parse_day(learner.end_date)
-    if not start_date or not end_date:
+    from coach_api.timetable.application.review_events import (
+        resolve_review_anchor_date, resolve_schedule_window,
+    )
+
+    # Use the same personal anchor and bounds as the learner/coach calendars.
+    # The general programme dates can predate this learner's own enrolment.
+    source_rows = {learner.pk: learner}
+    start_date, _ = resolve_review_anchor_date(learner.pk, {}, source_rows)
+    window_start, end_date = resolve_schedule_window(
+        learner.pk, {}, source_rows, prefer_learner_dates=True,
+    )
+    if not start_date or not window_start or not end_date or end_date <= start_date:
         return [], "no-dates"
 
     try:
@@ -1069,7 +1075,7 @@ def _meetings(learner):
             learner.pk,
             _s(learner.programme_status),
             start_date,
-            start_date,
+            window_start,
             end_date,
         )
     except Exception:

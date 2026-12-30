@@ -47,7 +47,15 @@ def resolve_schedule_window(
     commercial_rows: dict[int, CommercialUser],
     enrolment_rows: dict[int, EnrolmentUser],
     learner: LearnerProfile | None = None,
+    *,
+    prefer_learner_dates: bool = False,
 ) -> tuple[date | None, date | None]:
+    """Resolve bounds, opting native review projections into personal dates.
+
+    Imported reconciliation keeps the general programme window by default.
+    Missing personal bounds retain the existing fallback; a supplied invalid
+    personal date is parsed as missing, never replaced with a cohort date.
+    """
     commercial_row = commercial_rows.get(learner_id)
     if commercial_row:
         start_value = (
@@ -70,6 +78,11 @@ def resolve_schedule_window(
             or getattr(enrolment_row, "apprenticeship_end_date", None)
             or getattr(enrolment_row, "practical_period_end_date", None)
         ) if enrolment_row else None
+
+    if prefer_learner_dates:
+        source_row = commercial_row or enrolment_rows.get(learner_id)
+        start_value = getattr(source_row, "learner_start_date", None) or start_value
+        end_value = getattr(source_row, "learner_end_date", None) or end_value
 
     start_value = start_value or getattr(learner, "start_date", None)
     end_value = end_value or getattr(learner, "end_date", None)
@@ -615,7 +628,7 @@ def resolve_coach_review_events(
             continue
 
         learner_start_date, learner_end_date = resolve_schedule_window(
-            learner.id, commercial_rows, enrolment_rows, learner,
+            learner.id, commercial_rows, enrolment_rows, learner, prefer_learner_dates=True,
         )
         if not learner_start_date or not learner_end_date or learner_end_date <= learner_start_date:
             issues.append({"learnerId": str(learner.id), "code": "review_schedule_unavailable"})
@@ -625,8 +638,10 @@ def resolve_coach_review_events(
         employer_attendee = learner_employer_attendee(learner, source_row, employers_by_id=employers_by_id)
         counts["learnersWithDates"] += 1
         learner_status = clean_text(getattr(learner, "programme_status", None) or getattr(learner, "status", None))
-        window_start = start_date or learner_start_date
-        window_end = end_date or learner_end_date
+        window_start = max(start_date or learner_start_date, learner_start_date)
+        window_end = min(end_date or learner_end_date, learner_end_date)
+        if window_end < window_start:
+            continue
         for occurrence in resolve_curriculum_review_occurrences(
             programme_id=programme_id,
             learner_id=learner.id,
