@@ -8,8 +8,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import DatabaseError, connection, transaction
-from django.db.models import Count, F, OuterRef, Q, Subquery, Value
-from django.db.models.functions import Coalesce
+from django.db.models import Q
 from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
@@ -120,6 +119,21 @@ def blocks_for(person):
                .values_list('blocker_id', 'blocked_id'))
 
 
+def unread_counts(ids, person):
+    """Messages from other people after the last one read, by conversation.
+
+    Written as a join: the query API can only look up the last one read again for
+    every message, which is slow for somebody with a lot unread.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute('''
+            SELECT t.id, count(*) FROM messaging.threads t
+            LEFT JOIN messaging.read_cursors r ON r.thread_id = t.id AND r.account_id = %s
+            JOIN messaging.messages m ON m.thread_id = t.id AND m.id > coalesce(r.message_id, 0) AND m.account_id <> %s
+            WHERE t.id = ANY(%s) GROUP BY t.id''', [person.account_id, person.account_id, ids])
+        return dict(cursor.fetchall())
+
+
 def describe(threads, person, directory):
     """The conversations this person may open now, with unread counts and last messages."""
     directory.preload(threads)
@@ -130,11 +144,7 @@ def describe(threads, person, directory):
         except AccessError:
             continue
     ids = [thread.pk for thread, _ in visible]
-    cursor = ReadCursor.objects.filter(thread_id=OuterRef('thread_id'), account_id=person.account_id)
-    unread = dict(Message.objects.filter(thread_id__in=ids).exclude(account_id=person.account_id)
-                  .alias(seen=Coalesce(Subquery(cursor.values('message_id')[:1]), Value(0)))
-                  .filter(id__gt=F('seen')).values('thread_id').annotate(total=Count('id'))
-                  .values_list('thread_id', 'total'))
+    unread = unread_counts(ids, person)
     blocks = blocks_for(person) if any(thread.kind == Thread.PEER for thread, _ in visible) else ()
     latest = Message.objects.in_bulk([thread.last_message_id for thread, _ in visible if thread.last_message_id])
     result = []
