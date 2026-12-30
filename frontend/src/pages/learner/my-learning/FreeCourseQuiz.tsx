@@ -40,7 +40,7 @@ export function FreeCourseQuiz({ kind, learnerId, componentId, quizId, onPassed,
   }, [kind, learnerId, componentId, quizId, retry]);
 
   const submit = () => {
-    if (submitting || readOnly || quiz?.historyOnly) return;
+    if (submitting || completed || readOnly || quiz?.historyOnly) return;
     setSubmitting(true);
     setSubmitError('');
     const currentGeneration = generation.current;
@@ -113,7 +113,12 @@ export function FreeCourseQuiz({ kind, learnerId, componentId, quizId, onPassed,
           </li>)}
         </ul>
       </section>}
-      {quiz.questions.map((question, index) => (
+      {completed && <p role="status" className="text-sm text-foreground-500">
+        {quiz.attempts?.length
+          ? 'This quiz is complete. Saved results are shown above. Answer details are not available in this review.'
+          : 'This quiz is complete, but no recorded attempt details are available.'}
+      </p>}
+      {!completed && quiz.questions.map((question, index) => (
         <div key={question.id} className="space-y-3">
           <p className="text-sm font-semibold text-foreground-900"><span className="text-foreground-400">{index + 1}. </span>{question.text}</p>
           <QuizQuestionImage imageUrl={question.imageUrl} />
@@ -125,10 +130,11 @@ export function FreeCourseQuiz({ kind, learnerId, componentId, quizId, onPassed,
         </div>
       ))}
       {quiz.historyOnly && <p role="status" className="text-sm text-foreground-500">Historical results are read-only. This learner is withdrawn.</p>}
-      {!quiz.questions.length && !quiz.historyOnly && <p className="text-sm text-foreground-500">This quiz has no questions yet.</p>}
+      {!completed && !quiz.questions.length && !quiz.historyOnly && <p className="text-sm text-foreground-500">This quiz has no questions yet.</p>}
+      {!completed &&
       <div className="border-t border-foreground-100 pt-4">
         {readOnly || quiz.historyOnly ? (
-          <p className="text-sm text-foreground-500">{completed ? 'This quiz is complete. Saved attempts are shown above when available.' : 'Quiz submission is disabled in staff preview.'}</p>
+          <p className="text-sm text-foreground-500">Quiz submission is disabled in staff preview.</p>
         ) : (
         <button
           type="button"
@@ -142,6 +148,7 @@ export function FreeCourseQuiz({ kind, learnerId, componentId, quizId, onPassed,
         )}
         {submitError && <p role="alert" className="mt-2 text-[12px] text-red-700">{submitError}</p>}
       </div>
+      }
     </div>
   );
 }

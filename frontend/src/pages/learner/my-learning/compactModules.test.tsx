@@ -316,6 +316,7 @@ describe('compact My Learning route', () => {
     catalogue.modules.push({
       ...catalogue.modules[1],
       id: 'legacy:80', freeCourseId: 'FREECOURSE-MBA-M80', title: 'Historical free course',
+      actualHours: 2.49,
       activityCount: 4, completedActivityCount: 1, progress: 25,
     });
     catalogue.summary.previous = { subjects: 2, total: 7, completed: 2, percent: 28.57 };
@@ -336,6 +337,7 @@ describe('compact My Learning route', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Free courses' }));
     const free = within((await screen.findByRole('heading', { name: 'Historical free course' })).closest('article')!);
     expect(free.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25');
+    expect(free.getByText('Actual: 2.49h')).toBeVisible();
     expect(screen.queryByRole('heading', { name: 'Old' })).not.toBeInTheDocument();
     fireEvent.click(free.getByRole('button', { name: /Open course/ }));
     await waitFor(() => expect(urls()).toContain(`/learner_api/my-learning/${kind}/7/modules/legacy%3A80/`));

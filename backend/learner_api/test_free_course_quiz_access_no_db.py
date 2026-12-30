@@ -669,6 +669,7 @@ class WithdrawnFreeCourseAccessTests(SimpleTestCase):
         save.assert_not_called()
 
     def test_staff_retains_assignments_progress_and_hours_for_withdrawn_learners(self):
+        self.enterContext(patch.object(free_courses_view, '_course_hour_records', return_value=[]))
         from .test_free_course_flow_no_db import catalogue_rows
         learner = source()
         learner.lifecycle_status = 'withdrawn'

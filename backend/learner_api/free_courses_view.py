@@ -19,6 +19,7 @@ from django.views.decorators.http import require_GET, require_POST
 from login.permissions import learner_self_only, learner_self_or_staff
 from login import permissions
 from login.errors import safe_sqlstate
+from old_otjh.service import ServiceError
 
 from curriculum_api.catalogue.infrastructure import free_course_rows as free_course_catalogue
 from curriculum_api.catalogue.domain.content_values import active_component_rows
@@ -323,6 +324,25 @@ def course_activity_counts(week_rows, component_rows, completed_refs, historical
     return totals, completed
 
 
+def _course_hour_records(source):
+    """Read the same owner-validated historical evidence as Home."""
+    from . import canonical_learning
+    owner = canonical_learning.require_profile(source.enrolment_id)
+    if owner['id'] != source.pk:
+        raise ServiceError('The consolidated learner identity needs review.', status=409)
+    return canonical_learning.entries_for(owner, monthly_summary=True)
+
+
+def _course_actual_totals(source, native, component_rows, week_rows):
+    """Read Home's accepted time once, retaining each course's identity."""
+    from .home_free_courses import combined_seconds_by_course
+    records = _course_hour_records(source)
+    course_by_week = {clean_str(week.get('id')): clean_str(week.get('course_id')) for week in week_rows}
+    visible = {(course_by_week.get(clean_str(row.get('free_module_id'))), clean_str(row.get('id')))
+               for row in component_rows}
+    return combined_seconds_by_course(records, {key: value for key, value in native.items() if key in visible})
+
+
 @require_GET
 @learner_self_or_staff(kwarg="pk")
 def free_courses(request, kind, pk):
@@ -364,6 +384,9 @@ def free_courses(request, kind, pk):
         saved_times = free_course_attempts.activity_times(source.pk, assigned_ids)
         ksb_achievements = achievements_by_course(source.pk, assigned_ids)
         historical = free_course_history.activities(source.pk, list(courses_by_id))
+        accepted_totals = _course_actual_totals(source, accepted_seconds, component_rows, week_rows)
+    except ServiceError as exc:
+        return _error(str(exc), exc.status)
     except DatabaseError:
         return _error("Could not read the learner's free course progress.", 503)
 
@@ -379,7 +402,6 @@ def free_courses(request, kind, pk):
     activity_totals, completed_totals = course_activity_counts(
         week_rows, component_rows, completed_refs, historical,
     )
-    accepted_totals = {}
     planned_totals = {}
     for row in component_rows:
         component_id = clean_str(row.get("id"))
@@ -392,8 +414,6 @@ def free_courses(request, kind, pk):
                 planned_totals[course_id] = planned_totals.get(course_id, Decimal("0")) + planned
         except (InvalidOperation, TypeError, ValueError):
             pass
-        if (course_id, component_id) in accepted_seconds:
-            accepted_totals[course_id] = accepted_totals.get(course_id, 0) + accepted_seconds[(course_id, component_id)]
 
     week_totals = {}
     for week in week_rows:

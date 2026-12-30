@@ -1,7 +1,10 @@
 """Synthetic accepted-time and catalogue partition regressions, no database."""
 from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
 from django.test import SimpleTestCase
-from .home_free_courses import actual_hours, combined_seconds, training_modules
+from old_otjh.service import ServiceError
+from .free_courses_view import _course_hour_records
+from .home_free_courses import actual_hours, combined_seconds, combined_seconds_by_course, training_modules
 
 
 def record(pk, seconds, **extra):
@@ -10,6 +13,33 @@ def record(pk, seconds, **extra):
 
 
 class HomeFreeCoursesTests(SimpleTestCase):
+    def test_card_ledger_read_validates_owner_and_reads_each_learner_separately(self):
+        for learner_id, enrolment_id in ((77, 19), (78, 20)):
+            owner = {'id': learner_id, 'enrolment_id': enrolment_id}
+            with patch('learner_api.canonical_learning.require_profile', return_value=owner) as resolve, \
+                 patch('learner_api.canonical_learning.entries_for', return_value=[]) as entries:
+                self.assertEqual(_course_hour_records(SimpleNamespace(pk=learner_id, enrolment_id=enrolment_id)), [])
+            resolve.assert_called_once_with(enrolment_id)
+            entries.assert_called_once_with(owner, monthly_summary=True)
+
+    def test_card_ledger_read_rejects_mismatched_owner_before_reading_hours(self):
+        with patch('learner_api.canonical_learning.require_profile', return_value={'id': 78}), \
+             patch('learner_api.canonical_learning.entries_for') as entries:
+            with self.assertRaises(ServiceError):
+                _course_hour_records(SimpleNamespace(pk=77, enrolment_id=19))
+        entries.assert_not_called()
+
+    def test_course_totals_partition_home_without_duplicating_sessions_or_native_awards(self):
+        first = record(1, 400)
+        second = {**record(2, 369), 'free_component_ref': 'component-1'}
+        other = {**record(3, 200), 'free_course_ref': 'free-b'}
+        unknown = {**record(4, 100), 'free_course_ref': None}
+        records = [first, dict(first), second, other, unknown]
+        native = {('free-a', 'component-1'): 3600, ('free-b', 'new'): 1800}
+        totals = combined_seconds_by_course(records, native)
+        self.assertEqual(totals, {'free-a': 769, 'free-b': 2000, None: 100})
+        self.assertEqual(sum(totals.values()), combined_seconds(records, native))
+
     def test_historical_seconds_and_distinct_native_awards_are_added(self):
         self.assertEqual(combined_seconds([record(1, 400), record(2, 369)],
                                          {('free-a', 'other'): 3600}), 4369)

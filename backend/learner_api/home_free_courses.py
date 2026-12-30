@@ -23,6 +23,10 @@ def training_modules(modules, learner_id):
 
 
 def combined_seconds(records, native):
+    return sum(combined_seconds_by_course(records, native).values())
+
+
+def combined_seconds_by_course(records, native):
     """Keep accepted recorded time once; native awards cover other activities.
 
     An authored native completion award must not replace or duplicate recorded
@@ -30,7 +34,7 @@ def combined_seconds(records, native):
     from the reconciled, owner-scoped ledger; separate recorded sessions retain
     their seconds, while repeated projections of the same record are ignored.
     """
-    historical, seen, represented = 0, set(), set()
+    totals, seen, represented = {}, set(), set()
     for record in records:
         if not canonical_learning.is_free_course_record(record) or record.get('accepted') is not True:
             continue
@@ -42,12 +46,16 @@ def combined_seconds(records, native):
                 continue
             seen.add(identity)
         seconds = canonical_learning.recorded_seconds(record)
-        historical += seconds
         course, component = record.get('free_course_ref'), record.get('free_component_ref')
+        # Unattributed history remains in Home's total, never guessed onto a card.
+        totals[course] = totals.get(course, 0) + seconds
         if component:
             represented.update(key for key in native if key[1] == component
                                and (not course or key[0] == course))
-    return historical + sum(seconds for key, seconds in native.items() if key not in represented)
+    for key, seconds in native.items():
+        if key not in represented:
+            totals[key[0]] = totals.get(key[0], 0) + seconds
+    return totals
 
 
 def actual_hours(owner, records):

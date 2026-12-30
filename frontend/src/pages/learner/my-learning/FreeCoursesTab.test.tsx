@@ -97,14 +97,35 @@ describe('assigned Free Courses learner flow', () => {
     expect(screen.getByText('Second week')).toBeVisible();
   });
 
-  it('shows activity completion and actual hours against planned hours on the card', async () => {
+  it('shows activity completion and course actual hours on the card', async () => {
     vi.mocked(fetchLearnerFreeCourses).mockResolvedValue([{
       ...summary, completedActivities: 1, progressPercentage: 50,
       acceptedActualSeconds: 5400, plannedHours: 4,
     }]);
     mount();
     expect(await screen.findByText('1 of 2 completed')).toBeVisible();
-    expect(screen.getByText('Actual: 1.5h of 4h')).toBeVisible();
+    expect(screen.getByText('Actual: 1.5h')).toBeVisible();
+    expect(screen.queryByText(/of 4h/)).not.toBeInTheDocument();
+  });
+
+  it.each([undefined, 0, -1, Number.NaN])('hides the hours row without positive actual time (%s)', async acceptedActualSeconds => {
+    vi.mocked(fetchLearnerFreeCourses).mockResolvedValue([{ ...summary, acceptedActualSeconds }]);
+    mount();
+    await screen.findByRole('button', { name: /Canonical course/ });
+    expect(screen.queryByText(/Actual:/)).not.toBeInTheDocument();
+  });
+
+  it.each(['commercial', 'apprenticeship'] as const)('keeps actual hours on their own course for %s', async kind => {
+    vi.mocked(fetchLearnerFreeCourses).mockResolvedValue([
+      { ...summary, acceptedActualSeconds: 8964 },
+      { ...summary, freeCourseId: 'FREE-2', courseName: 'Untimed course' },
+      { ...summary, freeCourseId: 'FREE-3', courseName: 'Short activity course', acceptedActualSeconds: 1 },
+    ]);
+    mount(kind);
+    expect(await screen.findByText('Actual: 2.49h')).toBeVisible();
+    expect(screen.getByText('Actual: <0.01h')).toBeVisible();
+    expect(screen.getAllByText(/Actual:/)).toHaveLength(2);
+    expect(screen.getByRole('button', { name: /Untimed course/ })).not.toHaveTextContent('Actual:');
   });
 
   it('keeps completion visible after the isolated save succeeds', async () => {

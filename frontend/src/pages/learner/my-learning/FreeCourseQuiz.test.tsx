@@ -51,6 +51,45 @@ it('shows saved results for a completed quiz without allowing another submission
   expect(await screen.findByText('Previous attempts')).toBeVisible();
   expect(screen.getByText(/This quiz is complete/)).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Submit quiz' })).not.toBeInTheDocument();
+  expect(screen.queryByText('Question input')).not.toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Previous quiz attempts' })).toHaveTextContent('60%');
+});
+
+it.each(['commercial', 'apprenticeship'] as const)('shows the saved %s result without an editable form when completed alone is supplied', async kind => {
+  vi.mocked(fetchFreeCourseQuiz).mockResolvedValue({ ...quiz, attempts: [
+    { attemptId: 'passed-attempt', grade: 90, passed: true, completed: true, submittedAt: '2026-10-01T12:00:00Z' },
+  ] });
+  const passed = vi.fn();
+  render(<FreeCourseQuiz kind={kind} learnerId="19" componentId="COMP" onPassed={passed} completed />);
+  const history = await screen.findByRole('region', { name: 'Previous quiz attempts' });
+  expect(history).toHaveTextContent('90%');
+  expect(history).toHaveTextContent('Passed');
+  expect(history.querySelector('time')).toHaveAttribute('dateTime', '2026-10-01T12:00:00Z');
+  expect(screen.queryByText('Question input')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Submit quiz|Try again/ })).not.toBeInTheDocument();
+  expect(submitFreeCourseQuiz).not.toHaveBeenCalled();
+  expect(passed).not.toHaveBeenCalled();
+});
+
+it('explains missing attempt details without presenting a new form or inventing a result', async () => {
+  vi.mocked(fetchFreeCourseQuiz).mockResolvedValue({ ...quiz, attempts: [] });
+  render(<FreeCourseQuiz kind="commercial" learnerId="19" componentId="COMP" onPassed={vi.fn()} completed />);
+  expect(await screen.findByText(/no recorded attempt details are available/)).toBeVisible();
+  expect(screen.queryByText('Question input')).not.toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Previous quiz attempts' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Submit quiz' })).not.toBeInTheDocument();
+  expect(submitFreeCourseQuiz).not.toHaveBeenCalled();
+});
+
+it('still allows a failed attempt to start a fresh retry', async () => {
+  vi.mocked(submitFreeCourseQuiz).mockResolvedValue({ componentId: 'COMP', grade: 60, passed: false, passingGrade: 80, breakdown: [] });
+  render(<FreeCourseQuiz kind="commercial" learnerId="19" componentId="COMP" onPassed={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Submit quiz' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+  expect(screen.getByText('Question input')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Submit quiz' }));
+  await screen.findByRole('button', { name: 'Try again' });
+  expect(vi.mocked(submitFreeCourseQuiz).mock.calls[0][4]).not.toBe(vi.mocked(submitFreeCourseQuiz).mock.calls[1][4]);
 });
 it('does not apply a delayed submission to a different activity', async () => {
   let resolve!: (value: Awaited<ReturnType<typeof submitFreeCourseQuiz>>) => void;

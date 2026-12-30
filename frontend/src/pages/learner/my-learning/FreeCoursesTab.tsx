@@ -70,6 +70,7 @@ function CourseProgressBar({ done, total, label }: { done: number; total: number
 
 function formatFreeCourseHours(hours: number): string {
   if (!Number.isFinite(hours) || hours <= 0) return '0h';
+  if (hours < 0.01) return '<0.01h';
   return `${Number.isInteger(hours) ? hours : hours.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')}h`;
 }
 
@@ -152,9 +153,9 @@ function FreeCourseCard({ course, tone, onOpen, isDone, certificate, kind, learn
           <h3 className={styles.cardTitle}>{course.courseName || 'Free course'}</h3>
           <p className={styles.cardDescription}>{course.description || 'Explore this free course and its activities.'}</p>
           <div className={styles.cardProgress}><CourseProgressBar done={done} total={completable} label={`${course.courseName || 'Free course'} progress`} /></div>
-          <p className="mt-2 text-xs text-foreground-500">
-            Actual: {formatFreeCourseHours((course.acceptedActualSeconds ?? 0) / 3600)} of {formatFreeCourseHours(course.plannedHours ?? 0)}
-          </p>
+          {course.acceptedActualSeconds != null && Number.isFinite(course.acceptedActualSeconds) && course.acceptedActualSeconds > 0 && <p className="mt-2 text-xs text-foreground-500">
+            Actual: {formatFreeCourseHours(course.acceptedActualSeconds / 3600)}
+          </p>}
           <span className={styles.nextActivity}>
             {isComplete ? <CheckCircle2 size={20} /> : <BookOpen size={20} />}
             <span>
@@ -444,6 +445,7 @@ export function FreeCoursesTab({ kind, id, readOnly = false, catalogue }: { kind
         freeCourseId: history.freeCourseId, courseName: history.title, description: '',
         coverImageUrl: history.cover ?? '', weekCount: 0,
         activityCount: history.activityCount, completedActivities: history.completedActivityCount,
+        acceptedActualSeconds: assigned?.acceptedActualSeconds ?? (history.actualHours == null ? undefined : history.actualHours * 3600),
         progressPercentage: history.activityCount ? history.completedActivityCount / history.activityCount * 100 : 0, history,
       });
     }

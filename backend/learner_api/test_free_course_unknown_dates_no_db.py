@@ -44,6 +44,7 @@ class UnknownDateProgressReadTests(SimpleTestCase):
     def setUp(self):
         # These fixtures contain native course activities, with no imported history rows.
         self.enterContext(patch('learner_api.free_course_history.activities', return_value=[]))
+        self.enterContext(patch.object(view, '_course_hour_records', return_value=[]))
         self.enterContext(patch.object(view.free_course_attempts, "activity_times", return_value={}))
         self.enterContext(patch.object(view, "accepted_activity_seconds", return_value={}))
         self.enterContext(patch.object(view, "achievements_by_course", return_value={}))

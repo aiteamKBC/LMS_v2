@@ -52,6 +52,7 @@ class AssignedFreeCourseReadTests(SimpleTestCase):
     def setUp(self):
         # These fixtures contain native course activities, with no imported history rows.
         self.enterContext(patch('learner_api.free_course_history.activities', return_value=[]))
+        self.hour_records = self.enterContext(patch.object(view, '_course_hour_records', return_value=[]))
         self.enterContext(patch.object(view, "_activity_states", return_value={}))
         self.enterContext(patch.object(view.free_course_attempts, "activity_times", return_value={}))
         self.enterContext(patch.object(view, "accepted_activity_seconds", return_value={}))
@@ -89,6 +90,41 @@ class AssignedFreeCourseReadTests(SimpleTestCase):
              patch.object(view, 'accepted_activity_seconds', side_effect=DatabaseError('Unavailable')):
             response = self.call(view.free_courses, self.factory.get('/'), kind='commercial', pk=19)
         self.assertEqual(response.status_code, 503)
+
+    def test_cards_include_historical_hours_once_only_on_the_matching_course(self):
+        first = dict(id='session-a', accepted=True, actual_seconds=8964,
+                     free_course_ref='FREE-1', free_component_ref='C-1')
+        self.hour_records.return_value = [first, dict(first),
+            {**first, 'id': 'other', 'free_course_ref': 'FREE-2', 'actual_seconds': 1800},
+            {**first, 'id': 'unassigned', 'free_course_ref': 'OUTSIDE', 'actual_seconds': 7000},
+            {**first, 'id': 'rejected', 'accepted': False, 'actual_seconds': 9000}]
+        courses, weeks, components = catalogue_rows()
+        courses['FREE-2'] = {'id': 'FREE-2', 'course_name': 'Other course'}
+        for kind in ('commercial', 'apprenticeship'):
+            with self.subTest(kind=kind), \
+                 patch.object(view, '_resolve_source', return_value=(source(kind), None)), \
+                 patch.object(view, 'assigned_course_ids', return_value=['FREE-1', 'FREE-2']), \
+                 patch.object(view, '_scoped_rows', return_value=(courses, weeks, components)), \
+                 patch.object(view, '_completed_refs', return_value={('FREE-1', 'C-1')}), \
+                 patch.object(view, 'accepted_activity_seconds', return_value={('FREE-1', 'C-1'): 5400}), \
+                 patch.object(view.free_course_history, 'activities', return_value=[{
+                     'free_course_ref': 'FREE-1', 'existing_free_component_ref': 'C-1', 'completed': True}]):
+                response = self.call(view.free_courses, self.factory.get('/'), kind=kind, pk=19)
+            self.assertEqual(response.status_code, 200)
+            cards = json.loads(response.content)['freeCourses']
+            self.assertEqual([card['acceptedActualSeconds'] for card in cards], [8964, 1800])
+            self.assertEqual(cards[0]['completedActivities'], 1)
+            self.assertEqual(cards[1]['completedActivities'], 0)
+
+    def test_historical_hours_failure_does_not_fabricate_zero(self):
+        self.hour_records.side_effect = DatabaseError('Unavailable')
+        with patch.object(view, '_resolve_source', return_value=(source(), None)), \
+             patch.object(view, 'assigned_course_ids', return_value=['FREE-1']), \
+             patch.object(view, '_scoped_rows', return_value=catalogue_rows()), \
+             patch.object(view, '_completed_refs', return_value=set()):
+            response = self.call(view.free_courses, self.factory.get('/'), kind='commercial', pk=19)
+        self.assertEqual(response.status_code, 503)
+
 
     def test_historical_awards_agree_on_cards_details_and_home(self):
         from .free_course_hours import activity_seconds
