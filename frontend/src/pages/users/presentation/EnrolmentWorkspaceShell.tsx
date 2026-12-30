@@ -16,7 +16,7 @@ import { tutorialForLocation } from '../help/tutorials';
 import tutorialStyles from '../help/EnrolmentTutorial.module.css';
 
 type Props = ComponentProps<typeof WorkspaceShell> & { directoryLayout?: boolean };
-const navigationOrder = ['/users', '/users/first-sessions', '/users/coach-directory', '/users/progress-transfers'];
+const navigationOrder = ['/users', '/users/first-sessions', '/users/group-checks', '/users/coach-directory', '/users/progress-transfers'];
 
 /** Enrollment-only frame. Shared headers, search, routes and permission checks are reused. */
 export function EnrolmentWorkspaceShell({ children, role, roleLabel, navItems, pageTitle, pageSubtitle,
