@@ -50,6 +50,14 @@ class AttendanceProjectionCorrectionTests(SimpleTestCase):
         metric = {'M': {'hours': {'actual': 2.5}}}
         self.assertEqual(live.supplement_module_hours(metric, [record], [self.credit()]), metric)
 
+    def test_shared_delivery_does_not_recredit_the_same_occurrence_on_another_module(self):
+        records = [self.primary()]
+        metric = _canonical_module_progress(records, [dict(id='M'), dict(id='SHARED')])
+        other = dict(self.credit(), moduleId='SHARED', componentId='OTHER')
+        result = live.supplement_module_hours(metric, records, [other, self.credit()])
+        self.assertEqual(result['M']['hours']['actual'], 2.5)
+        self.assertEqual(result['SHARED']['hours']['actual'], 0)
+
     def test_zero_duplicate_without_a_positive_allocation_does_not_suppress_credit(self):
         record = dict(id=2, module_ref='M', component_ref='LIVE', accepted=True,
                       actual_seconds=0, attendance_occurrence_id='O')

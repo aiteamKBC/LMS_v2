@@ -452,7 +452,6 @@ def supplement_component_progress(progress, credits):
 def supplement_module_hours(metrics, records, credits):
     """Use the same live credit as the ledger; never add it twice or reopen hours."""
     from . import canonical_learning as canonical
-    from .module_hours import attendance_module_ref
     result = {key: {**value, 'hours': dict(value['hours'])} for key, value in metrics.items()}
     credits = credits if isinstance(credits,(list,tuple)) else list(credits)
     identities = {credit['componentId']: set(credit.get('creditComponentIds') or [credit['componentId']])
@@ -466,8 +465,9 @@ def supplement_module_hours(metrics, records, credits):
     for record in records:
         if (record.get('attendance_occurrence_id') and canonical.counts_as_actual(record)
                 and canonical.number(record.get('actual_seconds')) > 0):
-            projected_occurrences.add((str(record['attendance_occurrence_id']),
-                attendance_module_ref(record) or str(record.get('module_ref') or '')))
+            # Shared delivery can register one learner under multiple modules.
+            # The positive ledger allocation already chose the owning module.
+            projected_occurrences.add(str(record['attendance_occurrence_id']))
         component_id = str(record.get('component_ref') or '')
         if component_id not in component_ids:
             continue
@@ -486,7 +486,7 @@ def supplement_module_hours(metrics, records, credits):
         if credit_ids & corrected and not presence:
             continue
         seconds = sum(seconds_by_component[identity] for identity in credit_ids)
-        if (str(credit.get('occurrenceId')), str(module_id)) in projected_occurrences:
+        if str(credit.get('occurrenceId')) in projected_occurrences:
             # The shared ledger has already applied this occurrence, including
             # when its saved allocation used another linked component card.
             continue
