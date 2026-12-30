@@ -850,6 +850,130 @@ try {
       inspected++;
     }
   }
+  // Exercise all live teaching views with synthetic records, including long names and incomplete evidence.
+  await page.route('**/coach_api/qms/hub/lecture-calls/', route=>route.fulfill({json:{lectureCalls:[]}}));
+  const teachingTutors = ['Alex Morgan', 'Jordan Lee', 'Taylor Quinn', 'Casey Morgan', 'Sam Rivers', 'Robin Long-Instructor-Name for Responsive Layout'];
+  const teachingRows = Array.from({length:18}, (_, i) => ({
+    id: `teaching-layout-${i}`, tutor: teachingTutors[i % teachingTutors.length], tutorKey: `tutor-${i % teachingTutors.length}`,
+    title: ['Planning a project', 'Workplace communication', 'Commercial analysis'][i % 3],
+    programme: i % 2 ? 'Example management programme' : 'Example project programme', group: 'Example group',
+    date: `2026-12-${String(18 - Math.floor(i / 3)).padStart(2,'0')}`, actualStart: `2026-12-${String(18 - Math.floor(i / 3)).padStart(2,'0')}T09:30:00Z`,
+    heldSeconds: 5400, learners: 12, recordingLinked: i % 3 !== 0,
+    unified: i < 2, score: i < 2 ? 'Completed' : i === 3 ? 'failed' : i === 4 ? 'Completed' : 'Not analysed',
+  }));
+  await page.route('**/coach_api/qms/hub/teaching/', route=>route.fulfill({json:{teaching:teachingRows}}));
+  await page.route('**/coach_api/qms/hub/lecture/?*', route=> {
+    const id = new URL(route.request().url()).searchParams.get('id');
+    return route.fulfill({json:{id,state:'Completed',minutes:90,criteria:[
+      {id:'structure',title:'Preparation, structure and learner ownership',source:'Observation',rating:id==='teaching-layout-0'?'Red':'Green',
+        reason:'Example saved observation for the selected session.',descriptors:{}},
+      {id:'duration',title:'Duration',source:'Measured',rating:id==='teaching-layout-0'?'Not Met':'Met',
+        reason:'Example measured duration finding.',descriptors:{}},
+    ]}});
+  });
+  for(const width of [390,900,1440,1920]) {
+    await page.setViewportSize({width,height:1050});
+    for(const tab of ['overview','instructors','sessions','concerns']) {
+      await page.goto(`http://127.0.0.1:5197/workspace/quality-hub?mockLive=1&mode=manager&page=teaching&list=${tab}`);
+      await expect(page.getByRole('heading',{name:'Live Session Analysis',exact:true})).toBeVisible();
+      await expect(page.getByText(/Checking saved lecture evidence|Checking reports|Checking report…/)).toHaveCount(0);
+      await expect(page.getByRole('region',{name:'Teaching filters',exact:true})).toBeVisible();
+      await page.evaluate(()=>document.fonts.ready);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),`Teaching ${tab} fits ${width}px`);
+      if(tab==='instructors') {
+        const cards=page.getByRole('article');
+        await expect(cards).toHaveCount(teachingTutors.length);
+        const carousel=page.getByRole('region',{name:'Instructor carousel',exact:true});
+        const track=carousel.getByRole('group',{name:'Instructor cards',exact:true});
+        const previous=carousel.getByRole('button',{name:'Previous instructors',exact:true});
+        const next=carousel.getByRole('button',{name:'Next instructors',exact:true});
+        const first=await cards.nth(0).boundingBox();
+        const second=await cards.nth(1).boundingBox();
+        const controls=await next.boundingBox();
+        assert.ok(Math.abs(first.height-second.height)<1,'Instructor cards have equal heights');
+        assert.ok(Math.abs(first.y-second.y)<1,'Instructors occupy one horizontal row');
+        assert.ok(controls.y>=first.y+first.height,'Carousel controls sit below the cards');
+        await expect(track).toHaveCSS('scrollbar-width','none');
+        await expect(carousel.getByRole('button',{name:'Pause automatic scrolling',exact:true})).toBeEnabled();
+        const visibleCount=width>1240?3:width>820?2:1;
+        await expect(carousel.getByRole('status')).toHaveText(`Showing 1–${visibleCount} of 6 instructors`);
+        await expect(previous).toBeDisabled();
+        await expect(next).toBeEnabled();
+        await next.click();
+        await expect(previous).toBeEnabled();
+        await track.focus();
+        await track.press('End');
+        await expect(next).toBeDisabled();
+        await previous.click();
+        await expect(next).toBeEnabled();
+        await track.focus();
+        await track.press('Home');
+        await expect(previous).toBeDisabled();
+        await track.press('ArrowRight');
+        await expect(previous).toBeEnabled();
+        await track.press('Home');
+        await expect(previous).toBeDisabled();
+        await expect(page.getByRole('progressbar').first()).toHaveAttribute('aria-valuemax','3');
+        await page.getByRole('heading',{name:'Instructor directory',exact:true}).click();
+        await page.evaluate(()=>window.scrollTo(0,0));
+      }
+      if(tab==='concerns') await expect(page.getByRole('button',{name:'All findings 2',exact:true})).toBeVisible();
+      await page.screenshot({path:resolve(output,`teaching-${tab}-${width}.png`),fullPage:true});
+      inspected++;
+    }
+  }
+  // Autoplay moves only loaded cards; it pauses for reading, user control and reduced motion.
+  await page.setViewportSize({width:1440,height:1050});
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.goto('http://127.0.0.1:5197/workspace/quality-hub?mockLive=1&mode=manager&page=teaching&list=instructors');
+  const autoplay=page.getByRole('region',{name:'Instructor carousel',exact:true});
+  const autoplayTrack=autoplay.getByRole('group',{name:'Instructor cards',exact:true});
+  await expect(page.getByRole('article')).toHaveCount(6);
+  await expect(page.getByText(/Checking saved lecture evidence|Checking reports|Checking report…/)).toHaveCount(0);
+  const autoplayRequests=[];
+  const recordAutoplayRequest=request=>{if(request.url().includes('/qms/hub/')) autoplayRequests.push(request.url());};
+  page.on('request',recordAutoplayRequest);
+  await autoplayTrack.scrollIntoViewIfNeeded();
+  await page.mouse.move(5,5);
+  await expect(autoplay.getByRole('status')).toHaveText('Showing 2–4 of 6 instructors',{timeout:10000});
+  await autoplayTrack.hover();
+  const readingPosition=await autoplayTrack.evaluate(node=>node.scrollLeft);
+  await page.waitForTimeout(6500);
+  assert.equal(await autoplayTrack.evaluate(node=>node.scrollLeft),readingPosition,'Hover pauses movement while reading');
+  await autoplay.getByRole('button',{name:'Pause automatic scrolling',exact:true}).click();
+  await expect(autoplay.getByRole('button',{name:'Start automatic scrolling',exact:true})).toBeEnabled();
+  await page.waitForTimeout(6500);
+  assert.equal(await autoplayTrack.evaluate(node=>node.scrollLeft),readingPosition,'Pause keeps cards still');
+  await autoplayTrack.focus();
+  await autoplayTrack.press('End');
+  await expect(autoplay.getByRole('button',{name:'Next instructors',exact:true})).toBeDisabled();
+  await autoplay.getByRole('button',{name:'Start automatic scrolling',exact:true}).click();
+  await expect(autoplay.getByRole('status')).toHaveText('Showing 1–3 of 6 instructors',{timeout:10000});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await expect(autoplay.getByRole('button',{name:'Start automatic scrolling',exact:true})).toBeDisabled();
+  await page.waitForTimeout(6500);
+  await expect(autoplay.getByRole('status')).toHaveText('Showing 1–3 of 6 instructors');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await autoplayTrack.focus();
+  await expect(autoplay.getByRole('button',{name:'Start automatic scrolling',exact:true})).toBeEnabled();
+  await page.waitForTimeout(6500);
+  await expect(autoplay.getByRole('status')).toHaveText('Showing 1–3 of 6 instructors');
+  assert.deepEqual(autoplayRequests,[],'Carousel movement and timers must not fetch records');
+  page.off('request',recordAutoplayRequest);
+  inspected++;
+  await page.goto('http://127.0.0.1:5197/workspace/quality-hub?mockLive=1&mode=manager&page=teaching&list=instructors');
+  await page.getByRole('searchbox',{name:'Search instructors'}).fill('Alex Morgan');
+  await expect(page.getByRole('article')).toHaveCount(1);
+  await expect(page.getByRole('button',{name:'Previous instructors',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Next instructors',exact:true})).toBeDisabled();
+  await page.getByRole('link',{name:'View sessions',exact:true}).click();
+  await expect(page.getByRole('combobox',{name:'Instructor',exact:true})).toHaveValue('tutor-0');
+  await expect(page.getByText('3 sessions held, newest first · UK time')).toBeVisible();
+  await page.getByRole('button',{name:'Reset filters',exact:true}).click();
+  await expect(page.getByText('18 sessions held, newest first · UK time')).toBeVisible();
+  await page.getByRole('searchbox',{name:'Search sessions'}).fill('No matching synthetic session');
+  await expect(page.getByText('No matching sessions.',{exact:true})).toBeVisible();
+  inspected++;
   assert.deepEqual(apiRequests, [], 'No unmocked backend requests permitted');
   assert.deepEqual(errors, [], 'Browser must not report runtime errors');
   const result = { inspected, runtimeErrors: errors, backendRequests: apiRequests, screenshots: output };

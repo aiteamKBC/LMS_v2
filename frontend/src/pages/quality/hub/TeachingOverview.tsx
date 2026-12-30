@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { CalendarDays, CircleAlert, ShieldCheck, Sparkles } from 'lucide-react';
 import { useHubQuery } from './location';
 import { analysed, percent, status, weeks, type Lecture, type Summary } from './teachingStats';
 import s from './TeachingAnalysis.module.css';
@@ -65,20 +66,20 @@ export function TeachingOverview({ rows, summary }: { rows: Lecture[]; summary: 
   return <>
     <div className={s.metrics}>
       <article className={s.panel}>
-        <h2>Sessions held</h2><strong>{total}</strong>
+        <div className={s.metricHeading}><span><CalendarDays size={19} aria-hidden /></span><h2>Sessions held</h2></div><strong>{total}</strong>
         <p>Actual start and end recorded</p><p><b>{absent}</b> without a linked recording</p>
       </article>
       <article className={s.panel}>
-        <h2>AI analyses available</h2><strong>{ai}</strong>{total > 0 && <span> of {total} held · {percent(ai, total)}</span>}
+        <div className={s.metricHeading}><span><Sparkles size={19} aria-hidden /></span><h2>AI analyses available</h2></div><strong>{ai}</strong>{total > 0 && <span> of {total} held · {percent(ai, total)}</span>}
         <p><b>{unified}</b> unified · <b>{ai - unified}</b> legacy</p>
         <p>AI average unavailable</p>
       </article>
       <article className={s.panel}>
-        <h2>Human IQA signed off</h2><strong className={s.noScore}>Unavailable</strong>
+        <div className={s.metricHeading}><span><ShieldCheck size={19} aria-hidden /></span><h2>Human IQA signed off</h2></div><strong className={s.noScore}>Unavailable</strong>
         <p>Human review status and scores are not linked to teaching sessions.</p>
       </article>
       <article className={s.panel}>
-        <h2>Needs attention</h2>
+        <div className={s.metricHeading}><span><CircleAlert size={19} aria-hidden /></span><h2>Needs attention</h2></div>
         <strong className={!summary.verified ? s.noScore : ''}>{summary.pending ? 'Checking…' : summary.verified ? summary.affected : 'Unavailable'}</strong>
         {!!summary.verified && !summary.pending && <span> of {summary.verified} verified</span>}
         <p>Sessions with Red or Not Met ratings</p>
