@@ -63,10 +63,11 @@ export function PageHeading({
   const { params } = useHubQuery();
   const live = useContext(LiveContext);
   const executive = hubLocation(params, ['manager', 'team', 'executive'])?.mode === 'executive';
+  const Heading = hubLocation(params, ['manager', 'team', 'executive'])?.mode === 'manager' ? 'h2' : 'h1';
   return (
     <div className={styles.sectionHeading}>
       <div>
-        <h1>{title}</h1>
+        <Heading>{title}</Heading>
         <p>{description}</p>
       </div>
       {executive && (

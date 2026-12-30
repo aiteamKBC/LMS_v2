@@ -214,9 +214,11 @@ describe('Quality Hub live reads', () => {
     expect(modal.getByText('2 lectures')).toBeVisible();
     expect(modal.queryByRole('button', { name: /Play/ })).toBeNull();
     fireEvent.click(modal.getByRole('link', { name: 'Open call review' }));
-    expect(await screen.findByText(/Call 123 · Answered/)).toBeVisible();
+    const callDetail = within(await screen.findByRole('dialog', { name: 'Test agent' }));
+    expect(callDetail.getByText('Call ID: 123')).toBeVisible();
+    expect(callDetail.getByText('Answered', { exact: true })).toBeVisible();
     expect(screen.getByRole('checkbox', { name: /Live Teaching only \(1\)/ })).toBeChecked();
-    expect(screen.queryByText(/456 · Test agent/)).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Open call 456 by Test agent' })).toBeNull();
     const review = within(screen.getByRole('dialog'));
     expect(review.getByRole('link', { name: /Delivery/ })).toBeVisible();
     fireEvent.click(review.getByRole('link', { name: /Planning/ }));
@@ -272,7 +274,8 @@ describe('Quality Hub live reads', () => {
     expect(await screen.findByText(/Live Teaching links are unavailable/)).toBeVisible();
     expect(screen.queryByText('0 calls')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
-    expect(screen.getByText(/123 · Test agent/)).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Open call 123 by Test agent' })).toBeVisible();
+    expect(screen.getByText('Call ID: 123')).toBeVisible();
   });
 
   it('counts held sessions and opens only verified Red and Not Met findings at their source', async () => {
@@ -552,11 +555,14 @@ describe('Quality Hub live reads', () => {
     open('mode=team&page=iqa&links=recorded');
     fireEvent.click(await screen.findByText('Open calls (1)'));
     expect(await screen.findByText('Test agent')).toBeVisible();
-    expect(screen.getByText('Recording 1 · 1:59')).toBeVisible();
+    expect(screen.getByText('Recording 1', { exact: true })).toBeVisible();
+    expect(screen.getByText('Duration: 1:59')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Play recording 1' })).toBeDisabled();
     const review = screen.getByRole('link', { name: 'Open call review' });
     expect(review).toHaveAttribute('href', '/?mode=team&page=calls&record=123');
     fireEvent.click(review);
-    expect(await screen.findByText('Recording 1 · Good')).toBeVisible();
+    const recording = within(await screen.findByRole('article', { name: 'Recording 1' }));
+    expect(recording.getByText('Good', { exact: true })).toBeVisible();
   });
   it('only shows checked sessions when filtering for no linked calls', async () => {
     const checked = { ...fixture, id: 'checked', learner: 'Checked learner', callSummary: { count: 0, recorded: 0 } };
@@ -568,11 +574,22 @@ describe('Quality Hub live reads', () => {
   it('filters individual recording outcomes and opens the matched call', async () => {
     const call = { id: '123', employee: 'Test agent', date: '2026-10-01', time: '14:04', line: 'Line 01',
       duration: '2:02', answered: true, rating: 'Good, Bad', transcript: true,
-      recordings: [{ rating: 'Good' }, { rating: 'Bad', transcript: 'ready' }] };
+      recordings: [{ rating: 'Good', score: null, transcript: 'processing' }, { rating: 'Bad', score: 0, duration: '1:59', transcript: 'ready' }] };
     vi.mocked(readLearnerJson).mockResolvedValue({ ...dataset, calls: [call] });
     open('mode=manager&page=reports&tab=calls&rating=Bad');
-    fireEvent.click(await screen.findByText(/123 · Test agent/));
-    expect(await screen.findByText('Recording 2 · Bad · Transcript: ready')).toBeVisible();
+    fireEvent.click(await screen.findByRole('link', { name: 'Open call 123 by Test agent' }));
+    const first = within(await screen.findByRole('article', { name: 'Recording 1' }));
+    expect(first.getByText('Good', { exact: true })).toBeVisible();
+    expect(first.getByText('Not scored')).toBeVisible();
+    expect(first.getByText('processing')).toBeVisible();
+    expect(first.getByText('Duration unavailable')).toBeVisible();
+    const second = within(screen.getByRole('article', { name: 'Recording 2' }));
+    expect(second.getByText('Bad', { exact: true })).toBeVisible();
+    expect(second.getByText('0', { exact: true })).toBeVisible();
+    expect(second.getByText('Ready', { exact: true })).toBeVisible();
+    expect(second.getByText('Duration: 1:59')).toBeVisible();
+    expect(second.getByRole('button', { name: 'Play recording 2' })).toBeDisabled();
+    expect(screen.getByText('Audio playback and transcript text are not available in this view.')).toBeVisible();
     expect(screen.getByText(/1 rated bad/)).toBeVisible();
   });
   it('opens the manager checklist without analytics and filters on actual meeting evidence', async () => {
@@ -597,7 +614,7 @@ describe('Quality Hub live reads', () => {
     expect(screen.getByText('Monthly quality trend')).toBeVisible();
   });
   it('uses the UK cutoff and counts a session with both versions once', async () => {
-    open();
+    open('mode=manager&page=analytics');
     expect(await screen.findByText('1 session')).toBeInTheDocument();
     expect(screen.queryByText('Previous Learner')).toBeNull();
     fireEvent.change(screen.getByLabelText('Assessment criteria'), { target: { value: 'all' } });
@@ -779,7 +796,10 @@ describe('Quality Hub live reads', () => {
       expect(await dialog.findByText(/1 \/ 5 · No/)).toBeVisible();
       revised = true;
       fireEvent.focus(window);
-      expect(await dialog.findByText(form.text)).toBeVisible();
+      expect(await dialog.findByText(form.text)).not.toBeVisible();
+      const satisfaction = within(dialog.getByRole('region', { name: 'Satisfaction (Aptem)' }));
+      fireEvent.click(satisfaction.getByRole('button', { name: /Supporting evidence \(1\)/ }));
+      expect(dialog.getByText(form.text)).toBeVisible();
       expect(dialog.getByText(/5 \/ 5 · Yes/)).toBeVisible();
       expect(dialog.queryByText(/1 \/ 5 · No/)).toBeNull();
       expect(screen.getByRole('link', { name: 'Satisfaction (Aptem) · Met' })).toBeInTheDocument();
@@ -816,6 +836,43 @@ describe('Quality Hub live reads', () => {
       expect(dialog.getByRole('row', { name: /B Manager Presenter 0 min 0 sec/ })).toBeInTheDocument();
       expect(dialog.getByRole('row', { name: /C Unverified Presenter/ })).toBeInTheDocument();
     });
+    it.each([['manager', 'PR'], ['manager', 'MCM'], ['team', 'PR'], ['team', 'MCM']])('shows %s %s attendance with check and cross icons without treating pending or unknown records as absent', async (mode, kind) => {
+      const detail = { sessionId: 'test', attendance: [
+        { name: 'Example coach', sessionRole: 'Coach', meetingRole: 'Organizer', attended: true, seconds: 2164, status: 'attended' },
+        { name: 'Example learner', sessionRole: 'Learner', meetingRole: 'Presenter', attended: false, seconds: 5, status: 'absent' },
+        { name: 'Example manager', sessionRole: 'Manager', attended: false, seconds: 0, status: 'pending' },
+        { name: 'Example guest', meetingRole: 'Presenter', seconds: 0, status: 'synced' },
+      ] };
+      vi.mocked(readLearnerJson).mockResolvedValue({ ...dataset, sessions: [{ ...fixture, kind, detail }] });
+      open(`mode=${mode}&page=${mode === 'team' ? 'iqa' : 'reports'}&tab=session&record=test&detail=attendance`);
+      const dialog = within(await screen.findByRole('dialog'));
+      const table = within(dialog.getByRole('table', { name: 'Recorded meeting attendance' }));
+      const present = table.getByRole('row', { name: /Example coach/ });
+      expect(within(present).getByText('Attended', { exact: true })).toBeVisible();
+      expect(present.querySelector('svg.lucide-check')).toHaveAttribute('aria-hidden', 'true');
+      expect(within(present).getByText('36 min 4 sec')).toBeVisible();
+      const absent = table.getByRole('row', { name: /Example learner/ });
+      expect(within(absent).getByText('Absent', { exact: true })).toBeVisible();
+      expect(absent.querySelector('svg.lucide-x')).toHaveAttribute('aria-hidden', 'true');
+      expect(within(absent).getByText('0 min 5 sec')).toBeVisible();
+      expect(within(table.getByRole('row', { name: /Example manager/ })).getByText('Awaiting report')).toBeVisible();
+      const unknown = within(table.getByRole('row', { name: /Example guest/ }));
+      expect(unknown.getByText('Unconfirmed')).toBeVisible();
+      expect(unknown.getByText('Source: synced')).toBeVisible();
+      expect(unknown.getByText('Unverified')).toBeVisible();
+      expect(table.getAllByText('Absent', { exact: true })).toHaveLength(1);
+      expect(dialog.queryByRole('checkbox')).toBeNull();
+    });
+    it.each([{ attendance: [], state: 'empty' }, { attendance: undefined, state: 'unavailable' }])('keeps $state attendance separate from absence', async ({ attendance }) => {
+      const detail = { sessionId: 'test', attendance, manager: 'Example manager' };
+      vi.mocked(readLearnerJson).mockResolvedValue({ ...dataset, sessions: [{ ...fixture, detail }] });
+      open('mode=manager&page=reports&tab=session&record=test&detail=attendance');
+      const dialog = within(await screen.findByRole('dialog'));
+      expect(dialog.getByText(attendance ? 'No attendance records for this session.' : 'Participant records are not available in this view yet.')).toBeVisible();
+      expect(dialog.getByText('These roles do not confirm attendance.')).toBeVisible();
+      expect(dialog.queryByText('Absent', { exact: true })).toBeNull();
+      expect(dialog.queryByText('Attended', { exact: true })).toBeNull();
+    });
     it('does not present contacts or other sessions as attendance and linked calls', async () => {
       const detail = { sessionId: 'different', manager: 'Unrelated', calls: [{ employee: 'Unrelated' }] };
       vi.mocked(readLearnerJson).mockResolvedValue({ ...dataset, sessions: [{ ...fixture, detail }] });
@@ -827,6 +884,82 @@ describe('Quality Hub live reads', () => {
       fireEvent.click(dialog.getByRole('link', { name: 'Calls' }));
       expect(dialog.getByText(/Linked call details are not available/)).toBeInTheDocument();
       expect(dialog.queryByText('Unrelated')).toBeNull();
+    });
+    it.each(['PR', 'MCM'] as const)('presents manager %s ratings, missing assessments and criterion navigation without extra reads', async kind => {
+      const criteria = rubrics[kind].criteria;
+      const evidence = [
+        { id: 'actual', sessionId: 'test', sourceReference: 'attendance:test', text: '2026-07-09T09:00:00Z to 2026-07-09T10:00:00Z' },
+        { id: 'foreign', sessionId: 'another-session', sourceReference: 'transcript:other', text: 'Unrelated evidence' },
+      ];
+      const answers = ['green', 'amber', 'red'].map((rag, i) => ({ ...fixture.answers[i], id: criteria[i].id, rag,
+        score: [5, 3, 1][i], status: ['Met', 'Partially met', 'Not met'][i], evidence: i === 0 ? evidence : [] }));
+      vi.mocked(readLearnerJson).mockResolvedValue({ ...dataset, sessions: [{ ...fixture, kind, answers }] });
+      open(`mode=manager&page=reports&tab=session&kind=${kind}&record=test&detail=ai-report&criterion=${criteria[0].id}`);
+      const dialog = within(await screen.findByRole('dialog'));
+      const overview = await dialog.findByRole('region', { name: 'Report rating summary' });
+      expect(overview).toHaveTextContent(`${criteria.length - 3} not assessed`);
+      expect(within(overview).getAllByText('1', { selector: 'strong' })).toHaveLength(3);
+      const evidenceCard = within(dialog.getByRole('region', { name: criteria[0].label }));
+      const evidenceToggle = evidenceCard.getByRole('button', { name: /Supporting evidence \(1\)/ });
+      expect(evidenceToggle).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(evidenceToggle);
+      expect(dialog.getByText('9 Jul 2026, 10:00:00 – 11:00:00')).toBeVisible();
+      expect(dialog.queryByText('Unrelated evidence')).toBeNull();
+      expect(dialog.getAllByText('No saved AI assessment is available for this criterion.')).toHaveLength(criteria.length - 3);
+      const emptyEvidence = within(dialog.getByRole('region', { name: criteria[1].label }));
+      expect(emptyEvidence.getByText('No supporting evidence is attached to this saved rating.')).not.toBeVisible();
+      fireEvent.click(emptyEvidence.getByRole('button', { name: /Supporting evidence \(0\)/ }));
+      expect(emptyEvidence.getByText('No supporting evidence is attached to this saved rating.')).toBeVisible();
+      const reads = vi.mocked(readLearnerJson).mock.calls.length;
+      const nav = dialog.getByRole('navigation', { name: 'Report criteria' });
+      fireEvent.click(within(nav).getByRole('link', { name: new RegExp(criteria[1].label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }));
+      expect(within(nav).getAllByRole('link')[1]).toHaveAttribute('aria-current', 'location');
+      expect(vi.mocked(readLearnerJson).mock.calls).toHaveLength(reads);
+      fireEvent.click(dialog.getByText('View Old Criteria'));
+      expect(dialog.getByText('Legacy criterion')).toBeVisible();
+      expect(dialog.queryByRole('region', { name: 'Report rating summary' })).toBeNull();
+      fireEvent.click(dialog.getByText('View New Criteria'));
+      expect(dialog.getByRole('region', { name: 'Report rating summary' })).toBeVisible();
+    });
+    it.each([['green', 5, 'Yes'], ['red', 1, 'No']])('keeps %s findings visible while supporting evidence starts collapsed and opens as one list', async (rag, score, status) => {
+      const criterion = rubrics.MCM.criteria[2];
+      const answer = { ...fixture.answers[0], id: criterion.id, rag, score, status,
+        explanation: 'The learner described a workplace example. Independent reflection was not fully evidenced.',
+        limitations: ['No supporting document was supplied.'], evidence: [
+          { id: 'one', sessionId: 'test', sourceReference: 'transcript:test', speaker: 'Example learner', timestamp: '00:04:20', text: 'An unchanged first quote.' },
+          { id: 'two', sessionId: 'test', sourceReference: 'transcript:test', speaker: 'Example coach', timestamp: '00:05:30', text: 'An unchanged second quote.' },
+          { id: 'foreign', sessionId: 'another', sourceReference: 'transcript:another', timestamp: '00:06:30', text: 'Unrelated quote.' },
+        ] };
+      vi.mocked(readLearnerJson).mockResolvedValue({ ...dataset, sessions: [{ ...fixture, kind: 'MCM', answers: [answer] }] });
+      open(`mode=manager&page=reports&kind=MCM&record=test&detail=ai-report&criterion=${criterion.id}`);
+      const dialog = within(await screen.findByRole('dialog'));
+      const card = within(await dialog.findByRole('region', { name: criterion.label }));
+      expect(card.getByText(`${score} / 5 · ${status}`)).toBeVisible();
+      const findings = within(card.getByRole('region', { name: 'Assessment findings' }));
+      expect(findings.getAllByRole('listitem').map(item => item.textContent)).toEqual([
+        'The learner described a workplace example.', 'Independent reflection was not fully evidenced.',
+      ]);
+      expect(card.getByText('No supporting document was supplied.')).toBeVisible();
+      const toggle = card.getByRole('button', { name: /Supporting evidence \(2\)/ });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(card.getByText('An unchanged first quote.')).not.toBeVisible();
+      expect(card.getByText('An unchanged second quote.')).not.toBeVisible();
+      const reads = vi.mocked(readLearnerJson).mock.calls.length;
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(card.getByText('An unchanged first quote.')).toBeVisible();
+      expect(card.getByText('An unchanged second quote.')).toBeVisible();
+      expect(card.queryByText('Unrelated quote.')).toBeNull();
+      expect(card.queryByRole('button', { name: /View quote|Hide quote/ })).toBeNull();
+      expect(card.getByText('Example learner · At 00:04:20')).toBeVisible();
+      expect(card.getByText('Example coach · At 00:05:30')).toBeVisible();
+      expect(card.getByText(`${score} / 5 · ${status}`)).toBeVisible();
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(card.getByText('An unchanged first quote.')).not.toBeVisible();
+      expect(card.getByText('An unchanged second quote.')).not.toBeVisible();
+      expect(findings.getAllByRole('listitem')).toHaveLength(2);
+      expect(readLearnerJson).toHaveBeenCalledTimes(reads);
     });
     it('keeps original and new ratings separate and filters cited passages', async () => {
       const evidence = [
@@ -848,7 +981,7 @@ describe('Quality Hub live reads', () => {
   });
   it('keeps provider failures visible without synthetic results', async () => {
     vi.mocked(readLearnerJson).mockRejectedValue(new Error('Unavailable'));
-    open();
+    open('mode=manager&page=analytics');
     expect(await screen.findByRole('alert')).toHaveTextContent('Unable to load');
     expect(screen.queryByText('Sample Learner 01')).toBeNull();
   });

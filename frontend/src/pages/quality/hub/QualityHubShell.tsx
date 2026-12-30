@@ -16,7 +16,6 @@ import {
   MessageSquare,
   ListChecks,
   GraduationCap,
-  Presentation,
   Ticket,
   ClipboardList,
 } from 'lucide-react';
@@ -26,6 +25,7 @@ import styles from './QualityHub.module.css';
 import { Impact } from './impact/Impact';
 import { impactLink } from './impact/impactData';
 import type { Identity } from './impact/centreLinks';
+import { ManagerWorkspace } from './ManagerWorkspace';
 
 export function QualityHubShell({
   preview = true,
@@ -57,25 +57,7 @@ export function QualityHubShell({
         </div>
       </main>
     );
-  const teaching = !preview && location.mode === 'manager' && location.page === 'teaching';
-  const icons = { executive: BarChart3, manager: ClipboardCheck, team: Users };
-  const pageIcons = {
-    overview: LayoutDashboard,
-    sessions: BarChart3,
-    coverage: ClipboardCheck,
-    calls: PhoneCall,
-    feedback: MessageSquare,
-    actions: ListChecks,
-    analytics: BarChart3,
-    reports: FileCheck2,
-    teaching: teaching ? Presentation : GraduationCap,
-    tickets: Ticket,
-    plans: ClipboardList,
-    iqa: FileCheck2,
-  };
-  const href = (changes: Record<string, string | null>) => `?${changeHubLocation(params, changes)}`;
   const executive = location.mode === 'executive';
-  const manager = location.mode === 'manager';
   const positive = !preview && capabilities.modes.includes('executive')
     && params.get('focus') === 'highlights' && (executive || !params.has('mode'));
   if (positive) return <Impact identity={identity} onLogout={onLogout} canViewTeam={capabilities.modes.includes('team')} />;
@@ -86,6 +68,28 @@ export function QualityHubShell({
       </main>
     </div>
   );
+  if (location.mode === 'manager' || location.mode === 'team') return (
+    <ManagerWorkspace location={location} preview={preview} capabilities={capabilities} userName={userName}
+      onLogout={onLogout} workspaceSwitcher={workspaceSwitcher}>
+      {children(location)}
+    </ManagerWorkspace>
+  );
+  const icons = { executive: BarChart3, manager: ClipboardCheck, team: Users };
+  const pageIcons = {
+    overview: LayoutDashboard,
+    sessions: BarChart3,
+    coverage: ClipboardCheck,
+    calls: PhoneCall,
+    feedback: MessageSquare,
+    actions: ListChecks,
+    analytics: BarChart3,
+    reports: FileCheck2,
+    teaching: GraduationCap,
+    tickets: Ticket,
+    plans: ClipboardList,
+    iqa: FileCheck2,
+  };
+  const href = (changes: Record<string, string | null>) => `?${changeHubLocation(params, changes)}`;
   const modes = (
     <nav className={styles.modeNav} aria-label="Quality workspace">
       {HUB_MODES.filter((row) => capabilities.modes.includes(row.id)).map((row) => {
@@ -104,7 +108,7 @@ export function QualityHubShell({
     </nav>
   );
   const pages = (
-    <nav className={executive || teaching ? styles.pageNav : styles.tabNav} aria-label="Quality Hub pages">
+    <nav className={executive ? styles.pageNav : styles.tabNav} aria-label="Quality Hub pages">
       {HUB_PAGES[location.mode].map((row) => {
         const Icon = pageIcons[row.id];
         return (
@@ -143,16 +147,14 @@ export function QualityHubShell({
               </div>
             </Link>
             {workspaceSwitcher && <div className={styles.workspaceControl}>{workspaceSwitcher}</div>}
-            {teaching ? (
-              <div className={styles.roleRow}>{modes}</div>
-            ) : executive ? (
+            {executive ? (
               modes
             ) : (
               <span className={styles.sourceChip}>
                 <Database size={13} /> {preview ? 'Sample data' : 'Quality Hub'}
               </span>
             )}
-            {teaching ? <span className={styles.sourceChip}><Database size={13} />Live data</span> : <div className={styles.account}>
+            <div className={styles.account}>
               <span className={styles.avatar} aria-hidden="true">
                 {executive
                   ? userName
@@ -162,17 +164,15 @@ export function QualityHubShell({
                       .map((word) => word[0])
                       .join('')
                       .toUpperCase()
-                  : manager
-                    ? 'QM'
-                    : 'QT'}
+                  : 'QT'}
               </span>
               <div>
-                <strong>{executive ? userName : manager ? 'Quality Manager' : 'Quality Team'}</strong>
-                <span>{executive ? 'Signed in' : manager ? 'Manager view' : 'Quality Team view'}</span>
+                <strong>{executive ? userName : 'Quality Team'}</strong>
+                <span>{executive ? 'Signed in' : 'Quality Team view'}</span>
               </div>
-            </div>}
+            </div>
           </div>
-          {teaching ? null : executive ? (
+          {executive ? (
             preview ? pages : <div className={styles.executivePages}>
               {pages}
               <Link className={styles.impactLink} to={impactLink(params, 'overview')}>
@@ -196,16 +196,7 @@ export function QualityHubShell({
         </div>
       </header>
       <main className={styles.container} id="quality-hub-content" tabIndex={-1}>
-        {teaching ? (
-          <div className={styles.teachingNav}>
-            {pages}
-            <div className={styles.identity}>
-              <strong><ShieldCheck size={15} /> Super Admin · Read-only</strong>
-              <span>{userName}</span>
-              {logout}
-            </div>
-          </div>
-        ) : !executive && (
+        {!executive && (
           <>
             {pages}
             <div className={styles.previewNotice}>
@@ -225,28 +216,6 @@ export function QualityHubShell({
               {logout}
             </div>
           </>
-        )}
-        {manager && location.page === 'analytics' && (
-          <div className={styles.sectionHeading}>
-            <div>
-              <h1>Quality analytics</h1>
-              <p>Session and call quality · AI assessments and human reviews are shown separately.</p>
-            </div>
-          </div>
-        )}
-        {manager && location.page === 'reports' && (
-          <div className={styles.sectionHeading}>
-            <div>
-              <h1>Detailed Reports</h1>
-              <p>
-                {location.tab === 'calls'
-                  ? 'Inspect call evidence and monitor human reviews.'
-                  : preview
-                    ? 'Allocate coaches, inspect source evidence and monitor the team’s IQA reviews.'
-                    : 'Inspect session evidence and review progress.'}
-              </p>
-            </div>
-          </div>
         )}
         {!executive && location.tabs.length > 0 && (
           <nav className={styles.tabNav} aria-label="Report category">

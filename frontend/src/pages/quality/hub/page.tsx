@@ -18,6 +18,7 @@ import { CallQueue, Findings, PlanList, SessionWorkspace, TeachingList, TicketLi
 import { RecordDetail } from './RecordDetail';
 import type { hubLocation } from './location';
 import styles from './QualityHub.module.css';
+import { ManagerToday } from './ManagerToday';
 
 export default function QualityHub({ preview = false }: { preview?: boolean } = {}) {
   const { auth, isInitialized, logout } = useAuth();
@@ -100,6 +101,8 @@ function HubView({
     if (page === 'tickets') return <TicketList team />;
     return <SessionWorkspace team />;
   }
+  if (page === 'today') return <ManagerToday preview />;
+  if (page === 'calls') return <CallAnalytics manager />;
   if (page === 'reports') return tab === 'calls' ? <CallQueue embedded /> : <SessionWorkspace />;
   if (page === 'teaching') return <TeachingList />;
   if (page === 'feedback') return tab === 'findings' ? <Findings /> : <FeedbackAnalytics detailed />;

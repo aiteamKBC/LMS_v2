@@ -35,8 +35,8 @@ function NavigationProbe() {
 }
 
 describe('Quality Hub navigation', () => {
-  it('lands oversight users on manager analytics AI reports', () => {
-    expect(hubLocation(new URLSearchParams(), capabilities.modes)).toMatchObject({ mode: 'manager', page: 'analytics', tab: 'ai' });
+  it('lands oversight users on the manager Today overview', () => {
+    expect(hubLocation(new URLSearchParams(), capabilities.modes)).toMatchObject({ mode: 'manager', page: 'today', tab: '' });
   });
 
   it('lands team users on allocated IQA work and never grants a requested manager mode', () => {
@@ -65,7 +65,7 @@ describe('Quality Hub navigation', () => {
         {location => <h1>{location.page} / {location.tab}</h1>}
       </QualityHubShell><NavigationProbe />
     </MemoryRouter>);
-    fireEvent.click(screen.getByRole('link', { name: 'Detailed Reports' }));
+    fireEvent.click(screen.getByRole('link', { name: 'PR & MCM Reviews' }));
     expect(screen.getByRole('heading', { name: 'reports / session' })).toBeInTheDocument();
     expect(screen.getByLabelText('Current URL')).toHaveTextContent('from=2026-01-01');
     fireEvent.click(screen.getByRole('button', { name: 'Browser back' }));

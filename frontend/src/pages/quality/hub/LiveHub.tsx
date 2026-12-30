@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { SessionList } from './SessionList';
 import { SessionDetail } from './SessionDetail';
+import { CallDetail } from './CallDetail';
 import detail from './SessionDetail.module.css';
 import { ArrowLeft, X } from 'lucide-react';
 import { readLearnerJson } from '@/api/learnerRead';
@@ -29,12 +30,14 @@ import {
 import { HorizontalBars, MonthlyBars, SentimentDonut } from './Charts';
 import { segments } from './chartPalette';
 import styles from './QualityHub.module.css';
+import { ManagerToday } from './ManagerToday';
+import { ManagerFilters } from './ManagerFilters';
 
 type Route = NonNullable<ReturnType<typeof hubLocation>>;
 
 type UpdateAssessment = (id: string, assessment: SessionAssessment) => void;
 
-function Detail({ id, data, updateAssessment }: { id: string; data: LiveData; updateAssessment: UpdateAssessment }) {
+function Detail({ id, data, updateAssessment, manager }: { id: string; data: LiveData; updateAssessment: UpdateAssessment; manager: boolean }) {
   const origin = useReportOrigin();
   const { update } = useHubQuery();
   const navigate = useNavigate();
@@ -57,7 +60,7 @@ function Detail({ id, data, updateAssessment }: { id: string; data: LiveData; up
     };
   }, []);
   if (s) return <SessionDetail session={s} start={data.start} dialog={dialog} close={close} updateAssessment={updateAssessment}
-    returnLabel={origin && (origin.direct ? origin.label : 'Back to reports')} />;
+    manager={manager} returnLabel={origin && (origin.direct ? origin.label : 'Back to reports')} />;
   if (lesson) {
     const links = data.lectureLinks;
     const calls = links ? links.byLecture.get(id) ?? [] : links === null ? null : undefined;
@@ -68,7 +71,8 @@ function Detail({ id, data, updateAssessment }: { id: string; data: LiveData; up
       </dialog>
     );
   }
-  const title = call?.employee || response?.type || 'Record unavailable';
+  if (call) return <CallDetail call={call} lectures={lectures} dialog={dialog} close={close} />;
+  const title = response?.type || 'Record unavailable';
   return (
     <dialog
       className={styles.dialog}
@@ -94,28 +98,6 @@ function Detail({ id, data, updateAssessment }: { id: string; data: LiveData; up
             <p>
               {response.name} · {response.sentiment} · {response.score ?? '—'} / 100
             </p>
-          </Panel>
-        )}
-        {call && (
-          <Panel title={call.line} description={[call.date ? dateLabel(call.date) : 'Date unavailable', call.time && call.time + ' UK', call.duration].filter(Boolean).join(' · ')}>
-            <p>
-              Call {call.id} · {call.answered ? 'Answered' : 'Not answered'} · Human review: {call.review}
-            </p>
-            {!call.recordings.length && <p>No linked recordings.</p>}
-            {call.recordings.map((r, i) => (
-              <p key={i}>
-                Recording {i + 1}{r.duration && ' · ' + r.duration} · {r.rating || 'No categorical rating'}
-                {r.score != null && ` · ${r.score} / 5`}
-                {r.transcript && ` · Transcript: ${r.transcript}`}
-              </p>
-            ))}
-            {lectures && <div className={styles.attendanceLinks}>
-              <strong>Live Teaching · attendance follow-up</strong>
-              {lectures.map(row => <Link key={row.id}
-                to={'?mode=manager&page=teaching&list=sessions&detail=calls&record=' + encodeURIComponent(row.id)}>
-                {row.date ? dateLabel(row.date) : 'Date unavailable'} · {row.title} {row.group && '· ' + row.group} →
-              </Link>)}
-            </div>}
           </Panel>
         )}
       </div>
@@ -294,6 +276,7 @@ function Actions({ data, location }: { data: LiveData; location: Route }) {
 }
 function sources({ page, tab }: Pick<Route, 'page' | 'tab'>) {
   if (page === 'iqa') return ['sessions'];
+  if (page === 'today') return ['sessions', 'history', 'teaching', 'calls', 'feedback', 'actions'];
   if (page === 'overview') return ['sessions', 'calls', 'feedback', 'actions'];
   if (page === 'calls' || tab === 'calls') return ['calls', 'actions'];
   if (page === 'feedback' && tab !== 'findings') return ['feedback'];
@@ -376,7 +359,7 @@ export function LiveHub({ location }: { location: Route }) {
       if (controller.signal.aborted) return;
       const failed = required.filter((_, i) => results[i].status === 'rejected');
       const callsUnavailable = page === 'overview' && failed.length === 1 && failed[0] === 'calls';
-      if (failed.length && !callsUnavailable) {
+      if (failed.length && !callsUnavailable && page !== 'today') {
         setErrors(failed);
         return;
       }
@@ -384,8 +367,9 @@ export function LiveHub({ location }: { location: Route }) {
         {},
         ...results.map((r) => (r.status === 'fulfilled' ? r.value : {})),
       ) as LiveData;
+      if (page === 'today') setErrors(failed);
       if (callsUnavailable) response.callsUnavailable = true;
-      else if (response.calls)
+      else if (response.calls && page !== 'today')
         for (const c of response.calls)
           c.review = response.signed.some((s) => s.source_type === 'engagement_call' && s.source_id === c.id)
             ? 'Signed'
@@ -404,7 +388,7 @@ export function LiveHub({ location }: { location: Route }) {
     }).finally(stopTimers);
     return () => { stopTimers(); controller.abort(); };
   }, [mode, page, tab, teamIqa, attempt]);
-  if (errors.length)
+  if (errors.length && page !== 'today')
     return (
       <div className={styles.notice} role="alert">
         Unable to load {errors.join(', ')}. {teamIqa ? <>
@@ -427,7 +411,9 @@ export function LiveHub({ location }: { location: Route }) {
     );
   const executive = mode === 'executive';
   const content =
-    page === 'overview' ? (
+    page === 'today' ? (
+      <ManagerToday data={data} unavailable={errors} />
+    ) : page === 'overview' ? (
       <Overview data={data} />
     ) : page === 'calls' || tab === 'calls' ? (
       mode === 'team' || page === 'reports' ? (
@@ -451,7 +437,7 @@ export function LiveHub({ location }: { location: Route }) {
     <LiveContext.Provider value={live}>
       {back}
       {content}
-      {record && <Detail key={record} id={record} data={live} updateAssessment={updateAssessment} />}
+      {record && <Detail key={record} id={record} data={live} updateAssessment={updateAssessment} manager={location.mode !== 'executive'} />}
     </LiveContext.Provider>
   );
 }
@@ -465,6 +451,9 @@ function Reports({ data, location, inspection }: { data: LiveData; location: Rou
   const all = !team && params.get('criteria') === 'all';
   const human = location.tab === 'human';
   const managerReports = location.mode === 'manager' && location.page === 'reports';
+  const managerAnalytics = location.mode === 'manager' && location.page === 'analytics';
+  const teamIqa = location.mode === 'team' && location.page === 'iqa';
+  const compactFilters = managerAnalytics || (teamIqa && !inspection);
   const scope = params.get('meetings') ?? 'ended';
   const scoped = !old && !all && !human;
   const completedOnly = inspection || (!old && !human && params.get('status') === 'completed');
@@ -477,6 +466,11 @@ function Reports({ data, location, inspection }: { data: LiveData; location: Rou
     ['old', 'Old Criteria'],
     ['all', 'All'],
   ] as [string, string][];
+  const completedShortcut = !human && !old && !completedOnly && totalCompleted > 0 && (
+    <Link className={styles.secondaryButton} to={completedLink}>
+      View all completed reports ({totalCompleted})
+    </Link>
+  );
   const nav = (
     <div className={styles.inlineFilters}>
       {executive && (
@@ -506,11 +500,7 @@ function Reports({ data, location, inspection }: { data: LiveData; location: Rou
           options={[['completed', 'Completed only']]}
         />
       )}
-      {!human && !old && !completedOnly && totalCompleted > 0 && (
-        <Link className={styles.secondaryButton} to={completedLink}>
-          View all completed reports ({totalCompleted})
-        </Link>
-      )}
+      {!teamIqa && completedShortcut}
     </div>
   );
   const matches = (r: { date: string; kind: string; coach: string }) =>
@@ -519,26 +509,30 @@ function Reports({ data, location, inspection }: { data: LiveData; location: Rou
     inPeriod(r.date || '', params);
   const filter = (
     <div className={styles.filters}>
-      {!managerReports && !inspection && <Filter label="Session type" name="kind" all="PR and MCM" options={['PR', 'MCM']} />}
+      {!managerReports && !compactFilters && !inspection && <Filter label="Session type" name="kind" all="PR and MCM" options={['PR', 'MCM']} />}
       <Filter
         label="Coach"
         name="coach"
         all="All coaches"
         options={distinct((data.sessions ?? data.history).map((r) => r.coach))}
       />
-      {!human && !managerReports && !inspection && <SearchFilter />}
+      {!human && !managerReports && !compactFilters && !inspection && <SearchFilter />}
       <DateFilters prefix="Session" />
-      <ResetFilters />
-      {!executive && <Refresh />}
+      {!compactFilters && <ResetFilters />}
+      {!executive && !compactFilters && <Refresh />}
     </div>
   );
+  const managerFilters = compactFilters && <ManagerFilters leading={<>
+    <Filter label="Session type" name="kind" all="PR and MCM" options={['PR', 'MCM']} />
+    {!human && <SearchFilter />}
+    <ResetFilters /><Refresh />
+  </>}>{nav}{filter}</ManagerFilters>;
   if (human) {
     const history = data.history.filter(matches);
     return (
       <>
         <PageHeading title="Historical human IQA" description="Old Criteria · Original source statuses" />
-        {nav}
-        {filter}
+        {managerFilters || <>{nav}{filter}</>}
         <Panel
           title={history.length + ' historical reviews'}
           description="Completed and draft reviews are separate from AI reports and current signatures."
@@ -616,9 +610,17 @@ function Reports({ data, location, inspection }: { data: LiveData; location: Rou
   const state = (s: Session) => (s.answers.length ? 'Completed' : s.state);
   return (
     <>
-      {(executive || location.mode === 'team') && (
+      {teamIqa ? (
+        <div className={styles.iqaHeading}>
+          <div>
+            <h2>Session IQA</h2>
+            <p>Progress reviews (PR) and monthly coaching (MCM) · UK session dates</p>
+          </div>
+          {completedShortcut}
+        </div>
+      ) : executive && (
         <PageHeading
-          title={executive ? 'Session quality' : 'Session IQA'}
+          title="Session quality"
           description="Progress reviews and monthly coaching · UK session dates"
         />
       )}
@@ -628,7 +630,7 @@ function Reports({ data, location, inspection }: { data: LiveData; location: Rou
           {filter}
         </div>
       ) : (
-        <>{nav}{filter}</>
+        managerFilters || <>{nav}{filter}</>
       )}
       {!old && !managerReports && (
         <>
@@ -692,7 +694,7 @@ function Reports({ data, location, inspection }: { data: LiveData; location: Rou
               </p>
             </Panel>
           )}
-          <div className={styles.statStrip}>
+          <div className={styles.statStrip} role={teamIqa ? 'group' : undefined} aria-label={teamIqa ? 'Session status' : undefined}>
             {distinct(rows.filter((r) => r.date >= data.start).map(state)).map((label) => (
               <div key={label}>
                 <span>{label}</span>

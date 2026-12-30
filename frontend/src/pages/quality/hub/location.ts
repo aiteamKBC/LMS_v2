@@ -48,7 +48,9 @@ export const HUB_PAGES: Record<HubMode, { id: string; label: string }[]> = {
     { id: 'feedback', label: 'Feedback' }, { id: 'actions', label: 'Actions' },
   ],
   manager: [
+    { id: 'today', label: 'Today' },
     { id: 'analytics', label: 'Analytics' }, { id: 'reports', label: 'Detailed Reports' },
+    { id: 'calls', label: 'Call Quality' },
     { id: 'teaching', label: 'Live Teaching' }, { id: 'feedback', label: 'Feedback' },
     { id: 'tickets', label: 'Tickets' }, { id: 'plans', label: 'Action Plans' },
   ],
