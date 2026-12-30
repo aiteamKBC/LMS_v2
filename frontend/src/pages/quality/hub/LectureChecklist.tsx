@@ -121,7 +121,7 @@ function Guidance({ item }: { item: Criterion }) {
     {item.id === 'criterion-3' && <p>Speaking participation excludes the tutor. It provides context for the observation and does not set the grade.</p>}
     <dl className={styles.lectureGuidance}>
       {Object.entries(item.descriptors).map(([grade, description]) => (
-        <div key={grade}><dt>{grade}</dt><dd>{description}</dd></div>
+        <div key={grade}><dt data-rating={grade.toLowerCase()}>{grade}</dt><dd>{description}</dd></div>
       ))}
     </dl>
     {item.allowNa && <p>N/A is available for this criterion.</p>}

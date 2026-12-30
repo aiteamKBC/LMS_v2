@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, CircleAlert, CircleHelp, Clock3, ClipboardCheck, FileText } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleHelp, Clock3, ClipboardCheck, FileText, Video, VideoOff } from 'lucide-react';
 import type { HubAnswer, HubCriterion, HubEvidence } from './contracts';
 import type { Session } from './liveData';
 import { useHubQuery } from './location';
@@ -17,11 +17,25 @@ const ratings = [
 
 export function ManagerReportLayout({ session, children, enabled = true }: { session: Session; children: ReactNode; enabled?: boolean }) {
   const { params, href, update } = useHubQuery();
+  const report = useRef<HTMLDivElement>(null);
+  const criteriaHeader = useRef<HTMLElement>(null);
+  const criteriaNav = useRef<HTMLElement>(null);
+  const criteriaNavId = useId();
+  useLayoutEffect(() => {
+    const container = report.current;
+    const header = criteriaHeader.current;
+    if (!enabled || !container || !header) return;
+    const measure = () => container.style.setProperty('--criteria-header-height', `${header.getBoundingClientRect().height}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, [enabled]);
   if (!enabled) return <>{children}</>;
   const criteria = rubrics[session.kind].criteria;
   const answers = criteria.map(c => session.answers.find(a => a.id === c.id));
   const current = params.get('criterion') ?? '';
-  return <div className={css.managerReport}>
+  return <div ref={report} className={css.managerReport}>
     <section className={css.ratingOverview} aria-label="Report rating summary">
       <div><span>Criteria assessed</span><strong>{answers.filter(Boolean).length}<small> / {criteria.length}</small></strong>
         <small>{answers.filter(a => !a).length} not assessed</small></div>
@@ -30,26 +44,51 @@ export function ManagerReportLayout({ session, children, enabled = true }: { ses
         <strong>{answers.filter(a => a?.rag === tone).length}</strong><small>{detail}</small>
       </div>)}
     </section>
-    <label className={css.criterionSelect}>Jump to a criterion
-      <select value={current} onChange={event => update({ criterion: event.target.value || null })}>
-        <option value="">Choose a criterion</option>
-        {criteria.map((c, i) => <option key={c.id} value={c.id}>{i + 1}. {c.label}</option>)}
-      </select>
-    </label>
-    <aside className={css.criterionIndex}>
-      <h3>In this report</h3><p>Choose a criterion to see its evidence.</p>
-      <nav aria-label="Report criteria">
+    <header ref={criteriaHeader} className={css.criterionIndex}>
+      <div className={css.criterionIndexHeading}>
+        <div><h3>In this report</h3><p>Choose a criterion to see its assessment and transcript evidence.</p></div>
+        <div className={css.criterionScrollControls}>
+          <button type="button" aria-label="Scroll criteria left" aria-controls={criteriaNavId}
+            onClick={() => criteriaNav.current?.scrollBy({ left: -Math.round(criteriaNav.current.clientWidth * 0.75) })}>
+            <ChevronLeft size={19} aria-hidden="true" />
+          </button>
+          <button type="button" aria-label="Scroll criteria right" aria-controls={criteriaNavId}
+            onClick={() => criteriaNav.current?.scrollBy({ left: Math.round(criteriaNav.current.clientWidth * 0.75) })}>
+            <ChevronRight size={19} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+      <nav ref={criteriaNav} id={criteriaNavId} aria-label="Report criteria">
         {criteria.map((c, i) => {
           const answer = answers[i];
           const Icon = answer?.rag === 'green' ? CheckCircle2 : answer ? CircleAlert : CircleHelp;
-          return <Link key={c.id} to={href({ criterion: c.id })} aria-current={current === c.id ? 'location' : undefined}>
-            <span className={css.indexNumber}>{i + 1}</span><span>{c.label}</span>
+          return <Link key={c.id} to={href({ criterion: c.id })} title={c.label} aria-current={current === c.id ? 'location' : undefined}>
+            <span className={css.indexNumber}>{i + 1}</span><span className={css.criterionName}>{c.label}</span>
             <Icon size={17} data-rating={answer?.rag ?? 'neutral'} aria-label={answer ? `${answer.rag} · ${answer.status}` : 'Not assessed'} />
           </Link>;
         })}
       </nav>
-    </aside>
-    <div className={css.criteriaCards}>{children}</div>
+      <label className={css.criterionSelect}>Jump to a criterion
+        <select value={current} onChange={event => update({ criterion: event.target.value || null })}>
+          <option value="">Choose a criterion</option>
+          {criteria.map((c, i) => <option key={c.id} value={c.id}>{i + 1}. {c.label}</option>)}
+        </select>
+      </label>
+    </header>
+    <div className={css.reportSplit}>
+      <section className={css.reportVideo} aria-label="Meeting video">
+        <header><Video size={19} aria-hidden="true" /><h3>Meeting video</h3><span>Unavailable</span></header>
+        <div className={css.reportVideoFrame}>
+          <span><VideoOff size={28} aria-hidden="true" /></span>
+          <strong>Playback unavailable</strong>
+          <p>Video playback is not connected to this report yet.</p>
+        </div>
+        <footer><Link to={href({ detail: 'transcript' })}>
+          <FileText size={16} aria-hidden="true" />Open transcript<ArrowUpRight size={16} aria-hidden="true" />
+        </Link></footer>
+      </section>
+      <section className={css.criteriaCards} aria-label="Criterion assessment and transcript">{children}</section>
+    </div>
   </div>;
 }
 
@@ -86,6 +125,21 @@ export function ManagerReportAssessment({ answer }: { answer: HubAnswer }) {
       <ul>{answer.limitations.map((limitation, index) => <li key={index}>{limitation}</li>)}</ul>
     </section>}
   </>;
+}
+
+export function ManagerSupportingEvidence({ count, children }: { count: number; children: ReactNode }) {
+  const [expanded, setExpanded] = useState(false);
+  const contentId = useId();
+  return <div className={css.supportingEvidence}>
+    <button type="button" className={`${css.momentsDisclosure} ${css.supportingEvidenceToggle}`}
+      aria-expanded={expanded} aria-controls={contentId} onClick={() => setExpanded(current => !current)}>
+      <FileText size={16} aria-hidden="true" />
+      <span>Supporting evidence ({count})</span>
+      <small>{expanded ? 'Hide' : 'Show'}</small>
+      <ChevronDown size={17} aria-hidden="true" />
+    </button>
+    <div id={contentId} className={css.supportingEvidenceBody} hidden={!expanded}>{children}</div>
+  </div>;
 }
 
 export function ManagerReportEvidence({ evidence }: { evidence: HubEvidence }) {

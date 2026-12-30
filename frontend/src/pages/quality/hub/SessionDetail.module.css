@@ -585,11 +585,35 @@
 .managerDialog > .nav { margin: 18px 28px 0; background: var(--muted); box-shadow: none; }
 .managerDialog > .nav a { min-height: 42px; padding: 10px 14px; }
 .managerDialog .body { padding: 20px 28px 28px; gap: 20px; }
+.managerDialog .summaryGrid { align-items: stretch; grid-template-rows: repeat(2, 1fr); }
+.managerDialog .summaryGrid > .card { display: flex; flex-direction: column; }
+.managerDialog .summaryGrid > .card > header { flex: none; }
+.managerDialog .summaryGrid > .card > .content { display: flex; flex: 1; }
+.managerDialog .summaryGrid .fields { display: grid; flex: 1; min-width: 0; grid-auto-rows: minmax(50px, auto); gap: 10px; }
+.managerDialog .summaryGrid .fields > div { grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.55fr); align-items: center; gap: 12px; min-height: 50px; padding: 10px 12px; border: 0; border-radius: 10px; background: #f8f6fb; }
+.managerDialog .summaryGrid .fields dt { padding: 0; font-size: 13px; font-weight: 500; line-height: 1.45; letter-spacing: 0; text-transform: none; }
+.managerDialog .summaryGrid .fields dd { min-width: 0; font-size: 15px; line-height: 1.5; }
 .managerDialog .body > .card { border-radius: 16px; box-shadow: none; }
 .managerDialog .body > .card > header { padding: 18px 20px; }
 .managerDialog .body > .card > header h3 { font-size: 19px; color: var(--heading, #4d365b); }
 .managerDialog .body > .card .icon { background: var(--soft-accent); color: var(--violet); }
 .managerDialog .body > .card .content { padding: 16px 20px; }
+.attendanceTableWrap { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.managerDialog .attendanceTable { min-width: 0; table-layout: fixed; }
+.managerDialog .attendanceTable :is(th, td) { padding: 16px; vertical-align: middle; }
+.managerDialog .attendanceTable th { background: #f8f6fb !important; color: var(--sub) !important; font-size: 13px; font-weight: 600; }
+.attendanceTable th:first-child { width: 28%; }
+.attendanceTable th:last-child { width: 20%; }
+.attendancePerson { display: flex; align-items: center; gap: 12px; }
+.attendancePerson strong { min-width: 0; color: var(--heading, #4d365b); font-weight: 600; }
+.attendanceAvatar { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 12px; background: var(--soft-accent); color: var(--violet); }
+.attendanceOutcome { display: grid; justify-items: start; gap: 5px; }
+.managerDialog .attendanceStatus { display: inline-flex; align-items: center; gap: 7px; width: fit-content; padding: 6px 10px; border: 1px solid #dce2e9; border-radius: 9px; background: #f7f8fa; color: #4b5a6d; font-size: 14px; font-weight: 600; }
+.attendanceStatus svg { flex: none; }
+.managerDialog .attendanceStatus[data-attendance='attended'] { background: #f0faf5; border-color: #c5e5d7; color: #21694d; }
+.managerDialog .attendanceStatus[data-attendance='absent'] { background: #fff3f3; border-color: #f2cccc; color: #af3343; }
+.managerDialog .attendanceStatus[data-attendance='pending'] { background: #fffbf2; border-color: #ead9b7; color: #79521c; }
+.managerDialog .attendanceOutcome small { font-size: 12px; }
 .managerDialog .content:has(> .reportVersions) { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; }
 .managerDialog .reportVersions { margin: 0; }
 .managerDialog .reportVersions[open] { flex-basis: 100%; }
@@ -597,9 +621,20 @@
 .reportVersions dl { display: flex; flex-wrap: wrap; gap: 12px 32px; padding: 12px 0 0; font-size: 13px; }
 .reportVersions dt { color: var(--sub); }
 .reportVersions dd { padding-top: 4px; }
-.managerReport { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 24px; align-items: start; min-width: 0; }
-.ratingOverview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-column: 1 / -1; border: 1px solid var(--line); border-radius: 16px; background: white; overflow: hidden; }
-.ratingOverview > div { padding: 18px 24px; display: grid; gap: 5px; }
+.managerReport { --report-header-offset: calc(var(--criteria-header-height, 164px) + 20px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; min-width: 0; }
+.reportSplit { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: 'video evidence'; align-items: start; gap: 24px; min-width: 0; }
+.reportVideo { grid-area: video; position: sticky; top: var(--report-header-offset); min-width: 0; border: 1px solid var(--line); border-radius: 16px; background: white; overflow: hidden; }
+.reportVideo > header { display: flex; align-items: center; gap: 9px; padding: 14px 18px; border-bottom: 1px solid var(--line); color: var(--violet); }
+.managerDialog .reportVideo h3 { margin: 0; font-size: 16px; font-weight: 600; color: var(--heading, #4d365b); }
+.reportVideo > header > span { margin-left: auto; padding: 3px 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--sub); font-size: 12px; }
+.reportVideoFrame { aspect-ratio: 16 / 9; max-height: max(190px, calc(96dvh - var(--report-header-offset) - 360px)); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 20px; background: #f8f6fb; text-align: center; }
+.reportVideoFrame > span { display: grid; place-items: center; width: 52px; height: 52px; flex: none; border-radius: 16px; color: var(--sub); background: #eee8f5; }
+.reportVideoFrame > strong { color: var(--heading, #4d365b); font-size: 15px; font-weight: 600; }
+.managerDialog .reportVideoFrame > p { margin: 0; max-width: 30ch; font-size: 13px; line-height: 1.6; color: var(--sub); }
+.reportVideo > footer { padding: 7px 18px; border-top: 1px solid var(--line); }
+.managerDialog .reportVideo a { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; color: var(--violet); font-size: 14px; font-weight: 600; }
+.ratingOverview { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 16px; background: white; overflow: hidden; }
+.ratingOverview > div { padding: 18px 24px; display: grid; align-content: center; gap: 7px; }
 .ratingOverview > div + div { border-left: 1px solid var(--line); }
 .ratingOverview span { display: flex; align-items: center; gap: 7px; font-size: 14px; }
 .ratingOverview strong { display: block; font-size: 30px; font-weight: 700; line-height: 1.25; }
@@ -609,16 +644,21 @@
 .ratingOverview [data-rating='red'] :is(strong, svg, span), .criterionIndex [data-rating='red'], .managerDialog .ratingWord[data-rating='red'] { color: #b72d4d; }
 .managerDialog .ratingWord[data-rating='gold'] { color: #8a6505; }
 .managerDialog .ratingWord { font-weight: 650; text-transform: capitalize; }
-.criterionIndex { position: sticky; top: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--surface, #fcfbfd); padding: 18px 10px 10px; min-width: 0; }
-.dialog .criterionIndex h3 { margin: 0 8px 4px; font-size: 16px; color: var(--heading, #4d365b); }
-.dialog .criterionIndex p { margin: 0 8px 14px; color: var(--sub); font-size: 13px; }
-.criterionIndex nav { display: grid; gap: 4px; max-height: max(220px, calc(96dvh - 350px)); overflow-y: auto; scrollbar-width: thin; }
-.dialog .criterionIndex a { display: grid; grid-template-columns: 24px minmax(0, 1fr) 17px; align-items: center; gap: 8px; padding: 10px 8px; min-height: 44px; border-radius: 10px; color: var(--ink); font-size: 13px; line-height: 1.5; text-decoration: none; }
+.criterionIndex { position: sticky; top: 0; z-index: 2; border: 1px solid var(--line); border-radius: 16px; background: var(--surface, #fcfbfd); padding: 16px; min-width: 0; }
+.criterionIndexHeading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.dialog .criterionIndex h3 { margin: 0 0 4px; font-size: 16px; color: var(--heading, #4d365b); }
+.dialog .criterionIndex p { margin: 0; color: var(--sub); font-size: 13px; }
+.criterionScrollControls { display: flex; gap: 8px; flex: none; }
+.managerDialog .criterionScrollControls button { width: 40px; min-height: 40px; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: white; color: var(--violet); box-shadow: none; }
+.criterionIndex nav { display: grid; grid-auto-flow: column; grid-auto-columns: 240px; gap: 8px; padding: 3px; overflow-x: auto; scrollbar-width: none; }
+.criterionIndex nav::-webkit-scrollbar { display: none; }
+.dialog .criterionIndex a { display: grid; grid-template-columns: 24px minmax(0, 1fr) 17px; align-items: center; gap: 8px; padding: 10px; height: 64px; border: 1px solid var(--line); border-radius: 10px; background: white; color: var(--ink); font-size: 13px; line-height: 1.5; text-decoration: none; }
 .dialog .criterionIndex a:is(:hover, [aria-current]) { background: var(--soft-accent); color: var(--violet); }
+.criterionName { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .indexNumber { display: grid; place-items: center; background: white; border: 1px solid var(--line); width: 24px; height: 24px; border-radius: 8px; font-size: 11px; }
 .criterionSelect { display: none; }
-.criteriaCards { display: grid; gap: 20px; min-width: 0; }
-.managerDialog .criterionCard { border-radius: 16px; overflow-wrap: anywhere; box-shadow: none; scroll-margin-block: 12px; }
+.criteriaCards { grid-area: evidence; display: grid; gap: 20px; min-width: 0; }
+.managerDialog .criterionCard { border-radius: 16px; overflow-wrap: anywhere; box-shadow: none; scroll-margin-block: 12px; scroll-margin-top: calc(var(--report-header-offset) + 12px); }
 .managerDialog .criterionCard > header { padding: 20px 22px; gap: 14px; align-items: center; }
 .managerDialog .criterionCard h3 { font-size: 17px; line-height: 1.45; color: var(--heading, #4d365b); }
 .criterionNumber { display: grid; place-items: center; width: 38px; height: 38px; flex: none; background: var(--soft-accent); color: var(--violet); border-radius: 12px; font-weight: 600; }
@@ -641,6 +681,9 @@
 .managerDialog .assessmentLimits h4 { display: flex; align-items: center; gap: 8px; margin: 0; color: #79521c; font-size: 13px; }
 .managerDialog .assessmentLimits li { font-size: 14px; color: var(--ink); }
 .managerDialog .sourceReferenceNote { font-size: 13px; color: var(--sub); margin-bottom: 12px; }
+.supportingEvidence { margin-top: 20px; }
+.supportingEvidenceBody { padding-top: 12px; }
+.supportingEvidenceBody[hidden] { display: none; }
 .managerDialog .reportEvidence { margin: 10px 0 0; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--muted); }
 .reportEvidence > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 9px; margin-bottom: 10px; color: var(--sub); font-size: 12px; }
 .reportEvidence > div strong { font-weight: 500; color: var(--heading, #4d365b); }
@@ -649,13 +692,155 @@
 .reportGuidance { margin-top: 20px; border-top: 1px solid var(--line); }
 .managerDialog .reportGuidance summary { padding: 14px 0 0; margin: 0; min-height: 44px; color: var(--violet); }
 .managerDialog .reportGuidance p { max-width: 90ch; line-height: 1.7; }
+.managerTranscript { display: grid; gap: 18px; }
+.transcriptTools { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 18px; }
+.transcriptSearch { display: flex; align-items: center; gap: 10px; flex: 1 1 280px; min-width: 0; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: white; color: var(--sub); }
+.transcriptSearch:focus-within { outline: 2px solid var(--violet); outline-offset: 2px; }
+.transcriptSearch > svg { flex: none; }
+.managerDialog .transcriptSearch input { width: 100%; min-width: 0; min-height: 44px; padding: 10px 0; border: 0; border-radius: 0; outline: 0; box-shadow: none; background: transparent; color: var(--ink); font: inherit; font-size: 14px; }
+.transcriptCount { color: var(--sub); font-size: 13px; font-variant-numeric: tabular-nums; }
+.transcriptLegend { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+.transcriptLegend > span { color: var(--sub); font-size: 13px; }
+.transcriptLegend ul { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.transcriptLegend li { display: inline-flex; align-items: center; gap: 8px; padding: 6px 11px; border: 1px solid var(--speaker-line); border-radius: 20px; background: var(--speaker-bg); color: var(--speaker-ink); font-size: 13px; }
+.transcriptLegend li > span { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--speaker-ink); }
+.transcriptSpeaker { --speaker-bg: #f7f8fa; --speaker-tint: #e9edf2; --speaker-line: #dce2e9; --speaker-ink: #4b5a6d; }
+.transcriptSpeaker[data-speaker-tone='0'] { --speaker-bg: #faf7fd; --speaker-tint: #eee3f7; --speaker-line: #dfd1ec; --speaker-ink: #69418d; }
+.transcriptSpeaker[data-speaker-tone='1'] { --speaker-bg: #f3faf7; --speaker-tint: #ddf0e8; --speaker-line: #c8e3d7; --speaker-ink: #246953; }
+.transcriptSpeaker[data-speaker-tone='2'] { --speaker-bg: #f4f8fd; --speaker-tint: #e1ecfa; --speaker-line: #cfdef1; --speaker-ink: #365f91; }
+.transcriptSpeaker[data-speaker-tone='3'] { --speaker-bg: #fffbf3; --speaker-tint: #f8edcf; --speaker-line: #eddeb9; --speaker-ink: #805e26; }
+.transcriptSpeaker[data-speaker-tone='4'] { --speaker-bg: #fdf6f8; --speaker-tint: #f6e3eb; --speaker-line: #edd1df; --speaker-ink: #914864; }
+.transcriptSpeaker[data-speaker-tone='5'] { --speaker-bg: #f7f7fd; --speaker-tint: #e9e7f8; --speaker-line: #dcd9ee; --speaker-ink: #5b528f; }
+.transcriptSpeaker[data-speaker-tone='6'] { --speaker-bg: #f8faf2; --speaker-tint: #eaf0d9; --speaker-line: #dce5c7; --speaker-ink: #5d6b31; }
+.transcriptSpeaker[data-speaker-tone='7'] { --speaker-bg: #f2fafb; --speaker-tint: #dcf0f2; --speaker-line: #c9e4e8; --speaker-ink: #2b6872; }
+.transcriptPassages { display: grid; gap: 12px; }
+.transcriptPassage { display: flex; align-items: flex-start; gap: 14px; padding: 18px 20px; min-width: 0; border: 1px solid var(--speaker-line); border-left: 3px solid var(--speaker-line); border-radius: 14px; background: var(--speaker-bg); }
+.transcriptPassage[data-selected='true'] { outline: 2px solid var(--violet); outline-offset: 2px; }
+.speakerAvatar { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 50%; background: var(--speaker-tint); color: var(--speaker-ink); font-size: 12px; font-weight: 700; }
+.transcriptPassageBody { flex: 1; min-width: 0; }
+.transcriptPassageHead { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; min-height: 32px; }
+.transcriptPassageHead strong { color: var(--speaker-ink); font-size: 15px; font-weight: 650; }
+.transcriptTime { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: #6a6173; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.managerDialog .transcriptPassageBody > p { margin-top: 8px; max-width: 100ch; font-size: 15px; line-height: 1.8; white-space: pre-wrap; }
+.managerDialog .transcriptEmpty { padding: 28px 18px; border: 1px dashed var(--line); border-radius: 12px; text-align: center; color: var(--sub); }
+.managerCallList { display: grid; gap: 16px; }
+.managerCallCard { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); border: 1px solid var(--line); border-radius: 16px; background: white; overflow: hidden; }
+.managerCallMain { min-width: 0; padding: 24px; }
+.managerCallHeader { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.managerCallIcon { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: 14px; color: var(--violet); background: var(--soft-accent); }
+.managerCallIcon[data-answered='true'] { color: #237260; background: #e9f5f0; }
+.managerCallAgent { flex: 1; min-width: 120px; }
+.managerCallAgent > span { font-size: 12px; color: var(--sub); }
+.managerDialog .managerCallAgent h4 { margin: 3px 0 0; font-size: 18px; color: var(--heading, #4d365b); font-weight: 650; }
+.managerCallFacts { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 14px; padding-top: 24px; }
+.managerCallFacts > div { min-width: 0; }
+.managerCallFacts dt { display: flex; align-items: center; gap: 6px; color: var(--sub); font-size: 12px; }
+.managerCallFacts dt svg { flex: none; }
+.managerDialog .managerCallFacts dd { margin-top: 7px; font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.managerCallRecordings { min-width: 0; padding: 24px; background: #faf8fd; border-left: 1px solid var(--line); }
+.managerCallRecordingHeading { display: flex; align-items: center; gap: 9px; margin-bottom: 14px; color: var(--violet); }
+.managerDialog .managerCallRecordingHeading h4 { margin: 0; font-size: 14px; color: var(--heading, #4d365b); font-weight: 600; }
+.managerCallRecordingHeading > span { margin-left: auto; display: grid; place-items: center; min-width: 24px; height: 24px; padding-inline: 5px; border: 1px solid var(--line); border-radius: 8px; color: var(--sub); font-size: 12px; background: white; }
+.managerCallRecording { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 13px 14px; border: 1px solid var(--line); border-radius: 12px; background: white; }
+.managerCallRecording + .managerCallRecording { margin-top: 8px; }
+.managerCallRecording > div { display: grid; gap: 3px; }
+.managerCallRecording strong { color: var(--heading, #4d365b); font-size: 14px; font-weight: 600; }
+.managerCallRecording > div > span { font-size: 12px; color: var(--sub); font-variant-numeric: tabular-nums; }
+.managerDialog .managerCallRecording button { min-height: 40px; padding: 9px 12px; border: 1px solid #ded8e7; border-radius: 10px; background: #f5f2f8; color: #7e7489; font-size: 13px; box-shadow: none; cursor: not-allowed; }
+.managerDialog .managerCallPlaybackNote { margin-top: 12px; color: var(--sub); font-size: 13px; }
+.managerCallFooter { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; padding: 12px 24px; border-top: 1px solid var(--line); }
+.managerCallFooter > span { display: inline-flex; align-items: center; gap: 7px; color: var(--sub); font-size: 12px; }
+.managerCallFooter > span svg { flex: none; color: #237260; }
+.managerCallFooter a { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; color: var(--violet); font-size: 14px; font-weight: 600; }
+.managerMoments { display: grid; grid-template-columns: minmax(270px, 0.8fr) minmax(0, 2fr); gap: 22px; align-items: start; }
+.momentsSources { display: grid; gap: 16px; position: sticky; top: 0; min-width: 0; }
+.momentsSourceCard { border: 1px solid var(--line); border-radius: 16px; background: white; overflow: hidden; }
+.momentsSourceCard > header { display: flex; align-items: center; gap: 10px; padding: 18px 20px; border-bottom: 1px solid var(--line); color: var(--violet); }
+.managerDialog .momentsSourceCard h3 { margin: 0; font-size: 17px; color: var(--heading, #4d365b); font-weight: 600; }
+.momentsRecordingState { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 26px 20px; background: #faf8fd; text-align: center; }
+.momentsVideoIcon { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 18px; background: #eee8f4; color: #806b93; }
+.momentsRecordingState > strong { color: var(--heading, #4d365b); font-size: 16px; }
+.managerDialog .momentsRecordingState p { margin: 0; max-width: 32ch; color: var(--sub); font-size: 14px; line-height: 1.65; }
+.managerDialog .momentsRecordingState button { min-height: 42px; padding: 10px 14px; margin-top: 4px; border: 1px solid var(--line); border-radius: 10px; background: #f2eef6; color: #7e7489; box-shadow: none; font-size: 13px; cursor: not-allowed; }
+.managerDialog .momentsSourceNote { padding: 14px 20px; font-size: 13px; color: var(--sub); line-height: 1.6; }
+.momentsTranscriptLink { padding: 20px; display: grid; gap: 10px; }
+.momentsTranscriptLink > strong { color: var(--heading, #4d365b); font-size: 15px; }
+.managerDialog .momentsTranscriptLink p { margin: 0; color: var(--sub); font-size: 14px; line-height: 1.65; }
+.momentsTranscriptLink a { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; margin-top: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--soft-accent); color: var(--violet); font-size: 14px; font-weight: 600; }
+.momentsMain { min-width: 0; }
+.momentsHeading { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 18px; }
+.momentsHeading > span { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 12px; background: var(--soft-accent); color: var(--violet); }
+.managerDialog .momentsHeading h3 { margin: 0 0 6px; color: var(--heading, #4d365b); font-size: 20px; font-weight: 650; }
+.managerDialog .momentsHeading p { color: var(--sub); font-size: 14px; line-height: 1.65; }
+.momentsFilters { display: flex; flex-wrap: wrap; gap: 6px; width: fit-content; max-width: 100%; padding: 5px; margin-bottom: 18px; border: 1px solid var(--line); border-radius: 12px; background: white; }
+.managerDialog .momentsFilters button { display: inline-flex; align-items: center; gap: 9px; min-height: 42px; padding: 9px 14px; border: 0; border-radius: 9px; background: transparent; color: var(--sub); font-size: 14px; font-weight: 500; box-shadow: none; }
+.managerDialog .momentsFilters button[aria-pressed='true'] { background: var(--violet); color: white; }
+.momentsFilters button > span { padding: 1px 6px; min-width: 24px; border-radius: 6px; background: #8461a21a; font-size: 12px; }
+.momentsFilters button[aria-pressed='true'] > span { background: #ffffff26; }
+.managerDialog .momentsFilterNote { padding: 0 2px 16px; font-size: 13px; color: var(--sub); }
+.momentsCriteria { display: grid; gap: 16px; }
+.momentsCriterion { min-width: 0; border: 1px solid var(--line); border-radius: 16px; background: white; }
+.momentsCriterion > header { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; padding: 18px 20px; border-bottom: 1px solid var(--line); }
+.managerDialog .momentsCriterion h4 { flex: 1 1 200px; margin: 0; font-size: 16px; line-height: 1.55; font-weight: 600; color: var(--heading, #4d365b); }
+.momentsCriterion > header > span { flex: none; margin: 0; }
+.momentsEvidence { display: grid; gap: 12px; padding: 18px 20px 20px; }
+.managerDialog .momentsDisclosure { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #f8f6fb; color: var(--violet); text-align: left; font-size: 14px; font-weight: 500; box-shadow: none; }
+.momentsDisclosure > span { flex: 1; }
+.momentsDisclosure > svg { flex: none; }
+.managerDialog .momentsDisclosure small { color: inherit; font-size: 12px; }
+.momentsDisclosure[aria-expanded='true'] > svg:last-child { transform: rotate(180deg); }
+.momentsEvidenceList { display: grid; gap: 12px; }
+.momentsEvidenceList[hidden] { display: none; }
+.momentsQuote { padding: 16px 18px; border: 1px solid var(--speaker-line); border-left: 3px solid var(--speaker-line); border-radius: 12px; background: var(--speaker-bg); min-width: 0; }
+.momentsQuoteMeta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
+.momentsQuoteMeta strong { font-size: 14px; font-weight: 600; color: var(--speaker-ink); }
+.momentsQuoteMeta > span { display: inline-flex; align-items: center; gap: 6px; color: var(--sub); font-size: 12px; font-variant-numeric: tabular-nums; }
+.managerDialog .momentsQuote > p { margin: 10px 0; color: var(--ink); max-width: 95ch; font-size: 15px; line-height: 1.75; white-space: pre-wrap; }
+.managerDialog .momentsQuote > button { min-height: 36px; padding: 6px 0; border: 0; border-radius: 4px; background: transparent; color: var(--violet); font-size: 13px; font-weight: 600; box-shadow: none; }
+.momentsNoEvidence { display: flex; align-items: center; gap: 8px; color: var(--sub); font-size: 14px; }
+.momentsNoEvidence svg { flex: none; }
+.momentsEmpty { padding: 24px; border: 1px dashed var(--line); border-radius: 12px; background: white; color: var(--sub); }
+@media screen and (min-width: 901px) and (min-height: 801px) {
+  /* Keep the sticky header flush with the scroll viewport, while retaining the initial gutter. */
+  .managerDialog .body:has(.managerReport) { padding-top: 0; }
+  .managerDialog .body:has(.managerReport) > .card:first-child { margin-top: 20px; }
+}
+@media (max-height: 800px) {
+  .momentsSources { position: static; }
+  .managerReport { --report-header-offset: 0px; }
+  .reportVideo, .criterionIndex { position: static; }
+}
+@media (max-width: 900px) {
+  .managerReport { --report-header-offset: 0px; }
+  .reportSplit { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'video' 'evidence'; gap: 18px; }
+  .reportVideo, .criterionIndex { position: static; }
+  .reportVideoFrame { aspect-ratio: auto; min-height: 190px; max-height: none; }
+}
+@media (max-width: 800px) {
+  .attendanceTableWrap { border: 0; border-radius: 0; overflow: visible; }
+  .managerDialog .attendanceTable, .attendanceTable tbody { display: block; }
+  .attendanceTable tbody { display: grid; gap: 12px; }
+  .managerDialog .attendanceTable tr { padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+  .managerDialog .attendanceTable td { padding: 8px 0; }
+  .managerDialog .attendanceTable td:not([colspan]) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: 12px; align-items: center; }
+  .managerDialog .attendanceTable td:first-child:not([colspan]) { display: block; padding: 0 0 12px; margin-bottom: 6px; border-bottom: 1px solid var(--line); }
+  .attendanceTable td:first-child::before { display: none; }
+  .managerDialog .summaryGrid { grid-template-rows: none; }
+  .managerDialog .summaryGrid .fields { grid-auto-rows: auto; }
+  .managerCallCard { grid-template-columns: minmax(0, 1fr); }
+  .managerCallRecordings { border-left: 0; border-top: 1px solid var(--line); }
+  .managerMoments { grid-template-columns: minmax(0, 1fr); }
+  .momentsSources { position: static; }
+  .momentsRecordingState { padding: 20px; }
+}
 @media (max-width: 1100px) {
-  .managerReport { grid-template-columns: minmax(0, 1fr); gap: 18px; }
-  .criterionIndex { display: none; }
+  .managerReport { gap: 18px; }
+  .criterionIndex nav, .criterionScrollControls { display: none; }
   .criterionSelect { display: grid; gap: 7px; font-size: 13px; color: var(--sub); }
   .managerDialog .criterionSelect select { width: 100%; min-height: 44px; font-size: 14px; }
 }
 @media (max-width: 650px) {
+  .managerDialog .summaryGrid .fields > div { grid-template-columns: minmax(0, 1fr); align-items: start; gap: 4px; padding: 10px 12px; }
   .managerDialog .head { padding: 16px 56px 16px 16px; }
   .managerDialog .head h2 { font-size: 21px; }
   .managerDialog .head p { margin-bottom: 10px; }
@@ -683,11 +868,40 @@
   .reportEvidence > div span { flex-basis: 100%; margin-left: 0; }
   .assessmentFindings, .assessmentLimits { padding: 14px; }
   .findingsHeading > span { flex-basis: 100%; margin-left: 27px; }
+  .transcriptTools { gap: 8px; }
+  .transcriptSearch { flex-basis: 100%; }
+  .transcriptPassage { padding: 14px 12px; gap: 10px; }
+  .speakerAvatar { width: 30px; height: 30px; font-size: 11px; }
+  .transcriptPassageHead { align-items: flex-start; gap: 4px; }
+  .transcriptPassageHead strong { flex-basis: 100%; font-size: 14px; }
+  .transcriptTime { margin-left: 0; }
+  .managerCallMain, .managerCallRecordings { padding: 18px 16px; }
+  .managerCallFacts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding-top: 20px; }
+  .managerCallFacts > div:first-child { grid-column: 1 / -1; }
+  .managerCallFooter { padding: 12px 16px; }
+  .managerDialog .managerCallAgent h4 { font-size: 16px; }
+  .momentsCriterion > header, .momentsEvidence { padding: 16px; }
+  .momentsQuote { padding: 14px; }
+  .momentsQuoteMeta { align-items: flex-start; flex-direction: column; }
+  .managerDialog .momentsFilters button { padding-inline: 10px; font-size: 13px; }
 }
 @media print {
-  .managerDialog .managerReport, .managerDialog .criteriaCards { display: block; }
+  .managerDialog .managerReport, .managerDialog .reportSplit, .managerDialog .criteriaCards { display: block; }
+  .managerDialog .reportVideo { display: none !important; }
   .managerDialog .criterionIndex, .managerDialog .criterionSelect { display: none !important; }
   .managerDialog .ratingOverview { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .managerDialog .ratingOverview > div:nth-child(n+3) { border-top: 0; border-left: 1px solid var(--line); }
   .managerDialog .criterionCard { outline: 0; }
   .managerDialog .reportEvidence { break-inside: avoid; }
+  .managerDialog .transcriptTools { display: none !important; }
+  .transcriptPassage { break-inside: avoid; }
+  .managerCallCard { break-inside: avoid; }
+  .managerMoments { display: block; }
+  .momentsSources { position: static; }
+  .momentsSourceCard { margin-bottom: 16px; }
+  .momentsQuote { break-inside: avoid; }
+  .managerDialog .momentsEvidenceList[hidden] { display: grid !important; }
+  .managerDialog .supportingEvidenceBody[hidden] { display: block !important; }
+  .managerDialog .supportingEvidenceToggle { display: flex !important; border: 0; padding: 0; background: transparent; color: var(--ink); }
+  .supportingEvidenceToggle > small, .supportingEvidenceToggle > svg:last-child { display: none; }
 }

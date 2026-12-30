@@ -51,7 +51,7 @@ export function QualityHubShell({
         </div>
       </main>
     );
-  if (location.mode === 'manager') return (
+  if (location.mode === 'manager' || location.mode === 'team') return (
     <ManagerWorkspace location={location} preview={preview} capabilities={capabilities} userName={userName}
       onLogout={onLogout} workspaceSwitcher={workspaceSwitcher}>
       {children(location)}

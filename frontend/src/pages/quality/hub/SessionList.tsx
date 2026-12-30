@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, ClipboardCheck, Maximize2, Minus, X } from 'lucide-react';
+import { Check, ClipboardCheck, Maximize2, Minus, PhoneCall, X } from 'lucide-react';
 import { useHubQuery } from './location';
-import { rubrics } from './previewData';
+import { dateLabel, rubrics } from './previewData';
 import type { Session } from './liveData';
 import { Badge } from './ui';
 import css from './SessionList.module.css';
@@ -34,6 +34,7 @@ function columns(rows: Session[], old: boolean, kind: Session['kind']) {
 }
 export function SessionList({ sessions }: { sessions: Session[] }) {
   const { params, update, href } = useHubQuery();
+  const workspace = params.get('mode') === 'manager' || params.get('mode') === 'team';
   const old = params.get('criteria') === 'old';
   const all = params.get('criteria') === 'all';
   const full = params.get('list') === 'expanded';
@@ -236,10 +237,16 @@ export function SessionList({ sessions }: { sessions: Session[] }) {
                 return (
                   <tr key={s.id}>
                     <td>
-                      {s.date}
+                      {workspace ? <time dateTime={s.date} className={css.sessionDate}>{s.date ? dateLabel(s.date) : 'Date unavailable'}</time> : s.date}
                       <small>UK session</small>
                     </td>
                     <td>
+                      {workspace ? <div className={css.sessionIdentity}>
+                        <span className={css.sessionKind}>{info?.subject || (s.kind === 'PR' ? 'Progress Review' : 'Monthly Coaching Meeting')}</span>
+                        <Link className={css.learnerName} to={open('summary')}>{s.learner || 'View session'}</Link>
+                        <p className={css.sessionCoach}><span>Coach</span> {s.coach || 'Not recorded'}</p>
+                        <p className={css.sessionProgramme}>{s.programme}</p>
+                      </div> : <>
                       <strong>
                         {info?.subject || (s.kind === 'PR' ? 'Progress Review' : 'Monthly Coaching Meeting')}
                       </strong>
@@ -247,6 +254,7 @@ export function SessionList({ sessions }: { sessions: Session[] }) {
                         <Link to={open('summary')}>{s.learner || 'View session'}</Link> · {s.coach}
                       </p>
                       <p>{s.programme}</p>
+                      </>}
                       <div className={css.tags}>
                         <Badge tone={s.transcript ? 'purple' : 'amber'}>
                           {s.transcript ? 'Transcript available' : 'No transcript'}
@@ -265,8 +273,8 @@ export function SessionList({ sessions }: { sessions: Session[] }) {
                         )}
                       </div>
                       <div className={css.actions}>
-                        {!!calls?.count && <Link to={open('calls')}>Open calls ({calls.count})</Link>}
-                        <Link to={open(report ? 'ai-report' : 'summary')}>
+                        {!!calls?.count && <Link className={workspace ? css.callAction : undefined} to={open('calls')}>{workspace && <PhoneCall size={14} aria-hidden="true" />}Open calls ({calls.count})</Link>}
+                        <Link className={workspace ? css.sessionAction : undefined} to={open(report ? 'ai-report' : 'summary')}>
                           <ClipboardCheck size={14} />
                           {report
                             ? old
@@ -342,7 +350,7 @@ export function SessionList({ sessions }: { sessions: Session[] }) {
   );
   return full ? (
     <dialog
-      className={css.list}
+      className={`${css.list}${workspace ? ' ' + css.workspaceList : ''}`}
       ref={dialog}
       aria-labelledby="session-list-heading"
       onCancel={(e) => {
@@ -353,6 +361,6 @@ export function SessionList({ sessions }: { sessions: Session[] }) {
       {body}
     </dialog>
   ) : (
-    <section className={css.list}>{body}</section>
+    <section className={`${css.list}${workspace ? ' ' + css.workspaceList : ''}`}>{body}</section>
   );
 }

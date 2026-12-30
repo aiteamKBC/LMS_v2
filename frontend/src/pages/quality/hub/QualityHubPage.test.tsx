@@ -45,9 +45,10 @@ describe('Quality Hub sample workflows', () => {
     expect(screen.getByRole('navigation', { name: 'Quality Hub pages' }).querySelector('[aria-current="page"]')).toBeTruthy();
     expect(screen.getAllByRole('heading', { level: 1 }).length).toBeGreaterThan(0);
   });
-  it('filters calls to an empty result and restores them without inventing records', () => {
-    open('mode=team&page=calls');
+  it.each(['mode=team&page=calls', 'mode=manager&page=reports&tab=calls'])('filters calls to an empty result and restores them without inventing records in %s', route => {
+    open(route);
     fireEvent.change(screen.getByLabelText('Employee'), { target: { value: 'Alex Morgan' } });
+    fireEvent.click(screen.getByRole('button', { name: 'More filters' }));
     fireEvent.change(screen.getByLabelText('Telephone line'), { target: { value: 'Line 02' } });
     expect(screen.getByRole('heading', { name: 'No matching records' })).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0]);

@@ -328,6 +328,28 @@ dialog.list .scroll {
 .list .matrix .mark:hover {
   box-shadow: 0 0 0 2px var(--accent);
 }
+.workspaceList { --session: 360px; background: var(--surface, #fcfbfd); padding: 20px; gap: 16px; }
+.workspaceList .filters { background: var(--muted); padding: 14px; }
+.workspaceList .matrix tr td:nth-child(-n + 2) { padding: 20px 16px !important; vertical-align: top; }
+.workspaceList .matrix tr th:nth-child(-n + 2) { padding-inline: 16px !important; }
+.workspaceList .matrix tr td { border-bottom: 1px solid var(--line); }
+.workspaceList .matrix tr:last-child td { border-bottom: 0; }
+.sessionDate { display: block; font-weight: 600; color: var(--heading, #4d365b); line-height: 1.5; }
+.sessionIdentity { display: grid; gap: 5px; }
+.sessionKind { color: var(--sub); font-size: 12px; line-height: 1.5; }
+.workspaceList .matrix .learnerName { color: var(--heading, #4d365b); font-size: 16px; font-weight: 650; line-height: 1.4; text-decoration: none; width: fit-content; }
+.workspaceList .matrix .learnerName:hover { color: var(--accent); text-decoration: underline; background: transparent; }
+.workspaceList .matrix :is(.sessionCoach, .sessionProgramme) { margin: 0; font-size: 13px; line-height: 1.6; }
+.sessionCoach > span { color: var(--sub); margin-right: 5px; }
+.workspaceList .matrix .sessionProgramme { color: var(--sub); }
+.workspaceList .tags { margin-top: 12px; gap: 6px; }
+.workspaceList .tags > span { padding: 3px 8px; font-size: 11px; border-radius: 7px; }
+.workspaceList .matrix .actions { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin-top: 14px; }
+.workspaceList .matrix .actions a { min-height: 38px; padding: 8px 10px; border-radius: 9px; font-size: 12px; line-height: 1.45; box-shadow: none; }
+.workspaceList .matrix .actions a svg { flex: none; }
+.workspaceList .matrix .sessionAction { order: -1; background: var(--soft-accent, #f1e6ff); color: var(--accent); border-color: var(--line); font-weight: 600; }
+.workspaceList .matrix .sessionAction:hover { background: var(--muted); }
+.workspaceList .matrix .callAction { color: var(--accent); background: white; }
 @media (min-width: 1800px) {
   .list {
     --date: 120px;

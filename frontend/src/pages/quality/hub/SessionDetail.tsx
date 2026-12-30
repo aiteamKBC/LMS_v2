@@ -4,7 +4,10 @@ import {
   Bot,
   BookOpen,
   CalendarDays,
+  Check,
+  CircleHelp,
   ClipboardCheck,
+  Clock3,
   Download,
   ExternalLink,
   FileText,
@@ -26,7 +29,10 @@ import { dateLabel, rubrics } from './previewData';
 import { Badge } from './ui';
 import hub from './QualityHub.module.css';
 import css from './SessionDetail.module.css';
-import { ManagerReportAssessment, ManagerReportCriterion, ManagerReportEvidence, ManagerReportLayout } from './ManagerReport';
+import { ManagerReportAssessment, ManagerReportCriterion, ManagerReportEvidence, ManagerReportLayout, ManagerSupportingEvidence } from './ManagerReport';
+import { ManagerTranscript } from './ManagerTranscript';
+import { ManagerCallList } from './ManagerCallList';
+import { ManagerMoments } from './ManagerMoments';
 
 const tabs = [
   ['summary', 'Summary', FileText],
@@ -112,7 +118,7 @@ function Summary({ s, info }: Props) {
     return 'Unconfirmed';
   };
   return (
-    <div className={css.grid}>
+    <div className={`${css.grid} ${css.summaryGrid}`}>
       <Card icon={UserRound} title="Learner & Contacts">
         <Fields
           rows={[
@@ -185,26 +191,43 @@ function Summary({ s, info }: Props) {
   );
 }
 
-function Attendance({ s, info }: Props) {
+function AttendanceStatus({ status }: { status: string }) {
+  const state = status.trim().toLowerCase();
+  const known = state === 'attended' || state === 'absent' || state === 'pending';
+  const Icon = state === 'attended' ? Check : state === 'absent' ? X : state === 'pending' ? Clock3 : CircleHelp;
+  const label = state === 'attended' ? 'Attended' : state === 'absent' ? 'Absent' : state === 'pending' ? 'Awaiting report' : 'Unconfirmed';
+  return <div className={css.attendanceOutcome}>
+    <span className={css.attendanceStatus} data-attendance={known ? state : 'unconfirmed'}>
+      <Icon size={17} strokeWidth={2.5} aria-hidden="true" />{label}
+    </span>
+    {!known && status && <small>Source: {status}</small>}
+  </div>;
+}
+
+function Attendance({ s, info, manager }: Props & { manager: boolean }) {
   const roles = ['Learner', 'Manager', 'Coach'];
   const roster = [s.learner, info?.manager, s.coach];
   const participants = info?.attendance ?? [];
   const missing = roles.filter((role) => !participants.some((p) => p.sessionRole === role));
   return (
-    <Card icon={Users} title="Recorded meeting attendance" tone="teal">
-      <div className={css.scroll}>
-        <table className={css.table}>
+    <Card icon={Users} title="Recorded meeting attendance" tone="teal"
+      description={manager ? 'See who attended, their role and time in the meeting.' : undefined}>
+      <div className={manager ? css.attendanceTableWrap : css.scroll}>
+        <table className={`${css.table}${manager ? ' ' + css.attendanceTable : ''}`} aria-label="Recorded meeting attendance">
           <thead>
             <tr>
-              {['Participant', 'Session role', 'Teams role', 'Time attended', 'Source status'].map((h) => (
-                <th key={h}>{h}</th>
+              {['Participant', 'Session role', 'Teams role', 'Time attended', manager ? 'Attendance' : 'Source status'].map((h) => (
+                <th key={h} scope="col">{h}</th>
               ))}
             </tr>
           </thead>
           <tbody>
             {participants.map((p, i) => (
               <tr key={i}>
-                <td data-label="Participant">{p.name}</td>
+                <td data-label="Participant">{manager ? <div className={css.attendancePerson}>
+                  <span className={css.attendanceAvatar}><UserRound size={18} aria-hidden="true" /></span>
+                  <strong>{p.name}</strong>
+                </div> : p.name}</td>
                 <td data-label="Session role">
                   <Badge>{p.sessionRole || 'Unverified'}</Badge>
                 </td>
@@ -212,7 +235,7 @@ function Attendance({ s, info }: Props) {
                 <td data-label="Time attended">
                   {p.seconds == null ? '—' : Math.floor(p.seconds / 60) + ' min ' + (p.seconds % 60) + ' sec'}
                 </td>
-                <td data-label="Source status">{p.status}</td>
+                <td data-label={manager ? 'Attendance' : 'Source status'}>{manager ? <AttendanceStatus status={p.status} /> : p.status}</td>
               </tr>
             ))}
             {!participants.length && (
@@ -238,10 +261,11 @@ function Attendance({ s, info }: Props) {
   );
 }
 
-export function SessionCalls({ calls, lecture = false, retryCalls }: {
+export function SessionCalls({ calls, lecture = false, retryCalls, manager = false }: {
   calls: SessionDetailData['calls'] | LectureCall[] | null;
   lecture?: boolean;
   retryCalls?: () => void;
+  manager?: boolean;
 }) {
   const { params } = useHubQuery();
   const queue = (params.get('mode') === 'team' ? '?mode=team&page=calls' : '?mode=manager&page=reports&tab=calls')
@@ -255,7 +279,7 @@ export function SessionCalls({ calls, lecture = false, retryCalls }: {
         : 'Only calls linked to this review or meeting are shown.'}
     >
       {calls?.length ? (
-        calls.map((c) => (
+        manager && !lecture ? <ManagerCallList calls={calls} queue={queue} /> : calls.map((c) => (
           <article key={c.id} className={css.item}>
             <div className={css.row}>
               <strong>{c.employee}</strong>
@@ -320,7 +344,7 @@ function excerpts(s: Session, info?: SessionDetailData) {
   );
 }
 
-function Transcript({ s, info, selected }: Props & { selected?: string }) {
+function Transcript({ s, info, selected, manager }: Props & { selected?: string; manager: boolean }) {
   const [query, setQuery] = useState('');
   const target = useRef<HTMLElement>(null);
   const cues = excerpts(s, info);
@@ -338,7 +362,8 @@ function Transcript({ s, info, selected }: Props & { selected?: string }) {
         info?.transcript ? undefined : 'Only time-stamped excerpts cited in this report are available here.'
       }
     >
-      <input
+      {manager ? <ManagerTranscript cues={cues} results={results} query={query} onQueryChange={setQuery}
+        selected={selected} selectedRef={target} /> : <><input
         className={css.search}
         type="search"
         aria-label="Search transcript"
@@ -365,7 +390,7 @@ function Transcript({ s, info, selected }: Props & { selected?: string }) {
             {cues.length ? 'No matching passages.' : 'No transcript passages available in this report.'}
           </p>
         )}
-      </div>
+      </div></>}
     </Card>
   );
 }
@@ -384,9 +409,10 @@ function Evidence({ e, jump }: { e: HubEvidence; jump?: () => void }) {
   );
 }
 
-function Moments({ s, jump }: { s: Session; jump: (id: string) => void }) {
+function Moments({ s, info, manager, jump }: Props & { manager: boolean; jump: (id: string) => void }) {
   const [negative, setNegative] = useState(false);
   const criteria = s.answers.filter((a) => !negative || a.rag === 'red');
+  if (manager) return <ManagerMoments session={s} cues={excerpts(s, info)} hasTranscript={!!info?.transcript} jump={jump} />;
   return (
     <>
       <div className={css.item}>
@@ -511,14 +537,39 @@ function AIReport({ s, info, start, manager }: Props & { start: string; manager:
                 )
               : undefined;
             const evidence = a?.evidence.filter(e => e.sessionId === s.id && e !== form) ?? [];
+            const satisfaction = c.id === 'mcm.satisfaction' && (
+              <div className={css.note}>
+                <strong>Learner satisfaction form · LMS</strong>
+                {form ? (
+                  <>
+                    <p>{form.text}</p>
+                    <p className={css.muted}>Reviewed in this assessment · Written response for this meeting</p>
+                  </>
+                ) : info?.satisfaction?.length ? (
+                  <>
+                    {info.satisfaction.map((r, j) => (
+                      <p key={j}>{r.question} <strong>{r.answer}</strong></p>
+                    ))}
+                    <p className={css.muted}>{a ? 'This saved rating does not include the linked form response.' : 'Available for assessment.'}</p>
+                  </>
+                ) : (
+                  <p>
+                    Form answers are not available in this view. Missing evidence does not mean the
+                    learner was dissatisfied.
+                  </p>
+                )}
+              </div>
+            );
             const body = <>
                 {a && (
                   <>
                     {manager ? <ManagerReportAssessment answer={a} /> : <p>{a.explanation}</p>}
-                    {manager && <h4 className={css.reportLabel}>Supporting evidence <span>({evidence.length + Number(Boolean(form))})</span></h4>}
-                    {manager && evidence.some(e => e.timestamp) && <p className={css.sourceReferenceNote}>Original excerpts cited in this assessment.</p>}
-                    {evidence.map(e => manager ? <ManagerReportEvidence key={e.id} evidence={e} /> : <Evidence key={e.id} e={e} />)}
-                    {manager && !evidence.length && !form && <p className={css.muted}>No supporting evidence is attached to this saved rating.</p>}
+                    {manager ? <ManagerSupportingEvidence count={evidence.length + Number(Boolean(form))}>
+                      {evidence.some(e => e.timestamp) && <p className={css.sourceReferenceNote}>Original excerpts cited in this assessment.</p>}
+                      {evidence.map(e => <ManagerReportEvidence key={e.id} evidence={e} />)}
+                      {form && satisfaction}
+                      {!evidence.length && !form && <p className={css.muted}>No supporting evidence is attached to this saved rating.</p>}
+                    </ManagerSupportingEvidence> : evidence.map(e => <Evidence key={e.id} e={e} />)}
                     {!manager && a.limitations.map((v, j) => (
                       <p key={j} className={css.muted}>
                         {v}
@@ -527,29 +578,7 @@ function AIReport({ s, info, start, manager }: Props & { start: string; manager:
                   </>
                 )}
                 {manager && !a && <p className={css.muted}>No saved AI assessment is available for this criterion.</p>}
-                {c.id === 'mcm.satisfaction' && (
-                  <div className={css.note}>
-                    <strong>Learner satisfaction form · LMS</strong>
-                    {form ? (
-                      <>
-                        <p>{form.text}</p>
-                        <p className={css.muted}>Reviewed in this assessment · Written response for this meeting</p>
-                      </>
-                    ) : info?.satisfaction?.length ? (
-                      <>
-                        {info.satisfaction.map((r, j) => (
-                          <p key={j}>{r.question} <strong>{r.answer}</strong></p>
-                        ))}
-                        <p className={css.muted}>{a ? 'This saved rating does not include the linked form response.' : 'Available for assessment.'}</p>
-                      </>
-                    ) : (
-                      <p>
-                        Form answers are not available in this view. Missing evidence does not mean the
-                        learner was dissatisfied.
-                      </p>
-                    )}
-                  </div>
-                )}
+                {(!manager || !form) && satisfaction}
                 <details className={manager ? css.reportGuidance : undefined}>
                   <summary>Evidence guidance</summary>
                   <p>{c.evidenceInstructions}</p>
@@ -737,7 +766,8 @@ export function SessionDetail({
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      if (content.current) content.current.scrollTop = 0;
+      // The manager transcript scrolls with the report body; keep a cited passage in view.
+      if (content.current && !(manager && active === 'transcript' && selected)) content.current.scrollTop = 0;
       const current = nav.current?.querySelector<HTMLElement>('[aria-current]');
       if (current && nav.current)
         nav.current.scrollLeft = current.offsetLeft - (nav.current.clientWidth - current.offsetWidth) / 2;
@@ -750,7 +780,7 @@ export function SessionDetail({
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [active, dialog, criterion, pending, manager]);
+  }, [active, dialog, criterion, pending, manager, selected]);
   return (
     <dialog
       className={`${hub.dialog} ${css.dialog}${manager ? ' ' + css.managerDialog : ''}`}
@@ -812,18 +842,20 @@ export function SessionDetail({
           <p role="alert">LMS session details could not be verified. {reportOpen ? 'Refresh the report to retry.' : 'Reopen the session to retry.'}</p>
         )}
         {!pending && active === 'summary' && <Summary s={s} info={info} />}
-        {!pending && active === 'attendance' && <Attendance s={s} info={info} />}
-        {!pending && active === 'calls' && <SessionCalls calls={info?.calls} />}
+        {!pending && active === 'attendance' && <Attendance s={s} info={info} manager={manager} />}
+        {!pending && active === 'calls' && <SessionCalls calls={info?.calls} manager={manager} />}
         {active === 'moments' && (
           <Moments
             s={s}
+            info={info}
+            manager={manager}
             jump={(id) => {
               setSelected(id);
               update({ detail: 'transcript' });
             }}
           />
         )}
-        {active === 'transcript' && <Transcript s={s} info={info} selected={selected} />}
+        {active === 'transcript' && <Transcript s={s} info={info} selected={selected} manager={manager} />}
         {reportOpen && !pending && loaded !== null && <AIReport s={s} info={info} start={start} manager={manager} />}
         {active === 'human-review' && <Review s={s} info={info} />}
         {active === 'history' && <SessionHistory s={s} info={info} />}

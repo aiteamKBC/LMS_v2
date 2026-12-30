@@ -1241,6 +1241,10 @@
   font-weight: 600;
   color: var(--foreground);
 }
+.lectureGuidance dt[data-rating='gold'] { color: #8a6505; }
+.lectureGuidance dt[data-rating='green'] { color: #0f766e; }
+.lectureGuidance dt[data-rating='amber'] { color: #925510; }
+.lectureGuidance dt[data-rating='red'] { color: #b72d4d; }
 .lectureGuidance dd {
   margin: 0;
 }
@@ -2834,6 +2838,31 @@
 .root.managerWorkspace .statStrip { border-color: var(--border); gap: 32px; padding: 16px 20px; }
 .root.managerWorkspace .statStrip span { font-size: 13px; }
 .root.managerWorkspace .statStrip strong { font-size: 20px; }
+.iqaHeading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px 24px; margin-bottom: 20px; }
+.root .iqaHeading h2 { margin: 0; color: var(--heading); font-size: 20px; font-weight: 600; }
+.iqaHeading p { margin: 5px 0 0; color: var(--muted-foreground); font-size: 14px; line-height: 1.6; }
+.iqaHeading > a { flex-shrink: 0; }
+.root.managerWorkspace[data-mode='team'][data-page='iqa'] .managerFilterBar > .filter { min-width: min(170px, 100%); }
+.root.managerWorkspace[data-mode='team'][data-page='iqa'] .managerFilterBar > .searchFilter { flex: 1 1 280px; min-width: min(280px, 100%); }
+.root.managerWorkspace[data-mode='team'][data-page='iqa'] .managerExtraFilters :is(.inlineFilters, .filters) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 14px; }
+.root.managerWorkspace[data-mode='team'][data-page='iqa'] .managerExtraFilters .filter > span { display: block; position: static; clip-path: none; width: auto; height: auto; overflow: visible; }
+.root.managerWorkspace[data-mode='team'][data-page='iqa'] .managerExtraFilters .filter { min-width: 0; }
+.root.managerWorkspace[data-mode='team'][data-page='iqa'] .scopeNote { padding: 14px 18px; border-left: 3px solid var(--primary); border-radius: 0 10px 10px 0; background: var(--muted); }
+.root.managerWorkspace[data-mode='team'][data-page='iqa'] .statStrip { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; padding: 0; border: 0; background: transparent; }
+.root.managerWorkspace[data-mode='team'][data-page='iqa'] .statStrip > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.root.managerWorkspace[data-mode='team'][data-page='iqa'] .statStrip span { margin: 0; }
+.root.managerWorkspace[data-mode='team'][data-page='iqa'] .statStrip strong { color: var(--heading); font-size: 22px; }
+.root.managerWorkspace[data-mode='team'] .queueHeading { align-items: flex-start; gap: 8px 20px; margin: 20px 0 14px; }
+.root.managerWorkspace[data-mode='team'] .queueHeading h3 { font-size: 17px; color: var(--heading); }
+.root.managerWorkspace[data-mode='team'] :is(.employeeCard, .queueFilters, .callRow) { border-radius: var(--lms-radius, 16px); padding: 18px; box-shadow: none; }
+.root.managerWorkspace[data-mode='team'] .queueFilters label > span { text-transform: none; letter-spacing: 0; font-size: 13px; }
+.root.managerWorkspace[data-mode='team'] .employeeCard[aria-pressed='true'] { border-color: var(--primary) !important; background: var(--soft-accent); }
+.root.managerWorkspace[data-mode='team'] .callRow { font-size: 14px; gap: 18px; }
+.root.managerWorkspace[data-mode='team'] .callRow strong { font-size: 15px; }
+.root.managerWorkspace[data-mode='team'] .emptyWork { padding: 24px; border: 1px dashed var(--border); border-radius: 12px; background: var(--muted); font-size: 14px; }
+.root.managerWorkspace[data-mode='team'] .table :is(th, td) { padding: 15px 16px; }
+.root.managerWorkspace[data-mode='team'] .managerNavigation { grid-template-columns: minmax(0, 1fr); }
+.root.managerWorkspace[data-mode='team'] .tabNav a[aria-current] { background: var(--primary); color: white; box-shadow: none; }
 .root.managerWorkspace[data-collapsed='true'] { grid-template-columns: 78px minmax(0, 1fr); }
 .managerWorkspace[data-collapsed='true'] .managerSidebarLabel { display: none; }
 .managerWorkspace[data-collapsed='true'] .managerBrand { min-height: 92px; padding-inline: 6px; }

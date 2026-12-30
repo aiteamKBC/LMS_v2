@@ -109,14 +109,17 @@ try {
       for (const tab of pages) {
         const query = `mode=${mode}&page=${tab}`;
         await visit(query);
+        if (mode === 'team' && tab === 'iqa') {
+          await expect(page.getByRole('navigation',{name:'Session IQA sections'}).getByRole('link',{name:'Overview',exact:true})).toHaveCSS('color','rgb(255, 255, 255)');
+        }
         const content = await page.locator('#quality-hub-content').boundingBox();
-        const header = mode === 'manager' ? await page.locator('header').first().boundingBox()
+        const header = mode !== 'executive' ? await page.locator('header').first().boundingBox()
           : await page.locator('header').first().locator(':scope > div').first().boundingBox();
         const gutter = Math.max(12, width * 0.015);
-        if (mode === 'manager') {
+        if (mode !== 'executive') {
           const sidebarWidth = width > 960 ? 244 : 0;
           assert.ok(Math.abs(content.x - sidebarWidth) < 1 && Math.abs(content.width - width + sidebarWidth) < 1,
-            `Manager workspace width at ${width} on ${query}`);
+            `Workspace sidebar width at ${width} on ${query}`);
         } else {
           assert.ok(Math.abs(content.x - gutter) < 1 && Math.abs(content.width - width + 2*gutter) < 1,
             `Workspace width at ${width} on ${query}`);
@@ -200,6 +203,7 @@ try {
   await page.route('**/coach_api/qms/hub/history/', route=>route.fulfill({json:{history:[]}}));
   await page.route('**/coach_api/qms/hub/teaching/', route=>route.fulfill({json:{teaching:[]}}));
   await page.route('**/coach_api/qms/hub/calls/', route=>route.fulfill({json:{calls:[]}}));
+  await page.route('**/coach_api/qms/hub/lecture-calls/', route=>route.fulfill({json:{lectureCalls:[]}}));
   await page.route('**/coach_api/qms/hub/feedback/', route=>route.fulfill({json:{responses:[]}}));
   const timingEvidence = { id: 'actual', sessionId: 'synthetic-PR', sourceReference: 'attendance:example',
     text: '2026-12-09T09:59:08.833000+00:00 to 2026-12-09T10:56:56.634000+00:00' };
@@ -229,6 +233,48 @@ try {
     await page.goto('http://127.0.0.1:5197/workspace/quality-hub?mockLive=1&mode=manager&page=reports&tab=session&record=synthetic-PR&detail=ai-report');
     const report = page.getByRole('dialog');
     await expect(report.getByRole('region',{name:'Report rating summary'})).toBeVisible();
+    const video = report.getByRole('region',{name:'Meeting video',exact:true});
+    await expect(video.getByText('Playback unavailable',{exact:true})).toBeVisible();
+    await expect(video.getByText('Video playback is not connected to this report yet.')).toBeVisible();
+    await expect(video.locator('video, iframe')).toHaveCount(0);
+    await page.evaluate(() => document.fonts.ready);
+    const videoBounds = await video.boundingBox();
+    const evidenceBounds = await report.getByRole('region',{name:'Criterion assessment and transcript',exact:true}).boundingBox();
+    const ratingBounds = await report.getByRole('region',{name:'Report rating summary'}).boundingBox();
+    const headerBounds = await report.locator('header').filter({has:page.getByRole('heading',{name:'In this report',exact:true})}).boundingBox();
+    assert.ok(headerBounds.y >= ratingBounds.y + ratingBounds.height, 'Criteria header follows the compact rating summary');
+    assert.ok(videoBounds.y >= headerBounds.y + headerBounds.height, 'Criteria header sits above the video and evidence');
+    if(width > 900) {
+      assert.ok(evidenceBounds.x >= videoBounds.x + videoBounds.width, 'Video sits to the left of the criterion evidence');
+      assert.ok(Math.abs(videoBounds.width - evidenceBounds.width) < 1, 'Video and evidence each occupy half the available width');
+      assert.ok(Math.abs(videoBounds.y - evidenceBounds.y) < 1, 'Video and evidence start at the same height');
+    } else {
+      assert.ok(evidenceBounds.y >= videoBounds.y + videoBounds.height, 'Video and evidence stack on small screens');
+      assert.ok(Math.abs(videoBounds.width - evidenceBounds.width) < 1, 'Stacked video and evidence have equal width');
+    }
+    if(width > 1100) {
+      const criteriaNav = report.getByRole('navigation',{name:'Report criteria'});
+      const firstCriterion = criteriaNav.getByRole('link').first();
+      await expect(firstCriterion).toHaveAttribute('title',defs.PR.criteria[0].label);
+      const beforeHover = await firstCriterion.boundingBox();
+      await firstCriterion.hover();
+      const afterHover = await firstCriterion.boundingBox();
+      assert.deepEqual(afterHover,beforeHover,'Long criterion titles do not resize on hover');
+      await report.getByRole('button',{name:'Scroll criteria right',exact:true}).click();
+      assert.ok(await criteriaNav.evaluate(el=>el.scrollLeft > 0),'Criteria can scroll horizontally');
+      await report.getByRole('button',{name:'Scroll criteria left',exact:true}).click();
+      assert.equal(await criteriaNav.evaluate(el=>el.scrollLeft),0,'Criteria can return to the start');
+    }
+    await report.screenshot({path:resolve(output,`manager-ai-video-${width}.png`)});
+    await video.getByRole('link',{name:'Open transcript',exact:true}).focus();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/record=synthetic-PR&detail=transcript/);
+    await expect(report.getByRole('heading',{name:'Meeting transcript',exact:true})).toBeVisible();
+    await report.getByRole('link',{name:'AI Report',exact:true}).click();
+    const firstEvidence = report.locator(`[data-criterion="${defs.PR.criteria[0].id}"]`).getByRole('button',{name:/Supporting evidence/});
+    await expect(firstEvidence).toHaveAttribute('aria-expanded','false');
+    await expect(report.getByText('Planned review date')).toBeHidden();
+    await firstEvidence.click();
     await expect(report.getByText('Planned review date')).toBeVisible();
     await expect(report.getByText('9 Dec 2026, 09:59:08 – 10:56:56').first()).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
@@ -240,10 +286,33 @@ try {
     await expect(target).toHaveAttribute('data-target','true');
     await expect(target.getByRole('heading',{name:'Duration (one Hour)'})).toBeInViewport();
     await expect(target).toContainText('Verified duration: 57 min 48 sec');
+    if(width > 900) {
+      await expect(video).toBeInViewport({ratio:0.5});
+      const stickyHeader = report.locator('header').filter({has:page.getByRole('heading',{name:'In this report',exact:true})});
+      await expect(stickyHeader).toBeInViewport({ratio:1});
+      const stickyBounds = await stickyHeader.boundingBox();
+      const targetBounds = await target.boundingBox();
+      assert.ok(targetBounds.y >= stickyBounds.y + stickyBounds.height, 'Criteria header does not cover the selected assessment');
+      const content = report.getByRole('region',{name:'Session content',exact:true});
+      const initialScroll = await content.evaluate(el=>el.scrollTop);
+      for(const delta of [0,150,280]) {
+        if(delta) await content.evaluate((el,amount)=>{el.scrollTop+=amount;},delta);
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
+        const tabsBounds = await report.getByRole('navigation',{name:'Session details',exact:true}).boundingBox();
+        const headerBounds = await stickyHeader.boundingBox();
+        assert.ok(Math.abs(headerBounds.y - tabsBounds.y - tabsBounds.height)<1,
+          'Scrolling content cannot appear between the session tabs and the criteria header');
+      }
+      await report.screenshot({path:resolve(output,`manager-header-scroll-${width}.png`)});
+      await content.evaluate((el,position)=>{el.scrollTop=position;},initialScroll);
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
+    }
+    await report.screenshot({path:resolve(output,`manager-ai-split-${width}.png`)});
     await target.getByText('Evidence guidance',{exact:true}).click();
     await expect(target.getByText(defs.PR.criteria[1].evidenceInstructions,{exact:true})).toBeVisible();
     if (width === 1440) {
       await page.emulateMedia({media:'print'});
+      await expect(video).toBeHidden();
       await expect(report.getByRole('navigation',{name:'Report criteria'})).toBeHidden();
       await expect(report.getByText('Planned review date')).toBeVisible();
       await expect(report.locator('[data-criterion]')).toHaveCount(defs.PR.criteria.length);
@@ -271,18 +340,29 @@ try {
     await expect(criterion.getByRole('heading',{name:defs.MCM.criteria[2].label})).toBeInViewport();
     await expect(criterion.getByRole('region',{name:'Assessment findings'}).getByRole('listitem')).toHaveCount(3);
     await expect(criterion.getByText('No presentation slides were supplied.')).toBeVisible();
+    const evidenceToggle = criterion.getByRole('button',{name:/Supporting evidence \(5\)/});
+    await expect(evidenceToggle).toHaveAttribute('aria-expanded','false');
+    for (const quote of coachingQuotes) await expect(criterion.getByText(quote,{exact:true})).toBeHidden();
+    await report.screenshot({path:resolve(output,`manager-collapsed-evidence-${width}.png`)});
+    await evidenceToggle.focus();
+    await page.keyboard.press('Enter');
+    await expect(evidenceToggle).toHaveAttribute('aria-expanded','true');
     for (const quote of coachingQuotes) await expect(criterion.getByText(quote,{exact:true})).toBeVisible();
     await expect(criterion.getByRole('button',{name:/View quote|Hide quote/})).toHaveCount(0);
     assert.ok(await report.evaluate(el=>el.scrollWidth<=el.clientWidth),'Manager evidence layout overflow');
     await report.screenshot({path:resolve(output,`manager-criterion-findings-${width}.png`)});
     await criterion.locator('blockquote').first().scrollIntoViewIfNeeded();
     await report.screenshot({path:resolve(output,`manager-visible-evidence-${width}.png`)});
+    await evidenceToggle.focus();
+    await page.keyboard.press('Space');
+    await expect(evidenceToggle).toHaveAttribute('aria-expanded','false');
+    for (const quote of coachingQuotes) await expect(criterion.getByText(quote,{exact:true})).toBeHidden();
     if (width===1440) {
       await page.emulateMedia({media:'print'});
       for (const quote of coachingQuotes) await expect(criterion.getByText(quote,{exact:true})).toBeVisible();
       await page.pdf({path:resolve(output,'manager-criterion-evidence.pdf'),format:'A4'});
       await page.emulateMedia({media:'screen'});
-      for (const quote of coachingQuotes) await expect(criterion.getByText(quote,{exact:true})).toBeVisible();
+      for (const quote of coachingQuotes) await expect(criterion.getByText(quote,{exact:true})).toBeHidden();
     }
     await report.getByRole('link',{name:'Transcript',exact:true}).click();
     await expect(report.getByText(coachingQuotes[0],{exact:true})).toBeVisible();
@@ -291,6 +371,36 @@ try {
     inspected++;
   }
   await page.unroute('**/coach_api/qms/hub/sessions/', managerReportRoute);
+  const attendanceRoute = route => route.fulfill({json:{sessions:sessions.map(s=>s.kind!=='PR'?s:{...s,detail:{...s.detail,attendance:[
+    {name:'Example coach',sessionRole:'Coach',meetingRole:'Organizer',attended:true,status:'attended',seconds:2164},
+    {name:'Example learner',sessionRole:'Learner',meetingRole:'Presenter',attended:false,status:'absent',seconds:5},
+    {name:'Example manager',sessionRole:'Manager',attended:false,status:'pending',seconds:0},
+    {name:'Example guest',meetingRole:'Presenter',status:'synced'},
+  ]}}),unmatched:[],start:'2026-10-01'}});
+  await page.route('**/coach_api/qms/hub/sessions/',attendanceRoute);
+  for (const width of [320,390,768,1440]) {
+    await page.setViewportSize({width,height:960});
+    await page.goto('http://127.0.0.1:5197/workspace/quality-hub?mockLive=1&mode=manager&page=reports&tab=session&record=synthetic-PR&detail=attendance');
+    const report=page.getByRole('dialog');
+    const table=report.getByRole('table',{name:'Recorded meeting attendance'});
+    await expect(table.getByText('Attended',{exact:true})).toBeVisible();
+    await expect(table.getByText('Absent',{exact:true})).toBeVisible();
+    await expect(table.getByText('Awaiting report')).toBeVisible();
+    await expect(table.getByText('Unconfirmed')).toBeVisible();
+    await expect(table.getByText('Source: synced')).toBeVisible();
+    assert.ok(await report.evaluate(el=>el.scrollWidth<=el.clientWidth),'Attendance report overflow');
+    assert.ok(await table.evaluate(el=>el.scrollWidth<=el.clientWidth),'Attendance table overflow');
+    await report.screenshot({path:resolve(output,`manager-attendance-${width}.png`)});
+    if(width===1440) {
+      await page.emulateMedia({media:'print'});
+      await expect(table.getByText('Attended',{exact:true})).toBeVisible();
+      await expect(table.getByText('Absent',{exact:true})).toBeVisible();
+      await page.pdf({path:resolve(output,'manager-attendance.pdf'),format:'A4'});
+      await page.emulateMedia({media:'screen'});
+    }
+    inspected++;
+  }
+  await page.unroute('**/coach_api/qms/hub/sessions/',attendanceRoute);
   await page.setViewportSize({width:1600,height:1050});
   await page.goto('http://127.0.0.1:5197/workspace/quality-hub?mockLive=1&mode=manager');
   await expect(page.getByRole('heading',{name:'Today',exact:true})).toBeVisible();
@@ -324,7 +434,7 @@ try {
   await page.goto('http://127.0.0.1:5197/workspace/quality-hub?mockLive=1&mode=team&page=iqa&status=completed');
   await expect(page.getByRole('heading',{name:'1 session'})).toBeVisible();
   const bounds=await page.locator('#quality-hub-content').boundingBox();
-  assert.ok(bounds.width>=2450 && bounds.x<55,'Wide IQA workspace uses the available width');
+  assert.ok(Math.abs(bounds.x-244)<1 && Math.abs(bounds.width-(2560-244))<1,'Wide IQA workspace uses all space beside the sidebar');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
   await page.screenshot({path:resolve(output,'wide-iqa.png'),fullPage:true});
   await page.getByRole('button',{name:'Expand list'}).click();
@@ -400,6 +510,184 @@ try {
       inspected++;
     }
   }
+  const queueCalls = ['Example Agent A', 'Example Agent B', 'Example Agent C', 'Example Agent D', 'Example Agent E'].map((employee, index) => ({
+    id: 'queue-' + index, employee, line: index === 1 ? '' : 'Line 0' + (index + 1),
+    date: '2026-12-21', time: '11:2' + index, duration: index === 1 ? '0:00' : '2:35',
+    answered: index !== 1, transcript: index !== 1, review: index === 4 ? 'Signed' : 'Not started',
+    rating: index === 0 ? 'Good, Bad' : index === 1 ? 'Not rated' : 'Good',
+    recordings: index === 1 ? [] : index === 0 ? [{ rating: 'Good', duration: '1:15', score: 4, transcript: 'ready' }, { rating: 'Bad', duration: '1:20', score: 0, transcript: 'processing' }]
+      : [{ rating: 'Good', duration: '2:30' }],
+  }));
+  queueCalls.push({...queueCalls[2],id:'queue-repeat'});
+  // Calls deliberately have a different order from the employee directory.
+  const queueRoute = route => route.fulfill({json:{calls:[...queueCalls].reverse()}});
+  await page.route('**/coach_api/qms/hub/calls/',queueRoute);
+  for (const width of [390,768,1440]) {
+    await page.setViewportSize({width,height:960});
+    for (const section of ['iqa','calls','tickets']) {
+      await page.goto(`http://127.0.0.1:5197/workspace/quality-hub?mockLive=1&mode=team&page=${section}`);
+      const modeNav=page.getByRole('navigation',{name:'Quality workspace'});
+      await expect(modeNav.getByRole('link',{name:'Quality Team',exact:true})).toHaveAttribute('aria-current','page');
+      const pages=page.getByRole('navigation',{name:'Quality Hub pages'});
+      if(width<=960) await page.getByRole('button',{name:'Open navigation'}).click();
+      await expect(page.getByRole('complementary',{name:'Quality Team navigation'})).toBeVisible();
+      await expect(pages.getByRole('link')).toHaveCount(3);
+      await expect(pages.getByRole('link',{name:section==='iqa'?'IQA':section==='calls'?'Calls':'Team tickets',exact:true})).toHaveAttribute('aria-current','page');
+      if(width<=960) {
+        await pages.getByRole('link').first().focus();
+        await page.keyboard.press('Escape');
+        await expect(pages).not.toBeVisible();
+        await expect(page.getByRole('button',{name:'Open navigation'})).toBeFocused();
+      }
+      await expect(page.getByText('Loading quality records…',{exact:true})).toHaveCount(0);
+      if(section==='iqa') {
+        await expect(page.getByRole('heading',{name:'Session IQA',level:2})).toBeVisible();
+        await expect(page.getByRole('combobox',{name:'Coach',exact:true})).toBeHidden();
+        await expect(page.getByLabel('Search',{exact:true})).toBeVisible();
+        await expect(page.getByRole('link',{name:'View all completed reports (2)'})).toBeVisible();
+        await page.getByRole('button',{name:'More filters',exact:true}).click();
+        await expect(page.getByRole('combobox',{name:'Coach',exact:true})).toBeVisible();
+        await expect(page.getByRole('combobox',{name:'Assessment criteria',exact:true})).toBeVisible();
+        const filters=page.getByRole('region',{name:'Report filters',exact:true});
+        await expect(filters.getByText('Assessment criteria',{exact:true})).toBeVisible();
+        assert.ok((await filters.getByText('Assessment criteria',{exact:true}).boundingBox()).height>=14,'IQA filter label is not visually clipped');
+        assert.ok((await filters.getByRole('combobox',{name:'Session type',exact:true}).boundingBox()).width>=160,'IQA session type remains readable');
+        assert.ok((await filters.getByRole('combobox',{name:'Coach',exact:true}).boundingBox()).width>=180,'IQA coach filter remains readable');
+        assert.ok((await filters.getByLabel('Session from (UK date)',{exact:true}).boundingBox()).width>=180,'IQA date filter remains readable');
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'Expanded IQA filters overflow');
+        await page.screenshot({path:resolve(output,`team-live-iqa-filters-${width}.png`),fullPage:true});
+        await page.getByRole('button',{name:'Fewer filters',exact:true}).click();
+        await expect(page.getByRole('group',{name:'Session status',exact:true})).toBeVisible();
+      }
+      if(section==='calls') {
+        const employees=page.getByRole('region',{name:'Engagement employees'}).getByRole('button');
+        await expect(employees).toHaveCount(5);
+        await page.evaluate(()=>document.fonts.ready);
+        const employeeColours=new Map();
+        for(let index=0;index<5;index++) {
+          const name=queueCalls[index].employee;
+          employeeColours.set(name,{
+            background:await employees.nth(index).evaluate(node=>getComputedStyle(node).backgroundColor),
+            ink:await employees.nth(index).getByText(name,{exact:true}).evaluate(node=>getComputedStyle(node).color),
+          });
+        }
+        assert.equal(new Set([...employeeColours.values()].map(colour=>colour.background)).size,5,'Employees retain distinct identity colours');
+        for(const call of queueCalls) {
+          const card=page.getByRole('link',{name:`Open call ${call.id} by ${call.employee}`,exact:true});
+          const colour=employeeColours.get(call.employee);
+          await expect(card).toHaveCSS('background-color',colour.background);
+          await expect(card.getByRole('heading',{name:call.employee,exact:true})).toHaveCSS('color',colour.ink);
+          await expect(card.locator('svg').first()).toHaveCSS('color',colour.ink);
+        }
+        const employeeFilter=page.getByRole('combobox',{name:'Employee',exact:true});
+        await employeeFilter.selectOption('Example Agent C');
+        await expect(page.getByRole('heading',{name:'2 calls',exact:true})).toBeVisible();
+        for(const id of ['queue-2','queue-repeat']) {
+          await expect(page.getByRole('link',{name:`Open call ${id} by Example Agent C`,exact:true}))
+            .toHaveCSS('background-color',employeeColours.get('Example Agent C').background);
+        }
+        await page.screenshot({path:resolve(output,`team-live-call-colours-filtered-${width}.png`),fullPage:true});
+        await employeeFilter.selectOption('');
+        await expect(page.getByRole('heading',{name:'6 calls',exact:true})).toBeVisible();
+        inspected++;
+        const sizes=await employees.evaluateAll(nodes=>nodes.map(node=>({height:node.getBoundingClientRect().height,width:node.getBoundingClientRect().width})));
+        assert.ok(Math.max(...sizes.map(size=>size.height))-Math.min(...sizes.map(size=>size.height))<1,'Employee cards have equal heights');
+        assert.ok(Math.max(...sizes.map(size=>size.width))-Math.min(...sizes.map(size=>size.width))<1,'Employee cards have equal widths');
+        if(width===1440) {
+          const countPositions=await employees.getByText('Matched calls',{exact:true}).evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().top));
+          assert.ok(Math.max(...countPositions)-Math.min(...countPositions)<1,'Employee call counts align across cards');
+        }
+        const mixed=page.getByRole('link',{name:'Open call queue-0 by Example Agent A'});
+        await expect(mixed.getByText('2 recordings',{exact:true})).toBeVisible();
+        await expect(mixed.getByText('Good',{exact:true})).toBeVisible();
+        await expect(mixed.getByText('Bad',{exact:true})).toBeVisible();
+        await expect(page.getByRole('link',{name:'Open call queue-1 by Example Agent B'}).getByText('No recording',{exact:true})).toBeVisible();
+        await expect(page.getByRole('combobox',{name:'Telephone line',exact:true})).toBeHidden();
+        await page.getByRole('button',{name:'More filters',exact:true}).click();
+        const filters=page.getByRole('region',{name:'Report filters',exact:true});
+        for(const label of ['Employee','Telephone line','AI analysis','Call date from (UK date)']) {
+          const field=label.startsWith('Call date') ? filters.getByLabel(label,{exact:true}) : filters.getByRole('combobox',{name:label,exact:true});
+          assert.ok((await field.boundingBox()).width>=180,`Readable call filter: ${label} at ${width}`);
+          assert.ok((await filters.getByText(label,{exact:true}).boundingBox()).height>=14,`Unclipped call filter label: ${label} at ${width}`);
+        }
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'Expanded call filters overflow');
+        await page.screenshot({path:resolve(output,`team-live-calls-filters-${width}.png`),fullPage:true});
+        await page.getByRole('button',{name:'Fewer filters',exact:true}).click();
+        await employees.first().focus();
+        await page.keyboard.press('Enter');
+        await expect(employees.first()).toHaveAttribute('aria-pressed','true');
+        await expect(page.getByRole('heading',{name:'1 call',exact:true})).toBeVisible();
+        await employees.first().click();
+        await expect(employees.first()).toHaveAttribute('aria-pressed','false');
+        await expect(page.getByRole('heading',{name:'6 calls',exact:true})).toBeVisible();
+        const ratingColours={};
+        for(const rating of ['Good','Bad']) ratingColours[rating]=await mixed.getByText(rating,{exact:true}).evaluate(node=>getComputedStyle(node).color);
+        await mixed.focus();
+        await page.keyboard.press('Enter');
+        const callDialog=page.getByRole('dialog',{name:'Example Agent A',exact:true});
+        await expect(callDialog.getByRole('heading',{name:'Example Agent A',exact:true})).toBeVisible();
+        await expect(callDialog.getByRole('article')).toHaveCount(2);
+        for(const rating of ['Good','Bad']) await expect(callDialog.getByText(rating,{exact:true})).toHaveCSS('color',ratingColours[rating]);
+        await expect(callDialog.getByRole('button',{name:'Play recording 1',exact:true})).toBeDisabled();
+        await expect(callDialog.getByRole('article',{name:'Recording 2',exact:true}).getByText('0',{exact:true})).toBeVisible();
+        assert.ok(await callDialog.evaluate(node=>node.scrollWidth<=node.clientWidth),'Call dialog has no horizontal overflow');
+        assert.ok((await callDialog.boundingBox()).height<=936,'Call dialog fits the viewport');
+        await callDialog.getByRole('heading',{name:'Example Agent A',exact:true}).scrollIntoViewIfNeeded();
+        await page.screenshot({path:resolve(output,`team-live-call-detail-${width}.png`)});
+        await page.keyboard.press('Escape');
+        await expect(callDialog).toHaveCount(0);
+        await expect(mixed).toBeFocused();
+        const unanswered=page.getByRole('link',{name:'Open call queue-1 by Example Agent B',exact:true});
+        await unanswered.click();
+        const emptyDialog=page.getByRole('dialog',{name:'Example Agent B',exact:true});
+        await expect(emptyDialog.getByRole('heading',{name:'No linked recordings',exact:true})).toBeVisible();
+        await expect(emptyDialog.getByRole('button',{name:/Play/})).toHaveCount(0);
+        await expect(emptyDialog.getByText('Not answered',{exact:true})).toBeVisible();
+        await page.screenshot({path:resolve(output,`team-live-call-detail-empty-${width}.png`)});
+        await page.getByRole('button',{name:'Close record',exact:true}).click();
+        await expect(unanswered).toBeFocused();
+        await page.evaluate(()=>window.scrollTo(0,0));
+        inspected+=3;
+      }
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'Team workspace overflow');
+      await page.screenshot({path:resolve(output,`team-live-${section}-${width}.png`),fullPage:true});
+      inspected++;
+    }
+  }
+  const managerCallLinks=route=>route.fulfill({json:{lectureCalls:[queueCalls[0],queueCalls[2]].map(call=>({...call,
+    lectures:[{id:'example-linked-session',title:'Example teaching session',group:'Example group',date:'2026-12-21'}]}))}});
+  await page.route('**/coach_api/qms/hub/lecture-calls/',managerCallLinks);
+  for(const width of [390,768,1440]) {
+    await page.setViewportSize({width,height:960});
+    await page.goto('http://127.0.0.1:5197/workspace/quality-hub?mockLive=1&mode=manager&page=reports&tab=calls&lectureCalls=1');
+    await expect(page.getByRole('heading',{name:'Call Quality',level:1,exact:true})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'2 calls',exact:true})).toBeVisible();
+    const employees=page.getByRole('region',{name:'Engagement employees'}).getByRole('button');
+    await expect(employees).toHaveCount(5);
+    const teaching=page.getByRole('checkbox',{name:'Live Teaching only (2)',exact:true});
+    await expect(teaching).toBeChecked();
+    await page.getByRole('button',{name:'Fewer filters (1)',exact:true}).click();
+    await expect(teaching).toBeHidden();
+    await expect(page.getByRole('heading',{name:'2 calls',exact:true})).toBeVisible();
+    const call=page.getByRole('link',{name:'Open call queue-2 by Example Agent C',exact:true});
+    const colour=await employees.nth(2).evaluate(node=>getComputedStyle(node).backgroundColor);
+    await expect(call).toHaveCSS('background-color',colour);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'Manager call queue has no horizontal overflow');
+    await page.screenshot({path:resolve(output,`manager-live-calls-filtered-${width}.png`),fullPage:true});
+    await call.click();
+    const dialog=page.getByRole('dialog',{name:'Example Agent C',exact:true});
+    await expect(dialog.getByRole('heading',{name:'Recording 1',exact:true})).toBeVisible();
+    await expect(page).toHaveURL(/mode=manager.*page=reports.*tab=calls.*lectureCalls=1.*record=queue-2/);
+    await dialog.getByRole('button',{name:'Close record',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'2 calls',exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'Clear filters',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'6 calls',exact:true})).toBeVisible();
+    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.screenshot({path:resolve(output,`manager-live-calls-${width}.png`),fullPage:true});
+    inspected++;
+  }
+  await page.unroute('**/coach_api/qms/hub/lecture-calls/',managerCallLinks);
+  await page.unroute('**/coach_api/qms/hub/calls/',queueRoute);
   const extra = Array.from({length:6},(_,i)=>{
     const base=sessions[i%2];
     return {...base,id:'example-'+i,learner:'Sample learner '+(i+1),programme:i%2?'Digital Marketing · Level 6':'Project Management · Level 4',
@@ -435,6 +723,7 @@ try {
       inspected++;
     };
     await check('PR');
+    await grid.screenshot({path:resolve(output,`session-table-${width}.png`)});
     await page.screenshot({path:resolve(output,'page-'+width+'.png'),fullPage:true});
     await nav.getByRole('link',{name:'MCM',exact:true}).click();
     await check('MCM');
@@ -532,6 +821,35 @@ try {
   await page.getByRole('button',{name:'Close record'}).click();
   await expect(page.getByRole('link',{name:'Satisfaction (Aptem) · Met'}).first()).toBeVisible();
   inspected++;
+  const lecture={id:'example-lecture',title:'Example teaching session',programme:'Example programme',tutor:'Example tutor',
+    group:'Example group',date:'2026-12-16',score:'Completed',learners:5,unified:true};
+  await page.route('**/coach_api/qms/hub/teaching/',route=>route.fulfill({json:{teaching:[lecture]}}));
+  await page.route('**/coach_api/qms/hub/lecture/?*',route=>route.fulfill({json:{id:lecture.id,state:'Completed',minutes:60,
+    reason:'Saved teaching observations',participation:null,criteria:[{id:'criterion-1',title:'Personal development',source:'Observation',rating:'Green',
+      reason:'The session connected the subject to workplace situations.',allowNa:true,
+      descriptors:{Gold:'Opportunities are used skilfully to deepen understanding.',Green:'Relevant opportunities are used to reinforce understanding.',
+        Amber:'The discussion needs a clearer connection to the subject.',Red:'Relevant opportunities are missed.', 'N/A':'The criterion does not apply.'}}]}}));
+  for(const width of [390,1440]) {
+    await page.setViewportSize({width,height:960});
+    for(const tab of ['summary','ai-report']) {
+      await page.goto(`http://127.0.0.1:5197/workspace/quality-hub?mockLive=1&mode=manager&page=teaching&record=${lecture.id}&detail=${tab}`);
+      const report=page.getByRole('dialog',{name:lecture.title,exact:true});
+      await report.getByText(tab==='summary'?'Personal development':'Evidence guidance',{exact:true}).click();
+      for(const [rating,color] of Object.entries({gold:'rgb(138, 101, 5)',green:'rgb(15, 118, 110)',amber:'rgb(146, 85, 16)',red:'rgb(183, 45, 77)'})) {
+        await expect(report.locator(`dt[data-rating="${rating}"]`)).toBeVisible();
+        await expect(report.locator(`dt[data-rating="${rating}"]`)).toHaveCSS('color',color);
+      }
+      // Summary uses muted descriptions; AI Report uses regular body text. Both retain their inherited colour.
+      for(const description of await report.locator('dt[data-rating] + dd').all()) {
+        const inherited=await description.evaluate(node=>getComputedStyle(node.parentElement).color);
+        await expect(description).toHaveCSS('color',inherited);
+      }
+      assert.ok(await report.evaluate(node=>node.scrollWidth<=node.clientWidth),'Teaching guidance has no horizontal overflow');
+      await report.locator('dt[data-rating="gold"]').scrollIntoViewIfNeeded();
+      await page.screenshot({path:resolve(output,`teaching-guidance-${tab}-${width}.png`)});
+      inspected++;
+    }
+  }
   assert.deepEqual(apiRequests, [], 'No unmocked backend requests permitted');
   assert.deepEqual(errors, [], 'Browser must not report runtime errors');
   const result = { inspected, runtimeErrors: errors, backendRequests: apiRequests, screenshots: output };

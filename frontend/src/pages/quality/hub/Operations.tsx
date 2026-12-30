@@ -32,6 +32,7 @@ import {
 import { useHubQuery } from './location';
 import { UserRound, ChevronRight } from 'lucide-react';
 import styles from './QualityHub.module.css';
+import { TeamCallQueue } from './TeamCallQueue';
 
 const sessionTabs = [
   ['overview', 'Overview'],
@@ -325,6 +326,9 @@ export function CallQueue({ embedded = false }: { embedded?: boolean }) {
   const links = live?.lectureLinks;
   const lecturesOnly = !!live && params.get('lectureCalls') === '1';
   const rows = filteredCalls(params, records).filter(row => !lecturesOnly || links?.byCall.has(row.id));
+  if (embedded || params.get('mode') === 'team') {
+    return <TeamCallQueue records={records} rows={rows} employees={employees} lecturesOnly={lecturesOnly} />;
+  }
   return (
     <>
       {!embedded && (
@@ -473,7 +477,7 @@ export function CallQueue({ embedded = false }: { embedded?: boolean }) {
           ))}
         </div>
       ) : (
-        <Empty />
+        <Empty>{live ? 'Try changing the filters or refreshing the call list.' : undefined}</Empty>
       )}
     </>
   );

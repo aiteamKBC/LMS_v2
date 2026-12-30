@@ -11,7 +11,7 @@ import styles from './QualityHub.module.css';
 import '../../../components/feature/WorkspaceSidebarTheme.css';
 
 type Location = NonNullable<ReturnType<typeof hubLocation>>;
-const sections = [
+const managerSections = [
   { label: 'Your workspace', items: [
     { id: 'today', label: 'Today', icon: CalendarCheck2 },
     { id: 'tickets', label: 'Tickets', icon: Ticket },
@@ -25,6 +25,16 @@ const sections = [
     { id: 'analytics', label: 'Analytics', icon: BarChart3 },
   ] },
 ];
+const teamSections = [{ label: 'Your workspace', items: [
+  { id: 'iqa', label: 'IQA', icon: FileCheck2 },
+  { id: 'calls', label: 'Calls', icon: Headphones },
+  { id: 'tickets', label: 'Team tickets', icon: Ticket },
+] }];
+const teamDescriptions: Record<string, string> = {
+  iqa: 'Review session evidence, AI assessments and human IQA reviews.',
+  calls: 'Find a call, check its evidence and follow up on quality concerns.',
+  tickets: 'Keep track of team tickets, action plans and their owners.',
+};
 const descriptions: Record<string, string> = {
   today: 'A clear overview of quality reviews and follow-up work.',
   analytics: 'Explore session quality. AI reports and human reviews are kept separate.',
@@ -47,6 +57,10 @@ export function ManagerWorkspace({ location, preview, capabilities, userName, on
   children: ReactNode;
 }) {
   const { href } = useHubQuery();
+  const team = location.mode === 'team';
+  const sections = team ? teamSections : managerSections;
+  const workspaceName = team ? 'Quality Team' : 'Quality Manager';
+  const navigationId = team ? 'quality-team-navigation' : 'quality-manager-navigation';
   const [collapsed, setCollapsed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -63,10 +77,10 @@ export function ManagerWorkspace({ location, preview, capabilities, userName, on
   }).format(new Date());
   const initials = userName.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
   return (
-    <div className={`${styles.root} ${styles.managerWorkspace}`} data-mode="manager" data-page={location.page}
+    <div className={`${styles.root} ${styles.managerWorkspace}`} data-mode={location.mode} data-page={location.page}
       data-collapsed={collapsed} data-menu-open={menuOpen}>
       <a className={styles.skip} href="#quality-hub-content">Skip to content</a>
-      <aside className={`${styles.managerSidebar} kbc-workspace-sidebar`} id="quality-manager-navigation" aria-label="Quality Manager navigation"
+      <aside className={`${styles.managerSidebar} kbc-workspace-sidebar`} id={navigationId} aria-label={`${workspaceName} navigation`}
         onKeyDown={event => { if (event.key === 'Escape' && menuOpen) { event.preventDefault(); closeMenu(); } }}>
         <div className={styles.managerSidebarPattern} aria-hidden="true" />
         <Link className={styles.managerBrand} to="/choose-workspace" aria-label="LMS workspaces">
@@ -91,8 +105,8 @@ export function ManagerWorkspace({ location, preview, capabilities, userName, on
             <span className={styles.managerSidebarLabel}>Collapse sidebar</span>
           </button>
           <div className={styles.managerProfile}>
-            <span className={styles.managerAvatar} aria-hidden="true">{initials || 'QM'}</span>
-            <span className={styles.managerSidebarLabel}><strong>{userName}</strong><small>Quality Manager view</small></span>
+            <span className={styles.managerAvatar} aria-hidden="true">{initials || (team ? 'QT' : 'QM')}</span>
+            <span className={styles.managerSidebarLabel}><strong>{userName}</strong><small>{workspaceName} view</small></span>
           </div>
           {onLogout && <button className={styles.managerSignOut} type="button" onClick={onLogout} aria-label="Sign out">
             <LogOut size={18} aria-hidden="true" /><span className={styles.managerSidebarLabel}>Sign out</span>
@@ -102,7 +116,7 @@ export function ManagerWorkspace({ location, preview, capabilities, userName, on
       <header className={styles.managerHeader}>
         <div className={styles.managerTitle}>
           <button ref={menuButton} className={styles.managerMenu} type="button" aria-label={menuOpen ? 'Close navigation' : 'Open navigation'}
-            aria-expanded={menuOpen} aria-controls="quality-manager-navigation" onClick={() => setMenuOpen(value => !value)}>
+            aria-expanded={menuOpen} aria-controls={navigationId} onClick={() => setMenuOpen(value => !value)}>
             {menuOpen ? <X size={22} /> : <Menu size={22} />}
           </button>
           <h1>{title}</h1>
@@ -112,7 +126,7 @@ export function ManagerWorkspace({ location, preview, capabilities, userName, on
           {workspaceSwitcher && <div className={styles.workspaceControl}>{workspaceSwitcher}</div>}
           <nav className={styles.managerModes} aria-label="Quality workspace">
             {HUB_MODES.filter(mode => capabilities.modes.includes(mode.id)).map(mode => <Link key={mode.id}
-              to={href({ mode: mode.id, page: null })} aria-current={mode.id === 'manager' ? 'page' : undefined}>
+              to={href({ mode: mode.id, page: null })} aria-current={mode.id === location.mode ? 'page' : undefined}>
               {mode.label}
             </Link>)}
           </nav>
@@ -120,7 +134,7 @@ export function ManagerWorkspace({ location, preview, capabilities, userName, on
       </header>
       <main className={styles.managerMain} id="quality-hub-content" tabIndex={-1}>
         <div className={styles.managerIntro}>
-          <p>{descriptions[active]}</p>
+          <p>{(team ? teamDescriptions : descriptions)[active]}</p>
           <span className={styles.managerSource}><ShieldCheck size={15} aria-hidden="true" />
             {preview ? <><strong>UI preview</strong> · Sample data only</> : <>Live sources · Read-only</>}
           </span>
