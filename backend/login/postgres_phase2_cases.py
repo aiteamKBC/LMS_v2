@@ -334,13 +334,14 @@ class SubjectCacheCases(unittest.TestCase):
         self.assertEqual(self.rows(self.second)[0], [('MOD-2', 'Two')])
 
     def test_curriculum_write_retires_titles(self):
-        from curriculum_api import views
+        from curriculum_api.catalogue.api import cache_lifecycle
+        from curriculum_api.catalogue.infrastructure import runtime_state
 
         def rename():
             with connection.cursor() as cur:
                 cur.execute("UPDATE curriculum.modules SET title='Renamed' WHERE module_catalogue_id='MOD-1'")
-            views.invalidate_curriculum_cache()
-            views.cache_state._SHARED_EPOCH_STATE['checked_at'] = 0.0
+            cache_lifecycle.invalidate_curriculum_cache()
+            runtime_state._SHARED_EPOCH_STATE['checked_at'] = 0.0
         self.assertEqual(self.assert_changed_after(self.first, rename), [('MOD-1', 'Renamed')])
         with connection.cursor() as cur:
             cur.execute("UPDATE curriculum.modules SET title='One' WHERE module_catalogue_id='MOD-1'")
@@ -380,7 +381,7 @@ class ProgressCacheCases(unittest.TestCase):
                 LearnerProgressKsb.objects.create(progress=entry, position=1, ksb_code=code, ksb_description=code)
 
     def readers(self):
-        from coach_api.views import caseload_completed_ksb_codes
+        from coach_api.caseload.application.metrics import caseload_completed_ksb_codes
         from learner_api.aptem_ksb_breakdown import read_breakdown
         from learner_api.canonical_learning import read_ksb_point_counts
         return {
@@ -449,7 +450,7 @@ class ProgressCacheCases(unittest.TestCase):
         self.assert_all_refresh_after(raw)
 
     def test_learners_are_isolated(self):
-        from coach_api.views import caseload_completed_ksb_codes
+        from coach_api.caseload.application.metrics import caseload_completed_ksb_codes
         caseload_completed_ksb_codes([self.a, self.b])
         LearnerProgressKsb.objects.filter(progress__learner=self.b).update(ksb_code='B4')
         value, sql = self.progress_sql(lambda: caseload_completed_ksb_codes([self.a, self.b]))

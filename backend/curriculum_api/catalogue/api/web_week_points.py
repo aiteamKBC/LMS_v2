@@ -74,16 +74,16 @@ def save_configuration(module_id, week_id, points, revision, actor_id, *, db=con
 
 
 def saved_week(module_id, week_id):
-    from ... import views
-    week = views.fetch_all(f'''SELECT w.id FROM {views.table_name('weeks')} w
-        JOIN {views.table_name('modules')} m ON m.module_catalogue_id=w.module_catalogue_id
+    from curriculum_api.catalogue.infrastructure import database_reads
+    week = database_reads.fetch_all(f'''SELECT w.id FROM {database_reads.table_name('weeks')} w
+        JOIN {database_reads.table_name('modules')} m ON m.module_catalogue_id=w.module_catalogue_id
         WHERE w.id = %s AND w.module_catalogue_id = %s
           AND lower(btrim(coalesce(w.status, ''))) NOT IN ('inactive','archived')
           AND lower(btrim(coalesce(m.status, ''))) NOT IN ('inactive','archived')
         ''', [week_id, module_id])
     if not week:
         return None
-    rows = views.fetch_all(f'''SELECT id, title, type FROM {views.table_name('components')}
+    rows = database_reads.fetch_all(f'''SELECT id, title, type FROM {database_reads.table_name('components')}
         WHERE week_id = %s AND module_catalogue_id = %s
           AND lower(btrim(coalesce(status, ''))) NOT IN ('inactive','archived')
         ORDER BY display_order, id''', [week_id, module_id])
@@ -96,7 +96,9 @@ def saved_week(module_id, week_id):
 @csrf_protect
 def week_points(request, module_id, week_id):
     from ...module_hours import stored_module
-    from ... import views
+    from curriculum_api.catalogue.infrastructure import catalogue_resolution
+    from curriculum_api.catalogue.api import query_adapters
+    from curriculum_api.catalogue.infrastructure import revision_runtime
     try:
         resolved = stored_module(module_id)
         if not resolved:
@@ -104,11 +106,11 @@ def week_points(request, module_id, week_id):
         module_id, module = resolved
         with transaction.atomic():
             if request.method == 'PUT':
-                views.lock_module_structure_row(module_id)
-                module = views.authoring_module_exists(module_id)
+                revision_runtime.lock_module_structure_row(module_id)
+                module = catalogue_resolution.authoring_module_exists(module_id)
                 if not module:
                     return JsonResponse({'error': 'Module not found.'}, status=404)
-                archived = views.archived_programme_module_edit_error(module,
+                archived = query_adapters.archived_programme_module_edit_error(module,
                     title=module.get('title'), programme_id=module.get('programme_id'),
                     programme_name=module.get('programme_name', ''))
                 if archived is not None:

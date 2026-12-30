@@ -125,7 +125,7 @@ def _connect():
 
 def caseload_learners(owner_email: str) -> list[LearnerProfile]:
     """The coach's caseload as the dashboard shows it."""
-    from coach_api.views import is_hidden_caseload_programme_status
+    from coach_api.caseload.domain.status import is_hidden_caseload_programme_status
 
     rows = (
         LearnerProfile.objects.annotate(coach_email_key=Lower(Trim("coach_email")))

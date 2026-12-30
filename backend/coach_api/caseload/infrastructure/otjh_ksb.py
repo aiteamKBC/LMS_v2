@@ -142,7 +142,7 @@ def search_ksb_activities(learner_id, search):
 
 def read_otjh(context, owner):
     from coach_api.selectors.otjh import learner_programme_window
-    from coach_api.views import apply_otjh_to_date_metrics
+    from coach_api.caseload.application.metrics import apply_otjh_to_date_metrics
     totals = read_hour_totals(owner)
     actual = round(sum(float(row['completed'] or 0) for row in totals), 4)
     planned = canonical.programme_planned_hours(context.profile.enrolment_id, owner=owner)

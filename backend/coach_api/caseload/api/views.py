@@ -40,6 +40,7 @@ from coach_api.caseload.infrastructure.profiles import fetch_caseload_learner_pr
 from coach_api.caseload.infrastructure.profiles import fetch_caseload_learner_profiles_by_ids
 from coach_api.caseload.infrastructure.profiles import install_caseload_retake_time_choices
 from coach_api.directory.infrastructure.staff import coach_staff_display_name
+from coach_api.caseload.infrastructure.case_file_owner import _case_file_owner_name  # noqa: F401  (also re-exported)
 from coach_api.errors import coach_error
 from coach_api.models import CoachCalendarEvent
 from coach_api.review_categories import imported_review_category
@@ -139,10 +140,6 @@ def _case_file_shell_for_request(request, owner_email, learner_id):
     if context is not None and context.coach == owner_email and context.learner_id == learner_id:
         return context.profile, context.source
     return fetch_case_file_shell(owner_email, learner_id)
-
-
-def _case_file_owner_name(owner_email, profile):
-    return coach_staff_display_name(owner_email) or clean_text(getattr(profile, "coach_name", None)) or "Coach"
 
 
 def _case_file_review_events(owner_email, profile):

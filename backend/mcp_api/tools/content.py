@@ -268,7 +268,7 @@ class AddLessonContent(LiveModuleWarning, WriteTool):
 
 def _lms_errors(component):
     """The LMS's own component validation messages for ``component``."""
-    from curriculum_api.views import validate_component_authoring_payload
+    from curriculum_api.catalogue.infrastructure.content_validation_runtime import validate_component_authoring_payload
 
     return {f"{error.get('path', '')}: {error.get('message', '')}"
             for error in validate_component_authoring_payload(copy.deepcopy(component), "component")}

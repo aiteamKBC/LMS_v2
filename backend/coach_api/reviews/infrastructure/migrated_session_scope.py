@@ -249,7 +249,7 @@ def persist_imported_snapshot(record, snapshot, *, expected_version, revalidate=
     from django.db import router, transaction
     from django.db.models import Q
     from coach_api.models import CoachCalendarEvent, ImportedReviewInstance
-    from coach_api.views import persist_coach_meeting_snapshots, stored_coach_meeting_snapshot
+    from coach_api.meetings.infrastructure.stored_snapshots import persist_coach_meeting_snapshots, stored_coach_meeting_snapshot
 
     database = router.db_for_write(CoachCalendarEvent) or 'default'
     with transaction.atomic(using=database):
@@ -435,7 +435,7 @@ def select_artifacts(record, snapshot, *, session=None):
 
 
 def scope_snapshot(record, snapshot, *, session=None, meeting_scoped=False, meeting_id=None, historical=False):
-    from coach_api.views import build_coach_meeting_attendance_tracker
+    from coach_api.meetings.infrastructure.graph_snapshot import build_coach_meeting_attendance_tracker
 
     if not historical:
         from coach_api.review_rescheduling import current_evidence

@@ -60,7 +60,7 @@ def _locked_new_week(target):
     A free course owns its rows in native free-course storage, not the module/week tables.
     """
     from curriculum_api import learning_storage
-    from curriculum_api.views import AUTHORING_MODULES_TABLE, AUTHORING_WEEKS_TABLE, authoring_table_name
+    from curriculum_api.catalogue.infrastructure.database_reads import AUTHORING_MODULES_TABLE, AUTHORING_WEEKS_TABLE, authoring_table_name
 
     if not connection.features.has_select_for_update:
         raise ToolError("Week creation requires a database supporting row locks.")
@@ -100,7 +100,7 @@ class CreateWeek(LiveModuleWarning, WriteTool):
                     "required": ["module_id"], "additionalProperties": False}
 
     def validate(self, request, arguments):
-        from curriculum_api.views import validate_component_authoring_payload
+        from curriculum_api.catalogue.infrastructure.content_validation_runtime import validate_component_authoring_payload
 
         programme, module = draft_module(request, arguments)
         week_id = arguments.get("week_id") or _new_week_id()

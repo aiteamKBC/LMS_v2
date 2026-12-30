@@ -1,11 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LearningPlanModal } from '../LearningPlanModal';
-import { fetchLearningPlan, saveLearningPlan, type LearningPlanResponse } from '@/api/learningPlan';
+import { fetchLearningPlan, saveFreeCourseAssignments, saveLearningPlan, type LearningPlanResponse } from '@/api/learningPlan';
+import { fetchFreeProgrammeModules } from '@/lib/curriculumApi';
 
 vi.mock('@/api/learningPlan', async () => ({
   ...await vi.importActual<typeof import('@/api/learningPlan')>('@/api/learningPlan'),
-  fetchLearningPlan: vi.fn(), saveLearningPlan: vi.fn(),
+  fetchLearningPlan: vi.fn(), saveLearningPlan: vi.fn(), saveFreeCourseAssignments: vi.fn(),
 }));
 vi.mock('@/lib/curriculumApi', () => ({ fetchFreeProgrammeModules: vi.fn(async () => []) }));
 vi.mock('@/hooks/useToast', () => ({
@@ -55,6 +56,35 @@ describe('Learning plan free-course assignments', () => {
     expect(screen.getByText((_content, element) => element?.tagName === 'SPAN' && element.textContent === '1 module · 1 free course · 16h total')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Save learning plan' }));
     await waitFor(() => expect(saveLearningPlan).toHaveBeenCalledWith('7', ['M1', 'M2'], 'plan-v1'));
+  });
+
+  it('offers a canonical course without a module id and saves it by free course id', async () => {
+    const data = { ...fixture(false), freeCourseAssignmentVersion: 'free-v1',
+      standaloneCourses: [{ freeCourseId: 'FC-1', moduleId: '', courseName: 'Standalone skills' }], available: [] };
+    vi.mocked(fetchLearningPlan).mockResolvedValue(data);
+    vi.mocked(saveFreeCourseAssignments).mockResolvedValue({
+      freeCourses: [{ freeCourseId: 'FC-1', courseName: 'Standalone skills', addedAt: '' }],
+      freeCourseAssignmentVersion: 'free-v2',
+    });
+    renderPlan();
+    fireEvent.change(await screen.findByLabelText('Free course to add'), { target: { value: 'FC-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add free course' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save learning plan' }));
+    await waitFor(() => expect(saveFreeCourseAssignments).toHaveBeenCalledWith('7', ['FC-1'], 'free-v1'));
+    expect(saveLearningPlan).not.toHaveBeenCalled();
+  });
+
+  it('does not offer an archived course, even when the older catalogue lists it', async () => {
+    vi.mocked(fetchFreeProgrammeModules).mockResolvedValueOnce([
+      { id: 'W1', courseId: 'FC-OLD', courseName: 'Archived skills' },
+    ] as Awaited<ReturnType<typeof fetchFreeProgrammeModules>>);
+    vi.mocked(fetchLearningPlan).mockResolvedValue({ ...fixture(false), standaloneCourses: [
+      { freeCourseId: 'FC-1', moduleId: '', courseName: 'Standalone skills', archived: false },
+      { freeCourseId: 'FC-OLD', moduleId: '', courseName: 'Archived skills', archived: true },
+    ] });
+    renderPlan();
+    expect(await screen.findByRole('option', { name: 'Standalone skills' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Archived skills' })).not.toBeInTheDocument();
   });
 
   it('keeps the original plan version when a background refresh lands over unsaved edits', async () => {

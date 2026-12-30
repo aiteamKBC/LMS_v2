@@ -14,7 +14,7 @@ def imported_document_dates(overlays):
     """
     if not overlays:
         return {}
-    from coach_api.views import get_learner_db_alias
+    from coach_api.shared.infrastructure.databases import get_learner_db_alias
 
     owners = {(overlay.learner_id, overlay.source_review_id): overlay for overlay in overlays}
     with connections[get_learner_db_alias()].cursor() as cursor:

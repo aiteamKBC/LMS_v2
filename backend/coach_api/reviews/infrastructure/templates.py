@@ -4,9 +4,9 @@ from coach_api.reviews.domain.types import EVENT_TYPE_FALLBACK_TITLES
 from coach_api.reviews.domain.types import review_type_event_fields
 from coach_api.shared.domain.values import clean_text
 from coach_api.shared.infrastructure.log import logger
-from curriculum_api.views import programme_config_by_identifier
-from curriculum_api.views import programme_config_id
-from curriculum_api.views import slugify as curriculum_slugify
+from curriculum_api.catalogue.infrastructure.hierarchy_composition import programme_config_by_identifier
+from curriculum_api.catalogue.domain.hierarchy_values import programme_config_id
+from curriculum_api.catalogue.domain.values import slugify as curriculum_slugify
 from datetime import date
 from datetime import timedelta
 import curriculum_api.review_management.application.learner_occurrences as review_application_learner_occurrences

@@ -1,7 +1,6 @@
 """Session-to-component repair checks using synthetic rows and no database."""
 
 import json
-import sys
 import types
 import unittest
 from contextlib import nullcontext
@@ -34,9 +33,9 @@ class SessionComponentIdentityTests(unittest.TestCase):
         views = types.ModuleType('curriculum_api.views')
         views.invalidate_curriculum_cache = Mock()
         with patch.object(links, 'connections', {'default': connection}), \
-                patch.object(links.transaction, 'atomic', nullcontext), \
-                patch.dict(sys.modules, {'curriculum_api.views': views}):
-            count = links.reconcile_component_links(series)
+                patch.object(links.transaction, 'atomic', nullcontext):
+            count = links.reconcile_component_links(
+                series, invalidate_curriculum_cache=views.invalidate_curriculum_cache)
         updates = [call for call in cursor.execute.call_args_list
                    if call.args[0].lstrip().startswith('UPDATE curriculum.components')]
         return count, updates, cursor, views

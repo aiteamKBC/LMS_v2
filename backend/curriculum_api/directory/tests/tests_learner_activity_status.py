@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from curriculum_api.catalogue.tests.parity.composition_test_support import composition_patch
+
 from django.db import DatabaseError
 from django.test import SimpleTestCase, RequestFactory
 from old_otjh.service import ServiceError
@@ -63,7 +65,7 @@ class ActivityStatusTests(SimpleTestCase):
             patch.object(status, 'resolve', return_value=(self.owner, {'title': 'Module', 'module_catalogue_id': 'MOD-1'}, self.component)),
             patch.object(status.transaction, 'atomic', side_effect=lambda: self.db),
             patch('learner_api.working_hours_holidays.component_holiday_ranges', return_value=[]),
-            patch('curriculum_api.views.invalidate_curriculum_cache'),
+            composition_patch('curriculum_api.views.invalidate_curriculum_cache'),
         ]
         for item in self.patches: item.start()
         self.addCleanup(lambda: [item.stop() for item in reversed(self.patches)])
@@ -777,7 +779,7 @@ class ActivityScopeTests(SimpleTestCase):
             if 'components' in sql: return [{'id':'c1','module_catalogue_id':'MOD-1'}] if component else []
             if 'Login_accounts' in sql: return [{'id':7}] if actor_exists else []
             return []
-        with patch('curriculum_api.views.assigned_learners_for_scope',return_value=[{'id':assigned}]), \
+        with composition_patch('curriculum_api.views.assigned_learners_for_scope',return_value=[{'id':assigned}]), \
              patch.object(status,'query',side_effect=read), \
              patch.object(status.curriculum_names,'attach',side_effect=lambda kind,rows: rows), \
              patch.object(status,'_accesses_of',return_value={'coach'}), \

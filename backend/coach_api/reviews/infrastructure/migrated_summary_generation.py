@@ -21,7 +21,8 @@ def _timestamp(value):
 
 
 def parse_upload(upload):
-    from coach_api.views import COACH_MEETING_TRANSCRIPT_UPLOAD_MAX_BYTES, coach_meeting_transcript_text
+    from coach_api.meetings.domain.transcripts import COACH_MEETING_TRANSCRIPT_UPLOAD_MAX_BYTES
+    from coach_api.meetings.domain.transcripts import coach_meeting_transcript_text
 
     if upload is None:
         raise ValueError("Select a .vtt or .txt transcript.")
@@ -71,7 +72,7 @@ def parse_upload(upload):
 
 def apply_suggestion(overlay, state, summary, provenance):
     """Caller holds the overlay lock. Both input sources use the same write rule."""
-    from coach_api.views import meeting_summary_plain_text
+    from coach_api.meetings.domain.summaries import meeting_summary_plain_text
 
     preserve_original(state)
     text = meeting_summary_plain_text(summary)
@@ -89,7 +90,7 @@ def apply_suggestion(overlay, state, summary, provenance):
 
 def summary_binding_response(overlay):
     """Coach-only presentation; party detail already removes summaryBinding."""
-    from coach_api.views import meeting_summary_plain_text
+    from coach_api.meetings.domain.summaries import meeting_summary_plain_text
     from coach_api.progress_review_completion import can_add_summary
 
     result = binding_state(overlay)
@@ -134,7 +135,7 @@ def summary_binding_response(overlay):
         from coach_api.review_sources import booking_for_overlay
         from coach_api.migrated_session_scope import (has_verified_meeting_evidence,
                                              stored_transcript_selection, summary_matches_session)
-        from coach_api.views import stored_coach_meeting_snapshot, stored_coach_meeting_transcript_for_summary
+        from coach_api.meetings.infrastructure.stored_snapshots import stored_coach_meeting_snapshot, stored_coach_meeting_transcript_for_summary
         try:
             record = booking_for_overlay(overlay)
             transcript = None

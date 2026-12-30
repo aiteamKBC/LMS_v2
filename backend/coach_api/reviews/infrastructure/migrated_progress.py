@@ -44,7 +44,8 @@ class ProgressContext:
 def resolve_context(owner, review_id):
     # Reuse the caseload, effective Aptem identity, source-completion and
     # association gates. This reader never calculates or initializes a review.
-    from coach_api.views import _imported_review_definition, _owned_migrated_overlay
+    from coach_api.reviews.application.definitions import _imported_review_definition
+    from coach_api.calendar_booking.application.reservations import _owned_migrated_overlay
 
     definition = _imported_review_definition(owner, review_id)
     if not definition:
@@ -71,7 +72,9 @@ def require_version(expected, actual):
 
 
 def calculate_snapshot(context, owner):
-    from coach_api.views import fetch_source_schedule_rows, resolve_review_anchor_date, REVIEW_ANCHOR_MISSING_START
+    from coach_api.caseload.infrastructure.profiles import fetch_source_schedule_rows
+    from coach_api.timetable.application.review_events import resolve_review_anchor_date
+    from coach_api.reviews.domain.types import REVIEW_ANCHOR_MISSING_START
 
     learner = LearnerProfile.objects.filter(pk=context.learner_id).first()
     if learner is None:
@@ -105,7 +108,7 @@ def persist_snapshot(owner, review_id, context, snapshot, *, preview_only=False)
         # Advance the existing overlay/answer version; never save a stale
         # model's answers, template, intelligence, signatures or documents.
         locked.save(update_fields=["progress_snapshot", "updated_at"])
-        from coach_api.views import _imported_review_definition
+        from coach_api.reviews.application.definitions import _imported_review_definition
         definition = _imported_review_definition(owner, review_id, preview_only=preview_only)
         if not definition:
             raise ProgressError("Migrated review is no longer available for this coach.", status=404)

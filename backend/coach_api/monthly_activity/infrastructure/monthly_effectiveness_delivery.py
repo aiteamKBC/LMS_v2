@@ -8,7 +8,7 @@ from login import email_azure
 from coach_api.quality.infrastructure import quality_review_store as store
 from coach_api.monthly_activity.application.monthly_effectiveness_report import LONDON, build_report, load_reviews, report_window
 from coach_api.monthly_activity.infrastructure.monthly_effectiveness_render import chart_png, email_body, report_pdf
-from coach_api.recordings.api.recordings_api import _coaches
+from coach_api.recordings.infrastructure.coach_directory import coaches as _coaches
 
 
 log = logging.getLogger("coach_api.monthly_effectiveness_delivery")

@@ -1,23 +1,33 @@
 """Occurrence-scoped coach writes; source evidence and reports are read-only."""
-import hashlib
-import json
 import logging
 
 from django.db import DatabaseError, transaction
-from django.db.models import Q
 from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods
 
 from curriculum_api.models import LiveSession, LiveSessionOccurrence, ModuleAuthoringModule
 from coach_api.attendance.infrastructure.bulk_register import learner_contract as attendance_read_contract, learner_rows as lecture_register
-from learner_api.attendance_rules import canonical_status
 from coach_api.auth import coach_access_required
+from coach_api.shared.api.auth import authenticated_coach_email, is_coach_view_as
 from coach_api.attendance.infrastructure.attendance_group import compact_recent
-from coach_api.attendance.infrastructure.bulk_register import saved_module_ids as assigned_module_ids
+from coach_api.attendance.infrastructure.delivery_occurrences import INVALID, delivery_occurrences
 from coach_api.validation import ValidationError
 from coach_api.models import CoachAttendanceSourceAdjustment
+from coach_api.attendance.application.attendance_version import attendance_version
 
-INVALID = {'cancelled', 'canceled', 'deleted', 'failed', 'superseded'}
+__all__ = [
+    'INVALID',
+    'delivery_occurrences',
+    'LiveSession',
+    'LiveSessionOccurrence',
+    'ModuleAuthoringModule',
+    'BulkError',
+    'context_profiles',
+    'current_row',
+    'write_records',
+    'coach_bulk_attendance',
+]
+
 log = logging.getLogger("coach_api.bulk_attendance")
 
 
@@ -27,7 +37,8 @@ class BulkError(Exception):
 
 
 def context_profiles(owner, programme, group):
-    from coach_api.views import fetch_attendance_caseload_rows, attach_caseload_source_rows, apply_curriculum_attendance_placements, serialize_attendance_source_learner
+    from coach_api.caseload.infrastructure.profiles import fetch_attendance_caseload_rows, attach_caseload_source_rows
+    from coach_api.attendance.application.learners import apply_curriculum_attendance_placements, serialize_attendance_source_learner
     profiles = fetch_attendance_caseload_rows(owner)
     attach_caseload_source_rows(profiles)
     learners = [serialize_attendance_source_learner(row) for row in profiles]
@@ -36,37 +47,6 @@ def context_profiles(owner, programme, group):
     learners = current_placements(learners)
     allowed = {row['id'] for row in learners if str(row.get('programmeId')) == programme and str(row.get('groupId')) == group}
     return {str(row.id): row for row in profiles if str(row.id) in allowed}
-
-
-def delivery_occurrences(programme, group, occurrence_id=None, lock=False, *, profiles=None, assigned_modules=None):
-    # Use the same physical source as the canonical schedule, never default's
-    # possibly separate database. Holding its locks until correction commit
-    # serializes bulk writers and prevents cancellation during validation.
-    scope = {'group_id': group} if profiles is None else {}
-    modules = ModuleAuthoringModule.objects.using('enrolment').filter(
-        programme_id=programme, **scope).exclude(status__iexact='inactive')
-    if profiles is not None:
-        modules = modules.filter(Q(group_id=group) | Q(module_catalogue_id__in=(
-            assigned_module_ids(profiles) if assigned_modules is None else assigned_modules)))
-    sessions = LiveSession.objects.using('enrolment').filter(module_catalogue_id__in=modules.values('module_catalogue_id'))
-    occurrences = LiveSessionOccurrence.objects.using('enrolment').filter(live_session_id__in=sessions.values('id'))
-    if occurrence_id:
-        occurrences = occurrences.filter(id=occurrence_id)
-    if lock:
-        modules = modules.select_for_update()
-        sessions = sessions.select_for_update()
-        occurrences = occurrences.select_for_update()
-    modules = {row.module_catalogue_id: row for row in modules}
-    sessions = {row.id: row for row in sessions}
-    result = []
-    for occurrence in occurrences.order_by('scheduled_start', 'id'):
-        session = sessions.get(occurrence.live_session_id)
-        if not session or str(session.status).strip().lower() in INVALID or str(occurrence.status).strip().lower() in INVALID:
-            continue
-        module = modules.get(session.module_catalogue_id)
-        if module:
-            result.append((occurrence, module))
-    return result
 
 
 def current_row(profile, occurrence_id, lock=False):
@@ -82,30 +62,6 @@ def current_row(profile, occurrence_id, lock=False):
         learner_profile_id=profile.id, source='microsoft-teams', source_id=occurrence_id)
     adjustment = (query.select_for_update() if lock else query).first()
     return row, adjustment, attendance_version(profile.id, occurrence_id, row, adjustment)
-
-
-def attendance_version(profile_id, occurrence_id, row, adjustment):
-    """Shared read/write token; the inputs and digest format remain unchanged."""
-    # The register includes read-time calculated_at and display metadata. Neither
-    # is an attendance revision. Hash only this learner/occurrence's state, after
-    # canonical deduplication, plus its persisted correction state. Correction
-    # timestamps also change for edits to titles/dates, outside this save scope.
-    def state(value):
-        status = canonical_status(value)
-        return status if status in {'present', 'absent'} else 'unmarked'
-
-    raw_status = row.get('raw_attendance_status') or row.get('attendance_status')
-    version_state = {
-        'learner_profile_id': str(profile_id), 'session_occurrence_id': str(occurrence_id),
-        'raw_status': state(raw_status),
-        'effective_status': state(row.get('effective_attendance_status') or raw_status),
-        'effective_attendance': row.get('effective_attendance'),
-        'correction': {
-            'status': adjustment.status, 'is_deleted': adjustment.is_deleted,
-        } if adjustment else None,
-    }
-    token = hashlib.sha256(json.dumps(version_state, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-    return token
 
 
 def write_records(profiles, occurrence_id, records, owner):
@@ -145,7 +101,7 @@ def write_records(profiles, occurrence_id, records, owner):
 @coach_access_required
 @require_http_methods(['GET', 'POST'])
 def coach_bulk_attendance(request):
-    from coach_api.views import authenticated_coach_email, is_coach_view_as, parse_json_object
+    from coach_api.shared.api.validation import parse_json_object
     owner = authenticated_coach_email(request)
     try:
         if request.method == 'POST' and is_coach_view_as(request):

@@ -108,6 +108,16 @@ class CanonicalFreeCourseCatalogueTests(SimpleTestCase):
         self.assertNotIn("cover_image_url", columns)
 
 
+class ArchivedFlagTests(SimpleTestCase):
+
+    def test_picker_rows_say_which_courses_are_archived(self):
+        rows = [{**ROW, "status": "active"}, {**ROW, "id": "FREE-2", "status": "inactive"}]
+        with patch.object(catalogue.free_course_catalogue, "courses", return_value=rows) as courses:
+            result = catalogue.builder_free_courses(include_content=False, include_archived_flag=True)
+        self.assertIn("status", courses.call_args.kwargs["columns"])
+        self.assertEqual([row["archived"] for row in result], [False, True])
+
+
 class CanonicalLearnerFreeCourseListTests(SimpleTestCase):
 
     def setUp(self):

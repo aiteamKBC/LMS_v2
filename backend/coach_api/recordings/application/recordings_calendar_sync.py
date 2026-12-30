@@ -36,8 +36,8 @@ def _check_tenant(link, settings):
 
 
 def graph_target(context, event):
-    from coach_api.views import get_graph_settings, microsoft_graph_request
-    from curriculum_api.views import teams_online_meeting_owner_id
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_request
+    from curriculum_api.meetings.infrastructure.calendar_runtime import teams_online_meeting_owner_id
     from curriculum_api.recording_identities import microsoft_user
     original_link = event_join_url(event)
     if original_link:
@@ -73,7 +73,8 @@ def graph_target(context, event):
 
 def fetch_recordings(context, event):
     """Small recording discovery; attendance never delays a ready recording."""
-    from coach_api.views import get_graph_settings, microsoft_graph_request, serialize_coach_meeting_artifact
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_request
+    from coach_api.meetings.infrastructure.graph_records import serialize_coach_meeting_artifact
     base, organizer = graph_target(context, event)
     graph_base = get_graph_settings()['base_url']
     window = (_instant(context['start']), _instant(context['end']))
@@ -84,7 +85,8 @@ def fetch_recordings(context, event):
 
 
 def fetch_attendance(context, base):
-    from coach_api.views import get_graph_settings, microsoft_graph_request, serialize_coach_meeting_attendance_report
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_request
+    from coach_api.meetings.infrastructure.graph_records import serialize_coach_meeting_attendance_report
     graph_base = get_graph_settings()['base_url']
     window = (_instant(context['start']), _instant(context['end']))
     reports = []
@@ -128,7 +130,7 @@ def archive_calendar_recording(base, event_key, artifact_id):
 def sync_calendar_event(owner, event, *, archive=False, owner_name=''):
     if archive:
         raise ValueError('Coach calendar recordings use SharePoint only; Azure copying is disabled.')
-    from coach_api.views import persist_coach_meeting_snapshots
+    from coach_api.meetings.infrastructure.stored_snapshots import persist_coach_meeting_snapshots
     context = event_context(owner, event)
     base, organizer, artifacts, reports = fetch_snapshot(context, event)
     record = calendar_record(context, organizer=organizer, owner_name=owner_name)

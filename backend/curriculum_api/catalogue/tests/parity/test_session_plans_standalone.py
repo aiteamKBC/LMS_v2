@@ -36,7 +36,7 @@ class SessionPlanContracts(unittest.TestCase):
                 self.assertIsInstance(old.body[-1].value, ast.Dict)
                 result = old.body[-1].value
                 old.body[-1:] = ast.parse(
-                    'from curriculum_api.live_holiday_policy import with_closed_weeks\n'
+                    'from curriculum_api.catalogue.domain.closed_weeks import with_closed_weeks\n'
                     'return with_closed_weeks({}, holidays_by_date, start, first_weekday=first_weekday)'
                 ).body
                 old.body[-1].value.args[0] = result

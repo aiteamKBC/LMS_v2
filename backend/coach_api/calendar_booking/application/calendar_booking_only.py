@@ -74,11 +74,11 @@ def unlinked_review_bookings(records, profiles, aptem_profile_ids, *, events=(),
              != (owners[record.learner_profile_id].email or '').strip().casefold())})
     instances = []
     if proof_instance_ids:
-        from curriculum_api import views as curriculum_views
+        from curriculum_api.catalogue.infrastructure import database_reads
         placeholders = ', '.join(['%s'] * len(proof_instance_ids))
-        instances = curriculum_views.fetch_all(
+        instances = database_reads.fetch_all(
             'SELECT id, learner_id, learner_kind, calendar_event_id, review_template_id, occurrence_number '
-            f'FROM {curriculum_views.authoring_table_name("review_instances")} WHERE id IN ({placeholders})',
+            f'FROM {database_reads.authoring_table_name("review_instances")} WHERE id IN ({placeholders})',
             proof_instance_ids,
         )
     candidates = booking_only_candidates(records, profiles, aptem_profile_ids,

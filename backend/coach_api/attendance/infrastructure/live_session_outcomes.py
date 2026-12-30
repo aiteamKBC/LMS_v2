@@ -80,7 +80,7 @@ def annotate_live_session_outcomes(events, *, learner_profile_id=None, learner_e
         event['meetingOutcome'] = 'completed' if event.get('occurrenceId') in present else 'ended'
     missed = {event['occurrenceId'] for event in elapsed if event['meetingOutcome'] == 'ended' and event.get('occurrenceId')}
     if recording_viewer and missed:
-        from curriculum_api.recording_views import fully_watched_occurrences
+        from curriculum_api.meetings.infrastructure.recording_watch_evidence import fully_watched_occurrences
         watched = fully_watched_occurrences(*recording_viewer, missed)
         for event in elapsed:
             if event['meetingOutcome'] == 'ended' and event.get('occurrenceId') in watched:

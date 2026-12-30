@@ -2,17 +2,14 @@
 
 from __future__ import annotations
 
-import uuid
-
 from django.http import JsonResponse
 
+from coach_api.shared.infrastructure.request_ids import request_id_for
 
-def request_id_for(request) -> str:
-    request_id = str(getattr(request, "request_id", "") or "").strip()
-    if not request_id:
-        request_id = str(uuid.uuid4())
-        request.request_id = request_id
-    return request_id
+__all__ = [
+    "request_id_for",
+    "coach_error",
+]
 
 
 def coach_error(request, *, code: str, message: str, status: int) -> JsonResponse:

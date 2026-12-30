@@ -133,7 +133,7 @@ def _validated_imported_review_planning(overlay, payload, owner_email, *, comple
             'previousInstanceId': (saved.get('previous') or {}).get('previousInstanceId'),
             'statuses': (saved.get('previous') or {}).get('statuses', {}),
         }}
-    from coach_api.migrated_previous import previous_review
+    from coach_api.reviews.application.migrated_previous import previous_review
     previous_response = previous_review(owner_email, overlay.event_key, profile_id=overlay.learner_profile_id)
     if previous_response.status_code != 200:
         raise ValueError('The previous review could not be verified. Reload before saving targets.')

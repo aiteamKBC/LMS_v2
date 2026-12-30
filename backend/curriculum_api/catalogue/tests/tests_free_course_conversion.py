@@ -359,7 +359,7 @@ class FreeCourseConversionTests(CurriculumPersistenceTransactionHarness):
         link.assert_not_called()
         self.assertEqual(v.authoring_fetch_all(v.AUTHORING_COMPONENTS_TABLE, 'module_catalogue_id = %s', [module_id]), before)
         self.assertEqual(adopted_courses()[legacy_id], module_id)
-        self.assertFalse(adopt_course(payload))
+        self.assertFalse(adopt_course(payload, save_module_authoring_structure=v.save_module_authoring_structure))
         self.assertFalse(v.get_authoring_structure_payload(module_id)['isFreeCourse'])
 
     def test_regular_content_editor_accepts_new_live_content_after_conversion(self):

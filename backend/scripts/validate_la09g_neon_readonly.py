@@ -19,7 +19,7 @@ from curriculum_api.management.commands.repair_session_transcripts import TRANSC
 from curriculum_api.tutor_video_evidence import CURRENT_RECORDING_SQL
 from engagement_api.feedback import CURRICULUM_SCOPE_SQL
 from engagement_api.module_feedback import ACTIVE_MODULES_SQL
-from engagement_api.views import TRAINING_PLAN_OPTIONS_SQL
+from engagement_api.training_plan_options import TRAINING_PLAN_OPTIONS_SQL
 from quiz_api.key_readiness import LINKED_QUIZ_IDS_SQL
 from verify_inclusion_canonical_targets import connect_development
 

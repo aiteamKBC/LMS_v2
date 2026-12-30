@@ -139,7 +139,7 @@ def _claim(scope_ids):
 
 
 def build_payload(profile_id, *, as_of):
-    from coach_api.dashboard_activity_plan import plan_activity_counts
+    from coach_api.dashboard.application.activity_plan_counts import plan_activity_counts
     from coach_api.activity_plan_reconcile import fingerprints
     from learner_api.learning_plan import install_canonical_training_plan_modules
     revision = fingerprints([profile_id]).get(profile_id)

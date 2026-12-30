@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 from django.http import JsonResponse
 from django.test import RequestFactory, SimpleTestCase
 from login.api_gate import ApiSessionGateMiddleware
-from curriculum_api.catalogue.infrastructure.component_collection import collection_options
+from curriculum_api.catalogue.api.component_collection_http import collection_options
 
 
 class ComponentReadSecurity(SimpleTestCase):

@@ -89,15 +89,20 @@ class IngestionIdentityTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        # On this branch the readers live in the meetings domain module, which
+        # curriculum_api.views and coach_api re-export.
+        import json
         import re
-        cls.ns = {'__package__': 'curriculum_api', '__name__': 'curriculum_api.views',
-                  're': re, 'clean_str': lambda value: str(value or '').strip()}
+        owner = ROOT / 'meetings' / 'domain' / 'attendance_policy.py'
+        cls.ns = {'__package__': 'curriculum_api.meetings.domain',
+                  '__name__': 'curriculum_api.meetings.domain.attendance_policy',
+                  'json': json, 're': re, 'clean_str': lambda value: str(value or '').strip()}
         names = {'attendance_identity', 'attendance_display_name'}
-        tree = ast.parse((ROOT / 'meetings' / 'domain' / 'attendance_policy.py').read_text(encoding='utf-8-sig'))
+        tree = ast.parse(owner.read_text(encoding='utf-8-sig'))
         nodes = [node for node in tree.body
                  if isinstance(node, ast.FunctionDef) and node.name in names]
         assert len(nodes) == len(names), names
-        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(ROOT / 'meetings' / 'domain' / 'attendance_policy.py'), 'exec'), cls.ns)
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), str(owner), 'exec'), cls.ns)
 
     def test_flat_identity_shape_is_read(self):
         """Graph's current shape: identity {id, displayName} with no nesting."""

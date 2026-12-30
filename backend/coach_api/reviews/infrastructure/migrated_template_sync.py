@@ -160,7 +160,8 @@ def synchronize_definition_locked(overlay, definition):
 
 def synchronize_on_open(owner, review_id, definition):
     """Assigned-coach entry point only. All other definition readers stay read-only."""
-    from coach_api.views import _imported_review_definition, _owned_migrated_overlay
+    from coach_api.reviews.application.definitions import _imported_review_definition
+    from coach_api.calendar_booking.application.reservations import _owned_migrated_overlay
     if not definition.get("migratedForm") or definition.get("localStatus") not in EDITABLE_STATUSES:
         return definition
     with transaction.atomic():

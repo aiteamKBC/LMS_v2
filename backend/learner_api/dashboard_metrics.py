@@ -34,7 +34,7 @@ _MISSING = object()
 
 
 def coach_otjh_target_to_date(source, otjh, *, owner=None, as_of=None):
-    from coach_api.views import apply_otjh_to_date_metrics
+    from coach_api.caseload.application.metrics import apply_otjh_to_date_metrics
     # Projection callers may reuse this source's already-verified SSOT owner.
     profile = canonical_learning.require_profile(source.pk) if owner is None else owner
     start, end = profile.get('learner_start_date'), profile.get('learner_end_date')

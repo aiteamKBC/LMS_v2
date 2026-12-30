@@ -7,7 +7,8 @@ each split into `api/`, `application/`, `domain/`, `infrastructure/`, `tests/`.
 Nothing new belongs in this root. Every file still here is in one of the groups below, with what
 keeps it here and what would let it move. When a file moves or a blocker is lifted, update this list.
 
-Last checked: 2026-12-09.
+Last checked: 2026-12-18. `config/test_architecture_boundaries_no_db.py` fails when a root file
+is not named here.
 
 ## 1. Django app files
 
@@ -19,7 +20,7 @@ These stay. Django looks for them at the app root.
 
 ## 2. Old module names
 
-### The table: `_moved_modules.py` (74 names)
+### The table: `_moved_modules.py` (77 names)
 
 Most old root modules have no file any more. `MOVED` in `_moved_modules.py` maps each old name to
 its new module, and `__init__.py` installs an import hook, so `import curriculum_api.<old>`,
@@ -68,6 +69,9 @@ layering change.
 
 - `views.py`, `tests.py`
 - `teams_*.py` (36 files)
+- `live_session_delivery.py` and `test_live_session_delivery_no_db.py`.
+  `.github/workflows/teams-checks.yml` runs that test by its root module name.
+- `test_withdrawn_sessions.py`. It builds on `tests.CurriculumTeamsRequestTestCase`.
 - `run_local_teams_tests.py`. `.github/workflows/employer-checks.yml` runs it by this path.
 - Tests that `run_local_teams_tests.py` runs by name:
   - `test_attendance_run_assignment.py`
@@ -89,8 +93,11 @@ also limits the auto-repair agent to these paths.
 - `session_archive.py`, `session_bunny.py`, `session_captions.py`
 - `tutor_video_cache.py`, `tutor_video_evidence.py`, `tutor_video_gallery.py`, `tutor_video_jobs.py`,
   `tutor_video_names.py`, `tutor_video_pipeline.py`, `tutor_video_policy.py`,
-  `tutor_video_runtime.py`, `tutor_video_speaker.py`, `tutor_video_staff.py`, `tutor_video_vision.py`
+  `tutor_video_runtime.py`, `tutor_video_speaker.py`, `tutor_video_staff.py`, `tutor_video_vision.py`,
+  `tutor_video_layouts.py`
 - Tests:
+  - `test_tutor_video_layouts.py`. `meetings/tests/run_video_import_tests.py` runs it by its root
+    module name, next to the video worker suites.
   - `test_recording_backoff.py`. The policy allows the repair agent to edit it.
   - `test_recording_channel_source.py` and `test_recording_direct_fetch.py`. `coach_api/run_recording_tests.py` runs both by name.
 - `TUTOR_VIDEO_RECOVERY.md`. `.github/ci/video_worker_agents.py` and the repair prompt read it.
@@ -146,6 +153,8 @@ The other small candidates stay for now (checked 2026-12-09):
   `canonical_dev_source_deltas.json`.
 - `catalogue_activity`, `module_progress_metrics`, `module_plan_rows`: named in the dependency
   graph of `phase1f_tests/image/architecture_acceptance_profile.json` (the release gate).
+- `test_pptx_svg_pictures_no_db.py`: named in the `coverage` lines of
+  `catalogue/tests/parity/reconciled_contracts.json`.
 - `pptx_slides`: imported by `views.py` (a Teams file), and `entry_composition_snapshot.json`
   records the line `from curriculum_api import pptx_slides` in `catalogue/api/adapters.py`.
 
@@ -164,6 +173,8 @@ and the release-gate profile for `curriculum_api.<name>`.
 | `video_uploads.py` | `mcp_api/tools/video.py`. It also has uncommitted edits from another session. |
 | `run_content_cache_postgres_tests.py` | `scripts/test_canonical_ksb_content_postgres.py` (by path) |
 | `test_learner_session_results_postgres.py` | `scripts/test_learner_session_results_postgres.py` (suite name) |
+| `test_component_move_dates_no_db.py` | Itself: it parses the root `views.py` (a Teams file) next to it by path |
+| `test_attendance_anonymous_rejoin_no_db.py` | Itself: it loads root modules from `Path(__file__).parent` under a stand-in package |
 | `test_migration_reconciliation_no_db.py` | `scripts/rehearse_free_course_reconciliation.py`, `scripts/validate_migration_reconciliation.py` |
 
 **Unblocked by:** the owning team changing their reference, or agreeing that it can be changed.

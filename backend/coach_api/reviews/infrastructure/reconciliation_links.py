@@ -52,7 +52,7 @@ def require_schedulable(record, *, allow_started=False):
     link = for_calendar(record)
     if link:
         from coach_api.models import ImportedReviewInstance
-        from coach_api.views import LearnerCalendarConflict
+        from coach_api.calendar_booking.application.reservations import LearnerCalendarConflict
         from coach_api.review_reconciliation import read_source
         from coach_api.migrated_reviews import bookable_source_status, initial_local_status, review_family
         overlay = ImportedReviewInstance.objects.select_for_update().get(pk=link.overlay_id)

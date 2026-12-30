@@ -97,14 +97,15 @@ class ActivitySnapshotTests(SimpleTestCase):
         store.filter.return_value.update.assert_called_once()
 
     def test_builder_rejects_changed_sources_and_retains_each_learner_type(self):
-        from . import dashboard_activity_plan, activity_plan_reconcile
+        from . import activity_plan_reconcile
+        from .dashboard.application import activity_plan_counts
         for kind in ('commercial', 'apprenticeship'):
             source = SimpleNamespace(pk=107, learner_type=kind)
             with patch.object(snapshots.LearnerProfile.objects, 'using') as profiles, \
                  patch.object(snapshots.EnrolmentUser.all_learners, 'using') as sources, \
                  patch.object(activity_plan_reconcile, 'fingerprints', side_effect=[{7: 'first'}, {7: 'changed'}]), \
                  patch('learner_api.learning_plan.install_canonical_training_plan_modules', return_value=[]) as canonical, \
-                 patch.object(dashboard_activity_plan, 'plan_activity_counts', return_value={**self.plan, 'completedRecords': 9}) as counts:
+                 patch.object(activity_plan_counts, 'plan_activity_counts', return_value={**self.plan, 'completedRecords': 9}) as counts:
                 profiles.return_value.get.return_value = SimpleNamespace(pk=7, enrolment_id=107)
                 sources.return_value.get.return_value = source
                 with self.assertRaises(ValueError):

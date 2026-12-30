@@ -19,9 +19,9 @@ from coach_api.shared.infrastructure.graph_client import microsoft_graph_token
 from coach_api.shared.infrastructure.log import logger
 from coach_api.timetable.application.events import learner_employer_attendee
 from coach_api.timetable.infrastructure.calendar_records import fetch_calendar_event_records
-from curriculum_api.views import parse_int
-from curriculum_api.views import teams_meeting_base_path
-from curriculum_api.views import teams_online_meeting_from_join_url
+from curriculum_api.catalogue.domain.values import parse_int
+from curriculum_api.meetings.infrastructure.calendar_runtime import teams_meeting_base_path
+from curriculum_api.meetings.application.meeting_option_composition import teams_online_meeting_from_join_url
 from django.db import DatabaseError
 from django.utils import timezone
 from learner_api.models import LearnerProfile
@@ -50,7 +50,7 @@ def coach_meeting_graph_target(record: CoachCalendarEvent) -> tuple[str, dict | 
     # event still knows its onlineMeeting, so ask Graph for the Teams join URL
     # before trying to resolve the onlineMeeting by joinWebUrl.
     if graph_event_id and (not join_url or "teams.microsoft" not in join_url.casefold()):
-        from coach_api.outlook_review_links import event_mailbox
+        from coach_api.reviews.infrastructure.outlook_occurrences import event_mailbox
         owner_key = urllib_parse.quote(event_mailbox(record, organizer), safe="")
         event_key = urllib_parse.quote(graph_event_id, safe="")
         event = microsoft_graph_request("GET", f"users/{owner_key}/events/{event_key}")

@@ -7,7 +7,7 @@ def stamp_week_session_dates(
     format_date, module_live_session_clock, module_session_clock, parse_int,
     study_windows=(),
 ):
-    from curriculum_api.component_schedule import component_schedule_slot, scheduled_live_components
+    from curriculum_api.catalogue.domain.component_schedule import component_schedule_slot, scheduled_live_components
     scheduled_by_week = scheduled_live_components(weeks)
     session_start_time, _session_end_time, session_duration = module_session_clock(module, group_row)
     for week_index, week in enumerate(weeks):

@@ -106,7 +106,7 @@ def require_admin(request):
 
 def group_calendar(series):
     """Exact directory lookup; no user/attendee calendar is converted to a group."""
-    from coach_api.views import microsoft_graph_request
+    from coach_api.shared.infrastructure.graph_client import microsoft_graph_request
     mailbox = str(series.get('organizer_email') or '').strip()
     if not mailbox:
         return False
@@ -276,7 +276,7 @@ def for_series(request, live_id):
     if not schema_ready():
         return None
     from login.microsoft_sso import config
-    from coach_api.views import get_graph_settings
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings
     from .teams_imported_participants import GUID
     value = config()
     tenant = str(get_graph_settings().get('tenant_id') or '').lower()

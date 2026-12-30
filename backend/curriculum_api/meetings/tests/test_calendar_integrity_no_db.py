@@ -65,7 +65,7 @@ class ShiftHarness(unittest.TestCase):
     def shift(self, graph, targets, stored=None, missing=None):
         transport = types.ModuleType('coach_api.views')
         transport.microsoft_graph_request = graph
-        with patch.dict('sys.modules', {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': transport}):
+        with patch.dict('sys.modules', {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport}):
             return self.v.apply_teams_occurrence_shifts(
                 'organizer%40example.invalid', 'series-1', 'Synthetic module', targets,
                 ['learner@example.invalid'], {'organizer': 'organizer@example.invalid'}, stored, missing=missing,
@@ -666,7 +666,7 @@ class ReadOnlyHealthTests(unittest.TestCase):
 
         transport = types.ModuleType('coach_api.views')
         transport.microsoft_graph_request = forbidden
-        with patch.dict('sys.modules', {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': transport}):
+        with patch.dict('sys.modules', {'coach_api': types.ModuleType('coach_api'), 'coach_api.views': transport, 'coach_api.shared.infrastructure.graph_client': transport}):
             series, rows, additional = incident_calendar()
             result = health(series, rows, additional)
             for session in result['sessions']:

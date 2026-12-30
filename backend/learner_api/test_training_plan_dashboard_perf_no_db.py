@@ -303,6 +303,8 @@ class ResponseCacheTests(SimpleTestCase):
         self.env.enter_context(patch.dict(tpd.SOURCE_MODELS, {'commercial': FakeModel}))
         self.env.enter_context(patch.object(tpd.canonical_learning, 'require_profile', return_value={'id': 90, 'enrolment_id': 125}))
         self.epoch = self.env.enter_context(patch('curriculum_api.views.shared_curriculum_epoch', return_value=41))
+        # training_plan_dashboard reads the epoch from its owning module; share the one mock.
+        self.env.enter_context(patch('curriculum_api.catalogue.infrastructure.cache_composition.shared_curriculum_epoch', new=self.epoch))
         self.builds = []
 
         def build(source, section=None):

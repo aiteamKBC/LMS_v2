@@ -27,7 +27,7 @@ def cancel_reserved_calendar_event(record: CoachCalendarEvent, *, release_versio
     """Cancel local booking state atomically, then reconcile Graph externally."""
     from coach_api import imported_meeting_ownership as meeting_ownership
     from coach_api.booking_reservations import booking_version
-    from coach_api.outlook_review_links import ORGANIZER_NOTICE, clear_link_marker, guest_booking
+    from coach_api.reviews.domain.outlook_occurrence import ORGANIZER_NOTICE, clear_link_marker, guest_booking
     try:
         ownership_active = meeting_ownership.required_for_record(record)
         if ownership_active:
@@ -297,7 +297,7 @@ def synchronize_reserved_calendar_event(
     if record.event_type in {"mcr", "progress-review"}:
         # A queue outage must not compensate/delete an already confirmed Graph meeting.
         # The coach worker also discovers committed bookings independently of this request.
-        from coach_api.outlook_review_links import register_lms_review_bookings
+        from coach_api.reviews.application.outlook_review_linking import register_lms_review_bookings
 
         def register_review():
             register_lms_review_bookings(record_id=record.pk)

@@ -1,0 +1,42 @@
+"""Keep ``quiz_api.views`` a single patch point after code moves out of it.
+
+``views.py`` is a compatibility facade: names that moved into
+``quiz_api/<context>/{domain,application,infrastructure,api}/`` are re-exported
+from it. Tests (and a few callers) still replace attributes on
+``quiz_api.views`` with ``mock.patch``. Before the split there was one binding;
+after it, the moved code looks names up in its own module.
+
+``forward_attribute_writes`` makes a write to ``views.<name>`` also land on every
+loaded layer module that holds the *same object* under that name, and a restore
+puts the original back in the same places. Behaviour is therefore identical to
+the single-module layout. Modules holding a different object under the same
+name are left alone. Same mechanism as coach_api/views_compat.py.
+"""
+import re
+import sys
+import types
+
+_LAYER_MODULE = re.compile(r"^quiz_api\.[a-z_]+\.(domain|application|infrastructure|api)\.[a-z_]+$")
+_MISSING = object()
+
+
+def _layer_modules():
+    return [
+        module
+        for name, module in list(sys.modules.items())
+        if module is not None and _LAYER_MODULE.match(name)
+    ]
+
+
+class _ForwardingModule(types.ModuleType):
+    def __setattr__(self, name, value):
+        current = self.__dict__.get(name, _MISSING)
+        if current is not _MISSING and not name.startswith("__"):
+            for module in _layer_modules():
+                if module.__dict__.get(name, _MISSING) is current:
+                    module.__dict__[name] = value
+        super().__setattr__(name, value)
+
+
+def forward_attribute_writes(module_name):
+    sys.modules[module_name].__class__ = _ForwardingModule

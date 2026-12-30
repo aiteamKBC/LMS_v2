@@ -225,7 +225,7 @@ def module_structure_uses_session_rows(weeks, session_count, delivery_day_count)
     planned session to be authored leaves partial and empty week shells on the
     existing calendar-week mapping.
     """
-    from curriculum_api.component_schedule import scheduled_live_components
+    from curriculum_api.catalogue.domain.component_schedule import scheduled_live_components
     scheduled = scheduled_live_components(weeks or [])
     counts = [len(scheduled.get(clean_str(week.get('id')) or index) or []) for index, week in enumerate(weeks or [])]
     count = max(0, parse_int(session_count, 0))

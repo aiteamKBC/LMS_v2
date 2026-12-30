@@ -29,9 +29,10 @@ def resolve_recordings(request):
     known = read("SELECT DISTINCT organizer_email FROM curriculum.live_sessions WHERE status='active' AND btrim(organizer_email)<>''")
     if mailbox not in {row['organizer_email'].strip().lower() for row in known}:
         raise PermissionError()
-    from coach_api.views import microsoft_graph_request, get_graph_settings
+    from coach_api.shared.infrastructure.graph_client import microsoft_graph_request, get_graph_settings
     from ...teams_weekly_calendar import graph_event_utc
-    from ...views import teams_online_meeting_from_join_url, teams_online_meeting_owner_id
+    from ...meetings.api.meeting_option_composition import teams_online_meeting_from_join_url
+    from ...meetings.infrastructure.calendar_runtime import teams_online_meeting_owner_id
     from ...meetings.domain.session_graph import collection
     event = graph_event_utc(microsoft_graph_request('GET', f'users/{quote(mailbox, safe="")}/events/{quote(reference["event"], safe="")}'
         '?$select=id,subject,start,end,organizer,onlineMeeting,onlineMeetingUrl,body,isCancelled'))
@@ -64,7 +65,7 @@ class RecordingRedirect(HTTPRedirectHandler):
 
 
 def recording_stream(path, *, asynchronous=False):
-    from coach_api.views import get_graph_settings, microsoft_graph_token
+    from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_token
     base = get_graph_settings()['base_url'].rstrip('/')
     if urlsplit(base).scheme != 'https' or urlsplit(base).hostname != 'graph.microsoft.com':
         raise ValueError('Recording transport is unavailable.')

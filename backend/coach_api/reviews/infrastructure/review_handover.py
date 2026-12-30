@@ -99,7 +99,7 @@ def save_assignment(user, profile, fields, profile_fields):
         return blocked('assigned_coach_required')
     if not shared_assignment_database():
         return blocked('shared_database_verification_required')
-    from coach_api.views import lock_learner_calendar
+    from coach_api.calendar_booking.application.reservations import lock_learner_calendar
     with transaction.atomic(using='default'):
         lock_learner_calendar(profile.pk)
         stored_user = EnrolmentUser.all_learners.using('default').select_for_update().get(pk=user.pk)

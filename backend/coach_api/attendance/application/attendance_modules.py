@@ -3,7 +3,7 @@ from collections import defaultdict
 from hashlib import sha256
 
 from coach_api.attendance.infrastructure.attendance_detail import counted_history
-from coach_api.attendance.api.bulk_attendance import delivery_occurrences
+from coach_api.attendance.infrastructure.delivery_occurrences import delivery_occurrences
 
 
 def module_key(name):

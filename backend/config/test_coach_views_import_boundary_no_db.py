@@ -24,9 +24,6 @@ SKIPPED_DIRS = {'migrations', '__pycache__', 'node_modules', 'media', 'logs'}
 EXISTING = frozenset({
     'curriculum_api/management/commands/reapply_teams_meeting_options.py',
     'curriculum_api/management/commands/sync_teams_meeting_artifacts.py',
-    'curriculum_api/meetings/application/session_recordings_audit.py',
-    'learner_api/management/commands/sync_aptem_schedule.py',
-    'scripts/profile_bulk_attendance_context.py',
 })
 
 

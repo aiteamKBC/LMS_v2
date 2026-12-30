@@ -107,6 +107,7 @@ class ViewTests(unittest.TestCase):
         learner_package = ModuleType('learner_api')
         learner_package.coach_availability = availability
         for target in (patch.dict(sys.modules, {'coach_api': package, 'coach_api.views': views,
+                                                'coach_api.calendar_booking.application.reservations': views,
                                                 'learner_api': learner_package, 'learner_api.coach_availability': availability}),
                        patch.object(intro, 'account_for_token', return_value=ACCOUNT),
                        patch.object(intro, 'learner_and_owner', return_value=(LEARNER, 'coach@example.test', 'Example Coach')),

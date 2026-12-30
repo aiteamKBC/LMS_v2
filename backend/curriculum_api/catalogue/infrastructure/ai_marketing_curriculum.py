@@ -11,7 +11,10 @@ from django.db import connection, transaction
 
 from curriculum_api import programme_audit
 from curriculum_api import versioning
-from curriculum_api import views
+from curriculum_api.catalogue.infrastructure import authoring_storage
+from curriculum_api.catalogue.infrastructure import database_reads
+from curriculum_api.catalogue.infrastructure import row_queries
+from curriculum_api.catalogue.infrastructure import write_composition
 
 
 MODULE_ID = "MOD-AI-IN-MARKETING-MM"
@@ -206,19 +209,19 @@ def build_projection():
             "description": _text(row.get("description")),
             "expected_otjh": expected_otjh,
             "points": int(row.get("points") or 0),
-            "ksb_mappings": views.json_db_value([]),
+            "ksb_mappings": row_queries.json_db_value([]),
             "reflection_required": False,
             "workplace_evidence_required": False,
             "tutor_validation_required": False,
             "display_order": order,
-            "settings_json": views.json_db_value(_settings(row, raw, component_type)),
+            "settings_json": row_queries.json_db_value(_settings(row, raw, component_type)),
             "live_sessions_link": "",
             "status": "active",
         })
     return rows, components, total_otjh.quantize(Decimal("0.01"))
 
 
-def sync_projection():
+def sync_projection(*, invalidate_curriculum_cache):
     rows, components, total_otjh = build_projection()
     if not rows:
         raise RuntimeError("programme_audit.ai_in_marketing is missing or empty.")
@@ -232,7 +235,7 @@ def sync_projection():
     week = {
         "id": WEEK_ID, "module_catalogue_id": MODULE_ID, "week_number": 1,
         "title": "Learning content", "summary": MODULE_TITLE,
-        "learning_outcomes": views.json_db_value([]), "display_order": 1, "status": "active",
+        "learning_outcomes": row_queries.json_db_value([]), "display_order": 1, "status": "active",
     }
     # A projection of the audit table, not an authored edit -- so the trail says
     # the system imported it. Without this the wholesale delete-and-rewrite below
@@ -245,13 +248,13 @@ def sync_projection():
             'row_count': len(components),
         },
     ):
-        views.authoring_upsert(views.AUTHORING_MODULES_TABLE, ["module_catalogue_id"], module)
-        views.authoring_upsert(views.AUTHORING_WEEKS_TABLE, ["id"], week)
+        authoring_storage.authoring_upsert(database_reads.AUTHORING_MODULES_TABLE, ["module_catalogue_id"], module)
+        authoring_storage.authoring_upsert(database_reads.AUTHORING_WEEKS_TABLE, ["id"], week)
         # This audit table is authoritative, so stale rows from an earlier sync
         # must not remain visible to the learner.
-        views.authoring_delete(views.AUTHORING_COMPONENTS_TABLE, "module_catalogue_id = %s", [MODULE_ID])
-        views.authoring_bulk_upsert(views.AUTHORING_COMPONENTS_TABLE, ["id"], components)
+        write_composition.authoring_delete(database_reads.AUTHORING_COMPONENTS_TABLE, "module_catalogue_id = %s", [MODULE_ID])
+        authoring_storage.authoring_bulk_upsert(database_reads.AUTHORING_COMPONENTS_TABLE, ["id"], components)
         # Retire cached curriculum payloads and learner content rows; inside the
         # transaction, so the epoch moves only with the rewrite.
-        views.invalidate_curriculum_cache()
+        invalidate_curriculum_cache()
     return {"components": len(components), "total_otjh": float(total_otjh)}

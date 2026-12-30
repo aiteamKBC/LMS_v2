@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from azure.core.exceptions import ResourceNotFoundError
 
-from coach_api.views import get_graph_settings, microsoft_graph_request
+from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_request
 
 from ...session_archive import storage_client
 from ...meetings.domain.session_artifact_placement import recording_matches_occurrence
@@ -14,7 +14,8 @@ from ...meetings.infrastructure.session_component_identity import TIMEZONE_ALIAS
 from ...meetings.domain.session_graph import collection
 from ...session_results import read
 from ...teams_permission_check import read_only
-from ...views import launch_linked_live_occurrence, live_session_meeting_groups
+from curriculum_api.meetings.domain.attendance_policy import launch_linked_live_occurrence
+from curriculum_api.meetings.infrastructure.session_runtime import live_session_meeting_groups
 
 
 def _text(value):

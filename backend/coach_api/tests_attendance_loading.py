@@ -23,7 +23,9 @@ class AttendanceLoadingTests(SimpleTestCase):
         self.placements = [placement()]
         self.placement_patcher = patch.object(loading, 'attendance_placements', side_effect=lambda owner: (self.profiles, self.placements))
         self.context = self.placement_patcher.start()
-        patch('coach_api.views.authenticated_coach_email', return_value='selected@example.test').start()
+        owner = patch('coach_api.views.authenticated_coach_email', return_value='selected@example.test').start()
+        patch.object(loading, 'authenticated_coach_email', new=owner).start()
+        patch.object(bulk, 'authenticated_coach_email', new=owner).start()
         self.evidence = patch('learner_api.attendance_lectures.attendance_read_contract', return_value={
             'summary': {'attendanceRate': 95, 'present': 41, 'absent': 2, 'sessions': 43},
             'recentAttendance': [{'learnerId': '42', 'sessionId': str(i), 'sessionDate': f'2026-09-{8-i:02d}',

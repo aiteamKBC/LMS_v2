@@ -12,7 +12,7 @@ log = logging.getLogger("coach_api.review_transcript_pdf")
 
 
 def _combined_ids(request, record, event_key):
-    from coach_api.views import coach_meeting_transcript_selection, stored_coach_meeting_snapshot
+    from coach_api.meetings.infrastructure.stored_snapshots import coach_meeting_transcript_selection, stored_coach_meeting_snapshot
 
     if not event_key.startswith('imported-review:'):
         return coach_meeting_transcript_selection(record)['artifactIds']
@@ -42,8 +42,9 @@ def _combined_ids(request, record, event_key):
 @require_GET
 def coach_review_transcript_pdf(request, event_key, artifact_id):
     from coach_api.review_rescheduling import historical_content
-    from coach_api.views import (coach_meeting_artifact_record, coach_timetable_event_artifact_content,
-                        stored_coach_meeting_snapshot)
+    from coach_api.meetings.infrastructure.graph_snapshot import coach_meeting_artifact_record
+    from coach_api.timetable.api.event_views import coach_timetable_event_artifact_content
+    from coach_api.meetings.infrastructure.stored_snapshots import stored_coach_meeting_snapshot
 
     # The existing content endpoint enforces coach ownership, imported Review
     # association and exact current/previous session selection. Reuse it for

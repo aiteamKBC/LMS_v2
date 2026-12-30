@@ -160,12 +160,12 @@ class Command(BaseCommand):
 
     def _load_native(self, instance_id):
         import curriculum_api.review_management.infrastructure.instance_rows as review_infrastructure_instance_rows
-        from curriculum_api import views as curriculum_views
+        from curriculum_api.catalogue.domain import values as curriculum_values
 
         instance = review_infrastructure_instance_rows.get_review_instance(instance_id)
         if not instance:
             raise CommandError(f"Native review instance {instance_id} was not found.")
-        snapshot = curriculum_views.as_json_value(instance.get("definition_snapshot"), {})
+        snapshot = curriculum_values.as_json_value(instance.get("definition_snapshot"), {})
         if not snapshot.get("sections"):
             raise CommandError("The native instance has no frozen form definition to read.")
         rows = review_infrastructure_instance_rows.get_review_instance_answers(instance_id)
@@ -311,12 +311,12 @@ class Command(BaseCommand):
         this instance's frozen definition, so the report says what to re-enter."""
         if not field_ids:
             return {}
-        from curriculum_api import views as curriculum_views
+        from curriculum_api.catalogue.infrastructure import database_reads
 
         placeholders = ", ".join(["%s"] * len(field_ids))
-        rows = curriculum_views.fetch_all(
+        rows = database_reads.fetch_all(
             f"select id, title, field_type from "
-            f"{curriculum_views.table_name('review_fields')} where id in ({placeholders})",
+            f"{database_reads.table_name('review_fields')} where id in ({placeholders})",
             list(field_ids),
         )
         return {row["id"]: (row.get("title"), row.get("field_type")) for row in rows}

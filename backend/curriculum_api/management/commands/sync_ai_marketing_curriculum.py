@@ -2,6 +2,7 @@
 
 from django.core.management.base import BaseCommand, CommandError
 
+from curriculum_api.catalogue.api.cache_lifecycle import invalidate_curriculum_cache
 from curriculum_api.catalogue.infrastructure.ai_marketing_curriculum import build_projection, sync_projection
 
 
@@ -22,7 +23,7 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING("DRY RUN: pass --apply to write the curriculum projection."))
             return
 
-        result = sync_projection()
+        result = sync_projection(invalidate_curriculum_cache=invalidate_curriculum_cache)
         self.stdout.write(self.style.SUCCESS(
             f'COMMITTED: {result["components"]} components.'
         ))

@@ -14,7 +14,9 @@ def imported_context(record):
     Calendar keys discover candidates only. The existing Coach source reader
     and booking resolver establish the source/profile/owner association.
     """
-    from coach_api import views
+    from coach_api.caseload.infrastructure.aptem_ids import resolve_effective_aptem_ids
+    from coach_api.reviews.application.definitions import _imported_review_definition
+    from coach_api.shared.infrastructure.databases import get_learner_db_alias
     from learner_api.models import LearnerProfile
 
     link = reconciliation_links.for_calendar(record)
@@ -30,7 +32,7 @@ def imported_context(record):
         profile = meeting_profile(record)
         if profile is None:
             raise ReviewIdentityConflict('Meeting source cannot be verified.')
-        aptem, conflicts = views.resolve_effective_aptem_ids([profile], strict=True)
+        aptem, conflicts = resolve_effective_aptem_ids([profile], strict=True)
         if conflicts:
             raise ReviewIdentityConflict('Meeting source identities conflict.')
         if profile.pk not in aptem:
@@ -40,7 +42,7 @@ def imported_context(record):
                 or parts[1] not in {'mcm', 'progress-review'} or not parts[5].isdigit()):
             raise ReviewIdentityConflict('Imported meeting has no qualified source review key.')
         # Resolve the internal legacy source ID, never an equal-number profile.
-        with connections[views.get_learner_db_alias()].cursor() as cursor:
+        with connections[get_learner_db_alias()].cursor() as cursor:
             cursor.execute('SELECT aptem_review_id FROM "Learner".reviews WHERE id = %s AND learner_id = %s',
                            [int(parts[5]), profile.pk])
             rows = cursor.fetchall()
@@ -51,7 +53,7 @@ def imported_context(record):
     owner = record.owner_email.strip().casefold()
     # pdf_only selects the existing minimal source/identity read. It does not
     # generate a PDF, initialize a form, or perform progress/AI calculations.
-    definition = views._imported_review_definition(owner, key, pdf_only=True)
+    definition = _imported_review_definition(owner, key, pdf_only=True)
     if not definition:
         raise ReviewIdentityConflict('Imported review is unavailable to the owning Coach.')
     source, instance = definition['historicalReview'], definition['instance']

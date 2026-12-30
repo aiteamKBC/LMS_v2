@@ -343,7 +343,9 @@ class CalendarResponseTests(CurriculumCycleFixture, SimpleTestCase):
                 with self.subTest(kind=kind, excluded=excluded), override_settings(
                         LEARNER_CALENDAR_EXCLUDED_OCCURRENCE_IDS=excluded), \
                         patch('coach_api.live_session_outcomes._present_occurrences', return_value=set()), \
-                        patch('curriculum_api.recording_views.fully_watched_occurrences', return_value=set()):
+                        patch('curriculum_api.recording_views.fully_watched_occurrences', return_value=set()), \
+                        patch('curriculum_api.meetings.infrastructure.recording_watch_evidence.fully_watched_occurrences',
+                              return_value=set()):
                     body, collector = self._call([], _mirror(), live_events=events, kind=kind)
                     live = [e for e in body['events'] if e['source'] == 'live-session']
                     self.assertEqual(len(live), expected)

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from django.test import RequestFactory, SimpleTestCase
 
 from ... import views
+from .parity.composition_test_support import composition_fixture
 from ...catalogue.application import england_holidays
 from ... import country_calendars
 from ...catalogue.api import calendar_endpoints
@@ -32,9 +33,9 @@ class EnglandHolidayIsolationTests(SimpleTestCase):
             id TEXT, start_date TEXT, end_date TEXT, label TEXT, is_archived INTEGER
         )''')
         self.db.execute("INSERT INTO holidays VALUES ('manual:training', '2026-06-01', '2026-06-01', 'Staff training', 0)")
-        self.enterContext(patch.object(views, 'table_exists', side_effect=lambda name: name in {'england_holidays', 'holidays'}))
-        self.enterContext(patch.object(views, 'table_name', side_effect=lambda name: name))
-        self.enterContext(patch.object(views, 'fetch_all', side_effect=self.fetch_all))
+        self.enterContext(composition_fixture(views, 'table_exists', side_effect=lambda name: name in {'england_holidays', 'holidays'}))
+        self.enterContext(composition_fixture(views, 'table_name', side_effect=lambda name: name))
+        self.enterContext(composition_fixture(views, 'fetch_all', side_effect=self.fetch_all))
         self.enterContext(patch.object(views, 'authored_holiday_table_name', return_value='holidays'))
 
 

@@ -9,7 +9,11 @@ from learner_api.constants import ACCESS_CURRICULUM, ACCESS_FREE_COURSE_AUTHORIN
 from login.permissions import require_all_access
 from quiz_api.answer_keys import quiz_publication_error
 from quiz_api.history import is_question_reference_violation
-from quiz_api.views import _question_key_payload, _quiz_preview_payload, _quiz_questions_locked
+from quiz_api.question_editor import (
+    question_key_payload as _question_key_payload,
+    quiz_preview_payload as _quiz_preview_payload,
+    quiz_questions_locked as _quiz_questions_locked,
+)
 from . import free_course_authoring
 from ..application import free_course_quizzes as workflow
 from ..infrastructure import free_course_quizzes as storage

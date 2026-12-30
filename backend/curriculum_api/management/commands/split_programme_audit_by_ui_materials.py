@@ -113,7 +113,7 @@ class Command(BaseCommand):
                 self.replace_material_table(group['material'], group['assets'])
                 self.verify_material_table(group['material'], len(group['assets']))
                 if group['material']['key'] == 'ai-in-marketing':
-                    sync_ai_marketing_projection()
+                    sync_ai_marketing_projection(invalidate_curriculum_cache=curriculum_views.invalidate_curriculum_cache)
                 self.stdout.write(f'  verified {group["material"]["name"]}')
             if options['replace_legacy_tables']:
                 self.drop_legacy_tables(legacy)

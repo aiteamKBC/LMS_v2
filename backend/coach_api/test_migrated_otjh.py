@@ -77,7 +77,7 @@ class MigratedHoursTests(TestCase):
             is_active=True, definition_json={**deepcopy(DEFINITION), "otjh": {"expectedHours": 1.5, "countsTowardsOtjh": True}})
         self.source(1)
         self.overlay = self.make_overlay(1)
-        self.open_month = patch("curriculum_api.learner_activity_status.require_open_month")
+        self.open_month = patch("curriculum_api.reporting.infrastructure.open_month.require_open_month")
         self.open_month.start()
         self.addCleanup(self.open_month.stop)
 
@@ -120,7 +120,7 @@ class MigratedHoursTests(TestCase):
         self.overlay.template_snapshot["otjh"]["expectedHours"] = 10
         # A closed month cannot block correcting the separate review, because
         # neither its ledger allocation nor monthly signatures are being edited.
-        with patch("curriculum_api.learner_activity_status.require_open_month", side_effect=AssertionError("No hours write")):
+        with patch("curriculum_api.reporting.infrastructure.open_month.require_open_month", side_effect=AssertionError("No hours write")):
             self.finish(at=datetime(2026, 11, 1, 10, tzinfo=dtz.utc))
         self.assertEqual(hours.query(f'SELECT * FROM {hours.table("learner_progress_entries")}'), ledger)
         self.assertEqual(hours.query(f'SELECT * FROM {hours.table("learners")} ORDER BY id'), totals)
@@ -180,7 +180,7 @@ class MigratedHoursTests(TestCase):
 
     def test_closed_month_fails_without_changing_completion(self):
         from old_otjh.service import ServiceError
-        with patch("curriculum_api.learner_activity_status.require_open_month", side_effect=ServiceError("Month is signed")), self.assertRaisesMessage(ValueError, "signed"):
+        with patch("curriculum_api.reporting.infrastructure.open_month.require_open_month", side_effect=ServiceError("Month is signed")), self.assertRaisesMessage(ValueError, "signed"):
             self.finish()
         self.overlay.refresh_from_db()
         self.assertEqual(self.overlay.status, "awaiting-signature")
