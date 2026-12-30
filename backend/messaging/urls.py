@@ -1,0 +1,17 @@
+from django.urls import path
+
+from . import safety, views
+
+urlpatterns = [
+    path('session/', views.session),
+    path('directory/', views.people),
+    path('realtime/', views.connect),
+    path('threads/', views.threads),
+    path('threads/<uuid:thread_id>/messages/', views.messages),
+    path('threads/<uuid:thread_id>/read/', views.read),
+    path('messages/<int:message_id>/report/', safety.report),
+    path('blocks/', safety.blocks),
+    path('blocks/<int:learner_id>/', safety.unblock),
+    path('reports/', safety.reports),
+    path('reports/<int:report_id>/close/', safety.close),
+]

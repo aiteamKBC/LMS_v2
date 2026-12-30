@@ -1,0 +1,303 @@
+"""Chat API shared by the learner app and the coach page."""
+import functools
+import json
+import logging
+import re
+import uuid
+from datetime import timedelta
+
+from django.conf import settings
+from django.db import DatabaseError, connection, transaction
+from django.db.models import Count, F, OuterRef, Q, Subquery, Value
+from django.db.models.functions import Coalesce
+from django.http import JsonResponse
+from django.utils import timezone
+from django.views.decorators.csrf import csrf_exempt
+
+from . import realtime
+from .members import COACH, LEARNER, AccessError, Directory, authenticate
+from .models import Block, Message, ReadCursor, Thread
+
+logger = logging.getLogger(__name__)
+
+MAX_BODY = 4000
+MAX_REQUEST_BYTES = 64_000  # 4000 characters, even when every one is JSON-escaped
+PAGE_SIZE = 50
+SENDS_PER_MINUTE = 30
+SEND_LOCK = 0x4D534753  # advisory-lock namespace for one account's sends
+
+
+def error(message, status):
+    return JsonResponse({'error': message}, status=status)
+
+
+def endpoint(*methods, who=authenticate):
+    def decorate(view):
+        @csrf_exempt  # replaced by the X-Requested-With and Origin checks below
+        @functools.wraps(view)
+        def wrapped(request, *args, **kwargs):
+            try:
+                response = handle(request, *args, **kwargs)
+            except AccessError as exc:
+                response = error(exc.message, exc.status)
+            except (ValueError, TypeError, KeyError, RecursionError):
+                response = error('The request is invalid.', 400)
+            except DatabaseError:
+                logger.exception('Messaging database request failed.')
+                response = error('Messaging is temporarily unavailable.', 503)
+            response['Cache-Control'] = 'private, no-store'
+            return response
+
+        def handle(request, *args, **kwargs):
+            if not settings.MESSAGING_ENABLED:
+                return error('Messaging is not enabled yet.', 503)
+            if request.method not in methods:
+                return error('Method not allowed.', 405)
+            if request.method != 'GET':
+                if request.headers.get('X-Requested-With') != 'XMLHttpRequest':
+                    return error('Missing request security header.', 403)
+                origin = request.headers.get('Origin')
+                # The site itself, or an address the server is configured to trust when a proxy changes the host.
+                if origin and origin not in {request.build_absolute_uri('/').rstrip('/'), *settings.CSRF_TRUSTED_ORIGINS}:
+                    return error('Origin not permitted.', 403)
+            directory = Directory()
+            return view(request, who(request, directory), directory, *args, **kwargs)
+        return wrapped
+    return decorate
+
+
+def read_json(request):
+    if len(request.body) > MAX_REQUEST_BYTES:
+        raise ValueError
+    value = json.loads(request.body)
+    if not isinstance(value, dict):
+        raise ValueError
+    return value
+
+
+def only(data, *allowed):
+    """Refuse unknown fields, so a client can never believe it chose the sender."""
+    if set(data) - set(allowed):
+        raise ValueError
+
+
+def number(value):
+    if isinstance(value, bool) or not re.fullmatch(r'[0-9]{1,18}', str(value)):
+        raise ValueError
+    return int(value)
+
+
+@endpoint('GET')
+def session(request, person, directory):
+    return JsonResponse({
+        'accountId': str(person.account_id), 'role': person.kind, 'name': person.name,
+        'cohortId': person.cohort_id, 'groupId': person.group_id,
+        'groupName': directory.group_names([person.group_id]).get(person.group_id, ''),
+    })
+
+
+@endpoint('GET')
+def connect(request, person, directory):
+    """Where to listen for new messages, with a short-lived token for this sign-in."""
+    return JsonResponse(realtime.connection_details(request.login_session))
+
+
+@endpoint('GET')
+def people(request, person, directory):
+    coach = directory.coaches([person.coach_email]).get(person.coach_email) if person.kind == LEARNER else None
+    ids = directory.group_ids(person)
+    members, names = directory.groups(ids), directory.group_names(ids)
+    return JsonResponse({
+        'people': [{'id': str(peer.subject_id), 'name': peer.name} for peer in directory.peers(person)],
+        'coach': {'id': str(coach.subject_id), 'name': coach.name} if coach else None,
+        'groups': [{'id': value, 'name': names[value], 'memberCount': len(members[value])}
+                   for value in sorted(ids, key=lambda value: (names[value].casefold(), value))],
+    })
+
+
+def blocks_for(person):
+    return set(Block.objects.filter(Q(blocker_id=person.subject_id) | Q(blocked_id=person.subject_id))
+               .values_list('blocker_id', 'blocked_id'))
+
+
+def describe(threads, person, directory):
+    """The conversations this person may open now, with unread counts and last messages."""
+    directory.preload(threads)
+    visible = []
+    for thread in threads:
+        try:
+            visible.append((thread, directory.participants(thread, person)))
+        except AccessError:
+            continue
+    ids = [thread.pk for thread, _ in visible]
+    cursor = ReadCursor.objects.filter(thread_id=OuterRef('thread_id'), account_id=person.account_id)
+    unread = dict(Message.objects.filter(thread_id__in=ids).exclude(account_id=person.account_id)
+                  .alias(seen=Coalesce(Subquery(cursor.values('message_id')[:1]), Value(0)))
+                  .filter(id__gt=F('seen')).values('thread_id').annotate(total=Count('id'))
+                  .values_list('thread_id', 'total'))
+    blocks = blocks_for(person) if any(thread.kind == Thread.PEER for thread, _ in visible) else ()
+    latest = Message.objects.in_bulk([thread.last_message_id for thread, _ in visible if thread.last_message_id])
+    result = []
+    for thread, members in visible:
+        last = latest.get(thread.last_message_id)
+        item = {
+            'id': str(thread.pk), 'kind': thread.kind,
+            'name': (directory.group_names([thread.group_id])[thread.group_id] if thread.kind == Thread.GROUP
+                     else next(member.name for member in members if member.account_id != person.account_id)),
+            'unread': unread.get(thread.pk, 0), 'updatedAt': thread.updated_at.isoformat(),
+            'lastMessage': {'id': last.pk, 'body': last.body, 'sender': last.sender_name,
+                            'isMine': last.account_id == person.account_id,
+                            'createdAt': last.created_at.isoformat()} if last else None,
+        }
+        if thread.kind == Thread.GROUP:
+            item['groupId'] = thread.group_id
+        if thread.kind == Thread.COACH and person.kind == COACH:
+            item['recipientId'] = str(thread.learner_a)
+        item['canSend'] = True
+        if thread.kind == Thread.PEER:
+            other = thread.learner_b if thread.learner_a == person.subject_id else thread.learner_a
+            item['recipientId'] = str(other)
+            item['blockedByMe'] = (person.subject_id, other) in blocks
+            item['canSend'] = not item['blockedByMe'] and (other, person.subject_id) not in blocks
+        result.append(item)
+    return result
+
+
+def open_thread(person, directory, data):
+    kind = data['kind']
+    if kind == Thread.GROUP:
+        only(data, 'kind', 'groupId')
+        group = data.get('groupId', person.group_id if person.kind == LEARNER else None)
+        if not isinstance(group, str) or len(group) > 64 or group != group.strip():
+            raise ValueError
+        if group not in directory.group_ids(person):
+            raise AccessError()
+        return Thread(kind=kind, key=f'group:{group}', group_id=group)
+    if kind == Thread.PEER:
+        only(data, 'kind', 'recipientId')
+        if person.kind != LEARNER:
+            raise AccessError()
+        other = directory.learner(number(data['recipientId']))
+        if not person.group_id or other.group_id != person.group_id or other.subject_id == person.subject_id:
+            raise AccessError()
+        first, second = sorted([person.subject_id, other.subject_id])
+        return Thread(kind=kind, key=f'peer:{person.group_id}:{first}:{second}', group_id=person.group_id,
+                      learner_a=first, learner_b=second)
+    if kind == Thread.COACH:
+        only(data, 'kind', *(['recipientId'] if person.kind == COACH else []))
+        learner = person if person.kind == LEARNER else directory.learner(number(data['recipientId']))
+        coach = (directory.coach_for(learner) if person.kind == LEARNER
+                 else directory.coaches([learner.coach_email]).get(learner.coach_email))
+        if coach is None or (person.kind == COACH and coach.account_id != person.account_id):
+            raise AccessError()
+        return Thread(kind=kind, key=f'coach:{learner.subject_id}:{coach.subject_id}',
+                      learner_a=learner.subject_id, coach_id=coach.subject_id)
+    raise ValueError
+
+
+@endpoint('GET', 'POST')
+def threads(request, person, directory):
+    if request.method == 'POST':
+        wanted = open_thread(person, directory, read_json(request))
+        thread, _ = Thread.objects.get_or_create(key=wanted.key, defaults={
+            name: getattr(wanted, name) for name in ('kind', 'group_id', 'learner_a', 'learner_b', 'coach_id')})
+        found = describe([thread], person, directory)
+        if not found:
+            raise AccessError()
+        return JsonResponse(found[0])
+    groups = Q(kind=Thread.GROUP, group_id__in=directory.group_ids(person))
+    if person.kind == COACH:
+        mine = groups | Q(kind=Thread.COACH, coach_id=person.subject_id,
+                          learner_a__in=[learner.subject_id for learner in directory.assigned(person)])
+    else:
+        mine = groups | Q(kind=Thread.COACH, learner_a=person.subject_id)
+        if person.group_id:
+            mine |= Q(kind=Thread.PEER, group_id=person.group_id) & (
+                Q(learner_a=person.subject_id) | Q(learner_b=person.subject_id))
+    return JsonResponse({'threads': describe(list(Thread.objects.filter(mine).order_by('-updated_at', 'pk')), person, directory)})
+
+
+def thread_for(thread_id, person, directory):
+    # A missing conversation and somebody else's look the same to the caller.
+    thread = Thread.objects.filter(pk=thread_id).first()
+    if thread is None:
+        raise AccessError()
+    directory.participants(thread, person)
+    return thread
+
+
+def message_data(message, person):
+    mine = message.account_id == person.account_id
+    return {'id': message.pk, 'body': message.body, 'sender': message.sender_name,
+            'senderRole': message.sender_role, 'isMine': mine, 'createdAt': message.created_at.isoformat(),
+            # Lets the sender match a message to the one still waiting on their screen.
+            'clientId': str(message.client_id) if mine else None}
+
+
+def send(thread, person, text, client_id):
+    with transaction.atomic():
+        # One account's sends take turns, so parallel requests cannot pass the limit together.
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT pg_advisory_xact_lock(%s, hashint8(%s))', [SEND_LOCK, person.account_id])
+        # Sends in one conversation take turns too, which keeps message ids in reading order.
+        thread = Thread.objects.select_for_update().get(pk=thread.pk)
+        # Access may have changed since the request started. Look it up again.
+        members = Directory().participants(thread, person)
+        saved = Message.objects.filter(account_id=person.account_id, client_id=client_id).first()
+        if saved:
+            if saved.thread_id != thread.pk or saved.body != text:
+                return error('This send reference was already used for a different message.', 409)
+            return JsonResponse(message_data(saved, person))
+        if thread.kind == Thread.PEER and Block.objects.filter(
+                Q(blocker_id=thread.learner_a, blocked_id=thread.learner_b)
+                | Q(blocker_id=thread.learner_b, blocked_id=thread.learner_a)).exists():
+            return error('Messages cannot be sent in this conversation.', 403)
+        if Message.objects.filter(account_id=person.account_id,
+                                  created_at__gt=timezone.now() - timedelta(minutes=1)).count() >= SENDS_PER_MINUTE:
+            return error('Please wait a minute before sending another message.', 429)
+        saved = Message.objects.create(thread=thread, account_id=person.account_id, client_id=client_id, body=text,
+                                       sender_name=person.name, sender_role=person.kind)
+        previous = thread.last_message_id
+        thread.last_message_id, thread.updated_at = saved.pk, saved.created_at
+        thread.save(update_fields=['last_message_id', 'updated_at'])
+    # previousId lets a client notice that it missed one and fetch it.
+    realtime.announce(members, lambda member: {
+        'type': 'message', 'threadId': str(thread.pk), 'previousId': previous, 'message': message_data(saved, member)})
+    return JsonResponse(message_data(saved, person), status=201)
+
+
+@endpoint('GET', 'POST')
+def messages(request, person, directory, thread_id):
+    thread = thread_for(thread_id, person, directory)
+    if request.method == 'POST':
+        data = read_json(request)
+        only(data, 'body', 'clientId')
+        text = data['body']
+        if not isinstance(text, str) or len(text) > MAX_BODY or not text.strip() or '\x00' in text:
+            raise ValueError
+        return send(thread, person, text.strip(), uuid.UUID(str(data['clientId'])))
+    before = number(request.GET.get('before') or 0)
+    rows = thread.messages.order_by('-id')
+    if before:
+        rows = rows.filter(id__lt=before)
+    rows = list(rows[:PAGE_SIZE + 1])
+    more, rows = len(rows) > PAGE_SIZE, rows[:PAGE_SIZE]
+    return JsonResponse({'messages': [message_data(message, person) for message in reversed(rows)],
+                         'before': rows[-1].pk if more else None})
+
+
+@endpoint('POST')
+def read(request, person, directory, thread_id):
+    thread = thread_for(thread_id, person, directory)
+    data = read_json(request)
+    only(data, 'messageId')
+    value = number(data['messageId'])
+    if not thread.messages.filter(pk=value).exists():
+        raise ValueError
+    with transaction.atomic():
+        ReadCursor.objects.get_or_create(thread=thread, account_id=person.account_id)
+        cursor = ReadCursor.objects.select_for_update().get(thread=thread, account_id=person.account_id)
+        if value > cursor.message_id:  # a late request must not mark newer messages unread
+            cursor.message_id = value
+            cursor.save(update_fields=['message_id'])
+    return JsonResponse({'readThrough': cursor.message_id})

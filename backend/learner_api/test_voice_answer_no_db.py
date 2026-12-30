@@ -77,6 +77,20 @@ class VoiceAnswerTests(unittest.TestCase):
         client.moderations.create.assert_not_called()
         client.responses.create.assert_not_called()
 
+    def test_mixed_hints_do_not_force_commands_into_option_letters(self):
+        expected = 'option A, option one, option B, option two, again, skip'
+        for spoken in ('repeat', 'again', 'skip', 'option two', 'B.'):
+            with self.subTest(spoken=spoken):
+                client = openai(spoken)
+                result = load(client)['transcribe_voice_answer'](request(expected=expected))
+                client.audio.transcriptions.create.assert_called_once()
+                prompt = client.audio.transcriptions.create.call_args.kwargs['prompt']
+                self.assertIn(expected, prompt)
+                self.assertIn('exactly as spoken', prompt)
+                self.assertIn("Never turn short commands like 'repeat', 'again' or 'skip' into option letters", prompt)
+                self.assertIn('hints only', prompt)
+                self.assertEqual(result, {'status': 200, 'text': spoken, 'language': 'en-GB'})
+
     def test_recordings_the_endpoint_refuses_cost_nothing(self):
         cases = [
             (dict(audio=False), 400, 'missing_audio'),

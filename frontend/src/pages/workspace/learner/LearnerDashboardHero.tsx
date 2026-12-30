@@ -13,6 +13,7 @@ interface LearnerDashboardHeroProps {
   cohort: string;
   moduleLabel: string;
   modules: { id: string; title: string; href: string }[];
+  modulesReady: boolean;
   modulePlaceholder: ReactNode;
   allModulesHref: string;
   actionCards?: SeasonCardProps[];
@@ -34,11 +35,12 @@ interface LearnerDashboardHeroProps {
 
 /** Presentation only: placement, dates, status and navigation come from the dashboard. */
 export function LearnerDashboardHero(props: LearnerDashboardHeroProps) {
-  const { avatar, name, description, cohort, moduleLabel, modules, modulePlaceholder,
+  const { avatar, name, description, cohort, moduleLabel, modules, modulesReady, modulePlaceholder,
     allModulesHref, actionCards = [], employer, organization, coach, coachEmail, coachPhone, status, startDate, plannedEnd, loading,
     onContinue, onOpenMap, observerAction, readOnlyModules = false,
     handwritingText = { firstLine: 'Keep', secondLine: 'learning' } } = props;
   const tone = statusTone(status);
+  const noActiveModule = modulesReady && modules.length === 0;
   return (
     <header className={`${styles.hero} ${observerAction ? styles.observerHero : ''}`} aria-label="Learner programme">
       <div className={styles.artwork} aria-hidden="true" />
@@ -118,9 +120,14 @@ export function LearnerDashboardHero(props: LearnerDashboardHeroProps) {
           <div className={styles.moduleHeading}>
             <span className={styles.icon}><BookOpen aria-hidden="true" /></span>
             <h2>{moduleLabel}</h2>
-            {!readOnlyModules && <Link to={allModulesHref} className={styles.viewAll}>View all<ArrowRight aria-hidden="true" /></Link>}
+            {!readOnlyModules && !noActiveModule && <Link to={allModulesHref} className={styles.viewAll}>View all<ArrowRight aria-hidden="true" /></Link>}
           </div>
-          <div className={styles.moduleContent}>
+          {noActiveModule ? <>
+            <p className={styles.moduleEmpty} role="status">No active module</p>
+            {!readOnlyModules && <Link to={allModulesHref} className={styles.viewModules}>
+              View modules<ArrowRight aria-hidden="true" />
+            </Link>}
+          </> : <div className={styles.moduleContent}>
             <div className={styles.learningArtwork} aria-hidden="true">
               <span /><span /><span /><GraduationCap />
             </div>
@@ -136,7 +143,7 @@ export function LearnerDashboardHero(props: LearnerDashboardHeroProps) {
                 </Link>}
               </li>)}
             </ul> : <p className={styles.modulePlaceholder} role="status"><LoadingLabel>{modulePlaceholder}</LoadingLabel></p>}
-          </div>
+          </div>}
           <p className={styles.cardMotto}>Building your skills.</p>
         </section>
         {actionCards.length > 0 && <SeasonalHoverCards cards={actionCards} className={styles.actionCards} theme="hero" layout="inline" />}

@@ -134,7 +134,7 @@ def _module_payload(row, owner=None):
 #: Modules of a deleted programme, and soft-deleted modules, are not offerable.
 _LIVE_MODULE_SQL = """
     SELECT module_catalogue_id, title, group_name, programme_id, programme_name,
-           total_otjh, weeks_number, sessions_number, start_date, end_date, learner_roster_mode, source_type
+           total_otjh, weeks_number, sessions_number, start_date, end_date, learner_roster_mode, source_type, source_id
     FROM curriculum.modules
     WHERE deleted_at IS NULL AND NOT is_programme_deleted
 """
@@ -195,9 +195,8 @@ def _modules_by_id(module_ids, *, owner=None):
     return {m["moduleId"]: m for m in (_module_payload(r, owner) for r in rows) if m["moduleId"]}
 
 
-def _aptem_subject_modules(learner):
-    """Live curriculum modules for the subjects an imported learner is enrolled
-    in via Aptem, keyed by module id.
+def read_aptem_subject_rows(learner):
+    """Live curriculum rows matched to the learner's Aptem subjects.
 
     Learners imported from the Aptem snapshot (``enrolment."Created_users"`` rows
     carrying an ``aptem_id``) had their subjects injected through
@@ -214,12 +213,12 @@ def _aptem_subject_modules(learner):
     Manager Level 6") than the learner sits on, which is precisely why the
     programme-scoped picker never offered them.
 
-    Never raises: the audit database is a separate, optional connection, and a
-    plan must still open when it is unreachable.
+    The audit database is optional. An unavailable mirror leaves the stored
+    plan readable.
     """
     aptem_id = _s(getattr(learner, "aptem_id", ""))
     if not aptem_id:
-        return {}
+        return []
     try:
         with _audit_connection().cursor() as cursor:
             cursor.execute(
@@ -232,13 +231,17 @@ def _aptem_subject_modules(learner):
             titles = [_s(row[0]) for row in cursor.fetchall() if _s(row[0])]
     except Exception:
         logger.warning("Could not read Last_audit subjects for learner %s.", getattr(learner, "pk", "?"))
-        return {}
+        return []
     if not titles:
-        return {}
-    rows = _rows(
+        return []
+    return _rows(
         _LIVE_MODULE_SQL + " AND lower(btrim(title)) = ANY(%s)",
         [[t.strip().lower() for t in dict.fromkeys(titles)]],
     )
+
+
+def _aptem_subject_modules(learner):
+    rows = read_aptem_subject_rows(learner)
     return {m["moduleId"]: m for m in (_module_payload(r, _hours_owner(learner)) for r in rows) if m["moduleId"]}
 
 
