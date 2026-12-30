@@ -17,7 +17,7 @@ vi.mock('@/components/feature/WorkspaceShell', () => ({ WorkspaceShell: ({ child
 
 const at = (minute: number) => `2026-12-29T10:${String(minute).padStart(2, '0')}:00+00:00`;
 const message = (id: number, body: string, extra: Partial<ChatMessage> = {}): ChatMessage =>
-  ({ id, body, sender: 'Learner One', senderRole: 'learner', isMine: false, createdAt: at(id % 60), clientId: null, ...extra });
+  ({ id, body, sender: 'Learner One', senderRole: 'learner', isMine: false, createdAt: at(id % 60), clientId: null, replyTo: null, ...extra });
 const summary = ({ id, body, sender, isMine, createdAt }: ChatMessage) => ({ id, body, sender, isMine, createdAt });
 
 /** A small stand-in for the API. */
@@ -31,9 +31,10 @@ async function api(url: string, init: RequestInit = {}) {
   const reply = (data: unknown, status = 200) => ({ ok: status < 300, status, json: async () => data });
   if (server.fail && path.includes(server.fail)) return reply({ error: 'It broke.' }, 503);
   if (path === 'directory/') return reply({ coach: null, people: [{ id: '1', name: 'Learner One' }, { id: '2', name: 'Learner Two' }], groups: [{ id: 'G1', name: 'Group A', memberCount: 3 }] });
+  if (path === 'members/?groupId=G1') return reply({ members: [{ id: '9', name: 'Coach Me', role: 'coach', isMe: true }, { id: '1', name: 'Learner One', role: 'learner', isMe: false }, { id: '7', name: 'Not Mine', role: 'learner', isMe: false }] });
   if (path === 'threads/') {
     if (!body) return reply({ threads: server.threads });
-    const opened = { id: 'new', kind: 'coach', name: 'Learner Two', unread: 0, updatedAt: at(1), lastMessage: null, canSend: true, recipientId: body.recipientId } as ChatThread;
+    const opened = { id: 'new', kind: 'coach', name: 'Learner Two', unread: 0, updatedAt: at(1), lastMessage: null, canSend: true, seenThrough: 0, recipientId: body.recipientId } as ChatThread;
     server.threads = [...server.threads, opened];
     server.messages.new = [];
     return reply(opened);
@@ -51,13 +52,15 @@ async function api(url: string, init: RequestInit = {}) {
   await server.hold;
   const existing = all.find(item => item.clientId === body.clientId);
   if (existing) return reply(existing);
-  const saved = message(900 + server.calls.length, body.body, { isMine: true, sender: 'Coach', senderRole: 'coach', clientId: body.clientId });
+  const quoted = all.find(item => item.id === body.replyTo);
+  const saved = message(900 + server.calls.length, body.body, { isMine: true, sender: 'Coach', senderRole: 'coach', clientId: body.clientId,
+    replyTo: quoted ? { id: quoted.id, body: quoted.body, sender: quoted.sender, isMine: quoted.isMine } : null });
   all.push(saved);
   return reply(saved, 201);
 }
 
 const thread = (id: string, kind: 'group' | 'coach', other: string, unread: number, last: ChatMessage): ChatThread => ({
-  id, kind, name: other, unread, updatedAt: last.createdAt, lastMessage: summary(last), canSend: true,
+  id, kind, name: other, unread, updatedAt: last.createdAt, lastMessage: summary(last), canSend: true, seenThrough: 0,
   ...(kind === 'group' ? { groupId: other } : { recipientId: other }),
 });
 
@@ -90,12 +93,53 @@ const badge = () => screen.getAllByRole('link', { name: /Messages/ })[0].textCon
 
 it('puts unread first, includes learners with no conversation, and searches', async () => {
   await show();
-  expect(rows().map(row => row?.match(/^(Learner One|Learner Two|Group A)/)?.[0])).toEqual(['Learner One', 'Group A', 'Learner Two']);
+  expect(rows().map(row => row?.match(/Learner One|Learner Two|Group A/)?.[0])).toEqual(['Learner One', 'Group A', 'Learner Two']);
   expect(badge()).toBe('Messages1 unread');
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'two' } });
   expect(rows()).toHaveLength(1);
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nobody' } });
   expect(screen.getByText(/matches “nobody”/)).toBeTruthy();
+});
+
+it('narrows the list to unread or groups and keeps the open one after it is read', async () => {
+  await show();
+  const names = () => rows().map(row => row?.match(/Learner One|Learner Two|Group A/)?.[0]);
+  fireEvent.click(screen.getByRole('button', { name: 'Groups' }));
+  expect(names()).toEqual(['Group A']);
+  fireEvent.click(screen.getByRole('button', { name: 'Unread' }));
+  expect(names()).toEqual(['Learner One']);
+  await open(/^Learner One/);
+  await waitFor(() => expect(badge()).toBe('Messages'));
+  expect(names()).toEqual(['Learner One']);
+});
+
+it('names a run of messages once and adds an emoji where the cursor is', async () => {
+  server.messages.g = [message(5, 'First'), message(6, 'Second'), message(20, 'Much later')];
+  await show();
+  await open(/^Group A/);
+  const log = within(await screen.findByRole('log'));
+  await log.findByText('Second');
+  expect(log.getAllByText('Learner One').map(item => item.className === 'sr-only')).toEqual([false, true, false]);
+  const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: /^Message to/ });
+  fireEvent.change(box, { target: { value: 'Well done' } });
+  box.setSelectionRange(4, 4);
+  fireEvent.click(screen.getByRole('button', { name: 'Emoji' }));
+  fireEvent.click(screen.getByRole('button', { name: '🎉' }));
+  expect(box.value).toBe('Well🎉 done');
+  expect(screen.queryByRole('group', { name: 'Choose an emoji' })).toBeNull();
+});
+
+it('shows who is in a group and opens a learner from there', async () => {
+  await show();
+  await open(/^Group A/);
+  fireEvent.click(screen.getByRole('button', { name: 'Group · 3 members' }));
+  const members = within(await screen.findByRole('list', { name: 'Group members' }));
+  expect(members.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Coach MeCoach · You', 'Learner One', 'Not Mine']);
+  // Somebody else's learner is listed but cannot be opened.
+  expect(members.getAllByRole('button').map(item => item.textContent)).toEqual(['Learner One']);
+  fireEvent.click(members.getByRole('button'));
+  expect(await screen.findByRole('textbox', { name: 'Message to Learner One' })).toBeTruthy();
+  expect(screen.queryByRole('list', { name: 'Group members' })).toBeNull();
 });
 
 it('marks an opened conversation as read once', async () => {
@@ -127,6 +171,54 @@ it('reloads when a live message shows that one was missed', async () => {
   server.messages.g.push(message(8, 'Missed'), message(9, 'After it'));
   await arrive('g', 8, server.messages.g[3]);
   expect(await within(screen.getByRole('log')).findByText('Missed')).toBeTruthy();
+});
+
+it('replies to a message, keeps the reply with the draft, and sends it once', async () => {
+  await show();
+  await open(/^Group A/);
+  await screen.findByText('Old group text');
+  fireEvent.click(screen.getAllByRole('button', { name: 'Reply to Learner One' })[0]);
+  const box = () => screen.getByRole('textbox', { name: /^Message to/ });
+  fireEvent.change(box(), { target: { value: 'My answer' } });
+  // The same text without its quote could mean something else, so both survive a change of conversation.
+  await open(/^Learner One/);
+  expect(screen.queryByRole('group', { name: 'Replying to' })).toBeNull();
+  await open(/^Group A/);
+  expect(within(screen.getByRole('group', { name: 'Replying to' })).getByText('Old group text')).toBeTruthy();
+  fireEvent.keyDown(box(), { key: 'Enter' });
+  expect(screen.queryByRole('group', { name: 'Replying to' })).toBeNull();
+  await waitFor(() => expect(screen.queryByText('Sending…')).toBeNull());
+  expect(server.messages.g.find(item => item.body === 'My answer')?.replyTo?.id).toBe(1);
+  expect(within(screen.getByRole('log')).getByTitle('Go to this message').textContent).toContain('Old group text');
+  // The next message is not a reply.
+  write('Something else');
+  await waitFor(() => expect(server.messages.g.find(item => item.body === 'Something else')?.replyTo).toBeNull());
+});
+
+it('cancels a reply with Escape and keeps the text', async () => {
+  await show();
+  await open(/^Learner One/);
+  fireEvent.click(await screen.findByRole('button', { name: 'Reply to Learner One' }));
+  const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: /^Message to/ });
+  fireEvent.change(box, { target: { value: 'Keep me' } });
+  fireEvent.keyDown(box, { key: 'Escape' });
+  expect(screen.queryByRole('group', { name: 'Replying to' })).toBeNull();
+  expect(box.value).toBe('Keep me');
+});
+
+it('marks my messages as read when everyone has read them', async () => {
+  server.messages.g = [message(1, 'Mine first', { isMine: true }), message(2, 'Mine second', { isMine: true })];
+  server.threads[0] = { ...server.threads[0], seenThrough: 1, lastMessage: summary(server.messages.g[1]) };
+  await show();
+  await open(/^Group A/);
+  const log = within(await screen.findByRole('log'));
+  await log.findByText('Mine second');
+  expect([log.getAllByText('Read').length, log.getAllByText('Sent').length]).toEqual([1, 1]);
+  const before = server.calls.length;
+  await act(async () => live.handlers.onRead({ type: 'read', threadId: 'g', seenThrough: 2 }));
+  await act(async () => live.handlers.onRead({ type: 'read', threadId: 'g', seenThrough: 1 })); // late
+  expect(log.getAllByText('Read')).toHaveLength(2);
+  expect(server.calls.length).toBe(before);
 });
 
 it('starts a conversation only when the first message is sent', async () => {

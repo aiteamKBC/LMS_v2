@@ -5,6 +5,7 @@ from . import safety, views
 urlpatterns = [
     path('session/', views.session),
     path('directory/', views.people),
+    path('members/', views.group_members),
     path('realtime/', views.connect),
     path('threads/', views.threads),
     path('threads/<uuid:thread_id>/messages/', views.messages),

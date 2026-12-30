@@ -24,7 +24,7 @@ class FakeSocket {
 const details = { enabled: true, url: 'wss://live.test/event/realtime', host: 'api.test', channel: '/messaging/one', token: 'claims.sig', renewAfterSeconds: 600 };
 const fetchMock = vi.fn();
 const reply = (body: unknown, status = 200) => ({ ok: status === 200, status, json: async () => body });
-const handlers = { onMessage: vi.fn(), onSync: vi.fn(), onStatus: vi.fn() };
+const handlers = { onMessage: vi.fn(), onRead: vi.fn(), onSync: vi.fn(), onStatus: vi.fn() };
 const settle = () => vi.advanceTimersByTimeAsync(0);
 const socket = () => FakeSocket.all[FakeSocket.all.length - 1];
 let hidden = false;
@@ -59,6 +59,10 @@ it('subscribes to its own channel, then syncs and passes on messages', async () 
   const message = { type: 'message', threadId: 't', previousId: null, message: { id: 1, body: 'سلام' } };
   socket().receive({ type: 'data', id: 'messages', event: [JSON.stringify(message)] });
   expect(handlers.onMessage).toHaveBeenCalledWith(message);
+  const read = { type: 'read', threadId: 't', seenThrough: 1 };
+  socket().receive({ type: 'data', id: 'messages', event: [JSON.stringify(read), JSON.stringify({ type: 'later' })] });
+  expect(handlers.onRead.mock.calls).toEqual([[read]]);
+  expect(handlers.onMessage).toHaveBeenCalledTimes(1);
 });
 
 it('makes no request while idle except the ten-minute renewal', async () => {

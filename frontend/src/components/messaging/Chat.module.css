@@ -1,0 +1,42 @@
+/* The workspace themes style every button, box and heading with !important, so
+   the few rules a chat needs to be compact are important here too. */
+.chat { --paper: #f1edf7; --mine: #4f2d7f; --other: #ffffff; --chosen: #e9e1f6; --hover: #f6f2fb; }
+:global(html[data-theme='dark']) .chat { --paper: #17131f; --mine: #6941a5; --other: #2a2436; --chosen: #3a2f50; --hover: #2a2436; }
+
+.chat button { transform: none !important; box-shadow: none !important; }
+.chat h2 { font-size: 0.95rem !important; line-height: 1.3 !important; }
+
+/* One colour per person or group, dark enough for white initials. */
+.c0 { --tone: #6d3fc0; } .c1 { --tone: #0f766e; } .c2 { --tone: #b4430f; } .c3 { --tone: #1d5fc4; } .c4 { --tone: #a8296f; } .c5 { --tone: #4d6b12; }
+.avatar { display: flex; flex: none; align-items: center; justify-content: center; width: 2.75rem; height: 2.75rem; border-radius: 999px; background: var(--tone); color: #fff; font-size: 0.85rem; font-weight: 600; }
+.small { width: 1.9rem; height: 1.9rem; font-size: 0.65rem; }
+.name { color: var(--tone); font-size: 0.75rem; font-weight: 700; }
+:global(html[data-theme='dark']) .name { color: color-mix(in srgb, var(--tone) 45%, #fff); }
+
+.row { display: flex; width: 100%; align-items: center; gap: 0.75rem; padding: 0.55rem 0.75rem; border-radius: 0.75rem !important; text-align: left; }
+.row:hover { background: var(--hover); }
+.row[aria-current='true'] { background: var(--chosen); }
+.chip { min-height: 1.9rem !important; padding: 0 0.8rem; border-radius: 999px !important; background: var(--hover); font-size: 0.75rem !important; font-weight: 600; }
+.chip[aria-pressed='true'] { background: var(--mine); color: #fff; }
+
+.paper { background: var(--paper); }
+.day { padding: 0.25rem 0.75rem; border-radius: 999px; background: var(--other); font-size: 0.7rem; font-weight: 600; }
+.bubble { display: flex; flex-wrap: wrap; align-items: flex-end; column-gap: 0.6rem; min-width: 0; padding: 0.4rem 0.7rem; border-radius: 0.9rem; background: var(--other); font-size: 0.9rem; line-height: 1.4; }
+.mine { background: var(--mine); color: #fff; }
+.first { border-top-left-radius: 0.2rem; }
+.mine.first { border-top-left-radius: 0.9rem; border-top-right-radius: 0.2rem; }
+.meta { display: inline-flex; align-items: center; gap: 0.2rem; margin-left: auto; font-size: 0.68rem; opacity: 0.8; }
+
+.round { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 2.75rem; height: 2.75rem; min-height: 0 !important; padding: 0 !important; border-radius: 999px !important; }
+.tiny { width: 2rem; height: 2rem; }
+/* Shown on hover or focus with a mouse, always on a touch screen. */
+@media (hover: hover) { .onHover { opacity: 0; } .line:hover .onHover, .onHover:focus-visible, .onHover[aria-expanded='true'] { opacity: 1; } }
+.box { height: 2.75rem; min-height: 2.75rem !important; max-height: 9rem; padding: 0.6rem 1rem !important; border-radius: 1.4rem !important; font-size: 0.95rem !important; line-height: 1.4 !important; resize: none; }
+.emoji { width: 2.25rem; height: 2.25rem; min-height: 0 !important; padding: 0 !important; font-size: 1.25rem !important; }
+.emoji:hover { background: var(--hover); }
+
+.quote { display: block; width: 100%; min-width: 0; min-height: 0 !important; margin: 0.1rem 0 0.25rem; padding: 0.3rem 0.6rem !important; border-left: 3px solid var(--tone); border-radius: 0.4rem !important; background: var(--hover); color: inherit; text-align: left; }
+.mine .quote { border-left-color: #d9c7f5; background: rgb(255 255 255 / 0.14); }
+.mine .quote .name { color: #e6daf9; }
+.read { color: #7dd3fc; }
+.found { outline: 3px solid var(--mine); outline-offset: 2px; }

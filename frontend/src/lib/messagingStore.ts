@@ -1,17 +1,17 @@
 // ============================================================================
 // One live chat connection and one conversation list per browser tab, shared by
-// the coach sidebar's unread count and the Messages page.
+// the sidebar's unread count and the Messages page.
 //
 // Outside React because the workspace shell is remounted on every route change,
 // which would otherwise reconnect and reload each time. Nothing here polls.
 // ============================================================================
-import { fetchDirectory, fetchThreads, openThread, postMessage, postRead, ChatError, type ChatDirectory, type ChatMessage, type ChatThread } from '@/api/messaging';
+import { blockLearner, fetchDirectory, fetchThreads, openThread, postMessage, postRead, unblockLearner, ChatError, type ChatDirectory, type ChatMessage, type ChatThread, type QuotedMessage } from '@/api/messaging';
 import { listenForMessages, type RealtimeMessage, type RealtimeStatus } from '@/api/messagingRealtime';
 
-/** A group or a learner. It may not have a conversation yet. */
-export interface ChatTarget { key: string; groupId?: string; recipientId?: string }
+/** A group or a person. It may not have a conversation yet. */
+export interface ChatTarget { key: string; kind: ChatThread['kind']; groupId?: string; recipientId?: string }
 
-export interface OutgoingMessage { clientId: string; body: string; failed: string | null }
+export interface OutgoingMessage { clientId: string; body: string; replyTo: QuotedMessage | null; failed: string | null }
 
 export interface MessagingState {
   status: RealtimeStatus;
@@ -42,8 +42,8 @@ let sending: Record<string, Promise<void>> = {};
 const views = new Set<() => void>();
 const listeners = new Set<Listener>();
 
-/** Unsent text by target key. Not in `state`, so typing does not redraw the list. */
-export const drafts = new Map<string, string>();
+/** Unsent text, and the message it answers, by target key. Not in `state`, so typing does not redraw the list. */
+export const drafts = new Map<string, { body: string; replyTo: QuotedMessage | null }>();
 
 function set(change: Partial<MessagingState>) {
   state = { ...state, ...change };
@@ -58,7 +58,8 @@ export function subscribeMessaging(view: () => void) { views.add(view); return (
 export function onChatUpdate(listener: Listener) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 
 export const targetKey = (thread: ChatThread) =>
-  (thread.kind === 'group' ? `group:${thread.groupId}` : `learner:${thread.recipientId}`);
+  (thread.kind === 'group' ? `group:${thread.groupId}`
+    : thread.recipientId ? `learner:${thread.recipientId}` : 'coach'); // a learner's coach has no recipientId
 
 export function refreshThreads(): Promise<void> {
   if (loading) { outdated = true; return loading; }
@@ -116,6 +117,7 @@ function listen() {
   const first = window.setTimeout(() => { if (!state.threads) void refreshThreads(); }, FIRST_LOAD_MS);
   const end = listenForMessages({
     onMessage: receive,
+    onRead: ({ threadId, seenThrough }) => update(threadId, thread => ({ seenThrough: Math.max(thread.seenThrough, seenThrough) })),
     onSync: () => { window.clearTimeout(first); void refreshThreads(); emit({}); },
     onStatus: status => {
       if (status !== state.status) set({ status });
@@ -167,29 +169,47 @@ function setOutgoing(key: string, change: (items: OutgoingMessage[]) => Outgoing
 export const discardMessage = (key: string, clientId: string) =>
   setOutgoing(key, items => items.filter(item => item.clientId !== clientId));
 
+/** The conversation with this target, started if there is none yet. Null when the account changed meanwhile. */
+async function threadFor(target: ChatTarget): Promise<ChatThread | null> {
+  const mine = generation;
+  const thread = state.threads?.find(item => targetKey(item) === target.key);
+  if (thread) return thread;
+  const opened = await openThread(target);
+  if (mine !== generation) return null;
+  if (loading) outdated = true;
+  if (!state.threads?.some(item => item.id === opened.id)) set({ threads: [opened, ...(state.threads ?? [])] });
+  return opened;
+}
+
+/** Block or unblock a classmate. The conversation is what carries the state, so one is started if needed. */
+export async function setBlocked(target: ChatTarget, blocked: boolean) {
+  const mine = generation;
+  const thread = await threadFor(target);
+  if (!thread || !target.recipientId) return;
+  await (blocked ? blockLearner : unblockLearner)(target.recipientId);
+  if (mine !== generation) return;
+  // The other learner may have a block of their own, which only the server knows.
+  update(thread.id, () => ({ blockedByMe: blocked, canSend: false }));
+  await refreshThreads();
+}
+
 /** Send, or try again when `clientId` is one that failed. Messages to one target go in order. */
-export function sendMessage(target: ChatTarget, body: string, clientId: string = crypto.randomUUID()): Promise<void> {
+export function sendMessage(target: ChatTarget, body: string, replyTo: QuotedMessage | null = null, clientId: string = crypto.randomUUID()): Promise<void> {
   const { key } = target;
   const mine = generation;
   setOutgoing(key, items => (items.some(item => item.clientId === clientId)
     ? items.map(item => (item.clientId === clientId ? { ...item, failed: null } : item))
-    : [...items, { clientId, body, failed: null }]));
+    : [...items, { clientId, body, replyTo, failed: null }]));
   const attempt = async () => {
     if (mine !== generation) return;
     try {
-      let thread = state.threads?.find(item => targetKey(item) === key);
-      if (!thread) {
-        const opened = await openThread(target);
-        if (mine !== generation) return;
-        thread = opened;
-        if (loading) outdated = true;
-        if (!state.threads?.some(item => item.id === opened.id)) set({ threads: [opened, ...(state.threads ?? [])] });
-      }
+      const thread = await threadFor(target);
+      if (!thread) return;
       const { id } = thread;
-      const saved = await postMessage(id, body, clientId);
+      const saved = await postMessage(id, body, clientId, replyTo?.id);
       if (mine !== generation) return;
       emit({ threadId: id, message: saved });
-      update(id, ({ lastMessage }) => (lastMessage && lastMessage.id >= saved.id ? {} : latest(saved)));
+      update(id, ({ lastMessage }) => ({ canSend: true, ...(lastMessage && lastMessage.id >= saved.id ? {} : latest(saved)) }));
       discardMessage(key, clientId);
     } catch (reason) {
       if (mine !== generation) return;

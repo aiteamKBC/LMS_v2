@@ -4,10 +4,13 @@ For the Flutter developer. It covers what the app needs for group, coach and
 classmate chat. The JSON responses were captured from the API running with
 made-up people.
 
-**Status, 29 December 2026:** the API works and is tested on a local machine. It
+**Status, 30 December 2026:** the API works and is tested on a local machine. It
 is not deployed, so there is no server to call yet. You can build the models,
 screens and API client from this file now. The staging address and test accounts
 will follow. Push notifications are not built yet (see the end).
+
+**Added on 30 December:** `GET members/`, `replyTo` on messages, and read ticks
+(`seenThrough` and the live `read` event).
 
 ## Contents
 
@@ -101,6 +104,7 @@ connection and clear chat data from the phone when the user signs out.
 |---|---|---|
 | GET | `session/` | The signed-in person |
 | GET | `directory/` | Classmates, coach and groups |
+| GET | `members/` | People in a group |
 | GET | `threads/` | All conversations |
 | POST | `threads/` | Open a conversation |
 | GET | `threads/{threadId}/messages/` | Read messages |
@@ -158,7 +162,7 @@ learner has no group, and always `""` for a coach.
 
 - `people`: active classmates in the same group. The learner is not in the list.
 - `coach`: `null` when no coach is confirmed.
-- `memberCount`: learners and coaches together, including this learner.
+- `memberCount`: learners and coaches together, including this learner. Their names are in `members/`.
 
 A learner with no group gets empty lists. This is not an error; coach chat still
 works if they have a coach:
@@ -173,6 +177,23 @@ works if they have a coach:
 
 Show group names from the API. Do not keep your own copy: a learner can move to
 another group, and the server then changes what they can see.
+
+### `GET members/`
+
+The people in the learner's own group, coaches first. A coach must say which
+group: `members/?groupId=G1`. Load it when the learner opens the list.
+
+```json
+{
+  "members": [
+    {"id": "900", "name": "Coach 900", "role": "coach", "isMe": false},
+    {"id": "1", "name": "Learner 1", "role": "learner", "isMe": true},
+    {"id": "2", "name": "Learner 2", "role": "learner", "isMe": false}
+  ]
+}
+```
+
+A group this person is not in, or having no group, gives 403.
 
 ## 5. Conversations
 
@@ -203,6 +224,7 @@ that, always with 200. It is safe to call again. Response for a classmate:
   "unread": 0,
   "updatedAt": "2026-12-29T09:02:17.015410+00:00",
   "lastMessage": null,
+  "seenThrough": 0,
   "canSend": true,
   "recipientId": "2",
   "blockedByMe": false
@@ -231,6 +253,7 @@ it with `POST threads/`, so also offer the group, coach and classmates from
         "isMine": false,
         "createdAt": "2026-12-29T09:02:18.971216+00:00"
       },
+      "seenThrough": 0,
       "canSend": true,
       "recipientId": "2",
       "blockedByMe": false
@@ -248,6 +271,7 @@ it with `POST threads/`, so also offer the group, coach and classmates from
         "isMine": false,
         "createdAt": "2026-12-29T09:02:18.319572+00:00"
       },
+      "seenThrough": 1,
       "groupId": "G1",
       "canSend": true
     },
@@ -258,6 +282,7 @@ it with `POST threads/`, so also offer the group, coach and classmates from
       "unread": 0,
       "updatedAt": "2026-12-29T09:02:16.915569+00:00",
       "lastMessage": null,
+      "seenThrough": 0,
       "canSend": true
     }
   ]
@@ -269,6 +294,7 @@ it with `POST threads/`, so also offer the group, coach and classmates from
 | `name` | The group's name, or the other person's name |
 | `unread` | Messages from other people that this person has not read |
 | `lastMessage` | `null` when there are no messages. Its `id` lets you compare it with a live message |
+| `seenThrough` | The last message that everyone else in the conversation has read, or 0. See [Read ticks](#read-ticks) |
 | `canSend` | `false` when either classmate has blocked the other. Hide the message box |
 | `groupId` | Only in `group` |
 | `recipientId`, `blockedByMe` | Only in `peer`. A coach also gets `recipientId`, the learner, in `coach` |
@@ -289,7 +315,8 @@ Returns up to 50 messages, oldest first.
       "senderRole": "learner",
       "isMine": true,
       "createdAt": "2026-12-29T09:02:17.619801+00:00",
-      "clientId": "48b59afd-b086-47f4-a548-2e5dceedcb95"
+      "clientId": "48b59afd-b086-47f4-a548-2e5dceedcb95",
+      "replyTo": null
     },
     {
       "id": 2,
@@ -298,7 +325,13 @@ Returns up to 50 messages, oldest first.
       "senderRole": "coach",
       "isMine": false,
       "createdAt": "2026-12-29T09:02:18.319572+00:00",
-      "clientId": null
+      "clientId": null,
+      "replyTo": {
+        "id": 1,
+        "body": "Hello everyone",
+        "sender": "Learner 1",
+        "isMine": true
+      }
     }
   ],
   "before": null
@@ -322,7 +355,8 @@ To load older messages, pass the `before` number you received:
   "senderRole": "learner",
   "isMine": true,
   "createdAt": "2026-12-29T09:02:17.619801+00:00",
-  "clientId": "48b59afd-b086-47f4-a548-2e5dceedcb95"
+  "clientId": "48b59afd-b086-47f4-a548-2e5dceedcb95",
+  "replyTo": null
 }
 ```
 
@@ -330,10 +364,16 @@ To load older messages, pass the `before` number you received:
 - `clientId`: a new UUID for each message. **Save it with the pending message and reuse it on every retry.**
   The first save returns 201. A retry of a saved message returns 200 with the same message, so nothing is sent twice.
 - `clientId` is returned on the person's own messages, here, in the message list and live. It is `null` on everyone else's.
+- `replyTo`: optional. The `id` of the message this one answers. It must be in the same conversation, otherwise the answer is 400.
+  Leave it out, or send `null`, for an ordinary message. Keep it the same on every retry.
 - The limit is 30 messages a minute for each person.
 
+In a response, `replyTo` is `null` or the start of the answered message (up to 200
+characters), its sender and whether this person wrote it. Show it above the text.
+You do not need to have the original message loaded.
+
 If the network fails, show the message as not sent and retry with the same
-`clientId` and the same text. Reusing a `clientId` with different text returns 409.
+`clientId`, text and `replyTo`. Reusing a `clientId` with a different text or `replyTo` returns 409.
 
 ### `POST threads/{threadId}/read/`
 
@@ -351,7 +391,20 @@ Call it when the user has seen the newest message in an open conversation.
 
 Everything up to that message is marked as read. An older `messageId` never makes
 messages unread again. Call it once for the newest message, not for each one.
-There is no "seen by" information for other people.
+
+### Read ticks
+
+For the person's own messages, compare the message `id` with the conversation's `seenThrough`:
+
+| Condition | Show |
+|---|---|
+| Not saved yet | A clock |
+| `id` is greater than `seenThrough` | One tick: sent |
+| `id` is `seenThrough` or lower | Two ticks: read |
+
+In a group, "read" means that **everyone** now in the group has read it. A new
+member who has not opened the group yet brings its ticks back to one until they
+do. The API does not say who has read a message.
 
 ## 7. Report and block
 
@@ -464,7 +517,7 @@ Then exchange these messages:
 | App sends | `{"type": "subscribe", "id": "messages", "channel": "<channel>", "authorization": {"host": "<host>", "Authorization": "<token>"}}` |
 | App receives | `{"type": "subscribe_success", "id": "messages"}` |
 | App receives | `{"type": "ka"}` about once a minute. Ignore it |
-| App receives | `{"type": "data", "id": "messages", "event": [...]}` for each new message |
+| App receives | `{"type": "data", "id": "messages", "event": [...]}` for each new message or read tick |
 
 A `type` ending in `error` means it failed. Close and reconnect as in step 4.
 
@@ -487,7 +540,13 @@ the open conversation once. This picks up anything sent while disconnected.
     "senderRole": "coach",
     "isMine": false,
     "createdAt": "2026-12-29T09:02:18.319572+00:00",
-    "clientId": null
+    "clientId": null,
+    "replyTo": {
+      "id": 1,
+      "body": "Hello everyone",
+      "sender": "Learner 1",
+      "isMine": true
+    }
   }
 }
 ```
@@ -503,7 +562,21 @@ For each one:
 `clientId` matches a message still waiting on the screen, replace the waiting one.
 Otherwise the user sees the message twice.
 
-Only new messages arrive live. A block, a read on another phone or a change of
+**Read ticks** arrive the same way, with a different `type`. They go only to the
+people whose own messages have just been read:
+
+```json
+{
+  "type": "read",
+  "threadId": "e8d3932f-659f-466a-a296-5948dc7b1146",
+  "seenThrough": 2
+}
+```
+
+Keep the larger of this and the `seenThrough` you hold. Ignore any `type` you do
+not know, because more may be added.
+
+Nothing else arrives live. A block, a read on another phone or a change of
 group does not. You see those the next time you load `threads/`.
 
 ### Step 4: keep it healthy
@@ -536,6 +609,7 @@ IOWebSocketChannel listen(
   Map<String, dynamic> details, {
   required void Function() onReady,
   required void Function(Map<String, dynamic>) onMessage,
+  required void Function(Map<String, dynamic>) onRead,
   required void Function() onLost,
 }) {
   final authorization = {
@@ -567,6 +641,7 @@ IOWebSocketChannel listen(
       for (final item in frame['event'] as List) {
         final event = jsonDecode(item as String) as Map<String, dynamic>;
         if (event['type'] == 'message') onMessage(event);
+        if (event['type'] == 'read') onRead(event);
       }
     } else if (type.endsWith('error')) {
       socket.sink.close(); // onDone runs next
@@ -603,7 +678,7 @@ Decide by the status code, not by the text, which may change.
 | 403 | Not allowed, or no longer a member. A wrong ID also gives 403 | Reload `threads/`. If the conversation is gone, close it. If it is there with `canSend: false`, it is blocked |
 | 403 on `session/` | This account cannot use chat, for example a learner who is not active | Hide chat |
 | 409 on `POST threads/` | The learner's coach is not confirmed yet | Show that coach chat is not available yet |
-| 409 on sending | This `clientId` was used for different text | Use a new `clientId` for new text |
+| 409 on sending | This `clientId` was used for a different text or `replyTo` | Use a new `clientId` for a new message |
 | 429 | More than 30 messages in a minute | Keep the message and let the user retry after a minute |
 | 503 | Chat is switched off, or there is a temporary problem | Show "not available now" and a retry button |
 
@@ -617,4 +692,4 @@ moves group or gets a new coach. Treat this as normal, not as an error screen.
 - **Push notifications.** They are a later step and this file will be updated then.
   To set them up we need from you: the Android package name, the iOS bundle ID and the Firebase project.
 - **Staging address and test accounts.** Passwords will be sent privately, not in this file.
-- **Not planned for this version:** attachments, voice notes, editing or deleting messages, "seen" marks and typing indicators.
+- **Not planned for this version:** attachments, voice notes, editing or deleting messages and typing indicators.

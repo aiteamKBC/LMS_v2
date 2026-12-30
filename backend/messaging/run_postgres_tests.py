@@ -18,6 +18,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 USER = DATABASE = 'messaging_test'
+LATEST = '0002_message_reply_to_id'
 
 
 def main():
@@ -106,7 +107,7 @@ def run(port, tests):
                 return {row[0] for row in cursor.fetchall()}
 
         expected = {'threads', 'messages', 'read_cursors', 'blocks', 'reports'}
-        for target, present in (('0001_initial', expected), (None, set()), ('0001_initial', expected)):
+        for target, present in ((LATEST, expected), ('0001_initial', expected), (None, set()), (LATEST, expected)):
             MigrationExecutor(connection).migrate([('messaging', target)])
             assert tables() == present, tables()
         print('PASS: migration applied, reversed and applied again.')

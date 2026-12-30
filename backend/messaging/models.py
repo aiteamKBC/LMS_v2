@@ -37,6 +37,8 @@ class Message(models.Model):
     sender_role = models.CharField(max_length=12)
     body = models.TextField()
     client_id = models.UUIDField()
+    # The message this one answers, always in the same conversation.
+    reply_to_id = models.BigIntegerField(null=True)
     created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:

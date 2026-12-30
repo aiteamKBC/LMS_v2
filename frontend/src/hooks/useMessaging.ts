@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { useAuth } from './useAuth';
 import { useCoachIdentity } from './useCoachIdentity';
-import { COACH_MESSAGING_ENABLED } from '@/lib/featureFlags';
+import { COACH_MESSAGING_ENABLED, LEARNER_MESSAGING_ENABLED } from '@/lib/featureFlags';
 import { connectMessaging, messagingState, subscribeMessaging } from '@/lib/messagingStore';
 
 /**
@@ -15,7 +15,13 @@ export function useHasCoachMessages(): boolean {
     && auth.account?.access !== 'super-admin';
 }
 
-/** Live conversations for the signed-in coach, connected while mounted. */
+/** Only the learner's own sign-in. Staff looking at a learner's workspace have no messages there. */
+export function useHasLearnerMessages(): boolean {
+  const { auth } = useAuth();
+  return LEARNER_MESSAGING_ENABLED && auth.account?.role === 'learner';
+}
+
+/** Live conversations for the signed-in coach or learner, connected while mounted. */
 export function useMessaging() {
   const { auth } = useAuth();
   const accountId = auth.account?.id;

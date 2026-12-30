@@ -81,6 +81,20 @@ class RealtimeTests(chat.People):
         self.say(self.b, thread, 'Next')
         self.assertEqual(self.delivered()[details['a']['channel']]['previousId'], saved['id'])
 
+    def test_read_is_announced_once_everyone_has_read(self):
+        thread = self.open(self.a, kind='group')
+        channels = {name: self.connect(account)['channel'] for name, account in
+                    (('a', self.a), ('b', self.b), ('coach', self.tutor), ('outsider', self.c))}
+        message = self.say(self.a, thread, 'Hello').json()['id']
+        self.delivered()
+        self.read(self.b, thread, message)
+        self.assertEqual(self.delivered(), {})  # not everyone yet
+        self.read(self.tutor, thread, message)
+        # Only the sender hears about it.
+        self.assertEqual(self.delivered(), {channels['a']: {'type': 'read', 'threadId': thread, 'seenThrough': message}})
+        self.read(self.tutor, thread, message)
+        self.assertEqual(self.delivered(), {})
+
     def test_private_message_reaches_only_its_two_people(self):
         thread = self.open(self.a, kind='peer', recipientId='2')
         self.say(self.a, thread)

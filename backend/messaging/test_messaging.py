@@ -87,8 +87,12 @@ class People(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()['id']
 
-    def say(self, account, thread, text='Hello', client_id=None):
-        return self.post(account, f'threads/{thread}/messages/', {'body': text, 'clientId': client_id or str(uuid.uuid4())})
+    def say(self, account, thread, text='Hello', client_id=None, **extra):
+        return self.post(account, f'threads/{thread}/messages/', {'body': text, 'clientId': client_id or str(uuid.uuid4()), **extra})
+
+    def read(self, account, thread, message):
+        response = self.post(account, f'threads/{thread}/read/', {'messageId': message})
+        self.assertEqual(response.status_code, 200, response.content)
 
     def listed(self, account):
         response = self.get(account, 'threads/')
@@ -131,6 +135,17 @@ class MessagingTests(People):
         self.assertEqual(self.get(self.coach2, 'directory/').json(), {
             'people': [{'id': '3', 'name': 'Learner 3'}, {'id': '4', 'name': 'Learner 4'}], 'coach': None,
             'groups': [{'id': 'G2', 'name': 'Group A', 'memberCount': 2}, {'id': 'G3', 'name': 'Group C', 'memberCount': 2}]})
+
+    def test_group_members_are_shown_to_members_only(self):
+        members = [{'id': '900', 'name': 'Coach 900', 'role': 'coach', 'isMe': False},
+                   {'id': '1', 'name': 'Learner 1', 'role': 'learner', 'isMe': True},
+                   {'id': '2', 'name': 'Learner 2', 'role': 'learner', 'isMe': False}]
+        self.assertEqual(self.get(self.a, 'members/').json(), {'members': members})
+        self.assertEqual([row['name'] for row in self.get(self.coach1, 'members/?groupId=G1').json()['members']],
+                         ['Coach 900', 'Learner 1', 'Learner 2'])
+        for outsider in (self.c, self.d, self.coach2):
+            self.assertEqual(self.get(outsider, 'members/?groupId=G1').status_code, 403)
+        self.assertEqual(self.get(self.coach1, 'members/').status_code, 400)
 
     def test_group_chat_reaches_members_only(self):
         thread = self.open(self.a, kind='group')
@@ -254,6 +269,49 @@ class MessagingTests(People):
         self.assertEqual(self.say(self.a, other, 'Once', reference).status_code, 409)
         self.assertEqual(self.say(self.b, thread, 'Mine', reference).status_code, 201)
         self.assertEqual(Message.objects.count(), 2)
+
+    def test_reply_quotes_a_message_in_the_same_conversation(self):
+        thread, private = self.open(self.a, kind='group'), self.open(self.b, kind='coach')
+        question = self.say(self.a, thread, 'س' * 300).json()
+        secret = self.say(self.b, private, 'Private').json()
+        reference = str(uuid.uuid4())
+        answer = self.say(self.b, thread, 'Yes', reference, replyTo=question['id'])
+        self.assertEqual(answer.status_code, 201)
+        quote = {'id': question['id'], 'body': 'س' * 200, 'sender': 'Learner 1', 'isMine': False}
+        self.assertEqual(answer.json()['replyTo'], quote)
+        self.assertEqual([row['replyTo'] for row in self.get(self.a, f'threads/{thread}/messages/').json()['messages']],
+                         [None, {**quote, 'isMine': True}])
+        # A retry must be for the same reply.
+        self.assertEqual(self.say(self.b, thread, 'Yes', reference, replyTo=question['id']).json(), answer.json())
+        self.assertEqual(self.say(self.b, thread, 'Yes', reference).status_code, 409)
+        # Not even from somebody who can read both conversations, and never copied to the group.
+        for wrong in (secret['id'], 999_999, 'x', -1, True, {}):
+            self.assertEqual(self.say(self.b, thread, 'Look', replyTo=wrong).status_code, 400, wrong)
+        self.assertEqual(self.say(self.b, thread, 'No quote', replyTo=None).status_code, 201)
+        self.assertEqual(Message.objects.count(), 4)
+
+    def test_seen_when_everyone_else_has_read(self):
+        thread = self.open(self.a, kind='group')
+        first = self.say(self.a, thread, 'One').json()['id']
+        seen = lambda account: self.listed(account)[thread]['seenThrough']
+        self.assertEqual(seen(self.a), 0)
+        self.read(self.b, thread, first)
+        self.assertEqual(seen(self.a), 0)  # the coach has not read it
+        self.read(self.coach1, thread, first)
+        self.assertEqual((seen(self.a), seen(self.b)), (first, 0))
+        second = self.say(self.a, thread, 'Two').json()['id']
+        self.read(self.b, thread, second)
+        self.assertEqual(seen(self.a), first)
+        # Only people in the group now count.
+        move(2, group_id='G3')
+        self.read(self.coach1, thread, second)
+        self.assertEqual(seen(self.a), second)
+        private = self.open(self.a, kind='coach')
+        message = self.say(self.a, private).json()['id']
+        self.read(self.a, private, message)
+        self.assertEqual(self.listed(self.a)[private]['seenThrough'], 0)
+        self.read(self.coach1, private, message)
+        self.assertEqual(self.listed(self.a)[private]['seenThrough'], message)
 
     def test_message_limits(self):
         thread = self.open(self.a, kind='group')

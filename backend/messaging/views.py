@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 MAX_BODY = 4000
 MAX_REQUEST_BYTES = 64_000  # 4000 characters, even when every one is JSON-escaped
 PAGE_SIZE = 50
+QUOTE_LENGTH = 200
 SENDS_PER_MINUTE = 30
 SEND_LOCK = 0x4D534753  # advisory-lock namespace for one account's sends
 
@@ -114,6 +115,26 @@ def people(request, person, directory):
     })
 
 
+def own_group(person, directory, data):
+    """The group asked for, or a learner's own, when this person is in it."""
+    group = data.get('groupId', person.group_id if person.kind == LEARNER else None)
+    if not isinstance(group, str) or len(group) > 64 or group != group.strip():
+        raise ValueError
+    if group not in directory.group_ids(person):
+        raise AccessError()
+    return group
+
+
+@endpoint('GET')
+def group_members(request, person, directory):
+    group = own_group(person, directory, request.GET)
+    people = sorted(directory.groups([group])[group],
+                    key=lambda member: (member.kind != COACH, member.name.casefold(), member.subject_id))
+    # Names and roles only: everyone here already sees them beside the messages.
+    return JsonResponse({'members': [{'id': str(member.subject_id), 'name': member.name, 'role': member.kind,
+                                      'isMe': member.account_id == person.account_id} for member in people]})
+
+
 def blocks_for(person):
     return set(Block.objects.filter(Q(blocker_id=person.subject_id) | Q(blocked_id=person.subject_id))
                .values_list('blocker_id', 'blocked_id'))
@@ -134,6 +155,17 @@ def unread_counts(ids, person):
         return dict(cursor.fetchall())
 
 
+def read_marks(ids):
+    """How far each person has read, by conversation and account."""
+    return {(thread, account): message for thread, account, message in
+            ReadCursor.objects.filter(thread_id__in=ids).values_list('thread_id', 'account_id', 'message_id')}
+
+
+def seen_through(thread, members, marks, account_id):
+    """The last message that everyone else now in the conversation has read, or 0."""
+    return min((marks.get((thread.pk, member.account_id), 0) for member in members if member.account_id != account_id), default=0)
+
+
 def describe(threads, person, directory):
     """The conversations this person may open now, with unread counts and last messages."""
     directory.preload(threads)
@@ -144,7 +176,7 @@ def describe(threads, person, directory):
         except AccessError:
             continue
     ids = [thread.pk for thread, _ in visible]
-    unread = unread_counts(ids, person)
+    unread, marks = unread_counts(ids, person), read_marks(ids)
     blocks = blocks_for(person) if any(thread.kind == Thread.PEER for thread, _ in visible) else ()
     latest = Message.objects.in_bulk([thread.last_message_id for thread, _ in visible if thread.last_message_id])
     result = []
@@ -158,6 +190,7 @@ def describe(threads, person, directory):
             'lastMessage': {'id': last.pk, 'body': last.body, 'sender': last.sender_name,
                             'isMine': last.account_id == person.account_id,
                             'createdAt': last.created_at.isoformat()} if last else None,
+            'seenThrough': seen_through(thread, members, marks, person.account_id),
         }
         if thread.kind == Thread.GROUP:
             item['groupId'] = thread.group_id
@@ -177,11 +210,7 @@ def open_thread(person, directory, data):
     kind = data['kind']
     if kind == Thread.GROUP:
         only(data, 'kind', 'groupId')
-        group = data.get('groupId', person.group_id if person.kind == LEARNER else None)
-        if not isinstance(group, str) or len(group) > 64 or group != group.strip():
-            raise ValueError
-        if group not in directory.group_ids(person):
-            raise AccessError()
+        group = own_group(person, directory, data)
         return Thread(kind=kind, key=f'group:{group}', group_id=group)
     if kind == Thread.PEER:
         only(data, 'kind', 'recipientId')
@@ -236,15 +265,23 @@ def thread_for(thread_id, person, directory):
     return thread
 
 
-def message_data(message, person):
+def quotes(rows):
+    """The messages that these ones answer, by id."""
+    return Message.objects.in_bulk({row.reply_to_id for row in rows if row.reply_to_id})
+
+
+def message_data(message, person, quoted):
+    answered = quoted.get(message.reply_to_id)
     mine = message.account_id == person.account_id
     return {'id': message.pk, 'body': message.body, 'sender': message.sender_name,
             'senderRole': message.sender_role, 'isMine': mine, 'createdAt': message.created_at.isoformat(),
             # Lets the sender match a message to the one still waiting on their screen.
-            'clientId': str(message.client_id) if mine else None}
+            'clientId': str(message.client_id) if mine else None,
+            'replyTo': {'id': answered.pk, 'body': answered.body[:QUOTE_LENGTH], 'sender': answered.sender_name,
+                        'isMine': answered.account_id == person.account_id} if answered else None}
 
 
-def send(thread, person, text, client_id):
+def send(thread, person, text, client_id, reply_to):
     with transaction.atomic():
         # One account's sends take turns, so parallel requests cannot pass the limit together.
         with connection.cursor() as cursor:
@@ -255,9 +292,9 @@ def send(thread, person, text, client_id):
         members = Directory().participants(thread, person)
         saved = Message.objects.filter(account_id=person.account_id, client_id=client_id).first()
         if saved:
-            if saved.thread_id != thread.pk or saved.body != text:
+            if (saved.thread_id, saved.body, saved.reply_to_id) != (thread.pk, text, reply_to):
                 return error('This send reference was already used for a different message.', 409)
-            return JsonResponse(message_data(saved, person))
+            return JsonResponse(message_data(saved, person, quotes([saved])))
         if thread.kind == Thread.PEER and Block.objects.filter(
                 Q(blocker_id=thread.learner_a, blocked_id=thread.learner_b)
                 | Q(blocker_id=thread.learner_b, blocked_id=thread.learner_a)).exists():
@@ -265,15 +302,18 @@ def send(thread, person, text, client_id):
         if Message.objects.filter(account_id=person.account_id,
                                   created_at__gt=timezone.now() - timedelta(minutes=1)).count() >= SENDS_PER_MINUTE:
             return error('Please wait a minute before sending another message.', 429)
+        if reply_to is not None and not thread.messages.filter(pk=reply_to).exists():
+            raise ValueError
         saved = Message.objects.create(thread=thread, account_id=person.account_id, client_id=client_id, body=text,
-                                       sender_name=person.name, sender_role=person.kind)
+                                       reply_to_id=reply_to, sender_name=person.name, sender_role=person.kind)
         previous = thread.last_message_id
         thread.last_message_id, thread.updated_at = saved.pk, saved.created_at
         thread.save(update_fields=['last_message_id', 'updated_at'])
+    quoted = quotes([saved])
     # previousId lets a client notice that it missed one and fetch it.
     realtime.announce(members, lambda member: {
-        'type': 'message', 'threadId': str(thread.pk), 'previousId': previous, 'message': message_data(saved, member)})
-    return JsonResponse(message_data(saved, person), status=201)
+        'type': 'message', 'threadId': str(thread.pk), 'previousId': previous, 'message': message_data(saved, member, quoted)})
+    return JsonResponse(message_data(saved, person, quoted), status=201)
 
 
 @endpoint('GET', 'POST')
@@ -281,19 +321,39 @@ def messages(request, person, directory, thread_id):
     thread = thread_for(thread_id, person, directory)
     if request.method == 'POST':
         data = read_json(request)
-        only(data, 'body', 'clientId')
-        text = data['body']
+        only(data, 'body', 'clientId', 'replyTo')
+        text, reply_to = data['body'], data.get('replyTo')
         if not isinstance(text, str) or len(text) > MAX_BODY or not text.strip() or '\x00' in text:
             raise ValueError
-        return send(thread, person, text.strip(), uuid.UUID(str(data['clientId'])))
+        return send(thread, person, text.strip(), uuid.UUID(str(data['clientId'])),
+                    None if reply_to is None else number(reply_to))
     before = number(request.GET.get('before') or 0)
     rows = thread.messages.order_by('-id')
     if before:
         rows = rows.filter(id__lt=before)
     rows = list(rows[:PAGE_SIZE + 1])
     more, rows = len(rows) > PAGE_SIZE, rows[:PAGE_SIZE]
-    return JsonResponse({'messages': [message_data(message, person) for message in reversed(rows)],
+    quoted = quotes(rows)
+    return JsonResponse({'messages': [message_data(message, person, quoted) for message in reversed(rows)],
                          'before': rows[-1].pk if more else None})
+
+
+def announce_read(thread, members, person, before, through):
+    """Tell the people whose own messages have now been read by everyone else.
+
+    In a group that is only when the last person reads, not once for every reader.
+    """
+    if not realtime.enabled():
+        return
+    now = read_marks([thread.pk])
+    then = {**now, (thread.pk, person.account_id): before}
+    seen = {member.account_id: seen_through(thread, members, now, member.account_id) for member in members
+            if seen_through(thread, members, now, member.account_id) > seen_through(thread, members, then, member.account_id)}
+    # The reader's own mark was the lowest, so what is newly seen lies between the two.
+    senders = set(thread.messages.filter(account_id__in=seen, pk__gt=before, pk__lte=through)
+                  .values_list('account_id', flat=True).distinct()) if seen else set()
+    realtime.announce([member for member in members if member.account_id in senders], lambda member: {
+        'type': 'read', 'threadId': str(thread.pk), 'seenThrough': seen[member.account_id]})
 
 
 @endpoint('POST')
@@ -307,7 +367,10 @@ def read(request, person, directory, thread_id):
     with transaction.atomic():
         ReadCursor.objects.get_or_create(thread=thread, account_id=person.account_id)
         cursor = ReadCursor.objects.select_for_update().get(thread=thread, account_id=person.account_id)
-        if value > cursor.message_id:  # a late request must not mark newer messages unread
+        before = cursor.message_id
+        if value > before:  # a late request must not mark newer messages unread
             cursor.message_id = value
             cursor.save(update_fields=['message_id'])
+    if value > before:
+        announce_read(thread, directory.participants(thread, person), person, before, value)
     return JsonResponse({'readThrough': cursor.message_id})

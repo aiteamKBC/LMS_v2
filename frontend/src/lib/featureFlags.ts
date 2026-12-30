@@ -28,6 +28,12 @@ export const CHAT_ENABLED = false;
 export const COACH_MESSAGING_ENABLED = import.meta.env.VITE_COACH_MESSAGING === 'true';
 
 /**
+ * Learner messages (/learner/messages) on the same API as coach messages, never the old chat.
+ * Off unless the site is built with VITE_LEARNER_MESSAGING=true. The server must also have MESSAGING_ENABLED.
+ */
+export const LEARNER_MESSAGING_ENABLED = import.meta.env.VITE_LEARNER_MESSAGING === 'true';
+
+/**
  * Learner feedback workspace.
  *
  * All assigned feedback types are available locally and in production.
