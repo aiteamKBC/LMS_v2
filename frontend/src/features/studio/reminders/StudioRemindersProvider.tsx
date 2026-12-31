@@ -7,6 +7,7 @@ import { fetchLearnerCalendarEvents, type LearnerCalendarResponse } from '@/api/
 import { fetchAttendanceWorkspace, peekAttendanceWorkspace, type AttendanceLecture } from '@/api/attendanceLectures';
 import { fetchDashboardMonthly, peekDashboardMonthly, invalidateDashboardMonthly } from '@/api/dashboardMonthly';
 import { overviewWeek } from '@/api/learnerOverview';
+import { feedbackUpdates } from '@/api/feedbackUpdates';
 import type { LearnerKind } from '@/api/learnerDetail';
 import { useLectureClock } from '@/pages/learner/attendance/liveLecture';
 import { useStudioIdentity, type StudioLearnerIdentity } from '../learning/useStudioLearning';
@@ -35,12 +36,13 @@ function useReminderData(identity: StudioLearnerIdentity, enabled: boolean) {
   const lectures = useLiveLearnerRead(kind, id, true, fetchAttendanceWorkspace, peekAttendanceWorkspace, enabled);
   const monthly = useLiveLearnerRead(kind, id, true, readMonth, peekMonth, enabled);
   const week = useLiveLearnerRead(kind, id, true, overviewWeek.read, overviewWeek.peek, enabled);
+  const feedback = useLiveLearnerRead(kind, id, true, feedbackUpdates.read, feedbackUpdates.peek, enabled);
   const metrics = useLearnerMetrics(kind, id, enabled);
   const now = useLectureClock(lectures.error ? noLectures : lectures.data?.lectures ?? noLectures);
-  const sources = [lectures, monthly, week, metrics];
-  const names = ['Learning sessions', 'Monthly OTJH', 'Learning deadlines', 'Programme OTJH'];
+  const sources = [lectures, monthly, week, metrics, feedback];
+  const names = ['Learning sessions', 'Monthly OTJH', 'Learning deadlines', 'Programme OTJH', 'Coach feedback updates'];
   return {
-    items: studioReminders({ identity, now, calendar: coaching ? coaching.calendar : calendar.error ? null : calendar.data, lectures: lectures.error ? null : lectures.data, monthly: monthly.error ? null : monthly.data, week: week.error ? null : week.data }),
+    items: studioReminders({ identity, now, calendar: coaching ? coaching.calendar : calendar.error ? null : calendar.data, lectures: lectures.error ? null : lectures.data, monthly: monthly.error ? null : monthly.data, week: week.error ? null : week.data, feedback: feedback.error ? null : feedback.data }),
     metrics: metrics.error ? null : metrics.data,
     loading: !enabled || (coaching?.loading ?? calendar.loading) || sources.some(source => source.loading),
     errors: [...(coaching?.errors ?? (calendar.error ? ['Coaching meetings could not be loaded.'] : [])), ...sources.flatMap((source, index) => source.error ? [`${names[index]} could not be loaded.`] : [])],

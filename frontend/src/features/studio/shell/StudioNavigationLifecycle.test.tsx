@@ -40,6 +40,7 @@ beforeEach(() => {
     else if (path.includes('/overview-week/')) data = week();
     else if (path.includes('/studio/') && path.endsWith('/home/')) data = { modules: [], weeks: [], selectedWeek: null };
     else if (path.includes('/web-points/') || path.endsWith('/points/')) data = { weeks: {} };
+    else if (path.includes('/feedback-updates/')) data = { updates: [] };
     else if (path.includes('/metrics/')) data = { programme: {}, ksb: {}, otjh: {} };
     else throw new Error(`Unexpected request ${path}`);
     return new Response(JSON.stringify(data));
@@ -118,7 +119,7 @@ describe('persistent authorized Studio navigation', () => {
   it('does not restart shared reads on Home/Assignments transitions or Back/Forward', async () => {
     mount(undefined, '/studio/calendar');
     await screen.findByRole('heading', { name: 'Calendar content' });
-    await waitFor(() => expect(attempts).toHaveLength(8));
+    await waitFor(() => expect(attempts).toHaveLength(9));
     const header = screen.getByRole('banner');
     for (const [link, title] of [['Current week', 'Home content'], ['Assignments', 'Assignment content'], ['Reminders', 'Reminder content'], ['Calendar', 'Calendar content']]) {
       fireEvent.click(screen.getByRole('link', { name: link }));
@@ -129,8 +130,8 @@ describe('persistent authorized Studio navigation', () => {
     await screen.findByRole('heading', { name: 'Reminder content' });
     fireEvent.click(screen.getByRole('button', { name: 'History forward' }));
     await screen.findByRole('heading', { name: 'Calendar content' });
-    await waitFor(() => expect(attempts).toHaveLength(10));
-    expect(new Set(attempts).size).toBe(10);
+    await waitFor(() => expect(attempts).toHaveLength(11));
+    expect(new Set(attempts).size).toBe(11);
   });
 
   it('revalidates a saved record and fails closed without treating an event as authorization', async () => {

@@ -57,6 +57,7 @@ from . import support_tickets
 from . import reading_ocr
 from . import user_archive
 from . import learner_access
+from .feedback_updates import feedback_updates
 from .learner_presentation import learner_presentation_settings
 from .required_activity_presentation import weekly_learning_presentation, my_learning_presentation, dashboard_weekly_presentation
 
@@ -313,6 +314,7 @@ urlpatterns = [
     path("dashboard/<str:kind>/<int:pk>/training/modules/<str:module_id>/", training_module, name="learner-dashboard-training-module"),
     path("dashboard/<str:kind>/<int:pk>/<str:tab>/", dashboard_tab, name="learner-dashboard-tab"),
     path("metrics/<str:kind>/<int:pk>/", learner_metrics, name="learner-metrics"),
+    path("feedback-updates/<str:kind>/<int:pk>/", feedback_updates, name="learner-feedback-updates"),
     path("overview-week/<str:kind>/<int:pk>/", overview_week, name="learner-overview-week"),
     path("rewards-summary/<str:kind>/<int:pk>/", learner_rewards_summary, name="learner-rewards-summary"),
     path("module-progress/<str:kind>/<int:pk>/", module_progress.learner_module_progress, name="module-progress"),
