@@ -108,8 +108,8 @@ function StudioReadingRoomContent({ kind, learnerId, componentId, title, navigat
     : activity.phase !== 'consume' ? 'Timing paused while completing' : 'Counts while loaded and visible';
 
   const notebookPanel = multipleDocuments
-    ? <DocumentNotebooks kind={kind} learnerId={learnerId} componentId={componentId} enabled={isOwner} root={readingRef} documents={documents} memory={draftMemory} />
-    : <ReadingNotebookPanel notebook={notebook} title={title} passage={passage} passageAnchor={passageAnchor} onUseSelection={captureSelection} onClearPassage={() => { setPassage(''); setPassageAnchor(undefined); }} memory={draftMemory} />;
+    ? <DocumentNotebooks kind={kind} learnerId={learnerId} componentId={componentId} enabled={isOwner} root={readingRef} documents={documents} weekName={activity.weekLabel} memory={draftMemory} />
+    : <ReadingNotebookPanel notebook={notebook} title={title} weekName={activity.weekLabel} passage={passage} passageAnchor={passageAnchor} onUseSelection={captureSelection} onClearPassage={() => { setPassage(''); setPassageAnchor(undefined); }} memory={draftMemory} />;
 
   const panels = <>
     <Panel id={`${ids}-notebook`} icon={<NotebookPen aria-hidden="true" />} title="My Notebook" open={notebookOpen} onToggle={() => setNotebookOpen(value => !value)}>

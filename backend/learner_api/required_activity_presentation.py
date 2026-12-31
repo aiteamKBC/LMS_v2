@@ -20,11 +20,6 @@ def required_rows(rows, *, weekly=False, groups=()):
     def quiz(row):
         return row.get('isQuiz') or str(row.get('type') or '').strip().lower() == 'quiz'
 
-    # Studio's explicit optional classification wins over Point membership.
-    # Exclude before grouping so an optional quiz with hours cannot seed a group.
-    if weekly:
-        rows = [row for row in rows if not (quiz(row) and (row.get('studio') or {}).get('optionalQuiz') is True)]
-
     def component(row):
         return {**row, 'expectedOtjh': row.get('expectedHours')} if weekly else row
 

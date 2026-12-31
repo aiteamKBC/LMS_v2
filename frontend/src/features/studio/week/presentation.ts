@@ -27,7 +27,6 @@ export function studioMetadata(activity: Activity) {
   return {
     weeklyRole: 'weeklyRole' in value && studioWeeklyRole(value.weeklyRole) ? value.weeklyRole : undefined,
     navigationOnly: 'navigationOnly' in value && value.navigationOnly === true,
-    optionalQuiz: 'optionalQuiz' in value && value.optionalQuiz === true,
     guideTitle: 'guideTitle' in value && typeof value.guideTitle === 'string' ? value.guideTitle : undefined,
     sourceSectionTitle: 'sourceSectionTitle' in value && typeof value.sourceSectionTitle === 'string' ? value.sourceSectionTitle : undefined,
     sourceMaterialId: 'sourceMaterialId' in value && typeof value.sourceMaterialId === 'number' ? value.sourceMaterialId : undefined,

@@ -37,11 +37,9 @@ const groups: { key: string; title: string; types: Activity["type"][] }[] = [
 const accents = ["bg-sage", "bg-info", "bg-reading", "bg-audio"];
 const patterns = ["pattern-grid", "pattern-dots", "pattern-lines", "pattern-paper"];
 
-export function PointSection({ point, label, handlers, index = 0, feature = false, readingScope, visibleActivityIds, progressActivityIds }: { point: Point; label?: string; handlers: ActivityHandlers; index?: number; feature?: boolean; readingScope?: Activity[]; visibleActivityIds?: ReadonlySet<string>; progressActivityIds?: ReadonlySet<string> }) {
-  // An open optional activity stays mounted without entering required progress.
-  const progressActivities = progressActivityIds ? point.activities.filter(a => progressActivityIds.has(a.id)) : point.activities;
-  const total = progressActivities.length;
-  const doneCount = progressActivities.filter((a) => a.canonical.status === "completed").length;
+export function PointSection({ point, label, handlers, index = 0, feature = false, readingScope, visibleActivityIds }: { point: Point; label?: string; handlers: ActivityHandlers; index?: number; feature?: boolean; readingScope?: Activity[]; visibleActivityIds?: ReadonlySet<string> }) {
+  const total = point.activities.length;
+  const doneCount = point.activities.filter((a) => a.canonical.status === "completed").length;
   const pct = total ? Math.round((doneCount / total) * 100) : 0;
   const [collapsed, setCollapsed] = useState(() => label == null && total > 0 && doneCount === total);
   const num = feature ? "CS" : point.number == null ? "—" : String(point.number).padStart(2, "0");

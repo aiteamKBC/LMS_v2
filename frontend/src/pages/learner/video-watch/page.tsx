@@ -1967,6 +1967,12 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
       <Eraser aria-hidden="true" className="h-4 w-4" /> Clear page marks
     </button>
   );
+  const saveMarksButton = !textView && (
+    <button type="button" onClick={saveHighlights} disabled={annotationsSaved} title={annotationsSaved ? 'Marks saved' : 'Unsaved marks'}
+      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700 disabled:cursor-not-allowed disabled:opacity-40">
+      <AppIcon className="ri-save-line" /> Save marks
+    </button>
+  );
 
   return (
     <div data-studio-document={compactDocument || undefined} className="overflow-hidden rounded-xl border border-background-300 bg-background-100 shadow-sm">
@@ -1987,8 +1993,8 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
         <details className="studio-document-options"><summary>Document tools</summary><div>
           <button aria-pressed={markerActive} disabled={textView} onClick={() => setMarkerActive(value => !value)}><AppIcon className="ri-mark-pen-line" />Marker</button>
           {clearPageMarksButton}
-          <button aria-label={speaking ? 'Stop reading page' : 'Read page aloud'} aria-pressed={speaking} onClick={() => void readCurrentPage()}><Mic size={16} />{speaking ? 'Stop narration' : 'Read page aloud'}</button>
-          {!textView && <button onClick={saveHighlights}><AppIcon className="ri-save-line" />{annotationsSaved ? 'Saved' : 'Save marks'}</button>}
+          {saveMarksButton}
+          {!readingTools && <button aria-label={speaking ? 'Stop reading page' : 'Read page aloud'} aria-pressed={speaking} onClick={() => void readCurrentPage()}><Mic size={16} />{speaking ? 'Stop narration' : 'Read page aloud'}</button>}
           {allowAnnotatedDownload && !textView && <button disabled={exporting} onClick={() => void downloadAnnotatedPdf()}><AppIcon className="ri-download-2-line" />{exporting ? 'Preparing…' : 'Download highlighted PDF'}</button>}
         </div></details>
         {!annotationsSaved && !textView && <span role="status">Unsaved marks</span>}
@@ -2012,12 +2018,13 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
             <AppIcon className="ri-mark-pen-line" /> Marker
           </button>
           {clearPageMarksButton}
-          <button type="button" onClick={() => void readCurrentPage()} className={`group relative grid h-9 w-9 place-items-center rounded-lg border ${speaking ? 'border-violet-500 bg-violet-600 text-white' : 'border-background-300 bg-white text-foreground-700 hover:bg-background-50'}`} aria-label={speaking ? 'Stop reading page' : 'Read page aloud'} aria-pressed={speaking}>
+          {saveMarksButton}
+          {!readingTools && <button type="button" onClick={() => void readCurrentPage()} className={`group relative grid h-9 w-9 place-items-center rounded-lg border ${speaking ? 'border-violet-500 bg-violet-600 text-white' : 'border-background-300 bg-white text-foreground-700 hover:bg-background-50'}`} aria-label={speaking ? 'Stop reading page' : 'Read page aloud'} aria-pressed={speaking}>
             <Mic size={18} aria-hidden="true" />
             <span role="tooltip" className="pointer-events-none absolute top-full left-1/2 z-30 mt-2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-900 px-3 py-2 text-xs font-medium text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
               {speaking ? 'Stop narration' : 'Narration: read this page aloud'}
             </span>
-          </button>
+          </button>}
           <button
             type="button"
             onClick={() => setScale((value) => Math.max(0.75, value - 0.25))}
@@ -2058,9 +2065,6 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
           >
             <AppIcon className="ri-arrow-right-s-line" />
           </button></>}
-          {!textView && <button type="button" onClick={saveHighlights} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700">
-            <AppIcon className="ri-save-line" /> {annotationsSaved ? 'Saved' : 'Save marks'}
-          </button>}
           {allowAnnotatedDownload && !textView && (
             <button type="button" onClick={() => void downloadAnnotatedPdf()} disabled={exporting} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary-600 px-3 text-xs font-bold text-white disabled:opacity-50">
               <AppIcon className={exporting ? 'ri-loader-4-line animate-spin' : 'ri-download-2-line'} /> {exporting ? 'Preparing…' : 'Download highlighted PDF'}

@@ -6,7 +6,6 @@ import { isStudioNavigationOnly, studioMetadata } from '../week/presentation';
 /** Studio display only; cover artwork is not a learner completion action. */
 export function requiredWeekProgress(selected: CanonicalSelectedWeek, groups: readonly StudioPointGroup[], posterId?: string) {
   const activities = selected.activities.filter(activity => !isStudioNavigationOnly(activity)
-    && !((activity.isQuiz || activity.type.trim().toLowerCase() === 'quiz') && studioMetadata(activity).optionalQuiz === true)
     && activity.id !== posterId && activity.sourceContentType !== 'poster'
     && studioMetadata(activity).weeklyRole !== 'poster');
   const rows = activities.map(activity => ({ ...activity, componentId: activity.id, expectedOtjh: activity.expectedHours }));

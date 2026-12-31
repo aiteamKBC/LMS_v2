@@ -1,5 +1,6 @@
 """Real notebook SQL/write flows against an isolated in-memory fixture only."""
 from contextlib import contextmanager
+import hashlib
 import json
 import sqlite3
 from types import SimpleNamespace
@@ -8,6 +9,7 @@ from unittest.mock import patch
 
 from django.test import RequestFactory
 from learner_api import reading_workspaces as workspaces
+from learner_api import reading_document_identity as identity
 
 
 class NotebookFixture:
@@ -86,6 +88,28 @@ class NotebookSqlFlowTests(TestCase):
         self.assertEqual(self.request('put', revision=1)[0], 409)
         self.assertEqual(self.request()[1]['notes'], [])
         self.assertEqual(self.fixture.db.execute('SELECT count(*) FROM notebook').fetchone()[0], 2)
+
+    def test_direct_pdf_notes_survive_reload_and_file_replacement_without_metadata(self):
+        self.reading = {'componentId': 'C1', 'contentHtml': None,
+                        'resourceUrl': '/curriculum_api/curriculum/uploads/module/reading.pdf'}
+        original = b'%PDF-original synthetic reading'
+        data = original
+        self.version = hashlib.sha256(data).hexdigest()
+        with patch.object(identity.upload_storage, 'open_stream',
+                          side_effect=lambda _path: (iter([data]), len(data), 'application/pdf')):
+            self.assertEqual(self.request()[1]['notes'], [])
+            status, saved = self.request('put')
+            self.assertEqual(status, 200)
+            self.assertEqual(self.request()[1]['notes'], saved['notes'])
+            before = self.fixture.db.execute('SELECT * FROM notebook').fetchall()
+            data = b'%PDF-replacement synthetic reading'
+            status, conflict = self.request('put', revision=1)
+            self.assertEqual(status, 409)
+            self.assertEqual(conflict['code'], 'document_version_changed')
+            self.assertEqual(self.request()[1]['notes'], [])
+            self.assertEqual(self.fixture.db.execute('SELECT * FROM notebook').fetchall(), before)
+            data = original
+            self.assertEqual(self.request()[1]['notes'], saved['notes'])
 
     def test_invalid_note_and_staff_write_leave_persisted_values_untouched(self):
         self.assertEqual(self.request('put')[0], 200)

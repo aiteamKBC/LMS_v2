@@ -120,6 +120,6 @@ export function PdfReadingText({ pdf, pageNumber, active, storageKey, preference
   </div>;
   return <ReadingSurface preferences={preferences} label={`PDF text, page ${pageNumber}`} className="max-h-[72vh] overflow-auto p-5">
     {ocrText.has(pageNumber) && <p className="mb-3 text-xs">Extracted from a scanned page. Check Original PDF if a word looks incorrect.</p>}
-    <div ref={root} data-reading-text data-pdf-reading-text className="curriculum-html" dangerouslySetInnerHTML={innerHtml} />
+    <div ref={root} data-reading-text data-pdf-reading-text data-reading-page={pageNumber} className="curriculum-html" dangerouslySetInnerHTML={innerHtml} />
   </ReadingSurface>;
 }
