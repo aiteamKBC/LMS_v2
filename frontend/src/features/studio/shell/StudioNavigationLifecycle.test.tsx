@@ -13,6 +13,15 @@ const session = vi.hoisted(() => ({
   isInitialized: true, logout: vi.fn(),
 }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => session }));
+// Eligibility is an independent prerequisite, not one of the shared page reads
+// counted below. Keep the real gate and the existing navigation/read assertions.
+vi.mock('@/api/learnerRead', async original => {
+  const actual = await original<typeof import('@/api/learnerRead')>();
+  return { ...actual, readLearnerJson: (path: string, options?: Parameters<typeof actual.readLearnerJson>[1]) =>
+    path === '/learner_api/studio/commercial/125/eligibility/'
+      ? Promise.resolve({ eligible: true, moduleId: 'M1' })
+      : actual.readLearnerJson(path, options) };
+});
 const attempts: string[] = [];
 let denied = false;
 beforeEach(() => {

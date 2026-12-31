@@ -15,6 +15,15 @@ const session = vi.hoisted(() => ({ account: {
   learnerType: 'commercial' as 'commercial' | 'apprenticeship', displayName: 'Calendar Learner',
 } }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account: session.account }, logout: vi.fn() }) }));
+// Exercise the real gate with an eligible learner; access-denial cases live in
+// StudioEligibilityGate.test.tsx. All other reads retain their existing mocks.
+vi.mock('@/api/learnerRead', async original => {
+  const actual = await original<typeof import('@/api/learnerRead')>();
+  return { ...actual, readLearnerJson: (path: string, options?: Parameters<typeof actual.readLearnerJson>[1]) =>
+    /^\/learner_api\/studio\/(commercial|apprenticeship)\/\d+\/eligibility\/$/.test(path)
+      ? Promise.resolve({ eligible: true, moduleId: 'Module One' })
+      : actual.readLearnerJson(path, options) };
+});
 // The reminder bell is unrelated to embedding the calendar. Keep all its reads out of this test.
 vi.mock('../reminders/StudioRemindersProvider', () => ({ StudioRemindersProvider: ({ children }: { children: ReactNode }) => children }));
 vi.mock('../reminders/StudioReminderSummary', () => ({ StudioReminderBell: () => null }));
