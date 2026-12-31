@@ -10,14 +10,22 @@ import { subjectActivityHours } from '@/utils/activityPlan';
  * original catalogue identities. Material and attempt handling stay with the
  * existing renderers; these display rows are never sent to a native API. */
 export function SubjectActivityWorkspace({ subject, weeks: rawWeeks, requestedWeek, requestedActivity: requestedId, search,
-  kind, learnerId, progress, renderActivity, renderWeekProgress,
+  kind, learnerId, progress, renderActivity, renderWeekProgress, requiredActivitiesOnly = false, accountingWeeks,
 }: {
   subject: Subject; weeks: LearningWeek[]; requestedWeek?: string; requestedActivity?: string;
+  requiredActivitiesOnly?: boolean;
+  accountingWeeks?: LearningWeek[];
   search: string; kind?: string; learnerId?: string; progress: ReactNode;
   renderActivity: (entry: SubjectEntry) => ReactNode;
   renderWeekProgress: (week: LearningWeek) => ReactNode;
 }) {
   const combined = combinedActivities(subject.activities);
+  const accountingEntries = accountingWeeks ? new Map(combinedActivities(accountingWeeks.flatMap(week => week.activities))
+    .activities.map(entry => [entry.id, entry])) : undefined;
+  const accountingDisplayWeeks = accountingWeeks?.map(week => ({ ...week, activities: week.activities.flatMap(entry => {
+    const displayed = accountingEntries?.get(entry.id);
+    return displayed ? [displayed] : [];
+  }) }));
   const displayEntries = new Map(combined.activities.map(entry => [entry.id, entry]));
   const weeks = rawWeeks.map(week => ({ ...week, activities: week.activities.flatMap(entry => {
     const displayed = displayEntries.get(entry.id);
@@ -79,10 +87,12 @@ export function SubjectActivityWorkspace({ subject, weeks: rawWeeks, requestedWe
     ? item.title : `${item.label} · ${item.title}`;
   const sidebarWeeks = weeks.map(item => ({
     key: item.id, week: weekTitle(item),
-    count: item.activities.length, completed: item.activities.filter(entry => entry.completed).length,
+    count: (accountingDisplayWeeks?.find(week => week.id === item.id) ?? item).activities.length,
+    completed: (accountingDisplayWeeks?.find(week => week.id === item.id) ?? item).activities.filter(entry => entry.completed).length,
     active: item.id === week?.id, components: item.activities.map(component),
   }));
   const sidebarWeek = current || week;
+  const sidebarAccounting = accountingDisplayWeeks?.find(item => item.id === sidebarWeek?.id);
   const weekDateLabel = (item?: LearningWeek) => item?.start
     ? `${learningDate(item.start)}${item.end && item.end !== item.start ? ` – ${learningDate(item.end)}` : ''}`
     : undefined;
@@ -93,6 +103,7 @@ export function SubjectActivityWorkspace({ subject, weeks: rawWeeks, requestedWe
 
   return <div className="grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
     <div className="min-w-0 space-y-4">
+      {requiredActivitiesOnly && <p role="status" className="text-sm text-foreground-600">Showing required activities and related quizzes.</p>}
       <section aria-label="Module progress" className="rounded-xl border border-primary-100 bg-white p-5 shadow-sm">{progress}</section>
       {!!weeks.length && <label className="block text-sm font-semibold text-primary-800 lg:hidden">Select week
         <select aria-label="Select week" value={week?.id || ''} onChange={event => setSelectedWeek({ route, id: event.target.value })}
@@ -114,10 +125,12 @@ export function SubjectActivityWorkspace({ subject, weeks: rawWeeks, requestedWe
         {!item.activities.length && <p className="p-5 text-sm text-foreground-500">Learning materials will appear here when they are added to this week.</p>}
         {item.activities.length > 0 && !item.activities.some(matches) && <p className="p-5 text-sm text-foreground-500">No activities match your search.</p>}
       </section>)}
-      {!weeks.length && <p className="rounded-xl border bg-white p-5 text-sm text-foreground-500">Activities will appear here when they are added to this subject.</p>}
+      {!weeks.length && <p className="rounded-xl border bg-white p-5 text-sm text-foreground-500">{requiredActivitiesOnly ? 'No required activities in this module.' : 'Activities will appear here when they are added to this subject.'}</p>}
     </div>
     {/* Use the catalogue's dates, rather than fetching a second plan by title. */}
     <ActivitySidebar scrollWithinViewport moduleTitle={subject.title} weekTitle={sidebarWeek ? weekTitle(sidebarWeek) : ''}
+      requiredActivitiesOnly={requiredActivitiesOnly}
+      displayedWeekProgress={sidebarAccounting ? { total: sidebarAccounting.activities.length, completed: sidebarAccounting.activities.filter(entry => entry.completed).length } : undefined}
       webPointKind={kind} webPointLearnerId={learnerId}
       pointIdentityFor={item => entries.get(item.componentId || '')?.native?.componentId}
       attendanceLearner={{ kind, id: learnerId }}
