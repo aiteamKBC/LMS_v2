@@ -4,6 +4,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
+from django.test import override_settings
 
 from learner_api import dashboard_weekly, studio_scope, time_tracking
 from old_otjh.service import ServiceError
@@ -96,7 +97,10 @@ class StudioPortTests(TestCase):
         self.assertEqual(query.call_args.args[1][-1], ['OWNED'])
         self.assertIn('c.id=ANY(%s)', query.call_args.args[0])
 
+    @override_settings(MIGRATION_MODULES={})
     def test_studio_migration_dependencies_exist_on_main(self):
+        # Inspect the real graph without a connection, independently of the
+        # runner's disabled-migration configuration for synthetic databases.
         from django.db.migrations.loader import MigrationLoader
         loader = MigrationLoader(None)
         loader.graph.validate_consistency()
