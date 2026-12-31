@@ -238,6 +238,29 @@ class VoiceSpeakTests(unittest.TestCase):
         scope['speak_clips'](request(clips[1:3], account=8))
         self.assertCountEqual(calls.generated, expected)
 
+    def test_quiz_waiting_and_weak_connection_are_fixed_clips_and_unknown_keys_are_refused(self):
+        scope, storage, calls = load()
+        clips = [{'phrase': 'quiz_waiting'}, {'phrase': 'connection_weak'}]
+        expected = [
+            "I'll wait here with the quiz. Say skip to keep listening, or press play when you're ready.",
+            "The connection is weak, so I'll wait here with the quiz. "
+            "Press play to try again, or say skip to keep listening.",
+        ]
+        first = scope['speak_clips'](request(clips))['clips']
+        self.assertEqual([clip.get('text') for clip in first], expected)
+        for clip in first:
+            self.assertTrue(clip['url'])
+            self.assertTrue(clip['new'])
+            self.assertIn(scope['clip_key'](clip['text']), storage)
+
+        again = scope['speak_clips'](request(clips + [{'phrase': 'unknown_quiz_prompt'}],
+                                             account=8, name='Test Learner'))['clips']
+        self.assertEqual([clip['text'] for clip in again[:2]], expected)
+        self.assertEqual([clip['new'] for clip in again[:2]], [False, False])
+        self.assertEqual(again[2]['code'], 'clip_refused')
+        self.assertNotIn('url', again[2])
+        self.assertCountEqual(calls.generated, expected)
+
     def test_skipped_question_clips_use_the_right_wording_and_are_reused(self):
         scope, _, calls = load()
         clips = [
