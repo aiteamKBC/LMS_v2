@@ -62,5 +62,31 @@
       {"id":"Q","type":"quiz","expectedHours":0,"sourceContentType":"case_study"},
       {"id":"O","type":"quiz","expectedHours":0}
     ], "points": [], "expected": ["C","Q"]
+  },
+  {
+    "name": "explicit optional Point quiz is excluded but an unclassified related quiz stays",
+    "moduleId": "SAMPLE", "weekId": "W",
+    "activities": [
+      {"id":"R","type":"reading","expectedHours":0.23,"pointNumber":2},
+      {"id":"Q","type":"quiz","expectedHours":0,"pointNumber":2,"studio":{"optionalQuiz":true}},
+      {"id":"UNKNOWN","type":"quiz","expectedHours":0,"pointNumber":2}
+    ], "points": [{"id":"P","title":"Point 2","componentIds":["R","Q","UNKNOWN"]}], "expected": ["R","UNKNOWN"]
+  },
+  {
+    "name": "explicit optional quiz cannot seed required authored group membership",
+    "moduleId": "SAMPLE", "weekId": "W",
+    "activities": [
+      {"id":"Q","type":"quiz","expectedHours":1,"studio":{"optionalQuiz":true}},
+      {"id":"OTHER","type":"quiz","expectedHours":0}
+    ], "points": [{"id":"P","title":"Point 2","componentIds":["Q","OTHER"]}], "expected": []
+  },
+  {
+    "name": "optional metadata affects only quizzes and does not infer from a title",
+    "moduleId": "SAMPLE", "weekId": "W",
+    "activities": [
+      {"id":"R","type":"reading","expectedHours":1,"studio":{"optionalQuiz":true}},
+      {"id":"Q","title":"Optional question bank","type":"quiz","expectedHours":0},
+      {"id":"O","type":"quiz","expectedHours":0,"studio":{"optionalQuiz":true}}
+    ], "points": [{"id":"P","title":"Point 2","componentIds":["R","Q","O"]}], "expected": ["R","Q"]
   }
 ]

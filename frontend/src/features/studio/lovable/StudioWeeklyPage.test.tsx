@@ -190,7 +190,8 @@ it.each(['commercial', 'apprenticeship'])('filters the whole week without changi
   fireEvent.click(screen.getByRole('button', { name: 'Required only' }));
   expect(screen.getByRole('button', { name: 'Required only' })).toHaveAttribute('aria-pressed', 'true');
   expect([...page.container.querySelectorAll('[data-component-id]')].map(el => el.getAttribute('data-component-id')).sort()).toEqual(['CHAPTER', 'Q1', 'R1']);
-  expect(screen.getByText('1/3')).toBeVisible();
+  // Under Required only, the Point counter follows the same required IDs.
+  expect(screen.getByText('1/2')).toBeVisible();
   expect(screen.getByText('66.67%')).toBeVisible();
   expect(screen.getByText('2 of 3 required learning activities · 1 Learning Points')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Case study' })).toBeNull();
@@ -198,6 +199,27 @@ it.each(['commercial', 'apprenticeship'])('filters the whole week without changi
   expect(page.container.querySelectorAll('[data-component-id]')).toHaveLength(activities.length);
   expect(screen.getByText('66.67%')).toBeVisible();
   expect(JSON.stringify(assigned)).toBe(original);
+});
+
+it.each(['commercial', 'apprenticeship'])('excludes an explicitly optional Point quiz from required filtering and progress (%s)', kind => {
+  const current = state();
+  const optionalQuiz = { ...activity, id: 'Q1', title: 'Optional Point quiz', type: 'quiz', isQuiz: true,
+    expectedHours: 0, status: 'not-started' as const, studio: { optionalQuiz: true } };
+  const assigned = { ...plan, selectedWeek: { ...plan.selectedWeek!, activities: [activity, optionalQuiz] } };
+  const before = JSON.stringify(assigned);
+  mocks.state = { ...current, identity: { kind, id: '42' }, weekly: { ...current.weekly, real: assigned } };
+  const page = view();
+  expect(page.container.querySelector('[data-component-id="Q1"]')).not.toBeNull();
+  expect(screen.getByText('1/2')).toBeVisible();
+  expect(screen.getByText('1 of 1 required learning activities · 1 Learning Points')).toBeVisible();
+  expect(within(screen.getByText('Weekly progress').parentElement!).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+  fireEvent.click(screen.getByRole('button', { name: 'Required only' }));
+  expect(page.container.querySelector('[data-component-id="Q1"]')).toBeNull();
+  expect(screen.getByText('1/1')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'All activities' }));
+  expect(page.container.querySelector('[data-component-id="Q1"]')).not.toBeNull();
+  expect(screen.getByText('1/2')).toBeVisible();
+  expect(JSON.stringify(assigned)).toBe(before);
 });
 
 it.each(['commercial', 'apprenticeship'])('counts only required completion and refreshes the weekly card (%s)', kind => {

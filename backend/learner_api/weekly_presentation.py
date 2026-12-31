@@ -24,6 +24,16 @@ def _authored_settings(settings):
     return {**legacy, **{key: value for key, value in settings.items() if value is not None}}
 
 
+def _optional_quiz(settings):
+    """Explicit authored classification only; missing metadata retains legacy behavior."""
+    authored = _authored_settings(settings)
+    if type(authored.get('required')) is bool:
+        return authored['required'] is False
+    return (authored.get('optional') is True
+            or authored.get('countsTowardsRequiredCompletion') is False
+            or str(authored.get('requirement') or '').strip().lower() == 'optional')
+
+
 def studio_reading_relationships(rows, module_id, week_id):
     """Resolve to assigned physical IDs within this copy, never across copies.
 
@@ -177,6 +187,7 @@ def weekly_presentation(module_id, week_id, activity_ids, *, studio=False):
     extra_settings = "'sourceMaterialKey',c.settings_json->'sourceMaterialKey','canonical_component_id',c.settings_json->'canonical_component_id','canonical_activity_id',c.settings_json->'canonical_activity_id','bookNarrationAssetId',c.settings_json->'bookNarrationAssetId','publicationBatch',c.settings_json->'publicationBatch','parent_activity_id',c.settings_json->'parent_activity_id','teachingWeek',c.settings_json->'teachingWeek','navigationOnly',c.settings_json->'navigationOnly','sourceSectionTitle',c.settings_json->'sourceSectionTitle','masterstudyMaterialId',c.settings_json->'masterstudyMaterialId'," if studio else ''
     if studio:
         extra_settings += "'readingSourceId',c.settings_json->'readingSourceId','studioWeekCover',c.settings_json->'studioWeekCover','sourceSectionId',c.settings_json->'sourceSectionId','masterstudySectionId',c.settings_json->'masterstudySectionId','masterstudyCourseId',c.settings_json->'masterstudyCourseId',"
+        extra_settings += "'required',c.settings_json->'required','optional',c.settings_json->'optional','requirement',c.settings_json->'requirement','countsTowardsRequiredCompletion',c.settings_json->'countsTowardsRequiredCompletion',"
     rows = canonical_learning.query(f'''SELECT c.id, {extra_select}jsonb_build_object(
         {extra_settings}
         'source_content_type', c.settings_json->'source_content_type',
@@ -197,6 +208,8 @@ def weekly_presentation(module_id, week_id, activity_ids, *, studio=False):
         fields = presentation_fields(row['presentation'])
         if studio:
             fields.update(studio_fields(row['presentation'], row['title'], module_id=module_id))
+            if str(row.get('type') or '').strip().lower() == 'quiz' and _optional_quiz(row['presentation']):
+                fields.setdefault('studio', {})['optionalQuiz'] = True
             if row['id'] in relationships:
                 fields['sourceReadingComponentIds'] = relationships[row['id']]['readingIds']
                 if relationships[row['id']].get('additionalPointReadingRoomIds'):

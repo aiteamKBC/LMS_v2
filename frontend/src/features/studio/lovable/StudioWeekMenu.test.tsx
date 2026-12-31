@@ -38,6 +38,23 @@ beforeEach(() => {
 afterEach(() => { cleanup(); clearAllCachedResources(); vi.restoreAllMocks(); });
 
 describe('Studio assigned-module drawer', () => {
+  it.each(['CURRENT', 'HISTORY'])('excludes an explicitly optional quiz from the opened week progress (%s)', async moduleId => {
+    const selected = plan(moduleId);
+    const base = { id: 'READ', title: 'Required reading', type: 'reading', isQuiz: false,
+      expectedHours: .23, actualHours: 0, status: 'completed' as const, durationMinutes: null,
+      quizDuration: null, quizTimeUnit: null, ksbCodes: [], contentAvailable: true, pointNumber: 2 };
+    const quiz = { ...base, id: 'QUIZ', type: 'quiz', isQuiz: true, expectedHours: 0,
+      status: 'not-started' as const, studio: { optionalQuiz: true } };
+    opened = { ...selected, selectedWeek: { ...selected.selectedWeek!, activities: [base, quiz] } };
+    const before = JSON.stringify(opened);
+    view();
+    await screen.findByRole('button', { name: /Current planned module/ });
+    if (moduleId === 'HISTORY') fireEvent.click(screen.getByRole('button', { name: /Historical module/ }));
+    const selectedButton = screen.getByRole('button', { name: new RegExp(`${moduleId} learning week 1`) });
+    expect(within(selectedButton).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+    expect(JSON.stringify(opened)).toBe(before);
+  });
+
   it.each(['CURRENT', 'HISTORY'])('uses the opened week required progress and updates after completion (%s)', async moduleId => {
     const selected = plan(moduleId);
     const base = { id: 'READ', title: 'Required reading', type: 'reading', isQuiz: false,
