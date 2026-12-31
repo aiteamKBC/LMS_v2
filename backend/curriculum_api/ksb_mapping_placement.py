@@ -2,6 +2,8 @@
 from __future__ import annotations
 import re
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from django.db import connection
 from .catalogue.infrastructure.ksb_read_store import (
@@ -45,6 +47,52 @@ def standard_reference(source_id):
     return match.group(1).upper(), (match.group(2) or '').replace('-', '.')
 
 
+_LOOKUPS = ContextVar('ksb_mapping_lookups', default=None)
+
+
+@contextmanager
+def shared_lookups(payloads):
+    """Resolve one batch of mapping payloads without asking the same thing per row.
+
+    A module's mappings share one module, one standard version and a few dozen
+    codes. Looked up per mapping, a save of 800 mappings made 2,400 round trips
+    while it held the module's lock, and the saves behind it timed out. Answers
+    are kept only for the block, and nothing is read before the first mapping is
+    resolved: write the components first, and none of them after it.
+    """
+    component_ids = sorted({str(payload['component_id']) for payload in payloads if payload and payload.get('component_id')})
+    token = _LOOKUPS.set({'component_ids': component_ids})
+    try:
+        yield
+    finally:
+        _LOOKUPS.reset(token)
+
+
+def _lookup(cursor, key, query, params):
+    """Every row of one lookup, from the batch's answers when there is a batch."""
+    answers = _LOOKUPS.get()
+    if answers is not None and key in answers:
+        return answers[key]
+    cursor.execute(query, params)
+    rows = cursor.fetchall()
+    if answers is not None:
+        answers[key] = rows
+    return rows
+
+
+def _component_module(cursor, component_id):
+    """The row naming the module a component belongs to; a batch reads all of its own at once."""
+    table, answers = _table('components'), _LOOKUPS.get()
+    if answers and len(answers['component_ids']) > 1 and connection.vendor == 'postgresql':
+        ids, answers['component_ids'] = answers['component_ids'], []
+        cursor.execute(f'SELECT id,module_catalogue_id FROM {table} WHERE id=ANY(%s)', [ids])
+        owners = {str(row[0]): [row[1:]] for row in cursor.fetchall()}
+        # A component that is not there is an answer too.
+        answers.update({('component', value): owners.get(value, []) for value in ids})
+    rows = _lookup(cursor, ('component', str(component_id)), f'SELECT module_catalogue_id FROM {table} WHERE id=%s', [component_id])
+    return rows[0] if rows else None
+
+
 def standard_ksb_id_for(ksb_id='', ksb_code='', programme_id='', module_catalogue_id='', source_type='', source_id='', standard_ksb_id=None, component_id=''):
     """Resolve an exact version, never silently choosing a newer definition.
 
@@ -55,8 +103,7 @@ def standard_ksb_id_for(ksb_id='', ksb_code='', programme_id='', module_catalogu
         return None
     with connection.cursor() as cursor:
         if component_id:
-            cursor.execute(f'SELECT module_catalogue_id FROM {_table("components")} WHERE id=%s', [component_id])
-            owner = cursor.fetchone()
+            owner = _component_module(cursor, component_id)
             if not owner or not owner[0] or (module_catalogue_id and module_catalogue_id != owner[0]):
                 return None
             module_catalogue_id = owner[0]
@@ -93,15 +140,14 @@ def standard_ksb_id_for(ksb_id='', ksb_code='', programme_id='', module_catalogu
         if not reference or not version:
             return None
         if module_catalogue_id:
-            cursor.execute(f'''select p.standard_ref,p.standard_version
+            destination = next(iter(_lookup(cursor, ('module', module_catalogue_id), f'''select p.standard_ref,p.standard_version
                 from {_table("modules")} m join {_table("programmes")} p on p.programme_id=m.programme_id
-                where m.module_catalogue_id=%s''', [module_catalogue_id])
-            destination = cursor.fetchone()
+                where m.module_catalogue_id=%s''', [module_catalogue_id])), None)
             if not destination or tuple(destination) != (reference, version):
                 return None
         code = (ksb_code or '').strip()
         if code:
-            cursor.execute(f'''select id from {_table("ksb_standard_definitions")}
+            found = _lookup(cursor, ('code', reference, version, code.upper()), f'''select id from {_table("ksb_standard_definitions")}
                 where upper(standard_ref)=%s and standard_version=%s and upper(ksb_code)=upper(%s)''',
                 [reference, version, code])
         elif ksb_id and module_catalogue_id:
@@ -111,9 +157,9 @@ def standard_ksb_id_for(ksb_id='', ksb_code='', programme_id='', module_catalogu
                 where ({standard_ksb_compatibility_id_sql("s")})=%s and c.module_catalogue_id=%s
                     and upper(s.standard_ref)=%s and s.standard_version=%s''',
                 [ksb_id, module_catalogue_id, reference, version])
+            found = cursor.fetchall()
         else:
             return None
-        found = cursor.fetchall()
         return found[0][0] if len(found) == 1 else None
 
 
